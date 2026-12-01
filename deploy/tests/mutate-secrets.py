@@ -72,6 +72,10 @@ MUTANTS = {
     "AC the issuer is asked after the first write": [
         ('    if [ "$ISSUER_CHECK" = true ]; then\n      state=$(issuer_state)', '    printf \'CMAPI_REALM_ADMIN_SECRET %s\\n\' "$(b64 "$(rnd)")" | apply_secret "$REALM_NS" cmapi-realm-secrets >/dev/null\n    if [ "$ISSUER_CHECK" = true ]; then\n      state=$(issuer_state)')],
     "AD the test users rotated on every run": [('  if [ -z "$users_existing" ]; then', '  if true; then')],
+    "AF the Git webhook's secret rotated on every run (#783)": [('  if [ -z "$hook_existing" ]; then', '  if true; then')],
+    "AG a webhook Secret without its key is kept silently (#783)": [(
+        '  keys_of "$hook_existing" | grep -qx secret || { echo "ERROR: Secret $NS/cmapi-git-webhook exists but lacks secret; it is never replaced automatically: fix or delete it by hand" >&2; exit 1; }',
+        "  :")],
     "V the app Secret read after the writes again": [
         ('gh_existing=$(get "$NS" cmapi-github-app)\n', "gh_existing=\n"),
         ("# The GitHub App credential: validated", 'gh_existing=$(get "$NS" cmapi-github-app)\n# The GitHub App credential: validated')],

@@ -19,7 +19,9 @@ PUBLIC = {("GET", "/api/v1/version"), ("GET", "/healthz"), ("GET", "/readyz"), (
           # Swagger UI's stylesheet (#556): public as /docs is, behind docs.public with it.
           ("GET", "/docs/swagger.css"),
           # The page of a problem type: a caller with no token gets `unauthenticated`, and its type must resolve for that caller (#182).
-          ("GET", "/problems"), ("GET", "/problems/{code}")}
+          ("GET", "/problems"), ("GET", "/problems/{code}"),
+          # The Git host's webhook (#783): the host holds no token; the delivery's HMAC signature is its authentication.
+          ("POST", "/api/v1/webhooks/git")}
 
 
 def closure_permission(route):

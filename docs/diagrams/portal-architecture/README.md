@@ -2,7 +2,7 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 50 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 51 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
 The map is held to the contract by a test. The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -131,7 +131,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 29 operations of `openapi.json`:
+The mockup has no action for these 30 operations of `openapi.json`:
 
 - `GET /api/v1/me`, `GET /api/v1/version`, `GET /api/v1/clusters`
 - `POST /api/v1/clusters/{id}:probe`: recheck a held cluster import (#397); the mockup has no probe action
@@ -144,6 +144,7 @@ The mockup has no action for these 29 operations of `openapi.json`:
 - `GET /api/v1/clusters/{cluster_id}/capacity` and `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`: one cluster's stored snapshot, and a run now (#21)
 - `GET /api/v1/clusters/{cluster_id}/adoption/candidates`, `GET /api/v1/clusters/{cluster_id}/adoption/skipped` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: story #26. Main.dc.html has no adoption screen; the portal's Adopt view calls them, from its own mockup, mockup-adopt.html in docs/reviews/2026-11-14-issue-26-adoption/
 - `POST /api/v1/operations`, `GET /api/v1/operations`, `GET /api/v1/operations/{operation_id}` and `POST /api/v1/operations/{operation_id}:cancel`: story #26, criterion 3 (the built-in operations engine). The mockup has no Operations view, so no portal screen calls them yet; a screen needs an approved mockup first
+- `POST /api/v1/webhooks/git`: the Git host's webhook (#783). The host calls it, never a person, so no portal action ever will
 
 ## Text twins
 
@@ -160,7 +161,8 @@ CMAPI
   cmapi-api (built): core/auth.py, routers/requests.py, plugins/namespaces, routers/admin.py, core/pipeline.py,
     plugins/quotas and tiers, core/validate, plugins/directory, core/registry.py, routers/me and health
     not built: routes for one namespace's expiry read, capacity snapshots, placement, metadata,
-    service accounts, grants, tokens, webhooks (operations: built, #26, with no portal action)
+    service accounts, grants, tokens, the Argo CD webhook (operations: built, #26, with no portal action; the Git webhook: built,
+    #783, called by the Git host)
     ------> Keycloak (JWKS, admin API)
     ------> PostgreSQL (requests, approvals, audit, jobs)
     - - proposed - -> cmapi-capacity
