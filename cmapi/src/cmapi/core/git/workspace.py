@@ -37,7 +37,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Iterator, Literal, Mapping
 
-from cmapi.core.git.base import BranchRequest, GitUnavailable, MergeCheck, NotUtf8, PushResult, as_plan, git_name, manifest_text
+from cmapi.core.git.base import (BranchRequest, CommitRecord, GitUnavailable, MergeCheck, NotUtf8, PushResult, as_plan, git_name,
+                                 manifest_text)
 from cmapi.core.git.oplog import Op, redact, register_secret
 from cmapi.core.git.transport import Credentials, GitConfigError, Remote, check_path, git_environment, load_credentials, parse_remote
 from cmapi.core.observability import GIT_WORKDIR_BYTES, GIT_WORKTREES, SWEEPER_RUNS, log
@@ -403,6 +404,28 @@ class GitWorkspace:
         with self._lock:
             self._need(sha)
             return int(self._out("log", "-1", "--format=%ct", sha, git_dir=True))
+
+    def commit_record(self, sha: str) -> CommitRecord:
+        """What the commit says of itself (#762): parents, author, committer, their dates, subject, trailers, and each path it
+        changes against its one parent. %(trailers:only,unfold) reads the message's trailer block as git interpret-trailers
+        does, one "key: value" per entry; a commit with any other number of parents changes nothing here (no diff is read)."""
+        fields = "%P", "%an", "%ae", "%at", "%cn", "%ce", "%ct", "%s", "%(trailers:only,unfold,separator=%x1f)"
+        with self._lock:
+            self._need(sha)
+            out = self._m("log", "-1", "--no-show-signature", f"--format={'%x00'.join(fields)}", sha).stdout
+            parents, an, ae, at, cn, ce, ct, subject, block = out.decode(errors="backslashreplace").rstrip("\n").split("\0")
+            trailers: dict[str, list[str]] = {}
+            for entry in filter(None, block.split("\x1f")):
+                key, _, value = entry.partition(":")
+                trailers.setdefault(key.strip(), []).append(value.strip())
+            changed: dict[str, str] = {}
+            if len(parents.split()) == 1:
+                diff = self._m("diff-tree", "-r", "--no-commit-id", "--no-renames", "--name-status", "-z", parents, sha).stdout
+                # -z: "<status>\0<path>\0" per path. A name that is not UTF-8 shows its bytes as \xNN: never a manifest (#626).
+                parts = diff.decode(errors="backslashreplace").split("\0")
+                changed = {path: status for status, path in zip(parts[0::2], parts[1::2]) if path}
+        return CommitRecord(sha, tuple(parents.split()), (an, ae), (cn, ce), int(at), int(ct), subject,
+                            {k: tuple(v) for k, v in trailers.items()}, changed)
 
     # ---- the request's branch
     def worktree_path(self, cluster_id: str, request_id: str) -> Path:

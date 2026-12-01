@@ -134,6 +134,22 @@ class BranchRequest:
 
 
 @dataclass(frozen=True)
+class CommitRecord:
+    """A commit as its own bytes describe it (#762). Every field is what the client that made it wrote: Git does not
+    authenticate a name ("This name has no effect on authentication", git-commit(1)). The reconcile operation reads it to tell
+    the bot's commit from anyone else's; it proves the shape of the commit, never who pushed it."""
+    sha: str
+    parents: tuple[str, ...]
+    author: tuple[str, str]                      # (name, email)
+    committer: tuple[str, str]
+    author_time: int                             # seconds since the epoch
+    committer_time: int
+    subject: str
+    trailers: Mapping[str, tuple[str, ...]]      # each trailer key of the message's trailer block, with its values in order
+    changed: Mapping[str, str]                   # path: git diff-tree's status letter (A, M, D, T) against the one parent
+
+
+@dataclass(frozen=True)
 class PushResult:
     head: str
     base: str
@@ -345,6 +361,15 @@ class HostGitProvider:
     def branch_time(self, sha: str) -> int:
         """The commit time of a branch head, for git_reconcile's grace period."""
         raise NotImplementedError
+
+    def commit_record(self, sha: str) -> CommitRecord:
+        """The commit's parents, author, committer, subject, trailers and changed paths, for the reconcile operation (#762).
+        NotImplementedError on a provider that cannot read them: the operation then reports the branch, never rebuilds it."""
+        raise NotImplementedError(f"the {self.name} adapter does not read a commit's author, trailers and changed paths")
+
+    def bot_author(self) -> tuple[str, str]:
+        """The name and email the bot writes as author and committer of its commits."""
+        raise NotImplementedError(f"the {self.name} adapter does not write its commits through the Git layer")
 
     # ---- the PR: the host's API
     def find_pr(self, branch: str) -> PrRef | None:

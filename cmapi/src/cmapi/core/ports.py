@@ -49,6 +49,9 @@ class PrRef:
     url: str
     branch: str
     head_sha: str
+    # The PR's description as the host gave it, when the call read it (a list or a find): the reconcile operation compares the
+    # plan hash it states with the commit's (#762). Not part of a PR's identity, so two refs to one PR still compare equal.
+    body: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)

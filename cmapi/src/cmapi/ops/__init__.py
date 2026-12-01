@@ -228,7 +228,7 @@ def pause_auto_approval(sc: StepContext) -> StepResult:
 @step("reconcile", "find-unrecorded")
 def find_unrecorded(sc: StepContext) -> StepResult:
     """Each bot branch and open pull request of every cluster (cmapi/<cluster>/...) whose request ID, its last segment as
-    git_reconcile reads it, the database does not hold."""
+    git_reconcile reads it, the database does not hold: the items that rebuild-requests takes one at a time."""
     from cmapi.core.git.base import GitUnavailable
     from cmapi.core.git.workspace import BRANCH_PREFIX
 
@@ -247,18 +247,34 @@ def find_unrecorded(sc: StepContext) -> StepResult:
         for branch in sorted(names):
             if ids[branch] not in held:
                 pr = next((p for p in prs if p.branch == branch), None)
-                found.append({"clusterId": cid, "branch": branch, "requestId": ids[branch],
+                found.append({"item": branch, "clusterId": cid, "branch": branch, "requestId": ids[branch],
                               "pr": pr.number if pr else None, "url": pr.url if pr else None})
-    return StepResult.done(unrecorded=found, count=len(found))
+    return StepResult.done(unrecorded=found, items=found, count=len(found))
 
 
 @step("reconcile", "rebuild-requests")
 def rebuild_requests(sc: StepContext) -> StepResult:
-    count = sc.output("find-unrecorded", "count") or 0
-    if not count:
-        return StepResult.done(note="every bot branch and pull request has its request in the database")
-    raise StepRefused(f"{count} bot branch(es) or pull request(s) have no request in the database (find-unrecorded lists them): "
-                      "rebuilding a request from its pull request is not built yet (#762). Auto-approval stays paused")
+    """One unrecorded bot branch: its request back in pending_approval under its own ID, its approval asked for again, or the
+    branch reported and not rebuilt (core/rebuild.py, #762). A branch that is not the bot's commit for the request, whose
+    files do not hash to its plan hash, or that cannot be read fails the item, so the run fails and auto-approval stays
+    paused until a person reads the report. A change merged already, or one whose folder moved on, is skipped and listed."""
+    from cmapi.core.rebuild import NotRebuilt, outcome_of, rebuild
+
+    item, s = sc.item, sc.session
+    repo = RequestRepo(s)
+    mine = repo.by_idempotency(WORKFLOWS_CLIENT, sc.key)          # rebuilt by an earlier run of this row
+    if mine is not None:
+        return StepResult.done(**outcome_of(mine))
+    rid = item["requestId"]
+    if s.get(ChangeRequestRow, rid) is not None:
+        return StepResult.skipped(f"the database holds {rid} now", outcome="held", requestId=rid)
+    try:
+        row = rebuild(sc.ctx, s, starter=sc.starter, actor=sc.actor, cluster_id=item["clusterId"], branch=item["branch"],
+                      request_id=rid, key=sc.key, operation_id=sc.operation.operation_id)
+    except NotRebuilt as exc:
+        report = StepResult.failed if exc.failed else StepResult.skipped
+        return report(exc.reason, outcome=exc.outcome, requestId=rid, branch=item["branch"])
+    return StepResult.done(**outcome_of(row))
 
 
 # --------------------------------------------------------------------------- cluster-onboard

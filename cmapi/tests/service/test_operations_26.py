@@ -403,7 +403,9 @@ def test_rebuild_verify_reads_every_folder_against_the_cluster_and_reports_drift
     assert kube.applied == applied                    # read-only
 
 
-def test_reconcile_pauses_auto_approval_and_stops_at_the_rebuild_it_lacks(world):
+def test_reconcile_pauses_auto_approval_and_reports_a_branch_it_cannot_prove(world):
+    """The suite's FakeGit cannot read a commit's author and trailers, as the Gitea stand-in cannot: the branch is reported
+    and not rebuilt (#762), the run fails, and auto-approval stays paused. The rebuild itself: test_reconcile_rebuild_762."""
     client, ctx, git, kube, validator, keys = world
     orphan = f"{BRANCH_PREFIX}CRC/req-20990101-0001"
     git.branches[orphan] = dict(git.branches["main"])
@@ -411,11 +413,15 @@ def test_reconcile_pauses_auto_approval_and_stops_at_the_rebuild_it_lacks(world)
     op_id = start(world, "reconcile", {}, who=("adam", ADMIN)).json()["operationId"]
     drive(ctx)
     view = get(world, op_id, who=("adam", ADMIN))
-    phases = {r["step"]: r["phase"] for r in view["steps"]}
-    assert phases == {"pause-auto-approval": "Succeeded", "find-unrecorded": "Succeeded", "rebuild-requests": "Failed"}
+    phases = {(r["step"], r["item"]): r["phase"] for r in view["steps"]}
+    assert phases == {("pause-auto-approval", ""): "Succeeded", ("find-unrecorded", ""): "Succeeded",
+                      ("rebuild-requests", orphan): "Failed"}
     found = rows_of(view, "find-unrecorded")[0]["outputs"]["unrecorded"]
     assert [f["requestId"] for f in found] == ["req-20990101-0001"]
-    assert "#762" in rows_of(view, "rebuild-requests")[0]["lastError"] and view["phase"] == "Failed"
+    rebuilt = rows_of(view, "rebuild-requests")[0]["outputs"]
+    assert rebuilt["outcome"] == "unreadable" and "not rebuilt" in rebuilt["note"] and view["phase"] == "Failed"
+    with ctx.db.session() as s:
+        assert s.get(ChangeRequestRow, "req-20990101-0001") is None
     with ctx.db.session() as s:
         assert SwitchRepo(s).value("auto-approval")["paused"] is True
     # an operator, not an admin, cannot read a run of the whole instance only when the grant is limited; opal's is not

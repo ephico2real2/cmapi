@@ -206,7 +206,7 @@ class FakeGit(HostGitProvider):
     def find_pr(self, branch):
         for n, p in self.prs.items():
             if p["branch"] == branch and p["state"] == "open":
-                return PrRef(n, p["url"], branch, self.heads[branch])
+                return PrRef(n, p["url"], branch, self.heads[branch], body=p.get("body"))
         return None
 
     def push_request_branch(self, req):
@@ -245,7 +245,7 @@ class FakeGit(HostGitProvider):
         n = len(self.prs) + 1
         self.prs[n] = {"branch": branch, "state": "open", "title": title, "body": body, "url": f"https://git.test/pulls/{n}",
                        "merge_sha": None}
-        return PrRef(n, self.prs[n]["url"], branch, head)
+        return PrRef(n, self.prs[n]["url"], branch, head, body=body)
 
     def comment(self, pr, text):
         self.prs[pr.number].setdefault("comments", []).append(text)
@@ -259,7 +259,7 @@ class FakeGit(HostGitProvider):
         return True
 
     def list_open(self, prefix):
-        return [PrRef(n, p["url"], p["branch"], self.heads.get(p["branch"], "")) for n, p in self.prs.items()
+        return [PrRef(n, p["url"], p["branch"], self.heads.get(p["branch"], ""), body=p.get("body")) for n, p in self.prs.items()
                 if p["state"] == "open" and p["branch"].startswith(prefix)]
 
     def list_branches(self, prefix):

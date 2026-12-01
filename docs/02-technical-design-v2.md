@@ -2316,7 +2316,7 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 | watch\_sync | merged, or a :retry from sync\_failed | Waits for the full-plan read (`core/plan_read.py`): after Argo CD's own gate in argocd mode, after cmapi's apply in apply mode, alone in gitops mode (#751). Synced; sync\_failed at `syncTimeout` with the differences named; in gitops, awaiting\_prune when only unpruned removals are left. A delete moves to awaiting\_prune | 2 |
 | prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`). A gitops change: the full-plan read, until each removed object is gone | 2 |
 | git\_cleanup | A final state, or merged | Closes a PR left open, deletes the branch with a lease, removes the worktree | 2 |
-| git\_reconcile | Every 15 minutes | PRs and branches a crashed worker left | 2 |
+| git\_reconcile | Every 15 minutes | PRs and branches a crashed worker left. One whose request the database lacks, and whose head is not in main, is kept for the reconcile operation (#796) | 2 |
 
 **Git delivery (#286).** The worker's two layers, the request's states in both modes, and one request in apply mode. The decisions are in `docs/reviews/2026-11-15-issue-286/README.md`.
 
@@ -2396,7 +2396,7 @@ Built in PR #288 (#286 PR-A); not merged, not deployed
 | reservation\_expiry | Every minute | Ends placement reservations past their TTL | 3 |
 | policy\_report\_sweep | Every 5 minutes | cmapi\_policy\_results and the Policies tab cache | 5 |
 | token\_renew | Every minute | Renew bounded baseline imports at the configured point in the issued lifetime | 1 |
-| reconcile | After a restore, or on demand | Rebuilds open requests from bot PRs; auto-approval starts paused | 5. Built (#26) as the reconcile operation: it pauses auto-approval and lists the bot branches and PRs whose requests the database lacks; the rebuild is not built (#762) |
+| reconcile | After a restore, or on demand | Rebuilds open requests from bot PRs; auto-approval starts paused | 5. Built (#26, #762) as the reconcile operation. It pauses auto-approval and lists the bot branches and PRs whose requests the database lacks. It rebuilds each one whose head is the bot's commit for the request, with files that hash to its plan hash, under its own ID and in pending\_approval: the approval was lost with the database, so people approve it again, with no auto-approval or self-approval. Any other branch is reported, not rebuilt. Approved, the request takes up the same branch and PR (`core/rebuild.py`; docs/reviews/2026-12-01-issue-762) |
 | kpi\_export | Monthly | KPI rows for the 30-day KPIs | 5 |
 | outbox\_publish | Continuous, when an EventPublisher is on | Drains the outbox | Backlog |
 | operations | POST /operations | tiers-rerender, adoption-sweep, cluster-onboard, rebuild-verify, bulk-migrate through OperationsEngine | 5. Built (#26): the job `operation_step` runs one step of the built-in engine; tiers-rerender, rebuild-verify, reconcile and cluster-onboard. adoption-sweep and bulk-migrate are not built |

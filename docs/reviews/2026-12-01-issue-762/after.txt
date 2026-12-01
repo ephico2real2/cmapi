@@ -1,0 +1,8 @@
+tests/service/test_reconcile_rebuild_762.py::test_a_restored_database_gets_its_open_request_back_from_the_bot_pr_and_people_approve_it_again PASSED [ 25%]
+tests/service/test_reconcile_rebuild_762.py::test_a_branch_pushed_by_someone_else_is_reported_and_not_rebuilt PASSED [ 50%]
+tests/service/test_reconcile_rebuild_762.py::test_a_bot_commit_whose_files_do_not_hash_to_its_plan_hash_is_reported_and_not_rebuilt PASSED [ 75%]
+tests/service/test_reconcile_rebuild_762.py::test_git_reconcile_leaves_the_branch_and_pr_of_a_request_the_database_lacks PASSED [100%]
+============================== 4 passed in 28.63s ==============================
+tests/core/test_approvals.py::test_a_rebuilt_request_is_approved_again_by_people_whatever_the_rules_would_waive PASSED [ 50%]
+tests/core/test_approvals.py::test_the_requester_a_rebuilt_commit_names_cannot_decide_it PASSED [100%]
+======================= 2 passed, 40 deselected in 0.15s =======================

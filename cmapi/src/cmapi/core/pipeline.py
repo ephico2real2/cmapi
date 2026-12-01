@@ -50,6 +50,7 @@ from cmapi.plugins.expiration.rules import ExpiryInfo, utc_day, utc_today
 
 SYSTEM_PREFIX = "cmapi.net/"
 ADOPTION_PLUGIN = "adoption"
+REBUILD_REASON = "rebuild"           # the reason of a request rebuilt from its bot branch after a restore (#762)
 # The requester of the delete that expire_check opens after an expiry's grace: cmapi itself, never a person's identity.
 EXPIRY_REQUESTER = Identity(sub=EXPIRY_NAME, username=EXPIRY_NAME, kind="service", client_id="cmapi-worker")
 
@@ -83,6 +84,7 @@ class Plan:
     rerender: Callable[[str], dict[str, str | None]] | None = None
     hold: CapacityHold | None = None               # the increase that submit holds on the cluster (#62); None: no increase
     placement_id: str | None = None                # the placement whose hold a create claims (#21)
+    rebuilt: dict[str, Any] | None = None          # a request rebuilt from its bot branch (#762): what Git said; stored
 
     @property
     def hash(self) -> str:
@@ -106,7 +108,8 @@ class Plan:
                 "capacity": {"status": self.capacity.status, "fresh": self.capacity.fresh, **dict(self.capacity.detail)},
                 "spec": _spec_json(self.spec), "findings": [f.view() for f in self.findings],
                 "beyondTier": self.beyond_tier, "placementId": self.placement_id,
-                **({"adoption": self.adoption} if self.adoption else {})}
+                **({"adoption": self.adoption} if self.adoption else {}),
+                **({"rebuilt": self.rebuilt} if self.rebuilt else {})}
 
 
 def _spec_json(spec: NamespaceSpec | None) -> dict[str, Any] | None:
@@ -852,8 +855,10 @@ class Pipeline:
 
     # ---- record it
     def submit(self, who: Identity, plan: Plan, repo: RequestRepo, jobs: JobRepo, *, idempotency_key: str | None,
-               body_fingerprint: str, justification: str | None) -> ChangeRequestRow:
-        rid = repo.next_id()              # takes the day's advisory lock: submits are serial from here to the commit
+               body_fingerprint: str, justification: str | None, request_id: str | None = None) -> ChangeRequestRow:
+        """`request_id`: the ID that Git already names, for a request rebuilt from its bot branch (#762); else the next."""
+        # Each takes the day's advisory lock: submits are serial from here to the commit
+        rid = repo.claim_id(request_id) if request_id else repo.next_id()
         # A delete too: the expired-namespace policy approves one, and the team's daily allowance is a guard that no policy
         # switches off (docs/01). Any other delete falls back on the guard "delete" first, as when it was planned.
         decide_again = bool(plan.facts.get("team"))
@@ -905,6 +910,57 @@ class Pipeline:
         else:
             jobs.enqueue("channel_notify", request_id=rid, cluster_id=plan.cluster_id, payload={"kind": "pending"})
         return row
+
+    def plan_rebuild(self, who: Identity, submitted_by: Identity, cluster_id: str, ns: str, *, action: str,
+                     files: Mapping[str, str | None], prev: Mapping[str, str], base_sha: str, rebuilt: Mapping[str, Any],
+                     session: Any) -> Plan:
+        """The plan of a request rebuilt from its bot branch after a restore (#762): the files and base that Git holds, judged
+        as a revert judges a folder restored from Git (jobs/open_pr.py, open_revert): the change from what main holds, `prev`,
+        to the branch's folder, with the capacity check, the facts the rules read, and the validator's findings. `who` started
+        the reconcile run and `submitted_by` is svc-cmapi-workflows, as for every request an operation opens: `who` is checked
+        as on their own request (the permission, the identity rules), and the rules are decided for both (design.md, D3).
+
+        The fact `rebuilt` makes the rules ask people again, at least one, with no auto-approval and no self-approval
+        (ApprovalRules): the approvals were lost with the database, and Git carries no authority (docs/01)."""
+        st = self.registry.writable(cluster_id)
+        env = st.policy.environment
+        self.check_env_served(env)
+        self.cfg.roles.require(who, "namespaces:create" if action == "create" else "namespaces:write", env)
+        self.check_plugin_offered("namespaces", env)
+        direct = self.requester_for(who, None)
+        requester = Requester(direct.person, submitted_by, automated=True)
+        target = {p: t for p, t in files.items() if t is not None}
+        # The namespace the rules judge is the one the request leaves in Git: for a delete, the one Git holds now.
+        labels = metadata_of(namespace_doc(prev if action == "delete" else target))["label"]
+        facts: dict[str, Any] = {
+            "plugin": "namespaces", "action": action, "environment": env, "namespace": ns, "clusterId": cluster_id,
+            "team": self.cfg.metadata.team_of(labels), "tier": labels.get("cmapi.net/tier"),
+            "clusterLabels": dict(st.policy.labels), "automated": True, "requesterClient": submitted_by.client_id,
+            "reason": REBUILD_REASON, "rebuilt": True, "capacity": "fits", "capacityFresh": True, "warnings": [],
+            "starterApprovalFacts": {"automated": direct.automated,
+                                     "requesterClient": who.client_id if who.kind == "service" else None, "reason": None}}
+        cap, usage, beyond, hold = CapacityResult("fits", True, None, {"source": "rebuild"}), None, {}, None
+        findings: list[Finding] = []
+        if action == "delete":
+            # As _plan_delete judges a delete: Git's protection labels (a protected namespace is refused), the namespace's age
+            # on the cluster and its workloads.
+            try:
+                created = created_day(self.registry.cache(cluster_id).namespace(ns))
+            except Problem:
+                created = None
+            pods, pvcs = self.workload_counts(cluster_id, ns)
+            facts.update(pods=pods, pvcs=pvcs, namespaceAgeDays=(utc_today() - created).days if created else 0,
+                         protected=self.cfg.approvals.is_protected(labels))
+        else:
+            cap, restored, usage, beyond, hold = self.restore_facts(cluster_id, env, ns, prev, target, session=session)
+            facts.update(restored)
+            findings = self.validator.validate(target, cluster_id, env, previous=prev)
+            facts["warnings"] = [f.message for f in findings]
+        requirement = self._decide(facts, session=session)
+        changes = {p: c for p, c in diff_files(prev, files).items() if c != "unchanged"}
+        return Plan(cluster_id, ns, env, action, "namespaces", None, dict(files), dict(prev), changes, requirement, cap, facts,
+                    requester, findings, base_sha, reason=REBUILD_REASON, etag=folder_etag(prev), usage=usage,
+                    warnings=facts["warnings"], beyond_tier=self.beyond_view(facts, beyond), hold=hold, rebuilt=dict(rebuilt))
 
     def restore_facts(self, cluster_id: str, env: str, ns: str, current: Mapping[str, str | None],
                       restored: Mapping[str, str | None], *, session: Any = None
