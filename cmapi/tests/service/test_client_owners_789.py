@@ -68,29 +68,29 @@ def owner_log(monkeypatch) -> list[dict]:
     return capture.entries
 
 
+DECISIONS = {"approve": ({}, "approved"), "reject": ({"comment": "no"}, "rejected")}
+
+
+@pytest.mark.parametrize("verb", list(DECISIONS))
 @pytest.mark.parametrize("owner,name,who", [("kim", "kim", KIM), (TEAM, "bob", BOB)], ids=["by-username", "by-group"])
-def test_an_owner_of_the_client_cannot_approve_or_reject_what_it_filed_for_someone(world, owner, name, who):
-    """#789's proof. Before the fix: :approve answered 200 (the request became approved) and :reject 200 (rejected)."""
+def test_an_owner_of_the_client_cannot_approve_or_reject_what_it_filed_for_someone(world, owner, name, who, verb):
+    """#789's proof. Before the fix: :approve answered 200 (the request became approved), and :reject 200 (rejected)."""
     client, ctx, git, kube, validator, keys = world
     strict(ctx)
     people(ctx)
     owned(ctx, owner)
-    first, second = for_jane(client, keys, "payments-batch"), for_jane(client, keys, "payments-other")
-    assert stored(ctx, first)["clientOwners"] == {"client": "svc-payments-ci", "subs": ["sub-kim"] if owner == "kim" else [],
-                                                  "groups": [TEAM] if owner == TEAM else []}
-    before = recorded(ctx, first)
-    r = client.post(f"/api/v1/requests/{first}:approve", json={}, headers=auth(keys, name, **who))
-    assert (r.status_code, r.json()["code"]) == (409, "self-approval"), r.text
+    rid = for_jane(client, keys, "payments-batch")
+    assert stored(ctx, rid)["clientOwners"] == {"client": "svc-payments-ci", "subs": ["sub-kim"] if owner == "kim" else [],
+                                                "groups": [TEAM] if owner == TEAM else []}
+    body, decided = DECISIONS[verb]
+    before = recorded(ctx, rid)
+    r = client.post(f"/api/v1/requests/{rid}:{verb}", json=body, headers=auth(keys, name, **who))
+    assert (r.status_code, r.json().get("code")) == (409, "self-approval"), r.text
     assert "client owner" in r.json()["detail"]
-    assert recorded(ctx, first) == before and status(client, keys, first) == "pending_approval"
-    before = recorded(ctx, second)
-    r = client.post(f"/api/v1/requests/{second}:reject", json={"comment": "no"}, headers=auth(keys, name, **who))
-    assert (r.status_code, r.json()["code"]) == (409, "self-approval"), r.text
-    assert recorded(ctx, second) == before and status(client, keys, second) == "pending_approval"
-    # The refusal is the owner's only: an approver of the same group who owns nothing decides both.
-    assert client.post(f"/api/v1/requests/{first}:approve", json={}, headers=auth(keys, "amy", **AMY)).json()["status"] == "approved"
-    r = client.post(f"/api/v1/requests/{second}:reject", json={"comment": "no"}, headers=auth(keys, "amy", **AMY))
-    assert r.json()["status"] == "rejected", r.text
+    assert recorded(ctx, rid) == before and status(client, keys, rid) == "pending_approval"
+    # The refusal is the owner's only: an approver of the same group who owns nothing decides it.
+    r = client.post(f"/api/v1/requests/{rid}:{verb}", json=body, headers=auth(keys, "amy", **AMY))
+    assert r.json()["status"] == decided, r.text
 
 
 def test_the_owners_stay_out_of_every_response(world):
@@ -125,7 +125,7 @@ def test_the_owners_are_those_of_the_time_it_was_filed(world):
     rid = for_jane(client, keys, "payments-batch")
     owned(ctx)                                                   # the entry emptied after the filing
     r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, "kim", **KIM))
-    assert (r.status_code, r.json()["code"]) == (409, "self-approval"), r.text
+    assert (r.status_code, r.json().get("code")) == (409, "self-approval"), r.text
 
 
 def test_a_username_the_directory_does_not_know_refuses_the_request(world, owner_log):
@@ -134,7 +134,7 @@ def test_a_username_the_directory_does_not_know_refuses_the_request(world, owner
     people(ctx)
     owned(ctx, "kim", "kjm")
     r = client.post("/api/v1/clusters/CRC/namespaces", json={**BIG, "onBehalfOf": "jane"}, headers=auth(keys, SVC_USER, **SVC))
-    assert (r.status_code, r.json()["code"]) == (500, "internal-error"), r.text
+    assert (r.status_code, r.json().get("code")) == (500, "internal-error"), r.text
     assert "kjm" not in r.text
     with ctx.db.session() as s:
         assert s.scalar(select(func.count()).select_from(ChangeRequestRow)) == 0
@@ -151,7 +151,7 @@ def test_a_directory_that_cannot_be_reached_is_idp_unavailable(world):
     for entries in (("kim",), ()):
         owned(ctx, *entries)
         r = client.post("/api/v1/clusters/CRC/namespaces", json={**BIG, "onBehalfOf": "jane"}, headers=auth(keys, SVC_USER, **SVC))
-        assert (r.status_code, r.json()["code"], r.json()["retryAfter"]) == (503, "idp-unavailable", 30), r.text
+        assert (r.status_code, r.json().get("code"), r.json().get("retryAfter")) == (503, "idp-unavailable", 30), r.text
 
 
 def test_a_client_without_an_entry_is_allowed_and_named_once(world, owner_log):
