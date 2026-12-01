@@ -431,7 +431,8 @@ def test_reconcile_with_nothing_unrecorded_succeeds(world):
 
 def test_cluster_onboard_runs_what_is_built_and_stops_at_the_step_that_is_not(world):
     """CRC is imported and named by clusters.yaml: wait-import and preflight pass, propose-registry and wait-request are
-    skipped, and smoke-test refuses with its issue (#765)."""
+    skipped, and smoke-test refuses with its issue (#765). The suite's instance reads no usage and delivers by apply, so
+    preflight's retention and root Application checks do not apply, each with its reason (#763)."""
     client, ctx, git, kube, validator, keys = world
     op_id = start(world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
     drive(ctx)
@@ -440,7 +441,7 @@ def test_cluster_onboard_runs_what_is_built_and_stops_at_the_step_that_is_not(wo
     assert phases == {"wait-import": "Succeeded", "preflight": "Succeeded", "propose-registry": "Skipped",
                       "wait-request": "Skipped", "smoke-test": "Failed"}, view["steps"]
     assert "#765" in rows_of(view, "smoke-test")[0]["lastError"] and view["phase"] == "Failed"
-    assert rows_of(view, "preflight")[0]["outputs"]["notChecked"]
+    assert set(rows_of(view, "preflight")[0]["outputs"]["notApplicable"]) == {"thanosRetention", "rootApplication"}
 
 
 def test_cluster_onboard_waits_for_an_import_that_is_not_there(world):
