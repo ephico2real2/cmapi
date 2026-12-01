@@ -388,7 +388,7 @@ class OperationStepRow(Base):
 
 
 class WebhookDeliveryRow(Base):
-    """One delivery of the Git host's webhook, kept by its delivery ID (#783, migration 0014). The receiver inserts it in the
+    """One delivery of the Git host's webhook, kept by its delivery ID (#783, migration 0015). The receiver inserts it in the
     transaction that moves the request's PR check to now, so a second delivery with the same ID finds it and does nothing.
     GitHub keeps the ID of a redelivery: "If you request a redelivery, the X-GitHub-Delivery header will be the same as in the
     original delivery" (docs.github.com, "Best practices for using webhooks", read 2026-12-01). The worker's daily

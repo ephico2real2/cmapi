@@ -54,7 +54,7 @@ step's client `svc-cmapi-workflows` and the person who started the run (#26, doc
 </picture>
 <!-- markdownlint-enable MD033 -->
 
-*One request has many events, many approvals, many jobs and many notices. The picture has nine of the ten tables: `policy_rejections` (0006), `capacity_reservations` (0011) and `webhook_deliveries` (0014, #783) are only in the text block above. No built code writes `expiration_notices` yet, so its box is dashed. The text block above is the twin of this figure.*
+*One request has many events, many approvals, many jobs and many notices. The picture has nine of the ten tables: `policy_rejections` (0006), `capacity_reservations` (0011) and `webhook_deliveries` (0015, #783) are only in the text block above. No built code writes `expiration_notices` yet, so its box is dashed. The text block above is the twin of this figure.*
 
 ## The rules that the schema holds
 
@@ -69,7 +69,7 @@ These indexes and constraints carry correctness. The code relies on each of them
 | One pending job for each kind, request and payload kind. A job with no request counts the request as empty. A second `enqueue` with the same three values does nothing (`JobRepo.enqueue`, `repo.py:271`) | The partial unique index `uq_jobs_pending` on `(kind, coalesce(request_id, ''), coalesce(payload->>'kind', ''))`, for rows with no `done_at` | Migration `0001`, line 108 |
 | A worker that lost its lease cannot commit | `jobs.lease_generation` increases at each claim, and the commit checks it | Migration `0003`, `JobRepo.assert_lease` (`repo.py:297`) |
 | A requester is a person or a service | The check `ck_cr_requester_kind` | Migration `0001`, line 54 |
-| One delivery of the Git webhook is acted on once (#783) | The primary key `webhook_deliveries_pkey` on `(provider, delivery_id)`. `receive` inserts the row with `ON CONFLICT DO NOTHING` before it moves anything, in the same transaction: a second delivery with the same ID, even one sent at the same moment, waits for the first transaction and then finds the row, so it moves nothing. The check `ck_webhook_queued_request`: a delivery that moved a check names its request | Migration `0014` |
+| One delivery of the Git webhook is acted on once (#783) | The primary key `webhook_deliveries_pkey` on `(provider, delivery_id)`. `receive` inserts the row with `ON CONFLICT DO NOTHING` before it moves anything, in the same transaction: a second delivery with the same ID, even one sent at the same moment, waits for the first transaction and then finds the row, so it moves nothing. The check `ck_webhook_queued_request`: a delivery that moved a check names its request | Migration `0015` |
 | A hold is released with its reason, or not at all | The check `ck_resv_released`: `released_at` and `released_why` are both set or both null. `released_why` is the state the request moved to (`synced`, `rejected`, `cancelled`, `timeout`, `failed`, `superseded`, `sync_failed`) or `expired`. No code writes `observed` (docs/02's list): each reader stops counting a hold from its own watch, and the row stays active until the lifecycle releases it | Migration `0011` |
 | Two requests cannot both take a cluster's last headroom | Not an index: the advisory lock of the cluster (`ReservationRepo.lock_cluster`, `repo.py`), taken in the transaction that checks a hold and writes it. The partial index `idx_resv_active` keeps the sum of a cluster's active holds cheap | Migration `0011`, #62 |
 
@@ -230,7 +230,7 @@ Migration 0012 (#21) adds what a placement's hold needs before any request exist
 
 ### `webhook_deliveries`
 
-Migration 0014 (#783). One row is one delivery of the Git host's webhook that passed its signature check, kept by `provider` (`github` or `gitea`, CMAPI_GIT_PROVIDER) and `delivery_id` (X-GitHub-Delivery, which "will be the same as in the original delivery" on a redelivery: docs.github.com, "Best practices for using webhooks", read 2026-12-01). `event` is X-GitHub-Event. `outcome` is `queued` when the delivery moved its request's waiting `pr_checks` job to now, else `ignored`; `request_id` is the request whose open pull request has the delivery's branch, when there is one, and `reason` says what was done, or why nothing was. A refused delivery (403, 400, 422) and a delivery while the receiver is off (404) write no row. The daily job `webhook_prune` deletes the rows older than 7 days (`DELIVERY_RETENTION`, `core/webhooks.py`): GitHub can redeliver "webhook deliveries that occurred in the past 3 days" (docs.github.com, "Redelivering webhooks", read 2026-12-01), and a redelivery past the rows only moves a waiting check once more.
+Migration 0015 (#783). One row is one delivery of the Git host's webhook that passed its signature check, kept by `provider` (`github` or `gitea`, CMAPI_GIT_PROVIDER) and `delivery_id` (X-GitHub-Delivery, which "will be the same as in the original delivery" on a redelivery: docs.github.com, "Best practices for using webhooks", read 2026-12-01). `event` is X-GitHub-Event. `outcome` is `queued` when the delivery moved its request's waiting `pr_checks` job to now, else `ignored`; `request_id` is the request whose open pull request has the delivery's branch, when there is one, and `reason` says what was done, or why nothing was. A refused delivery (403, 400, 422) and a delivery while the receiver is off (404) write no row. The daily job `webhook_prune` deletes the rows older than 7 days (`DELIVERY_RETENTION`, `core/webhooks.py`): GitHub can redeliver "webhook deliveries that occurred in the past 3 days" (docs.github.com, "Redelivering webhooks", read 2026-12-01), and a redelivery past the rows only moves a waiting check once more.
 
 ### `capacity_snapshots`
 
@@ -313,10 +313,10 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 
 ## The tables
 
-Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0014` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
+Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0015` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0014`. Tables: 17.
+Migration head: `0015`. Tables: 17.
 
 ### `admin_switches`
 

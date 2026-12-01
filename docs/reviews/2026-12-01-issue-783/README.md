@@ -12,7 +12,7 @@ that design, with the source it rests on. Every source was fetched on 2026-12-01
 | The route, no token, mounted beside `/api/v1/version` | `cmapi/src/cmapi/routers/webhooks.py`, `cmapi/src/cmapi/main.py` |
 | Verification, the provider seam, de-duplication, retention | `cmapi/src/cmapi/core/webhooks.py` |
 | `JobRepo.hasten`: a waiting job moved to now | `cmapi/src/cmapi/core/db/repo.py` |
-| Table `webhook_deliveries`, migration `0014` | `cmapi/src/cmapi/core/db/models.py`, `.../migrations/versions/0014_webhook_deliveries.py` |
+| Table `webhook_deliveries`, migration `0015` (revises #785's `0014`) | `cmapi/src/cmapi/core/db/models.py`, `.../migrations/versions/0015_webhook_deliveries.py` |
 | The daily job `webhook_prune` | `cmapi/src/cmapi/jobs/webhook_prune.py` |
 | Secret `cmapi-git-webhook`, `CMAPI_GIT_WEBHOOK_SECRET`, API only | `deploy/manifests/components/cmapi/20-api.yaml`, the chart (`git.webhook.*`), `deploy/secrets.sh --git-webhook` |
 | The tests, story #19's duplicate test among them | `cmapi/tests/service/test_git_webhook_783.py` |

@@ -5,8 +5,8 @@ is the host and its delivery ID, so a second delivery with the same ID (GitHub's
 nothing. The rows are deleted after core/webhooks.py DELIVERY_RETENTION by the worker's daily webhook_prune;
 `idx_webhook_received` serves that delete.
 
-Revision ID: 0014
-Revises: 0013
+Revision ID: 0015
+Revises: 0014
 Create Date: 2026-12-01
 """
 from __future__ import annotations
@@ -14,8 +14,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0014"
-down_revision = "0013"
+revision = "0015"
+down_revision = "0014"
 branch_labels = None
 depends_on = None
 
