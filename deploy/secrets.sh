@@ -3,7 +3,7 @@
 # one as an argument.
 #   deploy/secrets.sh (--issuer URL [--ca-file FILE] | --no-issuer-check) [--namespace cmapi] [--realm-namespace keycloak]
 #                     [--kubectl "oc --kubeconfig=..."] [--github-app-key FILE --github-app-id N --github-installation-id N]
-#                     [--no-ldap-bind] [--test-users]
+#                     [--no-ldap-bind] [--test-users] [--git-webhook]
 # The realm keeps the values it first imported and an import never overwrites them, so the copy in the Keycloak namespace
 # (cmapi-realm-secrets) is the authority for the four client secrets in cmapi-keycloak:
 #  - both copies absent and no realm import: generate one set, write the realm's copy first, then ours;
@@ -20,14 +20,18 @@
 # certificate, a router's 503 while Keycloak restarts, a 404 that is not Keycloak's) stops it too: "could not tell" is not "no realm".
 # --no-issuer-check is for a cluster with no Keycloak (kind); nothing defaults to it, so CRC cannot skip this by forgetting a flag.
 # --test-users writes cmapi-test-users once (ola, amy, opal), for the realm sync; it is never rotated.
+# --git-webhook writes cmapi-git-webhook once (key secret): the secret the Git host signs its webhook deliveries with, which
+# POST /api/v1/webhooks/git verifies (#783). Never rotated here, and never printed: docs/13 sets it on the host from the Secret.
+# An existing one is checked for its key on every run, with or without the flag.
 set -euo pipefail
-NS=cmapi; REALM_NS=keycloak; KEY=; APP_ID=; INST_ID=; KUBECTL=oc; LDAP_BIND=true; ISSUER=; CA_FILE=; ISSUER_CHECK=true; TEST_USERS=false
+NS=cmapi; REALM_NS=keycloak; KEY=; APP_ID=; INST_ID=; KUBECTL=oc; LDAP_BIND=true; ISSUER=; CA_FILE=; ISSUER_CHECK=true; TEST_USERS=false; GIT_WEBHOOK=false
 while [ $# -gt 0 ]; do case "$1" in
   --namespace) NS=$2; shift 2;; --realm-namespace) REALM_NS=$2; shift 2;; --kubectl) KUBECTL=$2; shift 2;;
   --github-app-key) KEY=$2; shift 2;; --github-app-id) APP_ID=$2; shift 2;; --github-installation-id) INST_ID=$2; shift 2;;
   --no-ldap-bind) LDAP_BIND=false; shift;;
   --issuer) ISSUER=$2; shift 2;; --ca-file) CA_FILE=$2; shift 2;; --no-issuer-check) ISSUER_CHECK=false; shift;;
   --test-users) TEST_USERS=true; shift;;
+  --git-webhook) GIT_WEBHOOK=true; shift;;
   *) echo "unknown argument $1" >&2; exit 2;; esac; done
 if [ "$ISSUER_CHECK" = true ] && [ -z "$ISSUER" ]; then echo "ERROR: --issuer is required (or --no-issuer-check on a cluster with no Keycloak)" >&2; exit 2; fi
 # The whole URL, and realm cmapi: a 404 for any other realm is also Keycloak's own, and would read as "cmapi is absent" and mint. A glob on the end would pass ?x=/realms/cmapi.
@@ -80,6 +84,7 @@ keys_of() { printf '%s' "$1" | python3 -c 'import json,sys; d=sys.stdin.read(); 
 ours=$(get "$NS" cmapi-keycloak); theirs=$(get "$REALM_NS" cmapi-realm-secrets)
 keys_existing=$(get "$NS" cmapi-keys)
 users_existing=$(get "$NS" cmapi-test-users)
+hook_existing=$(get "$NS" cmapi-git-webhook)
 if [ "$LDAP_BIND" = true ]; then
   lb_ours=$(get "$NS" cmapi-ldap-bind); lb_theirs=$(get "$REALM_NS" cmapi-ldap-bind)
 fi
@@ -111,6 +116,9 @@ if [ -n "$keys_existing" ]; then
   for k in cursorKey linkKey; do
     keys_of "$keys_existing" | grep -qx "$k" || { echo "ERROR: Secret $NS/cmapi-keys exists but lacks $k; it is never replaced automatically: fix or delete it by hand" >&2; exit 1; }
   done
+fi
+if [ -n "$hook_existing" ]; then
+  keys_of "$hook_existing" | grep -qx secret || { echo "ERROR: Secret $NS/cmapi-git-webhook exists but lacks secret; it is never replaced automatically: fix or delete it by hand" >&2; exit 1; }
 fi
 if [ "$LDAP_BIND" = true ]; then
   for pair in "$NS:$lb_ours" "$REALM_NS:$lb_theirs"; do
@@ -175,6 +183,15 @@ if [ "$TEST_USERS" = true ]; then
     printf 'ola %s\namy %s\nopal %s\n' "$(b64 "$(rnd)")" "$(b64 "$(rnd)")" "$(b64 "$(rnd)")" | apply_secret "$NS" cmapi-test-users
   else
     echo "cmapi-test-users: present, kept"
+  fi
+fi
+
+# The Git webhook's secret (#783). Generated once: the Git host holds a copy, so a new value would refuse every delivery.
+if [ "$GIT_WEBHOOK" = true ]; then
+  if [ -z "$hook_existing" ]; then
+    printf 'secret %s\n' "$(b64 "$(rnd)")" | apply_secret "$NS" cmapi-git-webhook
+  else
+    echo "cmapi-git-webhook: present with secret, kept"
   fi
 fi
 

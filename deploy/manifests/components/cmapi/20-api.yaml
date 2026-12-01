@@ -111,6 +111,10 @@ spec:
               valueFrom: {secretKeyRef: {name: cmapi-keys, key: linkKey}}
             - name: CMAPI_DIRECTORY_CLIENT_SECRET
               valueFrom: {secretKeyRef: {name: cmapi-keycloak, key: directoryClientSecret, optional: true}}
+            # The Git host's webhook secret (#783): optional. With no Secret cmapi-git-webhook the receiver answers 404 and the
+            # worker polls; deploy/secrets.sh --git-webhook writes it once, and docs/13 sets the same value on the host.
+            - name: CMAPI_GIT_WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: cmapi-git-webhook, key: secret, optional: true}}
             - name: CMAPI_CA_BUNDLE
               value: /etc/cmapi/ca/ca-bundle.crt
             - name: REQUESTS_CA_BUNDLE

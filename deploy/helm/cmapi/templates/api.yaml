@@ -63,6 +63,9 @@ spec:
               value: "8080"
             - name: CMAPI_METRICS_PORT
               value: "9090"
+            # The Git host's webhook secret (#783): optional; without the Secret the receiver answers 404 and the worker polls.
+            - name: CMAPI_GIT_WEBHOOK_SECRET
+              valueFrom: {secretKeyRef: {name: {{ .Values.git.webhook.secretName }}, key: secret, optional: true}}
             {{- include "cmapi.commonEnv" . | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}

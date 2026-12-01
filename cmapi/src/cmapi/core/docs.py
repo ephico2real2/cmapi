@@ -104,6 +104,10 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
     "on-behalf-of-required": (422, "A service client must name the person"),
     "not-eligible": (403, "Not in an approving group still needed"),
+    "webhook-signature-invalid": (403, "X-Hub-Signature-256 is missing, or is not the HMAC-SHA256 of the body with this instance's "
+                                       "webhook secret"),
+    "webhook-not-configured": (404, "This instance has no Git webhook secret, so its receiver is off; the worker polls the pull "
+                                    "requests instead"),
     "precondition-required": (428, "If-Match is required on a change"),
     "idempotency-key-required": (400, "Idempotency-Key header is required on writes"),
     "invalid-cursor": (400, "The cursor is not valid"),
@@ -292,14 +296,16 @@ TAG_GROUPS: tuple[str, ...] = ("Namespaces and metadata", "Access", "Capacity an
                                "Operations", "Admin")
 
 
-# The "core" plugin has two routers (routers/me.py and routers/health.py), so its metadata is here, once.
+# The "core" plugin has three routers (routers/me.py, routers/health.py and routers/webhooks.py), so its metadata is here, once.
 CORE: dict[str, str] = {"version": __version__, "group": "Operations",
                         "description": "The instance itself: who the caller is and what the caller can do, the clusters "
                                        "that the instance knows, the rules of a new namespace's labels and annotations, "
-                                       "and the version of the running build."}
+                                       "the version of the running build, and the receiver of the Git host's webhook."}
 
 
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The attribute of an endpoint that names the model of the body it reads as bytes (DocumentedRouter.read, raw_body).
+RAW_BODY = "__cmapi_raw_body__"
 
 
 def refuse_dry_run(request: Request) -> None:
@@ -337,7 +343,7 @@ class DocumentedRouter(APIRouter):
 
     def _register(self, method: str, path: str, *, summary: str, permission: str | None, problems: Sequence[str],
                   response_model: Any, status_code: int, returns: str, extra: dict[str, Any], media_type: str | None = None,
-                  dry_run_model: Any = None) -> Callable:
+                  dry_run_model: Any = None, raw_body: type[BaseModel] | None = None) -> Callable:
         unknown = [p for p in problems if p not in PROBLEMS]
         if unknown:
             raise RuntimeError(f"{self.plugin} {method} {path}: unregistered problems {unknown}")
@@ -383,6 +389,12 @@ class DocumentedRouter(APIRouter):
                 kwargs["response_class"] = Response
             if dry_run_model is not None:
                 responses[200] = {"model": dry_run_model, "description": DRY_RUN_RETURNS}
+            if raw_body is not None:
+                # A body that the route reads as bytes, because it verifies a signature over them (the Git webhook, #783): FastAPI
+                # has no body parameter to document it, so the model is named here and build_openapi adds its schema.
+                x["requestBody"] = {"required": True, "description": inspect.getdoc(raw_body) or "",
+                                    "content": {"application/json": {"schema": {"$ref": f"#/components/schemas/{raw_body.__name__}"}}}}
+                setattr(fn, RAW_BODY, raw_body)
             # A GET answers HEAD on its own route (#605), declared here where the route is made. Since FastAPI 0.137.0 each
             # app that includes this router serves this route object, so HEAD added per app reached the other apps of the
             # process (main.py, _serve_head_with_get; #654 review).
@@ -391,13 +403,15 @@ class DocumentedRouter(APIRouter):
         return deco
 
     def read(self, path: str, *, summary: str, permission: str | None, returns: str, problems: Sequence[str] = (),
-             response_model: Any = None, method: str = "GET", media_type: str | None = None, **extra: Any) -> Callable:
-        """`returns` describes the 200 answer: what the caller gets back."""
+             response_model: Any = None, method: str = "GET", media_type: str | None = None,
+             raw_body: type[BaseModel] | None = None, **extra: Any) -> Callable:
+        """`returns` describes the 200 answer: what the caller gets back. `raw_body` documents the JSON body of a route that reads
+        it as bytes (`await request.body()`); its fields are checked as a body model's are."""
         if response_model is None and media_type is None:
             raise RuntimeError(f"{self.plugin} {method} {path}: a read needs a response_model or a media_type")
         return self._register(method, path, summary=summary, permission=permission, problems=problems,
                               response_model=response_model, status_code=200, returns=returns, extra=extra,
-                              media_type=media_type)
+                              media_type=media_type, raw_body=raw_body)
 
     def write(self, path: str, *, summary: str, permission: str, problems: Sequence[str] = (),
               response_model: Any, method: str = "POST", status_code: int = 202, dry_run_model: Any = None,
@@ -473,6 +487,8 @@ def check_documented(app: FastAPI) -> None:
         if route.body_field is not None:
             for m in _models_in(route.body_field.field_info.annotation):
                 problems.extend(_undocumented_fields(m, seen))
+        if (raw := getattr(route.endpoint, RAW_BODY, None)) is not None:
+            problems.extend(_undocumented_fields(raw, seen))
         for response in route.responses.values():            # the 200 of a dry run
             for m in _models_in(response.get("model")):
                 problems.extend(_undocumented_fields(m, seen))
@@ -646,6 +662,7 @@ def build_openapi(app: FastAPI, plugins: dict[str, DocumentedRouter], base_url: 
                        servers=app.servers)
     spec["x-tagGroups"] = [{"name": g, "tags": names} for g in TAG_GROUPS
                            if (names := [n for n, r in sorted(plugins.items()) if r.group == g])]
+    _document_raw_bodies(spec, app)
     if metadata is not None:
         # Before the curl samples, which take the body from the examples that this sets (#334).
         _document_metadata(spec, metadata, instance)
@@ -951,6 +968,18 @@ def _with_type_base(node: Any, problem_base: str) -> Any:
     if isinstance(node, str) and node.startswith(BASE):
         return problem_base + node[len(BASE):]
     return node
+
+
+def _document_raw_bodies(spec: dict[str, Any], app: FastAPI) -> None:
+    """The schema of each body that a route reads as bytes (DocumentedRouter.read, raw_body), with the models it holds, in
+    components, where its requestBody names it."""
+    schemas = spec.setdefault("components", {}).setdefault("schemas", {})
+    for route in api_routes(app):
+        if (model := getattr(route.endpoint, RAW_BODY, None)) is not None:
+            schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
+            for name, sub in schema.pop("$defs", {}).items():
+                schemas.setdefault(name, sub)
+            schemas.setdefault(model.__name__, schema)
 
 
 def _document_validation_problem(spec: dict[str, Any]) -> None:

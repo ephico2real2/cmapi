@@ -13,6 +13,8 @@ then CMAPI_WRITE_CONTRACT=1 with test_api_docs.py (the examples are in the OpenA
 from __future__ import annotations
 
 import copy
+import hashlib
+import hmac
 import json
 import os
 import re
@@ -37,8 +39,9 @@ class Recorder:
         self.operation_problems: dict[str, dict[str, Any]] = {}
 
     def call(self, op: str, method: str, path: str, who: tuple[str, dict] | None, *, json_body: Any = None,
-             headers: dict[str, str] | None = None, key: bool = False, keep: bool = True):
-        """One call. The token never goes into a sample: the Authorization header is recorded as `Bearer $TOKEN`."""
+             headers: dict[str, str] | None = None, key: bool = False, keep: bool = True, content: bytes | None = None):
+        """One call. The token never goes into a sample: the Authorization header is recorded as `Bearer $TOKEN`. `content` is a
+        body sent as these bytes, for a call whose headers sign the exact bytes (the Git webhook, #783); it is recorded as JSON."""
         sent = dict(headers or {})
         if key:
             sent["Idempotency-Key"] = str(uuid.uuid4())
@@ -46,7 +49,11 @@ class Recorder:
         if who is not None:
             real["Authorization"] = f"Bearer {self.keys.token(who[0], **who[1])}"
             sent = {"Authorization": "Bearer $TOKEN", **sent}
-        r = self.client.request(method, path, json=json_body, headers=real)
+        if content is not None:
+            json_body = json.loads(content)
+            r = self.client.request(method, path, content=content, headers={"Content-Type": "application/json", **real})
+        else:
+            r = self.client.request(method, path, json=json_body, headers=real)
         kind = r.headers.get("content-type", "").split(";")[0]
         body: Any = r.json() if kind.endswith("json") else r.text
         sample = {"request": {"method": method, "path": path, "headers": sent, **({"body": json_body} if json_body is not None else {})},
@@ -501,6 +508,19 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("operations_cancel", "POST", f"{op_url}:cancel", opal)                                     # 409 ended
     rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
              json_body={"template": "tier-rerender", "parameters": {}})                                  # 422 unknown template
+
+    # ---- the Git host's webhook (#783): off with no secret, a signature that is not the body's, and a delivery that is received
+    run = json.dumps({"action": "completed", "repository": {"full_name": git.repository},
+                      "workflow_run": {"event": "pull_request", "head_branch": "cmapi/CRC/req-20261201-0001",
+                                       "head_repository": {"full_name": git.repository}}}).encode()
+    delivery = {"X-GitHub-Delivery": "72d3162e-cc78-11e3-81ab-4c9367dc0958", "X-GitHub-Event": "workflow_run"}
+    signed = {**delivery, "X-Hub-Signature-256": "sha256=" + hmac.new(b"sample-secret", run, hashlib.sha256).hexdigest()}
+    rec.call("core_git_webhook", "POST", "/api/v1/webhooks/git", None, content=run, headers=signed)         # 404 off
+    ctx.settings.git_webhook_secret = "sample-secret"
+    rec.call("core_git_webhook", "POST", "/api/v1/webhooks/git", None, content=run,
+             headers={**delivery, "X-Hub-Signature-256": "sha256=" + "0" * 64})                              # 403 not the body's
+    received = rec.call("core_git_webhook", "POST", "/api/v1/webhooks/git", None, content=run, headers=signed)
+    assert received.status_code == 200 and received.json()["outcome"] == "ignored", received.text
 
     data = {"operations": dict(sorted(rec.operations.items())), "problems": dict(sorted(rec.problems.items())),
             "operationProblems": dict(sorted(rec.operation_problems.items()))}
