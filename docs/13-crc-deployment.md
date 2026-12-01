@@ -977,7 +977,7 @@ create webhooks in that repository" (docs.github.com, "Creating webhooks", read 
 `content_type` must be `json`: GitHub's default is `form` ("Supported values include json and form. The default is form",
 docs.github.com, "REST API endpoints for repository webhooks", read 2026-12-01), and cmapi answers a form body 422
 `validation-failed`. The two events are the ones the worker's check reads; GitHub advises "You should only subscribe to the
-webhook events that you need". On Gitea, which signs with the same header, the form takes the same URL, secret and events.
+webhook events that you need".
 
 **Check it.** GitHub sends a `ping` when the hook is created. Its answer, under the hook's Recent Deliveries, is 200 with
 `"outcome": "ignored"`. A 403 `webhook-signature-invalid` means the two secrets differ; a 404 `webhook-not-configured` means
