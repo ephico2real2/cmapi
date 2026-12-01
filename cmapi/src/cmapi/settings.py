@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     git_ca_bundle: Path | None = Field(default=None, description="PEM bundle trusted for the Git host alone; default: ca_bundle's trust. "
                                        "On CRC the image's system bundle, since cmapi-trust holds only Keycloak's private CA (#97)")
 
+    git_webhook_secret: str = Field(default="", description="The secret of the Git host's webhook, from Secret cmapi-git-webhook: "
+                                    "POST /api/v1/webhooks/git verifies each delivery's HMAC-SHA256 with it. Empty: the receiver is "
+                                    "off and answers 404 webhook-not-configured (#783)")
+
     cursor_key: str = Field(default="", description="HMAC key signing list cursors; generated per instance")
     link_key: str = Field(default="", description="HMAC key signing email approval links")
 

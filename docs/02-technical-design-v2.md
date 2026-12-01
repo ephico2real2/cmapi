@@ -2128,7 +2128,7 @@ None of the earlier designs covered these; each is small, but launching without 
 | Piece | Why it is needed | Approach |
 | --- | --- | --- |
 | Status worker | Requests must move from pr\_open to synced without a user polling Git | Async worker on the jobs table (SELECT … FOR UPDATE SKIP LOCKED); runs in the same image with a different command |
-| Git webhook receiver | Polling alone is slow and rate-limited | POST /api/v1/webhooks/git with signature check; enqueues sync\_pr\_state |
+| Git webhook receiver | Polling alone is slow and rate-limited | POST /api/v1/webhooks/git with signature check; enqueues sync\_pr\_state. *Built (#783): sync\_pr\_state is the job pr\_checks. A delivery whose `X-Hub-Signature-256` verifies moves the request's waiting pr\_checks to now, in the transaction that records its `X-GitHub-Delivery` in webhook\_deliveries; the same ID again does nothing and answers 200. Polling stays the fallback. Off (404) with no secret; a bad signature is 403. The decisions and sources: docs/reviews/2026-12-01-issue-783/README.md* |
 | ArgoCD status watcher | Merged is not done; synced is | Poll the cluster's root Application every 30 s while a request is merged |
 | Idempotency and per-object lock | Retries and double clicks must not open two PRs | Idempotency-Key + the partial unique index in Schemas |
 | Drift detection | Someone edits a cluster by hand | GET /namespaces/{ns}/drift plus a drift\_detected event when the Application is OutOfSync with no open request |
@@ -2317,6 +2317,7 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 | prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`). A gitops change: the full-plan read, until each removed object is gone | 2 |
 | git\_cleanup | A final state, or merged | Closes a PR left open, deletes the branch with a lease, removes the worktree | 2 |
 | git\_reconcile | Every 15 minutes | PRs and branches a crashed worker left | 2 |
+| webhook\_prune | Daily | Deletes the Git webhook's delivery IDs older than 7 days; GitHub redelivers deliveries of the past 3 days (#783) | 2 |
 
 **Git delivery (#286).** The worker's two layers, the request's states in both modes, and one request in apply mode. The decisions are in `docs/reviews/2026-11-15-issue-286/README.md`.
 

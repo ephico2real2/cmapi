@@ -44,7 +44,8 @@ MEDIA_TYPES = ("application/json", "text/csv")
 SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
 VERBS = {"Adopt", "Approve", "Cancel", "Change", "Confirm", "Create", "Delete", "Export", "Extend", "Get", "Give", "List", "Pause",
-         "Place", "Probe", "Reject", "Remove", "Resume", "Retry", "Revert", "Run", "Search", "Start"}         # Place, Run: #21
+         "Place", "Probe", "Receive", "Reject", "Remove", "Resume", "Retry", "Revert", "Run", "Search",
+         "Start"}         # Place, Run: #21; Receive: #783
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
 # S7: the reads that answer 304 to a matching If-None-Match (routers/me.py, plugins/capacity/router.py).

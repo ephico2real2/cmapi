@@ -2432,6 +2432,10 @@ try {
     await changeCard(page).getByRole("button", { name: "Plan change" }).click();
   };
 
+  // The stand-in answers the dry run with the recorded one (standin.mjs, planUpdate), whose capacity fractions differ from one
+  // recording to the next: the samples test holds them by shape only (#792). So they are read from it, rounded as plan.ts does.
+  const recordedCapacity = SAMPLES.operations["namespaces_update_namespace:dryRun"].response.body.capacity;
+  const recordedPct = { cpu: `${Math.round(recordedCapacity.cpu * 100)}%`, memory: `${Math.round(recordedCapacity.memory * 100)}%` };
   await check("12 Quotas change: the plan's checks and approval, then a submit of exactly the planned body with If-Match and an Idempotency-Key; the same size plans nothing", async () => {
     const { context, page, errors } = await quotaFresh();
     await manage(page, target);
@@ -2464,7 +2468,8 @@ try {
     assert.deepEqual({ query: dry.query, ifMatch: dry.ifMatch, key: dry.key, body: dry.body },
       { query: { dryRun: "true" }, ifMatch: `"${etag}"`, key: null, body: { tier: "medium", justification: "Load test next sprint" } }, "the dry run: the etag of GET as If-Match, and no key");
     assert.deepEqual((await changeCard(page).locator("li").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), [
-      "✓ Environment served dev in [rnd, dev]", `✓ If-Match matches the current ETag ${etag}`, `✓ Capacity on ${target.clusterId} fits on fresh data · cpu 13% · memory 10% · binds on cpu`,
+      "✓ Environment served dev in [rnd, dev]", `✓ If-Match matches the current ETag ${etag}`,
+      `✓ Capacity on ${target.clusterId} fits on fresh data · cpu ${recordedPct.cpu} · memory ${recordedPct.memory} · binds on cpu`,
       "! New quota vs 14-day peak insufficient data", "! Approval dev-change"
     ], "the recorded plan: the test instance has no usage source (#310)");
     const update = SAMPLES.operations.namespaces_update_namespace.response.body;

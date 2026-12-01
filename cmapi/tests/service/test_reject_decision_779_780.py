@@ -20,7 +20,7 @@ from sqlalchemy import func, select
 
 import conftest
 from cmapi.core.approvals import ApprovalLedger, Requirement, Slot
-from cmapi.core.db import Database
+from cmapi.core.db import REQUIRED_REVISION, Database
 from cmapi.core.db.models import ApprovalRow, AuditEventRow, RequestEventRow
 from cmapi.core.docs import problem_example
 from cmapi.core.errors import Problem
@@ -188,7 +188,7 @@ def test_a_database_at_0013_is_behind_this_code(monkeypatch):
     db = Database(conftest.DB_URL)
     monkeypatch.setattr(db, "schema_version", lambda: "0013")
     try:
-        assert db.schema_status() == "behind: at 0013, needs 0014"
+        assert db.schema_status() == f"behind: at 0013, needs {REQUIRED_REVISION}"   # 0015 since #783
     finally:
         db.engine.dispose()
 

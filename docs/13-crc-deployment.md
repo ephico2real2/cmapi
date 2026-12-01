@@ -949,6 +949,45 @@ env -u HELM_KUBEAPISERVER -u HELM_KUBETOKEN -u HELM_KUBECAFILE -u HELM_KUBEINSEC
 
 The first command deletes the 31 policies by the names in the files, and nothing else. The second removes Kyverno; the chart's pre-delete hook removes its webhooks first. It clears every `HELM_KUBE*` variable, as `deploy/kind-import/common.sh` does: Helm lets `HELM_KUBEAPISERVER` and its peers override `--kubeconfig` and `--kube-context`, so an inherited one could aim the uninstall at another cluster (OB3, PR #433). `down.sh` needs neither: it deletes the whole cluster.
 
+## The Git webhook (optional, #783)
+
+The worker polls each open pull request every `delivery.pollInterval`. `POST /api/v1/webhooks/git` makes the poll run at once
+when the Git host reports a change: a pull request closed, reopened or pushed to, or a CI workflow run completed. Polling stays
+the fallback, so the webhook is optional. It is off on CRC: GitHub delivers from its own servers, and `apps-crc.testing` is
+a name of this Mac's CRC that they cannot reach. An instance whose public URL the host reaches turns it on in three steps,
+with `CMAPI_PUBLIC_URL` set to instance.yaml `publicUrl` and `CMAPI_CONFIG_REPO` to the `owner/name` of the cluster-configs
+repository, and `gh` signed in as an owner of it: "You must be a repository owner or have admin access in the repository to
+create webhooks in that repository" (docs.github.com, "Creating webhooks", read 2026-12-01).
+
+```bash
+( set -euo pipefail
+  # 1. The secret, written once into Secret cmapi-git-webhook (key secret). No value is printed or passed as an argument.
+  deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file "$CMAPI_CRC_CA" --git-webhook
+  # 2. The API reads the Secret when it starts; started without it, the receiver answers 404 webhook-not-configured.
+  oc rollout restart deployment/cmapi-api -n cmapi && oc rollout status deployment/cmapi-api -n cmapi --timeout=300s
+  # 3. The same secret on the host: read from the Secret into the request body on stdin, never into an argument or a file.
+  oc get secret cmapi-git-webhook -n cmapi -o jsonpath='{.data.secret}' | base64 -d \
+    | python3 -c 'import json,sys; print(json.dumps({"name": "web", "active": True, "events": ["pull_request", "workflow_run"],
+        "config": {"url": sys.argv[1], "content_type": "json", "insecure_ssl": "0", "secret": sys.stdin.read()}}))' \
+        "$CMAPI_PUBLIC_URL/api/v1/webhooks/git" \
+    | gh api --method POST "repos/$CMAPI_CONFIG_REPO/hooks" --input - >/dev/null
+)
+```
+
+`content_type` must be `json`: GitHub's default is `form` ("Supported values include json and form. The default is form",
+docs.github.com, "REST API endpoints for repository webhooks", read 2026-12-01), and cmapi answers a form body 422
+`validation-failed`. The two events are the ones the worker's check reads; GitHub advises "You should only subscribe to the
+webhook events that you need".
+
+**Check it.** GitHub sends a `ping` when the hook is created. Its answer, under the hook's Recent Deliveries, is 200 with
+`"outcome": "ignored"`. A 403 `webhook-signature-invalid` means the two secrets differ; a 404 `webhook-not-configured` means
+the API started without the Secret (step 2). Each delivery is logged as `git_webhook` and counted in
+`cmapi_git_webhook_deliveries_total{outcome}`; one that moved a waiting check writes the request event `git_webhook`.
+
+**Rotate it.** Delete the Secret, write it again with step 1, restart the API, and set the new value on the host with
+`PATCH repos/$CMAPI_CONFIG_REPO/hooks/<id>/config` in the same way. Deliveries signed with the old value between the two are
+refused 403 and are redelivered from the host's Recent Deliveries; polling covers them meanwhile.
+
 ## Trying it without CRC
 
 `deploy/kind-test.sh` runs the components on a `cmapi-test` kind cluster on Podman, and the tests in `.github/workflows/ci.yml`, job `manifests`, hold the rest. Never run a kind cluster during a CRC step: `preflight` stops on one, and `deploy/kind-import/down.sh` deletes the long-lived one (above).
