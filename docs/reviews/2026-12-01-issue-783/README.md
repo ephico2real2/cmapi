@@ -92,6 +92,40 @@ argument: "You must be a repository owner or have admin access in the repository
 (https://docs.github.com/en/webhooks/using-webhooks/creating-webhooks), and `content_type` must be `json`, since "The default
 is form" (https://docs.github.com/en/rest/repos/webhooks).
 
+## What the review changed
+
+Reviewer 1 was Codex (gpt-6.2-astra, xhigh) and reviewer 2 was Fable; the tests are in `test_git_webhook_783.py`.
+
+**R1. The receiver reads the request under its row lock.** `receive` chose the request with a plain `SELECT`, so a delivery
+that arrived while `:cancel` held the row still saw `pr_open`: it moved the check and wrote a `git_webhook` event for a
+request that was cancelled by then. The `SELECT` is now `FOR UPDATE`, the lock that `:cancel` and `RequestRepo.move` take.
+"The search condition of the command (the WHERE clause) is re-evaluated to see if the updated version of the row still
+matches the search condition" (https://www.postgresql.org/docs/16/transaction-iso.html, 13.2.1, read 2026-12-01), so the
+delivery waits and then finds no open request. The order is the request's row, then the job's. A worker that runs a job may
+take them in the other order, but `hasten` never matches a job that a worker holds (a held job is due and leased; `hasten`
+wants one that is not due and not leased), so the receiver never waits for a job's row and the two cannot deadlock.
+`test_cancellation_wins_before_the_receiver_matches_the_request`.
+
+**R2. A check that retries after an error is not moved.** `JobRepo.hasten` moved any pending `pr_checks` that was not due,
+and a check that failed on a Git host outage is one too: it waits the worker's backoff (5, 15, 45 and 135 s between its five
+attempts, 200 s in all) and each run spends one attempt. Four deliveries during an outage spent the four attempts left at
+once, and the request was `failed` and its pull request closed. `hasten` now moves only a job with no attempt
+spent, which is the check that waits for CI (`_wait_for_ci` sets `attempts` to 0).
+`test_a_delivery_does_not_hurry_a_check_that_backs_off_after_an_error`; on the PR head it ended with the request `failed`.
+
+**R3. Signed text that PostgreSQL cannot store.** A signed payload whose `action`, `full_name`, `ref`, `head_branch` or
+`workflow_run.event` held U+0000 or a lone surrogate was answered 500: the value went into the query, the reason or the
+event (#653 and #353 are the same refusal for the other routes). Such a member is now read as absent, so the delivery is
+`ignored`. The rest of the payload is not checked, since cmapi keeps none of it.
+`test_signed_text_that_postgresql_cannot_store_is_ignored_and_never_a_500`.
+
+**Not changed: the chart's `git.webhook.generate`.** Reviewer 1 asked to remove it, because a rendered manifest holds the
+value: "The --dry-run flag will output all generated chart manifests, including Secrets which can contain sensitive values"
+(https://helm.sh/docs/helm/helm_install/, read 2026-12-01). That is true of every Secret this chart writes
+(`templates/secrets.yaml`: the cursor and link keys, the Keycloak client secrets, the test users, the Git bot), with the same
+`lookup` and `randAlphaNum`, and the file's first comment records the decision for a renderer with no cluster. The option is
+off by default. It is a question about the chart's pattern, for its own issue, not a defect of this change.
+
 ## What the signature does not cover
 
 GitHub signs the body only. `X-GitHub-Delivery` and `X-GitHub-Event` are not signed, so someone who holds a signed body can
@@ -104,3 +138,23 @@ from the host to the front door, as every route does.
 check removed (`if inserted is None:` made `if False:`). It failed on the side effect, before the answer's word:
 `AssertionError: a duplicate does not move the waiting check`, the job's `run_after` moved from 18:57:26 to 18:52:26. With the
 check it passes. Measured on the service suite's PostgreSQL 16 (`127.0.0.1:55432`), macOS, 2026-12-01; not on CRC or kind.
+
+## The coordinator's ruling (2026-12-01)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (`codex-report.md`, no test run: its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`). The coordinator read every production hunk of reviewer 2's `final.diff`, applied it with `patch -p1 -F0` and
+found the six files byte-identical to reviewer 2's tested tree (`cmp`).
+
+| Finding | Ruling |
+|---|---|
+| R1 High: the chart's opt-in `git.webhook.generate` renders the secret | Not this PR's defect: `templates/secrets.yaml` generates its other Secrets the same way, a decision its lines 1-5 record. Filed chart-wide as #799 (Low) |
+| R1 Medium: `:cancel` races the request lookup | Accepted: the lookup takes the request's row lock (`with_for_update`). Premise checked: `hasten` never matches a job a worker holds, so the receiver never waits on a job row while holding the request |
+| R2 Medium: a delivery hurried a check in error backoff and spent its attempts | Accepted: `hasten` moves only a job with `attempts == 0`. Premise checked: `_wait_for_ci` sets `job.attempts = 0` (`jobs/pr_checks.py:198`) and `claim` adds one (`core/db/repo.py:302`) |
+| R1 Low, widened by R2: unstorable text in a signed payload was a 500 | Fixed: the members read go through `_text` (NUL and surrogates read as absent) |
+| R2 Low: a nested body past the parser's limit was a 500 | Fixed: `except (ValueError, RecursionError)`, now 422 |
+| R1 Low: a downgrade leaves the pending `webhook_prune` job | The codebase's pattern; filed as #800 (Low) |
+| 403 rather than 401 for a bad signature | Upheld (RFC 9110 §15.5.2 requires a WWW-Authenticate challenge; §15.5.4 fits) |
+
+Coordinator's run, on the patched branch: `tests/service/test_git_webhook_783.py` 20 passed (local PostgreSQL 16);
+`doc-citations --check` 0 problems. Reviewer 2 noted one refused command (`rm -rf` of its own scratch folder); it deleted nothing
+and used a new folder.

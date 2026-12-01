@@ -1081,25 +1081,25 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|306-306": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|362-362": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|365-365": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|366-366": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|369-369": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|374-374": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|377-377": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|378-378": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|381-381": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|384-384": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|387-387": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|398-398": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|401-401": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|403-403": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|406-406": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|85-85": [

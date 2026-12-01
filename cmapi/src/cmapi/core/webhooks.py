@@ -51,6 +51,7 @@ from cmapi.core.db.models import ChangeRequestRow, WebhookDeliveryRow
 from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
 from cmapi.core.errors import Problem
 from cmapi.core.lifecycle import State as S
+from cmapi.core.models import SURROGATE
 
 DELIVERY_RETENTION = timedelta(days=7)
 SIGNATURE_PREFIX = "sha256="
@@ -62,6 +63,14 @@ BY = "git-webhook"                 # the `by` of the request event that a delive
 Outcome = Literal["queued", "duplicate", "ignored"]
 
 
+def _text(value: Any) -> str:
+    """A member of the payload that the receiver reads as text: "" for anything that is not a string, and for a string that
+    PostgreSQL cannot store and the UTF-8 receipt cannot carry (U+0000, #653; a surrogate code point, #353). What is read goes
+    into a query, the delivery's reason and the request event, so a signed payload with such a member is read as one without
+    it, and ignored; before, it was a 500."""
+    return value if isinstance(value, str) and "\x00" not in value and not SURROGATE.search(value) else ""
+
+
 @dataclass(frozen=True)
 class Delivery:
     provider: str
@@ -71,7 +80,7 @@ class Delivery:
 
     @property
     def action(self) -> str:
-        return str(self.payload.get("action") or "")
+        return _text(self.payload.get("action"))
 
 
 @dataclass(frozen=True)
@@ -112,7 +121,7 @@ def verify_github(provider: str, secret: str, headers: Mapping[str, str], body: 
     event = _header(headers, "X-GitHub-Event", MAX_EVENT)
     try:
         payload = json.loads(body)
-    except ValueError:
+    except (ValueError, RecursionError):   # not JSON, not UTF-8, or nested past the parser's limit
         payload = None
     if not isinstance(payload, dict):
         raise Problem.unprocessable("validation-failed", "The delivery's body is not a JSON object: set the webhook's content "
@@ -129,7 +138,7 @@ def _obj(value: Any) -> dict[str, Any]:
 
 
 def _full_name(value: Any) -> str:
-    return str(_obj(value).get("full_name") or "").lower()
+    return _text(_obj(value).get("full_name")).lower()
 
 
 def head_branch(d: Delivery, repository: str) -> tuple[str | None, str]:
@@ -144,16 +153,17 @@ def head_branch(d: Delivery, repository: str) -> tuple[str | None, str]:
         head = _obj(_obj(d.payload.get("pull_request")).get("head"))
         if _full_name(head.get("repo")) != repo:
             return None, "the pull request's head is in another repository"
-        branch = str(head.get("ref") or "")
+        branch = _text(head.get("ref"))
         return (branch, "") if branch else (None, "the pull request has no head branch")
     if d.event == "workflow_run":
         run = _obj(d.payload.get("workflow_run"))
-        if d.action != "completed" or run.get("event") != "pull_request":
-            return None, (f"a workflow run {d.action or 'with no action'} on {run.get('event') or 'no event'}: only a completed "
+        started_by = _text(run.get("event"))
+        if d.action != "completed" or started_by != "pull_request":
+            return None, (f"a workflow run {d.action or 'with no action'} on {started_by or 'no event'}: only a completed "
                           "pull_request run changes what the PR check reads")
         if _full_name(run.get("head_repository")) != repo:
             return None, "the workflow run's head is in another repository"
-        branch = str(run.get("head_branch") or "")
+        branch = _text(run.get("head_branch"))
         return (branch, "") if branch else (None, "the workflow run has no head branch")
     return None, f"cmapi does not read {d.event} events"
 
@@ -173,12 +183,15 @@ def receive(s: Session, d: Delivery, repository: str) -> Receipt:
     request_id: str | None = None
     queued = False
     if branch:
+        # The row lock that :cancel and RequestRepo.move take: a request that is being cancelled is read after its commit, as
+        # cancelled (Read Committed checks the condition again), so no check is moved and no event written for it. The lock
+        # comes before the job's, and a job that a worker holds is never matched by hasten, so the two cannot wait on each other.
         request_id = s.scalar(select(ChangeRequestRow.request_id).where(
-            ChangeRequestRow.status == S.PR_OPEN.value, ChangeRequestRow.pr["branch"].astext == branch))
+            ChangeRequestRow.status == S.PR_OPEN.value, ChangeRequestRow.pr["branch"].astext == branch).with_for_update())
         if request_id is None:
             reason = f"no request with an open pull request has the branch {branch}"
         elif JobRepo(s).hasten("pr_checks", request_id) is None:
-            reason = f"no PR check of {request_id} is waiting: it runs now, or the checks are done"
+            reason = f"no PR check of {request_id} is waiting: it runs now, it retries after an error, or the checks are done"
         else:
             queued = True
             reason = f"{d.event} {d.action}: the PR check of {request_id} runs now"

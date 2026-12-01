@@ -17,15 +17,18 @@ import json
 import subprocess
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
+from queue import Queue
 
 import pytest
 import yaml
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from cmapi.core.db.models import JobRow, RequestEventRow, WebhookDeliveryRow
-from cmapi.core.db.repo import JobRepo, utcnow
+from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
+from cmapi.core.lifecycle import Event as E
 from cmapi.core.webhooks import DELIVERY_RETENTION, Delivery, receive, signature_matches
 from cmapi.jobs import HANDLERS, RECURRING
 from test_flow import NS, OLA, auth, run_jobs
@@ -187,6 +190,65 @@ def test_a_delivery_for_a_request_past_pr_open_does_not_move_it_back(hooked):
     assert len(pr_checks_jobs(ctx, rid)) == 1
 
 
+def test_cancellation_wins_before_the_receiver_matches_the_request(hooked):
+    client, ctx, git, kube, validator, keys = hooked
+    rid, branch = waiting_request(client, ctx, git, keys)
+    original_due = pr_checks_jobs(ctx, rid)[0].run_after
+    d = Delivery("github", "during-cancel", "pull_request", json.loads(body_of(git, "pull_request", branch, "closed")))
+    receiver_pid = Queue()
+
+    def deliver():
+        with ctx.db.session() as session:
+            receiver_pid.put(session.scalar(select(func.pg_backend_pid())))
+            return receive(session, d, git.repository)
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with ctx.db.session() as cancelling:
+            repo = RequestRepo(cancelling)
+            row = repo.get_for_update(rid)
+            repo.move(row, E.CANCEL, row.requester_username, actor_is_requester=True)
+            cancelling.flush()
+            receipt = pool.submit(deliver)
+            pid = receiver_pid.get(timeout=5)
+            deadline = time.monotonic() + 5
+            while not cancelling.scalar(text("SELECT pg_backend_pid() = ANY(pg_blocking_pids(:pid))"), {"pid": pid}):
+                assert time.monotonic() < deadline, "receiver did not reach the in-flight cancellation"
+                time.sleep(0.02)
+        assert receipt.result(timeout=5).outcome == "ignored"
+    assert pr_checks_jobs(ctx, rid)[0].run_after == original_due
+    assert events(ctx, rid, "git_webhook") == []
+
+
+def test_a_delivery_does_not_hurry_a_check_that_backs_off_after_an_error(hooked, monkeypatch):
+    """A check that failed on a Git host outage waits its backoff, and each run spends one of the worker's five attempts. A
+    delivery that moved it to now would spend them as fast as the host delivers, and fail a request (its pull request closed)
+    that the backoff would have carried past the outage. The check that waits for CI has spent no attempt (pr_checks,
+    _wait_for_ci), and that one alone is moved."""
+    import cmapi.worker as worker_mod
+
+    client, ctx, git, kube, validator, keys = hooked
+    monkeypatch.setattr(worker_mod, "BACKOFF", (300, 300, 300, 300, 300))   # not due again while the test posts
+    rid, branch = waiting_request(client, ctx, git, keys)
+    run = body_of(git, "workflow_run", branch, "completed")
+    assert post(client, run, "workflow_run", "backoff-0").json()["outcome"] == "queued", "the check that waits for CI is moved"
+    git.down = True
+    w = worker_mod.Worker(ctx, "w1", poll_seconds=0)
+    assert w.run_one()
+    [job] = pr_checks_jobs(ctx, rid)
+    assert job.attempts == 1 and job.done_at is None and job.run_after > utcnow() + timedelta(seconds=200), "it backs off"
+    answers = []
+    for n in range(1, worker_mod.MAX_ATTEMPTS):
+        answers.append(post(client, run, "workflow_run", f"backoff-{n}").json())
+        w.run_one()                     # the worker, between two deliveries: nothing is due while the check backs off
+    git.down = False
+    assert status(client, keys, rid) == "pr_open", "the deliveries did not spend the attempts of a check that backs off"
+    [after] = pr_checks_jobs(ctx, rid)
+    assert (after.attempts, after.run_after, after.done_at) == (1, job.run_after, None)
+    assert {a["outcome"] for a in answers} == {"ignored"}, answers
+    assert all("retries after an error" in a["reason"] for a in answers), answers
+    assert len(events(ctx, rid, "git_webhook")) == 1, "the one delivery that moved the waiting check"
+
+
 def test_two_deliveries_of_one_id_at_the_same_moment_move_the_check_once(hooked):
     """The insert takes the delivery's key in the transaction that moves the check: the second transaction waits on the first's
     uncommitted row, then finds it."""
@@ -267,7 +329,25 @@ def test_a_delivery_needs_its_id_and_event_and_a_json_object(hooked):
     form = b"payload=%7B%7D"
     r = post(client, form, "ping", "d-form")
     assert r.status_code == 422 and r.json()["code"] == "validation-failed" and "application/json" in r.json()["detail"], r.text
+    # Nested past the JSON parser's limit: json.loads raises RecursionError, which is not a ValueError, and it was a 500.
+    deep = post(client, b"[" * 100_000 + b"]" * 100_000, "ping", "d-deep")
+    assert deep.status_code == 422 and deep.json()["code"] == "validation-failed", deep.text
     assert deliveries(ctx) == 0
+
+
+def test_a_delivery_over_the_body_limit_is_413_and_its_signature_is_never_computed(hooked, monkeypatch):
+    """The receiver is inside the limit of every route (core/bodylimit.py, 1 MiB by default), so the HMAC is over at most that
+    many bytes. GitHub's own cap is higher, "Payloads are capped at 25 MB" (docs.github.com, "Webhook events and payloads", read
+    2026-12-01): a delivery between the two is refused, and the worker's poll reads the pull request instead."""
+    import cmapi.routers.webhooks as route
+
+    client, ctx, git, kube, validator, keys = hooked
+    verified = []
+    monkeypatch.setitem(route.RECEIVERS, ctx.settings.git_provider, lambda *a: verified.append(a))
+    body = json.dumps({"zen": "x" * ctx.cfg.max_request_body_bytes}).encode()
+    r = post(client, body, "ping", "d-large")
+    assert r.status_code == 413 and r.json()["code"] == "content-too-large", r.text
+    assert verified == [] and deliveries(ctx) == 0
 
 
 def test_an_event_cmapi_does_not_read_is_200_and_moves_nothing(hooked):
@@ -303,6 +383,34 @@ def test_an_event_cmapi_does_not_read_is_200_and_moves_nothing(hooked):
     assert job.run_after > utcnow() + timedelta(seconds=200)
     assert deliveries(ctx) == len(cases), "each verified delivery is recorded once, read or not"
     assert post(client, body_of(git, "ping", "", ""), "ping", "ignored-0").json()["outcome"] == "duplicate"
+
+
+@pytest.mark.parametrize("bad", ["\x00", "\ud800"], ids=["U+0000", "a lone surrogate"])
+def test_signed_text_that_postgresql_cannot_store_is_ignored_and_never_a_500(hooked, bad):
+    """PostgreSQL stores neither U+0000 nor a surrogate code point (#653, #353), and the receipt is UTF-8. The members that the
+    receiver reads go into a query, the delivery's reason and the request event: one that holds such text is read as absent."""
+    client, ctx, git, kube, validator, keys = hooked
+    rid, branch = waiting_request(client, ctx, git, keys)
+    repo = {"full_name": git.repository}
+    cases = [{"action": "closed" + bad, "repository": repo, "pull_request": {"head": {"ref": branch, "repo": repo}}},
+             {"action": "closed", "repository": {"full_name": git.repository + bad}},
+             {"action": "closed", "repository": repo, "pull_request": {"head": {"ref": branch + bad, "repo": repo}}},
+             {"action": "closed", "repository": repo,
+              "pull_request": {"head": {"ref": branch, "repo": {"full_name": "a/b" + bad}}}},
+             {"action": "completed", "repository": repo, "workflow_run": {"event": "push" + bad}},
+             {"action": "completed", "repository": repo,
+              "workflow_run": {"event": "pull_request", "head_branch": branch + bad, "head_repository": repo}}]
+    for n, payload in enumerate(cases):
+        event = "workflow_run" if "workflow_run" in payload else "pull_request"
+        r = post(client, json.dumps(payload).encode(), event, f"bad-text-{n}")
+        assert r.status_code == 200 and r.json()["outcome"] == "ignored", (n, r.status_code, r.text)
+    assert deliveries(ctx) == len(cases) and events(ctx, rid, "git_webhook") == []
+    [job] = pr_checks_jobs(ctx, rid)
+    assert job.run_after > utcnow() + timedelta(seconds=200)
+    # Such text in a member that the receiver does not read changes nothing: the delivery is read as any other.
+    unread = {"action": "completed", "repository": repo, "sender": {"login": "x" + bad},
+              "workflow_run": {"event": "pull_request", "head_branch": branch, "head_repository": repo, "name": bad}}
+    assert post(client, json.dumps(unread).encode(), "workflow_run", "bad-text-unread").json()["outcome"] == "queued"
 
 
 def test_the_webhook_takes_no_token_and_is_documented_as_such(hooked):
