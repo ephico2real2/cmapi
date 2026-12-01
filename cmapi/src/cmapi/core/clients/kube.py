@@ -79,6 +79,28 @@ class BadResponse(ValueError):
         self.path, self.status = path, status
 
 
+def json_object(r: httpx.Response, path: str, redact: Callable[[str], str] | None) -> dict[str, Any]:
+    """The JSON object of a successful answer, or BadResponse: a proxy's login page, a truncated body or a JSON list is the
+    cluster's answer, never a crash of the caller (#419).
+
+    The Content-Type is the one text of the server's that the error names. RFC 9110 §5.6.6 lets its parameters hold any
+    quoted string, so a proxy can echo the credential there: `redact` removes the caller's credential from the whole value,
+    and only then is it cut to 60 characters (docs/02 "Client rules", #803). None names no text of the server's, for an
+    answer that may hold a secret."""
+    try:
+        body = r.json()
+    except (ValueError, RecursionError) as exc:     # JSONDecodeError, UnicodeDecodeError; a body nested past the limit
+        if redact is not None:
+            content_type = redact(r.headers.get("content-type", "no content type"))[:60]
+            raise BadResponse(path, r.status_code, f"not JSON ({content_type})") from exc
+    else:
+        if not isinstance(body, dict):
+            raise BadResponse(path, r.status_code, f"a JSON {_JSON_TYPES.get(type(body), 'value')}, not an object")
+        return body
+    # Raising outside the handler also keeps the decode error, which holds the body, out of __context__.
+    raise BadResponse(path, r.status_code, "not JSON")
+
+
 def list_items(body: Mapping[str, Any], path: str, status: int) -> list[dict[str, Any]]:
     """The items of a list answer, or BadResponse (#421; docs/02 "Client rules": a 200 response without an items field is
     never read as an empty list). Every Kubernetes list type has `items` (API conventions, "Lists and Simple kinds"; the API
@@ -210,20 +232,9 @@ class KubeClient:
         # Raising outside the handler also keeps the raw diagnostic out of __context__.
         raise ClusterUnreachable("reader TokenRequest transport failed")
 
-    @staticmethod
-    def _object(r: httpx.Response, path: str, *, sensitive: bool = False) -> dict[str, Any]:
-        """The JSON object of a successful answer, or BadResponse: a proxy's login page, a truncated body or a JSON list
-        is the cluster's answer, never a crash of the caller (#419)."""
-        try:
-            body = r.json()
-        except (ValueError, RecursionError) as exc:     # JSONDecodeError, UnicodeDecodeError; a body nested past the limit
-            if not sensitive:
-                raise BadResponse(path, r.status_code, f"not JSON ({r.headers.get('content-type', 'no content type')[:60]})") from exc
-        else:
-            if not isinstance(body, dict):
-                raise BadResponse(path, r.status_code, f"a JSON {_JSON_TYPES.get(type(body), 'value')}, not an object")
-            return body
-        raise BadResponse(path, r.status_code, "not JSON")
+    def _object(self, r: httpx.Response, path: str, *, sensitive: bool = False) -> dict[str, Any]:
+        """`json_object` with this client's redaction; a sensitive answer's error names no text of the server's."""
+        return json_object(r, path, None if sensitive else self.redact)
 
     @staticmethod
     def _text(body: Mapping[str, Any], r: httpx.Response, path: str, *keys: str) -> str:
