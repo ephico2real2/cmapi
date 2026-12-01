@@ -95,7 +95,7 @@ def refused(refusal: Refusal, who: Identity) -> Problem:
 @contextmanager
 def team_request(c: AppContext, who: Identity, team: str | None) -> Iterator[None]:
     """The team's bucket: one token for each change request that a write opens for the team (the namespace's
-    cmapi.net/team, as the request records it), whoever sends it. Entered once the plan knows the team and before the
+    team label, metadata-keys.yaml teamKey, as the request records it), whoever sends it. Entered once the plan knows the team and before the
     request is recorded, around the transaction that records it; a dry run, a replay of an Idempotency-Key and a refused
     plan open no request and take no token. A transaction that ends in an error records no request, so its token is given
     back (#695 review)."""

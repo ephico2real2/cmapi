@@ -1,0 +1,47 @@
+diff --git a/cmapi/src/cmapi/core/tiers.py b/cmapi/src/cmapi/core/tiers.py
+index b6d6f68..cd03a76 100644
+--- a/cmapi/src/cmapi/core/tiers.py
++++ b/cmapi/src/cmapi/core/tiers.py
+@@ -741,8 +741,14 @@ class TierCatalog:
+         adopted quota without requests.cpu, moved to a tier). A short name (`cpu`, `memory`) is read with its long one,
+         the smaller of the two (binding_hard). A change that removes a bound, keeps it or raises it lowers nothing. Only
+         a lowered key can newly fall below what the pods request, so only a change with one reads their use
+-        (Pipeline.quota_used). This is for the use alone: compare's delta and percent still count an absent key as 0."""
++        (Pipeline.quota_used). This is for the use alone: compare's delta and percent still count an absent key as 0.
++
++        A first quota lowers nothing: when Git bounds no sizable key at all, the change sets the namespace's first quota,
++        which reads no usage and adds no approver (docs/01, "Thanos on onboarding": "Never queried while creating a
++        namespace or setting its first quota"; the #710 review, tests/service/test_first_quota_usage.py)."""
+         old, new = binding_hard(current_hard), binding_hard(new_hard)
++        if not any(_long_name(k) in old for k in self.sizable):
++            return []
+         return [k for k in self.sizable
+                 if (key := _long_name(k)) in new and (key not in old or qty(new[key]) < qty(old[key]))]
+ 
+diff --git a/cmapi/tests/core/test_quota_below_requested_256.py b/cmapi/tests/core/test_quota_below_requested_256.py
+index 03490df..e5ded06 100644
+--- a/cmapi/tests/core/test_quota_below_requested_256.py
++++ b/cmapi/tests/core/test_quota_below_requested_256.py
+@@ -123,7 +123,8 @@ def test_tighter_alias_in_the_target_is_a_decrease(cat, key, short, old, tighter
+     ({"requests.cpu": "2", "pods": "20"}, {"requests.cpu": "1", "pods": "20"}, ["requests.cpu"]),
+     ({"requests.cpu": "2", "pods": "20"}, {"requests.cpu": "2", "pods": "30"}, []),          # kept and raised
+     ({"requests.cpu": "2", "pods": "20"}, {"pods": "20"}, []),                               # a bound removed
+-    ({}, {"requests.cpu": "1", "pods": "20"}, ["requests.cpu", "pods"]),                     # no bound in Git is no limit
++    ({}, {"requests.cpu": "1", "pods": "20"}, []),                                           # a first quota (docs/01, #710)
++    ({"services.nodeports": "0"}, {"requests.cpu": "1", "pods": "20"}, []),                  # ... beside a quota of other keys
+     ({"pods": "20"}, {"requests.cpu": "1", "pods": "20"}, ["requests.cpu"]),                 # an adopted quota gains a bound
+     ({"pods": "20"}, {"cpu": "1", "pods": "20"}, ["requests.cpu"]),                          # ... by its short name
+     ({"requests.memory": "4Gi"}, {"requests.memory": "4Gi", "memory": "1Gi"}, ["requests.memory"]),   # a tighter short name
+diff --git a/docs/18-configuration.md b/docs/18-configuration.md
+index fbf0c54..c855cdd 100644
+--- a/docs/18-configuration.md
++++ b/docs/18-configuration.md
+@@ -804,7 +804,7 @@ A `when` line reads these facts. The names are fixed in the code. An unknown nam
+ | `plugin`, `action`, `environment`, `namespace`, `clusterId`, `reason`, `team`, `tier` | The request | `core/pipeline.py` |
+ | `tierChange` | `up`, `down`, `same`, `to-custom`, `from-custom` or `custom`. Set for a change of an existing namespace only | `TierCatalog.compare` |
+ | `quotaIncreasePct` | The largest increase of a sizable key, in percent. Set for a change of an existing namespace only | `QuotaChange.quota_increase_pct` |
+-| `quotaBelowRequested` | On a change of an existing namespace's quota (a plan, or a revert): the change lowers a sizable key's hard value below what the pods request now, so Kubernetes would refuse new pods (#256). The use is the `status.used` of the live ResourceQuota that Git's quota is, from the cluster's watch cache. A key that the change lowers and whose use cannot be read counts as below (fail closed): the watch has not listed, is stale (no good read for 30 minutes) or is refused (401, 403), or the live namespace has no matching unscoped quota or usable value for that key. A namespace that the watch does not hold has no pods. A key that Git's quota does not bound has no limit, so its first bound lowers it: an adopted quota without `requests.cpu`, moved to a tier. Its use is rarely readable, since a live quota reports `status.used` only for the keys it bounds, so such a change usually counts as below. Removing a bound or keeping or raising its value does not trigger this fact. The shipped rule adds one approver of `defaults.group` (approver-platform). When no true threshold reads the fact, cmapi adds that approver itself, with the reason "Quota below what pods request": the fact was always false before #256, so a file without the rule never answered it, and docs/01 says "A decrease below what pods already request is refused unless approver-platform approve". A rule that reads the fact is the site's answer and stands, with its group and its count, also `add: 0`, and also for a use that could not be read (`test_a_rule_that_reads_the_fact_is_the_sites_answer`, `cmapi/tests/core/test_quota_below_requested_256.py`). The use is read only for a change that lowers a sizable bound: a label change or a raise reads no watch. The planner logs `quota_used_unknown` when it cannot use the quota object | `Pipeline.quota_used`, `TierCatalog.lowered`, `TierCatalog.compare` |
++| `quotaBelowRequested` | On a change of an existing namespace's quota (a plan, or a revert): the change lowers a sizable key's hard value below what the pods request now, so Kubernetes would refuse new pods (#256). The use is the `status.used` of the live ResourceQuota that Git's quota is, from the cluster's watch cache. A key that the change lowers and whose use cannot be read counts as below (fail closed): the watch has not listed, is stale (no good read for 30 minutes) or is refused (401, 403), or the live namespace has no matching unscoped quota or usable value for that key. A namespace that the watch does not hold has no pods. A key that Git's quota does not bound has no limit, so its first bound lowers it: an adopted quota that bounds pods and not `requests.cpu`, moved to a tier. A first quota is not such a change: when Git bounds no sizable key at all, nothing is lowered and no use is read (docs/01, "Never queried while creating a namespace or setting its first quota", #710). Its use is rarely readable, since a live quota reports `status.used` only for the keys it bounds, so such a change usually counts as below. Removing a bound or keeping or raising its value does not trigger this fact. The shipped rule adds one approver of `defaults.group` (approver-platform). When no true threshold reads the fact, cmapi adds that approver itself, with the reason "Quota below what pods request": the fact was always false before #256, so a file without the rule never answered it, and docs/01 says "A decrease below what pods already request is refused unless approver-platform approve". A rule that reads the fact is the site's answer and stands, with its group and its count, also `add: 0`, and also for a use that could not be read (`test_a_rule_that_reads_the_fact_is_the_sites_answer`, `cmapi/tests/core/test_quota_below_requested_256.py`). The use is read only for a change that lowers a sizable bound: a label change or a raise reads no watch. The planner logs `quota_used_unknown` when it cannot use the quota object | `Pipeline.quota_used`, `TierCatalog.lowered`, `TierCatalog.compare` |
+ | `requestToPeakRatio` | On a change of an existing namespace's quota, with `usage` `ok`: the largest planned hard limit over the namespace's 14-day peak, of a resource the change raises (#310). Absent otherwise, so a rule that reads it adds nothing | `plan_usage`, `capacity/usage.py` |
+ | `usage` | On a change of an existing namespace's quota: `ok`, `insufficient-data` (no usage source, or under 80% of the window's samples) or `unavailable` (Thanos did not answer, or the cluster's import check found the reader without its own Thanos grants, #724). The shipped rule adds approver-platform on `usage == "unavailable"`. If the active policy has no matching usage threshold that adds that group, the planner supplies one platform slot (#310) | `plan_usage`, `capacity/usage.py` |
+ | `capacity`, `capacityFresh` | `fits`, `warn`, `exceeded` or `unknown`, and whether the data is fresh. `unknown`, not fresh, when the cluster has neither `simulatedCapacity` nor fresh counted node allocatable, no watch cache, ResourceQuotas not listed yet, ResourceQuota reads refused (401 or 403), or a ResourceQuota watch with no good read for 30 minutes (#393). What is committed comes from the cluster's quota ledger: per namespace the smallest unscoped managed quota, scoped quotas left out (#302). The check adds the capacity that open requests hold (`capacity_reservations`, #62): each request with an increase holds it from submit until it leaves the holding states, and a hold stops counting once the ledger shows its quota. Submit checks again under the cluster's lock and takes the hold in the same transaction, so a request that fit when planned but not beside a hold taken since is refused (`exceeded`) or decided on the new answer; the last `:approve` and a `:retry` from `failed` check again and answer 422 `capacity-exceeded` when the request no longer fits | `core/capacity_backend.py`, `core/capacity_ledger.py` |

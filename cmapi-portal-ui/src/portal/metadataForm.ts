@@ -88,6 +88,9 @@ export interface ExpiryRules {
 
 /** What the form reads from one answer of GET /api/v1/metadata-keys. */
 export interface MetaForm {
+  /** The label that names a namespace's team (metadata-keys.yaml teamKey, #258): labels.x-cmapi-team-key, which the answer
+   * leaves out when it is cmapi.net/team. POST /api/v1/capacity:place takes its value as `team`. */
+  teamKey: string;
   /** Inputs, then read-only fields, then optional inputs, for each kind; operator-only keys are not offered. */
   fields: MetaField[];
   /** A label value's syntax (labels.additionalProperties): Kubernetes' IsValidLabelValue, which cmapi checks first. */
@@ -124,7 +127,7 @@ type Json = Record<string, unknown>;
 export const KEYWORDS = {
   /** The members of the answer itself. */
   answer: { read: ["labels", "annotations", "x-cmapi-expiration"], ignored: {} },
-  map: { read: ["type", "properties", "required", "additionalProperties", "propertyNames", "x-cmapi-other-keys"], ignored: {} },
+  map: { read: ["type", "properties", "required", "additionalProperties", "propertyNames", "x-cmapi-other-keys", "x-cmapi-team-key"], ignored: {} },
   property: {
     read: ["type", "pattern", "allOf", "maxLength", "minLength", "enum", "title", "description", "examples", "readOnly", "x-cmapi-rule",
       "x-cmapi-derived-from", "x-cmapi-format", "x-cmapi-namespace-prefix", "x-cmapi-namespace-suffix", "x-cmapi-default-from",
@@ -295,7 +298,13 @@ export function fieldsOf(view: unknown): MetaForm {
     ];
     ordered.forEach((f, i) => fields.push({ ...f, id: `ns-${kind}-${i}` }));
   }
-  return { fields, labelValue, operatorOnlyLabels, operatorOnly, otherKeys, expiration: expirationOf(view), edits };
+  const teamKey = isObject(view.labels) ? textOf(view.labels["x-cmapi-team-key"]) : null;
+  return { fields, teamKey: teamKey ?? "cmapi.net/team", labelValue, operatorOnlyLabels, operatorOnly, otherKeys, expiration: expirationOf(view), edits };
+}
+
+/** The field of the team label, whose value placement ranks for and the create must carry; null when the form offers none. */
+export function teamFieldOf(form: MetaForm): MetaField | null {
+  return form.fields.find((f) => f.kind === "label" && f.key === form.teamKey) ?? null;
 }
 
 /** The key of a field's value in the form's state: a key can be a label and an annotation, each with its own value. */

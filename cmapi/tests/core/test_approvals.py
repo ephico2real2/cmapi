@@ -275,3 +275,72 @@ def test_a_requirement_with_a_fallback_keeps_slots_and_the_group_path():
            "autoApproval": {"enabled": True, "policies": [{"name": "p", "match": {"plugin": "namespaces", "actions": ["create"], "environments": ["*"]}}]}}
     req = ApprovalRules(raw, {"prod"}, group_path="/corp/{name}").decide(facts(), paused=True)
     assert req.slots and req.auto_fallback == "paused" and req.token_group("approver-prod") == "/corp/approver-prod"
+
+
+# ---- a rejection takes the checks of an approval and names its group (#779, #780)
+def test_a_rejection_takes_each_check_of_an_approval(rules):
+    req = rules.decide(facts())                                   # prod create: 1 from approver-prod
+    led = ApprovalLedger(req, requester_sub="sub-ola", client_owner_subs=frozenset({"sub-own"}))
+    for who, code in [(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER), "self-approval"),
+                      (person("own", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER), "self-approval"),
+                      (person("dan", groups={"/cmapi/app-cmapi-rbac-approver-qa"}, **APPROVER), "not-eligible"),
+                      (person("eve", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, roles={"cmapi-viewer"}), "forbidden")]:
+        with pytest.raises(Problem) as e:
+            led.reject(who)
+        assert e.value.code == code, who.username
+    with pytest.raises(Problem) as e:
+        led.reject(person("fay", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER), permitted=False)
+    assert e.value.code == "forbidden" and "requests:reject" in e.value.detail
+    assert led.reject(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER)) == "approver-prod"
+    assert led.entries == [] and not led.met                      # a rejection fills no slot
+
+
+def test_a_rejection_is_decided_for_the_group_still_needed(rules):
+    req = rules.decide(facts(action="update", quotaIncreasePct=150))      # 1 approver-prod + 1 approver-platform
+    led = ApprovalLedger(req, requester_sub="sub-ola")
+    prod = {"/cmapi/app-cmapi-rbac-approver-prod"}
+    assert not led.approve(person("bob", groups=prod, **APPROVER))
+    with pytest.raises(Problem) as e:                             # the prod seat is filled: another prod approver has no say
+        led.reject(person("cal", groups=prod, **APPROVER))
+    assert e.value.code == "not-eligible" and "approver-platform" in e.value.detail
+    with pytest.raises(Problem) as e:                             # the approval stands: its author does not veto it
+        led.reject(person("bob", groups=prod, **APPROVER))
+    assert e.value.code == "already-approved"
+    both = person("amy", groups=prod | {"/cmapi/app-cmapi-rbac-approver-platform"}, **APPROVER)
+    assert led.reject(both) == "approver-platform"
+
+
+def test_a_requester_rejects_where_self_approval_is_allowed(rules):
+    req = rules.decide(facts(environment="rnd", namespace="payments-rnd", tier="large"))
+    led = ApprovalLedger(req, requester_sub="sub-ola")
+    assert led.reject(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-platform"}, **APPROVER)) == "approver-platform"
+
+
+def test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open(rules):
+    """amy is in both groups and holds the prod seat only because approver-prod is the rule's first slot. Her approval can
+    move, so a prod approver can still complete the request, and can then reject it too: the answer does not hang on the
+    order of the slots. A rejection moves no approval, so a person of both groups is recorded for the group remaining() names."""
+    req = rules.decide(facts(action="update", quotaIncreasePct=150))      # 1 approver-prod + 1 approver-platform
+    prod, platform = req.token_group("approver-prod"), req.token_group("approver-platform")
+    people = [person("bob", groups={prod}, **APPROVER), person("cat", groups={platform}, **APPROVER),
+              person("cal", groups={prod, platform}, **APPROVER), person("dan", groups={"/cmapi/app-cmapi-rbac-approver-qa"}, **APPROVER)]
+
+    def ledger():
+        led = ApprovalLedger(req, requester_sub="sub-ola")
+        assert not led.approve(person("amy", groups={prod, platform}, **APPROVER))
+        assert led.remaining() == [{"group": "approver-platform", "needed": 1}]
+        return led
+
+    def refusal(act, who):
+        try:
+            act(who)
+        except Problem as e:
+            return e.code
+        return None
+
+    assert [(p.username, refusal(ledger().approve, p)) for p in people] == \
+        [(p.username, refusal(ledger().reject, p)) for p in people] == \
+        [("bob", None), ("cat", None), ("cal", None), ("dan", "not-eligible")]
+    led = ledger()
+    assert [led.reject(p) for p in people[:3]] == ["approver-prod", "approver-platform", "approver-platform"]
+    assert led.counted_for() == {"sub-amy": "approver-prod"} and len(led.entries) == 1      # no approval moved

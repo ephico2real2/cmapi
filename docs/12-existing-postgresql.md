@@ -162,6 +162,16 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   each create or update already in a reservation-holding state, so requests in flight keep their capacity after the upgrade.
   **The window:** while a 0010 pod still runs beside the 0011 schema, that pod ends requests without releasing their holds,
   so a hold can outlive its request by one term (it then expires and stops counting). Finish the rolling update promptly.
+- **`0014` (#780), a rejection is an approvals row.** It adds `approvals.decision`, NOT NULL with the constant default
+  `'approve'`, and the check `ck_approvals_decision`. PostgreSQL keeps such a default in the table's metadata and rewrites no
+  row (ALTER TABLE, Notes), so every existing row reads as an approval. The check scans `approvals` under the ACCESS EXCLUSIVE
+  lock of the same transaction. **The window:** a pod of the earlier release beside the 0014 schema still writes approvals
+  correctly (the default), but its ledger reads every row, so the view of a rejected request that it serves lists the
+  rejecter among the approvals. No decision depends on that list once a request is rejected. **Back to 0013:**
+  `cmapi-migrate 0013 --downgrade` refuses, and changes nothing, while a rejection is stored, because 0013's schema would read
+  it as an approval. Each rejection also has its `request.reject` audit event and its `rejected` request event. To give up
+  the rejections' approving groups on purpose, delete those rows (`DELETE FROM approvals WHERE decision = 'reject'`), then
+  run the downgrade again.
 
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.

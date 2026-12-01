@@ -415,7 +415,8 @@ class NamespaceCreate(RequestBody):
     placement_id: str | None = Field(default=None, description="The `placementId` of POST /api/v1/capacity:place: its hold "
                                                                "becomes this request's own. The placement must be active and "
                                                                "made for the path's cluster, its environment and the "
-                                                               "`cmapi.net/team` label sent here", examples=[None])
+                                                               "team label named by metadata-keys.yaml `teamKey` "
+                                                               "(`cmapi.net/team` by default)", examples=[None])
     on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
     justification: str | None = Field(default=None, description="Why the namespace is needed", examples=["Payments service dev namespace"])
 
@@ -653,7 +654,8 @@ class GitMetadata(Api):
 class NamespaceView(ClusterScoped):
     name: str = Field(description="Namespace name", examples=["payments-dev"])
     env: str | None = Field(description="Environment label", examples=["dev"])
-    team: str | None = Field(description="cmapi.net/team", examples=["payments"])
+    team: str | None = Field(description="The team: the label that metadata-keys.yaml names in `teamKey`, "
+                                         "`cmapi.net/team` by default", examples=["payments"])
     tier: str | None = Field(description="cmapi.net/tier", examples=["small"])
     labels: dict[str, str] = Field(description="Labels", examples=[{"cmapi.net/team": "payments"}])
     annotations: dict[str, str] = Field(description="Annotations", examples=[{"cmapi.net/team-dl": "payments-team@ephico2real.com"}])
@@ -753,7 +755,8 @@ class ExpirationRow(Api):
     name: str = Field(description="Namespace", examples=["sprint-dev"])
     cluster_id: str = Field(description="Cluster", examples=["CRC"])
     env: str | None = Field(description="Environment (`cmapi.net/env`)", examples=["dev"])
-    team: str | None = Field(description="Team (`cmapi.net/team`)", examples=["payments"])
+    team: str | None = Field(description="Team from the label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by "
+                                         "default)", examples=["payments"])
     app: str | None = Field(default=None, description="`cmapi.net/app`", examples=[None])
     created: date | None = Field(description="The day the namespace was created on the cluster (its creationTimestamp), UTC",
                                  examples=["2026-10-01"])
@@ -1229,8 +1232,9 @@ class PlacementConstraints(Api):
 
 class PlacementRequest(RequestBody):
     environment: str = Field(description="The environment of the new namespace: one this instance serves", examples=["dev"])
-    team: LabelValue | None = Field(default=None, description="The team the namespace is for: the create's `cmapi.net/team` "
-                                                              "label must be the same. Left out on an instance whose metadata "
+    team: LabelValue | None = Field(default=None, description="The team the namespace is for: the create's team label "
+                                                              "(metadata-keys.yaml `teamKey`, `cmapi.net/team` by default) "
+                                                              "must be the same. Left out on an instance whose metadata "
                                                               "keys have no team label; the cap of 3 active placements is then "
                                                               "the caller's own", examples=["payments"])
     tier: str = Field(default="small", description="A tier of GET /tiers, or custom", examples=["small"])

@@ -116,6 +116,7 @@
         }
       }
     },
+    "x-cmapi-team-key": "company.net/mnemonic",
     "required": [
       "name",
       "company.net/app-environment",

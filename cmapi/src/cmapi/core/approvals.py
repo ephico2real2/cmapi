@@ -140,7 +140,9 @@ class ApprovalRules:
 
         A request beyond its tier always gets an answer from a rule. When no threshold that reads a beyond-tier fact is true,
         one approver of defaults.group is added: an instance that removes the rule does not open the gate by accident. A
-        rule that means no extra approval says so with `add: 0`.
+        rule that means no extra approval says so with `add: 0`. A quota lowered below what the pods request, or lowered
+        while their use cannot be read (quotaBelowRequested, #256), gets its answer the same way: docs/01, "A decrease
+        below what pods already request is refused unless approver-platform approve".
         """
         out = []
         for expr, t in self.thresholds:
@@ -154,6 +156,13 @@ class ApprovalRules:
             # A site may still mount the policy shipped before live usage existed.
             out.append((Slot("approver-platform", 1, "Live usage unavailable"),
                         "live usage unavailable: +1 approver-platform", frozenset({"usage"})))
+        if facts.get("quotaBelowRequested") and not any("quotaBelowRequested" in names for _, _, names in out):
+            # The fact was always false before #256, so a file without the rule never answered it. A file that answers it,
+            # with any group or with `add: 0`, is the site's policy and stands, also for a use that could not be read.
+            g = self.defaults["group"]
+            out.append((Slot(g, 1, "Quota below what pods request"),
+                        f"quota below what pods request, and no rule reads quotaBelowRequested: +1 {g}",
+                        frozenset({"quotaBelowRequested"})))
         if facts.get("beyondTier") and not any(names & BEYOND_FACTS for _, _, names in out):
             g = self.defaults["group"]
             out.append((Slot(g, 1, "Value beyond the tier"), f"beyond the tier, and no rule reads beyondTier: +1 {g}",
@@ -365,20 +374,45 @@ class ApprovalLedger:
             ok = relay_permitted if relay_permitted is not None else "approvals:relay" in builtin_permissions(relay)
             if not ok:
                 raise Problem.forbidden("Relay client lacks approvals:relay")
-        ok = permitted if permitted is not None else "requests:approve" in builtin_permissions(approver)
-        if not ok:
-            raise Problem.forbidden("Missing permission requests:approve for this environment")
-        if approver.sub in {e["sub"] for e in self.entries}:
-            raise Problem.conflict("already-approved", "This person already approved the request")
-        if approver.sub in self.client_owner_subs or approver.sub == self.operation_starter_sub:
-            raise Problem.conflict("self-approval", "The operation starter or client owner cannot approve")
-        if approver.sub == self.requester_sub and not self.requirement.self_approval:
-            raise Problem.conflict("self-approval", "Requesters cannot approve their own request here")
         entry = {"sub": approver.sub, "username": approver.username, "groups": frozenset(approver.groups),
                  "comment": comment, "relayedBy": relay.client_id if relay else None}
-        if len(self._assign(self.entries + [entry])) <= len(self._assign(self.entries)):
-            raise Problem.forbidden(f"Not in an approving group still needed: "
-                                    f"{[r['group'] for r in self.remaining()]}", code="not-eligible")
+        self._eligible(approver, "approve", permitted, entry)
         self.entries.append(entry)
         return self.met
+
+    def reject(self, rejecter: Identity, *, permitted: bool | None = None) -> str:
+        """Checks a rejection as an approval is checked, and returns the approving group it is decided for (#779, #780).
+
+        permitted: whether the instance's role policy grants requests:reject in this request's environment; None falls back
+        to the built-in roles. The rejection fills no slot and is not added to the entries: one eligible rejection ends the
+        request. Who may reject is who may approve. The group is one that remaining() names when the person is in one,
+        because a rejection moves no approval; otherwise it is the group their approval would have counted for."""
+        entry = {"sub": rejecter.sub, "username": rejecter.username, "groups": frozenset(rejecter.groups)}
+        seat = self._eligible(rejecter, "reject", permitted, entry)
+        still_open = [r["group"] for r in self.remaining() if self.requirement.token_group(r["group"]) in rejecter.groups]
+        return still_open[0] if still_open else self._seats()[seat]
+
+    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any]) -> int:
+        """The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.
+
+        A rejection takes the checks of an approval (docs/01, "Approval of record"; #779): only a person whose approval could
+        count now may veto the request, and a person decides a request once."""
+        permission = f"requests:{verb}"
+        ok = permitted if permitted is not None else permission in builtin_permissions(person)
+        if not ok:
+            raise Problem.forbidden(f"Missing permission {permission} for this environment")
+        if person.sub in {e["sub"] for e in self.entries}:
+            raise Problem.conflict("already-approved", "This person already approved the request"
+                                   + ("" if verb == "approve" else ", and a person decides a request once"))
+        if person.sub in self.client_owner_subs or person.sub == self.operation_starter_sub:
+            raise Problem.conflict("self-approval", f"The operation starter or client owner cannot {verb}")
+        if person.sub == self.requester_sub and not self.requirement.self_approval:
+            raise Problem.conflict("self-approval", f"Requesters cannot {verb} their own request here"
+                                   + ("" if verb == "approve" else "; :cancel withdraws it"))
+        before, after = self._assign(self.entries), self._assign(self.entries + [entry])
+        if len(after) <= len(before):
+            raise Problem.forbidden(f"Not in an approving group still needed: "
+                                    f"{[r['group'] for r in self.remaining()]}", code="not-eligible")
+        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.
+        return next(si for si, pi in after.items() if pi == len(self.entries))
 

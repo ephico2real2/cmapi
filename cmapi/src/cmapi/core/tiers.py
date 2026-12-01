@@ -82,6 +82,30 @@ def qty(value: str | int | float) -> Decimal:
         raise ValueError(out_of_range) from None
 
 
+# A quota's `cpu` and `memory` are the same resources as `requests.cpu` and `requests.memory`
+# (https://kubernetes.io/docs/concepts/policy/resource-quotas/): the pod evaluator charges a pod's requests to both names,
+# and quota admission refuses a pod that exceeds either hard value (kubernetes v1.34.0, pkg/quota/v1/evaluator/core/pods.go,
+# podComputeUsageHelper; staging/src/k8s.io/apiserver/pkg/quota/v1/resources.go, LessThanOrEqual). So a quota with both
+# lets the namespace commit the smaller of the two, and that is what is counted, once.
+REQUEST_KEYS = {"cpu": ("requests.cpu", "cpu"), "memory": ("requests.memory", "memory")}
+
+
+def binding_hard(hard: Mapping[str, Any] | None) -> dict[str, str]:
+    """A quota's hard values with each short name (`cpu`, `memory`) folded into its long name, the smaller of the two: the
+    limit that admission enforces and the ledger counts (#393). The planner sizes a change from this, so a quota in Git that
+    bounds CPU by `cpu` alone, or by a `cpu` tighter than its `requests.cpu`, is not read as no bound (#710)."""
+    out = {k: str(v) for k, v in (hard or {}).items()}
+    for long, short in REQUEST_KEYS.values():
+        if short in out:
+            out[long] = min(out.get(long, out[short]), out[short], key=qty)
+    return out
+
+
+def _long_name(key: str) -> str:
+    """`requests.cpu` for `cpu` and `requests.memory` for `memory`: the name that binding_hard folds the short one into."""
+    return REQUEST_KEYS[key][0] if key in REQUEST_KEYS else key
+
+
 def _off_step(value: Decimal, step: Decimal) -> bool:
     """Whether value is not a whole number of steps. Decimal's % stops with DivisionImpossible when the integer quotient has
     more digits than the context's precision, 28 by default, and a requested value can have more. Both come from qty, so
@@ -278,6 +302,8 @@ class QuotaChange:
     increase_pct: dict[str, float]               # per sizable key, negative for a decrease
     delta: dict[str, Decimal]                    # per sizable key, in base units
     below_used: list[str] = field(default_factory=list)   # keys whose new hard < what pods request now (quota used)
+    # Keys that the change lowers and whose use could not be read: counted as below, fail closed (#256)
+    unknown_lowered: list[str] = field(default_factory=list)
 
     @property
     def quota_increase_pct(self) -> float:      # the fact approval-rules.yaml thresholds read
@@ -286,7 +312,7 @@ class QuotaChange:
     def facts(self) -> dict[str, Any]:
         """The approval facts, named as approval-rules.yaml reads them."""
         return {"tierChange": self.tier_change, "quotaIncreasePct": self.quota_increase_pct,
-                "quotaBelowRequested": bool(self.below_used)}
+                "quotaBelowRequested": bool(self.below_used or self.unknown_lowered)}
 
 
 # --------------------------------------------------------------------------- catalog
@@ -713,17 +739,50 @@ class TierCatalog:
             raise TierError("tier-not-offered", f"Custom quotas are not offered in {env}")
         return custom, self.quota_for(env, custom, hard)
 
+    def lowered(self, current_hard: Mapping[str, str], new_hard: Mapping[str, str]) -> list[str]:
+        """The sizable keys whose bound a change lowers: the new quota holds the key, with a smaller value than Git's, or
+        Git's quota does not hold it. A key that Git does not bound has no limit, so its first bound is a lowering (an
+        adopted quota without requests.cpu, moved to a tier). A short name (`cpu`, `memory`) is read with its long one,
+        the smaller of the two (binding_hard). A change that removes a bound, keeps it or raises it lowers nothing. Only
+        a lowered key can newly fall below what the pods request, so only a change with one reads their use
+        (Pipeline.quota_used). This is for the use alone: compare's delta and percent still count an absent key as 0.
+
+        A first quota lowers nothing: when Git bounds no sizable key at all, the change sets the namespace's first quota,
+        which reads no usage and adds no approver (docs/01, "Thanos on onboarding": "Never queried while creating a
+        namespace or setting its first quota"; the #710 review, tests/service/test_first_quota_usage.py)."""
+        old, new = binding_hard(current_hard), binding_hard(new_hard)
+        if not any(_long_name(k) in old for k in self.sizable):
+            return []
+        return [k for k in self.sizable
+                if (key := _long_name(k)) in new and (key not in old or qty(new[key]) < qty(old[key]))]
+
     def compare(self, env: str, current_tier: str | None, current_hard: Mapping[str, str],
                 new_tier: str | None, new_hard: Mapping[str, str],
                 used: Mapping[str, str] | None = None) -> QuotaChange:
         """current_hard: what Git holds (#710). A tier that is None, or that the catalog no longer has, ranks below every tier,
-        and a key that a side does not hold is 0: a revert restores a folder as Git held it (Pipeline.restore_facts)."""
-        pct, delta, below = {}, {}, []
+        and a key that a side does not hold is 0: a revert restores a folder as Git held it (Pipeline.restore_facts).
+
+        used: what the namespace's pods request now, per sizable key (the live quota's status.used, Pipeline.quota_used);
+        None, or a key it does not hold, is a use that could not be read. A lowered key whose new hard is below its use is
+        below_used: Kubernetes keeps the pods that run and refuses new ones ("Neither contention nor changes to quota will
+        affect already created resources", https://kubernetes.io/docs/concepts/policy/resource-quotas/). A key that the change
+        lowers and whose use is unknown is unknown_lowered, and counts as below: an approval fact that cannot be read must
+        not open the gate it guards (#256, fail closed). A key that the change does not lower cannot newly fall below. A
+        key that Git's quota does not bound is lowered by its first bound (lowered)."""
+        pct, delta, below, unknown = {}, {}, [], []
+        lowered = self.lowered(current_hard, new_hard)
+        current_hard, new_hard = binding_hard(current_hard), binding_hard(new_hard)
         for k in self.sizable:
-            old, new = qty(current_hard.get(k, "0")), qty(new_hard.get(k, "0"))
+            key = _long_name(k)
+            old, new = qty(current_hard.get(key, "0")), qty(new_hard.get(key, "0"))
             delta[k] = new - old
             pct[k] = float((new - old) / old * 100) if old else (100.0 if new else 0.0)
-            if used and k in used and new < qty(used[k]):
+            if k not in lowered:
+                continue
+            usage = used.get(key, used.get(k)) if used is not None else None
+            if usage is None:
+                unknown.append(k)
+            elif new < qty(usage):
                 below.append(k)
         cur_c = self.file.tiers.get(current_tier, TierDef(order=0)).custom
         new_c = self.file.tiers.get(new_tier, TierDef(order=0)).custom
@@ -739,7 +798,7 @@ class TierCatalog:
             o_old = self.file.tiers[current_tier].order if current_tier in self.file.tiers else floor
             o_new = self.file.tiers[new_tier].order if new_tier in self.file.tiers else floor
             change = "up" if o_new > o_old else "down" if o_new < o_old else "same"
-        return QuotaChange(tier_change=change, increase_pct=pct, delta=delta, below_used=below)
+        return QuotaChange(tier_change=change, increase_pct=pct, delta=delta, below_used=below, unknown_lowered=unknown)
 
     def is_outdated(self, env: str, tier: str, rendered_hash: str | None) -> bool:
         """True when the namespace's cmapi.net/tier-hash is not the catalog's current one."""

@@ -820,7 +820,7 @@ export function missingKeysOf(keys, maps, sources) {
 /** NamespaceView of a record: the list's (no Git, no etag) or the detail's (router.py _namespace_view and get_namespace). */
 export function namespaceViewOf(keys, rec, withGit, environment = rec.env) {
   const live = rec.live ?? { labels: {}, annotations: {} };
-  return { clusterId: rec.clusterId, name: rec.name, env: live.labels["cmapi.net/env"] ?? null, team: live.labels["cmapi.net/team"] ?? null, tier: live.labels["cmapi.net/tier"] ?? null,
+  return { clusterId: rec.clusterId, name: rec.name, env: live.labels["cmapi.net/env"] ?? null, team: live.labels[keys.labels["x-cmapi-team-key"] ?? "cmapi.net/team"] ?? null, tier: live.labels["cmapi.net/tier"] ?? null,
     labels: live.labels, annotations: live.annotations, managed: live.labels["cmapi.net/managed"] === "true", expiresAt: live.annotations["cmapi.net/expires-at"] ?? null,
     etag: withGit ? recordEtag(rec) : null, openRequest: rec.openRequest?.requestId ?? null, mnemonic: prefixOf(keys, rec.live),
     git: withGit ? { ...rec.git, edits: gitEditsOf(keys, rec.git, environment),
@@ -1172,7 +1172,7 @@ export function apiHandler({ issuer, portalOrigin }) {
         const p = state.placements.get(body.placementId);
         if (!p || p.used) return problem(res, refuse(422, "placement-not-found", `No active placement ${body.placementId}: it expired, was used by another create, or never existed. Place again.`), cors);
         // The team that the namespace will carry: the request's, or the one cmapi fills in (a default), as facts["team"].
-        if (p.clusterId !== clusterId || p.env !== env || p.team !== (made.filled.label["cmapi.net/team"] ?? null)) {
+        if (p.clusterId !== clusterId || p.env !== env || p.team !== (made.filled.label[state.metadataKeys.labels["x-cmapi-team-key"] ?? "cmapi.net/team"] ?? null)) {
           return problem(res, refuse(422, "placement-mismatch", `Placement ${body.placementId} was made for another target`), cors);
         }
       }

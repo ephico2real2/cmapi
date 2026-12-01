@@ -43,8 +43,11 @@ ACTIONS: dict[str, str] = {
                          "change request after the adoption.",
     "not-pending": "Read the request. Only a request in the state `pending_approval` takes an approval or a rejection.",
     "invalid-transition": "Read the request. Its state does not permit this action.",
-    "already-approved": "Do nothing. Your approval is recorded, and another person must give the next one.",
-    "self-approval": "Ask another person of the approving group. A requester cannot approve their own request in this environment.",
+    "already-approved": "Do nothing. Your approval is recorded, and another person must give the next one. A person decides a "
+                        "request once: to stop it now, ask another approver of a group still needed to reject it, or the "
+                        "requester or an operator to cancel it.",
+    "self-approval": "Ask another person of the approving group. A requester cannot approve or reject their own request in "
+                     "this environment; the requester withdraws it with `:cancel`.",
     "nothing-to-prune": "Do nothing. No delete of this namespace waits for a prune.",
     "prune-confirmation-missing": "No operation of the API returns it: the daily expire_check holds the expiry delete of the "
                                   "namespace with it, and its log line `expiry_delete_held` names it. Argo CD reads "
@@ -89,7 +92,7 @@ ACTIONS: dict[str, str] = {
     "placement-not-found": "Call `POST /api/v1/capacity:place` again and send its new `placementId`. A placement holds its cluster "
                            "for 15 minutes and serves one create.",
     "placement-mismatch": "Send the create to the cluster that the placement chose, with the same environment and "
-                          "`cmapi.net/team`, and no more CPU or memory than it holds, or place again for this target.",
+                          "team label (metadata-keys.yaml `teamKey`, `cmapi.net/team` by default), and no more CPU or memory than it holds, or place again for this target.",
     "environment-not-served": "Send the request to the instance that serves the environment: `instanceUrl` is its API and "
                               "`portalUrl` its portal. Each is left out when this instance's directory does not name one.",
     "cluster-not-writable": "Choose a cluster that takes writes, or ask the platform team to add this cluster to `clusters.yaml`.",
@@ -110,7 +113,7 @@ ACTIONS: dict[str, str] = {
     "unknown-serviceaccount": "Use the name of a ServiceAccount of this namespace.",
     "on-behalf-of-not-allowed": "Remove `onBehalfOf`. A person calls as themselves.",
     "on-behalf-of-required": "Name the person in `onBehalfOf`. A service client must say for whom it calls.",
-    "not-eligible": "Ask a person of an approving group that the request still needs.",
+    "not-eligible": "Ask a person of an approving group that the request still needs. Only such a person can approve or reject it.",
     "precondition-required": "Read the object, and send its `ETag` in `If-Match`.",
     "idempotency-key-required": "Send an `Idempotency-Key` header with each write.",
     "invalid-cursor": "Start the list again without `cursor`. A cursor is valid only for the list that gave it.",

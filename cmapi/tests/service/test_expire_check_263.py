@@ -230,6 +230,25 @@ def test_the_expired_namespace_policy_approves_and_the_prune_still_waits_for_an_
     assert kube.get_object("Namespace", None, NAME) is not None, "no timer removes a namespace: the prune waits"
 
 
+def test_the_expiry_delete_counts_against_the_teams_daily_allowance(world, monkeypatch, mail):
+    """PR #771 review, T1. docs/01, "Guards no policy can switch off": a matching request still goes to humans "when the
+    team's daily allowance is used"; expired-namespace is excepted from the guard on deletes only. Submit skipped the count
+    for every delete, so the policy approved a team's expiry deletes without limit."""
+    from cmapi.core.db.repo import RequestRepo
+
+    client, ctx, git, kube, validator, keys = world
+    d = _expiring_namespace(world, monkeypatch)      # the create was auto-approved today: one of the team's allowance
+    with ctx.db.session() as s:
+        assert RequestRepo(s).auto_approvals_today("payments") == 1
+    monkeypatch.setattr(ctx.cfg.approvals, "max_per_team", 1)
+    run_check(ctx, monkeypatch, d + timedelta(days=7))
+    [row] = expiry_deletes(ctx)
+    assert row.team == "payments"
+    assert (row.requirement["auto"], row.requirement["autoFallback"]) == (None, "team-allowance"), row.requirement
+    assert row.status == "pending_approval" and [s["group"] for s in row.requirement["slots"]] == ["approver-platform"]
+    assert kube.get_object("Namespace", None, NAME) is not None
+
+
 def test_a_guard_holds_the_delete_and_opens_nothing(world, monkeypatch):
     """One notice only (noticesSentAtLeast2): held, listed in the log, tried the next day."""
     client, ctx, git, kube, validator, keys = world

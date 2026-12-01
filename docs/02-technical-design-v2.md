@@ -1116,6 +1116,8 @@ sensitiveKeys: [cmapi.net/team, network.ephico2real.com/zone]   # a change adds 
 # The organisation's mail domains, one or more. ephico2real.com is a placeholder. Read by cmapi (plan time)
 # and by the Kyverno bundle (CI and admission), so every email-valued governed key is checked the same way.
 emailDomains: [ephico2real.com]
+# The label that names a namespace's team (#258): a declared label. Left out, it is cmapi.net/team.
+teamKey: cmapi.net/team
 ```
 
 **The four stanzas (#215).** `requiredLabels` and `requiredAnnotations` name the keys that each namespace carries. `extraLabels` and `extraAnnotations` name optional keys in `keys`, and `allowOther` admits any other key under one of its prefixes, within its limits (`max` for each kind; `maxValueBytes` and `maxBytesTotal` for annotations). A key can be a label and an annotation at once, with a rule for each. Each key's rule takes at most one of these, and optional `namespacePrefix`, `namespaceSuffix`, `default`, `title`, `description` and `example`:
@@ -1139,6 +1141,8 @@ cmapi's own `cmapi.net/env` stays beside a company key such as `company.net/app-
 The Kyverno policies come from the same stanzas (#212). Not built yet: the portal's form (Wave 6), and a finding for an existing namespace that misses a new required key (the Policies tab, story #26).
 
 cmapi.net/team is required ownership and cost metadata. Any value matching the pattern is accepted from any caller; it is not checked against the caller's roles or groups (mustMatchBinding is retired).
+
+**The team label (#258).** `teamKey` names the label that is a namespace's team: placement's team, the approval fact `team`, the daily auto-approval allowance per team (`maxPerTeamPerDay`), the team's rate-limit bucket and `change_requests.team` all read it, as do the `team` columns of the namespace, quota and expiration lists. It is `cmapi.net/team` when the file has none, so a file written before the stanza keeps its behaviour. A file that names one must declare it as a label in `requiredLabels` or `extraLabels.keys`, or the loader refuses it: a key that no namespace carries would leave the allowance applying to none, silently. The company example has no `cmapi.net/team` and names `teamKey: company.net/mnemonic`, so a namespace's team there is its mnemonic.
 
 **Syntax.** Pydantic checks Kubernetes syntax before policy runs. A key is an optional DNS subdomain prefix of up to 253 characters, a slash, and a name of up to 63 characters that starts and ends with a letter or digit. Label values follow the same name rule or are empty. Annotation values can be any string. cmapi's byte caps sit well under Kubernetes' 256 KiB total because every value lands in Git and in PR diffs. A secret scanner runs in CI on every PR, since annotations are readable by anyone with Git access.
 
@@ -1360,7 +1364,7 @@ At startup an invalid catalog stops cmapi with every problem listed. On reload c
 | Plan a create or tier change | resolve(env, tier), quota\_for(env, tier, quota, approved), limits\_for(env, tier, limitRange, hard, approved) | The full spec.hard and the full LimitRange values; each custom value is checked against the bounds and step. A value that Git already holds (approved) is not checked against the bounds again |
 | Beyond the tier | beyond(env, tier, hard, limit range), rendered\_overrides(quota object, the LimitRange objects) | Each overridable value that differs from the tier, for the facts beyondTier and beyondTierKeys; and the approved overrides of a namespace, read from the annotation cmapi.net/beyond-tier |
 | Capacity and placement | the resolved requests.cpu and requests.memory | The size reserved; an increase reserves only the delta |
-| Approval rules | compare(env, old tier, old hard, new tier, new hard, used) | Facts tier, tierChange (up, down, same, to-custom, from-custom, custom), quotaIncreasePct and quotaBelowRequested |
+| Approval rules | compare(env, old tier, old hard, new tier, new hard, used) | Facts tier, tierChange (up, down, same, to-custom, from-custom, custom), quotaIncreasePct and quotaBelowRequested. `used` is the live ResourceQuota's status.used from the watch cache (Pipeline.quota_used, #256); a lowered sizable bound counts as below when its namespace-wide use exceeds the target or is unknown (fail closed). The rules answer the fact: the threshold `quotaBelowRequested` of approval-rules.yaml, or, in a file where no true threshold reads it, one approver of `defaults.group` |
 | Render | render(namespace, cluster, instance, env, tier, request, quota, limits, approved) | The ResourceQuota and one LimitRange for each resource, called by core/render/manifests.py, which writes each to its own file. Each object names its own beyond-tier keys in cmapi.net/beyond-tier |
 | PATCH or PUT .../quota | normalise(env, hard) | The named tier when the values equal one exactly, otherwise custom |
 | Quota view | is\_outdated(env, tier, rendered hash) | State tier-outdated, a filter on GET /api/v1/quotas |

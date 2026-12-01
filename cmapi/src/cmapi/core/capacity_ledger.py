@@ -24,15 +24,9 @@ from dataclasses import dataclass, field
 from decimal import Context, Decimal
 from typing import Any, Iterable, Mapping
 
-from cmapi.core.tiers import qty
+from cmapi.core.tiers import REQUEST_KEYS, binding_hard as binding_hard, qty
 
 RESOURCES = ("cpu", "memory")
-# A quota's `cpu` and `memory` are the same resources as `requests.cpu` and `requests.memory`
-# (https://kubernetes.io/docs/concepts/policy/resource-quotas/): the pod evaluator charges a pod's requests to both names,
-# and quota admission refuses a pod that exceeds either hard value (kubernetes v1.34.0, pkg/quota/v1/evaluator/core/pods.go,
-# podComputeUsageHelper; staging/src/k8s.io/apiserver/pkg/quota/v1/resources.go, LessThanOrEqual). So a quota with both
-# lets the namespace commit the smaller of the two, and that is what is counted, once.
-REQUEST_KEYS = {"cpu": ("requests.cpu", "cpu"), "memory": ("requests.memory", "memory")}
 MANAGED = "cmapi.net/managed"
 
 
@@ -85,17 +79,6 @@ def _bound(hard: Mapping[str, Any], used: Mapping[str, Any], resource: str) -> B
         if k in used and (u := nano_units(used[k])) is not None:
             return Bound(value, u)
     return Bound(value, None)
-
-
-def binding_hard(hard: Mapping[str, Any] | None) -> dict[str, str]:
-    """A quota's hard values with each short name (`cpu`, `memory`) folded into its long name, the smaller of the two: the
-    limit that admission enforces and the ledger counts (#393). The planner sizes a change from this, so a quota in Git that
-    bounds CPU by `cpu` alone, or by a `cpu` tighter than its `requests.cpu`, is not read as no bound (#710)."""
-    out = {k: str(v) for k, v in (hard or {}).items()}
-    for long, short in REQUEST_KEYS.values():
-        if short in out:
-            out[long] = min(out.get(long, out[short]), out[short], key=qty)
-    return out
 
 
 def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:

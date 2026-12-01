@@ -51,7 +51,7 @@ Text = Annotated[str, Query(examples=["payments"],
                             description="Text that the name, the team label or the app label contains. Case does not matter.")]
 Env = Annotated[str | None, Query(examples=["dev"], description="Only the namespaces of this environment (`cmapi.net/env`).")]
 ClusterFilter = Annotated[str | None, Query(alias="clusterId", examples=["CRC"], description="Only the namespaces on this cluster.")]
-Team = Annotated[str | None, Query(examples=["payments"], description="Only the namespaces of this team (`cmapi.net/team`).")]
+Team = Annotated[str | None, Query(examples=["payments"], description="Only the namespaces of this team (the label that metadata-keys.yaml names in `teamKey`, `cmapi.net/team` by default).")]
 State = Annotated[str | None, Query(examples=["attention"],
                                     description="Only the namespaces in one state: `permanent`, `active`, `expiring`, `grace` or "
                                                 "`pending_delete`, or `attention` for the three that need action (expiring, grace "
@@ -133,7 +133,7 @@ def expiration_rows(c: AppContext, who: Identity, day: date) -> tuple[list[dict[
             # Where expiration is off a kept date is not acted on (no notice, no delete), so its state is permanent.
             state = c.cfg.expiration.state(ExpiryInfo(m["name"], env, created or day, expires), day)
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env") or env,
-                         "team": labels.get("cmapi.net/team"), "app": labels.get("cmapi.net/app"), "created": created,
+                         "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "created": created,
                          "expiresAt": raw, "daysLeft": (expires - day).days if expires else None, "state": state,
                          "graceEnds": expires + timedelta(days=rules.grace_days) if expires and rules else None,
                          "lifetimeDays": (expires - created).days if expires and created else None,

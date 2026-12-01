@@ -30,7 +30,7 @@ console.log("ok - contract");
 // #336: the New namespace form evaluates or shows each keyword that GET /api/v1/metadata-keys sends, or lists it as
 // ignored with its reason (src/portal/metadataForm.ts, KEYWORDS). A keyword in neither list fails here: the generator
 // (MetadataKeys.json_schema) gained a rule that the form would silently check less than cmapi does.
-const { KEYWORDS } = await import("../src/portal/metadataForm.ts");
+const { fieldsOf, KEYWORDS, teamFieldOf } = await import("../src/portal/metadataForm.ts");
 const samples = JSON.parse(readFileSync(join(app, "..", "cmapi", "src", "cmapi", "contract", "samples.json"), "utf8"));
 const answers = { reference: samples.operations.core_metadata_keys.response.body,
   company: JSON.parse(readFileSync(join(app, "tests", "api", "metadata-keys.company.json"), "utf8")),
@@ -64,3 +64,17 @@ for (const [name, answer] of Object.entries(answers)) {
 }
 assert.deepEqual(unknown, [], "keywords of GET /api/v1/metadata-keys that the form neither evaluates nor lists as ignored");
 console.log("ok - the New namespace form reads each keyword of GET /api/v1/metadata-keys or lists it as ignored");
+
+// #258: the New namespace form places for the value of the instance's team label, which the answer names when it is not
+// cmapi.net/team. A form that looked for cmapi.net/team on the company answer placed with no team, and the create, whose
+// team is the mnemonic, was refused (422 placement-mismatch).
+for (const [name, key] of [["reference", "cmapi.net/team"], ["company", "company.net/mnemonic"], ["company-479", "cmapi.net/team"]]) {
+  const form = fieldsOf(answers[name]);
+  assert.equal(form.teamKey, key, `${name}: the team label`);
+  const field = teamFieldOf(form);
+  assert.deepEqual(field && [field.kind, field.key, field.required, field.derivedFrom], ["label", key, true, null], `${name}: its field`);
+}
+// An answer with no field of its team label places with no team (PlacementRequest.team: "Left out on an instance whose
+// metadata keys have no team label").
+assert.equal(teamFieldOf({ ...fieldsOf(answers.company), teamKey: "cmapi.net/team" }), null);
+console.log("ok - the New namespace form finds the team that placement ranks for by the answer's team label");

@@ -112,7 +112,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
                                                      f"{row.request_id} was planned: plan the change again")
     ctx.pipeline.check_plugin_offered("namespaces", row.env)
     facts = {"plugin": "namespaces", "action": action, "environment": row.env, "namespace": row.namespace,
-             "clusterId": row.cluster_id, "team": labels.get("cmapi.net/team") or row.team,
+             "clusterId": row.cluster_id, "team": ctx.cfg.metadata.team_of(labels) or row.team,
              "clusterLabels": dict(policy.labels), "automated": True, "reason": "revert",
              "capacity": "fits", "capacityFresh": True, "warnings": []}
     cap, usage, beyond, hold = CapacityResult("fits", True, None, {"source": "revert"}), None, {}, None

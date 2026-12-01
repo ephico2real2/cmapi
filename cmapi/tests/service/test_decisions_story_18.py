@@ -2,7 +2,8 @@
 
 1. "request audit records the decision": each :approve and :reject that takes effect writes one audit event. The event holds who
    decided (sub, username, client), when, what (the action and the comment) and on which request, which gives the environment.
-   An approval also leaves its approvals row, with the approving group it counted for. A refused decision writes nothing.
+   Each decision also leaves its approvals row, with the approving group it counted or was decided for (#780). A refused
+   decision writes nothing, and a reject is refused as an approve is (#779).
 2. "Only approved requests create bot PRs": a request that is pending or rejected gets no request branch and no PR, even when
    a push_branch or open_pr job for it is queued by hand. Each job reads the request's state first (jobs/push_branch.py,
    jobs/open_pr.py). An approved request, the control, gets exactly one PR."""
@@ -63,6 +64,9 @@ def test_each_decision_is_an_audit_event_with_who_when_and_what(world):
     initial = decision_state(ctx)
     no_role = client.post(f"/api/v1/requests/{approved}:approve", json={}, headers=auth(keys, "ola", **OLA))
     not_eligible = client.post(f"/api/v1/requests/{approved}:approve", json={}, headers=auth(keys, "opal", **OPAL))
+    # #779: Opal holds requests:reject in dev and is in no approving group of the request, so she cannot veto it either.
+    not_eligible_reject = client.post(f"/api/v1/requests/{rejected}:reject", json={"comment": "not my group"},
+                                      headers=auth(keys, "opal", **OPAL))
     no_comment = client.post(f"/api/v1/requests/{rejected}:reject", json={"comment": " "}, headers=auth(keys, "amy", **AMY))
     stock = ctx.cfg.roles
     ctx.cfg.roles = RolePolicy({"roles": {"appr-rnd": {"inherits": ["cmapi-approver"], "environments": ["rnd"]}}}, {"rnd", "dev"})
@@ -74,6 +78,7 @@ def test_each_decision_is_an_audit_event_with_who_when_and_what(world):
         ctx.cfg.roles = stock
     assert (no_role.status_code, not_eligible.status_code, not_eligible.json()["code"]) == (403, 403, "not-eligible"), \
         (no_role.text, not_eligible.text)
+    assert (not_eligible_reject.status_code, not_eligible_reject.json()["code"]) == (403, "not-eligible"), not_eligible_reject.text
     assert no_comment.status_code == 422, no_comment.text
     assert [(r.status_code, r.json()["code"]) for r in other_env] == [(403, "environment-forbidden")] * 2, [r.text for r in other_env]
     assert decision_state(ctx) == initial
@@ -106,6 +111,11 @@ def test_each_decision_is_an_audit_event_with_who_when_and_what(world):
     assert before <= b.at <= after, (before, b.at, after)
     with ctx.db.session() as s:
         assert s.get(ChangeRequestRow, rejected).env == "dev"
+        # #780: the rejection is an approvals row, with the approving group it was decided for.
+        [row] = s.scalars(select(ApprovalRow).where(ApprovalRow.request_id == rejected)).all()
+        assert (row.approver_sub, row.username, row.decision, row.counted_for, row.comment) == \
+            ("sub-amy", "amy", "reject", "approver-platform", "Use the medium tier")
+        assert PLATFORM in row.groups and before <= row.at <= after
     events = client.get(f"/api/v1/requests/{rejected}/events", headers=auth(keys, "ola", **OLA)).json()["events"]
     assert [(e["event"], e["status"], e["by"], e["note"]) for e in events][-1] == \
         ("rejected", "rejected", "amy", "Use the medium tier"), events

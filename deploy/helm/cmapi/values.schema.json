@@ -35,7 +35,7 @@
       ]
     },
     "metadata": {
-      "description": "metadata-keys.yaml as structured values: the whole file, each stanza written out ({} or [] when empty), except liveOnlyKeys, which takes the loader's default when left out. Empty ({}): the chart's config/metadata-keys.yaml, or configFiles.\"metadata-keys.yaml\". docs/18-configuration.md, \"metadata-keys.yaml\".",
+      "description": "metadata-keys.yaml as structured values: the whole file, each stanza written out ({} or [] when empty), except liveOnlyKeys and teamKey, which take the loader's defaults when left out. Empty ({}): the chart's config/metadata-keys.yaml, or configFiles.\"metadata-keys.yaml\". docs/18-configuration.md, \"metadata-keys.yaml\".",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -116,6 +116,8 @@
         "sensitiveKeys": {"description": "A change of one of these keys adds an approver-platform approval", "$ref": "#/definitions/keyList"},
         "liveOnlyKeys": {"description": "Keys that only the cluster writes, left out when Git is compared with the live namespace; * matches as in fnmatch",
                          "type": "array", "items": {"type": "string", "pattern": "^\\S+$"}},
+        "teamKey": {"description": "The label that names a namespace's team (#258): a label that requiredLabels or extraLabels.keys declares. Left out: cmapi.net/team",
+                    "$ref": "#/definitions/key"},
         "emailDomains": {
           "description": "The mail domains of the format email-in-domains",
           "type": "array",

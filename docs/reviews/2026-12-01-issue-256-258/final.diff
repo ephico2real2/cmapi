@@ -1,0 +1,946 @@
+diff --git a/cmapi-portal-ui/src/api/schema.generated.ts b/cmapi-portal-ui/src/api/schema.generated.ts
+index 3de44ef..7e361fb 100644
+--- a/cmapi-portal-ui/src/api/schema.generated.ts
++++ b/cmapi-portal-ui/src/api/schema.generated.ts
+@@ -2620,7 +2620,7 @@ export interface components {
+             state: "permanent" | "active" | "expiring" | "grace" | "pending_delete";
+             /**
+              * Team
+-             * @description Team (`cmapi.net/team`)
++             * @description Team from the label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by default)
+              * @example payments
+              */
+             team: string | null;
+@@ -3381,7 +3381,7 @@ export interface components {
+             onBehalfOf?: string | null;
+             /**
+              * Placementid
+-             * @description The `placementId` of POST /api/v1/capacity:place: its hold becomes this request's own. The placement must be active and made for the path's cluster, its environment and the `cmapi.net/team` label sent here
++             * @description The `placementId` of POST /api/v1/capacity:place: its hold becomes this request's own. The placement must be active and made for the path's cluster, its environment and the team label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by default)
+              * @example null
+              */
+             placementId?: string | null;
+diff --git a/cmapi-portal-ui/src/portal/NewNamespaceTab.tsx b/cmapi-portal-ui/src/portal/NewNamespaceTab.tsx
+index 722716a..dc205d1 100644
+--- a/cmapi-portal-ui/src/portal/NewNamespaceTab.tsx
++++ b/cmapi-portal-ui/src/portal/NewNamespaceTab.tsx
+@@ -33,7 +33,7 @@ import { isoDay } from "./format";
+ import { Field, fieldName, MetadataSection } from "./MetadataFields";
+ import {
+   bodyOf, checkAll, checkExtras, checkName, defaultSource, endValue, errorsByField, expiryInfo, expiryRulesOf, joinName, nameEnds, nameSuggestion,
+-  shownValues, valueKey
++  shownValues, teamFieldOf, valueKey
+ } from "./metadataForm";
+ import type { ExpiryInfo, ExtraCheck, ExtraRow, Kind, MetaField, MetaForm, Source } from "./metadataForm";
+ import { NamespaceNameField } from "./NamespaceNameField";
+@@ -81,7 +81,6 @@ const CHECK_AFTER_MS = 150;
+ /** How long the team, tier and region stay still before the Placement preview ranks them: each ranking spends the caller's
+  * :place bucket (10 a minute), so typing a team name does not rank each prefix. */
+ const RANK_AFTER_MS = 600;
+-const TEAM_KEY = "cmapi.net/team";
+ const LABEL_VALUE = /^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/;
+ const GI = 2 ** 30;
+ 
+@@ -314,7 +313,8 @@ export function NewNamespaceTab({ config, open }: TabProps) {
+   const activeRegion = inEnv.some((c) => c.labels.region === region) ? region : ANY_REGION;
+   const instance = me.state === "ok" ? me.data.instance : "";
+   // The team the namespace is for, as the form shows it: placement ranks for it, and the create must carry the same label.
+-  const teamField = form?.fields.find((f) => f.kind === "label" && f.key === TEAM_KEY) ?? null;
++  // Its key is the instance's team label (metadata-keys.yaml teamKey, #258), which the answer of GET /api/v1/metadata-keys names.
++  const teamField = form ? teamFieldOf(form) : null;
+   const team = form && teamField ? shownValues(form, typed, { namespace: "", environment: env, cluster: "", instance })[valueKey(teamField)] ?? "" : "";
+   // A label value (PlacementRequest.team), or the preview waits: the form's own check names what is wrong with it. An instance
+   // whose keys have no team label places with no team.
+diff --git a/cmapi-portal-ui/src/portal/metadataForm.ts b/cmapi-portal-ui/src/portal/metadataForm.ts
+index 364829a..dc10728 100644
+--- a/cmapi-portal-ui/src/portal/metadataForm.ts
++++ b/cmapi-portal-ui/src/portal/metadataForm.ts
+@@ -88,6 +88,9 @@ export interface ExpiryRules {
+ 
+ /** What the form reads from one answer of GET /api/v1/metadata-keys. */
+ export interface MetaForm {
++  /** The label that names a namespace's team (metadata-keys.yaml teamKey, #258): labels.x-cmapi-team-key, which the answer
++   * leaves out when it is cmapi.net/team. POST /api/v1/capacity:place takes its value as `team`. */
++  teamKey: string;
+   /** Inputs, then read-only fields, then optional inputs, for each kind; operator-only keys are not offered. */
+   fields: MetaField[];
+   /** A label value's syntax (labels.additionalProperties): Kubernetes' IsValidLabelValue, which cmapi checks first. */
+@@ -124,7 +127,7 @@ type Json = Record<string, unknown>;
+ export const KEYWORDS = {
+   /** The members of the answer itself. */
+   answer: { read: ["labels", "annotations", "x-cmapi-expiration"], ignored: {} },
+-  map: { read: ["type", "properties", "required", "additionalProperties", "propertyNames", "x-cmapi-other-keys"], ignored: {} },
++  map: { read: ["type", "properties", "required", "additionalProperties", "propertyNames", "x-cmapi-other-keys", "x-cmapi-team-key"], ignored: {} },
+   property: {
+     read: ["type", "pattern", "allOf", "maxLength", "minLength", "enum", "title", "description", "examples", "readOnly", "x-cmapi-rule",
+       "x-cmapi-derived-from", "x-cmapi-format", "x-cmapi-namespace-prefix", "x-cmapi-namespace-suffix", "x-cmapi-default-from",
+@@ -295,7 +298,13 @@ export function fieldsOf(view: unknown): MetaForm {
+     ];
+     ordered.forEach((f, i) => fields.push({ ...f, id: `ns-${kind}-${i}` }));
+   }
+-  return { fields, labelValue, operatorOnlyLabels, operatorOnly, otherKeys, expiration: expirationOf(view), edits };
++  const teamKey = isObject(view.labels) ? textOf(view.labels["x-cmapi-team-key"]) : null;
++  return { fields, teamKey: teamKey ?? "cmapi.net/team", labelValue, operatorOnlyLabels, operatorOnly, otherKeys, expiration: expirationOf(view), edits };
++}
++
++/** The field of the team label, whose value placement ranks for and the create must carry; null when the form offers none. */
++export function teamFieldOf(form: MetaForm): MetaField | null {
++  return form.fields.find((f) => f.kind === "label" && f.key === form.teamKey) ?? null;
+ }
+ 
+ /** The key of a field's value in the form's state: a key can be a label and an annotation, each with its own value. */
+diff --git a/cmapi-portal-ui/tests/api/metadata-keys.company.json b/cmapi-portal-ui/tests/api/metadata-keys.company.json
+index 07f9216..7c796ad 100644
+--- a/cmapi-portal-ui/tests/api/metadata-keys.company.json
++++ b/cmapi-portal-ui/tests/api/metadata-keys.company.json
+@@ -116,6 +116,7 @@
+         }
+       }
+     },
++    "x-cmapi-team-key": "company.net/mnemonic",
+     "required": [
+       "name",
+       "company.net/app-environment",
+diff --git a/cmapi-portal-ui/tests/api/standin.mjs b/cmapi-portal-ui/tests/api/standin.mjs
+index 8c2cf8f..e4ba927 100644
+--- a/cmapi-portal-ui/tests/api/standin.mjs
++++ b/cmapi-portal-ui/tests/api/standin.mjs
+@@ -820,7 +820,7 @@ export function missingKeysOf(keys, maps, sources) {
+ /** NamespaceView of a record: the list's (no Git, no etag) or the detail's (router.py _namespace_view and get_namespace). */
+ export function namespaceViewOf(keys, rec, withGit, environment = rec.env) {
+   const live = rec.live ?? { labels: {}, annotations: {} };
+-  return { clusterId: rec.clusterId, name: rec.name, env: live.labels["cmapi.net/env"] ?? null, team: live.labels["cmapi.net/team"] ?? null, tier: live.labels["cmapi.net/tier"] ?? null,
++  return { clusterId: rec.clusterId, name: rec.name, env: live.labels["cmapi.net/env"] ?? null, team: live.labels[keys.labels["x-cmapi-team-key"] ?? "cmapi.net/team"] ?? null, tier: live.labels["cmapi.net/tier"] ?? null,
+     labels: live.labels, annotations: live.annotations, managed: live.labels["cmapi.net/managed"] === "true", expiresAt: live.annotations["cmapi.net/expires-at"] ?? null,
+     etag: withGit ? recordEtag(rec) : null, openRequest: rec.openRequest?.requestId ?? null, mnemonic: prefixOf(keys, rec.live),
+     git: withGit ? { ...rec.git, edits: gitEditsOf(keys, rec.git, environment),
+@@ -1172,7 +1172,7 @@ export function apiHandler({ issuer, portalOrigin }) {
+         const p = state.placements.get(body.placementId);
+         if (!p || p.used) return problem(res, refuse(422, "placement-not-found", `No active placement ${body.placementId}: it expired, was used by another create, or never existed. Place again.`), cors);
+         // The team that the namespace will carry: the request's, or the one cmapi fills in (a default), as facts["team"].
+-        if (p.clusterId !== clusterId || p.env !== env || p.team !== (made.filled.label["cmapi.net/team"] ?? null)) {
++        if (p.clusterId !== clusterId || p.env !== env || p.team !== (made.filled.label[state.metadataKeys.labels["x-cmapi-team-key"] ?? "cmapi.net/team"] ?? null)) {
+           return problem(res, refuse(422, "placement-mismatch", `Placement ${body.placementId} was made for another target`), cors);
+         }
+       }
+diff --git a/cmapi-portal-ui/tests/contract.test.mjs b/cmapi-portal-ui/tests/contract.test.mjs
+index 9517cd3..f05acfb 100644
+--- a/cmapi-portal-ui/tests/contract.test.mjs
++++ b/cmapi-portal-ui/tests/contract.test.mjs
+@@ -30,7 +30,7 @@ console.log("ok - contract");
+ // #336: the New namespace form evaluates or shows each keyword that GET /api/v1/metadata-keys sends, or lists it as
+ // ignored with its reason (src/portal/metadataForm.ts, KEYWORDS). A keyword in neither list fails here: the generator
+ // (MetadataKeys.json_schema) gained a rule that the form would silently check less than cmapi does.
+-const { KEYWORDS } = await import("../src/portal/metadataForm.ts");
++const { fieldsOf, KEYWORDS, teamFieldOf } = await import("../src/portal/metadataForm.ts");
+ const samples = JSON.parse(readFileSync(join(app, "..", "cmapi", "src", "cmapi", "contract", "samples.json"), "utf8"));
+ const answers = { reference: samples.operations.core_metadata_keys.response.body,
+   company: JSON.parse(readFileSync(join(app, "tests", "api", "metadata-keys.company.json"), "utf8")),
+@@ -64,3 +64,17 @@ for (const [name, answer] of Object.entries(answers)) {
+ }
+ assert.deepEqual(unknown, [], "keywords of GET /api/v1/metadata-keys that the form neither evaluates nor lists as ignored");
+ console.log("ok - the New namespace form reads each keyword of GET /api/v1/metadata-keys or lists it as ignored");
++
++// #258: the New namespace form places for the value of the instance's team label, which the answer names when it is not
++// cmapi.net/team. A form that looked for cmapi.net/team on the company answer placed with no team, and the create, whose
++// team is the mnemonic, was refused (422 placement-mismatch).
++for (const [name, key] of [["reference", "cmapi.net/team"], ["company", "company.net/mnemonic"], ["company-479", "cmapi.net/team"]]) {
++  const form = fieldsOf(answers[name]);
++  assert.equal(form.teamKey, key, `${name}: the team label`);
++  const field = teamFieldOf(form);
++  assert.deepEqual(field && [field.kind, field.key, field.required, field.derivedFrom], ["label", key, true, null], `${name}: its field`);
++}
++// An answer with no field of its team label places with no team (PlacementRequest.team: "Left out on an instance whose
++// metadata keys have no team label").
++assert.equal(teamFieldOf({ ...fieldsOf(answers.company), teamKey: "cmapi.net/team" }), null);
++console.log("ok - the New namespace form finds the team that placement ranks for by the answer's team label");
+diff --git a/cmapi/contract/openapi.json b/cmapi/contract/openapi.json
+index 943b974..bee4afe 100644
+--- a/cmapi/contract/openapi.json
++++ b/cmapi/contract/openapi.json
+@@ -3067,7 +3067,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "Team (`cmapi.net/team`)",
++            "description": "Team from the label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by default)",
+             "examples": [
+               "payments"
+             ],
+@@ -4701,7 +4701,7 @@
+                 "type": "null"
+               }
+             ],
+-            "description": "The `placementId` of POST /api/v1/capacity:place: its hold becomes this request's own. The placement must be active and made for the path's cluster, its environment and the `cmapi.net/team` label sent here",
++            "description": "The `placementId` of POST /api/v1/capacity:place: its hold becomes this request's own. The placement must be active and made for the path's cluster, its environment and the team label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by default)",
+             "examples": [
+               null
+             ],
+diff --git a/cmapi/src/cmapi/core/approvals.py b/cmapi/src/cmapi/core/approvals.py
+index bbaf57a..21b156e 100644
+--- a/cmapi/src/cmapi/core/approvals.py
++++ b/cmapi/src/cmapi/core/approvals.py
+@@ -141,7 +141,9 @@ class ApprovalRules:
+ 
+         A request beyond its tier always gets an answer from a rule. When no threshold that reads a beyond-tier fact is true,
+         one approver of defaults.group is added: an instance that removes the rule does not open the gate by accident. A
+-        rule that means no extra approval says so with `add: 0`.
++        rule that means no extra approval says so with `add: 0`. A quota lowered below what the pods request, or lowered
++        while their use cannot be read (quotaBelowRequested, #256), gets its answer the same way: docs/01, "A decrease
++        below what pods already request is refused unless approver-platform approve".
+         """
+         out = []
+         for expr, t in self.thresholds:
+@@ -155,6 +157,13 @@ class ApprovalRules:
+             # A site may still mount the policy shipped before live usage existed.
+             out.append((Slot("approver-platform", 1, "Live usage unavailable"),
+                         "live usage unavailable: +1 approver-platform", frozenset({"usage"})))
++        if facts.get("quotaBelowRequested") and not any("quotaBelowRequested" in names for _, _, names in out):
++            # The fact was always false before #256, so a file without the rule never answered it. A file that answers it,
++            # with any group or with `add: 0`, is the site's policy and stands, also for a use that could not be read.
++            g = self.defaults["group"]
++            out.append((Slot(g, 1, "Quota below what pods request"),
++                        f"quota below what pods request, and no rule reads quotaBelowRequested: +1 {g}",
++                        frozenset({"quotaBelowRequested"})))
+         if facts.get("beyondTier") and not any(names & BEYOND_FACTS for _, _, names in out):
+             g = self.defaults["group"]
+             out.append((Slot(g, 1, "Value beyond the tier"), f"beyond the tier, and no rule reads beyondTier: +1 {g}",
+diff --git a/cmapi/src/cmapi/core/capacity_ledger.py b/cmapi/src/cmapi/core/capacity_ledger.py
+index b521d1e..51c1f84 100644
+--- a/cmapi/src/cmapi/core/capacity_ledger.py
++++ b/cmapi/src/cmapi/core/capacity_ledger.py
+@@ -24,15 +24,9 @@ from dataclasses import dataclass, field
+ from decimal import Context, Decimal
+ from typing import Any, Iterable, Mapping
+ 
+-from cmapi.core.tiers import qty
++from cmapi.core.tiers import REQUEST_KEYS, binding_hard as binding_hard, qty
+ 
+ RESOURCES = ("cpu", "memory")
+-# A quota's `cpu` and `memory` are the same resources as `requests.cpu` and `requests.memory`
+-# (https://kubernetes.io/docs/concepts/policy/resource-quotas/): the pod evaluator charges a pod's requests to both names,
+-# and quota admission refuses a pod that exceeds either hard value (kubernetes v1.34.0, pkg/quota/v1/evaluator/core/pods.go,
+-# podComputeUsageHelper; staging/src/k8s.io/apiserver/pkg/quota/v1/resources.go, LessThanOrEqual). So a quota with both
+-# lets the namespace commit the smaller of the two, and that is what is counted, once.
+-REQUEST_KEYS = {"cpu": ("requests.cpu", "cpu"), "memory": ("requests.memory", "memory")}
+ MANAGED = "cmapi.net/managed"
+ 
+ 
+@@ -87,17 +81,6 @@ def _bound(hard: Mapping[str, Any], used: Mapping[str, Any], resource: str) -> B
+     return Bound(value, None)
+ 
+ 
+-def binding_hard(hard: Mapping[str, Any] | None) -> dict[str, str]:
+-    """A quota's hard values with each short name (`cpu`, `memory`) folded into its long name, the smaller of the two: the
+-    limit that admission enforces and the ledger counts (#393). The planner sizes a change from this, so a quota in Git that
+-    bounds CPU by `cpu` alone, or by a `cpu` tighter than its `requests.cpu`, is not read as no bound (#710)."""
+-    out = {k: str(v) for k, v in (hard or {}).items()}
+-    for long, short in REQUEST_KEYS.values():
+-        if short in out:
+-            out[long] = min(out.get(long, out[short]), out[short], key=qty)
+-    return out
+-
+-
+ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
+     """The facts of a quota that cmapi manages, or None for any other quota."""
+     meta = obj.get("metadata") or {}
+diff --git a/cmapi/src/cmapi/core/metadata.py b/cmapi/src/cmapi/core/metadata.py
+index 7bafbd5..e731992 100644
+--- a/cmapi/src/cmapi/core/metadata.py
++++ b/cmapi/src/cmapi/core/metadata.py
+@@ -1608,6 +1608,8 @@ class MetadataKeys:
+             # A character is one to four bytes in UTF-8, so a bound on bytes is at least this bound on characters.
+             extra["maxLength"] = other.max_value_bytes
+         schema: dict[str, Any] = {"type": "object", "properties": properties}
++        if kind == "label" and not patch and self.team_key != DEFAULT_TEAM_KEY:
++            schema["x-cmapi-team-key"] = self.team_key
+         # A filled-in key is required too (#479, A1): a client sends its value or leaves it out, and cmapi fills it in.
+         required = [key for key, rule in rules.items() if rule.required]
+         if required and not patch:
+diff --git a/cmapi/src/cmapi/core/models.py b/cmapi/src/cmapi/core/models.py
+index 2829304..5ca33fd 100644
+--- a/cmapi/src/cmapi/core/models.py
++++ b/cmapi/src/cmapi/core/models.py
+@@ -415,7 +415,8 @@ class NamespaceCreate(RequestBody):
+     placement_id: str | None = Field(default=None, description="The `placementId` of POST /api/v1/capacity:place: its hold "
+                                                                "becomes this request's own. The placement must be active and "
+                                                                "made for the path's cluster, its environment and the "
+-                                                               "`cmapi.net/team` label sent here", examples=[None])
++                                                               "team label named by metadata-keys.yaml `teamKey` "
++                                                               "(`cmapi.net/team` by default)", examples=[None])
+     on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+     justification: str | None = Field(default=None, description="Why the namespace is needed", examples=["Payments service dev namespace"])
+ 
+@@ -754,7 +755,8 @@ class ExpirationRow(Api):
+     name: str = Field(description="Namespace", examples=["sprint-dev"])
+     cluster_id: str = Field(description="Cluster", examples=["CRC"])
+     env: str | None = Field(description="Environment (`cmapi.net/env`)", examples=["dev"])
+-    team: str | None = Field(description="Team (`cmapi.net/team`)", examples=["payments"])
++    team: str | None = Field(description="Team from the label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by "
++                                         "default)", examples=["payments"])
+     app: str | None = Field(default=None, description="`cmapi.net/app`", examples=[None])
+     created: date | None = Field(description="The day the namespace was created on the cluster (its creationTimestamp), UTC",
+                                  examples=["2026-10-01"])
+diff --git a/cmapi/src/cmapi/core/pipeline.py b/cmapi/src/cmapi/core/pipeline.py
+index 1c8b6dc..ad9b6e4 100644
+--- a/cmapi/src/cmapi/core/pipeline.py
++++ b/cmapi/src/cmapi/core/pipeline.py
+@@ -25,7 +25,7 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
+                                  snapshot_hash, standing, unmanaged_phrase)
+ from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
+ from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
+-from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, nano_units, quota_facts, totals_of
++from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, totals_of
+ from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
+ from cmapi.core.config import InstanceConfig, environment_not_served
+ from cmapi.core.db.models import ChangeRequestRow
+@@ -472,7 +472,7 @@ class Pipeline:
+             # quotaIncreasePct over what Git holds; none held is a write from nothing, 100% on each key (compare). tierChange
+             # is from the tier that Git's Namespace names; one that names none and is not moved is rendered on `tier`.
+             facts.update(self.cfg.tiers.compare(env, old_tier if old_tier or moved else tier, old_hard, tier, hard,
+-                                                self.quota_used(cluster_id, ns, old_rq)).facts())
++                                                self._use_if_lowered(cluster_id, ns, old_rq, old_hard, hard)).facts())
+         # Beyond the tier: each overridable value that differs from the tier and from the value that Git holds. A value that
+         # was approved before is not beyond the tier again.
+         beyond = {k: v for k, v in self.cfg.tiers.beyond(env, tier, hard, limit_range).items()
+@@ -834,7 +834,9 @@ class Pipeline:
+     def submit(self, who: Identity, plan: Plan, repo: RequestRepo, jobs: JobRepo, *, idempotency_key: str | None,
+                body_fingerprint: str, justification: str | None) -> ChangeRequestRow:
+         rid = repo.next_id()              # takes the day's advisory lock: submits are serial from here to the commit
+-        decide_again = plan.action != "delete" and bool(plan.facts.get("team"))
++        # A delete too: the expired-namespace policy approves one, and the team's daily allowance is a guard that no policy
++        # switches off (docs/01). Any other delete falls back on the guard "delete" first, as when it was planned.
++        decide_again = bool(plan.facts.get("team"))
+         if plan.hold is not None:
+             # The cluster as it is now, under its lock, with every hold taken since the plan (#62): what the rules decide on.
+             # A request that no longer fits is refused here and nothing is recorded.
+@@ -930,8 +932,8 @@ class Pipeline:
+         existing = namespace_doc(current) is not None
+         exposure_base = old_hard if existing or tier not in offered else offered[tier].quota
+         # A create has no quota change: a planned one carries no tierChange or quotaIncreasePct, and neither does its restore.
+-        facts = {**(tiers.compare(env, old_tier, old_hard, tier, hard, self.quota_used(cluster_id, ns, old_rq)).facts()
+-                    if existing else {}),
++        facts = {**(tiers.compare(env, old_tier, old_hard, tier, hard,
++                                  self._use_if_lowered(cluster_id, ns, old_rq, old_hard, hard)).facts() if existing else {}),
+                  "capacity": cap.status, "capacityFresh": cap.fresh, "beyondTier": bool(beyond), "beyondTierKeys": sorted(beyond),
+                  # A folder that Git no longer holds is written again as a create: exposure over what the tier gives, and the
+                  # metadata of a new namespace (the first cmapi.net/team is no change of it).
+@@ -984,6 +986,8 @@ class Pipeline:
+         live = cache.get("ResourceQuota", ns, name) if isinstance(name, str) else None
+         if live is None:
+             return self._use_unknown(cluster_id, ns, f"the live namespace has no ResourceQuota {name}")
++        if is_scoped(live.get("spec") or {}):
++            return self._use_unknown(cluster_id, ns, f"ResourceQuota {name} measures only its scope")
+         raw = (live.get("status") or {}).get("used") or {}
+         used = {k: str(v) for k, v in raw.items() if nano_units(v) is not None}
+         for long, short in REQUEST_KEYS.values():
+@@ -991,6 +995,12 @@ class Pipeline:
+                 used[long] = used[short]
+         return used
+ 
++    def _use_if_lowered(self, cluster_id: str, ns: str, quota: Mapping[str, Any] | None, old_hard: Mapping[str, str],
++                        hard: Mapping[str, str]) -> dict[str, str] | None:
++        """quota_used for a change that lowers a sizable bound, None for any other: a change of a label, a raise or a quota
++        kept as it is cannot fall below the use, so it reads no watch and logs no quota_used_unknown (TierCatalog.lowered)."""
++        return self.quota_used(cluster_id, ns, quota) if self.cfg.tiers.lowered(old_hard, hard) else None
++
+     @staticmethod
+     def _use_unknown(cluster_id: str, ns: str, reason: str) -> None:
+         log.info("quota_used_unknown", cluster_id=cluster_id, namespace=ns, reason=reason[:300])
+diff --git a/cmapi/src/cmapi/core/tiers.py b/cmapi/src/cmapi/core/tiers.py
+index ec763a4..b6d6f68 100644
+--- a/cmapi/src/cmapi/core/tiers.py
++++ b/cmapi/src/cmapi/core/tiers.py
+@@ -82,6 +82,30 @@ def qty(value: str | int | float) -> Decimal:
+         raise ValueError(out_of_range) from None
+ 
+ 
++# A quota's `cpu` and `memory` are the same resources as `requests.cpu` and `requests.memory`
++# (https://kubernetes.io/docs/concepts/policy/resource-quotas/): the pod evaluator charges a pod's requests to both names,
++# and quota admission refuses a pod that exceeds either hard value (kubernetes v1.34.0, pkg/quota/v1/evaluator/core/pods.go,
++# podComputeUsageHelper; staging/src/k8s.io/apiserver/pkg/quota/v1/resources.go, LessThanOrEqual). So a quota with both
++# lets the namespace commit the smaller of the two, and that is what is counted, once.
++REQUEST_KEYS = {"cpu": ("requests.cpu", "cpu"), "memory": ("requests.memory", "memory")}
++
++
++def binding_hard(hard: Mapping[str, Any] | None) -> dict[str, str]:
++    """A quota's hard values with each short name (`cpu`, `memory`) folded into its long name, the smaller of the two: the
++    limit that admission enforces and the ledger counts (#393). The planner sizes a change from this, so a quota in Git that
++    bounds CPU by `cpu` alone, or by a `cpu` tighter than its `requests.cpu`, is not read as no bound (#710)."""
++    out = {k: str(v) for k, v in (hard or {}).items()}
++    for long, short in REQUEST_KEYS.values():
++        if short in out:
++            out[long] = min(out.get(long, out[short]), out[short], key=qty)
++    return out
++
++
++def _long_name(key: str) -> str:
++    """`requests.cpu` for `cpu` and `requests.memory` for `memory`: the name that binding_hard folds the short one into."""
++    return REQUEST_KEYS[key][0] if key in REQUEST_KEYS else key
++
++
+ def _off_step(value: Decimal, step: Decimal) -> bool:
+     """Whether value is not a whole number of steps. Decimal's % stops with DivisionImpossible when the integer quotient has
+     more digits than the context's precision, 28 by default, and a requested value can have more. Both come from qty, so
+@@ -711,6 +735,17 @@ class TierCatalog:
+             raise TierError("tier-not-offered", f"Custom quotas are not offered in {env}")
+         return custom, self.quota_for(env, custom, hard)
+ 
++    def lowered(self, current_hard: Mapping[str, str], new_hard: Mapping[str, str]) -> list[str]:
++        """The sizable keys whose bound a change lowers: the new quota holds the key, with a smaller value than Git's, or
++        Git's quota does not hold it. A key that Git does not bound has no limit, so its first bound is a lowering (an
++        adopted quota without requests.cpu, moved to a tier). A short name (`cpu`, `memory`) is read with its long one,
++        the smaller of the two (binding_hard). A change that removes a bound, keeps it or raises it lowers nothing. Only
++        a lowered key can newly fall below what the pods request, so only a change with one reads their use
++        (Pipeline.quota_used). This is for the use alone: compare's delta and percent still count an absent key as 0."""
++        old, new = binding_hard(current_hard), binding_hard(new_hard)
++        return [k for k in self.sizable
++                if (key := _long_name(k)) in new and (key not in old or qty(new[key]) < qty(old[key]))]
++
+     def compare(self, env: str, current_tier: str | None, current_hard: Mapping[str, str],
+                 new_tier: str | None, new_hard: Mapping[str, str],
+                 used: Mapping[str, str] | None = None) -> QuotaChange:
+@@ -718,21 +753,27 @@ class TierCatalog:
+         and a key that a side does not hold is 0: a revert restores a folder as Git held it (Pipeline.restore_facts).
+ 
+         used: what the namespace's pods request now, per sizable key (the live quota's status.used, Pipeline.quota_used);
+-        None, or a key it does not hold, is a use that could not be read. A key whose new hard is below its use is
++        None, or a key it does not hold, is a use that could not be read. A lowered key whose new hard is below its use is
+         below_used: Kubernetes keeps the pods that run and refuses new ones ("Neither contention nor changes to quota will
+         affect already created resources", https://kubernetes.io/docs/concepts/policy/resource-quotas/). A key that the change
+         lowers and whose use is unknown is unknown_lowered, and counts as below: an approval fact that cannot be read must
+-        not open the gate it guards (#256, fail closed). A key that the change does not lower cannot newly fall below."""
++        not open the gate it guards (#256, fail closed). A key that the change does not lower cannot newly fall below. A
++        key that Git's quota does not bound is lowered by its first bound (lowered)."""
+         pct, delta, below, unknown = {}, {}, [], []
++        lowered = self.lowered(current_hard, new_hard)
++        current_hard, new_hard = binding_hard(current_hard), binding_hard(new_hard)
+         for k in self.sizable:
+-            old, new = qty(current_hard.get(k, "0")), qty(new_hard.get(k, "0"))
++            key = _long_name(k)
++            old, new = qty(current_hard.get(key, "0")), qty(new_hard.get(key, "0"))
+             delta[k] = new - old
+             pct[k] = float((new - old) / old * 100) if old else (100.0 if new else 0.0)
+-            if used is not None and k in used:
+-                if new < qty(used[k]):
+-                    below.append(k)
+-            elif new < old:
++            if k not in lowered:
++                continue
++            usage = used.get(key, used.get(k)) if used is not None else None
++            if usage is None:
+                 unknown.append(k)
++            elif new < qty(usage):
++                below.append(k)
+         cur_c = self.file.tiers.get(current_tier, TierDef(order=0)).custom
+         new_c = self.file.tiers.get(new_tier, TierDef(order=0)).custom
+         if cur_c and new_c:
+diff --git a/cmapi/tests/core/test_quota_below_requested_256.py b/cmapi/tests/core/test_quota_below_requested_256.py
+index dab5eed..03490df 100644
+--- a/cmapi/tests/core/test_quota_below_requested_256.py
++++ b/cmapi/tests/core/test_quota_below_requested_256.py
+@@ -52,3 +52,101 @@ def test_a_raise_whose_use_is_unknown_is_not_below(cat):
+ def test_the_same_quota_whose_use_is_unknown_is_not_below(cat):
+     small = cat.quota_for("prod", "small")
+     assert cat.compare("prod", "small", small, "small", small, None).facts()["quotaBelowRequested"] is False
++
++
++@pytest.mark.parametrize("target", ["500m", "750m", None])
++def test_only_a_lowered_bound_can_be_below_requested(cat, target):
++    old = {"requests.cpu": "0.5"}
++    new = {"requests.cpu": target} if target is not None else {}
++    for used in ({"requests.cpu": "1"}, None):
++        change = cat.compare("dev", "small", old, "small", new, used)
++        assert change.facts()["quotaBelowRequested"] is False
++
++
++def _decision(cat, thresholds, used, defaults=None):
++    """An rnd-style change that needs no approval and matches an auto-approval policy, lowered from 20 pods to 10."""
++    from cmapi.core.approvals import ApprovalRules
++
++    rules = ApprovalRules({"defaults": defaults or {}, "environments": {"dev": {"change": 0}}, "thresholds": thresholds,
++                           "autoApproval": {"enabled": True, "policies": [{"name": "updates",
++                                            "match": {"actions": ["update"]}}]}})
++    change = cat.compare("dev", "small", {"pods": "20"}, "small", {"pods": "10"}, used)
++    assert change.facts()["quotaBelowRequested"] is True
++    return rules.decide({**change.facts(), "action": "update", "environment": "dev", "plugin": "namespaces",
++                         "capacity": "fits", "capacityFresh": True})
++
++
++# The use is known and above the target, or could not be read: one fact, one answer (fail closed is in the fact).
++USES = [{"pods": "15"}, None]
++
++
++@pytest.mark.parametrize("used", USES)
++def test_a_file_without_the_rule_does_not_open_the_gate(cat, used):
++    """Before #256 the fact was always false, so a file without the threshold never answered it: one approver of
++    defaults.group, as for beyondTier, and no auto-approval."""
++    decision = _decision(cat, [], used)
++    assert decision.auto is None and decision.auto_fallback == "rules-added-approvers"
++    assert [(s.group, s.count, s.reason) for s in decision.slots] == [("approver-platform", 1, "Quota below what pods request")]
++    assert "quota below what pods request, and no rule reads quotaBelowRequested: +1 approver-platform" in decision.reasons
++    other = _decision(cat, [], used, defaults={"group": "approver-sre"})
++    assert [(s.group, s.count) for s in other.slots] == [("approver-sre", 1)]
++    # a rule that is false for this request reads nothing: the gate stays shut
++    prod_only = _decision(cat, [{"when": 'quotaBelowRequested and environment == "prod"', "add": 2}], used)
++    assert [(s.group, s.count) for s in prod_only.slots] == [("approver-platform", 1)]
++
++
++@pytest.mark.parametrize("used", USES)
++@pytest.mark.parametrize("threshold,slots,auto", [
++    ({"when": "quotaBelowRequested", "add": 1}, [("approver-platform", 1)], None),                    # the shipped rule
++    ({"when": "quotaBelowRequested", "group": "approver-platform", "add": 2}, [("approver-platform", 2)], None),
++    ({"when": "quotaBelowRequested", "group": "approver-dev", "add": 1}, [("approver-dev", 1)], None),
++    ({"when": "quotaBelowRequested", "add": 0}, [], "auto:updates"),         # "a rule that answers and adds no approver"
++])
++def test_a_rule_that_reads_the_fact_is_the_sites_answer(cat, used, threshold, slots, auto):
++    """approval-rules.yaml is the site's policy: its rule stands with its own group and count, and nothing is added to it."""
++    decision = _decision(cat, [threshold], used)
++    assert [(s.group, s.count) for s in decision.slots] == slots
++    assert decision.auto == auto
++    assert not any("no rule reads quotaBelowRequested" in line for line in decision.reasons)
++
++
++@pytest.mark.parametrize("key,short,old,tighter,used", [
++    ("requests.cpu", "cpu", "2", "500m", "750m"),
++    ("requests.memory", "memory", "4Gi", "1Gi", "1536Mi"),
++])
++def test_tighter_alias_in_the_target_is_a_decrease(cat, key, short, old, tighter, used):
++    change = cat.compare("dev", "small", {key: old}, "small", {short: tighter, key: old}, {key: used})
++    assert change.below_used == [key]
++
++
++@pytest.mark.parametrize("old,new,expected", [
++    ({"requests.cpu": "2", "pods": "20"}, {"requests.cpu": "1", "pods": "20"}, ["requests.cpu"]),
++    ({"requests.cpu": "2", "pods": "20"}, {"requests.cpu": "2", "pods": "30"}, []),          # kept and raised
++    ({"requests.cpu": "2", "pods": "20"}, {"pods": "20"}, []),                               # a bound removed
++    ({}, {"requests.cpu": "1", "pods": "20"}, ["requests.cpu", "pods"]),                     # no bound in Git is no limit
++    ({"pods": "20"}, {"requests.cpu": "1", "pods": "20"}, ["requests.cpu"]),                 # an adopted quota gains a bound
++    ({"pods": "20"}, {"cpu": "1", "pods": "20"}, ["requests.cpu"]),                          # ... by its short name
++    ({"requests.memory": "4Gi"}, {"requests.memory": "4Gi", "memory": "1Gi"}, ["requests.memory"]),   # a tighter short name
++    ({"cpu": "500m", "requests.cpu": "2"}, {"requests.cpu": "1"}, []),                       # the short name bound 500m
++])
++def test_lowered_names_the_sizable_bounds_that_a_change_lowers(cat, old, new, expected):
++    """Only such a change reads the pods' use (Pipeline._use_if_lowered), and compare judges the same keys."""
++    assert cat.lowered(old, new) == expected
++    change = cat.compare("dev", "small", old, "small", new, None)
++    assert change.unknown_lowered == expected and change.facts()["quotaBelowRequested"] is bool(expected)
++
++
++@pytest.mark.parametrize("used,below,unknown", [
++    ({"requests.cpu": "3", "pods": "5"}, ["requests.cpu"], []),     # the pods request 3 cores: a first bound of 2 is below
++    ({"requests.cpu": "1500m", "pods": "5"}, [], []),               # they fit under it
++    ({"pods": "5"}, [], ["requests.cpu"]),                          # a quota reports no use of a key it does not bound
++    (None, [], ["requests.cpu"]),
++])
++def test_a_first_bound_on_a_key_that_git_left_unbounded_is_judged_against_the_use(cat, used, below, unknown):
++    """An adopted quota that bounds pods only, moved to a quota with requests.cpu: 2. No bound is no limit, not 0, so the
++    new bound can refuse new pods. The delta and the percent keep counting the absent key as 0."""
++    change = cat.compare("dev", "small", {"pods": "20"}, "small", {"requests.cpu": "2", "pods": "20"}, used)
++    assert (change.below_used, change.unknown_lowered) == (below, unknown)
++    assert change.facts()["quotaBelowRequested"] is bool(below or unknown)
++    assert change.delta["requests.cpu"] == 2 and change.increase_pct["requests.cpu"] == 100.0
++
+diff --git a/cmapi/tests/core/test_team_key_258.py b/cmapi/tests/core/test_team_key_258.py
+index c6e82c3..f5b42a0 100644
+--- a/cmapi/tests/core/test_team_key_258.py
++++ b/cmapi/tests/core/test_team_key_258.py
+@@ -71,3 +71,13 @@ def test_every_shipped_copy_names_a_declared_team_label(name):
+     """A shipped file whose team label is not declared would give no namespace a team, and the allowance would apply to none."""
+     keys = MetadataKeys(shipped()[name])
+     assert keys.team_key in keys.rules["label"], (name, keys.team_key)
++
++
++def test_company_create_schema_identifies_the_placement_team(company):
++    labels = MetadataKeys(company).keys_view()["labels"]
++    assert labels["x-cmapi-team-key"] == "company.net/mnemonic"
++
++
++def test_additional_company_example_declares_its_effective_team_key():
++    keys = MetadataKeys.load(EX / "cluster-configs/policies/metadata-keys.company-479.yaml")
++    assert keys.team_key in keys.rules["label"]
+diff --git a/cmapi/tests/service/test_expire_check_263.py b/cmapi/tests/service/test_expire_check_263.py
+index f0db07b..0d07197 100644
+--- a/cmapi/tests/service/test_expire_check_263.py
++++ b/cmapi/tests/service/test_expire_check_263.py
+@@ -230,6 +230,25 @@ def test_the_expired_namespace_policy_approves_and_the_prune_still_waits_for_an_
+     assert kube.get_object("Namespace", None, NAME) is not None, "no timer removes a namespace: the prune waits"
+ 
+ 
++def test_the_expiry_delete_counts_against_the_teams_daily_allowance(world, monkeypatch, mail):
++    """PR #771 review, T1. docs/01, "Guards no policy can switch off": a matching request still goes to humans "when the
++    team's daily allowance is used"; expired-namespace is excepted from the guard on deletes only. Submit skipped the count
++    for every delete, so the policy approved a team's expiry deletes without limit."""
++    from cmapi.core.db.repo import RequestRepo
++
++    client, ctx, git, kube, validator, keys = world
++    d = _expiring_namespace(world, monkeypatch)      # the create was auto-approved today: one of the team's allowance
++    with ctx.db.session() as s:
++        assert RequestRepo(s).auto_approvals_today("payments") == 1
++    monkeypatch.setattr(ctx.cfg.approvals, "max_per_team", 1)
++    run_check(ctx, monkeypatch, d + timedelta(days=7))
++    [row] = expiry_deletes(ctx)
++    assert row.team == "payments"
++    assert (row.requirement["auto"], row.requirement["autoFallback"]) == (None, "team-allowance"), row.requirement
++    assert row.status == "pending_approval" and [s["group"] for s in row.requirement["slots"]] == ["approver-platform"]
++    assert kube.get_object("Namespace", None, NAME) is not None
++
++
+ def test_a_guard_holds_the_delete_and_opens_nothing(world, monkeypatch):
+     """One notice only (noticesSentAtLeast2): held, listed in the log, tried the next day."""
+     client, ctx, git, kube, validator, keys = world
+diff --git a/cmapi/tests/service/test_review_771.py b/cmapi/tests/service/test_review_771.py
+new file mode 100644
+index 0000000..b6a5b14
+--- /dev/null
++++ b/cmapi/tests/service/test_review_771.py
+@@ -0,0 +1,146 @@
++"""PR 771 decision boundaries that can be tested without a running cluster or database."""
++from types import SimpleNamespace
++from unittest.mock import Mock
++
++import pytest
++
++from cmapi.capacity.usage import NoUsage
++from cmapi.core.approvals import ApprovalRules
++from cmapi.core.clients.kube import WatchCache
++from cmapi.core.metadata import MetadataKeys
++from cmapi.core.models import ExpirationRow, NamespaceCreate
++from cmapi.core.pipeline import EXPIRY_REQUESTER, Pipeline, Plan, folder_etag
++from cmapi.core.ports import CapacityResult
++from conftest import EXAMPLES
++
++
++@pytest.mark.parametrize("spec", [{"scopes": ["BestEffort"]},
++                                  {"scopeSelector": {"matchExpressions": [{"scopeName": "Terminating",
++                                                                           "operator": "Exists"}]}}])
++def test_scoped_status_cannot_measure_an_unscoped_target(spec):
++    cache = WatchCache(Mock())
++    for kind, meta, fields in [
++        ("Namespace", {"name": "billing"}, {}),
++        ("ResourceQuota", {"name": "billing-quota", "namespace": "billing"},
++         {"spec": spec, "status": {"used": {"requests.memory": "1Gi"}}}),
++    ]:
++        cache._event(kind, {"type": "ADDED", "object": {"metadata": meta, **fields}})
++    pipeline = Pipeline.__new__(Pipeline)
++    pipeline.registry = Mock()
++    pipeline.registry.cache.return_value = cache
++    assert pipeline.quota_used("CRC", "billing", {"metadata": {"name": "billing-quota"}}) is None
++
++
++def test_team_expiry_delete_counts_prior_auto_approvals():
++    rules = ApprovalRules.load(EXAMPLES / "instances/nonprod/approval-rules.yaml")
++    rules.max_per_team = 1
++    facts = dict(action="delete", environment="dev", plugin="namespaces", team="billing", reason="expired",
++                 noticesSentAtLeast2=True, noOpenRequest=True, notProtected=True, noticesSent=2)
++    pipe = Pipeline.__new__(Pipeline)
++    pipe.cfg = SimpleNamespace(name="nonprod", allowed_environments={"dev"}, approvals=rules)
++    pipe.auto_paused = lambda session: False
++    plan = Plan("CRC", "ns", "dev", "delete", "namespaces", None, {}, {}, {}, rules.decide(facts),
++                CapacityResult("fits", True, None, {}), facts, Mock(), [], "head", reason="expired")
++    assert plan.requirement.auto == "auto:expired-namespace"
++    repo = Mock()
++    repo.auto_approvals_today.return_value = 1
++    row = pipe.submit(EXPIRY_REQUESTER, plan, repo, Mock(), idempotency_key=None, body_fingerprint="test",
++                      justification="expiry")
++    assert row.team == "billing"
++    assert row.requirement["autoFallback"] == "team-allowance"
++    assert row.requirement["auto"] is None
++
++
++@pytest.mark.parametrize("model,field", [(NamespaceCreate, "placement_id"), (ExpirationRow, "team")])
++def test_public_team_field_names_the_configuration(model, field):
++    assert "teamKey" in model.model_fields[field].description
++
++
++def test_legacy_team_value_counts_after_configuring_another_label():
++    from sqlalchemy import create_engine, text
++    from sqlalchemy.orm import Session
++
++    from cmapi.core.db.repo import RequestRepo
++
++    keys = MetadataKeys.load(EXAMPLES / "cluster-configs/policies/metadata-keys.company.yaml")
++    # The pre-upgrade row's team came from cmapi.net/team. Exercise the repository query
++    # using the three columns it reads, including JSON ->> extraction, without a DB server.
++    with Session(create_engine("sqlite://")) as session:
++        session.execute(text("create table change_requests (team text, created_at timestamp, requirement json)"))
++        session.execute(text("insert into change_requests values (:team, CURRENT_TIMESTAMP, :req)"),
++                        [{"team": "abc", "req": '{"auto":"auto:create"}'},
++                         {"team": "abc", "req": '{"auto":"none-required"}'},
++                         {"team": "other", "req": '{"auto":"auto:create"}'}])
++        assert RequestRepo(session).auto_approvals_today(keys.team_of({"company.net/mnemonic": "abc"})) == 1
++
++
++def test_company_team_matches_placement_hold():
++    from cmapi.core.errors import Problem
++
++    keys = MetadataKeys.load(EXAMPLES / "cluster-configs/policies/metadata-keys.company.yaml")
++    pipe = Pipeline.__new__(Pipeline)
++    pipe.capacity = Mock()
++    pipe.capacity.placement.return_value = SimpleNamespace(cluster_id="CRC", env="dev", team="abc", cpu=2, memory=0)
++    body = {"placementId": "pl-test"}
++    team = keys.team_of({"cmapi.net/team": "old", "company.net/mnemonic": "abc"})
++    assert pipe._placement(body, "create", "CRC", "dev", team, {"requests.cpu": "500m"}) == "pl-test"
++    with pytest.raises(Problem, match="another target"):
++        pipe._placement(body, "create", "CRC", "dev", "old", {})
++
++
++# ---- reviewer 2: the pods' use is read only for a change that lowers a bound (the PR head failed CI's service job here)
++def _existing(tier: str):
++    """test_review_479_expiry's planner (stand-ins for Git, the cluster and the validator), with one namespace in Git."""
++    from test_review_479_expiry import BODY, OLA, planner
++    from cmapi.core.pipeline import folder_etag
++
++    pipe = planner()
++    first = pipe.plan_namespace(OLA, "CRC", {**BODY, "tier": tier}, action="create")
++    stored = {p: t for p, t in first.files.items() if t is not None}
++    pipe.git.read_folder.return_value = stored, "base"
++    pipe.usage = NoUsage()
++    return pipe, OLA, BODY["namespace"], folder_etag(stored)
++
++
++@pytest.mark.parametrize("change", [{"labels": {"cmapi.net/cost-center": "cc-1234"}}, {"tier": "medium"}])
++def test_a_change_that_lowers_no_bound_does_not_read_the_pods_use(change):
++    """A label change and a raise cannot fall below the use. On the PR head each read the watch cache, logged
++    quota_used_unknown on a stale watch, and failed where the cluster is a stand-in (CI: test_review_479_expiry, 2 failed)."""
++    pipe, ola, ns, etag = _existing("small")
++    pipe.quota_used = Mock(side_effect=AssertionError("the use was read for a change that lowers no bound"))
++    plan = pipe.plan_namespace(ola, "CRC", {"namespace": ns, **change}, action="update", if_match=etag)
++    assert plan.facts["quotaBelowRequested"] is False
++    pipe.registry.cache.return_value.kind_stale.assert_not_called()
++
++
++@pytest.mark.parametrize("used,below", [({"requests.cpu": "0", "requests.memory": "0", "pods": "0"}, False),
++                                        ({"requests.cpu": "12", "requests.memory": "0", "pods": "0"}, True), (None, True)])
++def test_a_change_that_lowers_a_bound_reads_the_pods_use_once(used, below):
++    pipe, ola, ns, etag = _existing("medium")
++    pipe.quota_used = Mock(return_value=used)
++    plan = pipe.plan_namespace(ola, "CRC", {"namespace": ns, "tier": "small"}, action="update", if_match=etag)
++    assert pipe.quota_used.call_count == 1 and pipe.quota_used.call_args.args[:2] == ("CRC", ns)
++    assert plan.facts["quotaBelowRequested"] is below and plan.facts["tierChange"] == "down"
++
++
++@pytest.mark.parametrize("used,below", [({"pods": "3"}, True), (None, True),
++                                        ({"requests.cpu": "12", "requests.memory": "1Gi", "pods": "3"}, True),
++                                        ({"requests.cpu": "1", "requests.memory": "1Gi", "pods": "3"}, False)])
++def test_an_unbounded_quota_moved_to_a_tier_reads_the_pods_use(used, below):
++    """Git's quota bounds pods only, as an adopted one can. A change to small (8 cores) gives CPU and memory their first
++    bound: the use is read, 12 cores requested is below, and a use that the live quota does not report fails closed."""
++    import yaml
++
++    pipe, ola, ns, _ = _existing("small")
++    stored, base = pipe.git.read_folder.return_value
++    path = next(p for p, t in stored.items() if yaml.safe_load(t)["kind"] == "ResourceQuota")
++    quota = yaml.safe_load(stored[path])
++    quota["spec"]["hard"] = {"pods": quota["spec"]["hard"]["pods"]}
++    stored = {**stored, path: yaml.safe_dump(quota)}
++    pipe.git.read_folder.return_value = stored, base
++    pipe.quota_used = Mock(return_value=used)
++    plan = pipe.plan_namespace(ola, "CRC", {"namespace": ns, "labels": {"cmapi.net/cost-center": "cc-1234"}},
++                               action="update", if_match=folder_etag(stored))
++    assert pipe.quota_used.call_count == 1
++    assert plan.facts["quotaBelowRequested"] is below
++
+diff --git a/docs/02-technical-design-v2.md b/docs/02-technical-design-v2.md
+index d9d6048..39b7715 100644
+--- a/docs/02-technical-design-v2.md
++++ b/docs/02-technical-design-v2.md
+@@ -1362,7 +1362,7 @@ At startup an invalid catalog stops cmapi with every problem listed. On reload c
+ | Plan a create or tier change | resolve(env, tier), quota\_for(env, tier, quota, approved), limits\_for(env, tier, limitRange, hard, approved) | The full spec.hard and the full LimitRange values; each custom value is checked against the bounds and step. A value that Git already holds (approved) is not checked against the bounds again |
+ | Beyond the tier | beyond(env, tier, hard, limit range), rendered\_overrides(quota object, the LimitRange objects) | Each overridable value that differs from the tier, for the facts beyondTier and beyondTierKeys; and the approved overrides of a namespace, read from the annotation cmapi.net/beyond-tier |
+ | Capacity and placement | the resolved requests.cpu and requests.memory | The size reserved; an increase reserves only the delta |
+-| Approval rules | compare(env, old tier, old hard, new tier, new hard, used) | Facts tier, tierChange (up, down, same, to-custom, from-custom, custom), quotaIncreasePct and quotaBelowRequested. `used` is the live ResourceQuota's status.used from the watch cache (Pipeline.quota_used, #256); a key that the change lowers and whose use cannot be read counts as below (fail closed) |
++| Approval rules | compare(env, old tier, old hard, new tier, new hard, used) | Facts tier, tierChange (up, down, same, to-custom, from-custom, custom), quotaIncreasePct and quotaBelowRequested. `used` is the live ResourceQuota's status.used from the watch cache (Pipeline.quota_used, #256); a lowered sizable bound counts as below when its namespace-wide use exceeds the target or is unknown (fail closed). The rules answer the fact: the threshold `quotaBelowRequested` of approval-rules.yaml, or, in a file where no true threshold reads it, one approver of `defaults.group` |
+ | Render | render(namespace, cluster, instance, env, tier, request, quota, limits, approved) | The ResourceQuota and one LimitRange for each resource, called by core/render/manifests.py, which writes each to its own file. Each object names its own beyond-tier keys in cmapi.net/beyond-tier |
+ | PATCH or PUT .../quota | normalise(env, hard) | The named tier when the values equal one exactly, otherwise custom |
+ | Quota view | is\_outdated(env, tier, rendered hash) | State tier-outdated, a filter on GET /api/v1/quotas |
+diff --git a/docs/09-portal-ui-testing.md b/docs/09-portal-ui-testing.md
+index 8eb315c..426d0e1 100644
+--- a/docs/09-portal-ui-testing.md
++++ b/docs/09-portal-ui-testing.md
+@@ -302,7 +302,7 @@ words of `core/metadata.py`, and refuses `expiresAt` where `x-cmapi-expiration`
+ | Check | Command, in `cmapi-portal-ui/` | Result |
+ |---|---|---|
+ | The pure parts of the form | `node tests/api/direct.test.mjs` (479-P1, P2, P4, P6, P10 twice, P11, P12) | the name's ends and checks (63 characters is the limit, `abc--x-dev` is taken); a default copied and never sent until edited; every refusal word of an extra key and value; UTF-8 bytes; the expiry rules per environment from `enabled`, never from the name; no company domain or sample value in `src/portal` |
+-| Each keyword of the answer is read | `node tests/contract.test.mjs` | `x-cmapi-expiration`, `propertyNames` and its branches, `x-cmapi-other-keys`, `x-cmapi-namespace-suffix` and `x-cmapi-default-from` are read, on the three answers |
++| Each keyword of the answer is read | `node tests/contract.test.mjs` | `x-cmapi-expiration`, `propertyNames` and its branches, `x-cmapi-other-keys`, `x-cmapi-team-key`, `x-cmapi-namespace-suffix` and `x-cmapi-default-from` are read, on the three answers; the form finds the team that placement ranks for by the answer's team label (`teamFieldOf`, #258) |
+ | Each behaviour at 390, 820 and 1440 px in each theme | checks 479-P2, 479-P3-P5, 479-P6-P7, 479-P9-P11, 479-P12 (two), each on a fresh form six times | pass; no console error |
+ | The page says what the mockup says, both ways | check 6, New namespace part, against `mockups/portal/new-namespace-479.html` | 82 strings of the mockup on the page; each one it does not show is listed with its reason; nothing invented outside the listed additions (MOCKUP-CONTRACT.md) |
+ | Layout and axe | check 7 with two new views (`new-479-problems`, `new-479-checked`) | 6 views, 3 widths, 2 themes, no sideways scroll; 24 axe scans, no serious or critical finding |
+diff --git a/docs/14-authorization.md b/docs/14-authorization.md
+index a0d9d7b..66e0552 100644
+--- a/docs/14-authorization.md
++++ b/docs/14-authorization.md
+@@ -200,7 +200,7 @@ The tests `test_environment_role_cannot_*` cover each route group (`test_review_
+ 
+ ### Step 5: who can approve
+ 
+-An approval has more checks than the permission (`approvals.py:337-364`). They are in this order:
++An approval has more checks than the permission (`approvals.py:346-373`). They are in this order:
+ 
+ | Check | Refusal |
+ |---|---|
+@@ -283,7 +283,7 @@ When a person calls, cmapi records the request under the caller of the token. Th
+ 
+ | Value | Where it comes from | Where it is kept |
+ |---|---|---|
+-| `sub` | The claim `sub` (`claims.py:70`) | The database. Self-approval compares it (`approvals.py:355-356`) |
++| `sub` | The claim `sub` (`claims.py:70`) | The database. Self-approval compares it (`approvals.py:364-365`) |
+ | Username | The claim `preferred_username` (`claims.py:78`) | The database, and as a label of the namespace (`claims.py:3-5`) |
+ | `email` | The claim `email` (`claims.py:74`) | The database |
+ | `employee_id` | The claim `employee_id` (`claims.py:78`) | The database |
+@@ -298,7 +298,7 @@ A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with
+ A shared human account, for example `cmapi.requester`, that submits for many people is not in the design. A person cannot use `onBehalfOf` (`checks.py:74-78`), so a shared account would be recorded as the requester. It would have three effects:
+ 
+ - Attribution is lost. Each request would carry the `sub` and the username of the shared account, and not those of the person.
+-- The self-approval check fails. The check compares `sub` values (`approvals.py:355-356`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
++- The self-approval check fails. The check compares `sub` values (`approvals.py:364-365`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
+ - The employee ID record is lost. The token of the shared account has one `employee_id`, or none, and a person's write needs one when the instance requires it (`checks.py:79-81`).
+ 
+ A tool that must act for people has its own path: see the next section.
+@@ -321,7 +321,7 @@ A tool signs in with the client credentials grant. It is a service client, or an
+ | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:89-95` |
+ | A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:74-78`; `problem_docs.py:104` |
+ 
+-Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:49-53`, `pipeline.py:866`, `approvals.py:355-356`). It also refuses the submitter, which is the `sub` of the tool, unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:247-249`, `approvals.py:353-354`). The record keeps the submitter in `submittedBySub`, and the response leaves it out (`checks.py:59-64`, `views.py:25-27`).
++Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:49-53`, `pipeline.py:868`, `approvals.py:364-365`). It also refuses the submitter, which is the `sub` of the tool, unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:247-249`, `approvals.py:362-363`). The record keeps the submitter in `submittedBySub`, and the response leaves it out (`checks.py:59-64`, `views.py:25-27`).
+ 
+ With `onBehalfOf`, cmapi trusts the tool to name the person. The directory proves that the person exists and is enabled. It does not prove that the person signed in.
+ 
+@@ -370,7 +370,7 @@ The code `forbidden` has two more causes. Each is a refusal of the code, not of
+ | A caller cancels a request that is not theirs and does not hold `namespaces:protect` in its environment | "Only the requester or an operator can cancel" | `cmapi/src/cmapi/core/lifecycle.py:125`, `cmapi/src/cmapi/routers/requests.py:211` |
+ | A write sets or removes an operator-only label or annotation (`cmapi.net/protected`, `do-not-delete`) and the caller does not hold `namespaces:protect` in the environment | "Needs namespaces:protect in <environment>. Keys: <keys>." (the cluster's environment, #532) | `cmapi/src/cmapi/core/metadata.py:1434` |
+ 
+-The ledger also refuses a relay client without `approvals:relay` with this code ("Relay client lacks approvals:relay", `cmapi/src/cmapi/core/approvals.py:347`), but no route can reach it: the approve route in `routers/requests.py` passes no relay to `ApprovalLedger.approve` (see "What is not built").
++The ledger also refuses a relay client without `approvals:relay` with this code ("Relay client lacks approvals:relay", `cmapi/src/cmapi/core/approvals.py:356`), but no route can reach it: the approve route in `routers/requests.py` passes no relay to `ApprovalLedger.approve` (see "What is not built").
+ 
+ A sample 403, taken from a run of the service suite's app on 2026-11-13. A caller with the role `cmapi-viewer` sent `POST /api/v1/admin/auto-approval:pause`:
+ 
+@@ -394,7 +394,7 @@ A sample 403, taken from a run of the service suite's app on 2026-11-13. A calle
+ |---|---|
+ | Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
+ | `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
+-| The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:344-347`. No route accepts a relayed approval |
++| The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:353-356`. No route accepts a relayed approval |
+ | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |
+ 
+ ## Proof
+diff --git a/docs/16-data-model.md b/docs/16-data-model.md
+index e38f12d..36b0754 100644
+--- a/docs/16-data-model.md
++++ b/docs/16-data-model.md
+@@ -101,7 +101,7 @@ One row is one write to one namespace. The row is the only record of a request:
+ | `status` | One of 15 states (`S` in `core/lifecycle.py`). See "The states" below | `RequestRepo.insert` and `RequestRepo.move`, from the table in `core/lifecycle.py` |
+ | `reason` | A short code for the cause of a request: `expiration:extend` for an expiry extension, and `revert` for a revert request. Null for a plain write. The design has `expired` for the delete that the daily expiry check opens, and a rule of `approval-rules.yaml` reads it. The check is not built, and no code sets `expired` today | `Pipeline.submit` |
+ | `justification` | The text that the requester wrote | `Pipeline.submit` |
+-| `team` | The value of the label `cmapi.net/team` at plan time. The daily allowance of auto-approvals counts requests for this value (`RequestRepo.auto_approvals_today`) | `Pipeline.submit` |
++| `team` | The value of the team label at plan time: the label that metadata-keys.yaml names in `teamKey`, `cmapi.net/team` by default (#258). The daily allowance of auto-approvals counts requests for this value (`RequestRepo.auto_approvals_today`) | `Pipeline.submit` |
+ | `plan` | The stored plan, as JSON. See "The JSON columns" below | `Plan.stored` (`core/pipeline.py`) |
+ | `plan_hash` | SHA-256 of the rendered files. The worker checks that the files of the pull request still have this hash before it merges | `Pipeline.submit` |
+ | `base_sha` | The Git commit that the plan read, shown as `baseSha` in the request view. No code compares it. `open_pr` compares the folder as Git holds it now with `plan.prev`, and a difference moves the request to `superseded` (`jobs/open_pr.py`) | `Pipeline.submit` |
+diff --git a/docs/18-configuration.md b/docs/18-configuration.md
+index 26f1060..e6f2890 100644
+--- a/docs/18-configuration.md
++++ b/docs/18-configuration.md
+@@ -437,7 +437,7 @@ The rules for the labels and the annotations that a requester sets on a namespac
+ | `adoptionLabels` | mapping of key to `{recognise: [values]}` | `{}` | Labels that mark a namespace that another tool made. A requester cannot set them: the class of such a key is `reserved`. Today cmapi reads only the keys, for that class. The adoption (story #26) reads the values: a namespace that carries one is listed as `recognised` among the candidates, and the plan reports it as `adoption-label` |
+ | `sensitiveKeys` | list of keys | `[]` | A change of the value of one of these keys adds the fact `sensitiveKeyChanged`, once per request: a value that Git holds changes or goes, or a change of an existing namespace adds a required or extra key (#481). The first value of a create, and the first set of an operator-only key, are not a change. The shipped files list `cmapi.net/protected` and `do-not-delete`: protecting a namespace needs no extra approval, and removing the protection adds one approver-platform approval (#366) |
+ | `emailDomains` | list of domains | `[]` | The mail domains for a key with `format: email-in-domains`. A key of that format needs at least one domain |
+-| `teamKey` | a label key | `cmapi.net/team` | The label that names a namespace's team (#258). Placement (`POST /api/v1/capacity:place`, whose `team` the create's label must match), the approval fact `team`, the daily allowance `maxPerTeamPerDay`, the team's rate-limit bucket, `change_requests.team` and the `team` of the namespace, quota and expiration lists read it. A key that the file names here must be a label that `requiredLabels` or `extraLabels.keys` declares, or the file is refused (`teamKey: <key> is not a label that requiredLabels or extraLabels.keys declares`): a key read on no namespace would leave the allowance applying to none, silently. Without the stanza it is `cmapi.net/team`, declared or not, as before the stanza. The company example names `company.net/mnemonic` |
++| `teamKey` | a label key | `cmapi.net/team` | The label that names a namespace's team (#258). A client that places before it creates, as the portal does, reads a key other than `cmapi.net/team` from `labels.x-cmapi-team-key` of `GET /api/v1/metadata-keys`, and sends that label's value as the placement's `team`. Placement (`POST /api/v1/capacity:place`, whose `team` the create's label must match), the approval fact `team`, the daily allowance `maxPerTeamPerDay`, the team's rate-limit bucket, `change_requests.team` and the `team` of the namespace, quota and expiration lists read it. A key that the file names here must be a label that `requiredLabels` or `extraLabels.keys` declares, or the file is refused (`teamKey: <key> is not a label that requiredLabels or extraLabels.keys declares`): a key read on no namespace would leave the allowance applying to none, silently. Without the stanza it is `cmapi.net/team`, declared or not, as before the stanza. The company example names `company.net/mnemonic` |
+ | `liveOnlyKeys` | list of key globs | `[kubernetes.io/metadata.name, "openshift.io/*", "argocd.argoproj.io/*", app.kubernetes.io/instance]` | Keys that the cluster or its controllers write on a live namespace and Git never holds. `GET .../namespaces/{ns}` compares each governed, extra and operator-only key of Git with the live namespace (`sync`, #481) and leaves these out, so they are never drift. `*` matches as in `fnmatch`. Without the stanza, the default applies; an empty list compares every such key. System and reserved keys are never compared |
+ 
+ Where `emailDomains` is set: in each deployment's metadata configuration. On CRC it is `deploy/manifests/environments/crc/20-config.yaml`, key `emailDomains`; on kind it is the same key in `deploy/manifests/environments/kind/20-config.yaml`. The examples are `examples/cluster-configs/policies/metadata-keys.yaml` (`[ephico2real.com]`, a placeholder) and the company profile `metadata-keys.company.yaml` (`[company.net]`). To change it on CRC, edit that key, apply the ConfigMap, then `oc rollout restart deploy/cmapi-api deploy/cmapi-worker -n cmapi`. The domain is checked for format only: cmapi never looks a DL up.
+@@ -638,6 +638,7 @@ What the schema says, for each map:
+ | `description`, `example` | `description` (with the rule in words) and `examples`. Each declared key also has `x-cmapi-rule`: the rule in the words that a refusal's `detail` uses (`missing_required_key`), so a client says what the API says |
+ | `operatorOnly` | A property with `x-cmapi-operator-only: true` |
+ | Every declared and operator-only key | `x-cmapi-edit: {mode, reason, sensitive}`: how the key may change on an existing namespace (#481). `mode` is `fixed` (a `namespacePrefix` or `namespaceSuffix` key), `automatic` (`value: {from: ...}`), `required`, or `optional` (an extra key, and an operator-only key for a caller with `namespaces:protect`); `reason` is the words a person sees, such as "Part of the namespace's fixed name."; `sensitive` is true for a key of `sensitiveKeys`, whose change adds one approval. The same on a create and a change: `MetadataKeys.edit_rule` decides it from the file, in the order of the #481 design, section 3 |
++| `teamKey` | `x-cmapi-team-key` on the labels map of a create, when the key is not `cmapi.net/team`: the label whose value is the `team` of `POST /api/v1/capacity:place` (#258). Left out for `cmapi.net/team`, so an answer without it reads as before the stanza |
+ | `allowOther` | `propertyNames`: a declared key, or a key under an allowed prefix that is not a system key, an adoption label, a key of the other kind or under a reserved prefix. `additionalProperties`: the value rule of those keys. `x-cmapi-other-keys`: the prefixes, limits and any sensitive additional keys |
+ 
+ The same two maps are served on their own by `GET /api/v1/metadata-keys` (#336), with the permission `objects:read`, also when `docs.enabled` is false: `{"labels": ..., "annotations": ..., "x-cmapi-expiration": ...}`, the first two exactly the objects of `NamespaceCreate` above without their `title`, `description` and `examples` (a service test holds the two equal on the reference and the company file), and the third the `x-cmapi-expiration` of `NamespaceCreate.expiresAt` (`expiration.yaml` below, #479), so the `ETag` changes when a rule in the answer does (`maxExtensionDays` is not in it: `GET /api/v1/expirations` serves it). The portal's New namespace form builds its fields from it. The first request builds the answer and caches it for the loaded files, which a change restarts the pods to load. It has a strong `ETag` over its bytes and `Cache-Control: private, no-cache`. `If-Match` is read first (#590): `If-Match: *` passes, and any other value must list the `ETag`, by the strong comparison, or the answer is `412`. Then a matching `If-None-Match` answers `304`.
+@@ -791,7 +792,7 @@ A requirement is a list of slots, one for each approving group. The ledger fills
+ | `thresholds[].reason` | text | The `when` text | Text in the `reasons` of the request |
+ | `protected.labels` | list of `key=value` | `[]` | A namespace whose labels in Git match one of these is protected: a delete request is refused (`namespace-protected`), also the delete after it expires. A request may set such a label only to the listed value, or remove it with `null` (`invalid_value` otherwise). `GET` on a namespace gives `protected` and `protectedBy` from them (#366). List only operator-only keys here, or a requester can protect a namespace |
+ | `autoApproval.enabled` | boolean | `false` | The master switch for auto-approval |
+-| `autoApproval.maxPerTeamPerDay` | integer | `20` | The most auto-approvals for one team in a day (UTC). cmapi counts at submit, for a request with a team. `0` stops each auto-approval, also of a request with no team |
++| `autoApproval.maxPerTeamPerDay` | integer | `20` | The most auto-approvals for one team in a day (UTC). cmapi counts at submit, for a request with a team, the delete that `expired-namespace` approves included. `0` stops each auto-approval, also of a request with no team |
+ | `autoApproval.policies[]` | list | `[]` | The policies. See below |
+ 
+ ### The facts
+@@ -803,7 +804,7 @@ A `when` line reads these facts. The names are fixed in the code. An unknown nam
+ | `plugin`, `action`, `environment`, `namespace`, `clusterId`, `reason`, `team`, `tier` | The request | `core/pipeline.py` |
+ | `tierChange` | `up`, `down`, `same`, `to-custom`, `from-custom` or `custom`. Set for a change of an existing namespace only | `TierCatalog.compare` |
+ | `quotaIncreasePct` | The largest increase of a sizable key, in percent. Set for a change of an existing namespace only | `QuotaChange.quota_increase_pct` |
+-| `quotaBelowRequested` | On a change of an existing namespace's quota (a plan, or a revert): a sizable key's new hard value is below what the pods request now, so Kubernetes would refuse new pods (#256). The use is the `status.used` of the live ResourceQuota that Git's quota is, from the cluster's watch cache. A key that the change lowers and whose use cannot be read counts as below (fail closed): the watch has not listed, is stale (no good read for 30 minutes) or is refused (401, 403), or the live namespace has no such quota. A namespace that the watch does not hold has no pods. A key that the change does not lower is not below for want of a read. The planner logs `quota_used_unknown` with the reason | `Pipeline.quota_used`, `TierCatalog.compare` |
++| `quotaBelowRequested` | On a change of an existing namespace's quota (a plan, or a revert): the change lowers a sizable key's hard value below what the pods request now, so Kubernetes would refuse new pods (#256). The use is the `status.used` of the live ResourceQuota that Git's quota is, from the cluster's watch cache. A key that the change lowers and whose use cannot be read counts as below (fail closed): the watch has not listed, is stale (no good read for 30 minutes) or is refused (401, 403), or the live namespace has no matching unscoped quota or usable value for that key. A namespace that the watch does not hold has no pods. A key that Git's quota does not bound has no limit, so its first bound lowers it: an adopted quota without `requests.cpu`, moved to a tier. Its use is rarely readable, since a live quota reports `status.used` only for the keys it bounds, so such a change usually counts as below. Removing a bound or keeping or raising its value does not trigger this fact. The shipped rule adds one approver of `defaults.group` (approver-platform). When no true threshold reads the fact, cmapi adds that approver itself, with the reason "Quota below what pods request": the fact was always false before #256, so a file without the rule never answered it, and docs/01 says "A decrease below what pods already request is refused unless approver-platform approve". A rule that reads the fact is the site's answer and stands, with its group and its count, also `add: 0`, and also for a use that could not be read (`test_a_rule_that_reads_the_fact_is_the_sites_answer`, `cmapi/tests/core/test_quota_below_requested_256.py`). The use is read only for a change that lowers a sizable bound: a label change or a raise reads no watch. The planner logs `quota_used_unknown` when it cannot use the quota object | `Pipeline.quota_used`, `TierCatalog.lowered`, `TierCatalog.compare` |
+ | `requestToPeakRatio` | On a change of an existing namespace's quota, with `usage` `ok`: the largest planned hard limit over the namespace's 14-day peak, of a resource the change raises (#310). Absent otherwise, so a rule that reads it adds nothing | `plan_usage`, `capacity/usage.py` |
+ | `usage` | On a change of an existing namespace's quota: `ok`, `insufficient-data` (no usage source, or under 80% of the window's samples) or `unavailable` (Thanos did not answer, or the cluster's import check found the reader without its own Thanos grants, #724). The shipped rule adds approver-platform on `usage == "unavailable"`. If the active policy has no matching usage threshold that adds that group, the planner supplies one platform slot (#310) | `plan_usage`, `capacity/usage.py` |
+ | `capacity`, `capacityFresh` | `fits`, `warn`, `exceeded` or `unknown`, and whether the data is fresh. `unknown`, not fresh, when the cluster has neither `simulatedCapacity` nor fresh counted node allocatable, no watch cache, ResourceQuotas not listed yet, ResourceQuota reads refused (401 or 403), or a ResourceQuota watch with no good read for 30 minutes (#393). What is committed comes from the cluster's quota ledger: per namespace the smallest unscoped managed quota, scoped quotas left out (#302). The check adds the capacity that open requests hold (`capacity_reservations`, #62): each request with an increase holds it from submit until it leaves the holding states, and a hold stops counting once the ledger shows its quota. Submit checks again under the cluster's lock and takes the hold in the same transaction, so a request that fit when planned but not beside a hold taken since is refused (`exceeded`) or decided on the new answer; the last `:approve` and a `:retry` from `failed` check again and answer 422 `capacity-exceeded` when the request no longer fits | `core/capacity_backend.py`, `core/capacity_ledger.py` |
+diff --git a/docs/GLOSSARY.md b/docs/GLOSSARY.md
+index a970f31..8a89f08 100644
+--- a/docs/GLOSSARY.md
++++ b/docs/GLOSSARY.md
+@@ -23,7 +23,7 @@ Status: read from `main` at `afd1206` on 2026-11-23. Each row was read from the
+ | `instance.yaml` | The file with the key `instance`: name, allowed environments, token issuer and audience, Git repository, identity, CORS, problem base URL, docs and policy settings. | [18-configuration.md](18-configuration.md) |
+ | `tiers.yaml` | The tier catalog: the quota and limits of each tier in each environment. | [18-configuration.md](18-configuration.md) |
+ | `metadata-keys.yaml` | The file of the label and annotation keys: the system keys, the keys a requester sets, `operatorOnly`, `sensitiveKeys`, `liveOnlyKeys`, and `emailDomains`. | [18-configuration.md](18-configuration.md), [metadata-keys.yaml](../examples/cluster-configs/policies/metadata-keys.yaml) |
+-| `teamKey`, team label | The label of `metadata-keys.yaml` that names a namespace's team (#258): placement, the approval fact `team`, the daily allowance `maxPerTeamPerDay`, the team's rate-limit bucket and `change_requests.team` read it. `cmapi.net/team` when the file has none; a declared label otherwise. The company example names `company.net/mnemonic`. | [18-configuration.md](18-configuration.md), [core/metadata.py](../cmapi/src/cmapi/core/metadata.py) |
++| `teamKey`, team label | The label of `metadata-keys.yaml` that names a namespace's team (#258): placement, the approval fact `team`, the daily allowance `maxPerTeamPerDay`, the team's rate-limit bucket and `change_requests.team` read it. `cmapi.net/team` when the file has none; a declared label otherwise. `GET /api/v1/metadata-keys` names a key other than `cmapi.net/team` in `labels.x-cmapi-team-key`, which the portal's New namespace form places by. The company example names `company.net/mnemonic`. | [18-configuration.md](18-configuration.md), [core/metadata.py](../cmapi/src/cmapi/core/metadata.py) |
+ | `approval-rules.yaml` | The file that decides, from the facts of a request, how many approvals it needs and from which groups, and which auto-approval policies apply. | [18-configuration.md](18-configuration.md) |
+ | `authz-roles.yaml` | The file that maps each role to its permissions and, optionally, to the environments where it applies. | [core/authz.py](../cmapi/src/cmapi/core/authz.py), [18-configuration.md](18-configuration.md) |
+ | `clusters.yaml`, `capacity.yaml` | `clusters.yaml` lists the clusters (`environment`, `writes`, `delivery`, `clusterTokens` and more). `capacity.yaml` holds the overcommit, the warn and critical commitment targets and the KPI thresholds. | [18-configuration.md](18-configuration.md) |
+@@ -111,7 +111,7 @@ Status: read from `main` at `afd1206` on 2026-11-23. Each row was read from the
+ | `base_sha` (`baseSha`) | The Git commit that the plan was made against. | [core/models.py](../cmapi/src/cmapi/core/models.py) |
+ | `request_events` | The table of one state change or note of a request, in order. `GET /api/v1/requests/{request_id}/events` reads it. Migration 0007 makes its time the insertion time. | [16-data-model.md](16-data-model.md) |
+ | Approval | One approval of one request by one person, in `approvals`. A person counts once (migration 0002). Requesters cannot approve their own request (409 `self-approval`). | [16-data-model.md](16-data-model.md), [core/docs.py](../cmapi/src/cmapi/core/docs.py) |
+-| `quotaBelowRequested` | The approval fact of a quota change whose new hard value of a sizable key is below what the namespace's pods request now (the live ResourceQuota's `status.used`, #256). A lowered key whose use cannot be read counts as below (fail closed). | [18-configuration.md](18-configuration.md), [core/tiers.py](../cmapi/src/cmapi/core/tiers.py) |
++| `quotaBelowRequested` | The approval fact of a quota change that lowers the hard value of a sizable key below what the namespace's pods request now (the live ResourceQuota's `status.used`, #256). A lowered key whose use cannot be read counts as below (fail closed). | [18-configuration.md](18-configuration.md), [core/tiers.py](../cmapi/src/cmapi/core/tiers.py) |
+ | Auto-approval | An `auto:<policy>` rule of `approval-rules.yaml` that approves a plan with no person. A Kyverno warning keeps it from applying. `approvals:pause` stops it. | [18-configuration.md](18-configuration.md), [core/lifecycle.py](../cmapi/src/cmapi/core/lifecycle.py) |
+ | `:cancel`, `:approve`, `:reject`, `:retry`, `:revert` | The verbs on `/api/v1/requests/{request_id}`, each with its permission (`requests:cancel`, `requests:approve`, `requests:reject`, `requests:retry`; `:revert` also needs `requests:retry`). | [14-authorization.md](14-authorization.md), [core/lifecycle.py](../cmapi/src/cmapi/core/lifecycle.py) |
+ | In sync, Pending, Drift, Unknown | The state of a namespace in the portal and in the API field `state`. `pending`: an open request holds the namespace, also after the merge and before the cluster has it. `drift`: no request is open and a governed, extra or operator-only key differs between Git and the cluster, or the cluster does not have the namespace. `in-sync`: they are the same. `unknown`: cmapi cannot compare. | [schema.generated.ts](../cmapi-portal-ui/src/api/schema.generated.ts), [NamespacesTab.tsx](../cmapi-portal-ui/src/portal/NamespacesTab.tsx) |
+diff --git a/docs/citations.lock.json b/docs/citations.lock.json
+index 87fa178..757217a 100644
+--- a/docs/citations.lock.json
++++ b/docs/citations.lock.json
+@@ -1,5 +1,5 @@
+ {
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|337-364": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|346-373": [
+   "    def approve(self, approver: Identity, *, permitted: bool | None = None, relay: Identity | None = None,",
+   "                relay_permitted: bool | None = None, comment: str = \"\") -> bool:",
+   "        \"\"\"approver is the eligible person; relay is the channel client (approvals:relay) if any.",
+@@ -29,20 +29,20 @@
+   "        return self.met",
+   ""
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|344-347": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|353-356": [
+   "        if relay is not None:",
+   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
+   "            if not ok:",
+   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|347-347": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|356-356": [
+   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|353-354": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|362-363": [
+   "        if approver.sub in self.client_owner_subs or approver.sub == self.operation_starter_sub:",
+   "            raise Problem.conflict(\"self-approval\", \"The operation starter or client owner cannot approve\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|355-356": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|364-365": [
+   "        if approver.sub == self.requester_sub and not self.requirement.self_approval:",
+   "            raise Problem.conflict(\"self-approval\", \"Requesters cannot approve their own request here\")"
+  ],
+@@ -519,7 +519,7 @@
+  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|708-708": [
+   "        self.cfg.roles.require(who, ADOPT_PERMISSION, env)"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|866-866": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|868-868": [
+   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
+  ],
+  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|104-104": [

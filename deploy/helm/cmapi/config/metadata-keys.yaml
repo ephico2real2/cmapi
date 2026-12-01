@@ -35,3 +35,6 @@ liveOnlyKeys: [kubernetes.io/metadata.name, "openshift.io/*", "argocd.argoproj.i
 # The organisation's mail domains, one or more. ephico2real.com is a placeholder. Read by cmapi (plan time)
 # and by the Kyverno bundle (CI and admission), so every email-valued governed key is checked the same way.
 emailDomains: [ephico2real.com]
+# The label that names a namespace's team (#258): placement, the approval fact team, the daily auto-approval allowance
+# per team and the request's team. A declared label; left out, it is cmapi.net/team.
+teamKey: cmapi.net/team

@@ -232,7 +232,7 @@ def test_the_schema_names_what_the_loader_reads():
     assert tuple(rule["properties"]["format"]["enum"]) == metadata.FORMATS
     block = schema["properties"]["metadata"]
     assert set(block["properties"]) == set(_chart_keys())
-    assert set(block["then"]["required"]) == set(block["properties"]) - {"liveOnlyKeys"}
+    assert set(block["then"]["required"]) == set(block["properties"]) - {"liveOnlyKeys", "teamKey"}
     assert schema["$schema"] == "http://json-schema.org/draft-07/schema#"
 
 

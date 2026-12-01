@@ -1,0 +1,348 @@
+diff --git a/cmapi/contract/openapi.json b/cmapi/contract/openapi.json
+--- a/cmapi/contract/openapi.json
++++ b/cmapi/contract/openapi.json
+@@ -26145,7 +26145,7 @@
+                   "already-approved": {
+                     "value": {
+                       "code": "already-approved",
+-                      "detail": "This person already approved the request",
++                      "detail": "This person already approved the request, and a person decides a request once",
+                       "status": 409,
+                       "title": "already approved",
+                       "type": "https://cmapi.ephico2real.com/problems/already-approved"
+@@ -26163,7 +26163,7 @@
+                   "self-approval": {
+                     "value": {
+                       "code": "self-approval",
+-                      "detail": "Requesters cannot approve their own request here",
++                      "detail": "Requesters cannot reject their own request here; :cancel withdraws it",
+                       "status": 409,
+                       "title": "self approval",
+                       "type": "https://cmapi.ephico2real.com/problems/self-approval"
+diff --git a/cmapi/src/cmapi/core/approvals.py b/cmapi/src/cmapi/core/approvals.py
+--- a/cmapi/src/cmapi/core/approvals.py
++++ b/cmapi/src/cmapi/core/approvals.py
+@@ -356,10 +356,12 @@
+ 
+         permitted: whether the instance's role policy grants requests:reject in this request's environment; None falls back
+         to the built-in roles. The rejection fills no slot and is not added to the entries: one eligible rejection ends the
+-        request. Its group is the one whose open seat the person would fill now, by the matching that gives an approval its
+-        counted_for."""
++        request. Who may reject is who may approve. The group is one that remaining() names when the person is in one,
++        because a rejection moves no approval; otherwise it is the group their approval would have counted for."""
+         entry = {"sub": rejecter.sub, "username": rejecter.username, "groups": frozenset(rejecter.groups)}
+-        return self._seats()[self._eligible(rejecter, "reject", permitted, entry)]
++        seat = self._eligible(rejecter, "reject", permitted, entry)
++        still_open = [r["group"] for r in self.remaining() if self.requirement.token_group(r["group"]) in rejecter.groups]
++        return still_open[0] if still_open else self._seats()[seat]
+ 
+     def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any]) -> int:
+         """The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.
+diff --git a/cmapi/src/cmapi/core/db/models.py b/cmapi/src/cmapi/core/db/models.py
+--- a/cmapi/src/cmapi/core/db/models.py
++++ b/cmapi/src/cmapi/core/db/models.py
+@@ -95,7 +95,7 @@
+     # during a rolling update, an approval. Only approve rows fill slots (RequestRepo.approvals).
+     decision: Mapped[str] = mapped_column(String(10), nullable=False, default="approve", server_default="approve")
+     # The approving group of approval-rules.yaml whose slot this approval fills, from the ledger's assignment; for a
+-    # rejection, the group of the open seat it was decided for. `groups` is each group of the person, so it cannot say that.
++    # rejection, the group it was decided for (ApprovalLedger.reject). `groups` is each group of the person, so cannot say that.
+     # NULL: an approval recorded before migration 0004, and not known (#171).
+     counted_for: Mapped[str | None] = mapped_column(String(100))
+     comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
+diff --git a/cmapi/src/cmapi/core/db/repo.py b/cmapi/src/cmapi/core/db/repo.py
+--- a/cmapi/src/cmapi/core/db/repo.py
++++ b/cmapi/src/cmapi/core/db/repo.py
+@@ -267,7 +267,7 @@
+ 
+     def record_rejection(self, row: ChangeRequestRow, who: Identity, comment: str, decided_for: str) -> None:
+         """A rejection's approvals row (#780): docs/01, "Each decision is an approvals row and an audit event". `decided_for`
+-        is ApprovalLedger.reject(), the approving group of the open seat. The move to rejected writes the request event."""
++        is ApprovalLedger.reject(), the approving group it is decided for. The move to rejected writes the request event."""
+         self.s.add(ApprovalRow(request_id=row.request_id, approver_sub=who.sub, username=who.username, decision="reject",
+                                groups=sorted(who.groups), counted_for=decided_for, comment=comment))
+         self.s.flush()
+diff --git a/cmapi/src/cmapi/core/docs.py b/cmapi/src/cmapi/core/docs.py
+--- a/cmapi/src/cmapi/core/docs.py
++++ b/cmapi/src/cmapi/core/docs.py
+@@ -194,6 +194,14 @@
+ }
+ 
+ 
++# :reject shares two codes with :approve and words them for a rejection (ApprovalLedger._eligible). Its examples carry
++# those words, so that a caller who looks the refusal up reads the action they tried and the way out (PR #785 review).
++REJECT_DETAILS: dict[str, str] = {
++    "already-approved": "This person already approved the request, and a person decides a request once",
++    "self-approval": "Requesters cannot reject their own request here; :cancel withdraws it",
++}
++
++
+ # The fields beyond `detail` that a problem carries where cmapi raises it, so its example shows them too: each 503 says
+ # when to try again (core/auth.py Jwks.key, core/registry.py cache, core/pipeline.py).
+ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
+@@ -220,6 +228,8 @@
+     status, detail = PROBLEMS[code]
+     if permission is not None and code in PERMISSION_DETAILS:
+         detail = PERMISSION_DETAILS[code].format(permission=permission)
++    if permission == "requests:reject" and code in REJECT_DETAILS:
++        detail = REJECT_DETAILS[code]
+     return Problem(status, code, detail, extra=dict(PROBLEM_EXTRAS.get(code, {}))).body()
+ 
+ 
+diff --git a/cmapi/tests/core/test_approvals.py b/cmapi/tests/core/test_approvals.py
+--- a/cmapi/tests/core/test_approvals.py
++++ b/cmapi/tests/core/test_approvals.py
+@@ -314,3 +314,33 @@
+     req = rules.decide(facts(environment="rnd", namespace="payments-rnd", tier="large"))
+     led = ApprovalLedger(req, requester_sub="sub-ola")
+     assert led.reject(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-platform"}, **APPROVER)) == "approver-platform"
++
++
++def test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open(rules):
++    """amy is in both groups and holds the prod seat only because approver-prod is the rule's first slot. Her approval can
++    move, so a prod approver can still complete the request, and can then reject it too: the answer does not hang on the
++    order of the slots. A rejection moves no approval, so a person of both groups is recorded for the group remaining() names."""
++    req = rules.decide(facts(action="update", quotaIncreasePct=150))      # 1 approver-prod + 1 approver-platform
++    prod, platform = req.token_group("approver-prod"), req.token_group("approver-platform")
++    people = [person("bob", groups={prod}, **APPROVER), person("cat", groups={platform}, **APPROVER),
++              person("cal", groups={prod, platform}, **APPROVER), person("dan", groups={"/cmapi/app-cmapi-rbac-approver-qa"}, **APPROVER)]
++
++    def ledger():
++        led = ApprovalLedger(req, requester_sub="sub-ola")
++        assert not led.approve(person("amy", groups={prod, platform}, **APPROVER))
++        assert led.remaining() == [{"group": "approver-platform", "needed": 1}]
++        return led
++
++    def refusal(act, who):
++        try:
++            act(who)
++        except Problem as e:
++            return e.code
++        return None
++
++    assert [(p.username, refusal(ledger().approve, p)) for p in people] == \
++        [(p.username, refusal(ledger().reject, p)) for p in people] == \
++        [("bob", None), ("cat", None), ("cal", None), ("dan", "not-eligible")]
++    led = ledger()
++    assert [led.reject(p) for p in people[:3]] == ["approver-prod", "approver-platform", "approver-platform"]
++    assert led.counted_for() == {"sub-amy": "approver-prod"} and len(led.entries) == 1      # no approval moved
+diff --git a/cmapi/tests/service/test_reject_decision_779_780.py b/cmapi/tests/service/test_reject_decision_779_780.py
+--- a/cmapi/tests/service/test_reject_decision_779_780.py
++++ b/cmapi/tests/service/test_reject_decision_779_780.py
+@@ -12,14 +12,19 @@
+ from __future__ import annotations
+ 
+ import json
++from pathlib import Path
+ 
+ import psycopg
++import pytest
+ from sqlalchemy import func, select
+ 
+ import conftest
++from cmapi.core.approvals import ApprovalLedger, Requirement, Slot
+ from cmapi.core.db import Database
+ from cmapi.core.db.models import ApprovalRow, AuditEventRow, RequestEventRow
+-from cmapi.core.identity.claims import Person
++from cmapi.core.docs import problem_example
++from cmapi.core.errors import Problem
++from cmapi.core.identity.claims import Identity, Person
+ from cmapi.core.identity.directory import CachedDirectory, InMemoryDirectory
+ from test_flow import AMY, NS, OLA, OPAL, auth
+ from test_idempotency_caller_592 import _insert, _refused, _run
+@@ -186,3 +191,24 @@
+         assert db.schema_status() == "behind: at 0012, needs 0014"
+     finally:
+         db.engine.dispose()
++
++
++def test_the_documented_refusals_of_a_rejection_are_the_ledgers_words():
++    """The reject operation's 409 examples took :approve's details: a requester who looked up their refusal read "cannot
++    approve", with no word of :cancel. Each example is now the detail that ApprovalLedger.reject raises."""
++    who = Identity(sub="sub-ola", username="ola", kind="user", client_id="portal")
++    amy = Identity(sub="sub-amy", username="amy", kind="user", client_id="portal", groups=frozenset({"/g/platform"}))
++    rule = Requirement("review", (Slot("platform", 2, "review"),), False, 24, (), group_path="/g/{name}")
++    ledger = ApprovalLedger(rule, requester_sub=who.sub)
++    assert not ledger.approve(amy, permitted=True)
++    spec = json.loads((Path(__file__).resolve().parents[2] / "contract/openapi.json").read_text())
++    examples = spec["paths"]["/api/v1/requests/{request_id}:reject"]["post"]["responses"]["409"]["content"][
++        "application/problem+json"]["examples"]
++    for code, person in [("self-approval", who), ("already-approved", amy)]:
++        with pytest.raises(Problem) as refused:
++            ledger.reject(person, permitted=True)
++        assert refused.value.code == code
++        assert problem_example(code, "requests:reject")["detail"] == refused.value.detail, code
++        assert examples[code]["value"]["detail"] == refused.value.detail, code
++    # :approve keeps its own words.
++    assert problem_example("self-approval", "requests:approve")["detail"] == "Requesters cannot approve their own request here"
+diff --git a/docs/14-authorization.md b/docs/14-authorization.md
+--- a/docs/14-authorization.md
++++ b/docs/14-authorization.md
+@@ -81,7 +81,7 @@
+ 
+ ### Which route needs which permission
+ 
+-Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:349-354`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605).
++Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:359-364`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605).
+ 
+ | Permission | Routes |
+ |---|---|
+@@ -200,18 +200,20 @@
+ 
+ ### Step 5: who can approve or reject
+ 
+-An approval and a rejection have more checks than the permission, the same for both (`approvals.py:364-386`, `ApprovalLedger._eligible`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
++An approval and a rejection have more checks than the permission, the same for both (`approvals.py:366-388`, `ApprovalLedger._eligible`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
+ 
+ | Check | Refusal |
+ |---|---|
+ | The caller has `requests:approve`, or `requests:reject` for a rejection, in the environment of the request (`requests.py:154`, `:192`) | 403 `environment-forbidden` |
+ | The caller has not approved this request before: a person decides a request once, and an approval is not turned into a rejection | 409 `already-approved` |
+-| The caller did not file the request for another person, and does not own the client that filed it | 409 `self-approval`, "The operation starter or client owner cannot approve" (or "reject") |
++| The caller did not file the request for another person, unless the rule has `selfApproval: true` | 409 `self-approval`, "The operation starter or client owner cannot approve" (or "reject") |
+ | The caller is not the requester, unless the rule has `selfApproval: true` | 409 `self-approval`, "Requesters cannot approve their own request here"; a rejection's detail adds that `:cancel` withdraws it |
+-| The caller is in an approving group that the request still needs | 403 `not-eligible`, with the groups that are still needed |
++| The caller is in an approving group that the request still needs: with the caller, one more seat can be filled, and an earlier approver of two groups moves to another seat when that is needed | 403 `not-eligible`, with the groups that are still needed |
+ 
+-A rejection that passes ends the request, and its approvals row records the group whose open seat the caller would have filled (`counted_for`, with `decision` reject; docs/16). The tests are in `test_reject_decision_779_780.py`.
++Who can reject is who can approve. The last check is the same matching for both, so it does not depend on the order of the rule's slots: when an approver of two groups holds the seat of the first, a person of that first group can still approve, and so can still reject (`test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open`, `tests/core/test_approvals.py`). A rejection that passes ends the request and moves no approval. Its approvals row records a group that is still needed when the caller is in one, and otherwise the group that the caller's approval would have counted for (`counted_for`, with `decision` reject; docs/16). The tests are in `test_reject_decision_779_780.py`.
+ 
++The ledger can also refuse the owners of the service client that filed a request (docs/01, "Approval of record"), and no route gives it any: see "What is not built".
++
+ An approval rule names a group by its short name, for example `approver-platform`. The path template makes the full path, and the check compares it with the `groups` claim. A request keeps the path that it was decided under, so a change of the template does not move the approvers of an open request (`cmapi/src/cmapi/core/db/repo.py:36-44`). The tests are `test_self_approval_refused_when_the_environment_forbids_it` and `test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone` (`test_review_c_authz.py:202-212`).
+ 
+ ### Step 6: the identity of a requester
+@@ -285,7 +287,7 @@
+ 
+ | Value | Where it comes from | Where it is kept |
+ |---|---|---|
+-| `sub` | The claim `sub` (`claims.py:70`) | The database. Self-approval compares it (`approvals.py:378-380`) |
++| `sub` | The claim `sub` (`claims.py:70`) | The database. Self-approval compares it (`approvals.py:380-382`) |
+ | Username | The claim `preferred_username` (`claims.py:78`) | The database, and as a label of the namespace (`claims.py:3-5`) |
+ | `email` | The claim `email` (`claims.py:74`) | The database |
+ | `employee_id` | The claim `employee_id` (`claims.py:78`) | The database |
+@@ -300,7 +302,7 @@
+ A shared human account, for example `cmapi.requester`, that submits for many people is not in the design. A person cannot use `onBehalfOf` (`checks.py:74-78`), so a shared account would be recorded as the requester. It would have three effects:
+ 
+ - Attribution is lost. Each request would carry the `sub` and the username of the shared account, and not those of the person.
+-- The self-approval check fails. The check compares `sub` values (`approvals.py:378-380`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
++- The self-approval check fails. The check compares `sub` values (`approvals.py:380-382`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
+ - The employee ID record is lost. The token of the shared account has one `employee_id`, or none, and a person's write needs one when the instance requires it (`checks.py:79-81`).
+ 
+ A tool that must act for people has its own path: see the next section.
+@@ -323,7 +325,7 @@
+ | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:89-95` |
+ | A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:74-78`; `problem_docs.py:107` |
+ 
+-Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:49-53`, `pipeline.py:865`, `approvals.py:378-380`). It also refuses the submitter, which is the `sub` of the tool, unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:249-251`, `approvals.py:376-377`). The record keeps the submitter in `submittedBySub`, and the response leaves it out (`checks.py:59-64`, `views.py:25-27`).
++Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:49-53`, `pipeline.py:865`, `approvals.py:380-382`). It also refuses the submitter, which is the `sub` of the tool, unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:249-251`, `approvals.py:378-379`). The record keeps the submitter in `submittedBySub`, and the response leaves it out (`checks.py:59-64`, `views.py:25-27`).
+ 
+ With `onBehalfOf`, cmapi trusts the tool to name the person. The directory proves that the person exists and is enabled. It does not prove that the person signed in.
+ 
+@@ -361,7 +363,7 @@
+ | 403 | `forbidden` | No role in the token gives the permission, or one of the two cases below | Read `GET /api/v1/me`. Ask for membership of the group that gives the role |
+ | 403 | `environment-forbidden` | A role gives the permission, but not in this environment | Use the instance or the role for that environment |
+ | 403 | `not-eligible` | The caller is in no approving group that the request still needs, on `:approve` or `:reject` | Another approver must act |
+-| 409 | `self-approval` | The caller is the requester, the starter of the operation or the owner of the client | Another approver must act |
++| 409 | `self-approval` | The caller is the requester, or the client that filed the request for the requester, and the rule does not have `selfApproval: true` | Another approver must act. A requester withdraws their own request with `:cancel` |
+ | 409 | `already-approved` | The caller approved this request before, and now approves or rejects it | No action. Another approver of a group still needed can reject it, and the requester or an operator can cancel it |
+ | 503 | `idp-unavailable` | The signing keys cannot be read and the key of this token is not cached | Try again after `retryAfter` seconds |
+ 
+@@ -397,6 +399,7 @@
+ | Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
+ | `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
+ | The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:344-347`. No route accepts a relayed approval |
++| An owner of the service client that filed a request cannot approve or reject it (docs/01, "Approval of record") | The check exists in `approvals.py:378-379` (`client_owner_subs`), and only the pure tests give it owners. `RequestRepo.ledger` passes none (`cmapi/src/cmapi/core/db/repo.py:249-251`), because cmapi has no record of who owns a client. So a person who controls the client's credentials, and is in an approving group that the request needs, can approve or reject what that client filed for another person. The client itself is refused, unless the rule has `selfApproval: true` |
+ | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |
+ 
+ ## Proof
+diff --git a/docs/16-data-model.md b/docs/16-data-model.md
+--- a/docs/16-data-model.md
++++ b/docs/16-data-model.md
+@@ -164,7 +164,7 @@
+ | `approver_sub`, `username` | The approver's token subject and username |
+ | `groups` | The approver's groups from the token, as full paths, sorted. An approving group of the rule counts when its path (`identity.groupPath` applied to the short name) is in this list |
+ | `decision` | `approve` or `reject` (migration `0014`). The default `approve` makes each row from before the column an approval, and each insert of an earlier release's pod during a rolling update one too |
+-| `counted_for` | For an approval, the short name of the approving group whose slot it fills (`approver-platform`, for example). `RequestRepo.record_approval` writes it for each approval of the request after each new approval, because the matching of approvers to slots can move an earlier approval. For a rejection, the group of the open seat that the rejecter would have filled, by the same matching (`ApprovalLedger.reject`). Null for an approval from before migration `0004`. The self-service rate reads it (`docs/17`); it counts `synced` requests only, and a rejected request is never synced |
++| `counted_for` | For an approval, the short name of the approving group whose slot it fills (`approver-platform`, for example). `RequestRepo.record_approval` writes it for each approval of the request after each new approval, because the matching of approvers to slots can move an earlier approval. For a rejection, a group that the request still needs when the rejecter is in one; otherwise the group that the rejecter's approval would have counted for, by the same matching. A rejection moves no approval (`ApprovalLedger.reject`). Null for an approval from before migration `0004`. The self-service rate reads it (`docs/17`); it counts `synced` requests only, and a rejected request is never synced |
+ | `comment` | The approver's comment, an empty text when none. A rejection's comment is required |
+ | `relayed_by` | The client that relayed the approval, when a channel relayed it. No route accepts a relayed approval yet (`docs/14`) |
+ | `at` | The time of the approval |
+diff --git a/docs/citations.lock.json b/docs/citations.lock.json
+--- a/docs/citations.lock.json
++++ b/docs/citations.lock.json
+@@ -8,7 +8,7 @@
+  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|347-347": [
+   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|364-386": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|366-388": [
+   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any]) -> int:",
+   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
+   "",
+@@ -33,11 +33,11 @@
+   "        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.",
+   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|376-377": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|378-379": [
+   "        if person.sub in self.client_owner_subs or person.sub == self.operation_starter_sub:",
+   "            raise Problem.conflict(\"self-approval\", f\"The operation starter or client owner cannot {verb}\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|378-380": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|380-382": [
+   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
+   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
+   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
+@@ -334,7 +334,7 @@
+   "        return None",
+   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|349-354": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|359-364": [
+   "            if permission:",
+   "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
+   "            op_id = f\"{self.plugin}_{fn.__name__}\"",
+diff --git a/docs/reviews/2026-12-01-issue-779-780/design.md b/docs/reviews/2026-12-01-issue-779-780/design.md
+--- a/docs/reviews/2026-12-01-issue-779-780/design.md
++++ b/docs/reviews/2026-12-01-issue-779-780/design.md
+@@ -89,8 +89,9 @@
+ of `counted_for` after each approval never count a rejection. A rejection writes no `request_events` row of its own: the
+ `rejected` event of the move carries its comment, as before. The audit event is unchanged.
+ 
+-The group of a rejection is the approving group of the seat the person would fill now, by the same matching that gives an
+-approval its `counted_for` (`ApprovalLedger.reject`).
++The group of a rejection is a group that the request still needs (`remaining()`) when the person is in one. Otherwise it is
++the approving group of the seat the person would fill, by the same matching that gives an approval its `counted_for`
++(`ApprovalLedger.reject`). The review changed this: see "What the review changed".
+ 
+ ### 6. Migration 0014, and 0013
+ 
+@@ -139,6 +140,27 @@
+ - `cmapi/tests/service/test_decisions_story_18.py` (story #18, from PR #784): Opal's refused reject beside her refused
+   approve (every table unchanged, `decision_state`), and the rejection's approvals row in the reject block. Before (main
+   5d15e215), 1 failed (the reject answered 200) and 2 passed; after, 3 passed.
++
++## What the review changed
++
++Reviewer 1 was Codex (gpt-6.2-astra); reviewer 2 was Fable. Both ran on an export of f19279d8.
++
++- **Who may reject stays who may approve (decision 1).** Reviewer 1 proposed that a rejection needs a seat that is open in
++  the current assignment, while an approval may still move an earlier approver of two groups. Reviewer 2 refused it, and the
++  test `test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open` holds the rule. The current assignment is one
++  of several equal answers of the matching: an approver of approver-prod and approver-platform holds the prod seat only
++  because approver-prod is the rule's first slot. Under the proposal a prod approver could complete that request and not
++  reject it, and a platform approver could do both, by the order of two lines of approval-rules.yaml. GitLab gives the two
++  actions one prerequisite ("You have permission to deploy to the protected environment", "Approve or reject a deployment",
++  <https://docs.gitlab.com/ci/environments/deployment_approvals/>, fetched 2026-12-01).
++- **The group of a rejection (decision 5).** Reviewer 1's case stands for the record: a rejecter of both groups was recorded
++  for approver-prod, the group of the stored approval, while approver-platform was the one still needed. An approval stores
++  the new assignment for every row; a rejection moves no approval, so its group is now one that `remaining()` names when the
++  person is in one.
++- **The reject operation's 409 examples** are the ledger's words for a rejection (`REJECT_DETAILS`, `core/docs.py`).
++- **The owner of a service client.** Decision 4 says that the owner of the client that filed a request is refused. The
++  ledger has the check, and no route gives it owners, for `:approve` as for `:reject`: cmapi keeps no record of who owns a
++  client. This is older than #779. docs/14, "What is not built", says so, and it is filed as its own issue.
+ 
+ ## What is not changed
+ 

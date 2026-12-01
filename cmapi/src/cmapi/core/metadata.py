@@ -12,6 +12,8 @@ feeds the Kyverno bundle, so plan time, CI and admission agree (docs/02, "Labels
     extraAnnotations
     adoptionLabels       keys read when an existing namespace is adopted (story #26), never sent by a requester
     liveOnlyKeys         keys that only the cluster writes, left out when Git is compared with the live namespace (#481)
+    teamKey              the label that names a namespace's team (#258): placement, the approval fact `team`, the daily
+                         auto-approval allowance per team and change_requests.team. Default cmapi.net/team
 
 The class names that the approval rules read (keyClasses) are unchanged: a key of a required or extra stanza is
 "governed", and a key that allowOther admits is "team".
@@ -62,6 +64,11 @@ EXPIRY_KEYS = ("cmapi.net/expiry", "cmapi.net/expires-at")
 # stanza (requiredLabel) cannot load as a file with no rule in it.
 _LIST_STANZAS = ("system", "operatorOnly", "reservedPrefixes", "sensitiveKeys", "emailDomains", "liveOnlyKeys")
 _MAP_STANZAS = ("requiredLabels", "requiredAnnotations", "extraLabels", "extraAnnotations", "adoptionLabels")
+_TEXT_STANZAS = ("teamKey",)
+_STANZAS = _LIST_STANZAS + _MAP_STANZAS + _TEXT_STANZAS
+# The label that names a namespace's team when the file has no teamKey (#258): the key that cmapi read before it was
+# configurable, so a file without the stanza keeps its behaviour.
+DEFAULT_TEAM_KEY = "cmapi.net/team"
 # The keys that the cluster or its controllers write on a live namespace and Git never holds, when the file has no
 # liveOnlyKeys: the comparison of Git with the cluster leaves them out (#481, design section 4.2). Each is an fnmatch glob.
 DEFAULT_LIVE_ONLY_KEYS = ("kubernetes.io/metadata.name", "openshift.io/*", "argocd.argoproj.io/*",
@@ -587,7 +594,7 @@ class MetadataKeys:
     def __init__(self, raw: Mapping[str, Any]):
         if not isinstance(raw, Mapping):
             # An empty file reads as None: it has no stanza, so no key would be required (#338).
-            raise ValueError(f"metadata-keys.yaml is a mapping of the stanzas {list(_LIST_STANZAS + _MAP_STANZAS)}, "
+            raise ValueError(f"metadata-keys.yaml is a mapping of the stanzas {list(_STANZAS)}, "
                              f"not {_kind_of(raw)}")
         problems: list[str] = []
         old = [s for s in _OLD_STANZAS if s in raw]
@@ -596,11 +603,11 @@ class MetadataKeys:
             raise ValueError(f"metadata-keys.yaml has the stanzas {old} of the old format; write requiredLabels, "
                              "requiredAnnotations, extraLabels and extraAnnotations instead (docs/02, \"Labels and annotations\")")
         for stanza in raw:
-            if stanza not in _LIST_STANZAS + _MAP_STANZAS:
+            if stanza not in _STANZAS:
                 # A misspelt stanza (requiredLabel) would otherwise load as a file without its rules (#338).
-                near = difflib.get_close_matches(str(stanza), _LIST_STANZAS + _MAP_STANZAS, n=1)
+                near = difflib.get_close_matches(str(stanza), _STANZAS, n=1)
                 problems.append(f"unknown stanza {stanza!r}" + (f": did you mean {near[0]}?" if near else
-                                                                 f"; the stanzas are {list(_LIST_STANZAS + _MAP_STANZAS)}"))
+                                                                 f"; the stanzas are {list(_STANZAS)}"))
         self.system = self._texts(raw, "system", problems)
         for key in EXPIRY_KEYS:
             # Only expiresAt writes them (rule 7 of #479), so a file that leaves them out of system cannot let a request.
@@ -643,6 +650,7 @@ class MetadataKeys:
                                                        extra_name, problems)
         self._check_name_keys(problems)
         self._check_defaults(problems)
+        self.team_key = self._team_key(raw, problems)
         self.adoption_labels: dict[str, tuple[str, ...]] = {}
         for key, spec in self._mapping(raw, "adoptionLabels", problems).items():
             if not isinstance(spec, Mapping) or set(spec) - {"recognise"}:
@@ -663,6 +671,27 @@ class MetadataKeys:
         self._check_other_examples(problems)
         if problems:
             raise ValueError("invalid metadata-keys.yaml: " + "; ".join(problems))
+
+    def _team_key(self, raw: Mapping[str, Any], problems: list[str]) -> str:
+        """teamKey (#258): the label that names a namespace's team. A file that names one must declare it as a label, in
+        requiredLabels or extraLabels.keys, with its rule: a key the file does not declare would be read on no namespace,
+        and the daily auto-approval allowance per team would then apply to none, silently. Left out, it is cmapi.net/team,
+        as before the stanza, declared or not."""
+        if "teamKey" not in raw:
+            return DEFAULT_TEAM_KEY
+        key = raw["teamKey"]
+        if not isinstance(key, str) or not key:
+            problems.append(f"teamKey must be a label key, as text, not {_kind_of(key)}")
+            return DEFAULT_TEAM_KEY
+        if key not in self.rules["label"]:
+            declared = " (it is declared as an annotation)" if key in self.rules["annotation"] else ""
+            problems.append(f"teamKey: {key} is not a label that requiredLabels or extraLabels.keys declares{declared}; "
+                            "name a declared label, or leave teamKey out for cmapi.net/team")
+        return key
+
+    def team_of(self, labels: Mapping[str, Any] | None) -> str | None:
+        """A namespace's team: the value of its teamKey label, None when it has none."""
+        return (labels or {}).get(self.team_key)
 
     @staticmethod
     def _texts(raw: Mapping[str, Any], name: str, problems: list[str]) -> list[str]:
@@ -1579,6 +1608,8 @@ class MetadataKeys:
             # A character is one to four bytes in UTF-8, so a bound on bytes is at least this bound on characters.
             extra["maxLength"] = other.max_value_bytes
         schema: dict[str, Any] = {"type": "object", "properties": properties}
+        if kind == "label" and not patch and self.team_key != DEFAULT_TEAM_KEY:
+            schema["x-cmapi-team-key"] = self.team_key
         # A filled-in key is required too (#479, A1): a client sends its value or leaves it out, and cmapi fills it in.
         required = [key for key, rule in rules.items() if rule.required]
         if required and not patch:

@@ -33,7 +33,7 @@ import { isoDay } from "./format";
 import { Field, fieldName, MetadataSection } from "./MetadataFields";
 import {
   bodyOf, checkAll, checkExtras, checkName, defaultSource, endValue, errorsByField, expiryInfo, expiryRulesOf, joinName, nameEnds, nameSuggestion,
-  shownValues, valueKey
+  shownValues, teamFieldOf, valueKey
 } from "./metadataForm";
 import type { ExpiryInfo, ExtraCheck, ExtraRow, Kind, MetaField, MetaForm, Source } from "./metadataForm";
 import { NamespaceNameField } from "./NamespaceNameField";
@@ -81,7 +81,6 @@ const CHECK_AFTER_MS = 150;
 /** How long the team, tier and region stay still before the Placement preview ranks them: each ranking spends the caller's
  * :place bucket (10 a minute), so typing a team name does not rank each prefix. */
 const RANK_AFTER_MS = 600;
-const TEAM_KEY = "cmapi.net/team";
 const LABEL_VALUE = /^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/;
 const GI = 2 ** 30;
 
@@ -314,7 +313,8 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const activeRegion = inEnv.some((c) => c.labels.region === region) ? region : ANY_REGION;
   const instance = me.state === "ok" ? me.data.instance : "";
   // The team the namespace is for, as the form shows it: placement ranks for it, and the create must carry the same label.
-  const teamField = form?.fields.find((f) => f.kind === "label" && f.key === TEAM_KEY) ?? null;
+  // Its key is the instance's team label (metadata-keys.yaml teamKey, #258), which the answer of GET /api/v1/metadata-keys names.
+  const teamField = form ? teamFieldOf(form) : null;
   const team = form && teamField ? shownValues(form, typed, { namespace: "", environment: env, cluster: "", instance })[valueKey(teamField)] ?? "" : "";
   // A label value (PlacementRequest.team), or the preview waits: the form's own check names what is wrong with it. An instance
   // whose keys have no team label places with no team.

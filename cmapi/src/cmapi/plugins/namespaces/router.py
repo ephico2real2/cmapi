@@ -128,7 +128,7 @@ def _namespace_view(c: AppContext, cluster_id: str, obj: dict[str, Any], holders
     m = obj["metadata"]
     labels, ann = m.get("labels") or {}, m.get("annotations") or {}
     holder = holders.get(m["name"])
-    return {"clusterId": cluster_id, "name": m["name"], "env": labels.get("cmapi.net/env"), "team": labels.get("cmapi.net/team"),
+    return {"clusterId": cluster_id, "name": m["name"], "env": labels.get("cmapi.net/env"), "team": c.cfg.metadata.team_of(labels),
             "tier": labels.get("cmapi.net/tier"), "labels": labels, "annotations": ann,
             "managed": labels.get("cmapi.net/managed") == "true", "expiresAt": ann.get("cmapi.net/expires-at"),
             "etag": None, "openRequest": holder["requestId"] if holder else None,

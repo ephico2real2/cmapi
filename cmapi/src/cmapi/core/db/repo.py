@@ -83,7 +83,9 @@ class RequestRepo:
                                    .order_by(RequestEventRow.id)))
 
     def approvals(self, request_id: str) -> list[ApprovalRow]:
-        return list(self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id == request_id)
+        """The approvals of the request, oldest first. A rejection's row is not one: it fills no slot (#780)."""
+        return list(self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id == request_id,
+                                                             ApprovalRow.decision == "approve")
                                    .order_by(ApprovalRow.id)))
 
     def list(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
@@ -256,12 +258,19 @@ class RequestRepo:
                         counted_for: Mapping[str, str]) -> None:
         """`counted_for` is ApprovalLedger.counted_for() after this approval: each approval of the request gets its slot's
         group, because a new approval can move an earlier one to another slot."""
-        self.s.add(ApprovalRow(request_id=row.request_id, approver_sub=who.sub, username=who.username,
+        self.s.add(ApprovalRow(request_id=row.request_id, approver_sub=who.sub, username=who.username, decision="approve",
                                groups=sorted(who.groups), comment=comment, relayed_by=relayed_by))
         self.s.flush()
         for a in self.approvals(row.request_id):
             a.counted_for = counted_for.get(a.approver_sub)
         self.event(row, "approval", who.username, comment)
+
+    def record_rejection(self, row: ChangeRequestRow, who: Identity, comment: str, decided_for: str) -> None:
+        """A rejection's approvals row (#780): docs/01, "Each decision is an approvals row and an audit event". `decided_for`
+        is ApprovalLedger.reject(), the approving group it is decided for. The move to rejected writes the request event."""
+        self.s.add(ApprovalRow(request_id=row.request_id, approver_sub=who.sub, username=who.username, decision="reject",
+                               groups=sorted(who.groups), counted_for=decided_for, comment=comment))
+        self.s.flush()
 
 
 class JobRepo:

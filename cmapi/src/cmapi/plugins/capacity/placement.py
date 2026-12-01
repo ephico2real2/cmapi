@@ -56,12 +56,13 @@ def ask_of(c: AppContext, body: dict[str, Any]) -> Ask:
                dict(((cons.get("clusterSelector") or {}).get("matchLabels")) or {}))
 
 
-def _team_namespaces(st: ClusterState, team: str | None) -> int:
+def _team_namespaces(st: ClusterState, team: str | None, team_key: str) -> int:
+    """The namespaces of the team on the cluster: those whose teamKey label (metadata-keys.yaml, #258) is the team."""
     cache = st.cache
     if cache is None or team is None:
         return 0
     return sum(1 for ns in cache.all("Namespace")
-               if ((ns.get("metadata") or {}).get("labels") or {}).get("cmapi.net/team") == team)
+               if ((ns.get("metadata") or {}).get("labels") or {}).get(team_key) == team)
 
 
 def candidate(c: AppContext, st: ClusterState, session: Session, ask: Ask, latest: Any,
@@ -93,7 +94,7 @@ def candidate(c: AppContext, st: ClusterState, session: Session, ask: Ask, lates
     return Candidate(st.cluster_id, (p.labels or {}).get("region") if p else None, dict(p.labels) if p else {},
                      bool(p and p.writes), not_connected, bool(block.get("enabled", True)), block.get("maxNamespaces"),
                      float(block.get("weight", 1.0)), size, basis, es.overcommit, committed, detail, namespaces, reserved,
-                     latest.complete_at, latest.detail, zones, p95, _team_namespaces(st, ask.team), zones_complete)
+                     latest.complete_at, latest.detail, zones, p95, _team_namespaces(st, ask.team, c.cfg.metadata.team_key), zones_complete)
 
 
 def candidates(c: AppContext, session: Session, ask: Ask, now: datetime) -> list[Candidate]:

@@ -83,14 +83,20 @@ class RequestEventRow(Base):
 
 
 class ApprovalRow(Base):
+    """One decision of one person on one request: an approval, or a rejection (migration 0014, #780)."""
     __tablename__ = "approvals"
+    __table_args__ = (CheckConstraint("decision IN ('approve', 'reject')", name="ck_approvals_decision"),)
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     request_id: Mapped[str] = mapped_column(String(40), ForeignKey("change_requests.request_id"), nullable=False)
     approver_sub: Mapped[str] = mapped_column(String(100), nullable=False)
     username: Mapped[str] = mapped_column(String(100), nullable=False)
     groups: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
-    # The approving group of approval-rules.yaml whose slot this approval fills, from the ledger's assignment. `groups` is
-    # each group of the approver, so it cannot say that. NULL: recorded before migration 0004, and not known (#171).
+    # approve or reject. The server default keeps each row from before 0014, and each insert of an earlier release's pod
+    # during a rolling update, an approval. Only approve rows fill slots (RequestRepo.approvals).
+    decision: Mapped[str] = mapped_column(String(10), nullable=False, default="approve", server_default="approve")
+    # The approving group of approval-rules.yaml whose slot this approval fills, from the ledger's assignment; for a
+    # rejection, the group it was decided for (ApprovalLedger.reject). `groups` is each group of the person, so cannot say that.
+    # NULL: an approval recorded before migration 0004, and not known (#171).
     counted_for: Mapped[str | None] = mapped_column(String(100))
     comment: Mapped[str] = mapped_column(Text, nullable=False, default="")
     relayed_by: Mapped[str | None] = mapped_column(String(100))

@@ -50,3 +50,6 @@ sensitiveKeys: [company.net/mnemonic, company.net/lob, cmapi.net/protected, do-n
 # cluster (sync of GET .../namespaces/{ns}) leaves them out (#481). fnmatch globs; also the default without this stanza.
 liveOnlyKeys: [kubernetes.io/metadata.name, "openshift.io/*", "argocd.argoproj.io/*", app.kubernetes.io/instance]
 emailDomains: [company.net]
+# The team is the mnemonic (#258): placement, the approval fact team, the daily auto-approval allowance per team and the
+# request's team read it. The file declares no cmapi.net/team, the default, so without this line no namespace has a team.
+teamKey: company.net/mnemonic

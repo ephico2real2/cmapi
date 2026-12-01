@@ -176,16 +176,26 @@ def approve(request_id: RequestId, body: DecisionBody | None = None, who: Identi
               returns="The request, now rejected.",
               permission="requests:reject",
               response_model=ChangeRequest, status_code=200,
-              problems=["object-not-found", "not-pending", "validation-failed", "environment-forbidden"])
+              problems=["object-not-found", "not-pending", "validation-failed", "already-approved", "self-approval",
+                        "not-eligible", "environment-forbidden"])
 def reject(request_id: RequestId, body: DecisionBody, who: Identity = Depends(require("requests:reject")),
            c: AppContext = Depends(ctx)) -> dict:
-    """Rejects a pending request with a comment, which the requester sees. Releases the namespace lock."""
+    """Rejects a pending request with a comment, which the requester sees. Releases the namespace lock. The rejecter is
+    checked as an approver is: in an approving group that the request still needs, not its requester where the environment
+    forbids self-approval, and not a person who approved it. One rejection ends the request."""
     if not body.comment.strip():
         raise Problem.unprocessable("validation-failed", "A comment is required to reject")
     with c.db.session() as s:
         repo, jobs = RequestRepo(s), JobRepo(s)
-        row = repo.get(request_id)
+        # Locked for the whole decision, as in approve: the eligibility is checked against the approvals that count now.
+        row = repo.get_for_update(request_id)
         c.cfg.roles.require(who, "requests:reject", row.env)
+        transition(S(row.status), E.REJECTED)                  # 409 not-pending unless pending_approval
+        ledger = repo.ledger(row)
+        if ledger is None:
+            raise Problem.conflict("not-pending", f"{request_id} needs no approval")
+        decided_for = ledger.reject(who, permitted=c.cfg.roles.allowed(who, "requests:reject", row.env))
+        repo.record_rejection(row, who, body.comment, decided_for)
         repo.move(row, E.REJECTED, who.username, body.comment)
         AuditRepo(s).record(who, "request.reject", request_id, {"comment": body.comment})
         jobs.enqueue("channel_notify", request_id=request_id, cluster_id=row.cluster_id, payload={"kind": "rejected"})

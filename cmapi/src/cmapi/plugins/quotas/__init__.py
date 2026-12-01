@@ -32,7 +32,7 @@ Text = Annotated[str, Query(examples=["payments"],
                             description="Text that the name, the team label or the app label contains. Case does not matter.")]
 Env = Annotated[str | None, Query(examples=["dev"], description="Only the namespaces of this environment (`cmapi.net/env`).")]
 ClusterFilter = Annotated[str | None, Query(alias="clusterId", examples=["CRC"], description="Only the namespaces on this cluster.")]
-Team = Annotated[str | None, Query(examples=["payments"], description="Only the namespaces of this team (`cmapi.net/team`).")]
+Team = Annotated[str | None, Query(examples=["payments"], description="Only the namespaces of this team (the label that metadata-keys.yaml names in `teamKey`, `cmapi.net/team` by default).")]
 Tier = Annotated[str | None, Query(examples=["small"], description="Only the namespaces of this tier (`cmapi.net/tier`).")]
 Sort = Annotated[str, Query(examples=["used"],
                             description="`name` sorts by name, A to Z. `used` puts the highest use first: the largest of "
@@ -80,7 +80,7 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
             tier = labels.get("cmapi.net/tier")
             tier_hash = (q.get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env"),
-                         "team": labels.get("cmapi.net/team"), "app": labels.get("cmapi.net/app"), "tier": tier,
+                         "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "tier": tier,
                          "cpu": [used.get("requests.cpu", "0"), hard.get("requests.cpu")],
                          "memory": [used.get("requests.memory", "0"), hard.get("requests.memory")],
                          "pods": [used.get("pods", "0"), hard.get("pods")],

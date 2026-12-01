@@ -203,6 +203,14 @@ PERMISSION_DETAILS: dict[str, str] = {
 }
 
 
+# :reject shares two codes with :approve and words them for a rejection (ApprovalLedger._eligible). Its examples carry
+# those words, so that a caller who looks the refusal up reads the action they tried and the way out (PR #785 review).
+REJECT_DETAILS: dict[str, str] = {
+    "already-approved": "This person already approved the request, and a person decides a request once",
+    "self-approval": "Requesters cannot reject their own request here; :cancel withdraws it",
+}
+
+
 # The fields beyond `detail` that a problem carries where cmapi raises it, so its example shows them too: each 503 says
 # when to try again (core/auth.py Jwks.key, core/registry.py cache, core/pipeline.py).
 PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
@@ -230,6 +238,8 @@ def problem_example(code: str, permission: str | None = None) -> dict[str, Any]:
     status, detail = PROBLEMS[code]
     if permission is not None and code in PERMISSION_DETAILS:
         detail = PERMISSION_DETAILS[code].format(permission=permission)
+    if permission == "requests:reject" and code in REJECT_DETAILS:
+        detail = REJECT_DETAILS[code]
     return Problem(status, code, detail, extra=dict(PROBLEM_EXTRAS.get(code, {}))).body()
 
 
