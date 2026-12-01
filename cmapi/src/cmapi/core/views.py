@@ -5,6 +5,7 @@ from typing import Any
 
 from cmapi.core.db.models import ChangeRequestRow
 from cmapi.core.db.repo import RequestRepo, requirement_from_json
+from cmapi.core.identity.checks import public_record
 from cmapi.core.pipeline import approval_view
 from cmapi.core.render.manifests import diff_files
 
@@ -22,9 +23,9 @@ def request_view(repo: RequestRepo, row: ChangeRequestRow, *, with_events: bool 
         "requestId": row.request_id, "instance": row.instance, "clusterId": row.cluster_id, "namespace": row.namespace,
         "env": row.env, "plugin": row.plugin, "action": row.action, "reason": row.reason,
         "justification": row.justification, "status": row.status, "planHash": row.plan_hash, "baseSha": row.base_sha,
-        # submittedBySub is a stable identifier the ledger needs (self-approval through onBehalfOf); it is not
-        # part of the public contract, so it stays in the row and out of the response.
-        "approval": approval_view(req, ledger), "requester": {k: v for k, v in row.requester.items() if k != "submittedBySub"},
+        # submittedBySub and clientOwners are what the ledger needs (self-approval through onBehalfOf, #789); they are not
+        # part of the public contract, so they stay in the row and out of the response.
+        "approval": approval_view(req, ledger), "requester": public_record(row.requester),
         "pr": None if not pr else {"number": pr["number"], "url": pr["url"], "branch": pr["branch"], "head": pr["head"][:8]},
         "mergeSha": row.merge_sha and row.merge_sha[:8],
         "files": diff_files(plan.get("prev", {}), plan.get("files", {})),

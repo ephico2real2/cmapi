@@ -19,6 +19,7 @@ from fastapi.openapi.docs import get_swagger_ui_html, get_swagger_ui_oauth2_redi
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException
 from starlette.requests import ClientDisconnect
@@ -31,6 +32,8 @@ from cmapi.core.auth import caller_dependency, oauth2_scheme, unauthenticated_he
 from cmapi.core.bodylimit import RequestBodyLimitMiddleware
 from cmapi.core.config import InstanceConfig
 from cmapi.core.context import AppContext, build_context
+from cmapi.core.db.repo import RequestRepo
+from cmapi.core.identity.owners import check_at_start
 from cmapi.core.changelog import changelog_html
 from cmapi.core.cors import EXPOSED_HEADERS, MAX_AGE, METHODS, REQUEST_HEADERS, OriginVaryCORSMiddleware, allowed_origins
 from cmapi.core.docs import PROBLEMS, URL_VARIABLE, InstanceFacts, api_routes, build_openapi, check_documented, plugin_routers
@@ -41,6 +44,7 @@ from cmapi.core.kpi import register_collectors
 from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import configure_logging, instrument, log, start_metrics
+from cmapi.core.pipeline import UNOWNED_DETAIL
 from cmapi.core.tiers import TierError
 from cmapi.routers import EXAMPLE_CLUSTER, admin, health, me, operations, rate_limit, requests
 from cmapi.settings import Settings, settings
@@ -172,6 +176,25 @@ class RefuseNulMiddleware:
         await self.app(scope, receive, send)
 
 
+def check_client_owners(ctx: AppContext) -> None:
+    """The start's warnings about identity.clientOwners (#789): the service clients it knows of without an entry, and each
+    username the directory does not know (core/identity/owners.py, check_at_start). A database that cannot be read leaves
+    the clients that filed before out of the warning, and the start goes on."""
+    known = set(ctx.cfg.approvals.requester_clients())
+    try:
+        with ctx.db.session() as s:
+            known |= set(RequestRepo(s).clients_that_filed_for_others())
+    except SQLAlchemyError as exc:
+        log.warning("client_owners_unchecked", error=f"{type(exc).__name__}: {str(exc)[:200]}")
+    found = check_at_start(ctx.cfg.client_owners, ctx.directory, known)
+    if found.unowned:
+        log.warning("client_without_owners", client_ids=found.unowned, detail=UNOWNED_DETAIL)
+    for unknown in found.unknown:
+        log.error("client_owner_unknown", client_id=unknown.client_id, username=unknown.username, directory=unknown.directory)
+    if found.unchecked:
+        log.warning("client_owners_unchecked", error=found.unchecked)
+
+
 def instance_facts(cfg: InstanceConfig, cluster_environments: Mapping[str, str] | None = None) -> InstanceFacts:
     """The create example's target and the expiry rules of the API document (#479). cluster_environments: the writable
     clusters of clusters.yaml. The target is CRC when it is one of them, else the first of them, with its environment,
@@ -243,6 +266,7 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
         log.info("startup", instance=ctx.cfg.name, issuer=issuer, audience=ctx.audience, version=__version__,
                  commit=os.environ.get("CMAPI_GIT_COMMIT", "unknown"), clusters=ctx.registry.status_map(),
                  plugins=list(ctx.cfg.plugins.enabled), plugins_file=ctx.cfg.plugins.configured)
+        check_client_owners(ctx)
         yield
         ctx.shutdown()
 

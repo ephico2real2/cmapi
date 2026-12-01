@@ -115,6 +115,10 @@ class ApprovalRules:
     def load(cls, path: str | Path, allowed_environments: set[str] | None = None) -> "ApprovalRules":
         return cls(read_config(path, "approval-rules.yaml"), allowed_environments)
 
+    def requester_clients(self) -> set[str]:
+        """The service clients that the auto-approval policies name (requester.clients)."""
+        return {c for p in self.policies for c in (p.get("requester") or {}).get("clients") or []}
+
     def tier_names(self) -> set[str]:
         return {t for p in self.policies for t in p.get("match", {}).get("tiers", [])}
 
@@ -321,7 +325,9 @@ class ApprovalLedger:
     requirement: Requirement
     requester_sub: str                         # the person the request is for (Requester.sub)
     operation_starter_sub: str | None = None
+    # The owners of the service client that filed it (identity.clientOwners, #789): by sub, and by a group of the token.
     client_owner_subs: frozenset[str] = frozenset()
+    client_owner_groups: frozenset[str] = frozenset()
     entries: list[dict[str, Any]] = field(default_factory=list)
 
     def _seats(self) -> list[str]:
@@ -404,7 +410,8 @@ class ApprovalLedger:
         if person.sub in {e["sub"] for e in self.entries}:
             raise Problem.conflict("already-approved", "This person already approved the request"
                                    + ("" if verb == "approve" else ", and a person decides a request once"))
-        if person.sub in self.client_owner_subs or person.sub == self.operation_starter_sub:
+        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \
+                or person.sub == self.operation_starter_sub:
             raise Problem.conflict("self-approval", f"The operation starter or client owner cannot {verb}")
         if person.sub == self.requester_sub and not self.requirement.self_approval:
             raise Problem.conflict("self-approval", f"Requesters cannot {verb} their own request here"
