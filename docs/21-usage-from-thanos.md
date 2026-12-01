@@ -123,7 +123,7 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
 | 6 (`examples/baseline/cmapi-reader-rbac.yaml:38-40`) | `quota.openshift.io`: `clusterresourcequotas` | get, list, watch | No code reads it today |
 | 7 (`examples/baseline/cmapi-reader-rbac.yaml:41-43`) | `redhatcop.redhat.io`: `groupsyncs`, `namespaceconfigs`, `groupconfigs` | get, list | No code reads it today |
 | 8 (`examples/baseline/cmapi-reader-rbac.yaml:44-47`) | `config.openshift.io`: `oauths`, `resourceNames: [cluster]` | get | No code reads it today |
-| 9 (`examples/baseline/cmapi-reader-rbac.yaml:48-50`) | `argoproj.io`: `applications` | get, list, watch | The sync poll reads the root Application: `ArgoCdSignal.status` (`cmapi/src/cmapi/core/sync.py:191`), called from `cmapi/src/cmapi/jobs/watch_sync.py:168`; and cluster-onboard's preflight reads it once (`cmapi/src/cmapi/ops/__init__.py:372`, #763) |
+| 9 (`examples/baseline/cmapi-reader-rbac.yaml:48-50`) | `argoproj.io`: `applications` | get, list, watch | The sync poll reads the root Application: `ArgoCdSignal.status` (`cmapi/src/cmapi/core/sync.py:191`), called from `cmapi/src/cmapi/jobs/watch_sync.py:168`; and cluster-onboard's preflight reads it once (`cmapi/src/cmapi/ops/__init__.py:375`, #763) |
 | 10 (`examples/baseline/cmapi-reader-rbac.yaml:51-53`) | `wgpolicyk8s.io`: `policyreports`, `clusterpolicyreports` | get, list, watch | The Policies tab's `ReportCache` watches both (`cmapi/src/cmapi/core/clients/policyreports.py:37`) |
 | 11 (`examples/baseline/cmapi-reader-rbac.yaml:54-56`) | `policies.kyverno.io`: `validatingpolicies`, `mutatingpolicies`, `generatingpolicies`, `deletingpolicies`, `imagevalidatingpolicies` | get, list, watch | Only `validatingpolicies` is read (`cmapi/src/cmapi/core/clients/policyreports.py:38`); the other four are not |
 | 12 (`examples/baseline/cmapi-reader-rbac.yaml:57-59`) | `kyverno.io`: `clusterpolicies`, `policies` | get, list | No code reads it today |
@@ -217,7 +217,7 @@ they are kept. While any finding stands, `ThanosQuerier.query` refuses before it
 - **cluster-onboard's preflight** (#763) makes one instant query through the same `ThanosQuerier`: Prometheus's gauge
   `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in `openshift-monitoring`
   (`cmapi/src/cmapi/capacity/retention.py:29`). The shortest replica counts, 0 is no time limit, and under 15 days, or no
-  answer, fails the step with that finding (`:32-46`, `cmapi/src/cmapi/ops/__init__.py:323-346`). The matchers keep out
+  answer, fails the step with that finding (`:32-46`, `cmapi/src/cmapi/ops/__init__.py:323-349`). The matchers keep out
   the user-workload Prometheus and the Thanos Ruler, which CRC reported at 86400 seconds beside the platform's 1296000
   (`docs/reviews/2026-12-01-issue-763/README.md`, D1).
 - **A namespace create never queries Thanos.** Only a quota change on an existing namespace reads usage

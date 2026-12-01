@@ -238,3 +238,36 @@ def test_no_time_limit_passes_preflight(world, monkeypatch):
     assert row["phase"] == "Succeeded", row
     assert "Thanos answers; platform Prometheus has no time retention limit" in row["outputs"]["checks"]
     assert row["outputs"]["retentionDays"] is None
+
+
+def test_a_configured_usage_source_without_a_metrics_reader_is_a_finding(world, monkeypatch):
+    """`metrics` is not part of the UsageSource protocol: a source that reads usage but has no reader for the gauge fails
+    closed, never "usage.source is none"."""
+    class ReaderlessUsage:
+        configured = True
+
+    cluster(world, monkeypatch, mode="apply")
+    monkeypatch.setattr(world[1], "usage", ReaderlessUsage())
+    row = preflight_of(world)
+    assert row["phase"] == "Failed", row
+    assert row["outputs"]["findings"] == ["the Thanos retention cannot be read: the usage source has no metrics reader"]
+    assert "thanosRetention" not in row["outputs"]["notApplicable"]
+
+
+def test_an_unexpected_read_error_gets_the_templates_retry(world, monkeypatch):
+    """A client the registry closed between its snapshot and the read is transient (httpx raises RuntimeError "Cannot send a
+    request, as the client has been closed."). It is no finding: the step raises, the template's retry runs it again, and
+    the next attempt reads and passes."""
+    cluster(world, monkeypatch, platform=[15 * DAY], app=synced())
+    answer, calls = world[3].get, []
+
+    def closed_once(path, params=None):
+        calls.append(path)
+        if len(calls) == 1:
+            raise RuntimeError("Cannot send a request, as the client has been closed.")
+        return answer(path, params)
+
+    monkeypatch.setattr(world[3], "get", closed_once)
+    row = preflight_of(world)
+    assert row["phase"] == "Succeeded" and row["attempts"] == 1, row
+    assert len(row["outputs"]["checks"]) == 4, row

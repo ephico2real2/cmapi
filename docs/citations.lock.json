@@ -1723,7 +1723,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|168-168": [
   "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|323-346": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|323-349": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
   "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
@@ -1731,9 +1731,12 @@
   "    from cmapi.capacity.retention import MIN_RETENTION_DAYS, platform_retention_seconds",
   "    from cmapi.capacity.usage import MetricsUnavailable",
   "",
-  "    metrics = getattr(ctx.usage, \"metrics\", None) if ctx.usage.configured else None",
-  "    if metrics is None:",
+  "    if not ctx.usage.configured:",
   "        return \"notApplicable\", \"capacity.yaml usage.source is none: cmapi reads no Thanos Querier\", {}",
+  "    # `metrics` is not part of UsageSource: a configured source without it is a finding, never a check that does not apply.",
+  "    metrics = getattr(ctx.usage, \"metrics\", None)",
+  "    if metrics is None:",
+  "        return \"finding\", \"the Thanos retention cannot be read: the usage source has no metrics reader\", {}",
   "    try:",
   "        seconds = platform_retention_seconds(metrics, cid)",
   "    except MetricsUnavailable as exc:",
@@ -1749,7 +1752,7 @@
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|372-372": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|375-375": [
   "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [

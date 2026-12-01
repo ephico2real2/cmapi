@@ -327,9 +327,12 @@ def _retention(ctx: Any, cid: str, st: Any) -> Checked:
     from cmapi.capacity.retention import MIN_RETENTION_DAYS, platform_retention_seconds
     from cmapi.capacity.usage import MetricsUnavailable
 
-    metrics = getattr(ctx.usage, "metrics", None) if ctx.usage.configured else None
-    if metrics is None:
+    if not ctx.usage.configured:
         return "notApplicable", "capacity.yaml usage.source is none: cmapi reads no Thanos Querier", {}
+    # `metrics` is not part of UsageSource: a configured source without it is a finding, never a check that does not apply.
+    metrics = getattr(ctx.usage, "metrics", None)
+    if metrics is None:
+        return "finding", "the Thanos retention cannot be read: the usage source has no metrics reader", {}
     try:
         seconds = platform_retention_seconds(metrics, cid)
     except MetricsUnavailable as exc:

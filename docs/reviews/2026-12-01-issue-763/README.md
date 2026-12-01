@@ -163,3 +163,20 @@ two places.
 Not tested: a cluster with Argo CD (none is available without a cluster write); the reader's own token on CRC's Route for
 this query (the measurement above used an administrator's token; the reader's grant for `/api/v1/query` is #724's, proven
 there).
+
+## The coordinator's ruling (2026-12-01)
+
+Reviewer 1 was Codex, gpt-6.2-astra xhigh. Its findings are in `codex-report.md`, and it ran no test: its sandbox refused `sysctl`.
+Reviewer 2 was a separate Opus 5.5 high agent, which did not write this code; its report is `r2-report.md`. The coordinator read
+the production hunk of reviewer 2's `final.diff`. It applied the diff with `patch -p1 -F0`, and the four files are byte-identical
+to reviewer 2's tested tree (`cmp`).
+
+| Finding | Ruling |
+|---|---|
+| R1 F1: the retention check is skipped when the configured usage source has no metrics reader | Accepted, narrowed to Low, and fixed, since the lines are this PR's. A configured source with no reader is now a finding. Only `ctx.usage.configured` decides whether the check applies. No production path reached it (`PromUsage.__init__` always sets `metrics`) |
+| R1 F2: catch every exception at the read boundaries | Rejected. Premise checked: `run_step` (`core/operations.py:674-687`) sends an unexpected exception to `_retry_or_fail`, and the template retries 3 times (`cluster-onboard.yaml:13`). R1's catch-all would make a transient closed-client error a terminal failure. Reviewer 2's test fails with that catch-all applied |
+| R1 F3: "High, credential disclosure" through sync, health or `BadResponse` text | Rejected: no path exists. Sync and health come from the Application's status. `BadResponse` carries only the Content-Type, cut to 60 characters, and a service-account JWS's protected header alone is longer than that. The missing redact-then-cut in `kube.py:221` is filed as #803 (Low, security) |
+| R1 F4: a NUL in remote error text cannot be stored in JSONB | Narrowed to Low and pre-existing. It belongs in `thanos.parse_answer`, which other stores also feed. Filed in #804 with two other Low observations |
+
+Reviewer 2's run, on its tree: `test_onboard_preflight_763.py` 21 passed, `test_operations_26.py` 21 passed. The new F1 test fails on
+head (`Succeeded == Failed`).
