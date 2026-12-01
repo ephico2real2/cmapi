@@ -1076,6 +1076,7 @@ environments:
 | `CMAPI_GIT_WORKDIR` | A temporary folder | The worker's Git workdir: the mirror `repo.git` and one worktree per request. The plain manifests mount an emptyDir with `sizeLimit: 1Gi` |
 | `CMAPI_GIT_WORKDIR_LIMIT_BYTES` | `1073741824` | The emptyDir's `sizeLimit`: above 80 % the sweeper removes the workdir, to be fetched again |
 | `CMAPI_GIT_CA_BUNDLE` | None: the trust of `CMAPI_CA_BUNDLE` | The PEM bundle the Git provider alone trusts, as an explicit TLS context that `SSL_CERT_FILE` cannot change. A file that is not there stops the process at start. CRC sets the image's system bundle, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem`, since its `CMAPI_CA_BUNDLE` holds Keycloak's private CA alone (#97) |
+| `CMAPI_GIT_WEBHOOK_SECRET` | `""` | The secret that the Git host signs its webhook deliveries with, from Secret `cmapi-git-webhook` (key `secret`), API only. `POST /api/v1/webhooks/git` refuses a delivery whose `X-Hub-Signature-256` is not the HMAC-SHA256 of its body with it (403 `webhook-signature-invalid`). Empty: the receiver is off and answers 404 `webhook-not-configured`, and the worker polls as before. Read at start: a new value needs a restart of the API. A secret; never logged (#783, docs/13 "The Git webhook") |
 | `CMAPI_CURSOR_KEY` | `""` | The key that signs list cursors. Empty: cmapi signs with the fixed text `unset-cursor-key` (`core/context.py`), the same on each instance. A secret |
 | `CMAPI_LINK_KEY` | `""` | The key that signs the links of the email channel. Empty: cmapi signs with the fixed text `unset-link-key` (`core/channels.py`). A secret |
 | `CMAPI_IMPORTS_NAMESPACE` | `cmapi-imports` | The hub namespace that holds the cluster import Secrets. A Secret that cannot be checked is a finding on its own cluster in `GET /api/v1/clusters`; it never stops the start or the 5-minute relist of the others (`ClusterRegistry.refresh`, #419) |
@@ -1118,6 +1119,7 @@ environments:
 | `git.repository` | text | `cmapi/cluster-configs-nonprod` | `instance.git.repository` |
 | `git.defaultBranch` | text | `main` | `CMAPI_GIT_DEFAULT_BRANCH` |
 | `git.credentialSecret` | text | `cmapi-git-bot` | The Secret with `token`, or `username` and `password`. The chart does not mount the Git layer's files yet; the plain manifests do (#286) |
+| `git.webhook.secretName`, `git.webhook.generate` | text, boolean | `cmapi-git-webhook`, `false` | The Secret whose key `secret` the API reads as `CMAPI_GIT_WEBHOOK_SECRET`, optional (#783). `generate: true` writes it once with 48 random characters and keeps it across upgrades and an uninstall (`helm.sh/resource-policy: keep`); the same value must then be set on the Git host (docs/13) |
 | `git.bootstrap.enabled`, `.clusterIds` | | `false`, `[CRC]` | On CRC and kind: creates the organisation, the repository, its seed and the branch protection |
 | `clusters` | mapping | One entry, `CRC` | `clusters.yaml` |
 | `imports.namespace`, `imports.createNamespace` | | `cmapi-imports`, `true` | `CMAPI_IMPORTS_NAMESPACE`, and whether the chart creates it |

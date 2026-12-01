@@ -150,7 +150,7 @@ against the symlinked reference modules; section 2 is what replaces each stand-i
 ## 4. Not built yet
 
 **Service:** config hot reload; `core/kpi.py` beyond the system figures and the seven database KPIs of `database_kpis` (`cmapi/src/cmapi/core/kpi.py:188-228`, `lead-time-auto-p90` to `change-failure-rate`); the metadata
-plugin; `/admin/reload`, `/tiers/{tier}`, the webhooks; OpenTelemetry (none in the code);
+plugin; `/admin/reload`, `/tiers/{tier}`, the Argo CD webhook (#767; the Git webhook is built, #783); OpenTelemetry (none in the code);
 the overcommit override's backtest, the placement metrics' dashboards and the weekly rebalance report (#21).
 
 **Adapters:** OpenShift reader beyond the kinds the namespaces plugin needs; policy report reader; LDAP

@@ -385,3 +385,24 @@ class OperationStepRow(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(),
                                                  onupdate=func.now())
+
+
+class WebhookDeliveryRow(Base):
+    """One delivery of the Git host's webhook, kept by its delivery ID (#783, migration 0014). The receiver inserts it in the
+    transaction that moves the request's PR check to now, so a second delivery with the same ID finds it and does nothing.
+    GitHub keeps the ID of a redelivery: "If you request a redelivery, the X-GitHub-Delivery header will be the same as in the
+    original delivery" (docs.github.com, "Best practices for using webhooks", read 2026-12-01). The worker's daily
+    webhook_prune deletes a row older than core/webhooks.py DELIVERY_RETENTION."""
+    __tablename__ = "webhook_deliveries"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('queued', 'ignored')", name="ck_webhook_outcome"),
+        CheckConstraint("outcome = 'ignored' OR request_id IS NOT NULL", name="ck_webhook_queued_request"),
+        Index("idx_webhook_received", "received_at"),
+    )
+    provider: Mapped[str] = mapped_column(String(20), primary_key=True)
+    delivery_id: Mapped[str] = mapped_column(String(100), primary_key=True)
+    event: Mapped[str] = mapped_column(String(60), nullable=False)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    outcome: Mapped[str] = mapped_column(String(10), nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(40), ForeignKey("change_requests.request_id"))
+    reason: Mapped[str] = mapped_column(Text, nullable=False, default="")

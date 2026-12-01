@@ -338,7 +338,7 @@
   "        return None",
   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|355-360": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|361-366": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
   "            op_id = f\"{self.plugin}_{fn.__name__}\"",
@@ -522,10 +522,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|885-885": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|105-105": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|111-111": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|106-106": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|112-112": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|25-27": [
@@ -537,27 +537,27 @@
   "    app.include_router(health.router)",
   "    app.include_router(health.version_router)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|204-208": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|206-210": [
   "    authed_routers = (me.router, requests.router, operations.router, admin.router, *cfg.plugins.routers())",
   "    # Each route that takes a token takes one from its caller's bucket, after the sign-in (routers/__init__.py, rate_limit;",
   "    # #689). The routes with no token (the version, health, the problem pages, the docs) have no caller to count.",
   "    for r in authed_routers:",
   "        app.include_router(r, dependencies=[Depends(authed), Depends(limited)])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|241-242": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|243-244": [
   "        if s.metrics_port:",
   "            start_metrics(s.metrics_port, ctx.cfg.name, s.component)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|285-287": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|287-289": [
   "    @app.exception_handler(Problem)",
   "    async def problem_handler(_: Request, exc: Problem) -> Response:",
   "        return problem_response(exc, dict(unauthenticated_headers(exc)))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|387-388": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|389-390": [
   "    if docs_enabled:",
   "        _add_docs(app, ctx, docs_cfg, authed, problem_response)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|414-428": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|416-430": [
   "def _add_problem_pages(app: FastAPI, ctx: AppContext, problem_base: str) -> None:",
   "    \"\"\"/problems and /problems/{code}: what the `type` of a problem resolves to (RFC 9457, section 4; #182).",
   "",
@@ -574,10 +574,10 @@
   "            raise Problem(404, \"object-not-found\", \"No such problem type. /problems lists each one\")",
   "        return HTMLResponse(problem_html(code, problem_base, ctx.cfg.name))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|440-440": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|442-442": [
   "    guard = [] if docs_cfg.get(\"public\", True) else [Depends(authed), Depends(rate_limit(authed))]"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|491-493": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|493-495": [
   "    def docs_redirect() -> Response:",
   "        return get_swagger_ui_oauth2_redirect_html()",
   ""
@@ -670,7 +670,7 @@
   "    if cfg.get(\"usersFilter\"):",
   "        body[\"config\"][\"customUserSearchFilter\"] = [cfg[\"usersFilter\"]]"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|124-187": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|126-189": [
   "def test_environment_role_cannot_read_status_in_another_environment(rnd_only):",
   "    client, ctx, git, kube, validator, keys = rnd_only",
   "    rid = dev_request(rnd_only)",
@@ -736,7 +736,7 @@
   "",
   "def test_environment_role_cannot_confirm_a_prune_in_another_environment(rnd_only):"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|15-22": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|15-24": [
   "PUBLIC = {(\"GET\", \"/api/v1/version\"), (\"GET\", \"/healthz\"), (\"GET\", \"/readyz\"), (\"GET\", \"/docs\"), (\"GET\", \"/docs/oauth2-redirect\"),",
   "          (\"GET\", \"/openapi.json\"), (\"GET\", \"/openapi.yaml\"), (\"GET\", \"/redoc\"), (\"GET\", \"/docs/changelog\"),",
   "          # The module that starts ReDoc with its telemetry off (#235): public as /redoc is, behind docs.public with it.",
@@ -744,9 +744,11 @@
   "          # Swagger UI's stylesheet (#556): public as /docs is, behind docs.public with it.",
   "          (\"GET\", \"/docs/swagger.css\"),",
   "          # The page of a problem type: a caller with no token gets `unauthenticated`, and its type must resolve for that caller (#182).",
-  "          (\"GET\", \"/problems\"), (\"GET\", \"/problems/{code}\")}"
+  "          (\"GET\", \"/problems\"), (\"GET\", \"/problems/{code}\"),",
+  "          # The Git host's webhook (#783): the host holds no token; the delivery's HMAC signature is its authentication.",
+  "          (\"POST\", \"/api/v1/webhooks/git\")}"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|202-212": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|204-214": [
   "def test_self_approval_refused_when_the_environment_forbids_it(world):",
   "    client, ctx, git, kube, validator, keys = world",
   "    strict(ctx)",
@@ -759,7 +761,7 @@
   "",
   "def test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone(world):"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|44-44": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|46-46": [
   "def test_declared_permission_is_the_enforced_one_and_every_route_answers(world, capsys):"
  ],
  "docs/14-authorization.md|deploy/manifests/environments/crc/realm/10-realm-import.yaml|391-445": [
@@ -1080,25 +1082,25 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|297-297": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|343-343": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|353-353": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|347-347": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|357-357": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|355-355": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|365-365": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|359-359": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|369-369": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|365-365": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|375-375": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|379-379": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|389-389": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|384-384": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|394-394": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|55-60": [

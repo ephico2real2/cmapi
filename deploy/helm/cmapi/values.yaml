@@ -135,6 +135,12 @@ git:
   bootstrap:
     enabled: false                 # CRC and kind: create the org, the repository, its seed and the branch protection
     clusterIds: [CRC]
+  # The Git host's webhook (#783): POST /api/v1/webhooks/git verifies each delivery with the key `secret` of this Secret. The
+  # API reads it when it exists; without it the receiver answers 404 and the worker polls. generate: the chart writes the
+  # Secret once with a random value and keeps it across upgrades (docs/13 sets the same value on the host).
+  webhook:
+    secretName: cmapi-git-webhook
+    generate: false
 
 # -------------------------------------------------------------------------- clusters and delivery
 clusters:

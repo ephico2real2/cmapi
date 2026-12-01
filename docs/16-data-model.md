@@ -12,20 +12,21 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 | `request_events` | One state change or note of a request, in order | `RequestRepo.event` and `RequestRepo.move` (`repo.py:192-197`) | `GET /api/v1/requests/{request_id}/events` |
 | `approvals` | One approval of one request by one person | `RequestRepo.record_approval` (`repo.py:255`) | The approval ledger (`repo.py:241`) |
 | `jobs` | One unit of work for the worker, with its lease | `JobRepo.enqueue` (`repo.py:271`) | The worker: `JobRepo.claim` (`repo.py:284`) |
-| `audit_events` | One recorded action: who, what and on which target | `AuditRepo.record` (`repo.py:343`) | No route reads it yet. `AuditRepo.recent` exists (`repo.py:347`) |
-| `jwks_keys` | The last good signing keys of one issuer | `DbKeyStore.save` (`repo.py:384`) | `DbKeyStore.load` (`repo.py:379`), when a pod starts while Keycloak does not answer |
-| `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:365`) | `SwitchRepo.get` (`repo.py:355`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:359`), in the caller's transaction when it has one |
+| `audit_events` | One recorded action: who, what and on which target | `AuditRepo.record` (`repo.py:353`) | No route reads it yet. `AuditRepo.recent` exists (`repo.py:357`) |
+| `jwks_keys` | The last good signing keys of one issuer | `DbKeyStore.save` (`repo.py:394`) | `DbKeyStore.load` (`repo.py:389`), when a pod starts while Keycloak does not answer |
+| `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:375`) | `SwitchRepo.get` (`repo.py:365`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:369`), in the caller's transaction when it has one |
 | `approval_notifications` | One notice that a channel recorded for a request | The worker job `channel_notify` (`jobs/channel_notify.py:30`) | The same job, to send a notice only once |
 | `expiration_notices` | One expiry notice for a namespace | No code writes it yet. The job `expire_check` is not built | No code reads it yet |
 | `policy_rejections` | One refusal of cmapi before Git on one UTC day, or Kyverno's warnings on a plan that became a request (#302) | `RejectionRepo.record` (`core/rejections.py`), from the namespace routes, `_submit` and the job `pr_checks`; pruned by the job `rejections_prune` | `GET /api/v1/policies/rejections` |
 | `capacity_reservations` | The CPU and memory that one open request holds on its cluster until its quota is live (#62; docs/02, Placement, "Reservations") | `POST /api/v1/capacity:place` for a placement's 15-minute hold (#21, `plugins/capacity/placement.py`); `Pipeline.submit` through `SimulatedCapacity.reserve` (`core/capacity_backend.py`), under the cluster's advisory lock; `RequestRepo.move` releases a hold as the request leaves a holding state, takes it again on a `:retry` into one, and moves its expiry on at each step between | The capacity check of every plan, dry run, submit, last approval and `:retry` (`SimulatedCapacity.check`), and placement |
 | `operations` | One run of an operation template on the built-in engine: its parameters, its phase, who started it, and its report once it ends (#26, migration `0013`) | `POST /api/v1/operations` (`routers/operations.py`, `start`); the scheduler of the engine (`advance`, `core/operations.py`) moves its phase and writes its report; `:cancel` records who stopped it | `GET /api/v1/operations` and `GET /api/v1/operations/{operation_id}`; the scheduler |
 | `operation_steps` | One step of a run, or one item of a fan-out step: its phase, its failed attempts, its outputs (a request it opened) and its last error (#26, `0013`) | The scheduler creates and starts each row (`advance`), and the job `operation_step` records what the step did (`run_step`, `core/operations.py`) | The same, and `GET /api/v1/operations/{operation_id}` |
+| `webhook_deliveries` | One delivery of the Git host's webhook, by its delivery ID, with what it did (#783) | `POST /api/v1/webhooks/git` (`core/webhooks.py`, `receive`), in the transaction that moves the request's waiting PR check to now; deleted after 7 days by the job `webhook_prune` | The same route, which finds a delivery ID it received before and does nothing again |
 | `capacity_snapshots` | One scope (the cluster, a zone or a node role) of one cluster's capacity at the end of one snapshot interval (#21; docs/02, "Stored capacity") | The worker job `capacity_snapshot` (`jobs/capacity_snapshot.py`, `capacity/snapshots.py`), every capacity.yaml `snapshotInterval`, and on `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`; it deletes the rows past 13 months | Placement (freshness, zones, the 14-day p95 of use), `GET /api/v1/clusters/{clusterId}/capacity` and `GET /api/v1/capacity` |
 
 ## Relations
 
-`change_requests` is the centre. Six tables refer to it with a foreign key on `request_id`: `request_events`, `approvals`, `jobs` (optional), `approval_notifications`, `policy_rejections` (optional) and `capacity_reservations` (optional). The other tables, `capacity_snapshots` among them, have no foreign key.
+`change_requests` is the centre. Seven tables refer to it with a foreign key on `request_id`: `request_events`, `approvals`, `jobs` (optional), `approval_notifications`, `policy_rejections` (optional), `capacity_reservations` (optional) and `webhook_deliveries` (optional). The other tables, `capacity_snapshots` among them, have no foreign key.
 
 ```text
 change_requests (request_id)
@@ -35,6 +36,7 @@ change_requests (request_id)
   |-- approval_notifications.request_id  many notices for one request
   |-- policy_rejections.request_id       many stored findings for one request; a refusal before a request has none
   |-- capacity_reservations.request_id   the holds of one request, one active at a time; a placement's hold has none until a create claims it (#21)
+  |-- webhook_deliveries.request_id      the Git webhook's deliveries about one request's pull request; a delivery about none has none (#783)
 
 operations (operation_id)
   |-- operation_steps.operation_id       the steps of one run, one row per step or per fan-out item
@@ -52,7 +54,7 @@ step's client `svc-cmapi-workflows` and the person who started the run (#26, doc
 </picture>
 <!-- markdownlint-enable MD033 -->
 
-*One request has many events, many approvals, many jobs and many notices. The picture has nine of the ten tables: `policy_rejections` (0006) and `capacity_reservations` (0011) are only in the text block above. No built code writes `expiration_notices` yet, so its box is dashed. The text block above is the twin of this figure.*
+*One request has many events, many approvals, many jobs and many notices. The picture has nine of the ten tables: `policy_rejections` (0006), `capacity_reservations` (0011) and `webhook_deliveries` (0014, #783) are only in the text block above. No built code writes `expiration_notices` yet, so its box is dashed. The text block above is the twin of this figure.*
 
 ## The rules that the schema holds
 
@@ -67,6 +69,7 @@ These indexes and constraints carry correctness. The code relies on each of them
 | One pending job for each kind, request and payload kind. A job with no request counts the request as empty. A second `enqueue` with the same three values does nothing (`JobRepo.enqueue`, `repo.py:271`) | The partial unique index `uq_jobs_pending` on `(kind, coalesce(request_id, ''), coalesce(payload->>'kind', ''))`, for rows with no `done_at` | Migration `0001`, line 108 |
 | A worker that lost its lease cannot commit | `jobs.lease_generation` increases at each claim, and the commit checks it | Migration `0003`, `JobRepo.assert_lease` (`repo.py:297`) |
 | A requester is a person or a service | The check `ck_cr_requester_kind` | Migration `0001`, line 54 |
+| One delivery of the Git webhook is acted on once (#783) | The primary key `webhook_deliveries_pkey` on `(provider, delivery_id)`. `receive` inserts the row with `ON CONFLICT DO NOTHING` before it moves anything, in the same transaction: a second delivery with the same ID, even one sent at the same moment, waits for the first transaction and then finds the row, so it moves nothing. The check `ck_webhook_queued_request`: a delivery that moved a check names its request | Migration `0014` |
 | A hold is released with its reason, or not at all | The check `ck_resv_released`: `released_at` and `released_why` are both set or both null. `released_why` is the state the request moved to (`synced`, `rejected`, `cancelled`, `timeout`, `failed`, `superseded`, `sync_failed`) or `expired`. No code writes `observed` (docs/02's list): each reader stops counting a hold from its own watch, and the row stays active until the lifecycle releases it | Migration `0011` |
 | Two requests cannot both take a cluster's last headroom | Not an index: the advisory lock of the cluster (`ReservationRepo.lock_cluster`, `repo.py`), taken in the transaction that checks a hold and writes it. The partial index `idx_resv_active` keeps the sum of a cluster's active holds cheap | Migration `0011`, #62 |
 
@@ -160,7 +163,7 @@ One row is one event of one request. `idx_request_events_request` serves the rea
 
 | Column | What it holds |
 |---|---|
-| `event` | The name of the event: a lifecycle event (`plan_needs_approval`, `plan_auto_approved`, `approved`, `rejected`, `cancel`, `approval_timeout`, `pr_opened`, `pr_failed`, `base_changed`, `applied`, `merge_failed`, `merged`, `synced`, `prune_pending`, `prune_confirmed`, `sync_timeout`, `retry`, `revert`) or a note that a handler wrote: `approval`, `error`, `prune_confirm`, `revert_requested`, `revert_opened`, `revert_partial` (#616: the paths of a delete that its revert does not restore, with the commit that holds them), `revert_noop`, `pr_closed`, `ci`, `ci_wait`, `head_moved`, and since #286 `branch_pushed`, `branch_refused`, `branch_kept`, `branch_deleted`, `merge_check`, `apply_started`, `merge_verified`, `merge_failed` (the note), `merge_retries_spent`, `pr_reopened`, `sync_wait`, `argocd`, `applied`, `refused`, `prune_waiting`, `pruned`, and since #751 `sync_differences` (at `syncTimeout`: every difference between the full approved plan and the cluster in `detail.differences`, each `{object, field, plan, live, removal}`, and the deliverer's signal in `detail.signal`) |
+| `event` | The name of the event: a lifecycle event (`plan_needs_approval`, `plan_auto_approved`, `approved`, `rejected`, `cancel`, `approval_timeout`, `pr_opened`, `pr_failed`, `base_changed`, `applied`, `merge_failed`, `merged`, `synced`, `prune_pending`, `prune_confirmed`, `sync_timeout`, `retry`, `revert`) or a note that a handler wrote: `approval`, `error`, `prune_confirm`, `revert_requested`, `revert_opened`, `revert_partial` (#616: the paths of a delete that its revert does not restore, with the commit that holds them), `revert_noop`, `pr_closed`, `ci`, `ci_wait`, `head_moved`, and since #286 `branch_pushed`, `branch_refused`, `branch_kept`, `branch_deleted`, `merge_check`, `apply_started`, `merge_verified`, `merge_failed` (the note), `merge_retries_spent`, `pr_reopened`, `sync_wait`, `argocd`, `applied`, `refused`, `prune_waiting`, `pruned`, since #783 `git_webhook` (by `git-webhook`: a delivery of the Git host moved the waiting PR check to now; `detail` holds `delivery`, `event` and `action`), and since #751 `sync_differences` (at `syncTimeout`: every difference between the full approved plan and the cluster in `detail.differences`, each `{object, field, plan, live, removal}`, and the deliverer's signal in `detail.signal`) |
 | `status` | The status of the request after the event |
 | `by` | A username, or `worker`, `ci`, `cmapi-bot`, `argocd` or `cmapi-deliverer` |
 | `note`, `detail` | A text, and optional JSON |
@@ -186,10 +189,10 @@ One row is one unit of work. The worker claims a due row with `FOR UPDATE SKIP L
 
 | Column | What it holds |
 |---|---|
-| `kind` | One of `push_branch`, `open_pr`, `open_revert`, `pr_checks`, `apply`, `merge`, `git_cleanup`, `git_reconcile` (#286), `watch_sync`, `prune`, `approval_timeout`, `channel_notify`, `rejections_prune` (#302), `operation_step` (#26) (`HANDLERS`, `cmapi/src/cmapi/jobs/__init__.py`) |
-| `request_id`, `cluster_id` | The request, and its cluster. `approval_timeout`, `git_reconcile` and `rejections_prune` have no request and no cluster. Each queues itself again, every hour, every 15 minutes and every day (`RECURRING`, `APPROVAL_TIMEOUT_EVERY`, `GIT_RECONCILE_EVERY`, `REJECTIONS_PRUNE_EVERY`) |
-| `payload` | Optional JSON. `operation_step` has `kind` (`<operation>/<step>/<item>`, one pending job per step row), `operationId`, `step` and `item`. `channel_notify` has `kind`: `pending`, `approved`, `rejected` or `timeout`. `watch_sync` has `since` when `:retry` queued it. `open_revert` has `by`. `approval_timeout`, `git_reconcile` and `rejections_prune` have `every` |
-| `run_after` | The earliest time that a worker can claim the job. A retry moves it |
+| `kind` | One of `push_branch`, `open_pr`, `open_revert`, `pr_checks`, `apply`, `merge`, `git_cleanup`, `git_reconcile` (#286), `watch_sync`, `prune`, `approval_timeout`, `channel_notify`, `rejections_prune` (#302), `operation_step` (#26), `webhook_prune` (#783) (`HANDLERS`, `cmapi/src/cmapi/jobs/__init__.py`) |
+| `request_id`, `cluster_id` | The request, and its cluster. `approval_timeout`, `git_reconcile`, `rejections_prune` and `webhook_prune` have no request and no cluster. Each queues itself again: every hour, every 15 minutes, every day and every day (`RECURRING`, `APPROVAL_TIMEOUT_EVERY`, `GIT_RECONCILE_EVERY`, `REJECTIONS_PRUNE_EVERY`, `WEBHOOK_PRUNE_EVERY`) |
+| `payload` | Optional JSON. `operation_step` has `kind` (`<operation>/<step>/<item>`, one pending job per step row), `operationId`, `step` and `item`. `channel_notify` has `kind`: `pending`, `approved`, `rejected` or `timeout`. `watch_sync` has `since` when `:retry` queued it. `open_revert` has `by`. `approval_timeout`, `git_reconcile`, `rejections_prune` and `webhook_prune` have `every` |
+| `run_after` | The earliest time that a worker can claim the job. A retry moves it, and so does a delivery of the Git webhook: `JobRepo.hasten` moves a waiting `pr_checks` to now, unless a worker holds it (#783) |
 | `attempts` | Added 1 at each claim. At 5 attempts (`MAX_ATTEMPTS`), a failed job closes. If its request is `approved` or `pr_open`, the request moves to `failed`. If its request is `merged` or `awaiting_prune`, the request moves to `sync_failed` (`Worker._record_failure`, `cmapi/src/cmapi/worker.py`) |
 | `last_error`, `locked_until`, `locked_by`, `lease_generation` | The last error (cut to 2000 characters), the end of the lease (300 seconds from the claim), the worker that holds it, and the fencing token |
 | `done_at` | Set when the job ends. A row with `done_at` is out of `uq_jobs_pending` and `idx_jobs_due` |
@@ -224,6 +227,10 @@ Migration 0011 (#62). One row is the capacity that one request holds on its clus
 A hold is active while `released_at` is null and `expires_at` is ahead. `expires_at` is one term after the request's last step: its approval rule's `timeoutHours`, plus one hour for the hourly `approval_timeout` job (`hold_term`, `core/db/repo.py`). The term starts at submit and starts again at each step that keeps the hold (`RequestRepo.move`), so a request that stops moving lets its hold go one term later. The next hold taken on the cluster marks such a row `expired`. A hold that the ledger shows is not marked: each API pod and the worker reads the holds and its own ledger at one instant (`CapacityLedger.snapshot`) and stops counting it from its own watch, so a reader whose watch is behind still counts it. The last `:approve` takes a hold that lapsed again before it checks capacity. Migration `0011` gives the requests already in flight their holds: the increase of each stored plan in a holding state, and a released one for a failed request's `:retry`.
 
 Migration 0012 (#21) adds what a placement's hold needs before any request exists: `placement_id` (the id that `POST /api/v1/capacity:place` returns, unique where it is set), and `env` and `team`, which the create must match and which count a team's active placements (at most 3 in an environment, docs/01), and `placed_by`, the caller, whose own placements are counted instead on an instance whose metadata keys have no team label. A placement holds the tier's `requests.cpu`, `requests.memory` and `pods` for 15 minutes (placement.yaml `reservation`) with `request_id` and `namespace` null. The create that sends its `placementId` turns the same row into its own: it takes the request, the namespace, the amounts its plan was checked for, the targets and the request's term (`ReservationRepo.claim`). A placement that no create claims stops counting when it expires, and the next hold on its cluster marks it `expired`.
+
+### `webhook_deliveries`
+
+Migration 0014 (#783). One row is one delivery of the Git host's webhook that passed its signature check, kept by `provider` (`github` or `gitea`, CMAPI_GIT_PROVIDER) and `delivery_id` (X-GitHub-Delivery, which "will be the same as in the original delivery" on a redelivery: docs.github.com, "Best practices for using webhooks", read 2026-12-01). `event` is X-GitHub-Event. `outcome` is `queued` when the delivery moved its request's waiting `pr_checks` job to now, else `ignored`; `request_id` is the request whose open pull request has the delivery's branch, when there is one, and `reason` says what was done, or why nothing was. A refused delivery (403, 400, 422) and a delivery while the receiver is off (404) write no row. The daily job `webhook_prune` deletes the rows older than 7 days (`DELIVERY_RETENTION`, `core/webhooks.py`): GitHub can redeliver "webhook deliveries that occurred in the past 3 days" (docs.github.com, "Redelivering webhooks", read 2026-12-01), and a redelivery past the rows only moves a waiting check once more.
 
 ### `capacity_snapshots`
 
@@ -306,10 +313,10 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 
 ## The tables
 
-Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), and on 2026-11-26 for `0011` (#62) and `0012` (#21)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
+Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0014` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0013`. Tables: 16.
+Migration head: `0014`. Tables: 17.
 
 ### `admin_switches`
 
@@ -693,4 +700,24 @@ Migration head: `0013`. Tables: 16.
 | `request_events_request_id_fkey` | Foreign key | `FOREIGN KEY (request_id) REFERENCES change_requests(request_id)` |
 | `request_events_pkey` | Primary key | `PRIMARY KEY (id)` |
 | `idx_request_events_request` | Index | `btree (request_id, id)` |
+
+### `webhook_deliveries`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `provider` | varchar(20) | no |  |
+| `delivery_id` | varchar(100) | no |  |
+| `event` | varchar(60) | no |  |
+| `received_at` | timestamptz | no | `now()` |
+| `outcome` | varchar(10) | no |  |
+| `request_id` | varchar(40) | yes |  |
+| `reason` | text | no |  |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_webhook_outcome` | Check | `CHECK (((outcome)::text = ANY ((ARRAY['queued'::character varying, 'ignored'::character varying])::text[])))` |
+| `ck_webhook_queued_request` | Check | `CHECK ((((outcome)::text = 'ignored'::text) OR (request_id IS NOT NULL)))` |
+| `webhook_deliveries_request_id_fkey` | Foreign key | `FOREIGN KEY (request_id) REFERENCES change_requests(request_id)` |
+| `webhook_deliveries_pkey` | Primary key | `PRIMARY KEY (provider, delivery_id)` |
+| `idx_webhook_received` | Index | `btree (received_at)` |
 <!-- schema:end -->

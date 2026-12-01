@@ -42,7 +42,7 @@ from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import configure_logging, instrument, log, start_metrics
 from cmapi.core.tiers import TierError
-from cmapi.routers import EXAMPLE_CLUSTER, admin, health, me, operations, rate_limit, requests
+from cmapi.routers import EXAMPLE_CLUSTER, admin, health, me, operations, rate_limit, requests, webhooks
 from cmapi.settings import Settings, settings
 
 STATIC = Path(os.environ.get("CMAPI_STATIC_DIR", "/opt/app-root/static"))
@@ -200,6 +200,8 @@ def api_app(cfg: InstanceConfig, issuer: str, lifespan: Any = None,
                                          "scopes": "openid"})
     app.include_router(health.router)
     app.include_router(health.version_router)
+    # The Git host's webhook takes no token: its HMAC signature is its authentication (routers/webhooks.py, #783).
+    app.include_router(webhooks.router)
     # The core routers always, then the router of each plugin that plugins.yaml enables (core/plugins.py).
     authed_routers = (me.router, requests.router, operations.router, admin.router, *cfg.plugins.routers())
     # Each route that takes a token takes one from its caller's bucket, after the sign-in (routers/__init__.py, rate_limit;
@@ -208,7 +210,7 @@ def api_app(cfg: InstanceConfig, issuer: str, lifespan: Any = None,
         app.include_router(r, dependencies=[Depends(authed), Depends(limited)])
     check_documented(app)
     _add_servers(app, cfg)
-    plugins = plugin_routers((health.version_router, *authed_routers))
+    plugins = plugin_routers((health.version_router, webhooks.router, *authed_routers))
     app.state.plugins = plugins
     public_url = cfg.raw_instance["instance"].get("publicUrl") or URL_VARIABLE
     problem_base = type_base(cfg.raw_instance["instance"])
