@@ -3117,7 +3117,7 @@ try {
     const kv = (await detail.locator(".pf-v6-c-description-list__group").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
     assert.deepEqual(kv, [`Expires ${dayOf(dated.expiresAt)} (${dated.expiresAt})`, `Days left ${dated.daysLeft}`, `Created ${dayOf(dated.created)}`, `Lifetime ${dated.lifetimeDays} of 180 days`,
       dated.noticesSent ? `Notices sent ${dated.noticesSent} of 3 (14, 7, 1 days)` : "Notices sent none yet", "After grace delete request (expired-namespace), then an operator confirms the prune"]);
-    assert.match(await detail.innerText(), new RegExp(`GET /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name} · ETag ${etag} · the date lives in Git as cmapi.net/expires-at`));
+    assert.match(await detail.innerText(), new RegExp(`GET /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration · ETag ${etag} · the date lives in Git as cmapi.net/expires-at`));
     assert.deepEqual((await expCard(page).getByRole("group", { name: "Action" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")),
       ["Extend 7 days +7", "Extend 14 days +14", "Extend 30 days +30, the most per step", "Make permanent adds approver-platform"]);
     // Submit with no plan plans first and writes nothing; the next Submit sends the plan that is on the page.
@@ -3605,8 +3605,7 @@ try {
       // The mockup's recommendation (docs/03 phase 6, #12), its cmapi-capacity footnote and its 02:00 sweep: not built (#310).
       const MOCKUP_ONLY = ["Recommendation", "Use this size", "/quota · ETag",
         "Read live from", "'s Thanos by cmapi-capacity for this plan; cached 10 minutes and not stored. Cluster headroom comes from the 17:00 snapshot, committed quota and reservations, with no Thanos call.",
-        "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit.",
-        "A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly (PATCH …/namespaces/{ns}/quota)."];
+        "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit."];
       const fromMockup = mockupBlock("isQuotas", "isExpiration").filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...fleet.flatMap((r) => [r.name, r.clusterId, r.env, r.tier, r.openRequest, verdictText(r), r.verdictReason].filter(Boolean)), "rnd", "dev", "nonprod", "small", "medium", "large", "custom", "CRC", "pay", "zzz", "ledger",
         ...SAMPLES.operations.namespaces_update_namespace.response.body.approval.reasons, "approver-platform", "dev-change", "pending_approval", locked.openRequest];
@@ -3625,7 +3624,6 @@ try {
         "Quota status from the watch cache, verdicts from the daily usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit.",
         /^From the usage sweep of \d{4}-\d{2}-\d{2}\.$/, "Insufficient data", "insufficient data", NO_SOURCE,
         /^Read live from [A-Z_]+'s Thanos for this plan; cached 10 minutes and not stored\. Cluster headroom comes from the watch cache's committed quota, with no Thanos call\.$/,
-        "A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly, in the same PATCH.",
         /^req-\d{8}-\d+ holds this namespace in cmapi\. cmapi holds one open request per namespace, so another change is refused with 409 change-pending until this one closes\.$/,
         /^dev change: 0 from approver-platform; threshold quotaIncreasePct > 100: \+1 approver-platform\. Nothing reaches Git until they approve\. Self-approval is allowed in dev\.$/,
         /^GET \/api\/v1\/quotas:export(\?[a-zA-Z=&-]+)? streams every row/, /^(name,clusterId|[a-z-]+,CRC,|… \d+ more rows)/, /^\{|^"|^\}|^\]|^\[/, "Used of hard", "Action"];

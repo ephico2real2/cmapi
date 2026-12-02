@@ -458,18 +458,18 @@
               "cpuThrottledPeriods": null,
               "cpuThrottledSeconds": null,
               "cpuUsageSeconds": null,
-              "measuredAt": 1796230401.132065,
+              "measuredAt": 1796156701.385838,
               "memoryBytes": null,
               "memoryLimitBytes": null
             }
           ],
           "database": {
-            "connections": 12,
+            "connections": 9,
             "connectionsMax": 100,
-            "oldestTransactionSeconds": 0.12198,
+            "oldestTransactionSeconds": 0.0,
             "poolInUse": 0,
             "poolSize": 5,
-            "sizeBytes": 9067543,
+            "sizeBytes": 10288151,
             "walBytes": 83886080
           },
           "instance": "nonprod",
@@ -481,7 +481,7 @@
               "target": "under 10 min",
               "targetStatus": "proposed",
               "unit": "seconds",
-              "value": 0.776534
+              "value": 0.396099
             },
             {
               "id": "lead-time-approved-p90",
@@ -1558,7 +1558,7 @@
                 "limit": 343597383680,
                 "unit": "bytes"
               },
-              "name": "us-central \u00b7 dev",
+              "name": "us-central · dev",
               "status": "ok",
               "statusCounts": {
                 "critical": 0,

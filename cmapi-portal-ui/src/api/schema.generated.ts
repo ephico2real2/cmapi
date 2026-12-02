@@ -7762,18 +7762,18 @@ export interface operations {
                      *           "cpuThrottledPeriods": null,
                      *           "cpuThrottledSeconds": null,
                      *           "cpuUsageSeconds": null,
-                     *           "measuredAt": 1796230401.132065,
+                     *           "measuredAt": 1796156701.385838,
                      *           "memoryBytes": null,
                      *           "memoryLimitBytes": null
                      *         }
                      *       ],
                      *       "database": {
-                     *         "connections": 12,
+                     *         "connections": 9,
                      *         "connectionsMax": 100,
-                     *         "oldestTransactionSeconds": 0.12198,
+                     *         "oldestTransactionSeconds": 0,
                      *         "poolInUse": 0,
                      *         "poolSize": 5,
-                     *         "sizeBytes": 9067543,
+                     *         "sizeBytes": 10288151,
                      *         "walBytes": 83886080
                      *       },
                      *       "instance": "nonprod",
@@ -7785,7 +7785,7 @@ export interface operations {
                      *           "target": "under 10 min",
                      *           "targetStatus": "proposed",
                      *           "unit": "seconds",
-                     *           "value": 0.776534
+                     *           "value": 0.396099
                      *         },
                      *         {
                      *           "id": "lead-time-approved-p90",
@@ -13633,6 +13633,8 @@ export interface operations {
                  *       },
                  *       "justification": "Name the owner",
                  *       "labels": {
+                 *         "app.ephico2real.com/component": "api",
+                 *         "app.ephico2real.com/owner": "payments",
                  *         "cmapi.net/cost-center": "cc-4410",
                  *         "cmapi.net/team": "payments"
                  *       }

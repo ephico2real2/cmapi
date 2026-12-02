@@ -1175,6 +1175,9 @@ def _with_instance_metadata(body: dict[str, Any], schema_ref: str, keys: Any,
     if name == "NamespaceCreate":
         return _create_example(body, keys, instance)
     if name == "MetadataPut":
+        # The whole set: the recorded one when this instance takes it, else the instance's own example of one.
+        if not keys.validate(body.get("labels") or {}, body.get("annotations") or {}, operator=False):
+            return body
         return {**body, "labels": metadata_put_example(keys, "label"), "annotations": metadata_put_example(keys, "annotation")}
     if name not in ("NamespacePatch", "MetadataPatch") or not ({"labels", "annotations"} & set(body)):
         return body
