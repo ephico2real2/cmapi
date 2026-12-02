@@ -320,3 +320,28 @@ def read_plan(get: Getter, namespace: str, files: Mapping[str, str | None], prev
     if removed:
         compared += f", and {_count(len(removed), 'removed object')} absent"
     return PlanRead(tuple(out), compared)
+
+
+def read_unapplied(get: Getter, namespace: str, files: Mapping[str, str | None], previous: Mapping[str, str | None] | None,
+                   *, live_only: Iterable[str] = DEFAULT_LIVE_ONLY_KEYS,
+                   skip_prefixes: Iterable[str] = DEFAULT_SKIP_PREFIXES) -> PlanRead:
+    """The read that shows that the cluster holds none of a plan (#813): the live cluster against the folder before it,
+    `previous`, which is what main holds while the plan is not merged. read_plan with the two folders swapped: each object
+    and value of `previous` as it is there, and each object that `files` adds absent. So a plan applied in full or in part,
+    and an object it removes that is gone, are each a difference, as any other way the cluster is not main is.
+
+    A create's Namespace is read on its own: read_plan leaves a Namespace that its folder drops to a delete's prune
+    (removed_objects), and the folder before a create holds none. A `difference.plan` here is main's value, not the plan's."""
+    found = read_plan(get, namespace, previous or {}, files, live_only=live_only, skip_prefixes=skip_prefixes)
+    creates = (not any(d["kind"] == "Namespace" for d in _docs(previous or {}))
+               and any(d["kind"] == "Namespace" for d in _docs(files)))
+    if not creates:
+        return found
+    obj = f"Namespace/{namespace}"
+    try:
+        live = get("Namespace", None, namespace)
+    except Unreadable as exc:
+        extra: Difference | None = Difference(obj, "", "readable", f"cannot read: {str(exc)[:160]}")
+    else:
+        extra = Difference(obj, "", None, "present") if live is not None else None
+    return PlanRead(((extra,) if extra else ()) + found.differences, found.compared)

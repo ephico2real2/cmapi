@@ -1,0 +1,33 @@
+FFFF.                                                                    [100%]
+=================================== FAILURES ===================================
+_ test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git[applied] _
+tests/service/test_reconcile_applied_813.py:70: in test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git
+    assert r.status_code == 404, (r.status_code, r.json().get("status"), "rejected with the cluster ahead of Git")
+E   AssertionError: (200, 'rejected', 'rejected with the cluster ahead of Git')
+E   assert 200 == 404
+E    +  where 200 = <Response [200 OK]>.status_code
+_ test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git[merge_failed] _
+tests/service/test_reconcile_applied_813.py:70: in test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git
+    assert r.status_code == 404, (r.status_code, r.json().get("status"), "rejected with the cluster ahead of Git")
+E   AssertionError: (200, 'rejected', 'rejected with the cluster ahead of Git')
+E   assert 200 == 404
+E    +  where 200 = <Response [200 OK]>.status_code
+_ test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git[sync_failed] _
+tests/service/test_reconcile_applied_813.py:70: in test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git
+    assert r.status_code == 404, (r.status_code, r.json().get("status"), "rejected with the cluster ahead of Git")
+E   AssertionError: (200, 'rejected', 'rejected with the cluster ahead of Git')
+E   assert 200 == 404
+E    +  where 200 = <Response [200 OK]>.status_code
+_ test_with_the_cluster_put_back_to_main_the_branch_is_rebuilt_and_approved_on_its_own_pr _
+tests/service/test_reconcile_applied_813.py:93: in test_with_the_cluster_put_back_to_main_the_branch_is_rebuilt_and_approved_on_its_own_pr
+    assert rebuild_rows(reconcile(w))[0]["outputs"]["outcome"] == "cluster-ahead"
+E   AssertionError: assert 'rebuilt' == 'cluster-ahead'
+E     
+E     - cluster-ahead
+E     + rebuilt
+=========================== short test summary info ============================
+FAILED tests/service/test_reconcile_applied_813.py::test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git[applied]
+FAILED tests/service/test_reconcile_applied_813.py::test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git[merge_failed]
+FAILED tests/service/test_reconcile_applied_813.py::test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_the_cluster_ahead_of_git[sync_failed]
+FAILED tests/service/test_reconcile_applied_813.py::test_with_the_cluster_put_back_to_main_the_branch_is_rebuilt_and_approved_on_its_own_pr
+4 failed, 1 passed in 46.71s
