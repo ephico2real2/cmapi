@@ -10,6 +10,9 @@
   (identity.automationRoles, default [cmapi-onboarding]). An AI agent or a script signs in as the service
   client cmapi-automation, with client credentials. An automation caller may also send onBehalfOf.
 - Every request records whether it was automated (a service client or an automation account).
+- A request a service client sends records the owners of that client (identity.clientOwners, core/identity/owners.py; #789),
+  whom the approval ledger refuses as approvers unless the rule has selfApproval: true. A step of an operation that a
+  service client started records that client's owners too: the workflow client sends it, and delegation lowers no check.
 - Email-valued governed keys (cmapi.net/team-dl) must be an address in one of emailDomains from
   metadata-keys.yaml. Format only: DLs are never looked up.
 """
@@ -22,6 +25,11 @@ from typing import Iterable
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity, Person, is_reserved
 from cmapi.core.identity.directory import CachedDirectory, DirectoryProvider
+from cmapi.core.identity.owners import OwnerSnapshot
+
+# What the request's record holds for the approval ledger only: stable identifiers, not part of the public contract. They stay in
+# the row and out of every response (public_record).
+PRIVATE_RECORD_KEYS = frozenset({"submittedBySub", "clientOwners", "starterClientOwners"})
 
 _LOCAL = re.compile(r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+$")
 
@@ -40,6 +48,9 @@ class Requester:
     person: Identity | Person
     caller: Identity
     automated: bool = False
+    client_owners: OwnerSnapshot | None = None     # the owners of the service client that sent it, when it has an entry
+    # An operation's step, started by a service client with an entry: that client's owners, beside the sender's (#789).
+    starter_client_owners: OwnerSnapshot | None = None
 
     @property
     def username(self) -> str:
@@ -63,7 +74,16 @@ class Requester:
             rec["submittedBySub"] = self.caller.sub
             if self.caller.kind == "service":
                 rec["submittedByClient"] = self.caller.client_id
+        if self.client_owners is not None:
+            rec["clientOwners"] = self.client_owners.record()
+        if self.starter_client_owners is not None:
+            rec["starterClientOwners"] = self.starter_client_owners.record()
         return rec
+
+
+def public_record(record: dict) -> dict:
+    """A request's requester record as a response shows it: without PRIVATE_RECORD_KEYS."""
+    return {k: v for k, v in record.items() if k not in PRIVATE_RECORD_KEYS}
 
 
 def resolve_requester(caller: Identity, on_behalf_of: str | None,

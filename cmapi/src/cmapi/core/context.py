@@ -18,11 +18,11 @@ from cmapi.core.clients.kube import KubeClient
 from cmapi.core.clients.nodes import NodeCache
 from cmapi.core.clients.policyreports import ReportCache
 from cmapi.core.config import InstanceConfig, load_instance
-from cmapi.core.configfile import read_config
+from cmapi.core.configfile import ConfigError, read_config
 from cmapi.core.db import Database
 from cmapi.core.db.repo import DbKeyStore, SwitchRepo
 from cmapi.core.git import HostGitProvider, make_provider
-from cmapi.core.identity.directory import CachedDirectory
+from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory, split_issuer
 from cmapi.core.listquery import Lister, Sorts, severity
 from cmapi.core.observability import AUTO_PAUSED, CONFIG_INFO, POLICY_MODE, VALIDATOR_WAIT
@@ -97,15 +97,37 @@ def _yaml(path: Path) -> dict[str, Any]:
 
 
 def _http_for_directory(verify: str | bool):
+    """The directory's HTTP call (KeycloakAdminDirectory's `http`). A Keycloak that cannot be reached, or that answers 200
+    with a body that is not JSON, is DirectoryUnavailable, which every caller turns into 503 idp-unavailable or serves from
+    the cache (#798). httpx's errors are not OSError, which is all the adapter catches: "RequestError: Base class for all
+    exceptions that may occur when issuing a .request()" (https://www.python-httpx.org/exceptions/). Only a 200 has a body
+    the adapter reads; a gateway's 502 or 503 is an HTML page, and reading it as JSON raised before the status was seen."""
     def http(method: str, url: str, headers: dict[str, str], form: dict[str, str] | None):
-        r = httpx.request(method, url, headers=headers, data=form, timeout=10, verify=verify)
-        return r.status_code, (r.json() if r.content else None)
+        try:
+            r = httpx.request(method, url, headers=headers, data=form, timeout=10, verify=verify)
+        except httpx.RequestError as exc:
+            raise DirectoryUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        if r.status_code != 200:
+            return r.status_code, None
+        try:
+            return r.status_code, r.json()
+        except ValueError as exc:                # json.JSONDecodeError: an empty or non-JSON 200
+            raise DirectoryUnavailable(f"the answer is not JSON: {exc}") from exc
     return http
 
 
 def build_context(settings: Settings, *, start_registry: bool = True, import_source: ImportSource | None = None) -> AppContext:
     cfg = load_instance(settings.config_dir, settings.metadata_keys_path)
     inst = cfg.raw_instance["instance"]
+    ident = inst.get("identity") or {}
+    has_directory = ident.get("directory", "keycloak") == "keycloak" and bool(settings.directory_client_secret)
+    named = cfg.client_owners.usernames()
+    if named and not has_directory:
+        # A username is compared by its sub, which only the directory gives: without one every request of these clients
+        # would be refused, so the start stops instead (#789).
+        raise ConfigError([f"instance.yaml: identity.clientOwners names usernames ({', '.join(sorted(named))}), and cmapi has "
+                           "no directory to resolve them: set CMAPI_DIRECTORY_CLIENT_SECRET with identity.directory keycloak, "
+                           "or name groups only"])
     issuer, audience = inst["auth"]["issuer"], inst["auth"]["audience"]
     jwks_url = settings.oidc_jwks_url or f"{issuer}/protocol/openid-connect/certs"
     db = Database(settings.database_url, settings.database_pool_size)
@@ -179,8 +201,7 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
     usage = usage_source(capacity_cfg, registry)
 
     directory = None
-    ident = inst.get("identity") or {}
-    if ident.get("directory", "keycloak") == "keycloak" and settings.directory_client_secret:
+    if has_directory:
         base, realm = split_issuer(issuer)          # the realm's name, decoded once from the issuer (#640)
         directory = CachedDirectory(KeycloakAdminDirectory(settings.keycloak_admin_url or base, realm,
                                                            ident.get("adminClient", "cmapi-directory"),

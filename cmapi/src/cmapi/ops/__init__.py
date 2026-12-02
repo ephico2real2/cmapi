@@ -11,6 +11,7 @@ rule 1): the plan, the approval rules and the pull request, as for a person's re
 from __future__ import annotations
 
 import hashlib
+import math
 from typing import Any, Callable
 
 from sqlalchemy import select
@@ -308,16 +309,104 @@ def wait_import(sc: StepContext) -> StepResult:
 
 @step("cluster-onboard", "preflight")
 def preflight(sc: StepContext) -> StepResult:
-    """docs/02, step 2. Built: the import's own checks, connected with no finding, which include the reader's grants for the
-    cluster's Thanos Querier when the instance reads usage (#724). Not built (#763): the retention of at least 15 days and the
-    root Application's sync; the outputs list them as not checked, so nobody reads them as passed."""
+    """docs/02, step 2: "the Thanos Route answers, retention is at least 15 days, and the root Application exists and is
+    Synced", after the import's own checks (connected, no finding, which include the reader's Thanos grants when the instance
+    reads usage, #724). Each check passes, is a finding, or does not apply to this instance and cluster, with its reason under
+    notApplicable. A check that cannot be read is a finding, never a pass (#763; docs/reviews/2026-12-01-issue-763)."""
     cid = sc.parameters["cluster-id"]
     st = sc.ctx.registry.get(cid)
-    not_checked = ["Thanos retention of at least 15 days (#763)", "the root Application exists and is Synced (#763)"]
     if st.status != "connected" or st.findings:
         return StepResult.failed(f"{cid} is {st.status}: {'; '.join(st.findings) or 'no finding'}",
-                                 findings=list(st.findings), notChecked=not_checked)
-    return StepResult.done(checks=["import connected", "no import finding"], notChecked=not_checked)
+                                 findings=list(st.findings))
+    checks, findings = ["import connected", "no import finding"], []
+    not_applicable: dict[str, str] = {}
+    outputs: dict[str, Any] = {}
+    for name, check in (("thanosRetention", _retention), ("rootApplication", _root_application)):
+        outcome, text, facts = check(sc.ctx, cid, st)
+        outputs.update(facts)
+        if outcome == "check":
+            checks.append(text)
+        elif outcome == "finding":
+            findings.append(text)
+        else:
+            not_applicable[name] = text
+    outputs.update(checks=checks, notApplicable=not_applicable)
+    if findings:
+        return StepResult.failed("; ".join(findings), findings=findings, **outputs)
+    return StepResult.done(**outputs)
+
+
+# One preflight check's result: ("check", what passed), ("finding", what is wrong) or ("notApplicable", why), and its facts.
+Checked = tuple[str, str, dict[str, Any]]
+
+
+def _retention(ctx: Any, cid: str, st: Any) -> Checked:
+    """The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read
+    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its
+    readers need no grant for it (#724), so there is nothing to check."""
+    from cmapi.capacity.retention import MIN_RETENTION_DAYS, platform_retention_seconds
+    from cmapi.capacity.usage import MetricsUnavailable
+
+    if not ctx.usage.configured:
+        return "notApplicable", "capacity.yaml usage.source is none: cmapi reads no Thanos Querier", {}
+    # `metrics` is not part of UsageSource: a configured source without it is a finding, never a check that does not apply.
+    metrics = getattr(ctx.usage, "metrics", None)
+    if metrics is None:
+        return "finding", "the Thanos retention cannot be read: the usage source has no metrics reader", {}
+    try:
+        seconds = platform_retention_seconds(metrics, cid)
+    except MetricsUnavailable as exc:
+        return "finding", f"the Thanos retention cannot be read: {exc}"[:300], {}
+    if seconds == math.inf:
+        return "check", "Thanos answers; platform Prometheus has no time retention limit", {"retentionDays": None}
+    days = seconds / 86400
+    # In seconds when not whole days, so a rounded figure never reads as the bound it misses (15 days less a second).
+    kept = f"{days:g} days" if seconds % 86400 == 0 else f"{seconds:.15g} seconds"
+    facts = {"retentionDays": days}
+    if seconds < MIN_RETENTION_DAYS * 86400:
+        return ("finding", f"platform Prometheus keeps {kept}, less than {MIN_RETENTION_DAYS} days: set prometheusK8s.retention "
+                f"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config", facts)
+    return "check", f"Thanos answers; platform Prometheus keeps {kept}", facts
+
+
+def _root_application(ctx: Any, cid: str, st: Any) -> Checked:
+    """The Argo CD root Application of integrations.yaml delivery.argocd exists and its status.sync.status is Synced. It is
+    the Application cmapi reads for this cluster: the gate in argocd mode, the signal in gitops mode with delivery.signal
+    argocd. In apply mode, or gitops with another signal, no Argo CD Application of cmapi's delivers the cluster."""
+    from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
+    from cmapi.core.sync import ArgoCdSignal, application_name
+    from cmapi.jobs.delivery import mode_of
+
+    mode, d = mode_of(ctx, cid), ctx.delivery
+    if mode == "apply":
+        return "notApplicable", f"delivery mode apply: the worker applies {cid}'s folders, and no Argo CD Application does", {}
+    if mode == "gitops" and d.signal != "argocd":
+        return "notApplicable", f"delivery mode gitops with delivery.signal {d.signal}: cmapi reads no Argo CD Application", {}
+    template = d.argocd_root_application
+    if application_name(template, cid, "a") != application_name(template, cid, "b"):
+        return ("notApplicable", f"delivery.argocd.rootApplication {template!r} names one Application per namespace, so the "
+                "cluster has no root Application", {})
+    ns, name = d.argocd_namespace, application_name(template, cid, "")
+    label, facts = f"root Application {ns}/{name}", {"rootApplication": {"namespace": ns, "name": name}}
+    client = st.client                  # once: the registry clears it when the cluster drops (#402)
+    if client is None:
+        return "finding", f"{label} cannot be read: {cid} is {st.status}", facts
+    try:
+        app = ArgoCdSignal(client, ns, name).status(cid)
+    except KubeError as exc:
+        if exc.status == 404:
+            return "finding", f"{label} does not exist", facts
+        if exc.status == 403:
+            return ("finding", f"{label} cannot be read: the reader may not get it (the baseline grants get on argoproj.io "
+                    "applications)", facts)
+        return "finding", f"{label} cannot be read: {exc}"[:300], facts
+    except (ClusterUnreachable, BadResponse, AttributeError, KeyError, TypeError) as exc:
+        # AttributeError, KeyError, TypeError: a status of another shape, which is no Synced Application either.
+        return "finding", f"{label} cannot be read: {type(exc).__name__}: {exc}"[:300], facts
+    facts["rootApplication"].update(sync=app.sync, health=app.health)
+    if app.sync != "Synced":
+        return "finding", f"{label} is {app.sync} (health {app.health}), not Synced", facts
+    return "check", f"{label} is Synced (health {app.health})", facts
 
 
 @step("cluster-onboard", "propose-registry")

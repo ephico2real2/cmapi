@@ -99,9 +99,11 @@ class KeycloakAdminDirectory:
         if status == 401:                       # token revoked early: one fresh try
             self._token = None
             status, body = self._call("GET", url, {"Authorization": f"Bearer {self._bearer()}"}, None)
-        if status >= 500 or status in (401, 403):
+        # Keycloak answers a search that finds nobody with 200 and an empty list. Any other status (a gateway's 502, a 429,
+        # a 404 for a wrong realm) is no answer about the user, so it is never read as "no such user" (#789, #798).
+        if status != 200:
             raise DirectoryUnavailable(f"admin API answered {status}")
-        return body if status == 200 else []
+        return body
 
     def _person(self, u: dict[str, Any]) -> Person:
         attrs = u.get("attributes") or {}
