@@ -60,6 +60,9 @@ class PrStatus:
     checks: Mapping[str, Literal["pending", "success", "failure"]]
     merge_sha: str | None = None
     head_sha: str | None = None                   # the PR's head as the host reports it (#286: merge pins it)
+    # The PR's base branch as the host reports it now (#818). A person can change it after cmapi opened the PR, and the merge
+    # endpoint names no base, so the jobs refuse an open PR whose base is not the default branch.
+    base: str | None = None
 
 
 @dataclass(frozen=True)

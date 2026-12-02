@@ -31,7 +31,8 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.ports import PrRef
 from cmapi.core.rejections import record_ci
 from cmapi.core.render.manifests import folder, plan_hash
-from cmapi.jobs.delivery import adoption_base, adoption_staleness, end_adoption, end_pr, mode_of, request_context
+from cmapi.jobs.delivery import (PR_RETARGETED, adoption_base, adoption_staleness, end_adoption, end_merged_elsewhere, end_pr,
+                                 merged_elsewhere, mode_of, request_context, retargeted)
 
 CONTEXT_KUBECONFORM = "ci/kubeconform"
 CONTEXT_KYVERNO = "ci/kyverno"
@@ -60,10 +61,25 @@ def _pr_checks(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobR
         return
     if status.state == "merged":
         # A person merged it before any apply: adopted through the merge job's post-merge check (#449). In apply mode
-        # watch_sync then applies from main (Fable 1.1).
+        # watch_sync then applies from main (Fable 1.1). Merged into another base, it never reaches main: failed (#818).
         from cmapi.jobs.merge import _merged
 
+        elsewhere = merged_elsewhere(ctx, status.merge_sha or "", status.base)
+        if elsewhere is not None:
+            repo.event(row, PR_RETARGETED, "ci", elsewhere[:300], {"base": status.base, "merge_sha": status.merge_sha})
+            end_merged_elsewhere(ctx, repo, jobs, row, elsewhere, "ci")
+            jobs.done(job)
+            return
         _merged(ctx, repo, jobs, row, job, status.merge_sha or "", adopted=True)
+        return
+    retarget = retargeted(ctx, status)
+    if retarget is not None:
+        # A person changed the PR's base after cmapi opened it (#818): its checks and the merge check read the default branch,
+        # and the merge would land on the other one. Nothing is applied or merged; the request may be retried.
+        repo.event(row, PR_RETARGETED, "ci", retarget[:300], {"base": status.base})
+        repo.move(row, E.PR_FAILED, "ci", retarget[:240])
+        end_pr(ctx, repo, jobs, row, retarget)
+        jobs.done(job)
         return
     # A context nobody has reported yet is pending: the workflow may not have started.
     ci = {c: status.checks.get(c, "pending") for c in CI_CONTEXTS} if ctx.git.external_ci else {}

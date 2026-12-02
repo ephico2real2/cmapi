@@ -279,37 +279,47 @@ class FakeGit(HostGitProvider):
         head = self.heads[pr.branch] if pr.branch in self.heads else pr.head_sha
         checks = {k: ("success" if v == "success" else "pending" if v == "pending" else "failure")
                   for k, v in self.statuses.get(head, {}).items()}
-        return PrStatus(state=p["state"], checks=checks, merge_sha=p["merge_sha"], head_sha=head)
+        return PrStatus(state=p["state"], checks=checks, merge_sha=p["merge_sha"], head_sha=head, base=p.get("base", "main"))
 
     def set_check(self, sha, context, state, description, target_url=None):
         self._check()
         self.statuses.setdefault(sha, {})[context] = state
 
     def merge(self, pr, expected_head):
+        """The merge lands on the PR's base as it is now: the hosts' merge endpoints name no base (#818, #827 item 3)."""
         self._check()
         p = self.prs[pr.number]
         assert self.heads[pr.branch] == expected_head, "head moved"
         required = self.statuses.get(expected_head, {})
         assert all(required.get(c) == "success" for c in ("ci/kubeconform", "ci/kyverno", "cmapi/check")), "protection refused the merge"
+        target = p.get("base", "main")
         base = self.based_on.get(pr.branch)
         if base is None:
-            self.branches["main"] = dict(self.branches[pr.branch])
+            self.branches[target] = dict(self.branches[pr.branch])
         else:
-            # A merge, as a host makes it: main keeps what it gained since the branch left it, and takes the branch's own
-            # changes. Copying the branch over main would drop a path added to main before the merge (#616).
-            merged, branch = dict(self.branches["main"]), self.branches[pr.branch]
+            # A merge, as a host makes it: the target keeps what it gained since the branch left main, and takes the branch's
+            # own changes. Copying the branch over the target would drop a path added to it before the merge (#616).
+            merged, branch = dict(self.branches[target]), self.branches[pr.branch]
             for path in set(base) | set(branch):
                 if base.get(path) != branch.get(path):
                     if path in branch:
                         merged[path] = branch[path]
                     else:
                         merged.pop(path, None)
-            self.branches["main"] = merged
-        merge_sha = self._sha("main")
+            self.branches[target] = merged
+        merge_sha = self._sha(target)
         p["state"], p["merge_sha"] = "merged", merge_sha
-        self.commits.append(f"{merge_sha[:8]} Merge {pr.branch}")
+        if target == "main":
+            self.commits.append(f"{merge_sha[:8]} Merge {pr.branch}")
         del self.branches[pr.branch]
         return merge_sha
+
+    def retarget(self, number: int, base: str) -> None:
+        """A person changes an open PR's base, as GitHub's and Gitea's "update a pull request" do (#818)."""
+        assert self.prs[number]["state"] == "open", "the base of a merged or closed PR is not changed here"
+        self.branches.setdefault(base, dict(self.branches["main"]))
+        self.heads.setdefault(base, self.heads["main"])
+        self.prs[number]["base"] = base
 
     def close(self, pr, comment):
         self.prs[pr.number]["state"] = "closed"

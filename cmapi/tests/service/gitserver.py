@@ -286,7 +286,12 @@ class StubGitHub:
     pull requests, fetched 2026-12-01), and seed_pr() opens one as a person would, into any base. POST refuses a second open PR
     for the same head and base with 422. Whether GitHub also refuses one for the same head into another base is not documented;
     one_pr_per_head=True makes the stub refuse it, so a test can run both answers. Every PR's head is this repository's
-    (head.repo.full_name): a fork is not modelled here, test_pr_base_812 answers one with a stub transport."""
+    (head.repo.full_name): a fork is not modelled here, test_pr_base_812 answers one with a stub transport.
+
+    PATCH /pulls/{n} changes an open PR's base ("base: The name of the branch you want your changes pulled into", REST docs,
+    Update a pull request, fetched 2026-12-01), and the merge lands on the PR's base at that moment, since PUT .../merge names
+    none (#818, #827 item 3). merge_hook runs before the base is read, so it can be a person who changes the base between
+    cmapi's read of the PR and its merge."""
 
     WORKFLOW = {"ci/kubeconform": "success", "ci/kyverno": "success"}
 
@@ -400,7 +405,13 @@ class StubGitHub:
         if m and request.method == "GET":
             return httpx.Response(200, json=self._pr(int(m[1])))
         if m and request.method == "PATCH":
-            self.prs[int(m[1])]["state"] = body.get("state", "open")
+            pr = self.prs[int(m[1])]
+            if "base" in body:
+                if pr["state"] != "open" or self.head(body["base"]) is None:
+                    return httpx.Response(422, json={"message": "Validation Failed", "errors": [{"field": "base", "code": "invalid"}]})
+                pr["base"] = body["base"]
+            if "state" in body:
+                pr["state"] = body["state"]
             return httpx.Response(200, json=self._pr(int(m[1])))
         m = _re.fullmatch(r"/pulls/(\d+)/merge", path)
         if m and request.method == "PUT":
@@ -413,15 +424,16 @@ class StubGitHub:
                 return httpx.Response(409, json={"message": "Head branch was modified. Review and try the merge again."})
             if self.merge_hook:
                 self.merge_hook(n)
-            main = self.head("main")
-            mt = self._git("merge-tree", "--write-tree", main, head, ok=(0, 1))
+            target = pr.get("base", "main")
+            tip = self.head(target)
+            mt = self._git("merge-tree", "--write-tree", tip, head, ok=(0, 1))
             if mt.returncode == 1:
                 return httpx.Response(405, json={"message": "Pull Request is not mergeable"})
             tree = mt.stdout.decode().split()[0]
-            commit = subprocess.run([GIT, "--git-dir", str(self.bare), "commit-tree", tree, "-p", main, "-p", head, "-m",
+            commit = subprocess.run([GIT, "--git-dir", str(self.bare), "commit-tree", tree, "-p", tip, "-p", head, "-m",
                                      body.get("commit_title") or f"Merge {pr['ref']}"], capture_output=True, check=True,
                                     env=_env(self.bare.parent)).stdout.decode().strip()
-            self._git("update-ref", "refs/heads/main", commit, main)
+            self._git("update-ref", f"refs/heads/{target}", commit, tip)
             pr.update(state="closed", merged=True, merge_sha=commit)
             self.merges.append(commit)
             if self.fail.get("merge") == "after":

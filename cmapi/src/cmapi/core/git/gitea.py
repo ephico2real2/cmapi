@@ -276,7 +276,11 @@ class GiteaProvider(HostGitProvider):
             for st in s.json().get("statuses") or []:
                 checks[st["context"]] = {"success": "success", "pending": "pending"}.get(st["status"], "failure")
         state = "merged" if p.get("merged") else ("open" if p["state"] == "open" else "closed")
-        return PrStatus(state=state, checks=checks, merge_sha=p.get("merge_commit_sha") if p.get("merged") else None, head_sha=head)
+        # base.ref is the PR's target branch (services/convert/pull.go, release/v1.25: Ref: pr.BaseBranch). EditPullRequest
+        # changes it while the PR is not merged (`form.Base`, routers/api/v1/repo/pull.go, release/v1.25), so it is read on every
+        # status (#818).
+        return PrStatus(state=state, checks=checks, merge_sha=p.get("merge_commit_sha") if p.get("merged") else None,
+                        head_sha=head, base=(p.get("base") or {}).get("ref"))
 
     def set_check(self, sha: str, context: str, state: CheckState, description: str, target_url: str | None = None) -> None:
         body = {"context": context, "state": state, "description": description[:255]}
@@ -293,7 +297,8 @@ class GiteaProvider(HostGitProvider):
         if r.status_code != 200:
             raise GitUnavailable(f"merge PR {pr.number}: {r.status_code} {self.host_text(r)}")
         p = self._call("pr_status", "GET", f"{self._repo()}/pulls/{pr.number}").json()
-        return p.get("merge_commit_sha") or self.branch_head(self.default_branch) or ""
+        # Without a merge sha, the head of the branch the PR merged into: its base, which may not be the default branch (#818).
+        return p.get("merge_commit_sha") or self.branch_head((p.get("base") or {}).get("ref") or self.default_branch) or ""
 
     def close(self, pr: PrRef, comment: str) -> None:
         self._call("comment", "POST", f"{self._repo()}/issues/{pr.number}/comments", json={"body": comment}, ok=(201,))
