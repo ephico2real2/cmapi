@@ -153,7 +153,8 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
     adoption = AdoptionSettings()
     if (d / "adoption.yaml").exists():
         adoption = build("adoption.yaml", lambda r: AdoptionSettings.parse(r, allowed)) or AdoptionSettings()
-    # Optional: without the file docs/05's proposed allowlists hold (ClusterRoles view and edit; SCCs nonroot-v2 and anyuid).
+    # Optional: without the file docs/05's proposed allowlists hold (ClusterRoles view, edit and admin, the owner's
+    # decision of 2026-12-02; SCCs nonroot-v2 and anyuid).
     access = AccessSettings()
     if (d / "access.yaml").exists():
         access = build("access.yaml", lambda r: AccessSettings.parse(r, allowed)) or AccessSettings()

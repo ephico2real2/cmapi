@@ -46,7 +46,7 @@ cmapi targets **OpenShift 4.18 and later** on the hub and onboarded OpenShift cl
 | `metadata-keys.yaml` | Yes | The process stops. The default path is `<config dir>/metadata-keys.yaml`. `CMAPI_METADATA_KEYS` sets another path (`settings.py`) |
 | `clusters.yaml` | Yes | The process stops (`load_policies`, `core/registry.py`) |
 | `plugins.yaml` | No | Each built-in plugin is enabled (`core/plugins.py`) |
-| `access.yaml` | No | docs/05's allowlists: ClusterRoles `view`, `edit`; SCCs `nonroot-v2`, `anyuid` (the section "`access.yaml`") |
+| `access.yaml` | No | ClusterRoles `view`, `edit`, `admin` (the owner, 2026-12-02); SCCs `nonroot-v2`, `anyuid` (the section "`access.yaml`") |
 | `integrations.yaml`, `capacity.yaml` | No | An empty mapping: each key takes the default of this document (`_yaml`, `core/context.py`) |
 | `analysis.yaml` | No | docs/03's thresholds of the usage verdicts (the section "`analysis.yaml`") |
 
@@ -917,7 +917,7 @@ A `when` line reads these facts. The names are fixed in the code. An unknown nam
 | `networkExposure` | The request raises `services.loadbalancers` or `services.nodeports` | `Pipeline.plan_namespace` |
 | `warnings`, `requesterClient`, `automated` | The findings of the validator, the client of a service caller, and whether the caller is automated | `core/pipeline.py` |
 | `clusterRoles` | Always a list on a ServiceAccount request (story #23, #257): the ClusterRole of a role grant or of its removal, the ClusterRoles of the grants a ServiceAccount's removal takes with it, and empty for a Role grant, an SCC grant and a create or metadata change. `match.clusterRoles` reads it | `core/access_plan.py` |
-| `serviceAccount`, `roleKind`, `scc` | A ServiceAccount request (story #23): the ServiceAccount; a role grant's `ClusterRole` or `Role`; the SCC of an SCC grant, or of the grant a revert gives back. The reference files add one approver of approver-platform for `scc == "anyuid" and action != "remove"` (docs/05, "anyuid with platform approval") | `core/access_plan.py` |
+| `serviceAccount`, `roleKind`, `scc` | A ServiceAccount request (story #23): the ServiceAccount; a role grant's `ClusterRole` or `Role`; the SCC of an SCC grant, or of the grant a revert gives back. The reference files add one approver of approver-platform for `scc == "anyuid" and action != "remove"` (docs/05, "anyuid with platform approval") and for `"admin" in clusterRoles and action != "remove"` (the owner, 2026-12-02) | `core/access_plan.py` |
 | `findingCount`, `trackedElsewhere` | An adoption's findings, all codes together, and whether another Argo CD Application tracks the namespace (always `false` on a request that exists: such a namespace is refused). `findingCount` keeps this meaning: a site rule that reads it is unchanged | `Pipeline.plan_adoption` (story #26) |
 | `actionableFindingCount` | An adoption's findings that a person should judge: every code but the five that state what the adoption does by design, `skipped-key`, `not-adopted`, `adoption-label`, `scoped-only` and `uninterpreted-key` (`INFORMATIONAL_FINDINGS` in `core/adoption.py`), of cmapi's own findings; each finding of the validator counts, whatever its policy is named. A new code counts until it is named there. The reference files add one approver of `approver-platform` for `plugin == "adoption"`, and one more for `actionableFindingCount > 0` (the adoption design's D10). Before #746 that rule read `findingCount > 0`, which every OpenShift namespace met through its server-owned keys; a site that wants the stricter rule keeps it | `Pipeline.plan_adoption` (#746) |
 
@@ -977,12 +977,14 @@ The guard that stopped a policy is stored in `change_requests.requirement` as `a
 
 ## `access.yaml`
 
-Optional (story #23; `core/access.py`, `AccessSettings`). What a team may grant its ServiceAccounts. Without the file, the lists
-of docs/05 hold: ClusterRoles `view` and `edit`, SCCs `nonroot-v2` and `anyuid`. The decisions and their sources are in
+Optional (story #23; `core/access.py`, `AccessSettings`). What a team may grant its ServiceAccounts. Without the file:
+ClusterRoles `view`, `edit` and `admin` (the owner's decision of 2026-12-02: "we should be able to grant service account edit
+or view or admin role in a namespace"), SCCs `nonroot-v2` and `anyuid`. Each is bound by a RoleBinding in the ServiceAccount's
+own namespace only; nothing binds a ClusterRole cluster-wide. The decisions and their sources are in
 `docs/reviews/2026-12-02-sa/README.md`.
 
 ```yaml
-clusterRoles: [view, edit]       # ClusterRoles a RoleBinding in the ServiceAccount's namespace may bind
+clusterRoles: [view, edit, admin]   # ClusterRoles a RoleBinding in the ServiceAccount's namespace may bind
 sccs: [nonroot-v2, anyuid]       # SCCs, each granted through the cluster's ClusterRole system:openshift:scc:<name>
 environments:                    # optional: an environment's own list replaces the one above
   prod: {sccs: [nonroot-v2]}
@@ -990,14 +992,17 @@ environments:                    # optional: an environment's own list replaces 
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `clusterRoles` | list of ClusterRole names | `[view, edit]` | A grant of kind `ClusterRole` must name one (422 `policy-violation`, `not_allowlisted`). A ClusterRole of an SCC (`system:openshift:scc:*`) stops the start: an SCC is granted through `sccs` and its own approval fact |
+| `clusterRoles` | list of ClusterRole names | `[view, edit, admin]` | A grant of kind `ClusterRole` must name one (422 `policy-violation`, `not_allowlisted`). A ClusterRole of an SCC (`system:openshift:scc:*`) stops the start: an SCC is granted through `sccs` and its own approval fact |
 | `sccs` | list of SCC names | `[nonroot-v2, anyuid]` | An SCC grant must name one (`not_allowlisted`). The cluster must have the SCC's ClusterRole `system:openshift:scc:<name>` granting only `use` on it, as OpenShift ships one for each default SCC (`scc_role_unusable` otherwise) |
 | `environments.<env>.clusterRoles`, `.sccs` | lists | the lists above | One served environment's own list. An environment the instance does not serve stops the start |
 
 Every role a grant binds is also read live, the allowlisted ClusterRoles and any Role of the namespace, and refused
 (`role_unsafe`) when its rules let the ServiceAccount write RBAC objects, escalate or bind a role, impersonate a user or a
-group, or use an SCC. Approval stays the gate of what the lists admit: the rules read `clusterRoles`, `roleKind`, `scc` and
-`serviceAccount`.
+group, or use an SCC. The one exemption is the allowlisted ClusterRole `admin`, whose writes of Roles and RoleBindings are what
+it is ("including the ability to create roles and role bindings within the namespace", Kubernetes RBAC, "User-facing roles");
+an `admin` that also escalates, binds, impersonates a user or a group or uses an SCC is refused, and `cluster-admin` is not on
+the list. Approval stays the gate of what the lists admit: the rules read `clusterRoles`, `roleKind`, `scc` and
+`serviceAccount`, and the reference files add one approver of approver-platform for an `admin` grant, as for anyuid.
 
 ## `adoption.yaml`
 

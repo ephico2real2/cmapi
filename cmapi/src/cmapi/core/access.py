@@ -36,8 +36,14 @@ RBAC_GROUP = "rbac.authorization.k8s.io"
 # OpenShift ships one ClusterRole for each default SCC, named so, whose one rule is `use` on that SCC
 # (openshift/cluster-kube-apiserver-operator, release-4.18, bindata/bootkube/scc-manifests). An SCC grant binds it.
 SCC_ROLE_PREFIX = "system:openshift:scc:"
-# docs/05, "Role allowlist (proposed)" and "SCC allowlist (proposed)": the defaults when access.yaml is absent.
-DEFAULT_CLUSTER_ROLES = ("view", "edit")
+# docs/05, "Role allowlist (proposed)" and "SCC allowlist (proposed)": the defaults when access.yaml is absent. admin is the
+# owner's decision of 2026-12-02 (workbench decisions, item 16): "we should be able to grant service account edit or view or
+# admin role in a namespace", which lifts docs/05's "Block admin" for admin alone.
+DEFAULT_CLUSTER_ROLES = ("view", "edit", "admin")
+# Kubernetes' default namespace-administrator ClusterRole. "If used in a RoleBinding, allows read/write access to most resources
+# in a namespace, including the ability to create roles and role bindings within the namespace" (RBAC, "User-facing roles"):
+# its RBAC writes are what it is, so they are the one finding that an allowlisted admin passes (unsafe_rules, exempt_rbac_writes).
+ADMIN_ROLE = "admin"
 DEFAULT_SCCS = ("nonroot-v2", "anyuid")
 # The ServiceAccounts that the platform makes in each namespace (Kubernetes: default; OpenShift's controllers: builder and
 # deployer). cmapi never creates or deletes one: a controller recreates it, and Argo CD would fight that controller.
@@ -72,7 +78,7 @@ class Allowlist:
 class AccessSettings:
     """access.yaml (docs/18). Optional: without it, docs/05's proposed lists hold in every environment.
 
-        clusterRoles: [view, edit]          # the ClusterRoles a team may bind to its ServiceAccount, in its namespace
+        clusterRoles: [view, edit, admin]   # the ClusterRoles a team may bind to its ServiceAccount, in its namespace
         sccs: [nonroot-v2, anyuid]          # the SCCs it may grant, each through system:openshift:scc:<name>
         environments:                       # optional: an environment's own list replaces the one above
           prod: {sccs: [nonroot-v2]}
@@ -144,14 +150,15 @@ class AccessSettings:
 
 _RBAC_GROUPS = {RBAC_GROUP, "authorization.openshift.io", "*"}          # OpenShift serves its RBAC objects in both groups
 _RBAC_RESOURCES = {"roles", "rolebindings", "clusterroles", "clusterrolebindings", "*"}
-_RBAC_WRITES = {"create", "update", "patch", "delete", "deletecollection", "escalate", "bind", "*"}
+_RBAC_WRITES = {"create", "update", "patch", "delete", "deletecollection", "*"}
+_RBAC_ESCALATION = {"escalate", "bind", "*"}
 _IMPERSONATION_GROUPS = {"", "authentication.k8s.io", "*"}
 _IMPERSONATED = {"users", "groups", "uids", "*"}                     # and userextras/<name>
 _SCC_GROUPS = {"security.openshift.io", "*"}
 _SCC_RESOURCES = {"securitycontextconstraints", "*"}
 
 
-def unsafe_rules(rules: Any) -> list[str]:
+def unsafe_rules(rules: Any, *, exempt_rbac_writes: bool = False) -> list[str]:
     """Why a role may not be granted to a ServiceAccount through cmapi: each rule that lets its holder write RBAC objects,
     escalate or bind a role, impersonate a user or a group, or use an SCC. Empty when none does.
 
@@ -161,7 +168,11 @@ def unsafe_rules(rules: Any) -> list[str]:
     it holds to any subject: `admin` ("including the ability to create roles and role bindings within the namespace") would
     let it grant users and groups, which cmapi never writes. `edit` "does not allow viewing or modifying roles or role
     bindings"; its impersonation of the namespace's ServiceAccounts stays within the namespace, so it passes. A rule that
-    grants `use` on SCCs would reach an SCC that the SCC allowlist does not name."""
+    grants `use` on SCCs would reach an SCC that the SCC allowlist does not name.
+
+    `exempt_rbac_writes`: the owner's decision of 2026-12-02 lets a team grant `admin`, so the allowlisted ClusterRole `admin`
+    passes the writes of Roles and RoleBindings that define it. Every other finding still refuses it: escalate or bind,
+    impersonating a user or a group, using an SCC (an `admin` aggregated with such a rule on a cluster is not the default role)."""
     reasons: list[str] = []
     for rule in rules if isinstance(rules, list) else []:
         if not isinstance(rule, Mapping):
@@ -169,9 +180,13 @@ def unsafe_rules(rules: Any) -> list[str]:
         groups = set(rule.get("apiGroups") or [])
         resources = set(rule.get("resources") or [])
         verbs = set(rule.get("verbs") or [])
-        if groups & _RBAC_GROUPS and resources & _RBAC_RESOURCES and verbs & _RBAC_WRITES:
-            reasons.append(f"it may {'/'.join(sorted(verbs & _RBAC_WRITES))} "
-                           f"{'/'.join(sorted(resources & _RBAC_RESOURCES))}")
+        if groups & _RBAC_GROUPS and resources & _RBAC_RESOURCES:
+            if verbs & _RBAC_WRITES and not exempt_rbac_writes:
+                reasons.append(f"it may {'/'.join(sorted(verbs & _RBAC_WRITES))} "
+                               f"{'/'.join(sorted(resources & _RBAC_RESOURCES))}")
+            if verbs & _RBAC_ESCALATION:
+                reasons.append(f"it may {'/'.join(sorted(verbs & _RBAC_ESCALATION))} "
+                               f"{'/'.join(sorted(resources & _RBAC_RESOURCES))}")
         impersonated = sorted(r for r in resources if r in _IMPERSONATED or r.startswith("userextras"))
         if verbs & {"impersonate", "*"} and groups & _IMPERSONATION_GROUPS and impersonated:
             reasons.append(f"it may impersonate {'/'.join(impersonated)}")

@@ -525,7 +525,7 @@ def test_each_operation_has_a_sample_from_a_run(world):
     delivered(rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants", ola, json_body=edit, key=True), amy)
     rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola, json_body=edit)                         # 409 grant-exists
     rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola,
-             json_body={"kind": "ClusterRole", "name": "admin"})                                                                # 422 not_allowlisted
+             json_body={"kind": "ClusterRole", "name": "cluster-admin"})                                                        # 422 not_allowlisted
     rec.call("sa_grants_list_grants", "GET", f"{sa_url}/grants", ola)
     anyuid = {"scc": "anyuid", "justification": "The vendor image runs as a fixed UID"}
     rec.call("scc_grants_create_scc_grant:dryRun", "POST", f"{sa_url}/scc?dryRun=true", ola, json_body=anyuid)

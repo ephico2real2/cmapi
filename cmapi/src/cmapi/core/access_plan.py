@@ -15,8 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping
 
-from cmapi.core.access import (BINDINGS_FILE, PLATFORM_SERVICE_ACCOUNTS, SCC_ROLE_PREFIX, AccessFolder, binding_doc,
-                               grant_name, is_managed, is_rbac_name, is_subdomain, names_subject, render, scc_grant_name,
+from cmapi.core.access import (ADMIN_ROLE, BINDINGS_FILE, PLATFORM_SERVICE_ACCOUNTS, SCC_ROLE_PREFIX, AccessFolder,
+                               binding_doc, grant_name, is_managed, is_rbac_name, is_subdomain, names_subject, render, scc_grant_name,
                                scc_role_problem, unsafe_rules)
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
 from cmapi.core.errors import Problem
@@ -225,7 +225,9 @@ def create_grant(sa: str, kind: str, role: str) -> Callable[[Target], Edit]:
             raise Problem.policy_violation(f"{kind} {role} is not on {t.cluster_id}", [
                 {"code": "role_not_found", "field": "name", "detail": f"no {kind} {role}"
                                                                      + (f" in {t.namespace}" if kind == "Role" else "")}])
-        unsafe = unsafe_rules(live.get("rules"))
+        # The owner's decision of 2026-12-02: the allowlisted ClusterRole admin may write Roles and RoleBindings, which is what
+        # it is; nothing else of it is exempt, and no other role (a Role named admin included) is.
+        unsafe = unsafe_rules(live.get("rules"), exempt_rbac_writes=kind == "ClusterRole" and role == ADMIN_ROLE)
         if unsafe:
             raise Problem.policy_violation(f"{kind} {role} cannot be granted to a ServiceAccount", [
                 {"code": "role_unsafe", "field": "name", "detail": reason} for reason in unsafe])

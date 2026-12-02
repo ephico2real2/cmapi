@@ -25,8 +25,8 @@ docs/05 lists "Allowlist contents" as an open question and proposes "allowlisted
 "nonroot-v2 and anyuid grantable, anyuid with platform approval". The story asks for "a configured anyuid SCC".
 
 Chosen: an optional `access.yaml` beside `adoption.yaml`, the instance's other optional policy file (docs/18): `clusterRoles`,
-`sccs` and per-environment lists that replace them. Without the file the lists are docs/05's proposal (view, edit;
-nonroot-v2, anyuid). The loader refuses an unknown key, an environment the instance does not serve, a name that is not an RBAC
+`sccs` and per-environment lists that replace them. Without the file the lists are docs/05's proposal with `admin` added by
+the owner (view, edit, admin; nonroot-v2, anyuid; D2a). The loader refuses an unknown key, an environment the instance does not serve, a name that is not an RBAC
 name or an SCC name, and a ClusterRole of an SCC in `clusterRoles`, which would grant an SCC past the SCC allowlist and its
 approval fact. The platform owns the file as it owns `approval-rules.yaml`.
 
@@ -53,12 +53,31 @@ Chosen (`core/access.py`, `unsafe_rules`): a Role of the namespace, and an allow
 plan, and refused (`policy-violation`, `role_unsafe`) when a rule lets the holder write RBAC objects (roles, rolebindings,
 clusterroles, clusterrolebindings, in `rbac.authorization.k8s.io` or OpenShift's `authorization.openshift.io`), escalate or
 bind, impersonate a user, a group, a uid or user extras, or `use` an SCC. The last one keeps a Role from granting an SCC
-that the SCC allowlist does not name. `edit` and `view` pass; `admin` and `cluster-admin` are refused by their rules, and also
-by the default allowlist. The live read is the grant: a RoleBinding binds the role as the cluster holds it, aggregation
+that the SCC allowlist does not name. `edit` and `view` pass; `cluster-admin` is refused by its rules and by the default allowlist; `admin` passes by the owner's
+decision of 2026-12-02 (D2a), which exempts its RBAC writes alone. The live read is the grant: a RoleBinding binds the role as the cluster holds it, aggregation
 included.
 
 Rejected: a name blocklist alone (it misses a Role of the namespace, which a team writes), and checking only the allowlist
 (a ClusterRole changed on the cluster after it was allowlisted would be granted as it is now).
+
+### D2a. The owner's decision: `admin` is grantable (2026-12-02)
+
+The owner: "we should be able to grant service account edit or view or admin role in a namespace in addition to predefined
+scc." This supersedes docs/05's "Block admin" for `admin` only (decision record: workbench decisions, 2026-12-01 owner
+answers, item 16). As built:
+
+- `admin` is on the default allowlist, beside `view` and `edit`, bound only by a RoleBinding in the ServiceAccount's own
+  namespace. The SCC allowlist is unchanged.
+- `unsafe_rules` exempts, for the allowlisted ClusterRole `admin` alone, the one finding that defines it: writes of Roles and
+  RoleBindings. Escalate, bind, impersonating a user or a group and SCC use still refuse it, so an `admin` widened by
+  aggregation on a cluster is refused; a Role named `admin` gets no exemption; `cluster-admin` is not on the list.
+- Every shipped `approval-rules.yaml` adds one approver of approver-platform for `"admin" in clusterRoles and action !=
+  "remove"`, as anyuid has one.
+
+**The risk, recorded.** A ServiceAccount that holds `admin` can create Roles and RoleBindings in its namespace (Kubernetes,
+"User-facing roles"), so it can bind roles it holds to other subjects, users and groups too, outside cmapi's Git. The approval
+rule puts a platform approver on each such grant; the bindings it makes are not in Git and are not cmapi's; the deliverer's
+containment (#898) and the Kyverno policies (#899) must admit `admin` when they are built.
 
 ### D3. An SCC grant needs the SCC's ClusterRole as OpenShift ships it
 

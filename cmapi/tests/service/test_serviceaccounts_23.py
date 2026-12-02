@@ -288,12 +288,11 @@ def test_denied_roles_and_sccs_are_refused(sa_world):
     role(kube, "scc-user", [{"apiGroups": ["security.openshift.io"], "resources": ["securitycontextconstraints"],
                              "resourceNames": ["privileged"], "verbs": ["use"]}])
     role(kube, "everything", [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}])
+    role(kube, "admin", ADMIN)              # a Role named admin is not the ClusterRole admin: no exemption
 
-    status, body = refusal(client, keys, grants, {"kind": "ClusterRole", "name": "admin"})
-    assert status == 422 and body["errors"][0]["code"] == "not_allowlisted", body
     status, body = refusal(client, keys, grants, {"kind": "ClusterRole", "name": "cluster-admin"})
     assert status == 422 and body["errors"][0]["code"] == "not_allowlisted", body
-    for name in ("binder", "escalator", "impersonator", "scc-user", "everything"):
+    for name in ("binder", "escalator", "impersonator", "scc-user", "everything", "admin"):
         status, body = refusal(client, keys, grants, {"kind": "Role", "name": name})
         assert status == 422 and {e["code"] for e in body["errors"]} == {"role_unsafe"}, (name, body)
     status, body = refusal(client, keys, grants, {"kind": "Role", "name": "missing"})
@@ -323,7 +322,7 @@ def test_the_allowlists_follow_access_yaml():
                                      "environments": {"dev": {"sccs": ["nonroot-v2", "anyuid"]}}}, {"rnd", "dev"})
     assert settings.allowlist("rnd").sccs == ("nonroot-v2",) and settings.allowlist("dev").sccs == ("nonroot-v2", "anyuid")
     assert settings.allowlist("dev").cluster_roles == ("view",)
-    assert AccessSettings.parse(None, {"dev"}).allowlist("dev").cluster_roles == ("view", "edit")
+    assert AccessSettings.parse(None, {"dev"}).allowlist("dev").cluster_roles == ("view", "edit", "admin")
     for raw, word in (({"environments": {"prod": {}}}, "not an environment"),
                       ({"clusterRoles": ["system:openshift:scc:privileged"]}, "name the SCC in sccs"),
                       ({"sccs": ["Not_A_Name"]}, "not an SCC name"), ({"roles": []}, "unknown key")):
@@ -334,6 +333,10 @@ def test_the_allowlists_follow_access_yaml():
 def test_the_unsafe_rules_are_the_ones_that_reach_beyond_the_namespace():
     assert unsafe_rules(EDIT) == [] and unsafe_rules(VIEW) == []
     assert unsafe_rules(ADMIN) == ["it may create/delete/patch/update rolebindings/roles"]
+    # The owner's admin (2026-12-02): its RBAC writes alone are exempt; escalate, bind, impersonation and SCC use are not.
+    assert unsafe_rules(ADMIN, exempt_rbac_writes=True) == []
+    bind = {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["clusterroles"], "verbs": ["bind"]}
+    assert unsafe_rules([*ADMIN, bind], exempt_rbac_writes=True) == ["it may bind clusterroles"]
     assert scc_role_problem(scc_role("anyuid"), "anyuid") is None
     assert "no ClusterRole" in scc_role_problem(None, "anyuid")
     assert "more than use" in scc_role_problem(scc_role("privileged"), "anyuid")
@@ -554,7 +557,33 @@ def test_a_role_off_the_allowlist_is_refused_naming_what_it_holds(sa_world):
     """The owner's decision D2 on the mockup: a role or SCC is free text, and the dry run's refusal names the allowed values."""
     client, ctx, git, kube, validator, keys = sa_world
     with_sa(sa_world)
-    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/payments-deployer/grants", {"kind": "ClusterRole", "name": "admin"})
-    assert status == 422 and body["errors"][0]["detail"] == "the ClusterRoles a ServiceAccount may get in dev are ['view', 'edit']"
+    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/payments-deployer/grants",
+                           {"kind": "ClusterRole", "name": "cluster-admin"})
+    assert status == 422 and body["errors"][0]["detail"] == \
+        "the ClusterRoles a ServiceAccount may get in dev are ['view', 'edit', 'admin']"
     status, body = refusal(client, keys, f"{BASE}/serviceaccounts/payments-deployer/scc", {"scc": "privileged"})
     assert status == 422 and body["errors"][0]["detail"] == "the SCCs a ServiceAccount may get in dev are ['nonroot-v2', 'anyuid']"
+
+
+def test_admin_is_grantable_in_the_namespace_with_one_more_approval(sa_world):
+    """The owner, 2026-12-02: "we should be able to grant service account edit or view or admin role in a namespace". admin is
+    on the default allowlist, bound only by a RoleBinding in the ServiceAccount's namespace, and the shipped rule asks
+    approver-platform once more, as for anyuid. Its RBAC writes are what it is; an admin that also binds is still refused."""
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    grants = f"{BASE}/serviceaccounts/payments-deployer/grants"
+    status, body = refusal(client, keys, grants, {"kind": "ClusterRole", "name": "admin"})
+    assert status == 200, body
+    assert body["approval"]["slots"] == [{"group": "approver-platform", "count": 2,
+                                          "reason": "dev create: 1 from approver-platform; ClusterRole admin"}]
+    doc = yaml.safe_load(body["files"][FOLDER + "rolebindings.yaml"])
+    assert (doc["kind"], doc["metadata"]["namespace"], doc["roleRef"]["name"]) == ("RoleBinding", "payments-dev", "admin")
+    view = deliver(client, ctx, keys, "POST", grants, {"kind": "ClusterRole", "name": "admin"}, approvers=(("amy", AMY), ("pat", PAT)))
+    assert binding(kube, "payments-deployer-admin")["roleRef"]["name"] == "admin" and view["status"] == "synced"
+    kube.objects[("ClusterRole", "", "admin")]["rules"] = [*ADMIN, {"apiGroups": ["rbac.authorization.k8s.io"],
+                                                                     "resources": ["clusterroles"], "verbs": ["bind"]}]
+    status, body = refusal(client, keys, grants, {"kind": "ClusterRole", "name": "admin"})
+    assert status == 422 and [e["code"] for e in body["errors"]] == ["role_unsafe"], body     # an admin that binds is not admin
+    removed = client.delete(f"{grants}/payments-deployer-admin?dryRun=true",
+                            headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)})
+    assert removed.status_code == 200 and removed.json()["approval"]["slots"] == [], removed.text   # a removal asks nobody in dev
