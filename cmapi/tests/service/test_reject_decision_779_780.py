@@ -92,7 +92,7 @@ def test_the_submitter_on_behalf_of_someone_cannot_reject_what_it_filed(world):
     client, ctx, git, kube, validator, keys = world
     strict(ctx)
     ctx.pipeline.directory = CachedDirectory(InMemoryDirectory([Person(username="jane", email="jane@ephico2real.com", sub="sub-jane")]))
-    bot = dict(roles=["cmapi-onboarding", "cmapi-approver"], groups=[PLATFORM], sub="sub-bot")
+    bot = dict(roles=["cmapi-automation", "cmapi-approver"], groups=[PLATFORM], sub="sub-bot")
     rid = pending(client, keys, who=("bot-user", bot), onBehalfOf="jane")
     before = recorded(ctx, rid)
     r = client.post(f"/api/v1/requests/{rid}:reject", json={"comment": "no"}, headers=auth(keys, "bot-user", **bot))

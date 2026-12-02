@@ -201,7 +201,7 @@ Strict-Transport-Security: max-age=63072000; includeSubDomains
 X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'self'; script-src 'self'
 }"; exit 0;; esac;;
-    */api/v1/me) case "$*" in *--config*) printf '{"username":"%s","roles":["cmapi-onboarding"]}' "${STUB_ME:-cmapi-automation}"; exit 0;; *) code=401;; esac;;
+    */api/v1/me) case "$*" in *--config*) printf '{"username":"%s","roles":%s}' "${STUB_ME:-cmapi-automation}" "${STUB_ME_ROLES:-[\"cmapi-automation\"]}"; exit 0;; *) code=401;; esac;;
     */portal.html) code=200;;
     */token) python3 "$STUB_TOKEN_PY"; exit 0;;
     # Without -w, the viewer's list: CRC and the kind cluster, each as cmapi's import check left it (#724).
@@ -534,6 +534,8 @@ pstop "two api series and no worker's" 'STUB_CONNECTED={"metric":{"job":"cmapi-a
 pstop "a test user who cannot sign in" STUB_NO_SIGN_IN=cmapi.auditor
 pstop "a realm where cmapi-automation still takes the password grant" STUB_PASSWORD_GRANT=1
 pstop "the automation token is of another caller" STUB_ME=bot-user
+pstop "the automation token still holds cmapi-onboarding (#841)" 'STUB_ME_ROLES=["cmapi-onboarding"]'
+pstop "the automation token holds cmapi-onboarding beside the bot role (#841)" 'STUB_ME_ROLES=["cmapi-automation","cmapi-onboarding"]'
 pstop "a test user with no password in the Secret" 'STUB_NO_PASSWORD=cmapi\.auditor'
 pstop "a token with a group the table does not give" 'STUB_CLAIMS=cmapi.viewer:groups:["/cmapi/app-cmapi-rbac-viewer","/cmapi/app-cmapi-rbac-admin"]'
 pstop "a token missing its group" 'STUB_CLAIMS=cmapi.requester:groups:[]'

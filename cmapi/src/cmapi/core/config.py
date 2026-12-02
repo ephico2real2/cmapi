@@ -45,6 +45,7 @@ from cmapi.core.configfile import ConfigError, parse_config, read_text
 from cmapi.core.errors import Problem
 from cmapi.core.giturl import GitConfigError, parse_remote
 from cmapi.core.http_settings import DEFAULT_MAX_REQUEST_BODY_BYTES, parse_http
+from cmapi.core.identity.claims import automation_roles_of
 from cmapi.core.identity.owners import ClientOwners
 from cmapi.core.metadata import MetadataKeys
 from cmapi.core.plugins import PluginSwitch
@@ -115,6 +116,10 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
             return None
 
     identity = me.get("identity") or {}
+    try:
+        automation_roles_of(identity)
+    except ValueError as exc:
+        problems.append(f"instance.yaml: {exc}")
     template = identity.get("groupPath", DEFAULT_GROUP_PATH)
     try:
         check_group_path(template)

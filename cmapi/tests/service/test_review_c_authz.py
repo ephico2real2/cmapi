@@ -217,7 +217,7 @@ def test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone(world):
     client, ctx, git, kube, validator, keys = world
     strict(ctx)
     ctx.pipeline.directory = CachedDirectory(InMemoryDirectory([Person(username="jane", email="jane@ephico2real.com", sub="sub-jane")]))
-    bot = dict(roles=["cmapi-onboarding", "cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-platform"], sub="sub-bot")
+    bot = dict(roles=["cmapi-automation", "cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-platform"], sub="sub-bot")
     r = client.post("/api/v1/clusters/CRC/namespaces", json={**NS, "tier": "large", "onBehalfOf": "jane"}, headers=auth(keys, "bot-user", **bot))
     assert r.status_code == 202 and r.json()["requester"]["requester"]["username"] == "jane", r.text
     rid = r.json()["requestId"]

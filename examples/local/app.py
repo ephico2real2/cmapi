@@ -41,7 +41,7 @@ from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import add_client_owners, public_record, resolve_requester
-from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_access_token, is_automated
+from cmapi.core.identity.claims import Identity, automation_roles_of, is_access_token, is_automated
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.identity.owners import OwnerUnknown
@@ -238,8 +238,8 @@ def requester_for(who: Identity, on_behalf_of: str | None):
         raise Problem(500, "internal-error", "The service failed; its log names the cause") from exc
 
 
-def automation_roles() -> list[str]:
-    return IDENTITY.get("automationRoles", list(DEFAULT_AUTOMATION_ROLES))
+def automation_roles() -> tuple[str, ...]:
+    return automation_roles_of(IDENTITY)
 
 
 def plan_namespace(who: Identity, cluster_id: str, body: dict[str, Any], *, action: str,
@@ -440,11 +440,12 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
 
 @app.get("/api/v1/requests")
 def list_requests(status: str | None = None, approver: str | None = None, who: Identity = Depends(caller)):
-    rows = [r.view() for r in REQS.values() if status is None or (r.state and r.state.value == status)]
-    if approver == "me":            # what the caller can still decide: nothing for a service or an automation account (#811)
-        rows = [x for x in rows if x["approval"] and x["approval"]["remaining"] and not is_automated(who, automation_roles())
-                and who.named and any(f"/cmapi/cmapi-{s['group']}" in who.groups for s in x["approval"]["remaining"])]
-    return {"items": sorted(rows, key=lambda x: x["requestId"], reverse=True)}
+    reqs = [r for r in REQS.values() if status is None or (r.state and r.state.value == status)]
+    if approver == "me":            # what :approve would take from the caller now, asked with its own checks (#840)
+        automated = is_automated(who, automation_roles())
+        reqs = [r for r in reqs if r.state == S.PENDING_APPROVAL and r.ledger is not None
+                and r.ledger.can_approve(who, permitted=CFG.roles.allowed(who, "requests:approve", r.env), automated=automated)]
+    return {"items": sorted((r.view() for r in reqs), key=lambda x: x["requestId"], reverse=True)}
 
 
 def find(rid: str) -> Req:

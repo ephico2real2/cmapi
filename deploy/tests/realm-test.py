@@ -176,7 +176,7 @@ userPassword: {TEST_PW[uid]}
     for user, pw, want_groups, want_roles in (("ola", "rt-ola", ["/cmapi/app-cmapi-rbac-requester"], ["cmapi-requester"]), ("amy", "rt-amy", ["/cmapi/app-cmapi-rbac-approver-platform"], ["cmapi-approver"]),
                                               ("opal", "rt-opal", ["/cmapi/app-cmapi-rbac-operator"], ["cmapi-operator", "cmapi-approver"])):
         c = token_of(user, pw); check(c and holds(c, want_groups, want_roles), f"the local user {user} has {want_groups} and {want_roles}")
-    # The automation client signs in by its service account, and holds cmapi-onboarding and nothing else. It has no group and no employee ID.
+    # The automation client signs in by its service account, and holds the bot role cmapi-automation and nothing else (#841). It has no group and no employee ID.
     r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
     c = claims(r.json()["access_token"]) if r.status_code == 200 else None
     check(c is not None, f"cmapi-automation signs in with client credentials: {r.status_code}")
@@ -185,8 +185,11 @@ userPassword: {TEST_PW[uid]}
         x = grant(grant_type="client_credentials", client_id=client, client_secret=vals[key])
         want = "at+jwt" if client == "svc-payments-ci" else "JWT"
         check(x.status_code == 200 and header(x.json()["access_token"]).get("typ") == want, f"{client}: header typ {x.status_code == 200 and header(x.json()['access_token']).get('typ')}, wanted {want}: only a client of cmapi has the attribute")
-    check(c and c.get("preferred_username") == "service-account-cmapi-automation" and holds(c, [], ["cmapi-onboarding"]) and c["aud"] == "cmapi-nonprod" and "employee_id" not in c,
-          f"its token is a service account's with cmapi-onboarding only: {c and (c.get('preferred_username'), c.get('groups'), c.get('resource_access'), c.get('aud'))}")
+        if client == "svc-payments-ci":
+            p = claims(x.json()["access_token"]) if x.status_code == 200 else None
+            check(p and holds(p, [], ["cmapi-automation"]), f"svc-payments-ci's service account holds the bot role only (#841): {p and p.get('resource_access')}")
+    check(c and c.get("preferred_username") == "service-account-cmapi-automation" and holds(c, [], ["cmapi-automation"]) and c["aud"] == "cmapi-nonprod" and "employee_id" not in c,
+          f"its token is a service account's with the bot role cmapi-automation only: {c and (c.get('preferred_username'), c.get('groups'), c.get('resource_access'), c.get('aud'))}")
     check(grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret="wrong", scope="openid").status_code == 401, "and not with a wrong client secret")
     # No client takes a password on the token endpoint: not with the right password of a real account, with the client's secret or without one.
     listed = [x["clientId"] for x in realm["clients"]]
@@ -225,8 +228,30 @@ userPassword: {TEST_PW[uid]}
     check(not httpx.get(f"{R}/users", params={"username": "bot-user", "exact": "true"}, headers=A).json(), "and bot-user is gone")
     r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
     c = claims(r.json()["access_token"]) if r.status_code == 200 else None
-    check(c and holds(c, [], ["cmapi-onboarding"]), f"and the service account is back with cmapi-onboarding: {r.status_code} {c and c.get('resource_access')}")
+    check(c and holds(c, [], ["cmapi-automation"]), f"and the service account is back, with the bot role: {r.status_code} {c and c.get('resource_access')}")
     check(r.status_code == 200 and header(r.json()["access_token"]).get("typ") == "at+jwt", "and the sync put the header typ at+jwt back")
+    # A realm imported after #181 and before #841 (#841): no bot role on cmapi-nonprod, and the automation client's service account
+    # holds cmapi-onboarding. Deleting the role also takes it from each account that held it. Then the sync again.
+    api = httpx.get(f"{R}/clients", params={"clientId": "cmapi-nonprod"}, headers=A).json()[0]
+    sa = httpx.get(f"{R}/clients/{auto['id']}/service-account-user", headers=A).json()
+    onboarding = httpx.get(f"{R}/clients/{api['id']}/roles/cmapi-onboarding", headers=A).json()
+    check(httpx.delete(f"{R}/clients/{api['id']}/roles/cmapi-automation", headers=A).status_code == 204
+          and httpx.post(f"{R}/users/{sa['id']}/role-mappings/clients/{api['id']}", headers=A, json=[onboarding]).status_code == 204,
+          f"the state before #841 is back: no bot role, and the automation client's service account ({sa.get('username')}) holds cmapi-onboarding")
+    r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
+    c = claims(r.json()["access_token"]) if r.status_code == 200 else None
+    check(c and holds(c, [], ["cmapi-onboarding"]), f"and in that state its token holds cmapi-onboarding only, so the next check can fail: {c and c.get('resource_access')}")
+    try:
+        rs.main([]); check(True, "realm_sync.py on the state before #841, exit 0")
+    except SystemExit as e:
+        check(False, f"realm_sync.py on the state before #841, exit 0: {str(e.code)[:200]}")
+    adm = grant(grant_type="client_credentials", client_id="cmapi-realm-admin", client_secret=vals["CMAPI_REALM_ADMIN_SECRET"]).json()["access_token"]; A = {"Authorization": f"Bearer {adm}"}
+    r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
+    c = claims(r.json()["access_token"]) if r.status_code == 200 else None
+    check(c and holds(c, [], ["cmapi-automation"]), f"after the sync the service account holds the bot role it created, and not cmapi-onboarding: {r.status_code} {c and c.get('resource_access')}")
+    x = grant(grant_type="client_credentials", client_id="svc-payments-ci", client_secret=vals["CMAPI_SVC_PAYMENTS_CI_SECRET"])
+    p = claims(x.json()["access_token"]) if x.status_code == 200 else None
+    check(p and holds(p, [], ["cmapi-automation"]), f"and svc-payments-ci's service account has the bot role again: {x.status_code} {p and p.get('resource_access')}")
     check(httpx.delete(f"{B}/admin/realms/corp-rt", headers=A).status_code == 403, "cmapi-realm-admin cannot delete another realm")
     # What requireSync does with the filter, on the real answer: a filter that reads the wrong number of people fails the Job, and no filter at all reads everyone.
     def sync_fails(label):

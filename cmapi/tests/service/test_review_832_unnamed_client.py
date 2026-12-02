@@ -27,10 +27,10 @@ SUB = "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11"
 
 def unnamed(keys) -> dict[str, str]:
     """A signed access token of svc-payments-ci's service account, without the `profile` scope: no preferred_username. The
-    account holds the automation role, so it may file for a person."""
+    account holds the bot role cmapi-automation, as each pipeline client's does (#841), so it may file for a person."""
     now = int(time.time())
     claims = {"iss": ISSUER, "aud": [AUDIENCE], "sub": SUB, "azp": "svc-payments-ci", "typ": "Bearer", "iat": now,
-              "exp": now + 300, "resource_access": {AUDIENCE: {"roles": ["cmapi-requester", "cmapi-onboarding"]}}}
+              "exp": now + 300, "resource_access": {AUDIENCE: {"roles": ["cmapi-requester", "cmapi-automation"]}}}
     token = jwt.encode(claims, keys.pem, algorithm="RS256", headers={"kid": keys.kid, "typ": "at+jwt"})
     return {"Authorization": f"Bearer {token}", "Idempotency-Key": str(uuid.uuid4())}
 
