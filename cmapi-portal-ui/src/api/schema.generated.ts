@@ -1087,7 +1087,8 @@ export interface paths {
         put?: never;
         /**
          * Cancel a request
-         * @description The requester, or an operator, withdraws a request before an apply starts. Its PR is closed and its branch deleted.
+         * @description The requester, or an operator, withdraws a request before its apply starts and before its merge is sent to the Git host;
+         *     after either, 409 `invalid-transition`. The worker then closes its PR and deletes its branch.
          *
          *     **Requires** `requests:cancel`.
          */
@@ -16015,7 +16016,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The request, now cancelled; its pull request is closed. */
+            /** @description The request, now cancelled; the worker then closes its pull request and deletes its branch. */
             200: {
                 headers: {
                     [name: string]: unknown;

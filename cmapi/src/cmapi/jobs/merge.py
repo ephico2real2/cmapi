@@ -22,7 +22,14 @@ before an apply, a new PR into the default branch after one.
 
 A refusal after an apply is merge_failed (F1): the PR and the branch are kept, the reason goes on the PR as a comment and on
 the timeline, and the alert fires. A host or network error is retried with the worker's backoff; after five attempts applied
-becomes merge_failed (worker.py). From merge_failed only :retry runs this job again. Never a rollback, never a close."""
+becomes merge_failed (worker.py). From merge_failed only :retry runs this job again. Never a rollback, never a close.
+
+Before an apply, merge_started is committed before the merge PUT (#858). A merge whose answer is lost, with every read of the
+PR failing after it, leaves cmapi not knowing whether main holds the change; so from merge_started on the request is never
+cancelled, and when the five attempts run out it stays pr_open, its lock, PR and branch kept, and merge_recheck reads the PR
+after RECHECK_SECONDS (worker.py). Only that read ends the request: a merge is adopted, and a closed PR fails it. A PR still
+open is closed and read once more, so the request fails only on a read made after the PR could no longer merge.
+docs/reviews/2026-12-02-issue-858/README.md."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -38,8 +45,9 @@ from cmapi.core.git.workspace import BranchRefused
 from cmapi.core.observability import GIT_ORPHANS, LEAD_TIME, MERGE_CONFLICTS
 from cmapi.core.ports import PrRef, PrStatus
 from cmapi.core.render.manifests import folder
-from cmapi.jobs.delivery import (PR_RETARGETED, body_of, branch_request, end_merged_elsewhere, end_pr, merged_elsewhere,
-                                 merged_meanwhile, mode_of, planned, pr_of, request_context, retargeted, title_of)
+from cmapi.jobs.delivery import (PR_RETARGETED, body_of, branch_request, end_merged_elsewhere, end_pr, mark_merge_started,
+                                 merged_elsewhere, merged_meanwhile, mode_of, planned, pr_of, request_context, retargeted,
+                                 title_of)
 
 AFTER_APPLY = (S.APPLIED.value, S.MERGE_FAILED.value)
 
@@ -53,6 +61,43 @@ def merge(ctx: AppContext, s: Session, job: JobRow) -> None:
         return
     with request_context(ctx, row, job):
         _merge(ctx, repo, jobs, row, job)
+
+
+def merge_recheck(ctx: AppContext, s: Session, job: JobRow) -> None:
+    """#858: the read that ends a merge's doubt. The merge job ran out of attempts after merge_started, before any apply, with
+    no read of the PR to say whether the host merged. This job makes no merge: it reads the PR. A read that fails raises, and
+    the worker's backoff retries it; out of attempts, the worker queues the next merge_recheck, so the request waits in pr_open,
+    its lock and branch kept, for as long as the host cannot be read. Merged or closed: as the merge job ends it (_finished).
+
+    Open: nothing merged so far, which is not yet "nothing will": a merge the host still runs ("Merge already in progress",
+    #838), or a person's, can land after this read. So the PR is closed first, and a read made after the close decides:
+    merged, the merge won and is adopted as above; closed, the request fails. Only that read counts, never the close's own
+    answer: GitHub's REST docs do not say what a close of a merged PR answers, and Gitea refuses it with 412, which the
+    adapter does not raise (docs/reviews/2026-12-02-issue-858/README.md)."""
+    repo, jobs = RequestRepo(s), JobRepo(s)
+    row = repo.get(job.request_id)
+    if row.status != S.PR_OPEN.value or not row.pr:
+        jobs.done(job)
+        return
+    pinned = (job.payload or {}).get("head") or row.pr["head"]
+    pr = pr_of(row)
+    with request_context(ctx, row, job):
+        state = ctx.git.pr_status(pr)
+        if state.state == "open":
+            why = "the merge job ran out of attempts, and the PR read since is open: nothing merged"
+            jobs.fence()
+            ctx.git.close(pr, f"cmapi: the merge of {row.request_id} was not confirmed, and this PR is still open: cmapi closes "
+                              "it. If the Git host merged it first, the merge stands and cmapi records it.")
+            state = ctx.git.pr_status(pr)
+            if state.state == "open":
+                raise GitUnavailable(f"the Git host reports #{pr.number} open after closing it")
+            if state.state == "closed":
+                repo.move(row, E.PR_FAILED, "worker", why)
+                repo.event(row, "pr_closed", "worker", f"#{pr.number}: {why}"[:300], {"number": pr.number})
+                jobs.done(job)
+                jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)
+                return
+        return _finished(ctx, repo, jobs, row, job, state, pinned)
 
 
 def merge_failed(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, why: str, detail: dict | None = None) -> None:
@@ -98,9 +143,16 @@ def _merge(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             end_pr(ctx, repo, jobs, row, why)
         jobs.done(job)
         return
-    # The request row, locked until this job commits (Fable's design, 2): a :cancel takes the same lock, so it waits for the
-    # merge and is then refused, and one that came first is seen here and nothing merges.
+    # Before an apply, merge_started commits first, in its own transaction (#858): an attempt whose answer is lost rolls back,
+    # and the mark must outlive it. A :cancel that came first is seen there, and nothing merges. The fence comes first, so a
+    # worker whose lease was taken over writes no mark for a merge it will never send.
     before = row.status
+    jobs.fence()
+    if not after_apply and not mark_merge_started(ctx, row.request_id, pinned):
+        jobs.done(job)
+        return
+    # The request row, locked until this job commits (Fable's design, 2): a :cancel takes the same lock, so it waits for the
+    # merge and is then refused.
     repo.s.refresh(row, attribute_names=["status"], with_for_update=True)
     if row.status != before:
         jobs.done(job)
@@ -128,7 +180,7 @@ def _merge(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
                 repo.move(row, E.PR_FAILED, "worker", f"the host will not merge it: {exc}"[:240])
                 end_pr(ctx, repo, jobs, row, str(exc))
         else:
-            raise                               # down, or still computing: the worker's backoff, then merge_failed
+            raise                               # down, or still computing: the worker's backoff (worker.py, #858)
         jobs.done(job)
         return
     # The base read above was the default branch, but the merge pins only the head: a base changed since then took the merge.
