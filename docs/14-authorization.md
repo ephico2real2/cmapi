@@ -47,6 +47,7 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | `namespaces:write` | | | | yes | | yes | yes | | | 8 |
 | `quotas:write` | | | | yes | | yes | yes | | | 0 |
 | `serviceaccounts:write` | | | | yes | | yes | yes | | | 0 |
+| `serviceaccounts:token` | | | | yes | | yes | yes | | | 1 |
 | `grants:write` | | | | yes | | yes | yes | | | 0 |
 | `requests:approve` | | | | | yes | | | | | 1 |
 | `requests:reject` | | | | | yes | | | | | 1 |
@@ -97,6 +98,7 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | `capacity:read` | `GET /api/v1/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`POST /api/v1/capacity:place` (its hold also needs `namespaces:create` in the environment, #21) |
 | `requests:read` | `GET /api/v1/policies/rejections`<br>`GET /api/v1/requests`<br>`GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events`<br>`GET /api/v1/requests/{request_id}/approval-status`<br>`GET /api/v1/admin/auto-approval` |
 | `namespaces:create` | `POST /api/v1/clusters/{cluster_id}/namespaces` |
+| `serviceaccounts:token` | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens` (#24): the one direct write. A permission of its own, so `authz-roles.yaml` can give or take it apart from `serviceaccounts:write`; the bot role `cmapi-automation` does not hold it unless a site gives it |
 | `namespaces:write` | `GET /api/v1/clusters/{cluster_id}/adoption/candidates`<br>`GET /api/v1/clusters/{cluster_id}/adoption/skipped`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:extend`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:set`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:makePermanent` |
 | `requests:approve` | `POST /api/v1/requests/{request_id}:approve` |
 | `requests:reject` | `POST /api/v1/requests/{request_id}:reject` |
@@ -183,6 +185,7 @@ A role can have a list of environments. The route checks the permission again wh
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:124`, `:137`, `:151` |
 | Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:176`, `:216`, `:243`, `:276`, `:310` |
 | Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:136` |
+| Issue a ServiceAccount token (#24) | The cluster's environment | `cmapi/src/cmapi/plugins/sa_tokens/router.py`, `issue_token` |
 | List requests | Only the environments where the caller has `requests:read` | `requests.py:29` |
 | List quotas | Only the environments where the caller has `objects:read` | `cmapi/src/cmapi/plugins/quotas/__init__.py:62` |
 | List expirations | Only the environments where the caller has `objects:read`; where expiration is off, only a namespace that kept a date (#479) | `cmapi/src/cmapi/plugins/expiration/router.py:115` |
@@ -285,7 +288,7 @@ The role `cmapi-requester` has these permissions (from the table "The roles and 
 
 | Role | Permissions |
 |---|---|
-| `cmapi-requester` | `clusters:read`, `objects:read`, `capacity:read`, `requests:read`, `namespaces:create`, `requests:cancel`, `namespaces:write`, `quotas:write`, `serviceaccounts:write`, `grants:write` |
+| `cmapi-requester` | `clusters:read`, `objects:read`, `capacity:read`, `requests:read`, `namespaces:create`, `requests:cancel`, `namespaces:write`, `quotas:write`, `serviceaccounts:write`, `serviceaccounts:token`, `grants:write` |
 
 `namespaces:create` is the permission of `POST /api/v1/clusters/{cluster_id}/namespaces`. A person without the role gets 403 `forbidden` (step 3).
 
@@ -408,7 +411,7 @@ A sample 403, taken from a run of the service suite's app on 2026-11-13. A calle
 
 | Part of the design | State |
 |---|---|
-| Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
+| Routes for quotas, service accounts (their tokens are built, #24), grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
 | `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
 | The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:440-443`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
 | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |

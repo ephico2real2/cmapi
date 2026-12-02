@@ -1036,7 +1036,7 @@ Optional. The code is `cmapi/src/cmapi/core/plugins.py`. The chart does not moun
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py:28-36`: `namespaces`, `tiers`, `directory`, `quotas`, `expiration`, `policies` and `capacity`. With no file, `core/plugins.py:49` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
+| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `expiration`, `policies`, `capacity`, `adoption` and `sa-tokens` (#24). With no file, `core/plugins.py:49` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
 | `overrides.<instance>.<env>.disabled` | list of plugin names | None | Stops the writes of an enabled plugin in one environment of one instance. The reads stay. The write answers 422 `plugin-disabled` |
 
 The loader checks only the block of its own instance. Each of these mistakes stops the start:
@@ -1046,7 +1046,7 @@ The loader checks only the block of its own instance. Each of these mistakes sto
 - An unknown key.
 - An override that changes nothing: the plugin is not enabled, or it has no write.
 
-Three plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), and `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`). An override stops only these. `GET /api/v1/admin/plugins` shows the state.
+Four plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`) and `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override). An override stops only these. `GET /api/v1/admin/plugins` shows the state.
 
 ---
 

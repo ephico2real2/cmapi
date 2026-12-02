@@ -22,7 +22,7 @@ HAND_ADDED = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding
               "metadata": {"name": "legacy-view", "namespace": "payments-dev", "labels": {"cmapi.net/managed": "true"}},
               "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
               "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": "payments-dev"}]}
-KEPT = ("RoleBinding", "payments-dev", "cmapi-token-issuer")
+KEPT = ("RoleBinding", "payments-dev", "cmapi-issuer")
 DROPPED = ("RoleBinding", "payments-dev", "legacy-view")
 
 

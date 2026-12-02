@@ -129,7 +129,7 @@ rules:
     verbs: [create, patch, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
-    resourceNames: [cmapi-token-issuer]   # no route grants view, edit or admin yet; widen when one does
+    resourceNames: [cmapi-issuer, cmapi-token-issuer]   # no route grants view, edit or admin yet; widen when one does
     verbs: [bind]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -201,12 +201,16 @@ spec:
         variables.newAnnotations.all(k, !k.matches(variables.reservedKey)
         || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k]))
       message: cmapi-deliverer may not set a kubernetes.io, k8s.io or openshift.io annotation
-    # The only binding the renderer writes today (TOKEN_ISSUER in core/render/manifests.py), to the only subject.
+    # The only binding the renderer writes today (TOKEN_ISSUER in core/render/manifests.py): the issuer's, to the issuer alone
+    # (#24). The binding it replaces, the reserved and empty cmapi-token-issuer to the reader, stays admitted for a request planned
+    # before #24, which still carries it.
     - expression: >-
         request.kind.kind != "RoleBinding" || request.operation == "DELETE"
+        || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-issuer"
+            && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-issuer" && s.namespace == "cmapi-system"))
         || (object.roleRef.name == "cmapi-token-issuer"
             && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-reader" && s.namespace == "cmapi-system"))
-      message: cmapi-deliverer may only bind cmapi-token-issuer to cmapi-system/cmapi-reader
+      message: cmapi-deliverer may only bind cmapi-issuer to cmapi-system/cmapi-issuer, or the reserved cmapi-token-issuer to cmapi-system/cmapi-reader
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

@@ -484,6 +484,10 @@ class FakeValidator:
 class OneSecret(ImportSource):
     def __init__(self, cluster_id="CRC"):
         self.cluster_id = cluster_id
+        self.issuers: list[dict[str, Any]] = []     # the token-issuer imports (#24): none unless a test adds one
+
+    def issuer_imports(self, cluster_id=None):
+        return [s for s in self.issuers if cluster_id is None or s["labels"].get("cmapi.net/cluster-id") == cluster_id]
 
     def list(self):
         return [{"name": "cmapi-cluster-crc", "labels": {"cmapi.net/secret-type": "cluster", "cmapi.net/cluster-id": self.cluster_id},

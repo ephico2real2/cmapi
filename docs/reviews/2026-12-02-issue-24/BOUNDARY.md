@@ -185,7 +185,7 @@ issuance alerts"), or is a guardrail that the sources above name and the design 
 | **Audience allowlist** | Not in the design | Any audiences the caller names, 1 to 10; with none, the API server's |
 | **A hub namespace of its own for issuer imports**, readable by the API only | Not in the design; the import contract has one namespace | The worker and the API can read both imports, as they read the reader's today |
 | **Reading the audit**: a route that lists issuances | docs/16: "No route reads it yet" for every audit row; `audit:export` has no route | The `audit_events` table |
-| **Baseline writers for the issuer import on CRC and kind** (`deploy/crc-reader-import.sh`, `deploy/kind-import/`) | Deployment scripts; no cluster access in this stream | The baseline manifest `examples/baseline/cmapi-issuer-rbac.yaml` and the contract above. Filed as its own issue if not built here |
+| **Baseline writers for the issuer import on CRC and kind** (`deploy/crc-reader-import.sh`, `deploy/kind-import/`) | Deployment scripts; no cluster access in this stream | The baseline manifest `examples/baseline/cmapi-issuer-rbac.yaml`, which `deploy/baseline-crc.sh` applies, and the contract above. Filed as #895 |
 
 ## Residual risks the reviewers should rule on
 
