@@ -509,6 +509,28 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
              json_body={"template": "tier-rerender", "parameters": {}})                                  # 422 unknown template
 
+    # ---- sa-tokens (#24): a ServiceAccount of audit-dev that cmapi manages, issued for before CRC's token issuer is imported,
+    # then with it, and one on the cluster that cmapi does not manage. The token of the answer is the fake cluster's placeholder.
+    from test_sa_tokens_24 import FakeIssuer, install_issuer
+    assert ("RoleBinding", "audit-dev", "cmapi-issuer") in kube.objects       # delivered with audit-dev's folder
+    git.branches["main"]["clusters/CRC/namespaces/audit-dev/serviceaccounts.yaml"] = (
+        "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: ci-deployer\n  namespace: audit-dev\n")
+    git._sha("main")
+    for sa in ("ci-deployer", "builder"):
+        kube.objects[("ServiceAccount", "audit-dev", sa)] = {"kind": "ServiceAccount", "metadata": {"name": sa, "namespace": "audit-dev"}}
+    # The namespace's list for the issuer, as the folder's next delivery writes it from serviceaccounts.yaml.
+    live = kube.objects[("Namespace", "", "audit-dev")]["metadata"]
+    assert live["annotations"]["cmapi.net/token-serviceaccounts"] == ""          # delivered before the ServiceAccount
+    live["annotations"]["cmapi.net/token-serviceaccounts"] = "ci-deployer"
+    ctx.registry.cache("CRC")._list("Namespace")
+    tokens = f"{base}/audit-dev/serviceaccounts/ci-deployer/tokens"
+    rec.call("sa_tokens_issue_token", "POST", tokens, ola, json_body={"expirationSeconds": 3600})            # 422 no issuer import
+    install_issuer(ctx, FakeIssuer(kube))
+    issued = rec.call("sa_tokens_issue_token", "POST", tokens, ola,
+                      json_body={"expirationSeconds": 3600, "audiences": ["https://vault.ephico2real.com"]})
+    assert issued.status_code == 200 and issued.headers["cache-control"] == "no-store", issued.text
+    rec.call("sa_tokens_issue_token", "POST", f"{base}/audit-dev/serviceaccounts/builder/tokens", ola, json_body={})  # 422 not cmapi's
+
     # ---- the Git host's webhook (#783): off with no secret, a signature that is not the body's, and a delivery that is received
     run = json.dumps({"action": "completed", "repository": {"full_name": git.repository},
                       "workflow_run": {"event": "pull_request", "head_branch": "cmapi/CRC/req-20261201-0001",
