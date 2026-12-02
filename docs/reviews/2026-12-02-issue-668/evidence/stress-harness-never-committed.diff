@@ -1,0 +1,67 @@
+--- tests/api/portal.test.mjs	2026-12-02 09:30:01
++++ tests/api/portal.test.mjs (stress harness)	2026-12-02 09:30:01
+@@ -22,7 +22,7 @@
+ const api = await startApi({ issuer, portalOrigin: () => portal.origin });
+ const CONFIG = { apiUrl: api.url, issuer: issuer.url, clientId: "cmapi-portal", audience: "cmapi-nonprod", instance: "nonprod", displayName: "Non-production", environments: ["rnd", "dev"],
+   otherInstances: { prod: { environments: ["prod"], url: "https://cmapi.example.test" }, staging: { environments: ["qa", "uat"], url: "https://cmapi-staging.example.test" } } };
+-portal = await servePortal(join(app, "dist"), () => CONFIG);
++portal = await servePortal(process.env.DIST ?? join(app, "dist"), () => CONFIG);
+ const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: !process.env.PW_HEADED });
+ 
+ const recorded = SAMPLES.operations.requests_list_requests.response.body.items[0];
+@@ -47,7 +47,16 @@
+   const context = await browser.newContext({ viewport: { width, height: 1000 } });
+   const page = await context.newPage();
+   page.setDefaultTimeout(8000);
++  if (process.env.CPU_THROTTLE) { const cdp = await context.newCDPSession(page); await cdp.send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.CPU_THROTTLE) }); }
+   const errors = [];
++  if (process.env.DIAG_DIR) await page.addInitScript(() => {
++    const trace = (window.__trace = []);
++    const at = () => Math.round(performance.now());
++    const name = (t) => t?.id || t?.getAttribute?.("aria-label") || t?.innerText?.slice(0, 30) || t?.tagName;
++    for (const type of ["focusin", "input", "click", "keydown"]) document.addEventListener(type, (e) => trace.push([at(), type, name(e.target), e.target?.value ?? ""]), true);
++    const raf = window.requestAnimationFrame.bind(window);
++    window.requestAnimationFrame = (f) => { const asked = at(); return raf((t) => { trace.push([at(), "raf", `asked ${asked}`]); f(t); }); };
++  });
+   page.on("console", (m) => {
+     if (m.type() !== "error") return;
+     const status = /status of (\d{3})/.exec(m.text())?.[1];
+@@ -1209,7 +1218,7 @@
+   const TIERS_RND = { ...SAMPLES.operations.tiers_tiers.response.body, environments: { ...SAMPLES.operations.tiers_tiers.response.body.environments,
+     rnd: SAMPLES.operations.tiers_tiers.response.body.environments.dev } };
+   async function atEachView(run, { setup = () => undefined, ...options } = {}) {
+-    for (const width of [390, 820, 1440]) {
++    for (const width of process.env.ONLY_WIDTH ? [Number(process.env.ONLY_WIDTH)] : [390, 820, 1440]) {
+       for (const theme of ["light", "dark"]) {
+         const { context, page, errors } = await fresh({ width, metadataKeys: KEYS_479, ...options });
+         try {
+@@ -1219,6 +1228,15 @@
+           await run(page, `${width} ${theme}`);
+           assert.deepEqual(errors, [], `${width} ${theme}`);
+         } catch (error) {
++          if (process.env.DIAG_DIR) {
++            const stamp = `${Date.now()}-${width}-${theme}`;
++            await page.screenshot({ path: `${process.env.DIAG_DIR}/${stamp}.png`, fullPage: true }).catch(() => undefined);
++            const state = await page.evaluate(() => ({ counters: [...document.querySelectorAll("#ns-extra small")].map((x) => x.innerText),
++              inputs: [...document.querySelectorAll("[id^=ns-xa-], [id^=ns-xl-]")].filter((x) => x.tagName === "INPUT").map((x) => [x.id, x.value, x.getAttribute("aria-invalid")]),
++              active: document.activeElement?.id || document.activeElement?.tagName, toggle: document.getElementById("ns-extra-toggle")?.getAttribute("aria-expanded"),
++              status: document.getElementById("ns-status")?.innerText, visibility: document.visibilityState, focus: document.hasFocus(), trace: (window.__trace ?? []).slice(-60) })).catch((e) => String(e));
++            console.error(`DIAGSTATE ${stamp} ${JSON.stringify(state)} errors=${JSON.stringify(errors)}`);
++          }
+           // Name the view in what the suite prints (Node prints the stack, which holds the first message).
+           throw Object.assign(new Error(`${width} ${theme}: ${error.message}`, { cause: error }), { stack: `${width} ${theme}: ${error.stack}` });
+         } finally { await context.close(); }
+@@ -1416,7 +1434,12 @@
+       await page.getByLabel("Key of additional annotation 1").fill("runbook.company.net/url");
+       await page.getByLabel("Value of additional annotation 1").fill("https://wiki.company.net/abc/runbook");
+       // The counter is rendered from the new value; count() itself does not retry (#552).
+-      await panel(page).getByText("1 of 50 · 36 of 65536 bytes").waitFor();
++      try { await panel(page).getByText("1 of 50 · 36 of 65536 bytes").waitFor(); } catch (e) {
++        const diag = await page.evaluate(() => ({ counters: [...document.querySelectorAll("#ns-extra small")].map((x) => x.innerText),
++          inputs: [...document.querySelectorAll("[id^=ns-xa-], [id^=ns-xl-]")].map((x) => [x.id, x.value]), active: document.activeElement?.id }));
++        throw new Error(`DIAG ${JSON.stringify(diag)}: ${e.message}`);
++      }
++      if (process.env.DIAG_DIR) console.error(`TRACE ${JSON.stringify(await page.evaluate(() => { const t = window.__trace; const i = t.findLastIndex((e) => e[1] === "click" && e[2] === "+ Add annotation"); return t.slice(i); }))}`);
+       assert.equal(await panel(page).getByText("1 of 50 · 36 of 65536 bytes").count(), 1, "the bytes of the values, as cmapi counts them");
+       await toggle.click();
+       await toggle.and(page.locator("[aria-expanded=false]")).waitFor();

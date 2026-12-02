@@ -10,6 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { checkComboBoxLifecycle } from "../combobox.mjs";
+import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, capacityGroups, COMPANY_KEYS, expirationsFrom, KEYS_479, heldPageRows, namespaceRecord, namespacesOfMockup, policyCluster, policyFleet, policyFleetWith, policyRowsFrom, quotaCsv, quotaQueryOf, quotasFrom, quotaSuggest,
   recordEtag, REFERENCE_KEYS, rejectionsFrom, requestsFrom, requestWith, SAMPLES, servePortal, startApi, startIssuer, syncRecord, USERS } from "./standin.mjs";
 
@@ -469,8 +470,8 @@ try {
   await check("6 the tab says what the mockup says, and adds only what is listed", async () => {
     const { context, page, errors } = await fresh({ items: [recorded] });
     await open(page);
-    // The mockup's block of the tab, as text: each tag out, each {{hole}} a break.
-    const mockup = readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8");
+    // The mockup's block of the tab, as text: each tag out, each {{hole}} a break; a data-proposed region left out (#879).
+    const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
     const block = mockup.slice(mockup.indexOf('<sc-if value="{{isRequests}}"'), mockup.indexOf('<sc-if value="{{isApprovals}}"'));
     const attrs = [...block.matchAll(/(?:placeholder|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
     const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -1829,8 +1830,9 @@ try {
   });
 
   // The text of one tab's block of the mockup: each tag out, each {{hole}} a break, and its placeholders and aria-labels.
+  // A region marked data-proposed is mockup only, not built (#879), so it is left out here as in tests/parity.test.mjs.
   const mockupBlock = (from, to) => {
-    const mockup = readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8");
+    const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
     const block = mockup.slice(mockup.indexOf(`<sc-if value="{{${from}}}"`), mockup.indexOf(`<sc-if value="{{${to}}}"`));
     const attrs = [...block.matchAll(/(?:placeholder|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
     const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -3637,7 +3639,7 @@ try {
       await open(page, "#kpis");
       await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
       const shown = await shownText(page);
-      const mockup = readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8");
+      const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
       const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<p class="foot">Mockup with example data'));
       const texts = [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
       // The mockup's 30-day window, its event loop and recording rules, its worker's 30 s measure and its dashboards: the API has none (MOCKUP-CONTRACT.md).
@@ -4885,6 +4887,70 @@ try {
       await toggle.click();
       assert.match(await toggle.innerText(), /1 label, 0 annotations$/, "closed, it counts what it holds");
     });
+  });
+
+  // #668: "+ Add" gave the new row's key the focus one frame later (requestAnimationFrame). On a busy CI runner that frame
+  // came while the next fill was under way: Playwright's fill focuses the field, then types into whatever has the focus, so
+  // the value went into the key and the byte summary never said 36. Here the page's frames are held back and released
+  // between those two steps of a fill, so a focus put off to a frame lands exactly there.
+  await check("668 + Add gives the new row's key the focus before the click returns: a late frame cannot move the focus under the typing (New namespace, Namespaces)", async () => {
+    // Held frames get their own negative handles, so a cancel during the hold is honoured and never meets a native handle.
+    const holdFrames = (page) => page.evaluate(() => {
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      const held = new Map();
+      let next = -1;
+      window.requestAnimationFrame = (callback) => { const id = next--; held.set(id, callback); return id; };
+      window.cancelAnimationFrame = (id) => { if (id < 0) held.delete(id); else cancel.call(window, id); };
+      window.releaseFrames = () => {
+        window.requestAnimationFrame = request;
+        const now = performance.now();
+        try {
+          for (const [id, callback] of held) { held.delete(id); callback.call(window, now); }
+        } finally {
+          window.cancelAnimationFrame = cancel;
+          delete window.releaseFrames;
+        }
+      };
+    });
+    /** A fill whose two steps have the held frames run between them. */
+    const fillAcrossAFrame = async (page, input, text) => {
+      await input.focus();
+      await page.evaluate(() => window.releaseFrames());
+      await page.keyboard.insertText(text);
+    };
+    const isFocused = (input) => input.evaluate((el) => el === document.activeElement);
+    const url = "https://wiki.company.net/abc/runbook";
+    for (const tab of ["New namespace", "Namespaces"]) {
+      const { context, page, errors } = tab === "New namespace" ? await fresh({ width: 390, metadataKeys: KEYS_479 }) : await nsFresh({ width: 390 });
+      try {
+        if (tab === "New namespace") {
+          await newTab(page);
+          await extraToggle(page).click();
+        } else {
+          await openNamespace(page);
+          await panel(page).getByRole("button", { name: /^Add labels and annotations \(optional\)/ }).click();
+        }
+        // The stub itself: a frame cancelled during the hold does not run when the frames are released.
+        await holdFrames(page);
+        assert.deepEqual(await page.evaluate(() => {
+          const calls = [];
+          cancelAnimationFrame(requestAnimationFrame(() => calls.push("cancelled")));
+          requestAnimationFrame(() => calls.push("live"));
+          window.releaseFrames();
+          return calls;
+        }), ["live"], `${tab}: the frame stub honours a cancel`);
+        await holdFrames(page);
+        await panel(page).getByRole("button", { name: "+ Add annotation" }).click();
+        const key = page.getByLabel("Key of additional annotation 1"), value = page.getByLabel("Value of additional annotation 1");
+        assert.equal(await isFocused(key), true, `${tab}: the new row's key has the focus when the click returns, with no frame run`);
+        await key.fill("runbook.company.net/url");
+        await fillAcrossAFrame(page, value, url);
+        assert.equal(await isFocused(value), true, `${tab}: the focus stays where the typing is`);
+        assert.deepEqual([await key.inputValue(), await value.inputValue()], ["runbook.company.net/url", url], `${tab}: each text is in its own field`);
+        if (tab === "New namespace") await panel(page).getByText("1 of 50 · 36 of 65536 bytes").waitFor();
+        assert.deepEqual(errors, [], tab);
+      } finally { await context.close(); }
+    }
   });
 
   await check("484-T6 the change box lists only effective changes, before and after, with the sensitive mark; Justification is required", async () => {

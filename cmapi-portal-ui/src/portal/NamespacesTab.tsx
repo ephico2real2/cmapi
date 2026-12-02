@@ -29,7 +29,7 @@ import { useClusters, useMe, useMetadataKeys, useNamespace, usePatchPlan, useSub
 import type { ChangeRequest, Cluster, Me, NamespacePatch, NamespaceView, PlannedChange } from "../api/hooks";
 import { ApiProblem } from "../api/problem";
 import { PERMISSION } from "../api/permissions.generated";
-import { Callout, Head, Hint, Panel, Small } from "../components/ui";
+import { Callout, focusAfter, Head, Hint, Panel, Small } from "../components/ui";
 import { grantsIn, operatorIn } from "./access";
 import { extraInputId, ExtraKeysSection } from "./ExtraKeysSection";
 import { fieldName, FieldInput } from "./MetadataFields";
@@ -323,18 +323,19 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
   const edit = (r: KeyRow, value: string | null) => { setDraft((d) => withValue(d, r, value)); setDone(null); setNotSent(null); };
   /** Step 7: the Missing metadata fields, with each key that has one value added to the draft at once. */
   const openMissing = () => {
-    setDraft((d) => {
-      let next = d;
-      for (const f of lacking) {
-        const r = rows.find((x) => x.id === f.id);
-        if (r && f.fixed !== null && !(f.id in next)) next = withValue(next, r, f.fixed);
-      }
-      return next;
-    });
-    setMissingOpen(true);
-    setDone(null);
     const first = lackingRequired.find((f) => f.fixed === null);
-    requestAnimationFrame(() => document.getElementById(first ? `nsm-${first.field.id}` : "nsm-panel")?.focus());
+    focusAfter(() => {
+      setDraft((d) => {
+        let next = d;
+        for (const f of lacking) {
+          const r = rows.find((x) => x.id === f.id);
+          if (r && f.fixed !== null && !(f.id in next)) next = withValue(next, r, f.fixed);
+        }
+        return next;
+      });
+      setMissingOpen(true);
+      setDone(null);
+    }, first ? `nsm-${first.field.id}` : "nsm-panel");
   };
   const inMissing = new Set(missingOpen ? lacking.map((f) => f.id) : []);
 
@@ -354,10 +355,7 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
     if (!why.trim()) out.push({ text: "Justification: say why this change is needed.", focus: "nsx-why" });
     return out;
   };
-  const focusOn = (id: string) => {
-    if (id.startsWith("ns-x")) setAddOpen(true);
-    requestAnimationFrame(() => document.getElementById(id)?.focus());
-  };
+  const focusOn = (id: string) => focusAfter(() => { if (id.startsWith("ns-x")) setAddOpen(true); }, id);
 
   /** Step 4: the form's own checks, then the dry run of exactly this change on the ETag it was made against. */
   const onCheck = async () => {
@@ -401,8 +399,7 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
   };
   const addRow = (kind: Kind) => {
     const id = ++rowIds.current;
-    setAdded((x) => ({ ...x, [kind]: [...x[kind], { id, key: "", value: "" }] }));
-    requestAnimationFrame(() => document.getElementById(extraInputId(kind, id, "key"))?.focus());
+    focusAfter(() => setAdded((x) => ({ ...x, [kind]: [...x[kind], { id, key: "", value: "" }] })), extraInputId(kind, id, "key"));
   };
 
   const status = () => {
