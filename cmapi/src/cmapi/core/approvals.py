@@ -69,7 +69,7 @@ class Requirement:
 # The facts that say a request goes beyond its tier. A threshold that reads one of them is a beyond-tier rule, and the plan
 # names the approvals that it adds (added_for).
 BEYOND_FACTS = frozenset({"beyondTier", "beyondTierKeys", "networkExposure"})
-FIXED_GUARDS = ("delete", "beyond-tier", "rules-added-approvers", "capacity", "warnings", "team-allowance")
+FIXED_GUARDS = ("delete", "beyond-tier", "rules-added-approvers", "capacity", "warnings", "team-allowance", "rebuilt")
 ADOPTION = "adoption"                                    # the plugin of an adoption request (story #26)
 CAPACITY_PLUGINS = frozenset({"namespaces", "quotas"})   # their creates and changes need "fits" on fresh data
 POLICY_GUARDS = {
@@ -237,6 +237,18 @@ class ApprovalRules:
             merged[g] = Slot(g, 1, "An adoption needs an approver")
             reasons.append(f"an adoption, and no rule gives it an approver: +1 {g}")
             added = True
+        if facts.get("rebuilt"):
+            # A request rebuilt from Git after a database restore (#762). Its approvals were lost with the database and Git
+            # carries no authority (docs/01, "Approval of record"), so people decide it again: at least one approver, never a
+            # policy, and never the requester or the person who started the reconcile run (no self-approval).
+            if not any(s.count for s in merged.values()):
+                g = self.defaults["group"]
+                merged[g] = Slot(g, 1, "A request rebuilt from Git needs an approver")
+                reasons.append(f"rebuilt from Git after a restore, and no rule gives it an approver: +1 {g}")
+            policy, fallback = self._auto(facts, kind, added, paused, team_auto_today)
+            return Requirement(f"{env}-{kind}", tuple(merged.values()), False, int(rule["timeoutHours"]),
+                               (*reasons, "rebuilt from Git: approved again by people, with no self-approval"),
+                               auto_fallback="rebuilt" if policy or fallback else None, group_path=self.group_path)
         req = Requirement(rule=f"{env}-{kind}", slots=tuple(merged.values()),
                           self_approval=bool(rule.get("selfApproval")), timeout_hours=int(rule["timeoutHours"]),
                           reasons=tuple(reasons), group_path=self.group_path)
@@ -328,6 +340,9 @@ class ApprovalLedger:
     # The owners of the service client that filed it (identity.clientOwners, #789): by sub, and by a group of the token.
     client_owner_subs: frozenset[str] = frozenset()
     client_owner_groups: frozenset[str] = frozenset()
+    # A rebuilt request (#762): the username that its Git commit names as requester. Git carries no sub, and the name is
+    # unverified, so it only ever refuses: that person cannot decide the change they asked for.
+    named_requester: str | None = None
     entries: list[dict[str, Any]] = field(default_factory=list)
 
     def _seats(self) -> list[str]:
@@ -416,6 +431,9 @@ class ApprovalLedger:
         if person.sub == self.requester_sub and not self.requirement.self_approval:
             raise Problem.conflict("self-approval", f"Requesters cannot {verb} their own request here"
                                    + ("" if verb == "approve" else "; :cancel withdraws it"))
+        if self.named_requester is not None and person.username == self.named_requester:
+            raise Problem.conflict("self-approval", f"This request was rebuilt from Git, whose commit names {person.username} "
+                                                    f"as its requester: they cannot {verb} it")
         before, after = self._assign(self.entries), self._assign(self.entries + [entry])
         if len(after) <= len(before):
             raise Problem.forbidden(f"Not in an approving group still needed: "

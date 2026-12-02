@@ -344,3 +344,28 @@ def test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open(rules
     led = ledger()
     assert [led.reject(p) for p in people[:3]] == ["approver-prod", "approver-platform", "approver-platform"]
     assert led.counted_for() == {"sub-amy": "approver-prod"} and len(led.entries) == 1      # no approval moved
+
+
+# ---- a request rebuilt from Git after a restore (#762)
+def test_a_rebuilt_request_is_approved_again_by_people_whatever_the_rules_would_waive(rules):
+    """The approvals were lost with the database and Git carries no authority (docs/01): the policy that auto-approves the same
+    create from a person does not, a rule that needs nobody still gets one approver, and self-approval is off."""
+    auto = rules.decide(facts(environment="rnd", namespace="payments-rnd", tier="small", rebuilt=True, reason="rebuild"))
+    assert auto.auto is None and auto.auto_fallback == "rebuilt" and not auto.self_approval
+    assert [(s.group, s.count) for s in auto.slots] == [("approver-platform", 1)]
+    waived = rules.decide(facts(environment="qa", action="update", namespace="temp-load", rebuilt=True))
+    assert waived.auto is None and [(s.group, s.count) for s in waived.slots] == [("approver-platform", 1)]
+    needed = rules.decide(facts(rebuilt=True))
+    assert [(s.group, s.count) for s in needed.slots] == [("approver-prod", 1)] and needed.auto_fallback is None
+    allowed = rules.decide(facts(environment="rnd", namespace="payments-rnd", tier="large", rebuilt=True))
+    assert not allowed.self_approval
+
+
+def test_the_requester_a_rebuilt_commit_names_cannot_decide_it(rules):
+    req = rules.decide(facts(rebuilt=True))
+    led = ApprovalLedger(req, requester_sub="sub-adam", named_requester="ola")
+    for verb in (led.approve, led.reject):
+        with pytest.raises(Problem) as e:
+            verb(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
+        assert e.value.code == "self-approval" and "rebuilt from Git" in e.value.detail
+    assert led.approve(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))

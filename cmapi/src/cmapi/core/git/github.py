@@ -36,7 +36,7 @@ import base64
 from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 
-from cmapi.core.git.base import (BranchRequest, CheckState, GitUnavailable, HeadMoved, HostGitProvider, IncompleteList, MergeCheck,
+from cmapi.core.git.base import (BranchRequest, CheckState, CommitRecord, GitUnavailable, HeadMoved, HostGitProvider, IncompleteList, MergeCheck,
                                  NotMergeable, PlatformRefused, PushResult, manifest_text, refuse_lost_names)
 from cmapi.core.ports import PrRef, PrStatus
 
@@ -199,6 +199,12 @@ class GitHubProvider(HostGitProvider):
     def branch_time(self, sha: str) -> int:
         return self._git().commit_time(sha)
 
+    def commit_record(self, sha: str) -> CommitRecord:
+        return self._git().commit_record(sha)
+
+    def bot_author(self) -> tuple[str, str]:
+        return self._git().author
+
     def request_of(self, sha: str) -> str | None:
         ws = self._git()
         with ws._lock:
@@ -219,7 +225,7 @@ class GitHubProvider(HostGitProvider):
 
     # ---- the PR: REST
     def _pr_ref(self, p: Mapping[str, Any]) -> PrRef:
-        return PrRef(number=p["number"], url=p["html_url"], branch=p["head"]["ref"], head_sha=p["head"]["sha"])
+        return PrRef(number=p["number"], url=p["html_url"], branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
         owner = self.repository.split("/")[0]

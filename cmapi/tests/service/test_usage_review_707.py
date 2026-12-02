@@ -309,7 +309,7 @@ def test_the_stored_plan_holds_the_facts_and_no_usage_figures():
     plan = SimpleNamespace(files={}, prev={}, changes={}, facts={"usage": "ok", "requestToPeakRatio": 3.7},
                            capacity=SimpleNamespace(status="fits", fresh=True, detail={}), spec=None, findings=[],
                            beyond_tier=None, usage={"cpu": {"now": 123}}, adoption=None,
-                           placement_id=None)
+                           placement_id=None, rebuilt=None)
     stored = Plan.stored(plan)
     assert "usage" not in stored and stored["facts"] == {"usage": "ok", "requestToPeakRatio": 3.7}
 

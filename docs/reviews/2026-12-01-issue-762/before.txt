@@ -1,0 +1,21 @@
+E       AssertionError: {'operationId': 'op-20261201-0910f09a', 'template': 'reconcile', 'engine': 'builtin', 'runName': 'op-20261201-0910f09a', ...}
+E       assert 'Failed' == 'Succeeded'
+E         
+E         - Succeeded
+E         + Failed
+E       TypeError: 'NoneType' object is not subscriptable
+E       TypeError: 'NoneType' object is not subscriptable
+E       AssertionError: assert 'closed' == 'open'
+E         
+E         - open
+E         + closed
+FAILED tests/service/test_reconcile_rebuild_762.py::test_a_restored_database_gets_its_open_request_back_from_the_bot_pr_and_people_approve_it_again
+FAILED tests/service/test_reconcile_rebuild_762.py::test_a_branch_pushed_by_someone_else_is_reported_and_not_rebuilt
+FAILED tests/service/test_reconcile_rebuild_762.py::test_a_bot_commit_whose_files_do_not_hash_to_its_plan_hash_is_reported_and_not_rebuilt
+FAILED tests/service/test_reconcile_rebuild_762.py::test_git_reconcile_leaves_the_branch_and_pr_of_a_request_the_database_lacks
+4 failed in 40.64s
+
+Core (tests/core/test_approvals.py -k rebuilt), with core/approvals.py as on main:
+E       AssertionError: assert ('auto:baseline-rnd-namespace' is None)
+E       TypeError: ApprovalLedger.__init__() got an unexpected keyword argument 'named_requester'
+2 failed, 40 deselected

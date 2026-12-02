@@ -250,7 +250,7 @@ class GiteaProvider(HostGitProvider):
 
     def _pr_ref(self, p: Mapping[str, Any]) -> PrRef:
         return PrRef(number=p["number"], url=p.get("html_url") or f"{self.web_url}/{self.repository}/pulls/{p['number']}",
-                     branch=p["head"]["ref"], head_sha=p["head"]["sha"])
+                     branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
         r = self._call("find_pr", "GET", f"{self._repo()}/pulls", params={"state": "open", "limit": 50})

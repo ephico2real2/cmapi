@@ -3,8 +3,10 @@
 reads the request ID from the last segment, and compares with the request's row. A branch younger than the grace period, by
 its head's commit time, is left alone: a job may be writing it.
 
-    PR or branch, no row, or a final state     close the PR, delete the branch with a lease    orphan
-                                               when its head is cmapi's for the request;
+    PR or branch, no row, its head not in main nothing: kept and counted, for the reconcile     unrecorded
+                                               operation to rebuild or report (#796)
+    PR or branch, no row and its head in main, close the PR, delete the branch with a lease     orphan
+    or a final state                           when its head is cmapi's for the request;
                                                any other head is kept and counted               foreign_branch
     an open PR that is not row.pr.number       close it, keep the row's                         duplicate
     a branch, no PR, approved, no job pending  queue open_pr (it adopts, replaces or refuses)   stalled
@@ -34,6 +36,11 @@ FINAL = {s.value for s in TERMINAL} | {S.FAILED.value}
 HANDS_OFF = (S.APPLIED.value, S.MERGE_FAILED.value, S.SYNC_FAILED.value, S.AWAITING_PRUNE.value)
 
 
+def _merged(ctx: AppContext, head: str | None) -> bool:
+    """Whether the default branch holds head: its change is in Git's history, so its branch and PR hold nothing else."""
+    return head is not None and ctx.git.contains(ctx.git.branch_head(ctx.git.default_branch) or "", head)
+
+
 def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
     jobs = JobRepo(s)
     stalled = 0
@@ -57,6 +64,16 @@ def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
                     continue
                 row = rows.get(rid)
                 open_prs = [p for p in prs if p.branch == branch]
+                # Each head the two lists gave: the branch's and each open PR's. They are read one after the other, so a
+                # push between them shows two heads, and one that main does not hold is still the only record of a change.
+                heads = {p.head_sha for p in open_prs} | ({head} if head is not None else set())
+                if row is None and not all(_merged(ctx, h) for h in heads):
+                    # No row and not in main: after a database restore, the only record of an approved change that has not
+                    # merged. docs/01 has the reconcile operation rebuild it from this branch and PR, so nothing here closes
+                    # or deletes them (#796); the operation rebuilds the request or reports the branch.
+                    GIT_ORPHANS.labels("unrecorded", "kept").inc()
+                    actions.append(f"kept {branch}: no request {rid} in the database, for the reconcile operation")
+                    continue
                 if row is None or row.status in FINAL:
                     kind = "orphan"
                     for p in open_prs:

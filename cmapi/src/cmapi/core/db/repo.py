@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
@@ -58,6 +59,10 @@ class LeaseLost(RuntimeError):
 
 def fingerprint(body: Mapping[str, Any]) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
+
+
+# What next_id writes: req-YYYYMMDD-NNNN, the number growing past four digits, up to the 40 characters request_id holds.
+REQUEST_ID = re.compile(r"req-([0-9]{8})-([0-9]{4,27})")
 
 
 class RequestRepo:
@@ -168,6 +173,15 @@ class RequestRepo:
         n = int(last.rsplit("-", 1)[1]) + 1 if last else 1
         return f"{prefix}{n:04d}"
 
+    def claim_id(self, request_id: str) -> str:
+        """A request ID that Git already names, for a request rebuilt from its bot branch (#762): taken under its day's
+        advisory lock, as next_id takes one, so a submit at the same moment numbers after it, never onto it."""
+        day = REQUEST_ID.fullmatch(request_id)
+        if day is None:
+            raise ValueError(f"{request_id!r} is not a request ID")
+        self.s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(day[1])})
+        return request_id
+
     # ---- writes
     def insert(self, row: ChangeRequestRow, first_event: E, by: str, note: str = "") -> ChangeRequestRow:
         t = transition(None, first_event)
@@ -258,7 +272,8 @@ class RequestRepo:
         ledger = ApprovalLedger(req, requester_sub=row.requester_sub,
                                 operation_starter_sub=None if req.self_approval else record.get("submittedBySub"),
                                 client_owner_subs=frozenset(sub for o in owners for sub in o.get("subs", ())),
-                                client_owner_groups=frozenset(group for o in owners for group in o.get("groups", ())))
+                                client_owner_groups=frozenset(group for o in owners for group in o.get("groups", ())),
+                                named_requester=((row.plan or {}).get("rebuilt") or {}).get("requester"))
         for a in self.approvals(row.request_id):
             ledger.entries.append({"sub": a.approver_sub, "username": a.username, "groups": frozenset(a.groups),
                                    "comment": a.comment, "relayedBy": a.relayed_by, "at": a.at})
