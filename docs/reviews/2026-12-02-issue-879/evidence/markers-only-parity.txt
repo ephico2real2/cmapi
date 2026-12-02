@@ -1,0 +1,43 @@
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+content parity: 116 states, 19318 strings compared, 9 states with a missing string
+  missing: Delivery · OCP_GF15 · apply
+structure: 9 states differ
+  workflow Delete → prune confirm · dev start: characters differ: a (209 against 208), p (126 against 124), i (124 against 123), l (114 against 112), e (335 against 333), · (22 against 21), v (36 against 35), y (37 against 35), C (23 against 22), g (26 against 25), o (154 against 153), A (14 against 13)
+  workflow Delete → prune confirm · dev step 2: characters differ: a (252 against 251), p (169 against 167), i (148 against 147), l (158 against 156), e (414 against 412), · (24 against 23), v (59 against 58), y (38 against 36), C (22 against 21), g (33 against 32), o (202 against 201), A (15 against 14)
+  workflow Delete → prune confirm · dev step 3: characters differ: a (208 against 207), p (149 against 147), i (122 against 121), l (132 against 130), e (322 against 320), · (27 against 26), v (45 against 44), y (32 against 30), C (20 against 19), g (23 against 22), o (173 against 172), A (17 against 16)
+  workflow Delete → prune confirm · dev step 4: characters differ: a (261 against 260), p (158 against 156), i (140 against 139), l (160 against 158), e (415 against 413), · (32 against 31), v (57 against 56), y (41 against 39), C (33 against 32), g (37 against 36), o (184 against 183), A (14 against 13)
+  workflow Delete → prune confirm · dev step 5: characters differ: a (291 against 290), p (183 against 181), i (205 against 204), l (158 against 156), e (437 against 435), · (34 against 33), v (53 against 52), y (41 against 39), C (35 against 34), g (45 against 44), o (223 against 222), A (15 against 14)
+  workflow Delete → prune confirm · dev step 6: characters differ: a (261 against 260), p (180 against 178), i (169 against 168), l (141 against 139), e (427 against 425), · (37 against 36), v (51 against 50), y (41 against 39), C (29 against 28), g (36 against 35), o (212 against 211), A (13 against 12)
+  workflow banner: characters differ: a (297 against 296), p (190 against 188), i (215 against 214), l (158 against 156), e (447 against 445), · (34 against 33), v (53 against 52), y (41 against 39), C (36 against 35), g (46 against 45), o (232 against 231), A (15 against 14)
+  workflow past the position: characters differ: a (268 against 267), p (188 against 186), i (179 against 178), l (141 against 139), e (439 against 437), · (37 against 36), v (51 against 50), y (41 against 39), C (30 against 29), g (37 against 36), o (222 against 221), A (13 against 12)
+  workflow back to the position: characters differ: a (297 against 296), p (190 against 188), i (215 against 214), l (158 against 156), e (447 against 445), · (34 against 33), v (53 against 52), y (41 against 39), C (36 against 35), g (46 against 45), o (232 against 231), A (15 against 14)
+added by the page: 1
+  added: Argo CD ·
+ok - layout at 1440, 820, 390 and axe on every tab
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: every string the mockup shows is on the page
++ actual - expected
+
++ [
++   'Delivery · OCP_GF15 · apply'
++ ]
+- []
+
+    at cmapi-portal-ui/tests/parity.test.mjs:228:8 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [ 'Delivery · OCP_GF15 · apply' ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.9.0
+exit 1
