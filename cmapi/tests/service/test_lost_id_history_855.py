@@ -78,10 +78,12 @@ def test_a_pr_that_the_hosts_clock_dates_just_before_the_day_still_counts(layer)
     today's PR yesterday; it is still read."""
     from cmapi.core.pipeline import PR_CLOCK_MARGIN
 
+    behind = timedelta(minutes=30)              # fixed, not derived from the margin, so a margin of 0 fails here
+    assert behind < PR_CLOCK_MARGIN
     w = layer
     lost = in_pr_open(w)
     day = utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
-    w.host.prs[lost["pr"]["number"]]["created_at"] = stamp(day - PR_CLOCK_MARGIN / 2)
+    w.host.prs[lost["pr"]["number"]]["created_at"] = stamp(day - behind)
     closed_and_deleted(w, lost)
     restore_without(w, lost["rid"])
 
