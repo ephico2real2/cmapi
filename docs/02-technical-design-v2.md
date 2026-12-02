@@ -2041,7 +2041,7 @@ At plan time cmapi renders the bundle in memory from its running configuration, 
 
 **The warning guard of auto-approval stays (#342).** With cmapi's checks complete, a Kyverno warning on a body that cmapi passes means Kyverno is stricter than cmapi: a hand-written policy of `/etc/cmapi/policies` that cmapi does not model, or a rendered policy that disagrees with the Python checks, which the agreement tests (#333) must catch. Either way the cluster will report the namespace in its PolicyReport, so a person approves it rather than a policy; the fallback is counted in `cmapi_auto_approval_fallbacks_total{guard="warnings"}`.
 
-Not built here: the bot's pull request when the configuration changes, and the bundle hash in each plan (#244); a PolicyException for each approved beyond-tier value at admission, an owner choice (#242); a policy for each cluster for a key derived from the cluster (#243). The ServiceAccount subject rule, the ClusterRole and SCC allowlists and the protected-namespace delete block are not rendered yet.
+Not built here: the bot's pull request when the configuration changes, and the bundle hash in each plan (#244); a PolicyException for each approved beyond-tier value at admission, an owner choice (#242); a policy for each cluster for a key derived from the cluster (#243). The ServiceAccount subject rule, the ClusterRole and SCC allowlists and the protected-namespace delete block are not rendered yet; cmapi's own checks of the first three are built (story #23, `core/access.py`), and their Kyverno policies are #899.
 
 ## Observability
 
@@ -2290,13 +2290,13 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | routers/admin.py | GET /admin/kpi, POST /admin/reload, /admin/auto-approval:pause and :resume | kpi, config | 1, 2 | Specified |
 | routers/me.py | GET /me: identity, roles, permissions and their environments | authz, identity | 1 | Specified |
 | plugins/namespaces | POST, GET, PATCH, DELETE …/namespaces\[/{ns}\] | tiers, metadata, identity checks, expiration rules, render, approvals | 2 | Specified (its logic is reference code) |
-| plugins/metadata | GET, PATCH, PUT …/metadata for namespaces and service accounts | metadata | 2 | Specified |
+| plugins/metadata | GET, PATCH, PUT …/metadata for namespaces and service accounts | metadata | 2 | Built for service accounts (story #23: `plugins/serviceaccounts/router.py`, `metadata`); the namespace's routes are specified |
 | plugins/quotas | GET, PUT, PATCH …/quota; GET /quotas, :suggest, :export | tiers.normalise and compare, listquery, CapacityBackend | 3 | Specified |
 | plugins/tiers | GET /tiers, /tiers/{tier}, /tiers/{tier}/namespaces | tiers, listquery | 2 | Specified (core module is reference code) |
 | plugins/expiration | GET, POST …/expiration, :extend, :set, :makePermanent; GET /expirations | plugins/expiration/rules.py, listquery | 5 | Reference code (rules) |
 | plugins/policies | GET /policies, /policies/results, /policies/rejections | PolicyReportReader, listquery | 5 | Specified |
 | plugins/directory | GET /directory/users?q=, /directory/users/{username} | identity | 1 | Specified |
-| plugins/serviceaccounts, sa\_grants, scc\_grants | …/serviceaccounts, /grants, /scc | render (rolebindings.yaml), allowlists | 4 | Specified |
+| plugins/serviceaccounts, sa\_grants, scc\_grants | …/serviceaccounts, /grants, /scc | `core/access.py` (allowlists of `access.yaml`, the live role checks, serviceaccounts.yaml and rolebindings.yaml), `core/access_plan.py` | 4 | Built (story #23, `plugins/serviceaccounts/router.py`); decisions in `docs/reviews/2026-12-02-sa/README.md` |
 | plugins/sa\_tokens | POST …/serviceaccounts/{sa}/tokens (direct TokenRequest) | cmapi-token-issuer RoleBinding | 4 | Specified |
 | plugins/rbac\_read, identity\_read | Read-only RBAC, users and groups | clients | 1 | Specified |
 | plugins/adoption | Adoption requests for labelled namespaces | tiers.match, metadata, render | 5 | Specified |

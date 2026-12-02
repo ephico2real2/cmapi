@@ -495,6 +495,63 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("adoption_adopt", "POST", f"{adopt_url}?dryRun=true", ola,
              json_body={"labels": {"company.net/lob": "other"}})                                         # 422 adoption-key-held
 
+    # ---- ServiceAccount access (story #23): a ServiceAccount, an edit grant and the anyuid SCC, each through approval and Git;
+    # their reads, a metadata patch, the removals; and the refusals that only these routes answer.
+    from test_serviceaccounts_23 import PAT, SA, seed_roles
+    seed_roles(kube)
+    pat = ("pat", PAT)
+    sas = f"{base}/payments-dev/serviceaccounts"
+    sa_url = f"{sas}/payments-deployer"
+
+    def delivered(r, *approvers) -> None:
+        assert r.status_code == 202, r.text
+        for who in approvers:
+            client.post(f"/api/v1/requests/{r.json()['requestId']}:approve", json={},
+                        headers={"Authorization": f"Bearer {keys.token(who[0], **who[1])}"})
+        run_jobs(ctx)
+
+    rec.call("serviceaccounts_create_serviceaccount:dryRun", "POST", f"{sas}?dryRun=true", ola, json_body=SA)
+    delivered(rec.call("serviceaccounts_create_serviceaccount", "POST", sas, ola, json_body=SA, key=True), amy)
+    rec.call("serviceaccounts_create_serviceaccount", "POST", f"{sas}?dryRun=true", ola, json_body={**SA, "name": "builder"})  # 422
+    rec.call("serviceaccounts_create_serviceaccount", "POST", f"{sas}?dryRun=true", ola, json_body=SA)                         # 409 exists
+    kube.objects[("ServiceAccount", "payments-dev", "legacy")] = {"kind": "ServiceAccount",
+                                                                  "metadata": {"name": "legacy", "namespace": "payments-dev"}}
+    rec.call("serviceaccounts_create_serviceaccount", "POST", f"{sas}?dryRun=true", ola,
+             json_body={**SA, "name": "legacy"})                                                                                # 409 unmanaged
+    rec.call("serviceaccounts_list_serviceaccounts", "GET", sas, ola)
+    rec.call("serviceaccounts_get_serviceaccount", "GET", sa_url, ola)
+    edit = {"kind": "ClusterRole", "name": "edit", "justification": "The pipeline deploys the payments service"}
+    rec.call("sa_grants_create_grant:dryRun", "POST", f"{sa_url}/grants?dryRun=true", ola, json_body=edit)
+    delivered(rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants", ola, json_body=edit, key=True), amy)
+    rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola, json_body=edit)                         # 409 grant-exists
+    rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola,
+             json_body={"kind": "ClusterRole", "name": "admin"})                                                                # 422 not_allowlisted
+    rec.call("sa_grants_list_grants", "GET", f"{sa_url}/grants", ola)
+    anyuid = {"scc": "anyuid", "justification": "The vendor image runs as a fixed UID"}
+    rec.call("scc_grants_create_scc_grant:dryRun", "POST", f"{sa_url}/scc?dryRun=true", ola, json_body=anyuid)
+    delivered(rec.call("scc_grants_create_scc_grant", "POST", f"{sa_url}/scc", ola, json_body=anyuid, key=True), amy, pat)
+    rec.call("scc_grants_list_scc_grants", "GET", f"{sa_url}/scc", ola)
+    meta = rec.call("metadata_get_serviceaccount_metadata", "GET", f"{sa_url}/metadata", ola)
+    held_sa = {"If-Match": meta.headers["etag"]}
+    component = {"labels": {"app.ephico2real.com/component": "deployer"}, "justification": "Name the component"}
+    rec.call("metadata_patch_serviceaccount_metadata:dryRun", "PATCH", f"{sa_url}/metadata?dryRun=true", ola, json_body=component,
+             headers=held_sa)
+    delivered(rec.call("metadata_patch_serviceaccount_metadata", "PATCH", f"{sa_url}/metadata", ola, json_body=component,
+                       headers=held_sa, key=True))
+    held_sa = {"If-Match": client.get(sa_url, headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).headers["etag"]}
+    replaced = {"labels": SA["labels"], "annotations": SA["annotations"], "justification": "Back to the required keys"}
+    rec.call("metadata_replace_serviceaccount_metadata:dryRun", "PUT", f"{sa_url}/metadata?dryRun=true", ola, json_body=replaced,
+             headers=held_sa)
+    delivered(rec.call("metadata_replace_serviceaccount_metadata", "PUT", f"{sa_url}/metadata", ola, json_body=replaced,
+                       headers=held_sa, key=True))
+    for op, url in (("scc_grants_delete_scc_grant", f"{sa_url}/scc/anyuid"),
+                    ("sa_grants_delete_grant", f"{sa_url}/grants/payments-deployer-edit"),
+                    ("serviceaccounts_delete_serviceaccount", sa_url)):
+        held_sa = {"If-Match": client.get(sas, headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()["items"][-1]["etag"]
+                   .join('""')}
+        rec.call(f"{op}:dryRun", "DELETE", f"{url}?dryRun=true", ola, headers=held_sa)
+        delivered(rec.call(op, "DELETE", url, ola, headers=held_sa, key=True))
+
     # ---- operations (story #26, criterion 3): a tiers-rerender started, listed, read and cancelled on the built-in engine
     started = rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
                        json_body={"template": "tiers-rerender", "parameters": {"tier": "small", "environments": ["dev"]}})

@@ -106,6 +106,21 @@ none, since it adds an object and a duplicate is 409. One open request per names
 every list, so `baseline-sa-grants` would have auto-approved any role. Now a policy that names `clusterRoles` matches only a
 request whose fact is a non-empty list, each role listed; and every access request sets the fact.
 
+### D8a. A revert of a ServiceAccount request is that plugin's
+
+`open_revert` judged every revert as a namespace update. The revert of an anyuid removal would have given anyuid back with the
+change count (0 in rnd and dev) and no check of today's allowlist. Now a revert of an access request keeps its plugin, and
+the grants it gives back are judged as new ones (`restored_access_facts`): against today's allowlist (refused otherwise, the
+request stays `sync_failed`), with the facts `clusterRoles` and `scc`. A revert that gives back more than one SCC is refused,
+since the rules read one SCC. The shipped anyuid rule reads `action != "remove"`: removing anyuid needs no platform approver.
+
+### D8b. A removal is action `remove`, never `delete`
+
+The lifecycle reads `delete` as a namespace's delete: the whole folder goes and the namespace waits for a prune
+(`jobs/pr_checks.py`, `merge.py`, `watch_sync.py`). Removing a ServiceAccount or a grant keeps both, so its request is
+`remove`: delivered as a change, its objects pruned in apply mode and read back absent (`plan_read.removed_objects`). The
+approval rules count it as a change (`action_kind`).
+
 ### D8. The confirming read compares a ServiceAccount's labels and annotations
 
 `read_plan` compared only the Namespace's metadata (#751). A ServiceAccount's metadata is now a request's own (PATCH and PUT
@@ -117,7 +132,6 @@ OpenShift's pull-secret annotation, is not in the plan and is not compared.
 | Part | Why | Follow-up |
 |---|---|---|
 | `sa-tokens` (`POST .../tokens`) | Not in this stream's brief; docs/01 keeps SA token guardrails deferred | Story #23 mentions the token-issuance boundary review |
-| The Kyverno rendering of the subject rule and the allowlists | docs/02, "Policy in one place": "not rendered yet"; cmapi's own checks are the refusal (#342) | Filed |
-| The deliverer's rights for apply mode on CRC: `bind` on the allowlisted roles and a ValidatingAdmissionPolicy that admits these RoleBindings | Cluster RBAC of the CRC deployment; no cluster access in this stream | Filed |
-| A revert of an access request judged as one (`open_revert` judges every revert as a namespaces update) | The revert path is shared; a restored grant is not re-checked against today's allowlist | Filed |
+| The Kyverno rendering of the subject rule and the allowlists | docs/02, "Policy in one place": "not rendered yet"; cmapi's own checks are the refusal (#342) | #899 (sev:low) |
+| The deliverer's rights for apply mode on CRC: `bind` on the allowlisted roles and a ValidatingAdmissionPolicy that admits these RoleBindings | A change of a reviewed containment (`test_deliverer_cannot_bind_admin_edit_or_view_anywhere` pins it) that needs its own design and both reviewers; no cluster access in this stream | #898 (sev:high: it blocks the CRC proof) |
 | A ClusterRoleBinding to a ServiceAccount | docs/05: "never through self-service; platform GitOps only" | None |
