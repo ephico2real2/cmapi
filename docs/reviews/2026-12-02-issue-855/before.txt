@@ -1,0 +1,35 @@
+# main 92c3b591 (src) + this change's tests (a7e256a4): cmapi/tests/service/test_lost_id_history_855.py, PostgreSQL 16 on 127.0.0.1:55432, no cluster
+E       AssertionError: ('req-20261202-0001', 'req-20261202-0001')
+E       AssertionError: ('req-20261202-0001', 'req-20261202-0001')
+E       ImportError: cannot import name 'PR_CLOCK_MARGIN' from 'cmapi.core.pipeline' (cmapi/src/cmapi/core/pipeline.py)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261202-0001","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"namespaces","action":"create","reason":null,"justification":"Payments servi
+E       assert (202 == 502)
+E       AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E       AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E           AttributeError: 'GitHubProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+E       AttributeError: 'GiteaProvider' object has no attribute 'pr_branches'. Did you mean: 'list_branches'?
+FAILED tests/service/test_lost_id_history_855.py::test_a_merged_request_lost_by_the_restore_never_has_its_id_given_again
+FAILED tests/service/test_lost_id_history_855.py::test_a_request_whose_pr_was_closed_and_whose_branch_is_deleted_never_has_its_id_given_again
+FAILED tests/service/test_lost_id_history_855.py::test_a_pr_that_the_hosts_clock_dates_just_before_the_day_still_counts
+FAILED tests/service/test_lost_id_history_855.py::test_a_submit_is_refused_when_the_host_cannot_list_the_prs
+FAILED tests/service/test_lost_id_history_855.py::test_github_lists_the_head_branch_of_each_pr_of_the_window_and_stops_at_the_first_older_one
+FAILED tests/service/test_lost_id_history_855.py::test_a_pr_created_exactly_at_since_is_read
+FAILED tests/service/test_lost_id_history_855.py::test_a_list_that_is_not_newest_first_is_git_unavailable
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[{}]
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[not json]
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[[{}]]
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[[{"created_at": "2099-12-31T00:00:00Z"}]]
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[[{"created_at": "yesterday", "head": {"ref": "cmapi/CRC/req-20991231-0001"}}]]
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": 7}}]]
+FAILED tests/service/test_lost_id_history_855.py::test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list[["cmapi/CRC/req-1"]]
+FAILED tests/service/test_lost_id_history_855.py::test_a_host_error_on_the_pr_list_is_git_unavailable
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_its_default_sort
+16 failed in 30.23s

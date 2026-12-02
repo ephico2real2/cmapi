@@ -107,3 +107,39 @@ but a few entries to the page.
   redaction test of #424 calls `pr_branches` on both adapters.
 
 No migration: nothing in the schema changes.
+
+## Proof
+
+Service tests, PostgreSQL 16 on `127.0.0.1:55432`, real Git (a bare repository through the Git layer) and GitHub's PR paths
+(`gitserver.StubGitHub`). No cluster was used. One file at a time.
+
+`cmapi/tests/service/test_lost_id_history_855.py`, 16 tests: each failed on main `92c3b591` with this change's tests
+(`before.txt`: 16 failed) and passes with the change (`after.txt`: 16 passed).
+
+- `test_a_merged_request_lost_by_the_restore_never_has_its_id_given_again`, the issue's proof (reviewer 2's probe): the
+  request reaches `synced`, its branch is deleted, main's `Cmapi-Request-Id` trailer names it, its row is lost; the next
+  create gets a higher ID. On main: `('req-20261202-0001', 'req-20261202-0001')`.
+- `test_a_request_whose_pr_was_closed_and_whose_branch_is_deleted_never_has_its_id_given_again`: the same, unmerged.
+- `test_a_pr_that_the_hosts_clock_dates_just_before_the_day_still_counts`: a PR dated 30 minutes before cmapi's day.
+- `test_a_submit_is_refused_when_the_host_cannot_list_the_prs`: 502 `git-unavailable` and no row. On main: 202.
+- GitHub's list: open, closed and merged alike, another prefix ignored, and two pages for 120 PRs of the window and 130 older
+  ones, not three; a PR at `since` exactly is read; a list out of order, a 200 that is not the list (seven shapes) and a host
+  error are `GitUnavailable`. Gitea's: `state=all`, no `sort`, two pages of 50 for 60 and 60.
+
+Mutants of the fix, each run against that file and reverted (`after.txt`): reading from the start of the day with no margin
+fails the clock test; dropping the order check fails the out-of-order test; reading on past the first older PR fails both
+page-count tests. A first version of the clock test placed the PR half the margin before the day, so a margin of 0 still
+passed it; its offset is now a fixed 30 minutes.
+
+Re-run with the change (`after.txt`): `test_next_id_797.py` 19 passed, `test_reconcile_rebuild_762.py` 24, `test_git_layer.py`
+89, `test_flow.py` 20, `test_review_771.py` 16, `test_git_host_redaction_424.py` 144 (it now calls `pr_branches` on both
+adapters), `test_merge_readback_834_836.py` 28, `test_pr_base_812.py` 12, `test_gitea_review.py` 12.
+
+CI on the first head (run 46868053721) failed three of #797's tests of the late push. They hid the lost request's branch while
+its PR stayed open, and the day's PR list now reads that PR, so the ID was not given again and push_branch's refusal was never
+reached. The late push they model is a worker caught by the restore, which pushes the branch and only then opens the PR, so
+the tests now hide the PR too until the push lands. The second line of #797 is still proven by them.
+
+Not tested: the real GitHub and Gitea APIs (the stubs answer as the quoted documentation and source describe), a real Gitea's
+`created_at` format, and the restore of a real PostgreSQL backup (a restore is simulated by deleting the rows, as in #762's and
+#797's tests). Not run on CRC or kind.

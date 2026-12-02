@@ -1,0 +1,21 @@
+# this change, one file at a time, PostgreSQL 16 on 127.0.0.1:55432, no cluster. The source is the same from 6976dfbe on;
+# test_lost_id_history_855.py and test_next_id_797.py ran with their tests as at 19b2b5b7, the others at 6976dfbe.
+test_lost_id_history_855.py: 16 passed in 27.71s
+test_next_id_797.py: 19 passed in 73.70s (0:01:13)
+test_reconcile_rebuild_762.py: 24 passed in 315.99s (0:05:15)
+test_git_layer.py: 89 passed in 404.64s (0:06:44)
+test_flow.py: 20 passed in 65.32s (0:01:05)
+test_review_771.py: 16 passed in 2.63s
+test_git_host_redaction_424.py: 144 passed in 26.99s
+test_merge_readback_834_836.py: 28 passed in 191.73s (0:03:11)
+test_pr_base_812.py: 12 passed in 7.69s
+test_gitea_review.py: 12 passed in 0.65s
+
+# mutants of the fix, each against test_lost_id_history_855.py, then reverted
+no-margin: 1 failed, 15 passed in 28.04s
+FAILED tests/service/test_lost_id_history_855.py::test_a_pr_that_the_hosts_clock_dates_just_before_the_day_still_counts
+no-order-check: 1 failed, 15 passed in 30.05s
+FAILED tests/service/test_lost_id_history_855.py::test_a_list_that_is_not_newest_first_is_git_unavailable
+no-stop: 2 failed, 14 passed in 31.09s
+FAILED tests/service/test_lost_id_history_855.py::test_github_lists_the_head_branch_of_each_pr_of_the_window_and_stops_at_the_first_older_one
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_its_default_sort
