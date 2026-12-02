@@ -52,6 +52,7 @@ from cmapi.plugins.expiration.rules import ExpiryInfo, utc_day, utc_today
 
 SYSTEM_PREFIX = "cmapi.net/"
 ADOPTION_PLUGIN = "adoption"
+REBUILD_REASON = "rebuild"           # the reason of a request rebuilt from its bot branch after a restore (#762)
 # The requester of the delete that expire_check opens after an expiry's grace: cmapi itself, never a person's identity.
 EXPIRY_REQUESTER = Identity(sub=EXPIRY_NAME, username=EXPIRY_NAME, kind="service", client_id="cmapi-worker")
 
@@ -85,6 +86,7 @@ class Plan:
     rerender: Callable[[str], dict[str, str | None]] | None = None
     hold: CapacityHold | None = None               # the increase that submit holds on the cluster (#62); None: no increase
     placement_id: str | None = None                # the placement whose hold a create claims (#21)
+    rebuilt: dict[str, Any] | None = None          # a request rebuilt from its bot branch (#762): what Git said; stored
 
     @property
     def hash(self) -> str:
@@ -108,7 +110,8 @@ class Plan:
                 "capacity": {"status": self.capacity.status, "fresh": self.capacity.fresh, **dict(self.capacity.detail)},
                 "spec": _spec_json(self.spec), "findings": [f.view() for f in self.findings],
                 "beyondTier": self.beyond_tier, "placementId": self.placement_id,
-                **({"adoption": self.adoption} if self.adoption else {})}
+                **({"adoption": self.adoption} if self.adoption else {}),
+                **({"rebuilt": self.rebuilt} if self.rebuilt else {})}
 
 
 def _spec_json(spec: NamespaceSpec | None) -> dict[str, Any] | None:
@@ -467,12 +470,7 @@ class Pipeline:
         if refusal is not None:
             refusal.extra["findings"] = [f.view() for f in findings]
             raise refusal
-        errors = [f for f in findings if f.severity == "error"]
-        if errors:
-            raise Problem.policy_violation("Rendered files failed validation",
-                                           [{"code": f.rule, "source": f.source, "path": f.path, "detail": f.message,
-                                             "kyvernoRule": f.kyverno_rule} for f in errors],
-                                           findings=[f.view() for f in findings if f.severity != "error"])
+        refuse_errors(findings)
         metadata_diff = None
         if action != "create":
             metadata_diff = self.cfg.metadata.metadata_diff(metadata_of(prev_ns), metadata_of(namespace_doc(files)), sent)
@@ -890,8 +888,10 @@ class Pipeline:
 
     # ---- record it
     def submit(self, who: Identity, plan: Plan, repo: RequestRepo, jobs: JobRepo, *, idempotency_key: str | None,
-               body_fingerprint: str, justification: str | None) -> ChangeRequestRow:
-        rid = repo.next_id()              # takes the day's advisory lock: submits are serial from here to the commit
+               body_fingerprint: str, justification: str | None, request_id: str | None = None) -> ChangeRequestRow:
+        """`request_id`: the ID that Git already names, for a request rebuilt from its bot branch (#762); else the next."""
+        # Each takes the day's advisory lock: submits are serial from here to the commit
+        rid = repo.claim_id(request_id) if request_id else repo.next_id()
         # A delete too: the expired-namespace policy approves one, and the team's daily allowance is a guard that no policy
         # switches off (docs/01). Any other delete falls back on the guard "delete" first, as when it was planned.
         decide_again = bool(plan.facts.get("team"))
@@ -943,6 +943,153 @@ class Pipeline:
         else:
             jobs.enqueue("channel_notify", request_id=rid, cluster_id=plan.cluster_id, payload={"kind": "pending"})
         return row
+
+    def check_rebuilt(self, who: Identity, cluster_id: str, env: str, ns: str, *, action: str, request_id: str,
+                      files: Mapping[str, str | None], prev: Mapping[str, str], base_sha: str) -> None:
+        """What a namespace request is refused for at plan time, asked of files that came from a branch and not from a
+        request body (#762, the review's High 2). Whoever can push the branch wrote them, and the plan hash only says that
+        the trailer names these files. A request body is checked and then rendered, so a plan never holds anything but the
+        renderer's objects for its namespace; these files are held to the same: a Problem unless today's planner would
+        write exactly them from the values they state.
+
+        - a create: the name (check_name) and the cluster (check_not_unmanaged), as _plan_namespace;
+        - a delete: a managed namespace, and every path of its folder removed, as _plan_delete (#616);
+        - a create or a change: the labels and annotations it sets or removes pass cmapi's own metadata check, as the
+          body's do (_metadata_refusal, with the starter's operator rights); a create's expiry is one a create may ask
+          for (plan_create); and the files are the ones the renderer gives for the namespace's tier, sizes, expiry and
+          metadata. So the Namespace is this namespace's, each object is one the renderer writes, in this namespace, no
+          other file is added, changed or removed, and a custom tier's sizes are within the environment's bounds, which
+          the rendering refuses otherwise (TierCatalog.render: quota_for, limits_for).
+
+        A plan rendered from a catalog or a metadata-keys.yaml that changed since is refused too: the change is asked for
+        again. What the values allow is the approval rules' to say (plan_rebuild, restore_facts). Not asked again: the
+        expiry rules of a change (:set, :extend, :makePermanent), since the files do not say which of them it was; the
+        rules read the new date's lifetime (restore_facts, plan_restore)."""
+        prev_ns = namespace_doc(prev)
+        if action == "create":
+            check_name(ns, self.reserved)
+            check_not_unmanaged(ns, self.registry.cache(cluster_id).namespace(ns))
+        elif prev_ns is None:
+            raise Problem(404, "object-not-found", f"{ns} is not managed on {cluster_id}")
+        if action == "delete":
+            if dict(files) != self.renderer.delete(cluster_id, ns, self.removable_folder(cluster_id, ns, base_sha)):
+                raise Problem.unprocessable("validation-failed", f"A delete removes every file of the folder of {ns}, and "
+                                                                 "nothing else: the branch does not")
+            return
+        target_ns = namespace_doc(files)
+        old, new = metadata_of(prev_ns), metadata_of(target_ns)
+        held = {kind: self._kept_metadata(prev_ns, kind) for kind in ("label", "annotation")}
+        kept = {kind: self._kept_metadata(target_ns, kind) for kind in ("label", "annotation")}
+        # The patch a body would have sent: each key the branch sets, changes or removes (null). The renderer writes the
+        # sync options whatever their class is (a reserved prefix in the shipped file), so no body sends them.
+        sent = {kind: {k: kept[kind].get(k) for k in kept[kind].keys() | held[kind].keys()
+                       if kept[kind].get(k) != held[kind].get(k) and k != SYNC_OPTIONS_ANNOTATION}
+                for kind in ("label", "annotation")}
+        sources = {"namespace": ns, "environment": env, "cluster": cluster_id, "instance": self.cfg.name}
+        refusal = self._metadata_refusal(sent["label"], sent["annotation"], operator=self.cfg.roles.is_operator(who, env),
+                                         current_labels=held["label"], current_annotations=held["annotation"],
+                                         sources=sources, existing=prev_ns is not None, create=action == "create")
+        if refusal is not None:
+            raise refusal
+        if action == "create":
+            kept = self.cfg.metadata.filled(kept["label"], kept["annotation"], sources)
+        tiers = self.cfg.tiers
+        old_tier, tier = old["label"].get("cmapi.net/tier"), new["label"].get("cmapi.net/tier")
+
+        def sizes(tree: Mapping[str, str | None]) -> dict[str, str]:
+            # The custom values that the objects hold, as _plan_namespace reads the ones Git holds (`approved`).
+            quota = own_quota(objects_of(tree, "ResourceQuota"), ns)
+            return {**{k: v for k, v in (_hard(quota) or {}).items() if k in tiers.sizable},
+                    **tiers.rendered_overrides(quota, objects_of(tree, "LimitRange"))}
+
+        # A change that moves no ResourceQuota, LimitRange or tier is one that sent none: Git's are kept (D9, #250).
+        changes_quota = action == "create" or tier != old_tier or any(
+            objects_of(prev, kind) != objects_of(files, kind) for kind in ("ResourceQuota", "LimitRange"))
+        try:
+            custom = tiers.resolve(env, tier).custom
+            custom_before = bool(old_tier) and tiers.resolve(env, old_tier).custom
+            asked = sizes(files) if custom else {}
+            expiry = new["annotation"].get("cmapi.net/expires-at")
+            expires_at = date.fromisoformat(expiry) if expiry else None
+            # Written at the create from the requester's token, and kept by every change (the renderer keeps Git's).
+            creator = new["label"].get("cmapi.net/requested-by-user", "")
+            if action == "create":
+                self.cfg.expiration.plan_create(env, expires_at, utc_today())
+                creator = label_value_of(creator)
+            spec = NamespaceSpec(
+                namespace=ns, cluster_id=cluster_id, instance=self.cfg.name, env=env, tier=tier, request_id=request_id,
+                requested_by_user=creator, requested_by_email=new["annotation"].get("cmapi.net/requested-by"),
+                labels=kept["label"], annotations=kept["annotation"],
+                quota={k: v for k, v in asked.items() if not k.startswith("limitRange.")} or None,
+                limit_range=_merge_limits(asked, None), approved=sizes(prev) if custom and custom_before else {},
+                expires_at=expires_at, service_accounts=_service_accounts(prev), grants=_grants(prev, scc=False),
+                scc_grants=_grants(prev, scc=True), changes_quota=changes_quota)
+            # TierError: the bounds of a custom tier, as a body's sizes take them (TierCatalog.render).
+            rendered = self.renderer.render(spec, previous=prev)
+        except (TierError, TypeError, ValueError) as exc:
+            raise Problem.unprocessable("validation-failed", f"The tier, the sizes, the expiry or the creator that the branch "
+                                                             f"states for {ns} are refused: {str(exc)[:200]}") from exc
+        if dict(files) != rendered:
+            raise Problem.unprocessable("validation-failed", f"The files on the branch are not the ones a request for {ns} "
+                                                             "is rendered to today: ask for the change again")
+
+    def plan_rebuild(self, who: Identity, submitted_by: Identity, cluster_id: str, ns: str, *, action: str, request_id: str,
+                     files: Mapping[str, str | None], prev: Mapping[str, str], base_sha: str, rebuilt: Mapping[str, Any],
+                     session: Any) -> Plan:
+        """The plan of a request rebuilt from its bot branch after a restore (#762): the files and base that Git holds, judged
+        as a revert judges a folder restored from Git (jobs/open_pr.py, open_revert): the change from what main holds, `prev`,
+        to the branch's folder, with the capacity check, the facts the rules read, and the validator's findings. `who` started
+        the reconcile run and `submitted_by` is svc-cmapi-workflows, as for every request an operation opens: `who` is checked
+        as on their own request (the permission, the identity rules), and the rules are decided for both (design.md, D3).
+        The files are a branch's, so they first take the checks a request's body takes (check_rebuilt, with `request_id`, the
+        ID the rendered objects carry), and a validator error refuses the plan as it refuses a request's.
+
+        The fact `rebuilt` makes the rules ask people again, at least one, with no auto-approval and no self-approval
+        (ApprovalRules): the approvals were lost with the database, and Git carries no authority (docs/01)."""
+        st = self.registry.writable(cluster_id)
+        env = st.policy.environment
+        self.check_env_served(env)
+        self.cfg.roles.require(who, "namespaces:create" if action == "create" else "namespaces:write", env)
+        self.check_plugin_offered("namespaces", env)
+        self.check_rebuilt(who, cluster_id, env, ns, action=action, request_id=request_id, files=files, prev=prev,
+                           base_sha=base_sha)
+        direct = self.requester_for(who, None)
+        requester = Requester(direct.person, submitted_by, automated=True)
+        target = {p: t for p, t in files.items() if t is not None}
+        # The namespace the rules judge is the one the request leaves in Git: for a delete, the one Git holds now.
+        labels = metadata_of(namespace_doc(prev if action == "delete" else target))["label"]
+        facts: dict[str, Any] = {
+            "plugin": "namespaces", "action": action, "environment": env, "namespace": ns, "clusterId": cluster_id,
+            "team": self.cfg.metadata.team_of(labels), "tier": labels.get("cmapi.net/tier"),
+            "clusterLabels": dict(st.policy.labels), "automated": True, "requesterClient": submitted_by.client_id,
+            "reason": REBUILD_REASON, "rebuilt": True, "capacity": "fits", "capacityFresh": True, "warnings": [],
+            "starterApprovalFacts": {"automated": direct.automated,
+                                     "requesterClient": who.client_id if who.kind == "service" else None, "reason": None}}
+        cap, usage, beyond, hold = CapacityResult("fits", True, None, {"source": "rebuild"}), None, {}, None
+        findings: list[Finding] = []
+        if action == "delete":
+            # As _plan_delete judges a delete: Git's protection labels (a protected namespace is refused), the namespace's age
+            # on the cluster and its workloads.
+            try:
+                created = created_day(self.registry.cache(cluster_id).namespace(ns))
+            except Problem:
+                created = None
+            pods, pvcs = self.workload_counts(cluster_id, ns)
+            facts.update(pods=pods, pvcs=pvcs, namespaceAgeDays=(utc_today() - created).days if created else 0,
+                         protected=self.cfg.approvals.is_protected(labels))
+        else:
+            cap, restored, usage, beyond, hold = self.restore_facts(cluster_id, env, ns, prev, target, session=session)
+            facts.update(restored)
+            findings = self.validator.validate(target, cluster_id, env, previous=prev)
+            # An error refuses the plan, as it refuses a request's (_plan_namespace): these files are a branch's, and no
+            # approver is asked to pass what cmapi's own check fails (the review's High 3).
+            refuse_errors(findings)
+            facts["warnings"] = [f.message for f in findings]
+        requirement = self._decide(facts, session=session)
+        changes = {p: c for p, c in diff_files(prev, files).items() if c != "unchanged"}
+        return Plan(cluster_id, ns, env, action, "namespaces", None, dict(files), dict(prev), changes, requirement, cap, facts,
+                    requester, findings, base_sha, reason=REBUILD_REASON, etag=folder_etag(prev), usage=usage,
+                    warnings=facts["warnings"], beyond_tier=self.beyond_view(facts, beyond), hold=hold, rebuilt=dict(rebuilt))
 
     def restore_facts(self, cluster_id: str, env: str, ns: str, current: Mapping[str, str | None],
                       restored: Mapping[str, str | None], *, session: Any = None
@@ -1089,6 +1236,16 @@ class Pipeline:
 # counts each of its errors by its source (cmapi's metadata check, or the validator's kubeconform and Kyverno).
 CMAPI_REFUSALS = frozenset({"reserved-namespace", "invalid-namespace-name", "expiration-not-allowed", "expiration-limit",
                             "expiration-in-past"})
+
+
+def refuse_errors(findings: list[Finding]) -> None:
+    """422 policy-violation when the validator found an error: no plan holds files that fail it. Warnings stay findings."""
+    errors = [f for f in findings if f.severity == "error"]
+    if errors:
+        raise Problem.policy_violation("Rendered files failed validation",
+                                       [{"code": f.rule, "source": f.source, "path": f.path, "detail": f.message,
+                                         "kyvernoRule": f.kyverno_rule} for f in errors],
+                                       findings=[f.view() for f in findings if f.severity != "error"])
 
 
 def folder_not_utf8(ns: str, exc: NotUtf8) -> Problem:

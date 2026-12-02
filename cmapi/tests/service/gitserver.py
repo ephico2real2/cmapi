@@ -332,7 +332,8 @@ class StubGitHub:
         p = self.prs[n]
         head = self.head(p["ref"]) or p["sha"]
         return {"number": n, "html_url": f"https://github.test/{self.repo[7:]}/pull/{n}", "state": p["state"], "merged": p["merged"],
-                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head}, "base": {"ref": "main"}}
+                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head}, "base": {"ref": "main"},
+                "body": p.get("body")}
 
     def _failing(self, name: str):
         import httpx
@@ -371,7 +372,8 @@ class StubGitHub:
                 return httpx.Response(422, json={"message": "A pull request already exists"})
             n = next(self._numbers)
             self.opened += 1
-            self.prs[n] = {"ref": body["head"], "state": "open", "merged": False, "sha": self.head(body["head"]), "title": body["title"]}
+            self.prs[n] = {"ref": body["head"], "state": "open", "merged": False, "sha": self.head(body["head"]), "title": body["title"],
+                           "body": body.get("body")}
             if self.workflow is not None:          # on: pull_request (opened)
                 self.run_workflow(n, self.prs[n]["sha"], self.workflow)
             if self.fail.get("pr_open") == "after":

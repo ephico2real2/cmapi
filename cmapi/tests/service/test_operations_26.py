@@ -403,7 +403,9 @@ def test_rebuild_verify_reads_every_folder_against_the_cluster_and_reports_drift
     assert kube.applied == applied                    # read-only
 
 
-def test_reconcile_pauses_auto_approval_and_stops_at_the_rebuild_it_lacks(world):
+def test_reconcile_pauses_auto_approval_and_reports_a_branch_it_cannot_prove(world):
+    """The suite's FakeGit cannot read a commit's author and trailers, as the Gitea stand-in cannot: the branch is reported
+    and not rebuilt (#762), the run fails, and auto-approval stays paused. The rebuild itself: test_reconcile_rebuild_762."""
     client, ctx, git, kube, validator, keys = world
     orphan = f"{BRANCH_PREFIX}CRC/req-20990101-0001"
     git.branches[orphan] = dict(git.branches["main"])
@@ -411,11 +413,15 @@ def test_reconcile_pauses_auto_approval_and_stops_at_the_rebuild_it_lacks(world)
     op_id = start(world, "reconcile", {}, who=("adam", ADMIN)).json()["operationId"]
     drive(ctx)
     view = get(world, op_id, who=("adam", ADMIN))
-    phases = {r["step"]: r["phase"] for r in view["steps"]}
-    assert phases == {"pause-auto-approval": "Succeeded", "find-unrecorded": "Succeeded", "rebuild-requests": "Failed"}
+    phases = {(r["step"], r["item"]): r["phase"] for r in view["steps"]}
+    assert phases == {("pause-auto-approval", ""): "Succeeded", ("find-unrecorded", ""): "Succeeded",
+                      ("rebuild-requests", orphan): "Failed"}
     found = rows_of(view, "find-unrecorded")[0]["outputs"]["unrecorded"]
     assert [f["requestId"] for f in found] == ["req-20990101-0001"]
-    assert "#762" in rows_of(view, "rebuild-requests")[0]["lastError"] and view["phase"] == "Failed"
+    rebuilt = rows_of(view, "rebuild-requests")[0]["outputs"]
+    assert rebuilt["outcome"] == "unreadable" and "not rebuilt" in rebuilt["note"] and view["phase"] == "Failed"
+    with ctx.db.session() as s:
+        assert s.get(ChangeRequestRow, "req-20990101-0001") is None
     with ctx.db.session() as s:
         assert SwitchRepo(s).value("auto-approval")["paused"] is True
     # an operator, not an admin, cannot read a run of the whole instance only when the grant is limited; opal's is not
@@ -522,3 +528,21 @@ def test_cancel_during_step_suppresses_its_successor(world, monkeypatch):
         assert worker.result(timeout=10) == ["operation_step"]
     view = get(world, op_id)
     assert view["phase"] == "Stopped" and [row["step"] for row in view["steps"]] == ["list-folders"]
+
+
+def test_reconcile_reports_a_branch_whose_name_is_longer_than_a_step_rows_key(world):
+    """The review of #762: a fan-out item is part of the step row's key, 253 characters, and the item was the branch's name,
+    which is as long as whoever pushed it made it. The INSERT of the row failed ("value too long"), and the engine's pass
+    with it. The item of such a branch is its hash, and the row's inputs and outputs still name the branch."""
+    client, ctx, git, kube, validator, keys = world
+    branch = BRANCH_PREFIX + "CRC/" + "long/" * 60 + "req-20990101-0001"
+    assert len(branch) > 253
+    git.branches[branch] = dict(git.branches["main"])
+    git._sha(branch)
+    op_id = start(world, "reconcile", {}, who=("adam", ADMIN)).json()["operationId"]
+    drive(ctx)
+    view = get(world, op_id, who=("adam", ADMIN))
+    [row] = rows_of(view, "rebuild-requests")
+    assert row["phase"] == "Failed" and row["item"].startswith("branch:") and len(row["item"]) == 71, row
+    assert row["outputs"]["outcome"] == "layout" and row["outputs"]["branch"] == branch
+    assert view["phase"] == "Failed"

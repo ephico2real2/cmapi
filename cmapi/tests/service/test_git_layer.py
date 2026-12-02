@@ -863,9 +863,10 @@ def test_7_5_e_the_reconciler_closes_and_deletes_orphans_and_leaves_hands_off_st
     drive(w.ctx, limit=3)
     with w.ctx.db.session() as s:
         s.execute(text("update change_requests set status='merge_failed' where request_id=:r"), {"r": keep})
+    # An orphan with no row whose head main already holds: its change is in Git's history, so its branch goes. One whose
+    # head is not in main is kept for the reconcile operation (#796; test_reconcile_rebuild_762).
     orphan = person_commit(w.bare, {"README.md": "o\n"}, "o\n\nCmapi-Request-Id: req-20000101-0001\nCmapi-Plan-Hash: x", w.tmp)
     git("--git-dir", str(w.bare), "update-ref", "refs/heads/cmapi/CRC/req-20000101-0001", orphan, cwd=w.bare, home=w.tmp)
-    git("--git-dir", str(w.bare), "update-ref", "refs/heads/main", f"{orphan}~1", cwd=w.bare, home=w.tmp)
     import importlib; rec = importlib.import_module("cmapi.jobs.git_reconcile")
     rec.GRACE_SECONDS = -1
     from cmapi.jobs.git_reconcile import git_reconcile
