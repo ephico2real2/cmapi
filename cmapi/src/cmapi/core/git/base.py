@@ -372,12 +372,21 @@ class HostGitProvider:
         raise NotImplementedError(f"the {self.name} adapter does not write its commits through the Git layer")
 
     # ---- the PR: the host's API
+    def _is_branch_pr(self, pr: Mapping[str, Any], branch: str) -> bool:
+        """Whether a PR as GitHub and Gitea list it is from this repository's branch into the default branch (#812). A fork's
+        PR from a branch of the same name is not: its head.repo is the fork. Names are compared without case, as GitHub's and
+        Gitea's owner and repository names are."""
+        head = pr.get("head") or {}
+        source = (head.get("repo") or {}).get("full_name")
+        return (head.get("ref") == branch and (pr.get("base") or {}).get("ref") == self.default_branch
+                and isinstance(source, str) and source.lower() == self.repository.lower())
+
     def find_pr(self, branch: str) -> PrRef | None:
-        """The open PR from the branch into the default branch."""
+        """The open PR from the branch into the default branch. A PR from the branch into another base is never returned (#812)."""
         raise NotImplementedError
 
     def open_pr(self, branch: str, head: str, title: str, body: str) -> PrRef:
-        """Open it, or return the one that exists for the branch. Its head must be head."""
+        """Open it into the default branch, or return the one find_pr finds. Its head must be head."""
         raise NotImplementedError
 
     def pr_status(self, pr: PrRef) -> PrStatus:
