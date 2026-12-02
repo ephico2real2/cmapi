@@ -704,11 +704,11 @@
   "                                \"objects:read only in some environments, and only a role that is not limited reads it\",",
   "                                code=\"environment-forbidden\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|205-205": [
-  "    list reads no Git, so it compares nothing. With none of the three parameters the list is every namespace by name.\"\"\""
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|206-206": [
+  "    require_read(c, who, cluster_id)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|245-245": [
-  "    st = c.registry.get(cluster_id)"
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|246-246": [
+  "    require_read(c, who, cluster_id)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|70-70": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
