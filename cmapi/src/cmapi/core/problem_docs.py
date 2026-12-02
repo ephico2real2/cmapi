@@ -16,6 +16,12 @@ ACTIONS: dict[str, str] = {
                       "the log line with that ID has the cause. The answer never has the text of the error.",
     "unauthenticated": "Get a new access token from Keycloak, and send it as `Authorization: Bearer`. The token must be an access token for this instance's audience.",
     "forbidden": "Ask for the role that grants the permission in `detail`. `GET /api/v1/me` lists your permissions.",
+    "webhook-signature-invalid": "Set the webhook's secret on the Git host to the value of Secret `cmapi-git-webhook` (docs/13), "
+                                 "and its content type to application/json, then redeliver the delivery from the host. The host "
+                                 "signs the body it sends; a proxy that changes the body breaks the signature.",
+    "webhook-not-configured": "Nothing is lost: the worker polls each pull request. To turn the receiver on, create Secret "
+                              "`cmapi-git-webhook` with the key `secret` and restart the API (docs/13), or remove the webhook "
+                              "from the Git host.",
     "environment-forbidden": "Use an environment that your roles permit, or ask for a role that permits this one.",
     "cluster-not-found": "Use a cluster ID from `GET /api/v1/clusters`.",
     "object-not-found": "Check the identifier. The object does not exist, or this instance does not serve it.",

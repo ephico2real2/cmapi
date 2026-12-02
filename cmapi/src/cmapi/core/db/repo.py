@@ -354,6 +354,19 @@ class JobRepo:
         return self.s.scalars(select(JobRow).where(JobRow.kind == kind, JobRow.done_at.is_(None),
                                                    JobRow.request_id == request_id)).first()
 
+    def hasten(self, kind: str, request_id: str) -> int | None:
+        """Move the request's pending job of this kind, which waits for a later run, to now: its job ID, or None when no such
+        job waits. A job that a worker holds is left as it is: its handler sets the next run itself (retry or done), which would
+        overwrite a run_after written now. So is a job that has spent an attempt: it backs off after an error (the worker's
+        BACKOFF), and a run now would spend the next of its MAX_ATTEMPTS at once, where the backoff spreads them over an
+        outage; at the last one the request is failed. A job that waits without an error has spent none (pr_checks,
+        _wait_for_ci, sets attempts to 0). The host's clock, as claim() and retry() use it."""
+        now = utcnow()
+        return self.s.execute(update(JobRow).where(
+            JobRow.kind == kind, JobRow.request_id == request_id, JobRow.done_at.is_(None), JobRow.run_after > now,
+            JobRow.attempts == 0, or_(JobRow.locked_until.is_(None), JobRow.locked_until < now))
+            .values(run_after=now).returning(JobRow.job_id)).scalar_one_or_none()
+
 
 class AuditRepo:
     def __init__(self, session: Session):

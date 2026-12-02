@@ -81,11 +81,12 @@ Each column name has the prefix `cmapi-` in Keycloak. An operator or an admin ca
 
 ### Which route needs which permission
 
-Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:365-370`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605).
+Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:371-376`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605).
 
 | Permission | Routes |
 |---|---|
 | None, and no token | `GET /api/v1/version` |
+| None, no token: the HMAC signature of the Git host | `POST /api/v1/webhooks/git` (#783). No person calls it. The delivery's `X-Hub-Signature-256` must be the HMAC-SHA256 of its body with the secret that the host and the instance share, or the answer is 403 `webhook-signature-invalid`; with no secret configured the receiver is off, 404 `webhook-not-configured`. A bearer token is not read. It takes no rate-limit bucket: it has no caller. A delivery never changes a request; it moves the request's waiting PR check to now (`routers/webhooks.py`, `core/webhooks.py`) |
 | None, with a valid token | `GET /api/v1/me` |
 | `clusters:read` | `GET /api/v1/clusters`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins` |
 | `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers` |
@@ -101,7 +102,7 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | `reports:read` | `GET /api/v1/admin/git-log`<br>`GET /api/v1/admin/kpi` |
 | `approvals:pause` | `POST /api/v1/admin/auto-approval:pause`<br>`POST /api/v1/admin/auto-approval:resume` |
 
-The test `test_declared_permission_is_the_enforced_one_and_every_route_answers` compares the declared permission of each route with the permission that the route enforces (`cmapi/tests/service/test_review_c_authz.py:44`).
+The test `test_declared_permission_is_the_enforced_one_and_every_route_answers` compares the declared permission of each route with the permission that the route enforces (`cmapi/tests/service/test_review_c_authz.py:46`).
 
 ## How cmapi decides a request
 
@@ -128,7 +129,7 @@ request with a bearer token
 
 ### Step 1: the token
 
-The core routers and the plugin routers have the token check as a dependency, and the rate limit after it (#689) (`cmapi/src/cmapi/main.py:227-231`). These routes answer without a token. `/healthz`, `/readyz` and `/api/v1/version` come from the health routers, which have no such dependency (`cmapi/src/cmapi/main.py:224-225`). `/problems` and `/problems/{code}` are always public (`cmapi/src/cmapi/main.py:438-452`). `/docs/oauth2-redirect` has no guard, and exists unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:515-517`). The seven other docs paths are public unless `docs.public` is `false`; then they need a token and take one from the caller's read bucket, as the API routes do (`cmapi/src/cmapi/main.py:464`). They are `/docs`, `/redoc`, `/openapi.json`, `/openapi.yaml`, `/docs/changelog`, `/docs/redoc-start.js` and `/docs/swagger.css`. They exist unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:411-412`). `cmapi/tests/service/test_review_c_authz.py:15-22` lists these routes as `PUBLIC`, with the `HEAD` of each (#605), and every other route must answer 401 with no token. `/metrics` is not an API route: it is served on its own port (`cmapi/src/cmapi/main.py:264-265`). The check is `Authenticator.authenticate` (`cmapi/src/cmapi/core/auth.py:179-215`). It verifies the token offline against the signing keys of the realm.
+The core routers and the plugin routers have the token check as a dependency, and the rate limit after it (#689) (`cmapi/src/cmapi/main.py:229-233`). These routes answer without a token. `/healthz`, `/readyz` and `/api/v1/version` come from the health routers, which have no such dependency (`cmapi/src/cmapi/main.py:224-225`). `/problems` and `/problems/{code}` are always public (`cmapi/src/cmapi/main.py:440-454`). `POST /api/v1/webhooks/git` (#783) is mounted beside the version, outside the token check: the Git host has no token, and the delivery's HMAC signature is checked by the route instead (see the table above). `/docs/oauth2-redirect` has no guard, and exists unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:517-519`). The seven other docs paths are public unless `docs.public` is `false`; then they need a token and take one from the caller's read bucket, as the API routes do (`cmapi/src/cmapi/main.py:466`). They are `/docs`, `/redoc`, `/openapi.json`, `/openapi.yaml`, `/docs/changelog`, `/docs/redoc-start.js` and `/docs/swagger.css`. They exist unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:413-414`). `cmapi/tests/service/test_review_c_authz.py:15-24` lists these routes and the Git webhook as `PUBLIC`, with the `HEAD` of each GET (#605), and every other route must answer 401 with no token. `/metrics` is not an API route: it is served on its own port (`cmapi/src/cmapi/main.py:266-267`). The check is `Authenticator.authenticate` (`cmapi/src/cmapi/core/auth.py:179-215`). It verifies the token offline against the signing keys of the realm.
 
 | Check | Source | Refusal |
 |---|---|---|
@@ -144,7 +145,7 @@ The core routers and the plugin routers have the token check as a dependency, an
 | `iss` is the issuer of the instance | `auth.py:202-204` | 401 `unauthenticated`, "Token issuer is not trusted" |
 | The token is an access token: its JOSE header `typ` is `at+jwt` or `application/at+jwt` (RFC 9068, section 4), and its claim `typ` is `Bearer` or absent. With `auth.acceptLegacyTokenType: true` in `instance.yaml`, the header `JWT` with the claim `Bearer` passes also | `auth.py:209-214` | 401 `unauthenticated`, "Token is not an access token" |
 
-Each 401 has the header `WWW-Authenticate: Bearer error="invalid_token"` (`auth.py:240-241`, `main.py:309-311`). The tests are in `cmapi/tests/service/test_auth.py`.
+Each 401 has the header `WWW-Authenticate: Bearer error="invalid_token"` (`auth.py:240-241`, `main.py:311-313`). The tests are in `cmapi/tests/service/test_auth.py`.
 
 ### Step 2: the claims
 
@@ -196,7 +197,7 @@ and an operator confirms the prune. Since no person is its requester, no approve
 
 If a role gives the permission in another environment only, the answer is 403 `environment-forbidden`: "Your roles grant namespaces:create only in ['rnd'], not dev" (`authz.py:181-184`). A list does not refuse: it leaves out the rows of the other environments.
 
-The tests `test_environment_role_cannot_*` cover each route group (`test_review_c_authz.py:124-187`). Before #141 (BUG-30), an approval in another environment answered `forbidden`. It now answers `environment-forbidden`, as a rejection does (`test_an_approval_in_another_environment_says_so_like_a_rejection`).
+The tests `test_environment_role_cannot_*` cover each route group (`test_review_c_authz.py:126-189`). Before #141 (BUG-30), an approval in another environment answered `forbidden`. It now answers `environment-forbidden`, as a rejection does (`test_an_approval_in_another_environment_says_so_like_a_rejection`).
 
 ### Step 5: who can approve or reject
 
@@ -214,7 +215,7 @@ Who can reject is who can approve. The last check is the same matching for both,
 
 The owners of a service client come from the instance's `identity.clientOwners` (docs/18; the owner's decision on #789): a username, compared by the `sub` that the directory gives for it, or a Keycloak group, compared with the `groups` claim of the person who decides. They are resolved when the client sends a request, in its own name or for another person, and stored with the request beside `submittedBySub` (`clientOwners` in the row's `requester`, never in a response), so a later change of the setting does not move who may decide a request already filed (`cmapi/src/cmapi/core/pipeline.py`, `Pipeline.with_client_owners`; `RequestRepo.ledger`). A step of an operation is sent by `svc-cmapi-workflows` for whoever started the run. When a service client started it, the request stores that client's owners too (`starterClientOwners`), and the ledger refuses the owners of both clients: the client's own request would refuse them, and an operation lowers no check. A username that the directory does not know refuses the client's request with 500 `internal-error` and the log line `client_owner_unknown`: an owner is never dropped. A client with no entry has no owners, as before #789; the start names each such client that it knows of, and any other is named the first time it sends `onBehalfOf` (`client_without_owners`). The tests are in `test_client_owners_789.py`.
 
-An approval rule names a group by its short name, for example `approver-platform`. The path template makes the full path, and the check compares it with the `groups` claim. A request keeps the path that it was decided under, so a change of the template does not move the approvers of an open request (`cmapi/src/cmapi/core/db/repo.py:36-44`). The tests are `test_self_approval_refused_when_the_environment_forbids_it` and `test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone` (`test_review_c_authz.py:202-212`).
+An approval rule names a group by its short name, for example `approver-platform`. The path template makes the full path, and the check compares it with the `groups` claim. A request keeps the path that it was decided under, so a change of the template does not move the approvers of an open request (`cmapi/src/cmapi/core/db/repo.py:36-44`). The tests are `test_self_approval_refused_when_the_environment_forbids_it` and `test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone` (`test_review_c_authz.py:204-214`).
 
 ### Step 6: the identity of a requester
 
@@ -321,9 +322,9 @@ A tool signs in with the client credentials grant. It is a service client, or an
 
 | Case | What cmapi does | Source |
 |---|---|---|
-| The tool sends no `onBehalfOf` | The tool is the requester. The request is recorded as automated. If `identity.requireOnBehalfOf` is `true`, the tool must name a person, and without one the answer is 422 `on-behalf-of-required` | `checks.py:103-108`; `problem_docs.py:109` |
+| The tool sends no `onBehalfOf` | The tool is the requester. The request is recorded as automated. If `identity.requireOnBehalfOf` is `true`, the tool must name a person, and without one the answer is 422 `on-behalf-of-required` | `checks.py:103-108`; `problem_docs.py:115` |
 | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:109-115` |
-| A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:94-98`; `problem_docs.py:108` |
+| A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:94-98`; `problem_docs.py:114` |
 
 Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:60-64`, `pipeline.py:926`, `approvals.py:416-418`). It also refuses the submitter, which is the `sub` of the tool, and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:253-261`, `approvals.py:413-415`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:70-86`, `views.py:26-28`).
 
@@ -362,6 +363,7 @@ Each refusal is an RFC 9457 problem with the media type `application/problem+jso
 | 401 | `unauthenticated` | No token, or the token failed a check of step 1 | Get a new token for this instance |
 | 403 | `forbidden` | No role in the token gives the permission, or one of the two cases below | Read `GET /api/v1/me`. Ask for membership of the group that gives the role |
 | 403 | `environment-forbidden` | A role gives the permission, but not in this environment | Use the instance or the role for that environment |
+| 403 | `webhook-signature-invalid` | `POST /api/v1/webhooks/git` only: the delivery's `X-Hub-Signature-256` is missing or is not the HMAC-SHA256 of its body with this instance's webhook secret (#783). 403, not 401: RFC 9110, section 15.5.2, makes a 401 carry a `WWW-Authenticate` challenge, and HTTP has none for a signed body | Set the same secret on the Git host and in Secret `cmapi-git-webhook`, then redeliver from the host |
 | 403 | `not-eligible` | The caller is in no approving group that the request still needs, on `:approve` or `:reject` | Another approver must act |
 | 409 | `self-approval` | The caller is the requester, the client that filed the request for the requester, or an owner of the service client that sent it (`identity.clientOwners`), and the rule does not have `selfApproval: true` | Another approver must act. A requester withdraws their own request with `:cancel` |
 | 409 | `already-approved` | The caller approved this request before, and now approves or rejects it | No action. Another approver of a group still needed can reject it, and the requester or an operator can cancel it |

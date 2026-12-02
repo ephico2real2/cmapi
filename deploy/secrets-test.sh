@@ -207,7 +207,13 @@ collect
 # 12: the test users are written once and kept.
 r=$(run --test-users); expect "12a test users written" 0 "$r"; U1=$(hs sect1 cmapi-test-users); [ "$U1" != none ] || { echo "  FAIL 12a"; fails=$((fails+1)); }; collect
 r=$(run --test-users); expect "12b test users kept" 0 "$r"; same "12b not rotated" "$U1" "$(hs sect1 cmapi-test-users)"
-k delete secret cmapi-keycloak cmapi-keys cmapi-test-users -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
+# 13: the Git webhook's secret (#783) is written once and kept; one without its key stops the run before any write.
+r=$(run --git-webhook); expect "13a webhook secret written" 0 "$r"; G1=$(hs sect1 cmapi-git-webhook); [ "$G1" != none ] || { echo "  FAIL 13a"; fails=$((fails+1)); }; collect
+r=$(run --git-webhook); expect "13b webhook secret kept" 0 "$r"; same "13b not rotated" "$G1" "$(hs sect1 cmapi-git-webhook)"
+k delete secret cmapi-git-webhook cmapi-keycloak cmapi-keys cmapi-test-users -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
+printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: cmapi-git-webhook, namespace: sect1}\ndata: {other: eA==}\n' | k create -f - >/dev/null
+r=$(run); expect "13c a webhook Secret without its key stops" 1 "$r"; [ "$(h)" = none ] || { echo "  FAIL 13c: a Secret was written before the check"; fails=$((fails+1)); }
+k delete secret cmapi-git-webhook cmapi-keycloak cmapi-keys cmapi-test-users -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
 # Nothing secret may have reached the output of any case: every value the cases generated, encoded and decoded, against
 # everything every run printed. The count alone is printed, never a match.
 [ -s "$VALUES" ] || { echo "  FAIL: the scan collected no values"; fails=$((fails+1)); }

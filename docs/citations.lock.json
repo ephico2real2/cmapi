@@ -342,7 +342,7 @@
   "        return None",
   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|365-370": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|371-376": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
   "            op_id = f\"{self.plugin}_{fn.__name__}\"",
@@ -545,10 +545,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|926-926": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|108-108": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|114-114": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|109-109": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|115-115": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|26-28": [
@@ -560,27 +560,27 @@
   "    app.include_router(health.router)",
   "    app.include_router(health.version_router)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|227-231": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|229-233": [
   "    authed_routers = (me.router, requests.router, operations.router, admin.router, *cfg.plugins.routers())",
   "    # Each route that takes a token takes one from its caller's bucket, after the sign-in (routers/__init__.py, rate_limit;",
   "    # #689). The routes with no token (the version, health, the problem pages, the docs) have no caller to count.",
   "    for r in authed_routers:",
   "        app.include_router(r, dependencies=[Depends(authed), Depends(limited)])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|264-265": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|266-267": [
   "        if s.metrics_port:",
   "            start_metrics(s.metrics_port, ctx.cfg.name, s.component)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|309-311": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|311-313": [
   "    @app.exception_handler(Problem)",
   "    async def problem_handler(_: Request, exc: Problem) -> Response:",
   "        return problem_response(exc, dict(unauthenticated_headers(exc)))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|411-412": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|413-414": [
   "    if docs_enabled:",
   "        _add_docs(app, ctx, docs_cfg, authed, problem_response)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|438-452": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|440-454": [
   "def _add_problem_pages(app: FastAPI, ctx: AppContext, problem_base: str) -> None:",
   "    \"\"\"/problems and /problems/{code}: what the `type` of a problem resolves to (RFC 9457, section 4; #182).",
   "",
@@ -597,10 +597,10 @@
   "            raise Problem(404, \"object-not-found\", \"No such problem type. /problems lists each one\")",
   "        return HTMLResponse(problem_html(code, problem_base, ctx.cfg.name))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|464-464": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|466-466": [
   "    guard = [] if docs_cfg.get(\"public\", True) else [Depends(authed), Depends(rate_limit(authed))]"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|515-517": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|517-519": [
   "    def docs_redirect() -> Response:",
   "        return get_swagger_ui_oauth2_redirect_html()",
   ""
@@ -693,7 +693,7 @@
   "    if cfg.get(\"usersFilter\"):",
   "        body[\"config\"][\"customUserSearchFilter\"] = [cfg[\"usersFilter\"]]"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|124-187": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|126-189": [
   "def test_environment_role_cannot_read_status_in_another_environment(rnd_only):",
   "    client, ctx, git, kube, validator, keys = rnd_only",
   "    rid = dev_request(rnd_only)",
@@ -759,7 +759,7 @@
   "",
   "def test_environment_role_cannot_confirm_a_prune_in_another_environment(rnd_only):"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|15-22": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|15-24": [
   "PUBLIC = {(\"GET\", \"/api/v1/version\"), (\"GET\", \"/healthz\"), (\"GET\", \"/readyz\"), (\"GET\", \"/docs\"), (\"GET\", \"/docs/oauth2-redirect\"),",
   "          (\"GET\", \"/openapi.json\"), (\"GET\", \"/openapi.yaml\"), (\"GET\", \"/redoc\"), (\"GET\", \"/docs/changelog\"),",
   "          # The module that starts ReDoc with its telemetry off (#235): public as /redoc is, behind docs.public with it.",
@@ -767,9 +767,11 @@
   "          # Swagger UI's stylesheet (#556): public as /docs is, behind docs.public with it.",
   "          (\"GET\", \"/docs/swagger.css\"),",
   "          # The page of a problem type: a caller with no token gets `unauthenticated`, and its type must resolve for that caller (#182).",
-  "          (\"GET\", \"/problems\"), (\"GET\", \"/problems/{code}\")}"
+  "          (\"GET\", \"/problems\"), (\"GET\", \"/problems/{code}\"),",
+  "          # The Git host's webhook (#783): the host holds no token; the delivery's HMAC signature is its authentication.",
+  "          (\"POST\", \"/api/v1/webhooks/git\")}"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|202-212": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|204-214": [
   "def test_self_approval_refused_when_the_environment_forbids_it(world):",
   "    client, ctx, git, kube, validator, keys = world",
   "    strict(ctx)",
@@ -782,7 +784,7 @@
   "",
   "def test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone(world):"
  ],
- "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|44-44": [
+ "docs/14-authorization.md|cmapi/tests/service/test_review_c_authz.py|46-46": [
   "def test_declared_permission_is_the_enforced_one_and_every_route_answers(world, capsys):"
  ],
  "docs/14-authorization.md|deploy/manifests/environments/crc/realm/10-realm-import.yaml|391-445": [
@@ -1106,25 +1108,25 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|316-316": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|362-362": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|375-375": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|366-366": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|379-379": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|374-374": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|387-387": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|378-378": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|391-391": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|384-384": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|397-397": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|398-398": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|411-411": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|403-403": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|416-416": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|85-85": [
@@ -1144,6 +1146,26 @@
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/jobs/channel_notify.py|30-30": [
   "        s.add(ApprovalNotificationRow(request_id=row.request_id, channel=ch.name, kind=kind,"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/retention.py|29-29": [
+  "RETENTION_QUERY = 'prometheus_tsdb_retention_limit_seconds{namespace=\"openshift-monitoring\", job=\"prometheus-k8s\"}'"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/retention.py|32-46": [
+  "def platform_retention_seconds(metrics: MetricsSource, cluster_id: str) -> float:",
+  "    \"\"\"The shortest time retention of the cluster's platform Prometheus replicas, in seconds, or math.inf when none has a time",
+  "    limit. MetricsUnavailable when it cannot be read: the query fails, no replica reports the gauge, or a value is not a",
+  "    number of seconds. Never a default: a retention that is not read is not assumed.\"\"\"",
+  "    series = metrics.query(cluster_id, RETENTION_QUERY)",
+  "    if not series:",
+  "        raise MetricsUnavailable(f\"{cluster_id}: the Thanos Querier has no prometheus_tsdb_retention_limit_seconds of \"",
+  "                                 \"job prometheus-k8s in openshift-monitoring\")",
+  "    seconds: list[float] = []",
+  "    for s in series:",
+  "        v = sample(s)",
+  "        if v is None or v < 0:",
+  "            raise MetricsUnavailable(f\"{cluster_id}: a prometheus_tsdb_retention_limit_seconds that is not a number of seconds\")",
+  "        seconds.append(math.inf if v == 0 else v)",
+  "    return min(seconds)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|87-87": [
   "        measured = usage.cluster(st.cluster_id, idle_days=t.idle_days, ceiling=t.quota_tight_at, at=at)"
@@ -1729,6 +1751,38 @@
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|168-168": [
   "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|323-349": [
+  "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
+  "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
+  "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
+  "    readers need no grant for it (#724), so there is nothing to check.\"\"\"",
+  "    from cmapi.capacity.retention import MIN_RETENTION_DAYS, platform_retention_seconds",
+  "    from cmapi.capacity.usage import MetricsUnavailable",
+  "",
+  "    if not ctx.usage.configured:",
+  "        return \"notApplicable\", \"capacity.yaml usage.source is none: cmapi reads no Thanos Querier\", {}",
+  "    # `metrics` is not part of UsageSource: a configured source without it is a finding, never a check that does not apply.",
+  "    metrics = getattr(ctx.usage, \"metrics\", None)",
+  "    if metrics is None:",
+  "        return \"finding\", \"the Thanos retention cannot be read: the usage source has no metrics reader\", {}",
+  "    try:",
+  "        seconds = platform_retention_seconds(metrics, cid)",
+  "    except MetricsUnavailable as exc:",
+  "        return \"finding\", f\"the Thanos retention cannot be read: {exc}\"[:300], {}",
+  "    if seconds == math.inf:",
+  "        return \"check\", \"Thanos answers; platform Prometheus has no time retention limit\", {\"retentionDays\": None}",
+  "    days = seconds / 86400",
+  "    # In seconds when not whole days, so a rounded figure never reads as the bound it misses (15 days less a second).",
+  "    kept = f\"{days:g} days\" if seconds % 86400 == 0 else f\"{seconds:.15g} seconds\"",
+  "    facts = {\"retentionDays\": days}",
+  "    if seconds < MIN_RETENTION_DAYS * 86400:",
+  "        return (\"finding\", f\"platform Prometheus keeps {kept}, less than {MIN_RETENTION_DAYS} days: set prometheusK8s.retention \"",
+  "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
+  "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|375-375": [
+  "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [
   "def test_a_namespace_is_created_and_its_quota_changed_without_the_grants(test_config, fresh_db, keys, monkeypatch, tmp_path):",
