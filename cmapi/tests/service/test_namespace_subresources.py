@@ -341,6 +341,36 @@ def test_replaying_a_quota_request_checks_todays_environment_grant(world):
     assert response.status_code == 403 and response.json()["code"] == "environment-forbidden"
 
 
+def test_replaying_a_namespace_patch_checks_todays_environment_grant(world):
+    """N3 of the #908 review: the namespace's own writes check the route's permission on a replay too, in the request's
+    environment, as change_write does (H2). Before it, the replay returned the request to a caller whose roles no longer
+    grant the write there."""
+    from cmapi.core.authz import RolePolicy
+    client, ctx, _, _, _, keys = world
+    etag = created(world)
+    headers = {**auth(keys, "ola", **OLA), "If-Match": f'"{etag}"'}
+    body = {"labels": {"app.ephico2real.com/component": "api"}}
+    assert client.patch(ONE, json=body, headers=headers).status_code == 202
+    ctx.cfg.roles = RolePolicy({"roles": {"cmapi-requester": {"environments": ["rnd"]}}})
+    response = client.patch(ONE, json=body, headers=headers)
+    assert response.status_code == 403 and response.json()["code"] == "environment-forbidden"
+
+
+def test_replaying_a_namespace_create_or_delete_checks_todays_environment_grant(world):
+    """N3: the create (namespaces:create) and the delete (namespaces:write) check the permission on a replay as well."""
+    from cmapi.core.authz import RolePolicy
+    client, ctx, _, _, _, keys = world
+    create = auth(keys, "ola", **OLA)
+    other = {**NS, "namespace": "ledger-dev"}
+    assert client.post(URL, json=other, headers=create).status_code == 202
+    etag = created(world)
+    delete = {**auth(keys, "ola", **OLA), "If-Match": f'"{etag}"'}
+    assert client.delete(ONE, headers=delete).status_code == 202
+    ctx.cfg.roles = RolePolicy({"roles": {"cmapi-requester": {"environments": ["rnd"]}}})
+    for response in (client.post(URL, json=other, headers=create), client.delete(ONE, headers=delete)):
+        assert response.status_code == 403 and response.json()["code"] == "environment-forbidden", response.text
+
+
 @pytest.mark.parametrize("keep_own", [False, True])
 @pytest.mark.parametrize("method", ["PUT", "PATCH"])
 def test_sizing_with_several_quotas_refuses_before_normalising(world, method, keep_own):

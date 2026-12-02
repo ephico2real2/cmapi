@@ -1,0 +1,706 @@
+--- a/cmapi/src/cmapi/core/metadata.py
++++ b/cmapi/src/cmapi/core/metadata.py
+@@ -1572,17 +1572,21 @@
+         annotation of the same key stays (#378). existing: the namespace is in Git already, so this is a change of it."""
+         changed: set[str] = set()
+         sensitive: set[str] = set()
++        removable = False
+         for kind, b, a in (("label", before, after), ("annotation", before_annotations or {}, after_annotations or {})):
+             moved = {k for k in set(b) | set(a) if b.get(k) != a.get(k)}
+             changed |= moved
++            # A key that no rule admits in this kind or spelling (x-cmapi-edit `removable`): classify, which reads no kind
++            # here, can call it team, and a policy for team keys must not cover its removal (review of #908, H3).
++            removable = removable or any(self.edit_rule(kind, key).get("removable") for key in moved)
+             for key in moved & self.sensitive:
+                 # A value that Git held changes or goes. On an existing namespace, adding a required or extra key counts
+                 # too (#481, design section 3); the first value of a create (every create sets cmapi.net/team) and the
+                 # first protection of an operator-only key (#366) do not.
+                 if key in b or (existing and self.classify(key, kind) in ("governed", "team")):
+                     sensitive.add(key)
+-        return {"keyClasses": sorted({self.classify(k) for k in changed}),
+-                "sensitiveKeyChanged": bool(sensitive)}
++        classes = {self.classify(k) for k in changed} | ({"disallowed"} if removable else set())
++        return {"keyClasses": sorted(classes), "sensitiveKeyChanged": bool(sensitive)}
+ 
+     def ordered(self, items: Mapping[str, str]) -> dict[str, str]:
+         """Render order: system keys first, then governed, then the rest; each group sorted."""
+--- a/cmapi/src/cmapi/core/pipeline.py
++++ b/cmapi/src/cmapi/core/pipeline.py
+@@ -418,6 +418,10 @@
+             labels, anns = filled["label"], filled["annotation"]
+         labels = self.cfg.metadata.merge_patch(cur_l, labels)
+         anns = self.cfg.metadata.merge_patch(cur_a, anns)
++        if plugin == "metadata" and refusal is None and labels == cur_l and anns == cur_a:
++            # A write of .../metadata changes metadata. With none changed, a plan would still render an outdated tier again
++            # (#710) and be a request of the metadata plugin that changes only the quota.
++            raise Problem.unprocessable("no-change", "The request changes no label or annotation")
+ 
+         try:
+             old_tier = (prev_ns or {}).get("metadata", {}).get("labels", {}).get("cmapi.net/tier")
+@@ -429,11 +433,19 @@
+             tier = body.get("tier") or old_tier or "small"
+             quota, limits = body.get("quota"), body.get("limitRange")
+             sent_named = bool(body.get("tier"))
+-            if body.get("sizes") is not None:
++            sizing = body.get("sizes") is not None
++            held_limits = objects_of(prev_files, "LimitRange") if custom_before else []
++            held_sizes = old_quota or {}
++            if sizing:
++                if len(quotas) > 1:
++                    raise several_quotas(ns, quotas, kept=quotas_kept(quotas, ns))
+                 # PUT or PATCH .../quota: the sizable values, the whole set or merged over Git's, decide the tier.
++                # Merged over the bounds that Git's quota enforces: a quota that bounds CPU by `cpu`, alone or tighter than
++                # its `requests.cpu` (an adopted one), keeps that bound when the request names another key (binding_hard).
++                held_sizes = binding_hard(old_quota)
+                 tier, quota = self._sized_tier(env, body["sizes"], replace=bool(body.get("replaceSizes")),
+-                                               held=old_quota or {}, custom_before=custom_before, quota_doc=old_rq,
+-                                               limit_ranges=objects_of(prev_files, "LimitRange"))
++                                               held=held_sizes, custom_before=custom_before, quota_doc=old_rq,
++                                               limit_ranges=held_limits)
+                 sent_named = True
+             # A change that sends a tier to a namespace whose Namespace has no tier label moves it too; only the default
+             # ("small", for a change that sends none) does not. A create is not a move (its documented answers have no such 409).
+@@ -443,7 +455,7 @@
+             # <ns>-quota, a lone one too. With several, the plan cannot tell which one a request means, and when none is
+             # cmapi's own it keeps them all, so a change of the quota, the tier or (then) the limits is refused. A PUT of the
+             # limits that sends none still changes them: it removes every override.
+-            changes_quota = action == "create" or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
++            changes_quota = action == "create" or sizing or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
+             quotas_held = quotas_kept(quotas, ns, changes_quota=changes_quota, existing_custom=custom_before)
+             if len(quotas) > 1 and (quota or moved or (quotas_held and (limits or body.get("replaceLimits")))):
+                 raise several_quotas(ns, quotas, kept=quotas_held)
+@@ -475,12 +487,16 @@
+                     expires = p.new_date
+                 exp_facts = p.facts()
+             resolved = self.cfg.tiers.resolve(env, tier)
++            if "replaceLimits" in body and not resolved.custom:
++                # PUT or PATCH .../limitrange, an empty one too: a named tier has no override to set or remove, and the
++                # empty PUT would otherwise count as a change of the limits and render over an adopted quota.
++                raise TierError("limits-with-named-tier", f"Tier {tier} fixes its container limits", tier=tier)
+             # The custom values that Git holds: the sizable keys, and each key that the objects name as beyond the tier.
+             # A change merges the request over them, key by key, so a change of one label keeps the approved sizes (#214).
+             approved: dict[str, str] = {}
+-            if custom_before and old_quota:
+-                approved = {**{k: v for k, v in old_quota.items() if k in self.cfg.tiers.sizable},
+-                            **self.cfg.tiers.rendered_overrides(old_rq, objects_of(prev_files, "LimitRange"))}
++            if custom_before:
++                approved = {**{k: v for k, v in held_sizes.items() if k in self.cfg.tiers.sizable},
++                            **self.cfg.tiers.rendered_overrides(old_rq, held_limits)}
+             if resolved.custom and custom_before:
+                 quota = {**{k: v for k, v in approved.items() if not k.startswith("limitRange.")}, **(quota or {})}
+                 # A PUT of the limits replaces the overrides: what it leaves out goes back to the tier's value.
+@@ -527,6 +543,8 @@
+         if action != "create":
+             metadata_diff = self.cfg.metadata.metadata_diff(metadata_of(prev_ns), metadata_of(namespace_doc(files)), sent)
+             findings = [*findings, *self._environment_moved(cluster_id, ns, prev_ns, env)]
++        if plugin == "metadata":
++            findings = [*findings, *self._beside_metadata(cluster_id, ns, changes)]
+         if action == "update" and (reason is None or submitted_by is not None):
+             # A PATCH, whose body can add a key: the expiry calls (reason expiration:...) cannot, so they get no finding. An
+             # operation's request is decided as its starter's own PATCH would be, so it carries the finding, and the warning
+@@ -657,6 +675,22 @@
+             return []
+         return [Finding("cmapi", "environment_moved", folder(cluster_id, ns) + "namespace.yaml",
+                         f"Git holds the environment {held} and the cluster is now {env}: this change writes {env}",
++                        "warning")]
++
++    def _beside_metadata(self, cluster_id: str, ns: str, changes: Mapping[str, str]) -> list[Finding]:
++        """A warning when a write of .../metadata changes a file beside namespace.yaml: every plan renders the folder again,
++        so the quota and the limits of a tier-outdated namespace change with the label (#710). docs/02, "Changing a tier":
++        "the approval rules apply as for any quota change". A policy that auto-approves the metadata plugin by its key
++        classes (the reference team-metadata, in every environment) reads nothing of the quota; the warning stops it
++        (ApprovalRules._auto, the `warnings` guard), and the environment's own approval decides (review of #908)."""
++        namespace_file = folder(cluster_id, ns) + "namespace.yaml"
++        others = sorted(path for path in changes if path != namespace_file)
++        if not others:
++            return []
++        names = ", ".join(path.removeprefix(folder(cluster_id, ns)) for path in others)
++        return [Finding("cmapi", "objects_rendered_again", others[0],
++                        f"This change of labels or annotations also changes {names}: the plan renders the namespace's other "
++                        "objects again, such as the quota of a tier that the catalog changed. No auto-approval covers it",
+                         "warning")]
+ 
+     def _held_key_findings(self, cluster_id: str, sources: Mapping[str, str], labels: Mapping[str, str],
+--- a/cmapi/src/cmapi/plugins/namespaces/reads.py
++++ b/cmapi/src/cmapi/plugins/namespaces/reads.py
+@@ -44,14 +44,27 @@
+         return self.cache is not None and not self.cache.kind_stale(kind)[0]
+ 
+ 
++def require_read(c: AppContext, who: Identity, cluster_id: str) -> None:
++    """objects:read where the cluster is: in its environment. A cluster that is imported with no clusters.yaml entry has no
++    environment, so no role that is limited to environments covers it, and only an unlimited one reads its namespaces, as
++    POST /api/v1/clusters/{id}:probe decides for it (routers/me.py). Before, such a cluster skipped the check, and a role
++    limited to dev read its live objects and its folder in Git (review of #908, H1)."""
++    env = c.registry.get(cluster_id).environment
++    if env is not None:
++        c.cfg.roles.require(who, "objects:read", env)
++    elif not c.cfg.roles.allowed(who, "objects:read", ""):
++        raise Problem.forbidden(f"{cluster_id} has no clusters.yaml entry, so it is in no environment: your roles grant "
++                                "objects:read only in some environments, and only a role that is not limited reads it",
++                                code="environment-forbidden")
++
++
+ def read_namespace(c: AppContext, who: Identity, cluster_id: str, ns: str) -> NamespaceRead:
+     """The namespace from Git and the cluster, after the caller's objects:read in the cluster's environment (the route's
+     permission, checked there as GET .../namespaces/{ns} checks it). Git answers 502 git-unavailable, or 409 folder-not-utf8 or
+     folder-not-yaml for a folder that no plan could read either (Pipeline.read_folder)."""
+     st = c.registry.get(cluster_id)
+     env = st.policy.environment if st.policy else None
+-    if st.policy:
+-        c.cfg.roles.require(who, "objects:read", env)
++    require_read(c, who, cluster_id)
+     files, _ = c.pipeline.read_folder(cluster_id, ns)
+     try:
+         cache: WatchCache | None = c.registry.cache(cluster_id)
+--- a/cmapi/src/cmapi/plugins/namespaces/router.py
++++ b/cmapi/src/cmapi/plugins/namespaces/router.py
+@@ -20,6 +20,7 @@
+ from cmapi.core.rejections import record_warned, refusals
+ from cmapi.core.render.manifests import folder
+ from cmapi.core.views import request_view
++from cmapi.plugins.namespaces.reads import require_read
+ from cmapi.plugins.namespaces.state import sync_view
+ from cmapi.routers import (ClusterId, DryRun, NamespaceName, caller, ctx, delete_idempotency_key, idempotency_key, if_match,
+                            require, team_request)
+@@ -84,7 +85,15 @@
+     return key
+ 
+ 
+-def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any]) -> dict | None:
++def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any],
++            permission: str | None = None) -> dict | None:
++    """The caller's request for this Idempotency-Key as it is now, or None when the key is new.
++
++    `permission` is the route's, checked in the request's environment before anything of the request is answered. A replay
++    returns the request's current state (its events, approvals and pull request since the first answer), and the plan that
++    checks the permission of a first call never runs for it. So a caller whose roles no longer grant the write there gets the
++    403 of a first call, not the request (review of #908, H2). change_write sends it. Without it nothing is checked here:
++    _submit's recovery follows a plan that has just checked it."""
+     if key is None:
+         return None
+     with c.db.session() as s:
+@@ -92,6 +101,8 @@
+         row = repo.by_idempotency(who.sub, key)
+         if row is None:
+             return None
++        if permission:
++            c.cfg.roles.require(who, permission, row.env)
+         if row.idempotency_fingerprint != fingerprint(body):
+             raise Problem.conflict("idempotency-replay", "Idempotency-Key was used for a different request",
+                                    requestId=row.request_id)
+@@ -191,9 +202,7 @@
+     namespaces; `limit` caps the answer. `total` counts every match before the cap, and `facets.mnemonics` the
+     namespaces of each mnemonic. Each item's `sync` is `pending` when a request holds it and `unknown` otherwise: the
+     list reads no Git, so it compares nothing. With none of the three parameters the list is every namespace by name."""
+-    st = c.registry.get(cluster_id)
+-    if st.policy:
+-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
++    require_read(c, who, cluster_id)
+     cache = c.registry.cache(cluster_id)
+     live_fresh = not cache.kind_stale("Namespace")[0]
+     with c.db.session() as s:
+@@ -233,8 +242,7 @@
+     `drift` when a governed, extra or operator-only key differs (each in `driftedKeys`), `in-sync` when none does, and
+     `unknown` when the cluster's watch is not fresh."""
+     st = c.registry.get(cluster_id)
+-    if st.policy:
+-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
++    require_read(c, who, cluster_id)
+     files, _ = c.pipeline._read_folder(cluster_id, ns)
+     live, live_fresh = _live_namespace(c, cluster_id, ns)
+     if not files and live is None:
+@@ -394,7 +402,7 @@
+     plan is recorded under (the reason, else "update")."""
+     body = fingerprinted or raw
+     key = _idem(key, dry_run)
+-    replay = _replay(c, who, key, body)
++    replay = _replay(c, who, key, body, permission)
+     if replay:
+         require_if_match(etag, "change")              # a replay needs If-Match too (#495)
+         return replay
+--- a/cmapi/tests/core/test_approvals.py
++++ b/cmapi/tests/core/test_approvals.py
+@@ -444,3 +444,9 @@
+             verb(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
+         assert e.value.code == "self-approval" and "rebuilt from Git" in e.value.detail
+     assert led.approve(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
++
++
++def test_team_metadata_policy_requires_fresh_capacity(rules):
++    request = facts(plugin="metadata", action="update", keyClasses=["team"], capacityFresh=False)
++    result = rules.decide(request)
++    assert result.auto is None and result.auto_fallback == "capacity"
+--- a/cmapi/tests/core/test_metadata_stanzas.py
++++ b/cmapi/tests/core/test_metadata_stanzas.py
+@@ -221,3 +221,13 @@
+     assert keys.put_removals("label", git, {"company.net/lob": "x", "company.net/cl": "1", "team.company.net/role": "api"}) == {}
+     annotations = {"company.net/app-environment": "rnd", **OPTIONAL}
+     assert keys.put_removals("annotation", annotations, {}) == {k: None for k in OPTIONAL}
++
++
++def test_removing_a_legacy_key_uses_its_edit_class_for_approval(keys):
++    legacy = "/invalid"
++    assert keys.edit_rule("label", legacy)["removable"]
++    # classify alone, which change_facts used, calls it a team key: the class that team-metadata auto-approves.
++    assert keys.classify(legacy) == "team"
++    assert "disallowed" in keys.change_facts({legacy: "old"}, {}, existing=True)["keyClasses"]
++    # A key that a rule admits is classed as before.
++    assert keys.change_facts({"team.company.net/role": "api"}, {}, existing=True)["keyClasses"] == ["team"]
+--- a/cmapi/tests/service/test_namespace_subresources.py
++++ b/cmapi/tests/service/test_namespace_subresources.py
+@@ -314,3 +314,165 @@
+     assert missing.status_code == 404 and missing.json()["code"] == "object-not-found", missing.text
+     assert client.get(f"{ONE}/{path}").status_code == 401
+     assert client.get(f"{ONE}/{path}", headers=auth(keys, "vic", **VIEWER)).status_code == 200
++
++
++@pytest.mark.parametrize("path", [ONE, URL, *(f"{ONE}/{sub}" for sub in ("quota", "limitrange", "metadata", "expiration"))])
++def test_an_import_without_an_environment_requires_unrestricted_read(world, path):
++    from cmapi.core.authz import RolePolicy
++
++    client, ctx, _, _, _, keys = world
++    created(world)
++    ctx.cfg.roles = RolePolicy({"roles": {"dev-only": {"permissions": ["objects:read"], "environments": ["dev"]}}})
++    ctx.registry.get("CRC").policy = None
++    response = client.get(path, headers=auth(keys, "dev", roles=["dev-only"]))
++    assert response.status_code == 403 and response.json()["code"] == "environment-forbidden"
++    assert client.get(path, headers=auth(keys, "ola", **OLA)).status_code == 200
++
++
++def test_replaying_a_quota_request_checks_todays_environment_grant(world):
++    from cmapi.core.authz import RolePolicy
++
++    client, ctx, _, _, _, keys = world
++    etag = created(world)
++    headers = {**auth(keys, "ola", **OLA), "If-Match": f'"{etag}"'}
++    assert client.put(f"{ONE}/quota", json={"hard": MEDIUM}, headers=headers).status_code == 202
++    ctx.cfg.roles = RolePolicy({"roles": {"cmapi-requester": {"environments": ["rnd"]}}})
++    response = client.put(f"{ONE}/quota", json={"hard": MEDIUM}, headers=headers)
++    assert response.status_code == 403 and response.json()["code"] == "environment-forbidden"
++
++
++@pytest.mark.parametrize("keep_own", [False, True])
++@pytest.mark.parametrize("method", ["PUT", "PATCH"])
++def test_sizing_with_several_quotas_refuses_before_normalising(world, method, keep_own):
++    from test_multidoc_quota_250 import COMPUTE, EXTRA, one_file
++
++    created(world)
++    one_file(world, [EXTRA] if keep_own else [COMPUTE, EXTRA], keep_own=keep_own)
++    tag = get(world, "quota").json()["etag"]
++    r = write(world, method, "quota", {"hard": SMALL if method == "PUT" else {"pods": SMALL["pods"]}}, tag)
++    assert r.status_code == 409 and r.json()["code"] == "several-resource-quotas"
++
++
++def test_sizing_a_lone_adopted_quota_can_restore_the_current_named_tier(world):
++    from test_multidoc_quota_250 import COMPUTE, one_file
++
++    created(world)
++    one_file(world, [COMPUTE], keep_own=False)
++    tag = get(world, "quota").json()["etag"]
++    r = write(world, "PUT", "quota", {"hard": SMALL}, tag)
++    assert r.status_code == 200, r.text
++    hard = rendered(r.json(), RQ)["spec"]["hard"]
++    assert {k: hard[k] for k in SMALL} == SMALL
++
++
++def test_empty_limits_put_requires_custom_tier(world):
++    tag = created(world)
++    r = write(world, "PUT", "limitrange", {"limitRange": {}}, tag)
++    assert r.status_code == 422 and r.json()["errors"][0]["code"] == "limits-with-named-tier"
++
++
++def test_quota_sizing_preserves_approved_limits_when_the_quota_is_missing(world):
++    _, _, git, _, _, _ = world
++    created(world, {**NS, "tier": "custom", "quota": SIZES, "limitRange": LIMITS})
++    del git.branches["main"][f"clusters/CRC/namespaces/{NAME}/{RQ}"]
++    git._sha("main")
++    r = write(world, "PUT", "quota", {"hard": SMALL}, get(world, "quota").json()["etag"])
++    assert r.status_code == 200, r.text
++    assert all("/limitrange-" not in path for path in r.json()["changes"])
++
++
++def test_equal_metadata_cannot_open_a_quota_only_rerender(world):
++    _, _, git, _, _, _ = world
++    created(world)
++    tree = git.branches["main"]
++    path = f"clusters/CRC/namespaces/{NAME}/{RQ}"
++    rq = yaml.safe_load(tree[path])
++    rq["spec"]["hard"]["requests.cpu"] = "6"
++    tree[path] = yaml.safe_dump(rq)
++    git._sha("main")
++    tag = get(world, "metadata").json()["etag"]
++    r = write(world, "PATCH", "metadata", {"labels": {"cmapi.net/team": "payments"}}, tag)
++    assert r.status_code == 422 and r.json()["code"] == "no-change"
++
++
++def test_sizing_to_a_named_tier_keeps_its_tier_change_approval(world):
++    from cmapi.core.expression import Expression
++
++    _, ctx, _, _, _, _ = world
++    tag = created(world)
++    ctx.cfg.approvals.thresholds.append((Expression('tierChange == "up"'), {"add": 1, "group": "approver-platform"}))
++    r = write(world, "PUT", "quota", {"hard": MEDIUM}, tag, dry_run=False)
++    assert r.status_code == 202, r.text
++    assert r.json()["status"] == "pending_approval"
++    assert any('tierChange' in reason for reason in r.json()["approval"]["reasons"])
++
++
++@pytest.mark.parametrize("cpu", [{"cpu": "4"}, {"cpu": "4", "requests.cpu": "8"}])
++def test_a_pods_patch_preserves_the_binding_cpu_in_git(world, cpu):
++    from test_multidoc_quota_250 import one_file, quota
++
++    created(world)
++    one_file(world, [quota("compute", {**cpu, "requests.memory": "16Gi", "pods": "50"})], keep_own=False)
++    tag = get(world, "quota").json()["etag"]
++    r = write(world, "PATCH", "quota", {"hard": {"pods": "60"}}, tag)
++    assert r.status_code == 200, r.text
++    hard = rendered(r.json(), RQ)["spec"]["hard"]
++    assert hard["requests.cpu"] == "4" and hard["pods"] == "60"
++
++
++def outdated(world) -> str:
++    """The namespace with a quota that the catalog has outgrown: Git holds 6 cores where tier small now gives 8, so the next
++    plan renders the tier again and raises it (#710). The namespace's etag."""
++    _, _, git, _, _, _ = world
++    created(world)
++    path = f"clusters/CRC/namespaces/{NAME}/{RQ}"
++    rq = yaml.safe_load(git.branches["main"][path])
++    rq["spec"]["hard"]["requests.cpu"] = "6"
++    git.branches["main"][path] = yaml.safe_dump(rq)
++    git._sha("main")
++    return get(world, "metadata").json()["etag"]
++
++
++def needs_a_person(ctx) -> None:
++    """A change needs one approver in the cluster's environment, as in qa, uat and prod of the reference rules."""
++    ctx.cfg.approvals.environments[ctx.registry.get("CRC").environment]["change"] = 1
++
++
++TEAM_KEY = {"labels": {"app.ephico2real.com/component": "api"}}
++
++
++def test_a_metadata_change_that_renders_the_tier_again_is_approved_as_a_quota_change(world):
++    """docs/02, "Changing a tier": "the approval rules apply as for any quota change". The reference team-metadata policy
++    auto-approves team keys in every environment; it must not approve the quota that the same plan raises."""
++    _, ctx, _, _, _, _ = world
++    tag = outdated(world)
++    needs_a_person(ctx)
++    r = write(world, "PATCH", "metadata", TEAM_KEY, tag)
++    assert r.status_code == 200, r.text
++    plan = r.json()
++    assert rendered(plan, RQ)["spec"]["hard"]["requests.cpu"] == "8" and any(p.endswith(RQ) for p in plan["changes"])
++    approval = plan["approval"]
++    assert approval["auto"] is None and approval["autoFallback"] == "warnings", approval
++    assert sum(slot["count"] for slot in approval["slots"]) == 1, approval
++    assert [f["severity"] for f in plan["findings"] if f["rule"] == "objects_rendered_again"] == ["warning"], plan["findings"]
++
++
++def test_a_team_key_change_alone_is_still_approved_by_the_metadata_policy(world):
++    """The other side of the guard: with the tier up to date the plan changes namespace.yaml only, and team-metadata decides."""
++    _, ctx, _, _, _, _ = world
++    tag = created(world)
++    needs_a_person(ctx)
++    r = write(world, "PATCH", "metadata", TEAM_KEY, tag)
++    assert r.status_code == 200, r.text
++    plan = r.json()
++    assert list(plan["changes"]) == [f"clusters/CRC/namespaces/{NAME}/namespace.yaml"], plan["changes"]
++    assert plan["findings"] == [] and plan["approval"]["auto"] == "auto:team-metadata", plan["approval"]
++
++
++def test_a_null_map_in_a_metadata_patch_is_a_map_left_out(world):
++    """The contract's own example of MetadataPatch sends `annotations: null` for "no annotations in this patch", as the
++    namespace PATCH always read it: it must not come to mean the removal of every annotation."""
++    tag = created(world)
++    r = write(world, "PATCH", "metadata", {**TEAM_KEY, "annotations": None}, tag)
++    assert r.status_code == 200, r.text
++    assert r.json()["metadataDiff"]["annotations"] == {}, r.json()["metadataDiff"]
+--- a/cmapi-portal-ui/src/portal/QuotasTab.tsx
++++ b/cmapi-portal-ui/src/portal/QuotasTab.tsx
+@@ -38,7 +38,6 @@
+ type State = (typeof ATTENTION)[number][0];
+ const LETTERS = "abcdefghijklmnopqrstuvwxyz".split("");
+ const SEARCH_DELAY_MS = 300;
+-const CUSTOM = "custom";
+ /** The answers that say the etag of a change is not the folder's now (docs/04, If-Match): read the namespace again. */
+ const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
+ const outdated = (o: Outcome<unknown>): boolean => o.state === "refused" && PRECONDITION.has(o.code);
+@@ -299,8 +298,8 @@
+           row={shown}
+           config={config}
+           catalog={catalog.state === "ok" ? catalog.data : null}
+-          canChange={me.state === "ok" && me.data.access.permissions.includes(PATCH_NAMESPACE)}
+-          canSize={me.state === "ok" && me.data.access.permissions.includes(PATCH_QUOTA)}
++          canChange={me.state === "ok" && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
++          canSize={me.state === "ok" && grantsIn(me.data.access, PATCH_QUOTA, shown.env)}
+           canProtect={me.state === "ok" && operatorIn(me.data, shown.env) && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
+           onOpen={(id) => open("workflow", { request: id })}
+         />
+@@ -415,8 +414,9 @@
+   row: QuotaRow;
+   config: TabProps["config"];
+   catalog: TierCatalog | null;
++  /** The caller may move the namespace to a named tier (PATCH .../namespaces/{ns}) in its environment. */
+   canChange: boolean;
+-  /** The caller may set custom sizes (PATCH .../quota); without it the change form offers the named tiers only. */
++  /** The caller may set custom sizes (PATCH .../quota) in its environment. The form offers what either grant allows. */
+   canSize: boolean;
+   /** An operator in the namespace's environment who may change it (#366): the protection control is shown. */
+   canProtect: boolean;
+@@ -466,7 +466,7 @@
+           <Small>{`GET /api/v1/clusters/${row.clusterId}/namespaces/${row.name}/quota · ETag ${etag ?? "—"} · ResourceQuota and LimitRange for tier ${row.tier ?? "—"} live in the namespace folder in Git.`}</Small>
+         </Panel>
+       </GridItem>
+-      {canChange && (
++      {(canChange || canSize) && (
+         <GridItem md={12} lg={6}>
+           <Panel title={`Change quota · ${row.name}`} pill={<Pill>{`${row.env ?? "—"} · ${row.clusterId}`}</Pill>}>
+             {row.openRequest ? (
+@@ -479,7 +479,7 @@
+             ) : etag === null ? (
+               quota.state === "loading" ? <span role="status">Loading the quota…</span> : null
+             ) : (
+-              <ChangeForm row={row} etag={etag} config={config} catalog={catalog} canSize={canSize} reread={reread} />
++              <ChangeForm row={row} etag={etag} config={config} catalog={catalog} canChange={canChange} canSize={canSize} reread={reread} />
+             )}
+           </Panel>
+         </GridItem>
+@@ -554,9 +554,10 @@
+   };
+ }
+ 
+-function ChangeForm({ row, etag, config, catalog, canSize, reread }: { row: QuotaRow; etag: string; config: TabProps["config"]; catalog: TierCatalog | null; canSize: boolean; reread: () => void }) {
++function ChangeForm({ row, etag, config, catalog, canChange, canSize, reread }: { row: QuotaRow; etag: string; config: TabProps["config"]; catalog: TierCatalog | null; canChange: boolean; canSize: boolean; reread: () => void }) {
+   const env = row.env ?? "";
+-  const tiers = tiersOf(catalog, row.env).filter((t) => canSize || !t.custom);
++  // Each choice is one write: a named tier is the namespace's PATCH (namespaces:write), custom sizes the quota's (quotas:write).
++  const tiers = tiersOf(catalog, row.env).filter((t) => (t.custom ? canSize : canChange));
+   const bounds = boundsOf(catalog, row.env);
+   const current = sizesOf(row);
+   const [size, setSize] = useState(row.tier ?? "");
+@@ -576,18 +577,21 @@
+   const plan = usePatchPlan(planned);
+   const submit = useSubmitPatch();
+ 
+-  const custom = size === CUSTOM;
+-  const named = tiers.find((t) => t.name === size && !t.custom);
++  // The choice in force is always one that is offered: the namespace's own tier when the caller may choose it, else the first.
++  const selected = tiers.find((t) => t.name === size) ?? tiers[0];
++  const custom = selected?.custom === true;
++  const named = custom ? undefined : selected;
+   const newCpu = custom ? parseFloat(cpuRaw) : named?.cpu ?? NaN;
+   const newMem = custom ? parseFloat(memRaw) : named?.memory ?? NaN;
+   const newPods = custom ? current.pods[1] : named?.pods ?? null;
+-  const same = newCpu === current.cpu[1] && newMem === current.memory[1] && newPods === current.pods[1];
++  // A named tier other than the namespace's is a change at equal sizes too: the move from custom drops its overrides (D2).
++  const same = (custom || named?.name === row.tier) && newCpu === current.cpu[1] && newMem === current.memory[1] && newPods === current.pods[1];
+   // A tier is the namespace's PATCH; custom sizes are the PATCH of its quota (story #22), a merge patch over the values that Git
+   // holds, so pods keeps its value. The API puts the namespace on the tier that the sizes equal, else on custom.
+   const change: PlannedChange = custom
+     ? { clusterId: row.clusterId, ns: row.name, etag, target: "quota",
+         body: { hard: { "requests.cpu": cpuRaw.trim(), "requests.memory": `${memRaw.trim()}Gi` }, justification: why || null } }
+-    : { clusterId: row.clusterId, ns: row.name, etag, body: { tier: size, justification: why || null } };
++    : { clusterId: row.clusterId, ns: row.name, etag, body: { tier: named?.name, justification: why || null } };
+   const body = change.body;
+   // The key's fingerprint is the request: where and the body. If-Match is its precondition, so the same body sent again on
+   // a newer etag keeps its key, as the API's replay compares the body only (cmapi/src/cmapi/plugins/namespaces/router.py).
+@@ -636,7 +640,7 @@
+   const sizes: Choice[] = tiers.map((t) => ({
+     label: t.name,
+     sub: t.custom ? "set cpu and memory" : `${t.cpuText} cores · ${t.memoryText}${t.name === row.tier ? " · current" : ""}`,
+-    on: t.name === size,
++    on: t.name === selected?.name,
+     pick: () => edit(setSize)(t.name)
+   }));
+   if (!tiers.length) return <Empty>{`The catalog has no tier for ${env || "this namespace's environment"}.`}</Empty>;
+--- a/cmapi-portal-ui/tests/api/portal.test.mjs
++++ b/cmapi-portal-ui/tests/api/portal.test.mjs
+@@ -2490,6 +2490,41 @@
+     await context.close();
+   });
+ 
++  await check("Quota controls use the two write grants in the namespace's environment", async () => {
++    // A named tier is the namespace's PATCH (namespaces:write) and custom sizes the quota's (quotas:write): a grant held only
++    // in another environment offers nothing here (docs/14, "environments"; review of #908, M6).
++    for (const quotaOnly of [false, true]) {
++      const row = { ...target, tier: "custom" };
++      const { context, page } = await quotaFresh({ quotas: [row] });
++      const me = SAMPLES.operations.core_me.response.body;
++      const read = ["objects:read", "clusters:read"];
++      const roles = [
++        { role: "local", permissions: [...read, quotaOnly ? "quotas:write" : "namespaces:write"], environments: [row.env] },
++        { role: "elsewhere", permissions: [quotaOnly ? "namespaces:write" : "quotas:write"], environments: ["rnd"] }
++      ];
++      api.state.answers.push({ route: "GET /api/v1/me", status: 200,
++        body: { ...me, access: { roles, permissions: [...read, "quotas:write", "namespaces:write"] } } });
++      await manage(page, row);
++      const choices = changeCard(page).getByRole("group", { name: "New size" });
++      await choices.waitFor();
++      assert.equal(await choices.getByRole("button", { name: /^custom/ }).count(), Number(quotaOnly));
++      assert.equal(await choices.getByRole("button", { name: /^medium/ }).count(), Number(!quotaOnly));
++      assert.equal(await changeCard(page).getByLabel("requests.cpu (cores)").count(), Number(quotaOnly));
++      await context.close();
++    }
++  });
++
++  await check("An explicit named tier move can drop overrides even at the same size", async () => {
++    // D2: a custom namespace whose sizes equal a named tier moves to it with the namespace PATCH and `tier` (review of #908, M8).
++    const row = { ...target, tier: "custom" };
++    const { page, context } = await quotaFresh({ quotas: [row] });
++    await manage(page, row);
++    const plan = page.waitForRequest((req) => req.method() === "PATCH" && req.url().includes("?dryRun=true"));
++    await planOf(page, "small");
++    assert.deepEqual((await plan).postDataJSON(), { tier: "small", justification: null });
++    await context.close();
++  });
++
+   await check("12 Quotas change: custom sizes within the catalog's bounds; a lock opens its request; a viewer has no change form", async () => {
+     {
+       const { context, page, errors } = await quotaFresh();
+--- a/docs/14-authorization.md
++++ b/docs/14-authorization.md
+@@ -178,11 +178,11 @@
+ 
+ | Route group | Where the environment comes from | Source |
+ |---|---|---|
+-| Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:1123`, `:716`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1123`, #762) |
+-| Read the namespaces of a cluster | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/router.py:196`, `:237` |
+-| Read one namespace's quota, limits, metadata or expiry | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/reads.py:54` |
++| Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:1157`, `:750`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1157`, #762) |
++| Read the namespaces of a cluster | The cluster's environment. A cluster that is imported with no `clusters.yaml` entry has none: only a role that is not limited to environments reads it, and a limited one gets 403 `environment-forbidden` | `cmapi/src/cmapi/plugins/namespaces/router.py:205`, `:245` |
++| Read one namespace's quota, limits, metadata or expiry | The cluster's environment, by the same rule | `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
+ | Change one namespace's quota or limits (`quotas:write`), or its metadata (`namespaces:write`) | The cluster's environment, for the route's own permission: the plan checks it there (`Pipeline.plan_namespace`, `permission`), so a role that grants `quotas:write` only in rnd cannot size a dev namespace | `cmapi/src/cmapi/core/pipeline.py:367` |
+-| List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:833` |
++| List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:867` |
+ | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:124`, `:137`, `:151` |
+ | Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:176`, `:216`, `:243`, `:276`, `:310` |
+ | Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:136` |
+@@ -336,7 +336,7 @@
+ | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:113-119` |
+ | A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:98-102`; `problem_docs.py:114` |
+ 
+-Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:64-68`, `pipeline.py:997`, `approvals.py:493-495`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`ApprovalLedger.for_request`, `cmapi/src/cmapi/core/approvals.py:386-392`, which `RequestRepo.ledgers` and the local reference app both call, #809; `approvals.py:490-492`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:74-90`, `views.py:29-31`).
++Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:64-68`, `pipeline.py:1031`, `approvals.py:493-495`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`ApprovalLedger.for_request`, `cmapi/src/cmapi/core/approvals.py:386-392`, which `RequestRepo.ledgers` and the local reference app both call, #809; `approvals.py:490-492`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:74-90`, `views.py:29-31`).
+ 
+ With `onBehalfOf`, cmapi trusts the tool to name the person. The directory proves that the person exists and is enabled. It does not prove that the person signed in.
+ 
+--- a/docs/18-configuration.md
++++ b/docs/18-configuration.md
+@@ -909,7 +909,7 @@
+ | `usage` | On a change of an existing namespace's quota: `ok`, `insufficient-data` (no usage source, or under 80% of the window's samples) or `unavailable` (Thanos did not answer, or the cluster's import check found the reader without its own Thanos grants, #724). The shipped rule adds approver-platform on `usage == "unavailable"`. If the active policy has no matching usage threshold that adds that group, the planner supplies one platform slot (#310) | `plan_usage`, `capacity/usage.py` |
+ | `capacity`, `capacityFresh` | `fits`, `warn`, `exceeded` or `unknown`, and whether the data is fresh. `unknown`, not fresh, when the cluster has neither `simulatedCapacity` nor fresh counted node allocatable, no watch cache, ResourceQuotas not listed yet, ResourceQuota reads refused (401 or 403), or a ResourceQuota watch with no good read for 30 minutes (#393). What is committed comes from the cluster's quota ledger: per namespace the smallest unscoped managed quota, scoped quotas left out (#302). The check adds the capacity that open requests hold (`capacity_reservations`, #62): each request with an increase holds it from submit until it leaves the holding states, and a hold stops counting once the ledger shows its quota. Submit checks again under the cluster's lock and takes the hold in the same transaction, so a request that fit when planned but not beside a hold taken since is refused (`exceeded`) or decided on the new answer; the last `:approve` and a `:retry` from `failed` check again and answer 422 `capacity-exceeded` when the request no longer fits | `core/capacity_backend.py`, `core/capacity_ledger.py` |
+ | `namespaceAgeDays`, `pods`, `pvcs`, `protected` | The namespace for a delete | `Pipeline.plan_delete` |
+-| `keyClasses`, `sensitiveKeyChanged` | The classes of the changed keys, and a change of a `sensitiveKeys` key | `MetadataKeys.change_facts` |
++| `keyClasses`, `sensitiveKeyChanged` | The classes of the changed keys, and a change of a `sensitiveKeys` key. A changed key that no rule admits as that label or annotation, or in that spelling (`x-cmapi-edit` `removable`: a request can only remove it), adds `disallowed`, so a policy with `match.keyClasses: [team]` does not cover its removal | `MetadataKeys.change_facts` |
+ | `expirationAction`, `expirationBeyondLimits` | The expiry change, and whether it is past `maxLifetimeDays` or is `:makePermanent` | `plugins/expiration/rules.py` |
+ | `beyondTier` | A custom-tier value differs from the tier | `Pipeline.plan_namespace` |
+ | `beyondTierKeys` | The keys that differ | `Pipeline.plan_namespace` |
+@@ -966,7 +966,7 @@
+ | `beyond-tier` | The request has a value beyond the tier, and the policy lacks `match.beyondTier: true` |
+ | `rules-added-approvers` | A namespace pattern or a threshold added an approver |
+ | `capacity` | A create or a change of a namespace or quota lacks the capacity answer `fits` on fresh data |
+-| `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode) |
++| `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode). A write of `.../metadata` that also changes another file of the folder has cmapi's own `objects_rendered_again`: the plan renders the quota of a tier-outdated namespace again (#710), and that change is approved as a quota change, not by a metadata policy |
+ | `team-allowance` | The team reached `maxPerTeamPerDay` |
+ 
+ The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`.
+--- a/docs/21-usage-from-thanos.md
++++ b/docs/21-usage-from-thanos.md
+@@ -115,9 +115,9 @@
+ 
+ | Rule | API group and resources | Verbs | Why cmapi needs it |
+ |---|---|---|---|
+-| 1 (`examples/baseline/cmapi-reader-rbac.yaml:23-25`) | core: `namespaces`, `nodes`, `resourcequotas`, `limitranges`, `serviceaccounts` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:428`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:703`). `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`). The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:796-806`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
++| 1 (`examples/baseline/cmapi-reader-rbac.yaml:23-25`) | core: `namespaces`, `nodes`, `resourcequotas`, `limitranges`, `serviceaccounts` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:428`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:703`). `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`). The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:830-840`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
+ | 2 (`examples/baseline/cmapi-reader-rbac.yaml:26-28`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:328-334`) |
+-| 3 (`examples/baseline/cmapi-reader-rbac.yaml:29-31`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | get, list, watch | The adoption plan lists a namespace's RoleBindings in the same count: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:796-806`). No code reads the other three today |
++| 3 (`examples/baseline/cmapi-reader-rbac.yaml:29-31`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | get, list, watch | The adoption plan lists a namespace's RoleBindings in the same count: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:830-840`). No code reads the other three today |
+ | 4 (`examples/baseline/cmapi-reader-rbac.yaml:32-34`) | `security.openshift.io`: `securitycontextconstraints` | get, list, watch | No code reads it today |
+ | 5 (`examples/baseline/cmapi-reader-rbac.yaml:35-37`) | `user.openshift.io`: `users`, `groups`, `identities` | get, list, watch | The identity check reads `users/~`, which every authenticated user may read (`cmapi/src/cmapi/core/clients/kube.py:273-275`); no code lists the others today |
+ | 6 (`examples/baseline/cmapi-reader-rbac.yaml:38-40`) | `quota.openshift.io`: `clusterresourcequotas` | get, list, watch | No code reads it today |
+@@ -221,7 +221,7 @@
+   the user-workload Prometheus and the Thanos Ruler, which CRC reported at 86400 seconds beside the platform's 1296000
+   (`docs/reviews/2026-12-01-issue-763/README.md`, D1).
+ - **A namespace create never queries Thanos.** Only a quota change on an existing namespace reads usage
+-  (`cmapi/src/cmapi/core/pipeline.py:555-562`). A test creates a namespace on PostgreSQL with `usage.source: thanos` and both
++  (`cmapi/src/cmapi/core/pipeline.py:573-580`). A test creates a namespace on PostgreSQL with `usage.source: thanos` and both
+   grants missing: it is auto-approved, reaches `synced`, and makes no monitoring call; the quota change after it plans with
+   usage `unavailable` (`cmapi/tests/service/test_reader_thanos_grants_724.py:428-470`).
+ 
+--- a/docs/citations.lock.json
++++ b/docs/citations.lock.json
+@@ -598,7 +598,10 @@
+  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
+   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1123-1123": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1031-1031": [
++  "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
++ ],
++ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1157-1157": [
+   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
+  ],
+  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|204-211": [
+@@ -620,15 +623,12 @@
+  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|387-387": [
+   "        operator = self.cfg.roles.is_operator(who, env)"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|716-716": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|750-750": [
+   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|833-833": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|867-867": [
+   "        self.cfg.roles.require(who, ADOPT_PERMISSION, env)"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|997-997": [
+-  "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
+- ],
+  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|114-114": [
+   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
+  ],
+@@ -695,14 +695,20 @@
+  "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|119-119": [
+   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/reads.py|54-54": [
+-  "        c.cfg.roles.require(who, \"objects:read\", env)"
++ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/reads.py|52-58": [
++  "    env = c.registry.get(cluster_id).environment",
++  "    if env is not None:",
++  "        c.cfg.roles.require(who, \"objects:read\", env)",
++  "    elif not c.cfg.roles.allowed(who, \"objects:read\", \"\"):",
++  "        raise Problem.forbidden(f\"{cluster_id} has no clusters.yaml entry, so it is in no environment: your roles grant \"",
++  "                                \"objects:read only in some environments, and only a role that is not limited reads it\",",
++  "                                code=\"environment-forbidden\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|196-196": [
+-  "        c.cfg.roles.require(who, \"objects:read\", st.policy.environment)"
++ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|205-205": [
++  "    require_read(c, who, cluster_id)"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|237-237": [
+-  "        c.cfg.roles.require(who, \"objects:read\", st.policy.environment)"
++ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|245-245": [
++  "    require_read(c, who, cluster_id)"
+  ],
+  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|70-70": [
+   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
+@@ -1731,7 +1737,7 @@
+   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
+   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
+  ],
+- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|555-562": [
++ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|573-580": [
+   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
+   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
+   "        usage_view, usage_facts = None, {}",
+@@ -1741,7 +1747,7 @@
+   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
+   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
+  ],
+- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|796-806": [
++ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|830-840": [
+   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
+   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
+   "        cannot be read is null (not known), never 0.\"\"\"",

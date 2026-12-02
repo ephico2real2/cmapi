@@ -705,10 +705,10 @@
   "                                code=\"environment-forbidden\")"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|205-205": [
-  "    require_read(c, who, cluster_id)"
+  "    list reads no Git, so it compares nothing. With none of the three parameters the list is every namespace by name.\"\"\""
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|245-245": [
-  "    require_read(c, who, cluster_id)"
+  "    st = c.registry.get(cluster_id)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|70-70": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"

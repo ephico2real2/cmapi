@@ -92,8 +92,9 @@ def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any],
     `permission` is the route's, checked in the request's environment before anything of the request is answered. A replay
     returns the request's current state (its events, approvals and pull request since the first answer), and the plan that
     checks the permission of a first call never runs for it. So a caller whose roles no longer grant the write there gets the
-    403 of a first call, not the request (review of #908, H2). change_write sends it. Without it nothing is checked here:
-    _submit's recovery follows a plan that has just checked it."""
+    403 of a first call, not the request (review of #908, H2). Every write route sends its own: change_write, the create,
+    the change and the delete of a namespace, and the adoption (N3). Without it nothing is checked here: _submit's recovery
+    follows a plan that has just checked it."""
     if key is None:
         return None
     with c.db.session() as s:
@@ -285,7 +286,7 @@ def create_namespace(cluster_id: ClusterId, body: NamespaceCreate,
     raw["expiresAt"] = body.expires_at.isoformat() if body.expires_at else None
     raw["clusterId"] = cluster_id     # in the fingerprint: one key on two clusters is two requests, not a replay
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, "namespaces:create")
     if replay:
         return replay
     with refusals(c, who, cluster_id, raw.get("namespace") or "", "create", dry_run=dry_run):
@@ -344,7 +345,7 @@ def update_namespace(cluster_id: ClusterId, ns: NamespaceName, body: NamespacePa
         if getattr(body, field) is not None:
             raw[field] = getattr(body, field)
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, "namespaces:write")
     if replay:
         require_if_match(etag, "change")              # a replay needs If-Match too, as the first request did (#495)
         return replay
@@ -373,7 +374,7 @@ def delete_namespace(cluster_id: ClusterId, ns: NamespaceName, dry_run: DryRun =
     another request holds the namespace the plan is still 200, and the delete is 409 `change-pending`."""
     raw = {"namespace": ns, "action": "delete", "clusterId": cluster_id}
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, "namespaces:write")
     if replay:
         require_if_match(etag, "delete")              # a replay needs If-Match too (#495)
         return replay

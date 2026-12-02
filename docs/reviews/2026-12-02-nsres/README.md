@@ -106,3 +106,33 @@ and answering 415 with Accept-Patch for every PATCH route is filed as a Low foll
 - The derived numbers of #251's quota view (the smallest `hard` of the unscoped quotas, `uninterpreted-key`): the read lists every
   ResourceQuota with its `hard` and whether it is scoped; the arithmetic is #251's.
 - 415 and Accept-Patch (D7): filed Low.
+
+## Review and ruling
+
+Write-path code, so two reviewers, neither of them the author. Reviewer 1 was Codex gpt-6.2-astra, on an export of head
+`73da66fd`: its report is `review/reviewer-1-codex.md` and its patch is `review/reviewer-1-codex-fix.diff`. It ran no test, because
+its sandbox refused `sysctl`. Reviewer 2 was Fable. It checked reviewer 1's patch against the design and the code, ran the
+tests, and wrote the final patch, `review/reviewer-2-fable-fix.diff`, against the same head. Its report went to the coordinator,
+and `review/reviewer-2-brief.md` is its brief. The coordinator accepted reviewer 2's rulings in full. Opus 5.5, the author,
+applied the patch unchanged, as commit "Review of #908: reviewer 2's patch (Fable), as the coordinator ruled". Every file the
+patch touches equals reviewer 2's copy, except `portal.test.mjs`, which also keeps main's `withoutProposed` lines.
+
+| Finding | Ruling | Outcome |
+|---|---|---|
+| H1, reads of an import with no clusters.yaml entry skip the environment check | Medium | Fixed in reviewer 2's patch |
+| H2, an Idempotency-Key replay returns the request without the route's permission in its environment | Low, security | Fixed in reviewer 2's patch (`_replay` takes the permission; `change_write` sends it, so `:extend`, `:set` and `:makePermanent` are covered too, as the coordinator decided) |
+| H3, the approval facts classify a removed legacy key by its prefix, not its edit class | Medium | Fixed in reviewer 2's patch |
+| H4, an empty metadata change on a tier-outdated namespace can re-render the quota under `team-metadata` | Medium | Fixed in reviewer 2's patch, together with N1 |
+| M1, sizes equal to the current named tier skip the several-quotas guard | Medium | Fixed in reviewer 2's patch |
+| M2, a pods-only PATCH ignores the binding `cpu` alias of an adopted quota | Medium | Fixed in reviewer 2's patch |
+| M3, a custom namespace with no quota loses its approved limits | Low | Fixed in reviewer 2's patch |
+| M4, null for a whole limit group, and null metadata maps | Rejected | Reviewer 2 rejected it and the coordinator accepted the ruling; reviewer 2's report gives the reason |
+| M5, an empty limits PUT on a named tier is not refused | Low | Fixed in reviewer 2's patch |
+| M6, the portal's quota controls use grants outside the cluster's environment | Medium | Fixed in reviewer 2's patch |
+| M7, the portal pairs a fresh ETag with the list's sizes and actions | Low | Not applied; filed in #921 |
+| M8, the portal's named-tier move from custom at equal sizes counts as no change | Low | Fixed in reviewer 2's patch |
+| N1, reviewer 2: a metadata write that renders the quota again can be auto-approved as a quota raise | High | Fixed in reviewer 2's patch (`_beside_metadata`: the plan carries a warning, so no auto-approval covers it) |
+| N2, reviewer 2: the citations of docs/14, docs/18 and docs/21 moved | | Relocated in reviewer 2's patch; `scripts/doc-citations.py --relocate`, `--write` and `--check` give 0 problems |
+| N3, added by the coordinator: the replay checks the permission on the other write routes too | Security, fixed in session | `_replay` takes the permission in `create_namespace` (`namespaces:create`), `update_namespace` and `delete_namespace` (`namespaces:write`) and `adopt` (`ADOPT_PERMISSION`). The tests are `test_replaying_a_namespace_patch_checks_todays_environment_grant` and `test_replaying_a_namespace_create_or_delete_checks_todays_environment_grant` (`test_namespace_subresources.py`), and `test_replaying_an_adoption_checks_todays_environment_grant` (`test_self_service_adoption_739.py`). Each fails before the change and passes after |
+
+The Low findings that were not applied are in #921.
