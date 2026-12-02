@@ -1,0 +1,136 @@
+#!/usr/bin/env python3
+"""The charts' tests can fail: each check of compare-plain.py and of kind-lib.sh that a drifted chart or a failed step must trip,
+given exactly that and shown to trip. No helm, no cluster: compare-plain.py's renders and kind-lib.sh's kind, kubectl and HTTP
+calls are replaced by fixed answers.
+
+usage: negative-controls.py. Needs PyYAML and bash. Exit 1 on any failure.
+"""
+import copy
+import importlib.util
+import pathlib
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import yaml
+
+HERE = pathlib.Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+_spec = importlib.util.spec_from_file_location("compare_plain", HERE / "compare-plain.py")
+parity = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(parity)
+
+CHART = "cmapi-database"
+PLAIN = [
+    {"apiVersion": "postgresql.cnpg.io/v1", "kind": "Cluster", "metadata": {"name": "cmapi-db", "namespace": "cmapi",
+                                                                        "annotations": {"argocd.argoproj.io/sync-wave": "-10"}},
+     "spec": {"instances": 1}},
+    {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "sample", "namespace": "cmapi", "annotations": {"a": "b"}}},
+]
+
+
+def rendered() -> list[dict]:
+    """PLAIN as its chart must render it: Helm's three labels on each object, resource-policy keep on the Cluster."""
+    objects = copy.deepcopy(PLAIN)
+    version = yaml.safe_load((ROOT / "helm" / CHART / "Chart.yaml").read_text())["version"]
+    labels = dict(zip(parity.HELM_LABELS, (f"{CHART}-{version}", "Helm", CHART)))
+    for o in objects:
+        o["metadata"]["labels"] = dict(labels)
+    objects[0]["metadata"]["annotations"]["helm.sh/resource-policy"] = "keep"
+    return objects
+
+
+class Parity(unittest.TestCase):
+    def failures(self, change=lambda objects: None) -> list[str]:
+        objects = rendered()
+        change(objects)
+        parity.failures.clear()
+        with patch.object(parity, "plain", return_value=copy.deepcopy(PLAIN)), patch.object(parity, "CHARTS", (CHART,)), \
+             patch.object(parity, "template", return_value=objects), patch("builtins.print"):
+            parity.compare("kind")
+        return list(parity.failures)
+
+    def test_the_chart_as_designed_passes(self):
+        self.assertEqual(self.failures(), [])
+
+    def test_an_object_declared_twice_fails(self):
+        self.assertTrue(self.failures(lambda objects: objects.append(copy.deepcopy(objects[1]))))
+
+    def test_a_database_that_uninstall_would_delete_fails(self):
+        self.assertTrue(self.failures(lambda objects: objects[0]["metadata"]["annotations"].pop("helm.sh/resource-policy")))
+
+    def test_keep_on_any_other_object_fails(self):
+        self.assertTrue(self.failures(lambda objects: objects[1]["metadata"]["annotations"].update({"helm.sh/resource-policy": "keep"})))
+
+    def test_a_missing_helm_label_fails(self):
+        self.assertTrue(self.failures(lambda objects: objects[1]["metadata"]["labels"].pop("helm.sh/chart")))
+
+    def test_a_helm_label_of_another_release_fails(self):
+        self.assertTrue(self.failures(lambda objects: objects[1]["metadata"]["labels"].update({"app.kubernetes.io/instance": "other"})))
+
+    def test_a_new_folder_of_an_environment_is_compared(self):
+        def render(*cmd: str) -> str:
+            out = pathlib.Path(cmd[-1])
+            for folder in ("components/cmapi", "environment", "environment/extra", "environment/realm"):
+                (out / folder).mkdir(parents=True)
+                (out / folder / "10.yaml").write_text(f"kind: ConfigMap\nmetadata: {{name: {folder.replace('/', '-')}}}\n")
+            return ""
+        with patch.object(parity, "run", side_effect=render):
+            names = sorted(o["metadata"]["name"] for o in parity.plain("crc"))
+        self.assertEqual(names, ["components-cmapi", "environment", "environment-extra"])
+
+    def test_refused_reads_what_helm_said_not_the_command(self):
+        failed = subprocess.CompletedProcess([], 1, stdout="", stderr="Error: something else")
+        with patch.object(parity.subprocess, "run", return_value=failed):
+            self.assertFalse(parity.refused("cmapi-database", "--set", "database.imageName=x", says="imageName"))
+            self.assertTrue(parity.refused("cmapi-database", "--set", "database.imageName=x", says="something else"))
+
+
+class KindLib(unittest.TestCase):
+    def bash(self, body: str, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", '. "$1"\n' + body, "kind-lib", str(HERE / "kind-lib.sh"), *args],
+                              capture_output=True, text=True, timeout=60)
+
+    def test_a_create_that_fails_deletes_no_cluster(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deleted = pathlib.Path(tmp) / "deleted"
+            done = self.bash('deleted=$2\nkind() { case "$1" in get) return 0;; create) return 1;; delete) touch "$deleted";; esac; }\nkind_up',
+                             str(deleted))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertFalse(deleted.exists(), "the run deleted a cluster it did not create")
+
+    def test_a_cluster_the_run_created_is_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            deleted = pathlib.Path(tmp) / "deleted"
+            # The create succeeds, then the next step (the kubeconfig's context) fails: the cluster is the run's, and goes.
+            done = self.bash('deleted=$2\nkind() { case "$1" in get|create) return 0;; delete) touch "$deleted";; esac; }\n'
+                             'kubectl() { echo other; }\nkind_up', str(deleted))
+            self.assertNotEqual(done.returncode, 0)
+            self.assertTrue(deleted.exists(), done.stdout + done.stderr)
+
+    def answers(self, status: str) -> int:
+        return self.bash('status=$2\nsleep() { :; }\n'
+                         'http_get() { if [ "$2" = cmapi-api ]; then echo 200; else printf \'%s\\n\' \'{"commit":"abc"}\' "$status"; fi; }\n'
+                         'api_answers cmapi abc', status).returncode
+
+    def test_the_front_door_must_answer_200_with_the_commit(self):
+        self.assertEqual(self.answers("200"), 0)
+        self.assertNotEqual(self.answers("503"), 0)
+
+
+class RestoreDrill(unittest.TestCase):
+    script = (ROOT / "deploy/tests/restore-test.sh").read_text()
+
+    def test_no_key_is_a_command_line_argument(self):
+        self.assertNotIn("--from-literal", self.script)
+
+    def test_the_restore_names_its_base_backup(self):
+        self.assertIn('--set-string "database.recovery.recoveryTarget.backupID=$BACKUP_ID"', self.script)
+
+    def test_a_kubectl_that_fails_is_not_nothing_left(self):
+        self.assertNotIn('left="$(', self.script)
+
+
+if __name__ == "__main__":
+    unittest.main()

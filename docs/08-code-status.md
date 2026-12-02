@@ -9,8 +9,8 @@ as code and tests, and nothing of it runs on a cluster yet.** What exists:
   validator, the cluster registry, the worker, an image and Helm charts (section 2);
 - the local application `examples/local` with its stand-ins (section 3).
 
-Not built: eight of the portal's nine tabs on the API (sign-in and the Requests tab are built, #204), the CLI and
-SDK, cmapi-capacity, and every plugin after the namespaces one. No cluster has run the service:
+Not built: eight of the portal's nine tabs on the API (sign-in and the Requests tab are built, #204), `cmapi login`
+(#892), cmapi-capacity, and every plugin after the namespaces one. No cluster has run the service:
 `CRC-BUILD-STATUS.md` records what has been measured and what has not.
 
 The Module catalog in [02-technical-design-v2.md](02-technical-design-v2.md#module-catalog) is the
@@ -62,7 +62,10 @@ This page summarises what the code tree holds today.
 | Usage analysis (#310) | `capacity/usage.py`, `capacity/thanos.py`, `capacity/verdicts.py`, `capacity/sweep.py`, `jobs/usage_sweep.py`, migration 0010 | Embedded mode (docs/01). A quota change's dry run and plan carry the namespace's live 14-day usage (now, 7-day average, p95, peak) from Thanos, cached 10 minutes, with the facts `usage` and `requestToPeakRatio`; Thanos not answering adds approver-platform. The worker's daily `usage_sweep` stores docs/03's verdicts quota-tight, idle, quota-oversized, requests-oversized, right-sized and insufficient-data, and `GET /api/v1/quotas` joins the latest. `capacity.yaml` `usage.source` is `none` by default, and then every plan and row says insufficient data. Not built: recommendations (phase 6), the other verdicts, the usage and analysis endpoints, partitions (`docs/reviews/2026-11-25-issue-310/`) |
 | Image | `cmapi/Containerfile` | Built locally; not pushed to a cluster |
 | Plain manifests | `deploy/manifests/` (`components/database-cnpg`, `components/cmapi`, `components/portal` for the front door (#226: nginx with the portal, the mockup and the proxy to the API, not yet run on a cluster), `environments/kind`, `environments/crc`), `deploy/render.sh`, `deploy/secrets.sh`, `deploy/kind-test.sh`, `deploy/tests/`, `docs/12-existing-postgresql.md` | The deployment path (#88): `deploy/kind-test.sh` exits 0 on a `cmapi-test` kind cluster against CNPG 1.30.1: api and worker Ready, the migrate environment over TLS, `/readyz` 200, `/api/v1/version` naming the built commit, a changed `cmapi-env` restarting both, the secrets cases green. On podman kind the NetworkPolicy is deleted first by the DNS failure, and the job's `np-reach-test.sh` measures it (`docs/reviews/2026-11-05-plain-manifests-test.md`). Not on CRC yet; `environments/crc/`, the bootstrap set and Argo CD are later pull requests |
-| Helm charts | `deploy/helm/cmapi`, `deploy/helm/cmapi-git` | Lint and render; never installed. **Not the deployment path**: the owner decided (2026-11-05) to deploy with plain YAML first (`deploy/manifests/<component>/`, `oc apply`) and to write charts later, one per independently running component under `helm/`, none for Keycloak or LDAP; these charts and their tests stay until the YAML replaces them |
+| Helm charts | `helm/cmapi-database`, `helm/cmapi-instance`, `helm/cmapi-api`, `helm/cmapi-worker`, `helm/cmapi-portal` (#28; `helm/README.md`) | One chart per component, none for Keycloak or LDAP, following the plain YAML: `helm/tests/compare-plain.py` holds `helm template` equal to `deploy/render.sh` for kind and CRC, object by object; site values generated from `deploy/manifests/environments/<site>/`, profiles for nonprod, staging and prod. Installed on kind as two instances with their own databases and Secrets (`helm/tests/kind-charts.sh`), images from GHCR by digest; not on CRC |
+| Database backup and restore | `helm/cmapi-database` (`database.backup`, `database.recovery`), `deploy/tests/restore-test.sh`, `docs/22-backup-and-restore.md` | WAL archive and daily base backup through the Barman Cloud Plugin v0.16.0; a restore from it under a new archive server name. Backed up, destroyed and restored on kind with the instance answering after (#28); not on CRC or a real S3 |
+| SDK and CLI | `cmapi-sdk/` (#28) | Generated from `cmapi/contract/openapi.json` by openapi-python-client 0.30.0 on a hashed lock, versioned with the contract (`tests/service/test_sdk_cli_28.py`); one CLI command per operation; the wheel is CI's `sdk` artifact. Not built: `cmapi login` (#892) |
+| Earlier charts | `deploy/helm/cmapi`, `deploy/helm/cmapi-git` | Lint and render; never installed; not the deployment path. Replaced by `helm/`; their removal, with the table of the guards each test moves to (the deployment design's ruling 3), is #894 |
 | Release script (`--atomic --cleanup-on-fail` unless `RELEASE_ATOMIC=false`), setup tools (`cmapi-tools git-bootstrap`, `realm-sync`) | `deploy/release-crc.sh`, `cmapi/src/cmapi/tools` | Setup tools run by the reviews against real Gitea and Keycloak in containers; the release script only with stubs; neither on a cluster |
 
 ### The architecture, as the portal mockup sees it
@@ -107,7 +110,7 @@ Three decisions differ from the text of `docs/01`, or add to it:
 
 The first run of the ruleset found #179 (BUG-48) in the document: each problem response other than 422 had two media types, the 200 of a dry run had no schema, the export had `application/json` beside `text/csv`, and `:revert` and the dry run of a change had no recorded sample. On the document of `b83391c` the lint reports 334 errors. The fix is in `core/docs.py`, and `cmapi/contract/accepted-breaking.txt` records the 113 removed media types.
 
-Not built: the `Sunset` header for a deprecated field, and the CLI and SDK that a release generates from the document.
+Not built: the `Sunset` header for a deprecated field. The SDK and the CLI are generated from the document (`cmapi-sdk/`, #28).
 
 ### The plugin switch: `plugins.yaml`
 
@@ -179,7 +182,7 @@ portal. The portal's image is the front door of the instance (`cmapi-portal-ui/C
 portal at `/` and the API's paths proxied to the API pods, on one origin, so CORS stays off (#226, #206). The chart
 deploys it; the plain manifests do not yet. Measured on this Mac with a native nginx and Chromium only, not on a cluster.
 
-**CLI and SDK:** not started.
+**CLI and SDK:** generated from the contract (`cmapi-sdk/README.md`, #28); `cmapi login` is not built (#892).
 
 **Delivery:** CI runs the reference, service and portal suites (`.github/workflows/ci.yml`); no image
 build or chart lint in CI yet; the Kyverno bundle release.

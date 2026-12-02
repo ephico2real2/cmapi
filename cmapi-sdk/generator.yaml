@@ -1,0 +1,9 @@
+# openapi-python-client's configuration for the cmapi SDK (README "Configuration", v0.30.0). generate.py adds
+# package_version_override: the contract's info.version, so the SDK's version is the contract's.
+project_name_override: cmapi-sdk
+package_name_override: cmapi_sdk
+# Enums as Literal strings: the CLI passes a parameter's text as it is, and the SDK takes it unchanged.
+literal_enums: true
+post_hooks:
+  - ruff check . --fix-only
+  - ruff format .

@@ -83,7 +83,7 @@ What it shows, per instance (nonprod, staging, prod; switched with the `instance
   size by schema, pools, backups; unavailable where nothing reports), then the agreed KPIs and the
   eight dashboards (Perses in the OpenShift console).
 
-Proposed for the owner's approval, mockup only and not built (#150, #840; marked "proposed" on the page):
+Approved mockup (the owner, 2026-12-02), proposed, not built (#150, #840; marked "proposed" on the page):
 
 - **Actions on a request:** Cancel, Retry, Revert and Confirm prune on a Requests row and in the Workflow tab's request card,
   offered by person and state, each with a confirmation step in the page and the API's answer (200, or its 403, 409 or 422).
@@ -95,5 +95,14 @@ Proposed for the owner's approval, mockup only and not built (#150, #840; marked
 - **approver=me** (#846, #857): the Approvals tab lists only what `:approve` would accept from the person signed in.
 - New nonprod scenarios: "Delete → prune confirm · dev" (apply delivery), "Sync failed → retry or revert" and "Rebuilt after a
   restore".
+
+Approved mockup, proposed, not built (#23, #24; marked `data-proposed="23"` and `"24"`):
+
+- **Service accounts** in the Quotas tab's namespace detail: the namespace's ServiceAccounts with their role and SCC grants,
+  each managed row's kebab menu (Add role grant, Add SCC grant, Issue token, Delete service account), Create service account,
+  the removal of a grant, each with its dry run and the API's answers (202, 409, 412, 422), offered by person and lock.
+- **Issue token** (#24): a bound, short-lived token, shown once with Copy, never stored; not offered where `sa-tokens` is off.
+- A nonprod scenario, "ServiceAccount · dev", that the sample create (payments-ci in payments-dev) opens at its current step;
+  another nonprod create opens it as the example.
 
 The header links to the instance's Swagger UI (`/docs`) and ReDoc (`/redoc`).

@@ -967,11 +967,13 @@ function eventView(type) {
    The permissions of docs/14's table that these actions read (cmapi/src/cmapi/core/authz.py). */
 // state who: owner=App type='ola'|'ops'|'vic' default='ola' url=none (a mockup-only switch; the portal reads GET /api/v1/me)
 var ROLE_PERMS = {
-  "cmapi-viewer": ["requests:read"],
-  "cmapi-requester": ["requests:read", "namespaces:create", "requests:cancel", "namespaces:write"],
-  "cmapi-approver": ["requests:read", "requests:approve", "requests:reject"],
-  "cmapi-operator": ["requests:read", "namespaces:create", "requests:cancel", "namespaces:write", "requests:retry", "operations:run", "namespaces:protect"]
+  "cmapi-viewer": ["objects:read", "requests:read"],
+  "cmapi-requester": ["objects:read", "requests:read", "namespaces:create", "requests:cancel", "namespaces:write", "serviceaccounts:write", "grants:write", "serviceaccounts:token"],
+  "cmapi-approver": ["objects:read", "requests:read", "requests:approve", "requests:reject"],
+  "cmapi-operator": ["objects:read", "requests:read", "namespaces:create", "requests:cancel", "namespaces:write", "requests:retry", "operations:run", "namespaces:protect", "serviceaccounts:write", "grants:write", "serviceaccounts:token"]
 };
+// #23 and #24 add serviceaccounts:write and grants:write (docs/14's table: requester, operator, admin) and serviceaccounts:token,
+// the permission of its own that feat/24-sa-tokens adds for the same three roles (docs/reviews/2026-12-02-issue-24/BOUNDARY.md).
 // The approving groups of each person, per instance: sample data.
 var PEOPLE = {
   ola: { id: "ola", name: "ola", initial: "O", label: "ola", sub: "requester · approver", roles: ["cmapi-approver", "cmapi-requester"], groups: { nonprod: ["platform-leads"], staging: [], prod: ["prod-approvers"] } },
@@ -1029,6 +1031,142 @@ function offerOf(key, r, p) {
   return { ok: true, why: { cancel: r.requester === p.name ? "your request" : "as an operator", retry: "requests:retry in " + r.env, revert: "opens a request that restores the folder", prune: "apply delivery: this call is the confirmation" }[key] };
 }
 
+/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (proposed, mockup only) ----------
+   The routes as the branches feat/23-serviceaccounts and feat/24-sa-tokens build them: plugins/serviceaccounts/router.py,
+   core/access_plan.py, core/access.py, and docs/reviews/2026-12-02-issue-24/BOUNDARY.md. */
+// dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → { items: ServiceAccountView[] }, each with its grants
+// and sccs (the owner's D1, 2026-12-02: one call; GET .../{sa}/grants and .../{sa}/scc stay for one ServiceAccount)
+// type ServiceAccountRow = { name: string; managed: boolean; onCluster: boolean; by: 'cmapi'|'platform'|'hand';
+//   grants: { name: string; kind: 'ClusterRole'|'Role'; role: string; managed: boolean }[]; sccs: { name: string; scc: string; managed: boolean }[] }
+// state saMenu: owner=App type={ ns: string; sa: string } | null default=null url=none (the ServiceAccount whose kebab menu is open)
+// state saAct: owner=App type={ ns: string; key: 'create'|'grant'|'scc'|'token'|'delete'|'ungrant'|'unscc'; sa: string; grant: string;
+//   f: object; planned: boolean; sent: boolean; refused: boolean; copied: boolean } | null default=null url=none
+// OpenShift makes these in every namespace, with the RoleBindings that name them; cmapi lists them and never manages them.
+var PLATFORM_SAS = [
+  { name: "builder", grants: [{ name: "system:image-builders", kind: "ClusterRole", role: "system:image-builder" }] },
+  { name: "default", grants: [] },
+  { name: "deployer", grants: [{ name: "system:deployers", kind: "ClusterRole", role: "system:deployer" }] }
+];
+// The ServiceAccounts of a few namespaces, sample data. A grant's RoleBinding is <sa>-<role> for a ClusterRole, <sa>-role-<role>
+// for a Role and <sa>-scc-<scc> for an SCC (core/access.py, grant_name and scc_grant_name).
+var SA_HAND = {
+  "OCP_GF15/payments-dev": [
+    { name: "payments-deployer", grants: [["ClusterRole", "edit"]], sccs: [] },
+    { name: "payments-batch", grants: [["ClusterRole", "view"]], sccs: ["nonroot-v2"] },
+    { name: "ci-runner", hand: true, grants: [["ClusterRole", "admin", "ci-runner-admin"]], sccs: [] }
+  ],
+  "OCP_GF8/ledger-rnd": [{ name: "ledger-sync", grants: [["ClusterRole", "edit"], ["Role", "secret-reader"]], sccs: ["anyuid"] }],
+  "OCP_GF1/payments-prod": [{ name: "deploy-bot", grants: [["ClusterRole", "edit"]], sccs: [] }]
+};
+// The Roles every sample namespace holds, as the plan reads them live: why each may not be granted (core/access.py, unsafe_rules).
+var NS_ROLES = { "secret-reader": [], "config-editor": [], "rbac-manager": ["it may create/delete/patch/update rolebindings"] };
+// access.yaml's allowlists: docs/05's proposal, the file's own example of a narrower prod, and admin, which the owner allowed on
+// 2026-12-02 ("view, edit OR admin in its namespace"); an admin grant adds one approval (when: '"admin" in clusterRoles and action != "remove"').
+var SA_ALLOW = { clusterRoles: ["view", "edit", "admin"], sccs: ["nonroot-v2", "anyuid"], env: { prod: { sccs: ["nonroot-v2"] } } };
+var ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them";
+function allowOf(env) { var o = SA_ALLOW.env[env] || {}; return { clusterRoles: o.clusterRoles || SA_ALLOW.clusterRoles, sccs: o.sccs || SA_ALLOW.sccs }; }
+function pyList(a) { return "['" + a.join("', '") + "']"; }
+// plugins.yaml: docs/02's example override, "no self-service tokens in prod".
+var SA_TOKENS_OFF = { prod: true };
+var TOKEN_LIVES = [[600, "10 min", "the floor"], [3600, "1 hour", "default"], [28800, "8 hours", ""], [86400, "24 hours", "the most"]];
+var SA_CREATE_RULE = { rnd: 1, dev: 1, qa: 1, uat: 1, prod: 1 };
+var SA_SELF = { rnd: true, dev: true };
+function isSubdomain(n) { return n.length <= 253 && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/.test(n); }
+function saRowsOf(cur) {
+  var hand = (SA_HAND[qkey(cur)] || []).map(function (s) {
+    return { name: s.name, by: s.hand ? "hand" : "cmapi", onCluster: true,
+      grants: s.grants.map(function (g) { return { name: g[2] || (g[0] === "ClusterRole" ? s.name + "-" + g[1] : s.name + "-role-" + g[1]), kind: g[0], role: g[1], managed: !s.hand }; }),
+      sccs: s.sccs.map(function (x) { return { name: s.name + "-scc-" + x, scc: x, managed: !s.hand }; }) };
+  });
+  var platform = PLATFORM_SAS.map(function (s) { return { name: s.name, by: "platform", onCluster: true, grants: s.grants.map(function (g) { return { name: g.name, kind: g.kind, role: g.role, managed: false }; }), sccs: [] }; });
+  return hand.concat(platform).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+}
+
+/* #23: a ServiceAccount created through cmapi, on a cluster in apply delivery: the dry run, the request, its approval, the bot's
+   pull request, the apply and the read that ends it. What the Quotas tab's Create service account opens. */
+function saCreateScenario() {
+  var c = "OCP_GF15", ns = "payments-dev", sa = "payments-ci", req = "req-20261103-5c3e", pr = 438, sha = "0b6d2f4", prev = "41c7e9b";
+  var dir = "clusters/" + c + "/namespaces/" + ns + "/";
+  var init = {
+    cluster: c, laneNames: { argo: { name: "cmapi-deliverer", sub: "apply delivery on " + c } },
+    node: { caller: "Ready", keycloak: "Session active", api: "Idle", capacity: "Last snapshot 17:00", git: "main @ " + prev, argo: "Applied @ " + prev },
+    req: null, pr: null, cap: null,
+    capNote: "Not needed. A ServiceAccount has no capacity effect, so neither placement nor usage is read.",
+    argo: { head: "Delivery · " + c + " · apply", cluster: c, meta: "delivery.mode apply: cmapi's worker applies the pull request's head, then merges it", app: "cmapi-deliverer", rev: prev, sync: "Synced", health: "Healthy", note: "",
+      resources: [
+        { wave: "—", kind: "ServiceAccount", name: "payments-deployer", by: "cmapi-deliverer", st: "Synced", ch: "RoleBinding payments-deployer-edit" },
+        { wave: "—", kind: "ServiceAccount", name: "payments-batch", by: "cmapi-deliverer", st: "Synced", ch: "view · SCC nonroot-v2" }
+      ] },
+    events: [], blocked: {}
+  };
+  var body = { name: sa, labels: { "cmapi.net/team": "payments" }, annotations: { "cmapi.net/team-dl": "payments-team@ephico2real.com" }, justification: "The payments CI pipeline deploys with it" };
+  var steps = [];
+  steps.push({
+    lane: "caller", title: "Check, then ask for a ServiceAccount",
+    body: "ola opens " + ns + " in the Quotas tab, presses <b>Create service account</b>, names it " + sa + " and presses Check (dry run): cmapi answers 200 with the plan and writes nothing. Submit request sends the same body with an Idempotency-Key. It takes no If-Match: it adds an object, and a name that Git already holds is 409 serviceaccount-exists.",
+    code: { label: "POST /api/v1/clusters/" + c + "/namespaces/" + ns + "/serviceaccounts", text: 'curl -s -X POST "$CMAPI/clusters/' + c + '/namespaces/' + ns + '/serviceaccounts" \\\n  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \\\n  -H "Idempotency-Key: 4e2a9c71-0b5d-4f83-a6e1-7d3c0f9b2a58" \\\n' + "  -d '" + JSON.stringify(body) + "'" },
+    apply: function (s) { s.node.caller = "POST sent"; s.node.api = "Receiving"; }
+  });
+  steps.push({
+    lane: "api", title: "Waiting for approval in cmapi",
+    body: "cmapi-requester grants serviceaccounts:write in dev. The name is a DNS-1123 subdomain and not one the platform makes (default, builder, deployer); Git does not hold it and the cluster, listed live, does not have it. The labels and annotations pass the instance's metadata rules, and cmapi adds its own keys. The plan adds one document to <code>serviceaccounts.yaml</code> and changes nothing else in the folder. dev creates need one approval from platform-leads, and self-approval is allowed in dev. cmapi answers <b>202 pending_approval</b>; nothing is in Git yet.",
+    checks: [
+      { s: "pass", l: "serviceaccounts:write in dev", n: "cmapi-requester" },
+      { s: "pass", l: "Name allowed", n: "DNS-1123 subdomain; not default, builder or deployer" },
+      { s: "pass", l: "Not in Git, not on the cluster", n: "ServiceAccounts of " + ns + " listed live" },
+      { s: "pass", l: "Labels and annotations", n: "metadata-keys rules; cmapi.net/managed, cluster-id and instance added" },
+      { s: "pending", l: "Rule dev-create", n: "1 approval from platform-leads" }
+    ],
+    code: { label: "202 Accepted → caller", text: J({ requestId: req, clusterId: c, plugin: "serviceaccounts", action: "create", namespace: ns, status: "pending_approval", pr: null, approval: { rule: "dev-create", auto: null, selfApproval: true, remaining: [{ group: "platform-leads", needed: 1 }], approvals: [] }, links: { self: "/api/v1/requests/" + req, events: "/api/v1/requests/" + req + "/events" } }) },
+    apply: function (s) {
+      s.req = { id: req, status: "pending_approval", cluster: c, ns: ns, action: "create ServiceAccount " + sa, rule: "dev-create", need: 1, have: 0, pr: "—", lead: "", env: "dev", requester: "ola", kind: "create" };
+      s.node.api = "Waiting for platform-leads"; s.node.caller = "202 received";
+      s.prMsg = "No pull request yet. cmapi opens one only after the request is approved.";
+      ev(s, 2, "plan_needs_approval", "ola", "Notified platform-leads (portal, email)");
+    }
+  });
+  steps.push({
+    lane: "api", also: ["caller"], title: "A platform lead approves",
+    body: "A platform lead reads the plan on the Approvals tab and approves with their own token. The count is met and the request is <b>approved</b>.",
+    checks: [{ s: "pass", l: "platform-lead", n: "platform-leads" }],
+    apply: function (s) { s.req.status = "approved"; s.req.have = 1; s.node.api = "Approved"; ev(s, 840, "approval", "platform-lead@ephico2real.com", "The CI pipeline needs its own identity"); ev(s, 840, "approved", "platform-lead@ephico2real.com", "approval count met", "ok"); }
+  });
+  steps.push({
+    lane: "git", title: "Bot PR adds it to serviceaccounts.yaml",
+    body: "The worker opens PR #" + pr + " as the bot. It changes one file, <code>" + dir + "serviceaccounts.yaml</code>; the Namespace, quota and every RoleBinding stay byte for byte. CI and the cmapi check pass.",
+    code: { label: "PR #" + pr + " · " + dir + "serviceaccounts.yaml", diff: true, text: "+---\n+apiVersion: v1\n+kind: ServiceAccount\n+metadata:\n+  name: " + sa + "\n+  namespace: " + ns + "\n+  labels:\n+    cmapi.net/cluster-id: " + c + "\n+    cmapi.net/managed: \"true\"\n+    cmapi.net/team: payments\n+  annotations:\n+    cmapi.net/instance: nonprod\n+    cmapi.net/request-id: " + req + "\n+    cmapi.net/team-dl: payments-team@ephico2real.com" },
+    apply: function (s) {
+      s.req.status = "pr_open"; s.req.pr = "#" + pr; s.prMsg = "";
+      s.pr = { num: pr, title: "Create ServiceAccount " + sa + " in " + ns + " on " + c, branch: "cmapi/" + c + "/" + req, state: "open", label: "cmapi/" + req, auto: true,
+        files: [{ path: dir + "serviceaccounts.yaml", add: 14, del: 0 }],
+        checks: [{ n: "kyverno-bundle", s: "pass" }, { n: "kubeconform", s: "pass" }, { n: "cmapi-check", s: "pass", note: "approved · hash matches" }], reviewers: [] };
+      s.node.git = "PR #" + pr + " open";
+      ev(s, 845, "pr_opened", "cmapi-bot", "cmapi/" + c + "/" + req + " #" + pr);
+      ev(s, 962, "ci", "ci", "kubeconform: pass; kyverno: pass; cmapi check: approved, hash matches", "ok");
+    }
+  });
+  steps.push({
+    lane: "argo", also: ["git"], title: "Applied, then merged",
+    body: c + " is in <b>apply</b> delivery: the worker applies the pull request's head, confirms the ServiceAccount with a read of the namespace's ServiceAccounts, then merges as <code>" + sha + "</code>.",
+    apply: function (s) {
+      s.req.status = "merged"; s.req.merged = true; s.pr.state = "merged"; s.argo.rev = sha;
+      s.argo.resources = s.argo.resources.concat([{ wave: "—", kind: "ServiceAccount", name: sa, by: "cmapi-deliverer", st: "Synced", ch: "created" }]);
+      s.node.argo = "Applied @ " + sha; s.node.git = "main @ " + sha;
+      ev(s, 966, "apply_started", "cmapi-deliverer", "applying " + req);
+      ev(s, 971, "applied", "cmapi-deliverer", "ServiceAccount " + sa + " confirmed by a read", "ok");
+      ev(s, 972, "merge_started", "cmapi-bot", "merging #" + pr);
+      ev(s, 975, "merged", "cmapi-bot", "merged " + sha);
+    }
+  });
+  steps.push({
+    lane: "api", also: ["argo", "caller"], title: "Synced; the row shows it",
+    body: "A read of the namespace's ServiceAccounts finds " + sa + " with the planned labels and annotations: <b>synced</b>. The Quotas tab's Service accounts section now lists it as managed by cmapi, ready for a role grant, an SCC grant or a token.",
+    code: { label: "GET /api/v1/clusters/" + c + "/namespaces/" + ns + "/serviceaccounts/" + sa, text: J({ clusterId: c, namespace: ns, name: sa, managed: true, onCluster: true, labels: { "cmapi.net/cluster-id": c, "cmapi.net/managed": "true", "cmapi.net/team": "payments" }, annotations: { "cmapi.net/instance": "nonprod", "cmapi.net/request-id": req, "cmapi.net/team-dl": "payments-team@ephico2real.com" }, grants: [], sccs: [], etag: "8d41c07e2b9f" }) },
+    apply: function (s) { s.req.status = "synced"; s.req.lead = dur(990); s.node.api = "Request closed"; s.node.caller = "Sees synced"; ev(s, 990, "synced", "cmapi-deliverer", "confirmed by a read", "ok"); }
+  });
+  return { init: init, steps: steps };
+}
+
 var SCENARIOS = [
   { id: "rnd-create", label: "New namespace · rnd", meta: "placed · auto-approved", build: function () {
     return createScenario({ inst: "nonprod", aud: "cmapi-nonprod", env: "rnd", cluster: "OCP_GF6", ns: "payments-rnd", reqId: "req-20261103-81bd", idem: "c41b77e0-9e2a-4d61-8b3f-2a6d0e5c9b18",
@@ -1062,11 +1200,12 @@ var SCENARIOS = [
   { id: "delete-prune", label: "Delete → prune confirm · dev", meta: "DELETE · apply delivery · prune:confirm", build: deletePruneScenario },
   { id: "sync-failed", label: "Sync failed → retry or revert", meta: "sync_timeout · requests:retry", build: syncFailedScenario },
   { id: "rebuilt", label: "Rebuilt after a restore", meta: "#762 · approval asked for again", build: rebuiltScenario },
+  { id: "sa-create", label: "ServiceAccount · dev", meta: "#23 · dry run · 1 approval · apply delivery", build: saCreateScenario },
   { id: "wrong-nonprod", label: "prod asked of nonprod", meta: "422 environment-not-served", build: function () { return wrongInstanceScenario("nonprod", "prod"); } },
   { id: "wrong-staging", label: "rnd asked of staging", meta: "422 environment-not-served", build: function () { return wrongInstanceScenario("staging", "rnd"); } },
   { id: "wrong-prod", label: "qa asked of prod", meta: "422 environment-not-served", build: function () { return wrongInstanceScenario("prod", "qa"); } }
 ];
-var INSTANCE_SCN = { nonprod: ["rnd-create", "agent-onboard", "cluster-import", "expiry", "delete-prune", "sync-failed", "rebuilt", "wrong-nonprod"], staging: ["qa-create", "wrong-staging"], prod: ["prod-create", "quota-change", "policy-reject", "wrong-prod"] };
+var INSTANCE_SCN = { nonprod: ["rnd-create", "agent-onboard", "cluster-import", "expiry", "delete-prune", "sync-failed", "rebuilt", "sa-create", "wrong-nonprod"], staging: ["qa-create", "wrong-staging"], prod: ["prod-create", "quota-change", "policy-reject", "wrong-prod"] };
 
 var TIERS = { small: { cpu: 8, mem: "16Gi", memGi: 16, pods: 50 }, medium: { cpu: 16, mem: "32Gi", memGi: 32, pods: 100 }, large: { cpu: 32, mem: "64Gi", memGi: 64, pods: 200 } };
 var PLACE = {
@@ -1586,15 +1725,15 @@ export class Component extends DCLogic {
   constructor(props) {
     super(props);
     var inst = (props && props.instance) || "nonprod";
-    this.state = { tab: null, inst: inst, scn: INSTANCE_SCN[inst][0], i: 0, pos: null, playing: false, env: INSTANCES[inst].envs[0], tier: "medium", team: "payments", region: "us-central", name: "", dry: false, filter: "all", qns: null, qsize: null, qcpu: null, qmem: null, qcpuRaw: null, qmemRaw: null, qsugIdx: -1, qplan: false, qsent: false, qq: "", qapplied: "", qsugOpen: false, nsExp: "", apvDone: {}, apvRejecting: null, apvComment: {}, xstate: "attention", xenv: "all", xq: "", xcursor: null, xsel: null, xact: null, xuntil: "", xsent: false, pcluster: "all", ppolicy: null, popenClusters: true, popenFails: true, popenRefused: true, popenPolicies: false, ppage: 1, prows: 25, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qlimit: 50, qcursor: null, qstarts: null, qat: null, qexport: false, rq: "", rcursor: null, who: (props && props.who) || "ola", act: null, cancelled: {}, deleted: {}, evNamesOpen: false };
+    this.state = { tab: null, inst: inst, scn: INSTANCE_SCN[inst][0], i: 0, pos: null, playing: false, env: INSTANCES[inst].envs[0], tier: "medium", team: "payments", region: "us-central", name: "", dry: false, filter: "all", qns: null, qsize: null, qcpu: null, qmem: null, qcpuRaw: null, qmemRaw: null, qsugIdx: -1, qplan: false, qsent: false, qq: "", qapplied: "", qsugOpen: false, nsExp: "", apvDone: {}, apvRejecting: null, apvComment: {}, xstate: "attention", xenv: "all", xq: "", xcursor: null, xsel: null, xact: null, xuntil: "", xsent: false, pcluster: "all", ppolicy: null, popenClusters: true, popenFails: true, popenRefused: true, popenPolicies: false, ppage: 1, prows: 25, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qlimit: 50, qcursor: null, qstarts: null, qat: null, qexport: false, rq: "", rcursor: null, who: (props && props.who) || "ola", act: null, cancelled: {}, deleted: {}, evNamesOpen: false, saMenu: null, saAct: null };
     this._cache = {};
   }
   componentWillUnmount() { if (this._timer) clearInterval(this._timer); }
   data(id) { if (!this._cache[id]) { var sc = SCENARIOS.filter(function (x) { return x.id === id; })[0]; this._cache[id] = sc.build(); } return this._cache[id]; }
   stopPlay() { if (this._timer) { clearInterval(this._timer); this._timer = null; } }
-  openScn(id, at, reqId) { this.stopPlay(); this.setState({ tab: "workflow", scn: id, i: at || 0, pos: at != null ? { scn: id, i: at, id: reqId } : null, playing: false }); }
+  openScn(id, at, reqId) { this.stopPlay(); this.setState({ tab: "workflow", scn: id, i: at || 0, saAct: null, saMenu: null, pos: at != null ? { scn: id, i: at, id: reqId } : null, playing: false }); }
   go(i) { var n = this.data(this.state.scn).steps.length; this.setState({ i: Math.max(0, Math.min(i, n - 1)) }); }
-  setInstance(inst) { this.stopPlay(); this.setState({ inst: inst, scn: INSTANCE_SCN[inst][0], i: 0, pos: null, playing: false, env: INSTANCES[inst].envs[0], dry: false, name: "", qns: null, qsize: null, qplan: false, qsent: false, qq: "", qapplied: "", qsugOpen: false, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qcursor: null, qstarts: null, qat: null, qexport: false, rq: "", rcursor: null, nsExp: "", xstate: "attention", xenv: "all", xq: "", xcursor: null, xsel: null, xact: null, xsent: false, pcluster: "all", ppolicy: null, ppage: 1, act: null }); }
+  setInstance(inst) { this.stopPlay(); this.setState({ inst: inst, scn: INSTANCE_SCN[inst][0], i: 0, pos: null, playing: false, env: INSTANCES[inst].envs[0], dry: false, name: "", qns: null, qsize: null, qplan: false, qsent: false, qq: "", qapplied: "", qsugOpen: false, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qcursor: null, qstarts: null, qat: null, qexport: false, rq: "", rcursor: null, nsExp: "", xstate: "attention", xenv: "all", xq: "", xcursor: null, xsel: null, xact: null, xsent: false, pcluster: "all", ppolicy: null, ppage: 1, act: null, saMenu: null, saAct: null }); }
 
   // #150: the actions on one request: whether each is offered to the person signed in and why not, and the confirmation step of
   // the one picked. where names the view that shows the step, so a step opened in one view does not open in another.
@@ -1749,7 +1888,7 @@ export class Component extends DCLogic {
 
   quotaView(me) {
     var self = this, st = this.state, all = QUOTAS[st.inst];
-    var RESET = { qcursor: null, qstarts: null, qat: null, qexport: false };
+    var RESET = { saAct: null, saMenu: null, qcursor: null, qstarts: null, qat: null, qexport: false };
     function set(o) { var x = {}; for (var k in RESET) x[k] = RESET[k]; for (var j in o) x[j] = o[j]; self.setState(x); }
     var applied = (st.qapplied || "").trim().toLowerCase();
     var base = function (x) { return (st.qenv === "all" || x.env === st.qenv) && (st.qcluster === "all" || x.cluster === st.qcluster) && (st.qtier === "all" || x.tier === st.qtier) && (!applied || nameMatch(x, applied) >= 0); };
@@ -1779,7 +1918,7 @@ export class Component extends DCLogic {
       return { t: l, cls: !n ? "off" : (st.qsort === "name" && firstOnPage === l ? "on" : ""), dis: n ? "false" : "true", aria: l.toUpperCase() + ": " + n + " namespace" + (n === 1 ? "" : "s"),
         pick: function () { if (n) set({ qsort: "name", qstarts: l }); } };
     });
-    var pick = function (x) { self.setState({ qns: qkey(x), qsize: null, qcpu: null, qmem: null, qplan: false, qsent: false }); };
+    var pick = function (x) { self.setState({ qns: qkey(x), qsize: null, qcpu: null, qmem: null, qplan: false, qsent: false, saMenu: null, saAct: null }); };
     var list = page.items.map(function (x) {
       var c = pctBar(x.cpu[0], x.cpu[1]), m = pctBar(x.mem[0], x.mem[1]), sel = x === cur;
       return { ns: x.ns, cluster: x.cluster, env: x.env, tier: x.tier, cpuPct: c.pct, cpuBar: c.bar, cpuText: c.text + " cores", memPct: m.pct, memBar: m.bar, memText: m.text + " Gi", cpuNow: String(Math.round(c.r * 100)), memNow: String(Math.round(m.r * 100)),
@@ -1796,10 +1935,10 @@ export class Component extends DCLogic {
     var qPage = { range: page.total ? page.from + "–" + page.to + " of " + page.total + (page.total !== all.length ? " (filtered from " + all.length + ")" : "") + " · " + { name: "A–Z", used: "most used first", severity: "most urgent first" }[st.qsort] : "0 namespaces",
       call: "GET /api/v1/quotas?" + callParams.join("&"),
       prevCls: page.prev ? "" : "off", prevDis: page.prev ? "false" : "true", nextCls: page.next ? "" : "off", nextDis: page.next ? "false" : "true",
-      prev: function () { if (page.prev) self.setState({ qcursor: page.prev, qstarts: null, qat: null }); }, next: function () { if (page.next) self.setState({ qcursor: page.next, qstarts: null, qat: null }); },
+      prev: function () { if (page.prev) self.setState({ qcursor: page.prev, qstarts: null, saAct: null, saMenu: null, qat: null }); }, next: function () { if (page.next) self.setState({ qcursor: page.next, qstarts: null, saAct: null, saMenu: null, qat: null }); },
       stale: page.error === "invalid-cursor", first: function () { set({}); } };
     var sugg = st.qsugOpen ? suggest(all, st.qq) : [], idx = Math.min(st.qsugIdx == null ? -1 : st.qsugIdx, sugg.length - 1);
-    var pickSug = function (x) { self.setState({ qns: qkey(x), qq: "", qsugOpen: false, qsugIdx: -1, qapplied: "", qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qcursor: null, qstarts: null, qat: [x.ns, x.cluster], qexport: false, qsize: null, qcpu: null, qmem: null, qplan: false, qsent: false }); };
+    var pickSug = function (x) { self.setState({ qns: qkey(x), qq: "", qsugOpen: false, qsugIdx: -1, qapplied: "", qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qcursor: null, qstarts: null, qat: [x.ns, x.cluster], qexport: false, qsize: null, qcpu: null, qmem: null, qplan: false, qsent: false, saMenu: null, saAct: null }); };
     var qSug = { text: st.qq, open: st.qsugOpen && st.qq.trim().length >= 2, expanded: st.qsugOpen && st.qq.trim().length >= 2 ? "true" : "false", none: sugg.length === 0, active: idx >= 0 ? "q-opt-" + idx : "",
       onKey: function (e) {
         var n = sugg.length;
@@ -1809,7 +1948,7 @@ export class Component extends DCLogic {
         else if (e.key === "Escape") { self.setState({ qsugOpen: false, qsugIdx: -1 }); }
       },
       items: sugg.map(function (s, k) { var x = s.x; return { id: "q-opt-" + k, cls: k === idx ? "on" : "", sel: k === idx ? "true" : "false", ns: x.ns, where: x.cluster + " · " + x.env + " · team " + x.team + " · tier " + x.tier, why: s.why,
-        pick: function () { self.setState({ qns: qkey(x), qq: "", qsugOpen: false, qapplied: "", qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qcursor: null, qstarts: null, qat: [x.ns, x.cluster], qexport: false, qsize: null, qcpu: null, qmem: null, qplan: false, qsent: false }); } }; }),
+        pick: function () { self.setState({ qns: qkey(x), qq: "", qsugOpen: false, qapplied: "", qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qcursor: null, qstarts: null, qat: [x.ns, x.cluster], qexport: false, qsize: null, qcpu: null, qmem: null, qplan: false, qsent: false, saMenu: null, saAct: null }); } }; }),
       onType: function (e) { self.setState({ qq: e.target.value, qsugOpen: true, qsugIdx: -1 }); },
       go: function (e) { if (e && e.preventDefault) e.preventDefault(); set({ qapplied: st.qq.trim(), qsugOpen: false }); },
       applied: !!applied, appliedText: st.qapplied, clear: function () { set({ qapplied: "", qq: "" }); } };
@@ -1917,7 +2056,253 @@ export class Component extends DCLogic {
       sentTone: ok ? "ok" : "bad", sentTitle: ok ? "202 Accepted · " + cur.rid + " · " + (need === 0 ? "approved" : "pending_approval") : (!valid ? "422 validation-failed · nothing written" : "422 capacity-exceeded · nothing written"),
       sentText: ok ? (need === 0 ? "Approved at once: the worker opens a bot PR now; it merges when CI passes and Argo CD re-stamps the quota on " + cur.cluster + "." : "Waiting for " + need + " approval" + (need > 1 ? "s" : "") + " in cmapi (" + groups.join(" + ") + "). The approvers are notified; nothing is written to Git until the count is met.") : "No request was stored and nothing was written to Git.",
       sentBody: body };
-    return { hasDetail: page.items.length > 0, list: list, detail: detail, change: change, qdel: qdel, qAttn: qAttn, qEnvOpts: qEnvOpts, qClusterOpts: qClusterOpts, qTierOpts: qTierOpts, qSortOpts: qSortOpts, qSizeOpts: qSizeOpts, qAz: qAz, qPage: qPage, qSug: qSug, qExp: qExp, qHead: qHead };
+    var qsa = this.saView(me, cur, who, lock);
+    return { hasDetail: page.items.length > 0, list: list, detail: detail, change: change, qdel: qdel, qsa: qsa, qAttn: qAttn, qEnvOpts: qEnvOpts, qClusterOpts: qClusterOpts, qTierOpts: qTierOpts, qSortOpts: qSortOpts, qSizeOpts: qSizeOpts, qAz: qAz, qPage: qPage, qSug: qSug, qExp: qExp, qHead: qHead };
+  }
+
+  // #23 and #24: the Service accounts section of a namespace's detail (proposed, mockup only). What it offers follows the person
+  // signed in (docs/14's permissions), the namespace's lock (one open request per namespace) and the environment's plugins. Each
+  // change is checked first (?dryRun=true), then submitted as a request; a token is the one direct call and is shown once.
+  saView(me, cur, who, held) {
+    var self = this, st = this.state, key = qkey(cur), env = cur.env, allow = allowOf(env), rows = saRowsOf(cur);
+    var lock = held || (st.deleted[key] ? { id: st.deleted[key] } : null);
+    var a = st.saAct && st.saAct.ns === key ? st.saAct : null, menuOf = st.saMenu && st.saMenu.ns === key ? st.saMenu.sa : null;
+    var canSa = can(who, "serviceaccounts:write"), canGrant = can(who, "grants:write"), canTok = can(who, "serviceaccounts:token"), tokOn = !SA_TOKENS_OFF[env];
+    var path = "/api/v1/clusters/" + cur.cluster + "/namespaces/" + cur.ns + "/serviceaccounts";
+    var MKS = function (s, l, n) { return { s: s, mark: MARK[s], l: l, n: n || "" }; };
+    var start = function (o) { self.setState({ saMenu: null, saAct: { ns: key, key: o.key, sa: o.sa || "", grant: o.grant || "", f: o.f || {}, planned: !!o.planned, sent: false, refused: false, copied: false } }); };
+    var upd = function (o) { var n = {}, k; for (k in a) n[k] = a[k]; for (k in o) n[k] = o[k]; self.setState({ saAct: n }); };
+    var field = function (name) { return function (e) { var f = {}, k; for (k in a.f) f[k] = a.f[k]; f[name] = e.target.value; upd({ f: f, planned: false, sent: false, refused: false }); }; };
+    var close = function () { self.setState({ saAct: null }); };
+
+    var view = rows.map(function (s) {
+      var mine = s.by === "cmapi", open = menuOf === s.name, count = s.grants.length + s.sccs.length;
+      var edits = mine && canGrant && !lock;
+      var grants = s.grants.map(function (g) {
+        return { text: g.role + " · " + g.kind + (s.by === "hand" ? " · by hand" : ""), tone: g.managed ? "info" : (s.by === "hand" ? "warn" : ""), removable: edits && g.managed, aria: "Remove " + g.kind + " " + g.role + " from " + s.name,
+          remove: function () { start({ key: "ungrant", sa: s.name, grant: g.name, f: { kind: g.kind, role: g.role }, planned: true }); } };
+      });
+      var sccs = s.sccs.map(function (g) {
+        return { text: g.scc, tone: g.scc === "anyuid" ? "warn" : "info", removable: edits && g.managed, aria: "Remove SCC " + g.scc + " from " + s.name,
+          remove: function () { start({ key: "unscc", sa: s.name, grant: g.name, f: { scc: g.scc }, planned: true }); } };
+      });
+      var items = !edits ? [] : [
+        { label: "Add role grant", why: "a Role of " + cur.ns + ", or a ClusterRole on the " + env + " allowlist", pick: function () { start({ key: "grant", sa: s.name, f: { kind: "ClusterRole", role: "", why: "" } }); } },
+        { label: "Add SCC grant", why: "an SCC on the " + env + " allowlist", pick: function () { start({ key: "scc", sa: s.name, f: { scc: "", why: "" } }); } }
+      ];
+      var tokenItem = mine && canTok && tokOn, canDelete = mine && canSa && !lock, hasMenu = items.length > 0 || tokenItem || canDelete;
+      return { name: s.name, cls: a && a.sa === s.name ? "sel" : "", managedBy: { cmapi: "cmapi", platform: "the platform", hand: "by hand" }[s.by], mTone: { cmapi: "ok", platform: "", hand: "warn" }[s.by],
+        on: s.onCluster ? "yes" : "not yet", grants: grants, sccs: sccs, noGrants: !grants.length, noSccs: !sccs.length,
+        hasMenu: hasMenu, noMenu: !hasMenu, noMenuText: s.by === "platform" ? "the platform's" : (s.by === "hand" ? "not cmapi's" : (lock ? "held by " + lock.id : "read only")),
+        menuLabel: "Actions for " + s.name, menuOpen: open ? "true" : "false", menuId: "sa-menu-" + s.name, showMenu: open && hasMenu,
+        toggleMenu: function () { self.setState({ saMenu: open ? null : { ns: key, sa: s.name } }); },
+        menuKey: function (e) { if (e.key === "Escape") self.setState({ saMenu: null }); },
+        items: items, tokenItem: tokenItem, tokenWhy: "bound and short-lived, shown once · serviceaccounts:token",
+        tokenPick: function () { start({ key: "token", sa: s.name, f: { life: 3600, aud: "" } }); },
+        canDelete: canDelete, delWhy: "with " + (count ? "its " + count + " grant" + (count === 1 ? "" : "s") : "no grants") + ", through a request",
+        delPick: function () { start({ key: "delete", sa: s.name, planned: true }); } };
+    });
+
+    // The approval of a request, from the rules: a create needs the environment's create count, anyuid adds one, and a removal
+    // counts as a change (approvals.action_kind).
+    var approval = function (k, scc, role) {
+      var removal = k === "delete" || k === "ungrant" || k === "unscc", need = removal ? CHANGE_RULE[env] : SA_CREATE_RULE[env], groups = need ? [APPROVER[env]] : [], slots = {};
+      var add = function (g, n) { if (n) slots[g] = (slots[g] || 0) + n; };
+      add(APPROVER[env], need);
+      var reasons = [removal ? "Removing counts as a change, and " + env + " requires " + need + " approval" + (need === 1 ? "" : "s") + " for a change." : "Environment " + env + " requires " + need + " approval for a create (" + APPROVER[env] + ")."];
+      if (k === "scc" && scc === "anyuid") { need++; add("platform-leads", 1); if (groups.indexOf("platform-leads") < 0) groups.push("platform-leads"); reasons.push("SCC anyuid adds one (+1 platform-leads)."); }
+      if (k === "grant" && role === "admin") { need++; add("platform-leads", 1); if (groups.indexOf("platform-leads") < 0) groups.push("platform-leads"); reasons.push("ClusterRole admin adds one (+1 platform-leads): " + ADMIN_RISK + "."); }
+      return { need: need, groups: groups, remaining: Object.keys(slots).map(function (g) { return { group: g, needed: slots[g] }; }), rule: env + (removal ? "-change" : "-create"), tone: need ? (need > 1 ? "warn" : "info") : "ok",
+        title: need ? need + " approval" + (need > 1 ? "s" : "") + " in cmapi from " + groups.join(" + ") : "No approval needed",
+        text: reasons.join(" ") + (need ? (SA_SELF[env] ? " Self-approval is allowed in " + env + "." : " The requester cannot approve their own request.") + " Nothing reaches Git until the count is met." : " The bot's pull request opens at once.") };
+    };
+
+    var panel = { show: false, tone: "", title: "", lede: "", isCreate: false, isGrant: false, isScc: false, hasWhy: false, hasList: false, list: [], rows: [], hasNote: false, noteTone: "", noteTitle: "", noteText: "",
+      hasBody: false, body: "", asking: false, hasCheck: false, check: function () {}, confirmCls: "primary", locked: "false", confirm: function () {}, confirmLabel: "", keep: close, keepLabel: "",
+      status: "", done: false, canOpen: false, openLabel: "", open: function () {}, flip: function () {}, flipLabel: "" };
+    var f = { name: "", onName: function () {}, nameBad: "false", team: "", onTeam: function () {}, dl: "", onDl: function () {}, kinds: [], roleLabel: "", rolePlaceholder: "", role: "", onRole: function () {}, roleHint: "",
+      scc: "", onScc: function () {}, why: "", onWhy: function () {}, whyPlaceholder: "" };
+    if (a && a.key !== "token" && (!lock || a.sent)) {
+      var k = a.key, row = rows.filter(function (r) { return r.name === a.sa; })[0], x = a.f, out, plan = [], planRows = [], yaml = "", appr;
+      var fileOf = function (file) { return "clusters/" + cur.cluster + "/namespaces/" + cur.ns + "/" + file; };
+      var bindingYaml = function (name, kind, role) { return "From the dry run: " + fileOf("rolebindings.yaml") + " (one document added)\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: " + name + "\n  namespace: " + cur.ns + "\n  labels:\n    cmapi.net/cluster-id: " + cur.cluster + "\n    cmapi.net/managed: \"true\"\n  annotations:\n    cmapi.net/instance: " + me.label + "\n    cmapi.net/request-id: (planned)\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: " + kind + "\n  name: " + role + "\nsubjects:\n- kind: ServiceAccount\n  name: " + a.sa + "\n  namespace: " + cur.ns; };
+      if (k === "create") {
+        var name = (x.name || "").trim(), local = [], same = rows.filter(function (r) { return r.name === name; })[0];
+        if (!name) local.push("Name: enter the ServiceAccount's name.");
+        else if (!isSubdomain(name)) local.push("Name: '" + name + "' is not a ServiceAccount name: a DNS-1123 subdomain of at most 253 characters.");
+        if (!(x.team || "").trim()) local.push("Team: the label cmapi.net/team is required.");
+        if (!(x.dl || "").trim()) local.push("Team DL: the annotation cmapi.net/team-dl is required.");
+        // The values are the API's to judge, after the name checks (access_plan.create_service_account, then metadata.check):
+        // the sample instance's metadata-keys.yaml rules, refused as 422 policy-violation "Metadata refused".
+        var teamV = (x.team || "").trim(), dlV = (x.dl || "").trim(), metaErrs = [];
+        if (teamV && !/^[a-z0-9-]{2,40}$/.test(teamV)) metaErrs.push({ code: "invalid_value", key: "cmapi.net/team", kind: "label", detail: "must match ^[a-z0-9-]{2,40}$" });
+        if (dlV && !/^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~.-]+@ephico2real\.com$/i.test(dlV)) metaErrs.push({ code: "invalid-team-dl", key: "cmapi.net/team-dl", kind: "annotation", detail: "not an address in ['ephico2real.com']" });
+        out = local.length ? { local: local }
+          : ["default", "builder", "deployer"].indexOf(name) >= 0 ? { status: 422, code: "reserved-serviceaccount", detail: name + " is made in every namespace by the platform; cmapi does not manage it. Choose another name" }
+          : same && same.by === "cmapi" ? { status: 409, code: "serviceaccount-exists", detail: name + " is already a ServiceAccount of " + cur.ns + " in Git" }
+          : same ? { status: 409, code: "serviceaccount-exists-unmanaged", detail: name + " already exists in " + cur.ns + " on " + cur.cluster + " and cmapi does not manage it" }
+          : metaErrs.length ? { status: 422, code: "policy-violation", detail: "Metadata refused", errors: metaErrs }
+          : { ok: true };
+        appr = approval(k);
+        plan = [MKS("pass", "Name allowed", name + ": a DNS-1123 subdomain; not default, builder or deployer"), MKS("pass", "Not in Git, not on the cluster", "the ServiceAccounts of " + cur.ns + " listed live on " + cur.cluster),
+          MKS("pass", "Labels and annotations", "cmapi.net/team=" + (x.team || "").trim() + " · cmapi.net/team-dl=" + (x.dl || "").trim() + " · cmapi adds cmapi.net/managed, cmapi.net/cluster-id and cmapi.net/instance")];
+        yaml = "From the dry run: " + fileOf("serviceaccounts.yaml") + " (one document added; nothing else in the folder changes)\n---\napiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: " + name + "\n  namespace: " + cur.ns + "\n  labels:\n    cmapi.net/cluster-id: " + cur.cluster + "\n    cmapi.net/managed: \"true\"\n    cmapi.net/team: " + (x.team || "").trim() + "\n  annotations:\n    cmapi.net/instance: " + me.label + "\n    cmapi.net/request-id: (planned)\n    cmapi.net/team-dl: " + (x.dl || "").trim();
+        panel.title = "Create a service account in " + cur.ns;
+        panel.lede = "Check (dry run) asks cmapi for the plan and writes nothing. Submit request then opens a request: approved by the rules, it becomes a pull request that adds the ServiceAccount to the namespace's folder. It has no access until a role is granted to it.";
+        panel.isCreate = true; panel.confirmLabel = "Submit request"; panel.keepLabel = "Cancel";
+        f.name = x.name || ""; f.onName = field("name"); f.nameBad = a.planned && out.local && (!name || !isSubdomain(name)) ? "true" : "false"; f.team = x.team || ""; f.onTeam = field("team"); f.dl = x.dl || ""; f.onDl = field("dl");
+        f.whyPlaceholder = "What runs as it, for example the team's CI pipeline";
+      } else if (k === "grant") {
+        var kind = x.kind || "ClusterRole", role = (x.role || "").trim(), gname = kind === "ClusterRole" ? a.sa + "-" + role : a.sa + "-role-" + role;
+        var had = row ? row.grants.filter(function (g) { return g.kind === kind && g.role === role; })[0] : null;
+        out = !role ? { local: ["Role: enter the name of the " + kind + "."] }
+          : (Array.from(role).length > 253 || role === "." || role === ".." || /[/%\s\p{C}\p{Z}]/u.test(role)) ? { status: 422, code: "validation-failed", detail: "'" + role + "' is not a " + kind + " name" }
+          : kind === "ClusterRole" && allow.clusterRoles.indexOf(role) < 0 ? { status: 422, code: "policy-violation", detail: "ClusterRole " + role + " is not on the " + env + " allowlist", errors: [{ code: "not_allowlisted", field: "name", detail: "the ClusterRoles a ServiceAccount may get in " + env + " are " + pyList(allow.clusterRoles) }] }
+          : kind === "Role" && !Object.prototype.hasOwnProperty.call(NS_ROLES, role) ? { status: 422, code: "policy-violation", detail: "Role " + role + " is not on " + cur.cluster, errors: [{ code: "role_not_found", field: "name", detail: "no Role " + role + " in " + cur.ns }] }
+          : kind === "Role" && NS_ROLES[role].length ? { status: 422, code: "policy-violation", detail: "Role " + role + " cannot be granted to a ServiceAccount", errors: NS_ROLES[role].map(function (r) { return { code: "role_unsafe", field: "name", detail: r }; }) }
+          : had ? { status: 409, code: "grant-exists", detail: a.sa + " already has " + kind + " " + role + " through RoleBinding " + had.name, extra: { grant: had.name } }
+          : { ok: true };
+        var isAdmin = kind === "ClusterRole" && role === "admin";
+        appr = approval(k, null, isAdmin ? "admin" : null);
+        plan = [MKS("pass", "ServiceAccount managed by cmapi", a.sa), kind === "ClusterRole" ? MKS("pass", "On the " + env + " allowlist", "access.yaml clusterRoles: " + allow.clusterRoles.join(", ")) : MKS("pass", "A Role of " + cur.ns, "read live"),
+          isAdmin ? MKS("warn", "admin: its risk", ADMIN_RISK) : MKS("pass", "Safe to grant, read live", "it writes no RBAC object, cannot escalate, bind or impersonate, and uses no SCC"), MKS("pass", "Subject", "ServiceAccount " + a.sa + " in " + cur.ns + " only: the body has no subject")];
+        yaml = bindingYaml(gname, kind, role);
+        panel.title = "Grant a role to " + a.sa;
+        panel.lede = "The RoleBinding gives " + a.sa + " the role in " + cur.ns + " only. A ClusterRole must be on this environment's allowlist (view, edit or admin; admin needs one more approval); a Role must be one of the namespace, and cmapi reads it live and refuses one that writes RBAC objects, escalates, binds, impersonates or uses an SCC.";
+        panel.isGrant = true; panel.confirmLabel = "Submit request"; panel.keepLabel = "Cancel";
+        f.kinds = [["ClusterRole", "on the allowlist"], ["Role", "of " + cur.ns]].map(function (o) { var on = kind === o[0]; return { label: o[0], sub: o[1], cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { var n = {}, q; for (q in a.f) n[q] = a.f[q]; n.kind = o[0]; upd({ f: n, planned: false, sent: false, refused: false }); } }; });
+        f.roleLabel = kind + " (required)"; f.rolePlaceholder = kind === "ClusterRole" ? "e.g. edit" : "e.g. secret-reader"; f.role = x.role || ""; f.onRole = field("role");
+        f.roleHint = kind === "ClusterRole" ? "Check (dry run) says when a ClusterRole is not on the " + env + " allowlist, and names the ones that are." : "A Role that " + cur.ns + " holds. One that writes RBAC objects, escalates, binds, impersonates or uses an SCC is refused.";
+        f.whyPlaceholder = "What the ServiceAccount does with the role";
+      } else if (k === "scc") {
+        var scc = (x.scc || "").trim(), sname = a.sa + "-scc-" + scc, hadS = row ? row.sccs.filter(function (g) { return g.scc === scc; })[0] : null;
+        out = !scc ? { local: ["SCC: enter the name of the SCC."] }
+          : !isSubdomain(scc) ? { status: 422, code: "validation-failed", detail: "'" + scc + "' is not an SCC name" }
+          : allow.sccs.indexOf(scc) < 0 ? { status: 422, code: "policy-violation", detail: "SCC " + scc + " is not on the " + env + " allowlist", errors: [{ code: "not_allowlisted", field: "scc", detail: "the SCCs a ServiceAccount may get in " + env + " are " + pyList(allow.sccs) }] }
+          : hadS ? { status: 409, code: "grant-exists", detail: a.sa + " already has ClusterRole system:openshift:scc:" + scc + " through RoleBinding " + hadS.name, extra: { grant: hadS.name } }
+          : { ok: true };
+        appr = approval(k, scc);
+        plan = [MKS("pass", "On the " + env + " allowlist", "access.yaml sccs: " + allow.sccs.join(", ")), MKS("pass", "ClusterRole system:openshift:scc:" + scc, "read live on " + cur.cluster + ": only use on " + scc),
+          MKS("pass", "Subject", "ServiceAccount " + a.sa + " in " + cur.ns + " only; the SCC's users and groups are never written")];
+        yaml = bindingYaml(sname, "ClusterRole", "system:openshift:scc:" + scc);
+        panel.title = "Grant an SCC to " + a.sa;
+        panel.lede = "A RoleBinding to the cluster's ClusterRole system:openshift:scc:<name> lets " + a.sa + " run pods under that SCC in " + cur.ns + ", the way OpenShift grants an SCC through RBAC. cmapi never creates or changes an SCC.";
+        panel.isScc = true; panel.confirmLabel = "Submit request"; panel.keepLabel = "Cancel";
+        f.scc = x.scc || ""; f.onScc = field("scc"); f.whyPlaceholder = "Why the workload needs it, for example a vendor image that runs as a fixed UID";
+      } else {
+        var removed = k === "delete" ? row.grants.filter(function (g) { return g.managed; }).map(function (g) { return [g.name, g.role + " · " + g.kind]; }).concat(row.sccs.filter(function (g) { return g.managed; }).map(function (g) { return [g.name, "SCC " + g.scc]; }))
+          : [[a.grant, k === "unscc" ? "SCC " + x.scc : x.role + " · " + x.kind]];
+        out = { ok: true }; appr = approval(k);
+        var call = k === "delete" ? "DELETE " + path + "/" + a.sa : (k === "ungrant" ? "DELETE " + path + "/" + a.sa + "/grants/" + a.grant : "DELETE " + path + "/" + a.sa + "/scc/" + x.scc);
+        plan = [MKS("pass", (k === "delete" ? "serviceaccounts:write" : "grants:write") + " in " + env, who.roles.join(", ")), MKS("pass", "If-Match matches the ETag", cur.etag), MKS("pass", "No open request on " + cur.ns, "")]
+          .concat(removed.map(function (r) { return MKS("pass", "Removes RoleBinding " + r[0], r[1]); }));
+        planRows = [{ k: "Dry run", v: call + "?dryRun=true · 200 · no request opened" }, { k: "Removes", v: k === "delete" ? fileOf("serviceaccounts.yaml") + ": " + a.sa + (removed.length ? "; rolebindings.yaml: " + removed.map(function (r) { return r[0]; }).join(", ") : "") : fileOf("rolebindings.yaml") + ": " + a.grant }];
+        if (k === "delete") {
+          panel.tone = "danger"; panel.confirmCls = "danger"; panel.title = "Delete " + a.sa + " from " + cur.ns + "?"; panel.confirmLabel = "Delete service account"; panel.keepLabel = "Keep service account";
+          panel.lede = "This opens a request; nothing is removed now. After its approval the bot's pull request removes " + a.sa + (removed.length ? " and every grant cmapi wrote for it" : "") + " from Git, and the delivery removes them from the cluster. Pods that run as " + a.sa + " lose its access, and every token issued for it stops working: Kubernetes keeps no record of tokens, so deleting the ServiceAccount is how they are all revoked.";
+        } else {
+          panel.title = (k === "unscc" ? "Remove SCC " + x.scc : "Remove " + x.role) + " from " + a.sa + "?"; panel.confirmLabel = k === "unscc" ? "Remove SCC grant" : "Remove grant"; panel.keepLabel = "Keep grant";
+          panel.lede = "This opens a request that removes RoleBinding " + a.grant + ": " + a.sa + " loses " + (k === "unscc" ? "the SCC " + x.scc : x.kind + " " + x.role) + " in " + cur.ns + " once it is approved and delivered. Nothing changes before that.";
+        }
+      }
+      var action = { create: "create", grant: "create", scc: "create", delete: "remove", ungrant: "remove", unscc: "remove" }[k];
+      var plugin = { create: "serviceaccounts", delete: "serviceaccounts", grant: "sa-grants", ungrant: "sa-grants", scc: "scc-grants", unscc: "scc-grants" }[k];
+      var removal = action === "remove", ok = !!out.ok, planned = a.planned;
+      var isWorkflowExample = k === "create" && key === "OCP_GF15/payments-dev" && name === "payments-ci" && who.id === "ola";
+      var rid = isWorkflowExample ? "req-20261103-5c3e" : "req-20261103-" + strHash(key + k + a.sa + a.grant + JSON.stringify(x)).slice(0, 4);
+      var status = appr.need ? "pending_approval" : "approved";
+      panel.show = true; panel.hasWhy = !removal; f.why = x.why || ""; f.onWhy = field("why");
+      panel.hasCheck = !removal; panel.check = function () { upd({ planned: true, sent: false, refused: false }); };
+      panel.rows = planned && ok ? planRows : [];
+      panel.hasList = planned && ok; panel.list = plan.concat(planned && ok ? [MKS(appr.need ? "warn" : "pass", "Approval", appr.rule + ": " + (appr.need ? appr.need + " from " + appr.groups.join(" + ") : "none needed"))] : []);
+      panel.asking = !a.sent; panel.done = !!a.sent;
+      panel.locked = !removal && !(planned && ok) ? "true" : "false";
+      panel.status = removal ? "" : (!planned ? "Press Check (dry run) first: Submit request stays off until a check passes." : (ok ? "The check passed. Submit request sends this plan." : "The check did not pass: change the form and check again."));
+      panel.confirm = function () { if (!removal && !(planned && ok)) return; upd({ sent: true, refused: false }); };
+      if (a.sent) {
+        var no = removal ? { status: 412, code: "precondition-failed", detail: "The namespace changed in Git since you read it", extra: { etag: "c0e81b5d27a4" }, text: "Another change reached " + cur.ns + "'s folder after this one was read. Read the namespace again and confirm again." }
+          : { status: 409, code: "change-pending", detail: "req-20261103-4e0a holds " + cur.ns, extra: { requestId: "req-20261103-4e0a" }, text: "Another request took the namespace after the check. Wait for it to end, or cancel it, then submit again." };
+        if (a.refused) { panel.noteTone = "bad"; panel.noteTitle = no.status + " " + no.code + " · not submitted"; panel.noteText = no.text + " No request was stored and nothing was written to Git."; panel.body = problemText(no.status, no.code, no.detail, no.extra); }
+        else {
+          panel.noteTone = "ok"; panel.noteTitle = "202 Accepted · " + rid + " · " + status;
+          panel.noteText = (appr.need ? "The approvers are notified. Once approved, the bot's pull request " : "Approved at once: the bot's pull request ") + (removal ? "removes it from the namespace's folder" : "adds it to the namespace's folder") + ", and the read that confirms the cluster ends the request. Until then the request holds " + cur.ns + ": another change is refused with 409 change-pending." + (isWorkflowExample ? " Open at current step follows it in the Workflow tab." : "");
+          panel.body = "HTTP 202 · application/json (excerpt)\n" + J({ requestId: rid, clusterId: cur.cluster, plugin: plugin, action: action, namespace: cur.ns, status: status, approval: { rule: appr.rule, auto: appr.need ? null : "none-required", selfApproval: !!SA_SELF[env], remaining: appr.remaining, approvals: [] }, links: { self: "/api/v1/requests/" + rid, events: "/api/v1/requests/" + rid + "/events" } });
+        }
+        panel.hasNote = true; panel.hasBody = true; panel.canOpen = k === "create" && me.label === "nonprod" && !a.refused;
+        panel.openLabel = isWorkflowExample ? "Open at current step" : "View ServiceAccount · dev example";
+        panel.open = function () { self.openScn("sa-create", stepIndex("sa-create", "Waiting for approval in cmapi"), "req-20261103-5c3e"); };
+        panel.flipLabel = a.refused ? "Mockup only: show the success" : "Mockup only: show the " + no.status + " " + no.code;
+        panel.flip = function () { upd({ refused: !a.refused }); };
+      } else if (planned && out.local) {
+        panel.hasNote = true; panel.noteTone = "bad"; panel.noteTitle = "The check did not run. Fix these:"; panel.noteText = out.local.join(" ");
+      } else if (planned && !ok) {
+        panel.hasNote = true; panel.noteTone = "bad"; panel.noteTitle = "The check failed: " + out.status + " " + out.code + " · nothing written";
+        panel.noteText = "No request was stored and nothing was written to Git. " + out.detail + (out.errors ? ": " + out.errors.map(function (e) { return (e.key ? e.key + " " : "") + e.detail; }).join("; ") : "") + ".";
+        var ex = {}, q; if (out.errors) ex.errors = out.errors; if (out.extra) for (q in out.extra) ex[q] = out.extra[q];
+        panel.hasBody = true; panel.body = problemText(out.status, out.code, out.detail, ex);
+      } else if (planned) {
+        panel.hasNote = true; panel.noteTone = appr.tone; panel.noteTitle = removal ? appr.title : "The check passed (dry run, 200). Nothing is written yet."; panel.noteText = removal ? appr.text : appr.title + ". " + appr.text;
+        panel.hasBody = !removal; panel.body = yaml;
+      }
+    }
+
+    var tok = { show: false, title: "", lede: "", rows: [], asking: false, issued: false, refused: false, lives: [], lifeHint: "", aud: "", onAud: function () {}, issue: function () {}, keep: close,
+      okTitle: "", okText: "", value: "", copy: function () {}, copyLabel: "Copy token", copyHint: "", body: "", flip: function () {}, flipLabel: "", canFlip: false, noTitle: "", noText: "", noBody: "" };
+    if (a && a.key === "token") {
+      var life = a.f.life || 3600, audienceText = (a.f.aud || "").trim();
+      var auds = audienceText ? audienceText.split(",").map(function (s) { return s.trim(); }) : [];
+      // The API's first refusal of the audiences (sa_tokens/router.py, TokenRequestBody), as its 422 validation-failed names it.
+      var audErr = null;
+      auds.some(function (s, i) {
+        var why = !s ? ["string_too_short", "String should have at least 1 character"] : s.length > 253 ? ["string_too_long", "String should have at most 253 characters"]
+          : !/^[!-~]+$/.test(s) ? ["string_pattern_mismatch", "String should match pattern '^[!-~]+$'"] : null;
+        if (why) audErr = { field: "body.audiences." + i, message: why[1], code: why[0] };
+        return !!why;
+      });
+      if (!audErr && auds.length > 10) audErr = { field: "body.audiences", message: "List should have at most 10 items after validation, not " + auds.length, code: "too_long" };
+      if (!audErr && auds.some(function (s, i) { return auds.indexOf(s) !== i; })) audErr = { field: "body", message: "Value error, audiences must be distinct", code: "value_error" };
+      var badAudience = !!audErr;
+      var expires = new Date(BASE + life * 1000).toISOString().slice(0, 19) + "Z", lifeName = TOKEN_LIVES.filter(function (l) { return l[0] === life; })[0][1];
+      // Never a real token, and not shaped like one: the mockup shows where the token goes, not a credential.
+      var sample = "mockup-sample-token · not a credential";
+      tok = { show: true, title: "Issue a token for " + a.sa,
+        lede: "A TokenRequest for " + a.sa + ": a bearer token bound to its audiences and its lifetime, for a pipeline or a tool outside the cluster. It is the one direct call: no request, no approval and no Git. You see it once.",
+        rows: [{ k: "Call", v: "POST " + path + "/" + a.sa + "/tokens" }, { k: "Permission", v: "serviceaccounts:token in " + env + " (cmapi-requester, cmapi-operator, cmapi-admin)" }, { k: "Audit", v: "who asked, the ServiceAccount, the expiry and the audiences; never the token" }],
+        asking: !a.sent, issued: !!a.sent && !a.refused, refused: !!a.sent && !!a.refused, canFlip: !badAudience,
+        lives: TOKEN_LIVES.map(function (l) { var on = l[0] === life; return { label: l[1], sub: l[2] || l[0] + " s", cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { var n = {}, q; for (q in a.f) n[q] = a.f[q]; n.life = l[0]; upd({ f: n }); } }; }),
+        lifeHint: "From 10 minutes to 24 hours; 1 hour unless you choose. The cluster may grant less: the expiry in the answer is the one that counts.",
+        aud: a.f.aud || "", onAud: field("aud"), issue: function () { upd({ sent: true, refused: badAudience, copied: false }); }, keep: close,
+        okTitle: "200 OK · token for " + a.sa + " · expires " + expires,
+        okText: "Valid for " + lifeName + ", for " + (auds.length ? auds.join(", ") : "the cluster's API server") + ". The issuance is recorded in the audit log without the token.",
+        value: sample, copyLabel: a.copied === "yes" ? "Copied" : "Copy token",
+        copyHint: a.copied === "yes" ? "Copied to the clipboard." : (a.copied === "no" ? "This browser did not allow the copy: select the token and copy it yourself." : ""),
+        copy: function () {
+          // The clipboard is the browser's to refuse (an insecure context, a denied permission); the page says which happened.
+          var done = function (how) { return function () { if (self.state.saAct === a) upd({ copied: how }); }; };
+          var w = null;
+          try { w = navigator.clipboard ? navigator.clipboard.writeText(sample) : null; } catch (e) { w = null; }
+          if (w && w.then) w.then(done("yes"), done("no")); else done("no")();
+        },
+        body: "HTTP 200 · application/json · Cache-Control: no-store (excerpt)\n" + J({ clusterId: cur.cluster, namespace: cur.ns, serviceAccount: a.sa, token: "(the token above: not shown again)", expiresAt: expires, audiences: auds.length ? auds : ["https://kubernetes.default.svc"] }),
+        flipLabel: a.refused ? "Mockup only: show the success" : "Mockup only: show the 422 token-issuer-not-bound",
+        flip: function () { upd({ refused: !a.refused }); },
+        noTitle: (badAudience ? "422 validation-failed" : "422 token-issuer-not-bound") + " · no token issued",
+        noText: badAudience ? "Use up to 10 distinct audiences of 1–253 visible ASCII characters each." : "The live namespace does not yet list " + a.sa + " for the issuer. The next change to its folder delivers the list.",
+        noBody: badAudience ? problemText(422, "validation-failed", "The request is not valid: " + audErr.field + ": " + audErr.message, { errors: [audErr] }) : problemText(422, "token-issuer-not-bound", cur.ns + " on " + cur.cluster + " does not list " + a.sa + " for the token issuer yet (annotation cmapi.net/token-serviceaccounts): the namespace's next change delivers the list") };
+    }
+
+    var off = !canSa && !canGrant && !canTok ? ["info", "Read only for " + who.name, "Creating, granting and deleting need serviceaccounts:write or grants:write in " + env + ", and a token needs serviceaccounts:token. The API answers " + forbidden(who, "serviceaccounts:write") + "."]
+      : lock ? ["warn", "Changes not offered: a request holds the namespace", "Each change here is a request on " + cur.ns + "'s folder, and the API answers 409 change-pending: \"" + lock.id + " holds " + cur.ns + "\" until it ends." + (canTok && tokOn ? " A token is not a change request, so Issue token is still offered." : "")]
+      : null;
+    return { canRead: can(who, "objects:read"), ns: cur.ns, where: env + " · " + cur.cluster, rows: view, panel: panel, f: f, tok: tok,
+      lede: "Each ServiceAccount of " + cur.ns + ", read live from " + cur.cluster + " beside what Git holds. Only the ones cmapi created can be granted a role or an SCC, given a token or deleted here; the platform's own (default, builder, deployer) and any made by hand are listed and left alone. Each change is a request, approved by the rules and delivered by a pull request.",
+      off: !!off, offTone: off ? off[0] : "", offTitle: off ? off[1] : "", offText: off ? off[2] : "",
+      canCreate: canSa && !lock, createOpen: a && a.key === "create" ? "true" : "false",
+      startCreate: function () { start({ key: "create", f: { name: "", team: cur.team, dl: cur.team + "-team@ephico2real.com", why: "" } }); },
+      foot: "GET " + path + " (objects:read): one call, each row with its grants and SCC grants. Writes: POST " + path + " and DELETE …/{sa} (serviceaccounts:write); POST …/{sa}/grants or …/{sa}/scc to add, DELETE …/{sa}/grants/{grant} or …/{sa}/scc/{scc} to remove (grants:write). Check with ?dryRun=true. Submit with an Idempotency-Key. A DELETE also sends If-Match: " + JSON.stringify(cur.etag) + ".",
+      tokFoot: !tokOn ? "Issue token is not offered on the " + me.label + " instance: plugins.yaml turns sa-tokens off in " + env + " (docs/02's example), and the API answers 422 plugin-disabled."
+        : !canTok ? "Issue token needs serviceaccounts:token in " + env + ", which " + who.name + "'s roles do not grant."
+        : "Issue token: POST …/serviceaccounts/{sa}/tokens · serviceaccounts:token in " + env + " · no Idempotency-Key and no dry run: a retry is a new token, and its answer is never stored." };
   }
 
   approvalsView(me) {
@@ -2096,9 +2481,9 @@ export class Component extends DCLogic {
     var tab = st.tab || this.props.startTab || "workflow";
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
-    var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false }); } }; });
+    var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null }); } }; });
     var person = PEOPLE[st.who] || PEOPLE.ola;
-    var whoOpts = Object.keys(PEOPLE).map(function (k) { var on = k === person.id; return { label: PEOPLE[k].label, sub: PEOPLE[k].sub, cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { self.setState({ who: k, act: null, apvDone: {}, apvRejecting: null }); } }; });
+    var whoOpts = Object.keys(PEOPLE).map(function (k) { var on = k === person.id; return { label: PEOPLE[k].label, sub: PEOPLE[k].sub, cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { self.setState({ who: k, act: null, apvDone: {}, apvRejecting: null, saMenu: null, saAct: null }); } }; });
     var instOpts = ["nonprod", "staging", "prod"].map(function (k) { return { label: INSTANCES[k].label, sub: INSTANCES[k].envs.join(", "), cls: k === st.inst ? "on" : "", on: k === st.inst ? "true" : "false", pick: function () { self.setInstance(k); } }; });
 
     var env = me.envs.indexOf(st.env) >= 0 ? st.env : me.envs[0];
@@ -2216,7 +2601,7 @@ export class Component extends DCLogic {
       openWrong: function () { self.openScn("wrong-" + st.inst); },
       showReject: st.inst === "prod",
       groups: capData.groups, clusters: clusters, capFoot: capFoot,
-      isQuotas: tab === "quotas", qHasDetail: quotaView.hasDetail, quotas: quotaView.list, noQuotas: quotaView.list.length === 0, qd: quotaView.detail, qc: quotaView.change, qdel: quotaView.qdel,
+      isQuotas: tab === "quotas", qHasDetail: quotaView.hasDetail, quotas: quotaView.list, noQuotas: quotaView.list.length === 0, qd: quotaView.detail, qc: quotaView.change, qdel: quotaView.qdel, qsa: quotaView.qsa,
       qAttn: quotaView.qAttn, qEnvOpts: quotaView.qEnvOpts, qClusterOpts: quotaView.qClusterOpts, qTierOpts: quotaView.qTierOpts, qSortOpts: quotaView.qSortOpts, qSizeOpts: quotaView.qSizeOpts, qAz: quotaView.qAz, qPage: quotaView.qPage, qSug: quotaView.qSug, qExp: quotaView.qExp, qHead: quotaView.qHead,
       qPlan: function () { self.setState({ qplan: true, qsent: false }); },
       qSubmit: function (e) { if (e && e.preventDefault) e.preventDefault(); self.setState({ qplan: true, qsent: true }); },
