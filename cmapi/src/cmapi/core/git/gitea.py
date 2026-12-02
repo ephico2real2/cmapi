@@ -116,8 +116,9 @@ class GiteaProvider(HostGitProvider):
         """Through Gitea's REST API, not the Git layer: the chart's stand-in, whose Gitea the cluster serves over plain http, which
         the Git layer refuses. A branch that exists is handled as the Git layer handles it (the arbitration of #286, row 3;
         #450): adopted when its head is this request's commit of this plan with the plan's files; deleted and written again
-        when it is this request's own stale attempt; refused, and left as it is, when it is anyone else's. An open PR proves
-        nothing about the head. REST has no lease, so the delete of a stale attempt reads the head first (delete_branch)."""
+        when it is this request's own stale attempt, of this plan (#797); refused, and left as it is, when it is anyone else's.
+        An open PR proves nothing about the head. REST has no lease, so the delete of a stale attempt reads the head first
+        (delete_branch)."""
         branch = request_branch(req.cluster_id, req.request_id)
         base = self.branch_head(self.default_branch)
         if base is None:
@@ -126,11 +127,12 @@ class GiteaProvider(HostGitProvider):
         if existing is not None:
             trailers, parents = self._commit(existing)
             planned = {p: t for p, t in req.files.items() if t is not None}
-            if trailers.get(TRAILER_REQUEST) != [req.request_id]:
+            # A head that names this request with another plan hash is not its attempt: a request's plan hash never changes,
+            # so it is a lost request's whose ID was given again after a database restore (#797; GitWorkspace._own_attempt).
+            if trailers.get(TRAILER_REQUEST) != [req.request_id] or trailers.get(TRAILER_PLAN_HASH) != [req.plan_hash]:
                 raise BranchRefused(f"branch {branch} exists at {existing[:8]} and its head is not cmapi's commit for "
-                                    f"{req.request_id}: it is not adopted or overwritten")
-            if trailers.get(TRAILER_PLAN_HASH) == [req.plan_hash] and len(parents) == 1 and \
-                    self.read_folder(req.folder, existing)[0] == planned:
+                                    f"{req.request_id} and plan {req.plan_hash[:12]}: it is not adopted or overwritten")
+            if len(parents) == 1 and self.read_folder(req.folder, existing)[0] == planned:
                 return PushResult(existing, parents[0], "adopted")
             if not self.delete_branch(branch, existing):
                 raise BranchMoved(f"branch {branch} moved from {existing[:8]} before its stale attempt was replaced")
@@ -177,6 +179,11 @@ class GiteaProvider(HostGitProvider):
                 trailers.setdefault(key.strip(), []).append(value.strip())
         return trailers, [p["sha"] for p in body.get("parents") or []]
 
+    def attempt_of(self, sha: str) -> tuple[str, str] | None:
+        trailers, _ = self._commit(sha)
+        ids, hashes = trailers.get(TRAILER_REQUEST, []), trailers.get(TRAILER_PLAN_HASH, [])
+        return (ids[0], hashes[0]) if len(ids) == 1 and len(hashes) == 1 else None
+
 
     def recreate_branch(self, req: BranchRequest, base: str, expected: str) -> str:
         raise GitUnavailable("the Gitea stand-in is not on the Git layer: a closed PR's branch is not re-created")
@@ -210,7 +217,15 @@ class GiteaProvider(HostGitProvider):
             response = self._call(operation, "GET", path, params={**filters, "limit": 50, "page": page})
             if response.status_code != 200:
                 raise GitUnavailable(f"{operation}: GET {path} page {page}: HTTP {response.status_code}")
-            yield from response.json()
+            # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
+            # submit numbers from (#797).
+            try:
+                entries = response.json()
+            except ValueError as exc:
+                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not JSON") from exc
+            if not isinstance(entries, list):
+                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+            yield from entries
             if "next" not in response.links:
                 return
 

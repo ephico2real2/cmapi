@@ -1,0 +1,28 @@
+# main be723fab + this change's tests only (src stashed): cmapi/tests/service/test_next_id_797.py
+load 13.75
+E           AssertionError: assert 'req-20991231-10000' == 'req-20991231-10001'
+E             
+E             - req-20991231-10001
+E             ?                  ^
+E             + req-20991231-10000
+E             ?                  ^
+E           TypeError: RequestRepo.next_id() got an unexpected keyword argument 'in_git'
+E       AssertionError: ('req-20261202-0001', 'req-20261202-0001')
+E       assert ('req-20261202-0001' != 'req-20261202-0001')
+>       assert view["status"] == "failed" and "branch_refused" in [e["event"] for e in view["events"]], view["status"]
+E       AssertionError: pr_open
+E       assert ('pr_open' == 'failed'
+E         
+E         - failed
+E         + pr_open)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261202-0001","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"namespaces","action":"create","reason":null,"justification":"Payments service dev namespace","status":"approved","planHash":"db21e7a928cb0b9802c130fc3a2a95a1be9a516bbf118104e71c72127c8688d3","baseSha":"170dee2997001903ef812e560fb74788130e10b7","approval":{"rule":"dev-create","auto":"auto:baseline-rnd-namespace","autoFallback":null,"selfApproval":true,"timeoutHours":8,"slots":[],"remaining":[],"approvals":[],"reasons":["dev create: 1 from approver-platform","auto-approved by policy baseline-rnd-namespace"]},"requester":{"requester":{"sub":"sub-ola","username":"ola","email":"ola@ephico2real.com","givenName":"Ola","middleName":null,"familyName":"Doe","employeeId":"1001","kind":"user","clientId":"cmapi-portal"},"automated":false,"submittedBy":null,"submittedByClient":null},"pr":null,"mergeSha":null,"files":{"clusters/CRC/namespaces/payments-dev/limitrange-payments-dev-limits-cpu.yaml":"added","clusters/CRC/namespaces/payments-dev/limitrange-payments-dev-limits-memory.yaml":"added","clusters/CRC/namespaces/payments-dev/namespace.yaml":"added","clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml":"added","clusters/CRC/namespaces/payments-dev/token-issuer-rolebinding.yaml":"added"},"beyondTier":null,"events":[{"at":"2026-12-02T06:55:57.927189Z","event":"plan_auto_approved","status":"approved","by":"ola","note":"auto:baseline-rnd-namespace"}],"createdAt":"2026-12-02T06:55:57.876324Z","updatedAt":"2026-12-02T06:55:57.808666Z","links":{"self":"/api/v1/requests/req-20261202-0001","events":"/api/v1/requests/req-20261202-0001/events"}}
+E       assert (202 == 502)
+E        +  where 202 = <Response [202 Accepted]>.status_code
+E           cmapi.core.git.base.GitUnavailable: this process has no Git layer: only the worker writes branches (core/context.py)
+FAILED tests/service/test_next_id_797.py::test_the_next_number_after_9999_and_10000_is_10001_not_10000_again
+FAILED tests/service/test_next_id_797.py::test_the_next_number_counts_past_every_id_of_the_day_that_git_holds
+FAILED tests/service/test_next_id_797.py::test_a_submit_after_a_restore_never_takes_the_id_of_the_lost_request_whose_branch_is_in_git
+FAILED tests/service/test_next_id_797.py::test_a_lost_branch_that_git_shows_only_after_the_id_was_given_is_refused_not_replaced
+FAILED tests/service/test_next_id_797.py::test_a_submit_is_refused_when_git_cannot_list_the_branches
+FAILED tests/service/test_next_id_797.py::test_the_api_process_lists_the_bot_branches_through_rest
+6 failed in 24.16s

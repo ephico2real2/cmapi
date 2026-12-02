@@ -440,6 +440,15 @@ class StubGitHub:
                 del self.fail["merge"]
                 return httpx.Response(502, json={"message": "stub: merged, then failed"})
             return httpx.Response(200, json={"sha": commit, "merged": True, "message": "Pull Request successfully merged"})
+        if path.startswith("/git/matching-refs/") and request.method == "GET":
+            # List matching references: every ref that starts with the given name, as an array (REST docs, Git references,
+            # fetched 2026-12-02). One page here, with no Link header.
+            if (failed := self._failing("matching_refs")) is not None:
+                return failed
+            want = "refs/" + path[len("/git/matching-refs/"):]
+            out = self._git("for-each-ref", "--format=%(refname) %(objectname)").stdout.decode().splitlines()
+            return httpx.Response(200, json=[{"ref": ref, "object": {"sha": sha, "type": "commit"}}
+                                             for ref, sha in (line.split(" ", 1) for line in out) if ref.startswith(want)])
         if path.startswith("/git/refs/heads/") and request.method == "DELETE":
             branch = path[len("/git/refs/heads/"):]
             if self.head(branch) is None:

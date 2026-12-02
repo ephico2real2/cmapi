@@ -8,6 +8,9 @@ its head's commit time, is left alone: a job may be writing it.
     PR or branch, no row and its head in main, close the PR, delete the branch with a lease     orphan
     or a final state                           when its head is cmapi's for the request;
                                                any other head is kept and counted               foreign_branch
+    PR or branch of a request ID whose row is  nothing: a lost request's, whose ID was given    unrecorded
+    another cluster's, or (final state) whose  again after a database restore (#797)
+    head is an attempt of another plan
     an open PR that is not row.pr.number       close it, keep the row's                         duplicate
     a branch, no PR, approved, no job pending  queue open_pr (it adopts, replaces or refuses)   stalled
     applied, merge_failed, sync_failed,        nothing, ever: the merge job reopens a closed PR
@@ -39,6 +42,22 @@ HANDS_OFF = (S.APPLIED.value, S.MERGE_FAILED.value, S.SYNC_FAILED.value, S.AWAIT
 def _merged(ctx: AppContext, head: str | None) -> bool:
     """Whether the default branch holds head: its change is in Git's history, so its branch and PR hold nothing else."""
     return head is not None and ctx.git.contains(ctx.git.branch_head(ctx.git.default_branch) or "", head)
+
+
+def _lost_requests(ctx: AppContext, row: ChangeRequestRow, cluster_id: str, heads: set[str]) -> str | None:
+    """Why a branch and its PRs that name the row's request ID are not the row's, or None (#797). After a database restore a
+    lost request's ID can be given again, when its worker pushed after the submit read the branch list. The branch is then the
+    only record of the lost change: push_branch refuses it for a request on the same cluster, and nothing here closes or deletes
+    it. A request on another cluster never meets it, so the cluster is compared in every state. The plan hash is compared only
+    in a final state, where this job closes and deletes: an approved request still goes to push_branch, which refuses."""
+    if row.cluster_id != cluster_id:
+        return f"its request is on cluster {row.cluster_id}"
+    if row.status in FINAL:
+        ours = {(row.pr or {}).get("head"), (row.pr or {}).get("applied_head")}
+        for head in sorted(h for h in heads if h and h not in ours):
+            if ctx.git.of_another_plan(head, row.request_id, row.plan_hash):
+                return f"its head {head[:8]} is an attempt of another plan"
+    return None
 
 
 def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
@@ -73,6 +92,11 @@ def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
                     # or deletes them (#796); the operation rebuilds the request or reports the branch.
                     GIT_ORPHANS.labels("unrecorded", "kept").inc()
                     actions.append(f"kept {branch}: no request {rid} in the database, for the reconcile operation")
+                    continue
+                lost = _lost_requests(ctx, row, cluster_id, heads) if row is not None else None
+                if lost is not None:
+                    GIT_ORPHANS.labels("unrecorded", "kept").inc()
+                    actions.append(f"kept {branch}: the database holds {rid}, but {lost}")
                     continue
                 if row is None or row.status in FINAL:
                     kind = "orphan"

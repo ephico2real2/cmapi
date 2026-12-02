@@ -194,7 +194,21 @@ class GitHubProvider(HostGitProvider):
         return self._git().delete_branch(branch, expected)
 
     def list_branches(self, prefix: str) -> dict[str, str]:
-        return self._git().ls_remote(f"{prefix}*")
+        """{branch: sha} under prefix. The worker asks Git (ls-remote). The API process, which has no Git layer, needs it for
+        every submit (Pipeline.ids_in_git, #797), and asks REST: List matching references, "an array of references from your
+        Git database that match the supplied name", where "The :ref in the URL must be formatted as heads/<branch name> for
+        branches", under the Contents read permission (REST docs, Git references, and Permissions required for fine-grained
+        personal access tokens, fetched 2026-12-02). The documentation names no pagination, and the Link header is followed if
+        GitHub sends one."""
+        if self.workspace is not None:
+            return self.workspace.ls_remote(f"{prefix}*")
+        refs = self._pages("branch_list", f"{self._repo()}/git/matching-refs/heads/{quote(prefix)}", None)
+        heads = "refs/heads/"
+        try:
+            return {r["ref"][len(heads):]: r["object"]["sha"] for r in refs if r["ref"].startswith(heads + prefix)}
+        except (KeyError, TypeError, AttributeError) as exc:
+            # An entry that is not a reference: the list is not GitHub's, and a submit must not number from it (#797).
+            raise GitUnavailable(f"branch_list: an entry of the list is not a reference ({type(exc).__name__})") from exc
 
     def branch_time(self, sha: str) -> int:
         return self._git().commit_time(sha)
@@ -211,6 +225,14 @@ class GitHubProvider(HostGitProvider):
             ws._need(sha)
             ids = ws.trailers(sha)["Cmapi-Request-Id"]
         return ids[0] if len(ids) == 1 else None
+
+    def attempt_of(self, sha: str) -> tuple[str, str] | None:
+        ws = self._git()
+        with ws._lock:
+            ws._need(sha)
+            trailers = ws.trailers(sha)
+        ids, hashes = trailers["Cmapi-Request-Id"], trailers["Cmapi-Plan-Hash"]
+        return (ids[0], hashes[0]) if len(ids) == 1 and len(hashes) == 1 else None
 
     def cleanup(self, cluster_id: str, request_id: str) -> None:
         if self.workspace is not None:
@@ -275,8 +297,16 @@ class GitHubProvider(HostGitProvider):
             r = self._call(operation, "GET", path, params={**params, "per_page": 100, "page": page}, ok=(200,))
             if r.status_code != 200:
                 raise GitUnavailable(f"{operation}: GET {path} page {page}: {r.status_code} {self.host_text(r, 200)}")
-            body = r.json()
-            yield ((body.get(key) or []) if key else body)
+            # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
+            # submit numbers from (#797). Any other body than the list is the host's failure.
+            try:
+                body = r.json()
+                batch = (body.get(key) or []) if key else body
+            except (ValueError, AttributeError) as exc:
+                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not the list ({type(exc).__name__})") from exc
+            if not isinstance(batch, list):
+                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+            yield batch
             if "next" not in r.links:
                 return
         raise GitUnavailable(f"{operation}: GET {path} has more than {self.MAX_PAGES} pages")
