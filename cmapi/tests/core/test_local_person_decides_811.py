@@ -16,7 +16,7 @@ from test_local_dry_run_613 import local  # noqa: F401 - a fixture
 
 PLATFORM = "/cmapi/cmapi-approver-platform"            # examples/local/config/instance.yaml groupPath: /cmapi/cmapi-{name}
 SERVICE = person("svc-reviewer", kind="service", client="svc-reviewer", roles={"cmapi-approver"}, groups={PLATFORM})
-AUTOMATION = person("bot-user", roles={"cmapi-onboarding", "cmapi-approver"}, groups={PLATFORM}, client="cmapi-automation")
+AUTOMATION = person("bot-user", roles={"cmapi-automation", "cmapi-approver"}, groups={PLATFORM}, client="cmapi-automation")
 AMY = person("amy", roles={"cmapi-approver"}, groups={PLATFORM})
 OPAL = person("opal", roles={"cmapi-approver"}, groups={"/cmapi/cmapi-approver-prod"})
 
@@ -50,6 +50,13 @@ def test_a_service_or_an_automation_account_cannot_approve_or_reject(local, pend
     assert [x["requestId"] for x in as_(local, AMY).get("/api/v1/requests?approver=me").json()["items"]] == [pending.id]
     r = as_(local, AMY).post(f"/api/v1/requests/{pending.id}:approve", json={})
     assert (r.status_code, r.json()["status"]) == (200, "approved"), r.text
+
+
+def test_a_person_with_onboarding_decides_locally(local, pending):  # noqa: F811
+    """#841: examples/local/config/instance.yaml names the bot role, not cmapi-onboarding, as its automation role."""
+    kim = person("kim", roles={"cmapi-onboarding", "cmapi-approver"}, groups={PLATFORM})
+    r = as_(local, kim).post(f"/api/v1/requests/{pending.id}:approve", json={})
+    assert (r.status_code, r.json().get("status")) == (200, "approved"), r.text
 
 
 def test_the_local_reject_takes_the_checks_of_an_approval(local, pending):  # noqa: F811

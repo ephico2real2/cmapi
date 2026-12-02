@@ -38,7 +38,7 @@ instance:
     cacheSeconds: 900
     requireEmployeeId: true
     requireOnBehalfOf: false
-    automationRoles: [cmapi-onboarding]
+    automationRoles: [cmapi-automation]       # the bot role, held only by automation clients' service accounts (#841)
     groupPath: /cmapi/app-cmapi-rbac-{name}   # the token's group for an approving group in approval-rules.yaml (docs/11)
   docs:
     enabled: true

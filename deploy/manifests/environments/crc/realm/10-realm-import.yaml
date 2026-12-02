@@ -210,7 +210,9 @@ spec:
         - name: cmapi-viewer
           description: clusters:read, objects:read, capacity:read, requests:read
         - name: cmapi-onboarding
-          description: Create namespaces only. For people and automation clients
+          description: Create namespaces only. For people
+        - name: cmapi-automation
+          description: "The bot role: onboarding's permissions, for the service accounts of automation clients only"
         - name: cmapi-requester
           description: Onboarding plus change and delete, quotas, service accounts and grants
         - name: cmapi-approver
@@ -387,7 +389,13 @@ spec:
       serviceAccountClientId: cmapi-automation
       clientRoles:
         cmapi-nonprod:
-        - cmapi-onboarding
+        - cmapi-automation
+    - username: service-account-svc-payments-ci
+      enabled: true
+      serviceAccountClientId: svc-payments-ci
+      clientRoles:
+        cmapi-nonprod:
+        - cmapi-automation
     groups:
     - name: cmapi
       path: /cmapi

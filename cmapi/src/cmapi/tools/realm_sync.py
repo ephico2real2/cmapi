@@ -5,7 +5,9 @@ client (realm-management roles), never as the shared instance's master admin.
 What it converges, each step idempotent:
   1. the user profile declares employeeId and middleName (Keycloak 24+ drops undeclared attributes);
   2. the roles the service clients need: cmapi-realm-admin -> realm-admin and cmapi-directory -> view-users
-     and query-users on realm-management, and cmapi-automation -> cmapi-onboarding on the audience client;
+     and query-users on realm-management, and the bot clients (cmapi-automation, svc-payments-ci) -> the bot role
+     cmapi-automation on the audience client, which the step creates in a realm imported before it existed and grants
+     before it takes back cmapi-onboarding (#841);
   3. the groups under /cmapi and their client-role mappings (the import creates them; a later
      change to the mapping reaches an existing realm here);
   4. LDAP federation, read-only, with the group mapper filtered on groupsFilter under /cmapi, and on
@@ -36,6 +38,12 @@ from cmapi.core.clients.redact import order_forms, redact, redact_cut, sent_form
 from cmapi.core.identity.keycloak_admin import realm_segment, split_issuer
 
 RFC9068_HEADER = "access.token.header.type.rfc9068"      # Keycloak's client attribute, OIDCConfigAttributes (26.6.4)
+# The bot role (#841), a client role on the audience client that only automation clients' service accounts hold, and the role
+# the automation client's service account held before it. Keycloak keeps a client's roles apart from the realm's client IDs.
+BOT_ROLE = "cmapi-automation"
+BOT_ROLE_DESCRIPTION = "The bot role: onboarding's permissions, for the service accounts of automation clients only"
+FORMER_BOT_ROLE = "cmapi-onboarding"
+BOT_CLIENTS = ("cmapi-automation", "svc-payments-ci")       # the import's bot clients, each with its service account
 _SENT: tuple[str, ...] = ()                               # every form of every credential this run sends, longest first
 
 
@@ -126,8 +134,7 @@ def user_profile(rm: Realm) -> None:
 
 def service_roles(rm: Realm, audience: str) -> None:
     for client_id, role_client, wanted in (("cmapi-realm-admin", "realm-management", ["realm-admin"]),
-                                           ("cmapi-directory", "realm-management", ["view-users", "query-users"]),
-                                           ("cmapi-automation", audience, ["cmapi-onboarding"])):
+                                           ("cmapi-directory", "realm-management", ["view-users", "query-users"])):
         holder = rm.get("/clients", params={"clientId": role_client})[0]
         roles = {x["name"]: x for x in rm.get(f"/clients/{holder['id']}/roles")}
         c = rm.get("/clients", params={"clientId": client_id})
@@ -140,6 +147,37 @@ def service_roles(rm: Realm, audience: str) -> None:
         if missing:
             rm.call("POST", f"/users/{sa['id']}/role-mappings/clients/{holder['id']}", json=missing)
         print(f"{client_id}: {role_client} {wanted} {'granted' if missing else 'present'}")
+    bot_role(rm, audience)
+
+
+def bot_role(rm: Realm, audience: str) -> None:
+    """Each bot client's service account holds the bot role on the audience client, and not cmapi-onboarding (#841).
+
+    The import runs --override=false, so a realm imported before #841 has no such role: this creates it. The grant comes
+    before cmapi-onboarding is taken back, so an account holds onboarding's permissions at every moment. Only the service
+    accounts of BOT_CLIENTS are touched; no other holder of cmapi-onboarding is, since people keep that role."""
+    api = rm.get("/clients", params={"clientId": audience})[0]
+    roles = {x["name"]: x for x in rm.get(f"/clients/{api['id']}/roles")}
+    if BOT_ROLE not in roles:
+        rm.call("POST", f"/clients/{api['id']}/roles", json={"name": BOT_ROLE, "description": BOT_ROLE_DESCRIPTION})
+        roles = {x["name"]: x for x in rm.get(f"/clients/{api['id']}/roles")}
+        print(f"bot role {BOT_ROLE} on {audience}: created")
+    for client_id in BOT_CLIENTS:
+        client = rm.get("/clients", params={"clientId": client_id})
+        if not client:
+            print(f"client {client_id} absent: bot role skipped")
+            continue
+        sa = rm.get(f"/clients/{client[0]['id']}/service-account-user")
+        mapped = f"/users/{sa['id']}/role-mappings/clients/{api['id']}"
+        have = {x["name"]: x for x in rm.get(mapped) or []}
+        granted = BOT_ROLE not in have
+        if granted:
+            rm.call("POST", mapped, json=[roles[BOT_ROLE]])
+        retired = FORMER_BOT_ROLE in have
+        if retired:
+            rm.call("DELETE", mapped, json=[have[FORMER_BOT_ROLE]])
+        print(f"{client_id}: {audience} [{BOT_ROLE}] {'granted' if granted else 'present'}"
+              f"{f', {FORMER_BOT_ROLE} taken back' if retired else ''}")
 
 
 def no_password_grant(rm: Realm) -> None:

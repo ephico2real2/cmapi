@@ -30,7 +30,7 @@ CALLERS = {
     "already-approved": person("amy", roles={"cmapi-approver"}, groups={PLATFORM}),
     "other-group": person("opal", roles={"cmapi-approver"}, groups={"/cmapi/cmapi-approver-prod"}),
     "service": person("svc-reviewer", kind="service", client="svc-reviewer", roles={"cmapi-approver"}, groups={PLATFORM}),
-    "automation": person("bot-user", roles={"cmapi-onboarding", "cmapi-approver"}, groups={PLATFORM}),
+    "automation": person("bot-user", roles={"cmapi-automation", "cmapi-approver"}, groups={PLATFORM}),
 }
 
 

@@ -25,7 +25,7 @@ instance:
     cacheSeconds: 900                # served from cache when Keycloak is unreachable
     requireEmployeeId: true          # 422 identity-incomplete without the employee_id claim
     requireOnBehalfOf: false         # bots (service-account clients) may request in their own name
-    automationRoles: [cmapi-onboarding]   # callers with these roles need no employee ID (cmapi-automation)
+    automationRoles: [cmapi-automation]   # the bot role (#841): its holders need no employee ID; people never hold it
     groupPath: /cmapi/app-cmapi-rbac-{name}   # the token's group for an approving group in approval-rules.yaml; a site with its own directory sets its own (docs/11)
     # clientOwners: {svc-payments-ci: [jane, /cmapi/team-payments]}   # who owns a service client: never decides what it sends (docs/18, #789)
     # email domains for the team DL: emailDomains in cluster-configs/policies/metadata-keys.yaml

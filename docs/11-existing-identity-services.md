@@ -21,6 +21,11 @@ same, with its own values.
   operator group targets only `keycloak`, so the import has to live in that namespace. Other projects' realms were made
   the same way. Use API version `k8s.keycloak.org/v2beta1`.
 - **Capabilities measured:** device flow for `cmapi login`, and PKCE S256 for the portal.
+- **The bot role (#841):** realm `cmapi` has the client role `cmapi-automation` on `cmapi-nonprod`, held by the service
+  accounts of `cmapi-automation` and `svc-payments-ci`. The import runs once with `--override=false`, so a realm imported
+  before #841 lacks it. The realm-sync Job creates it there, grants it to the service accounts of those two clients, and
+  then takes back their `cmapi-onboarding` (`cmapi/src/cmapi/tools/realm_sync.py`, `bot_role`). It changes no other holder
+  of `cmapi-onboarding` and no other realm.
 - **Trust:** the Route is passthrough. Its certificate comes from ClusterIssuer `enterprise-ca`
   (`CN=LDAP Enterprise Root CA`), which a machine's system trust does not accept. The service, the portal and the CLI must
   each be given that CA. TLS verification is never turned off.
@@ -31,7 +36,7 @@ same, with its own values.
 
 The owner's decision, 2026-11-06: one group per role, named `app-cmapi-rbac-<role>`. No GroupSync and no OpenShift Group mirroring; a dedicated GroupSync may come later.
 
-Defined in [`examples/cmapi-sso/ldap/cmapi-groups.ldif`](../examples/cmapi-sso/ldap/cmapi-groups.ldif). `cmapi-approval-relay` has no group: it is for channel integrations, and goes on a client.
+Defined in [`examples/cmapi-sso/ldap/cmapi-groups.ldif`](../examples/cmapi-sso/ldap/cmapi-groups.ldif). `cmapi-approval-relay` has no group: it is for channel integrations, and goes on a client. `cmapi-automation`, the bot role, has no group either (#841). It goes only on the service accounts of automation clients, `cmapi-automation` and `svc-payments-ci` in the realm import, and never on a person. So no LDAP group carries it, and the test users have no bot. `app-cmapi-rbac-onboarding` gives people `cmapi-onboarding`, an ordinary create-only role that does not make its holder an automation account.
 
 | LDAP group | Client roles on `cmapi-nonprod` | Name in approval rules | Test users |
 |---|---|---|---|

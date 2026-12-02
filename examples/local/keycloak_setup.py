@@ -8,10 +8,11 @@ Access is by role only (config/authz-roles.yaml): no team groups, no namespace-n
     ola       cmapi-requester  (group /cmapi/cmapi-requesters)      create, change, delete
     amy       cmapi-approver   (group /cmapi/cmapi-platform-leads)  approve, nothing else
     opal      cmapi-operator + cmapi-approver (/cmapi/cmapi-platform-operators)
-    bot-user  cmapi-onboarding, assigned to the account directly: a local automation account (an AI
+    bot-user  cmapi-automation, the bot role, assigned to the account directly: a local automation account (an AI
               agent signs in as it through the cmapi-automation client) that may create namespaces and nothing else; no employee ID
-    svc-payments-ci   a service-account client holding cmapi-requester
-Anyone else is given cmapi-onboarding by joining the group /cmapi/cmapi-onboarding.
+    svc-payments-ci   a service-account client holding cmapi-requester and the bot role
+Anyone else is given cmapi-onboarding by joining the group /cmapi/cmapi-onboarding. That is a person's role: it makes no
+one an automation account. Only the bot role does (instance.yaml identity.automationRoles, #841), and only bots hold it.
 
     python keycloak_setup.py            # Keycloak at http://localhost:8080, admin/admin
 """
@@ -25,8 +26,8 @@ import httpx
 KC = os.environ.get("KC_URL", "http://localhost:8080")
 REALM = "ephico2real"
 API = "cmapi-nonprod"                       # the instance's resource client (audience)
-ROLES = ["cmapi-viewer", "cmapi-onboarding", "cmapi-requester", "cmapi-approver", "cmapi-operator", "cmapi-admin",
-         "cmapi-auditor", "cmapi-approval-relay"]
+ROLES = ["cmapi-viewer", "cmapi-onboarding", "cmapi-automation", "cmapi-requester", "cmapi-approver", "cmapi-operator",
+         "cmapi-admin", "cmapi-auditor", "cmapi-approval-relay"]
 GROUPS = {"cmapi-requesters": ["cmapi-requester"],
           "cmapi-onboarding": ["cmapi-onboarding"],
           "cmapi-platform-leads": ["cmapi-approver"],
@@ -100,11 +101,11 @@ def main() -> None:
     # cmapi-cli here, and the device flow or the portal in production
     client({"clientId": "cmapi-automation", "publicClient": True, "directAccessGrantsEnabled": True,
             "standardFlowEnabled": False})
-    # svc-payments-ci: a pipeline (client credentials) holding cmapi-requester
+    # svc-payments-ci: a pipeline (client credentials) holding cmapi-requester, and the bot role as every bot does
     svc_id = client({"clientId": "svc-payments-ci", "publicClient": False, "secret": "svc-secret",
                      "serviceAccountsEnabled": True, "standardFlowEnabled": False})
     svc_user = ok(c.get(f"{r}/clients/{svc_id}/service-account-user")).json()["id"]
-    ok(c.post(f"{r}/users/{svc_user}/role-mappings/clients/{api_id}", json=[roles["cmapi-requester"]]))
+    ok(c.post(f"{r}/users/{svc_user}/role-mappings/clients/{api_id}", json=[roles["cmapi-requester"], roles["cmapi-automation"]]))
     # cmapi-directory: the read-only admin client of core/identity/keycloak_admin.py
     dir_id = client({"clientId": "cmapi-directory", "publicClient": False, "secret": "dir-secret",
                      "serviceAccountsEnabled": True, "standardFlowEnabled": False})
@@ -136,13 +137,13 @@ def main() -> None:
         for g in groups:
             ok(c.put(f"{r}/users/{uid}/groups/{existing[g]}"))
     # bot-user: a local account (not from LDAP) for automation, e.g. an AI agent. No employee ID: it
-    # holds an automation role (identity.automationRoles). The role is assigned to the account itself.
+    # holds the bot role cmapi-automation (identity.automationRoles). The role is assigned to the account itself.
     ok(c.post(f"{r}/users", json={
         "username": "bot-user", "enabled": True, "emailVerified": True, "email": "bot-user@ephico2real.com",
         "firstName": "Onboarding", "lastName": "Bot",
         "credentials": [{"type": "password", "value": PASSWORD, "temporary": False}]}))
     bot = ok(c.get(f"{r}/users", params={"username": "bot-user", "exact": "true"})).json()[0]["id"]
-    ok(c.post(f"{r}/users/{bot}/role-mappings/clients/{api_id}", json=[roles["cmapi-onboarding"]]))
+    ok(c.post(f"{r}/users/{bot}/role-mappings/clients/{api_id}", json=[roles["cmapi-automation"]]))
     print(f"realm {REALM} ready at {KC}/realms/{REALM}")
 
 
