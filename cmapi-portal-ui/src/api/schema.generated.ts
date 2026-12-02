@@ -971,7 +971,7 @@ export interface paths {
         /**
          * List requests
          * @description One page of requests in the environments where the caller may read requests, newest first.
-         *     `approver=me` keeps only requests still waiting for an approval from one of the caller's groups.
+         *     `approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now.
          *
          *     **Requires** `requests:read`.
          */
@@ -15015,7 +15015,7 @@ export interface operations {
                 status?: string | null;
                 /** @description `open` gives the requests that are not finished: pending_approval, approved, pr_open, applied, merge_failed, merged, awaiting_prune and sync_failed. `closed` gives all the others. Another value returns 422 `validation-failed`. */
                 state?: string | null;
-                /** @description With `me`, only the pending requests that still need an approval from one of the caller's groups. Any other value has no effect. */
+                /** @description With `me`, only the pending requests that `:approve` would take the caller's approval of now: the caller has requests:approve in the request's environment, is a person, has not approved it, is not its requester, its submitter or an owner of the client that filed it (unless the rule allows self-approval), and is in an approving group it still needs. Any other value has no effect. */
                 approver?: string | null;
                 /** @description Only the requests for this cluster. */
                 clusterId?: string | null;
