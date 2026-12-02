@@ -37,8 +37,9 @@ EXAMPLE_DELIVERY = "72d3162e-cc78-11e3-81ab-4c9367dc0958"
 class WebhookReceipt(Api):
     delivery_id: str = Field(description="X-GitHub-Delivery of the delivery", examples=[EXAMPLE_DELIVERY])
     event: str = Field(description="X-GitHub-Event of the delivery", examples=["workflow_run"])
-    outcome: str = Field(description="`queued`: the request's waiting PR check runs now. `duplicate`: this delivery ID was "
-                                     "received before, and nothing is done again. `ignored`: nothing to do, and `reason` says why",
+    outcome: str = Field(description="`queued`: the request's waiting PR check or merge recheck runs now. `duplicate`: this "
+                                     "delivery ID was received before, and nothing is done again. `ignored`: nothing to do, "
+                                     "and `reason` says why",
                          examples=["queued"])
     request_id: str | None = Field(default=None, description="The request whose pull request the delivery is about, when cmapi "
                                                              "has one", examples=["req-20261201-0001"])
@@ -107,10 +108,11 @@ async def git_webhook(request: Request, c: AppContext = Depends(ctx), signature:
     delivery's HMAC-SHA256 signature, with the secret that the host and this instance share, says that the host sent it
     (Secret `cmapi-git-webhook`, docs/13). With no secret configured the receiver is off: 404 `webhook-not-configured`.
 
-    A delivery never changes a request. It moves the request's waiting PR check to now, and the worker reads the pull request
-    and its CI from the host, as it does on every poll; polling stays the fallback. Each delivery ID is acted on once: the same
-    ID again, as a redelivery sends it, is answered 200 `duplicate` and does nothing. Subscribe the webhook to `pull_request`
-    and `workflow_run`, with the content type application/json."""
+    A delivery never changes a request. It moves the request's waiting PR check, or the read that follows a merge whose outcome
+    is unknown (`merge_recheck`), to now, and the worker reads the pull request and its CI from the host, as it does on every
+    poll; polling stays the fallback. Each delivery ID is acted on once: the same ID again, as a redelivery sends it, is
+    answered 200 `duplicate` and does nothing. Subscribe the webhook to `pull_request` and `workflow_run`, with the content
+    type application/json."""
     secret = c.settings.git_webhook_secret
     if not secret:
         WEBHOOK_DELIVERIES.labels("off").inc()

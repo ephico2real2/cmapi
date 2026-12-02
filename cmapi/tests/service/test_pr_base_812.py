@@ -84,7 +84,7 @@ def _listed_pr(n: int, ref: str, base: str, source: str | None = "o/r") -> dict:
     """A PR as GitHub and Gitea list it, from source's branch ref into base. source None: a head repository the host did not
     give (Gitea leaves it out when the fork is gone)."""
     return {"number": n, "html_url": f"https://git.test/o/r/pulls/{n}", "base": {"ref": base},
-            "head": {"ref": ref, "sha": SHA, "repo": None if source is None else {"full_name": source}}}
+            "head": {"label": ref, "ref": ref, "sha": SHA, "repo": None if source is None else {"full_name": source}}}
 
 
 def _gitea(pages: list[list[dict]], opened: list[dict]) -> GiteaProvider:

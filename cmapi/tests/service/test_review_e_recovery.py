@@ -283,3 +283,67 @@ def test_worker_survives_a_database_not_ready_at_startup(world, monkeypatch):
     threading.Timer(0.3, w.stop).start()
     w.loop()
     assert n["v"] >= 2
+
+
+def test_failure_recording_after_a_concurrent_cancel_releases_the_claim(world, monkeypatch):
+    from unittest.mock import Mock
+
+    import cmapi.worker as worker
+    from cmapi.core.db.models import JobRow
+    from cmapi.core.db.repo import RequestRepo
+    from cmapi.core.lifecycle import Event
+
+    client, ctx, git, kube, validator, keys = world
+    rid = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA)).json()["requestId"]
+    with ctx.db.session() as s:
+        jid = JobRepo(s).pending("push_branch", rid).job_id
+
+    def cancel_then_fail(ctx, session, job):
+        with ctx.db.session() as other:
+            repo = RequestRepo(other)
+            repo.move(repo.get_for_update(rid), Event.CANCEL, "operator", actor_is_operator=True)
+        raise RuntimeError("handler failed")
+
+    def stale_decision(*args):
+        with ctx.db.session() as s:
+            repo = RequestRepo(s)
+            repo.move(repo.get(rid), Event.PR_FAILED, "worker")
+
+    w = Worker(ctx, "w1")
+    monkeypatch.setitem(worker.HANDLERS, "push_branch", cancel_then_fail)
+    monkeypatch.setattr(w, "_record_failure", stale_decision)
+    logger = Mock()
+    monkeypatch.setattr(worker, "log", logger)
+    assert w.run_one()
+    with ctx.db.session() as s:
+        job = s.get(JobRow, jid)
+        assert job.locked_until is None and job.done_at is None and job.run_after > utcnow()
+        assert RequestRepo(s).get(rid).status == "cancelled"
+    assert any(call.args == ("job_failure_recording_failed",) and call.kwargs["job"] == jid
+               and call.kwargs["kind"] == "push_branch" and call.kwargs["error"] for call in logger.error.call_args_list)
+
+
+@pytest.mark.parametrize("attempt", [1, 5])
+def test_record_failure_locks_the_request_before_the_error_event(world, monkeypatch, attempt):
+    from sqlalchemy.exc import OperationalError
+
+    from cmapi.core.db.repo import RequestRepo
+
+    client, ctx, git, kube, validator, keys = world
+    rid = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA)).json()["requestId"]
+    with ctx.db.session() as s:
+        job = JobRepo(s).claim("w1")
+    original = RequestRepo.event
+    observed = []
+
+    def check_lock(repo, row, event, *args, **kwargs):
+        if event == "error":
+            with pytest.raises(OperationalError) as locked, ctx.db.session() as other:
+                other.execute(text("SELECT 1 FROM change_requests WHERE request_id = :rid FOR UPDATE NOWAIT"), {"rid": rid})
+            assert locked.value.orig.sqlstate == "55P03"
+            observed.append(row.request_id)
+        return original(repo, row, event, *args, **kwargs)
+
+    monkeypatch.setattr(RequestRepo, "event", check_lock)
+    Worker(ctx, "w1")._record_failure(job.job_id, job.kind, rid, attempt, job.lease_generation, "handler failed")
+    assert observed == [rid]

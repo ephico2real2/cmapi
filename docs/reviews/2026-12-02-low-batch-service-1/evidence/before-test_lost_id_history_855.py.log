@@ -1,0 +1,225 @@
+.......................F...FFFFFFFFF                                     [100%]
+=================================== FAILURES ===================================
+_ test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_its_default_sort _
+
+    def test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_its_default_sort():
+        """Gitea 1.25 offers no "newest" value for sort; with none given, its query orders by created_unix, newest first
+        (models/issues/issue_search.go, applySorts, the default case). So the stand-in sends state=all and no sort. Every second
+        PR has ended and its branch is deleted, as git_cleanup leaves a request that merged or ended unmerged."""
+        prs = ([gitea_pr(f"cmapi/CRC/req-20991231-{n:04d}", SINCE + timedelta(minutes=60 - n), index=n + 1, deleted=bool(n % 2))
+                for n in range(60)]
+               + [gitea_pr(f"cmapi/CRC/req-20991230-{n:04d}", SINCE - timedelta(minutes=1 + n), index=n + 61) for n in range(60)])
+        host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+        found = gitea(host).pr_branches("cmapi/", SINCE)
+        assert found == {f"cmapi/CRC/req-20991231-{n:04d}" for n in range(60)}
+>       assert [q["page"] for q in host.queries] == ["1", "2", "1"]
+E       AssertionError: assert ['1', '2'] == ['1', '2', '1']
+E         
+E         Right contains one more item: '1'
+E         Use -v to get more diff
+
+tests/service/test_lost_id_history_855.py:238: AssertionError
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 1.8, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:06.834166Z"}
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 1.8, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:06.836934Z"}
+_____________ test_gitea_rejects_a_malformed_branch_entry[entry0] ______________
+
+entry = {}
+
+    @pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
+                                       {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+    def test_gitea_rejects_a_malformed_branch_entry(entry):
+        adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+        with pytest.raises(GitUnavailable):
+>           adapter.list_branches("cmapi/")
+
+tests/service/test_lost_id_history_855.py:272: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <cmapi.core.git.gitea.GiteaProvider object at 0x109842e70>
+prefix = 'cmapi/'
+
+    def list_branches(self, prefix: str) -> dict[str, str]:
+        return {b["name"]: b["commit"]["id"] for b in self._list_pages("branches", "branches")
+>               if b["name"].startswith(prefix)}
+                   ^^^^^^^^^
+E       KeyError: 'name'
+
+src/cmapi/core/git/gitea.py:240: KeyError
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/branches", "http_status": 200, "host_request_id": null, "op": "branches", "outcome": "ok", "duration_ms": 2.2, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:07.935678Z"}
+______________ test_gitea_rejects_a_malformed_branch_entry[None] _______________
+
+entry = None
+
+    @pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
+                                       {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+    def test_gitea_rejects_a_malformed_branch_entry(entry):
+        adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+        with pytest.raises(GitUnavailable):
+>           adapter.list_branches("cmapi/")
+
+tests/service/test_lost_id_history_855.py:272: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <cmapi.core.git.gitea.GiteaProvider object at 0x1099dfec0>
+prefix = 'cmapi/'
+
+    def list_branches(self, prefix: str) -> dict[str, str]:
+        return {b["name"]: b["commit"]["id"] for b in self._list_pages("branches", "branches")
+>               if b["name"].startswith(prefix)}
+                   ^^^^^^^^^
+E       TypeError: 'NoneType' object is not subscriptable
+
+src/cmapi/core/git/gitea.py:240: TypeError
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/branches", "http_status": 200, "host_request_id": null, "op": "branches", "outcome": "ok", "duration_ms": 0.8, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.148622Z"}
+_____________ test_gitea_rejects_a_malformed_branch_entry[entry2] ______________
+
+entry = {'name': 'cmapi/test', 'commit': {}}
+
+    @pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
+                                       {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+    def test_gitea_rejects_a_malformed_branch_entry(entry):
+        adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+        with pytest.raises(GitUnavailable):
+>           adapter.list_branches("cmapi/")
+
+tests/service/test_lost_id_history_855.py:272: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = <cmapi.core.git.gitea.GiteaProvider object at 0x1099dc9e0>
+prefix = 'cmapi/'
+
+    def list_branches(self, prefix: str) -> dict[str, str]:
+>       return {b["name"]: b["commit"]["id"] for b in self._list_pages("branches", "branches")
+                           ^^^^^^^^^^^^^^^^^
+                if b["name"].startswith(prefix)}
+E       KeyError: 'id'
+
+src/cmapi/core/git/gitea.py:239: KeyError
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/branches", "http_status": 200, "host_request_id": null, "op": "branches", "outcome": "ok", "duration_ms": 0.7, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.299197Z"}
+_____________ test_gitea_rejects_a_malformed_branch_entry[entry3] ______________
+
+entry = {'name': 'unrelated', 'commit': None}
+
+    @pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
+                                       {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+    def test_gitea_rejects_a_malformed_branch_entry(entry):
+        adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+>       with pytest.raises(GitUnavailable):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE GitUnavailable
+
+tests/service/test_lost_id_history_855.py:271: Failed
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/branches", "http_status": 200, "host_request_id": null, "op": "branches", "outcome": "ok", "duration_ms": 0.8, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.441753Z"}
+_____________ test_gitea_rejects_a_malformed_branch_entry[entry4] ______________
+
+entry = {'name': 'cmapi/test', 'commit': {'id': None}}
+
+    @pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
+                                       {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+    def test_gitea_rejects_a_malformed_branch_entry(entry):
+        adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+>       with pytest.raises(GitUnavailable):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE GitUnavailable
+
+tests/service/test_lost_id_history_855.py:271: Failed
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/branches", "http_status": 200, "host_request_id": null, "op": "branches", "outcome": "ok", "duration_ms": 0.8, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.530285Z"}
+_____ test_gitea_lists_and_finds_an_open_pr_whose_head_branch_was_deleted ______
+
+    def test_gitea_lists_and_finds_an_open_pr_whose_head_branch_was_deleted():
+        branch = "cmapi/CRC/req-1"
+        entry = dict(gitea_pr(branch, SINCE), state="open", base={"ref": "main"})
+        adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+>       [listed] = adapter.list_open("cmapi/")
+        ^^^^^^^^
+E       ValueError: not enough values to unpack (expected 1, got 0)
+
+tests/service/test_lost_id_history_855.py:279: ValueError
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "find_pr", "outcome": "ok", "duration_ms": 1.0, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.613373Z"}
+__________ test_gitea_counts_the_pr_that_moves_across_a_page_boundary __________
+
+    def test_gitea_counts_the_pr_that_moves_across_a_page_boundary():
+        prs = [gitea_pr(f"cmapi/{n}", SINCE, index=n) for n in range(1, 115)]
+        host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+    
+        def delete_between_pages(request):
+            if len(host.queries) == 1:
+                assert request.url.params["page"] == "2"
+                assert prs.pop(49)["number"] == 50
+            return host(request)
+    
+        found = gitea(delete_between_pages).pr_branches("cmapi/", SINCE)
+>       assert found == {f"cmapi/{n}" for n in range(1, 115)}
+E       AssertionError: assert {'cmapi/1', '...api/103', ...} == {'cmapi/1', '...api/103', ...}
+E         
+E         Extra items in the right set:
+E         'cmapi/51'
+E         Use -v to get more diff
+
+tests/service/test_lost_id_history_855.py:295: AssertionError
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 2.0, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.684515Z"}
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 1.8, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.687815Z"}
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 0.9, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:08.693327Z"}
+________ test_a_submit_reports_502_for_a_gitea_branch_without_a_commit _________
+
+world = (<starlette.testclient.TestClient object at 0x109b52150>, AppContext(settings=Settings(config_dir=PosixPath('/private/...FakeKube object at 0x1099f7ad0>, <conftest.FakeValidator object at 0x1099f7050>, <conftest.Keys object at 0x1085bcb00>)
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x1099df380>
+
+    def test_a_submit_reports_502_for_a_gitea_branch_without_a_commit(world, monkeypatch):
+        client, ctx, git, kube, validator, keys = world
+        adapter = gitea(lambda request: httpx.Response(200, json=[{"name": "cmapi/CRC/req-1"}]))
+        monkeypatch.setattr(git, "list_branches", adapter.list_branches)
+        response = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA))
+>       assert response.status_code == 502 and response.json()["code"] == "git-unavailable"
+E       assert (500 == 502)
+E        +  where 500 = <Response [500 Internal Server Error]>.status_code
+
+tests/service/test_lost_id_history_855.py:303: AssertionError
+---------------------------- Captured stdout setup -----------------------------
+{"cluster_id": "CRC", "mode": "trusted", "previous": null, "server_name": null, "event": "cluster_tls_mode", "level": "info", "timestamp": "2026-12-02T16:48:11.607806Z"}
+{"instance": "nonprod", "issuer": "https://keycloak.test/realms/cmapi", "audience": "cmapi-nonprod", "version": "0.2.0", "commit": "unknown", "clusters": {"CRC": "connected"}, "plugins": ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"], "plugins_file": false, "event": "startup", "level": "info", "timestamp": "2026-12-02T16:48:12.107165Z"}
+{"client_ids": ["svc-payments-ci"], "detail": "no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is named when it first sends onBehalfOf", "event": "client_without_owners", "level": "warning", "timestamp": "2026-12-02T16:48:12.385788Z"}
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/branches", "http_status": 200, "host_request_id": null, "op": "branches", "outcome": "ok", "duration_ms": 0.9, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:12.701873Z"}
+{"method": "POST", "route": "/api/v1/clusters/{cluster_id}/namespaces", "error_type": "KeyError", "event": "unhandled", "request_id": "0bd9f5c1be434a01", "level": "error", "timestamp": "2026-12-02T16:48:12.706159Z", "exception": "Traceback (most recent call last):\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/main.py\", line 135, in __call__\n    await self.app(scope, receive_checked, send_checked)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/core/bodylimit.py\", line 108, in __call__\n    await self.app(scope, receive_counted, send_tracked)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/middleware/exceptions.py\", line 63, in __call__\n    await wrap_app_handling_exceptions(self.app, conn)(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/_exception_handler.py\", line 53, in wrapped_app\n    raise exc\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/_exception_handler.py\", line 42, in wrapped_app\n    await app(scope, receive, sender)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/middleware/asyncexitstack.py\", line 18, in __call__\n    await self.app(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/routing.py\", line 683, in __call__\n    await self.middleware_stack(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 2811, in app\n    await route.handle(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 1839, in handle\n    await self.original_router.handle(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 2894, in handle\n    await included_router._handle_selected(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 1865, in _handle_selected\n    await original_route.handle(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 1328, in handle\n    await effective_context.app(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 166, in app\n    await wrap_app_handling_exceptions(app, request)(scope, receive, send)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/_exception_handler.py\", line 53, in wrapped_app\n    raise exc\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/_exception_handler.py\", line 42, in wrapped_app\n    await app(scope, receive, sender)\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 152, in app\n    response = await f(request)\n               ^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 745, in app\n    raw_response = await run_endpoint_function(\n                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/routing.py\", line 374, in run_endpoint_function\n    return await run_in_threadpool(\n           ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/starlette/concurrency.py\", line 34, in run_in_threadpool\n    return await anyio.to_thread.run_sync(func)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/anyio/to_thread.py\", line 65, in run_sync\n    return await get_async_backend().run_sync_in_worker_thread(\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/anyio/_backends/_asyncio.py\", line 2779, in run_sync_in_worker_thread\n    return await future\n           ^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/anyio/_backends/_asyncio.py\", line 1124, in run\n    result = context.run(func, *args)\n             ^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-655-outputs/venv-merged/lib/python3.12/site-packages/fastapi/telemetry/_api.py\", line 244, in _run_sync_endpoint\n    return function(**arguments)\n           ^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/plugins/namespaces/router.py\", line 287, in create_namespace\n    return _submit(c, who, plan, key, raw, body.justification)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/plugins/namespaces/router.py\", line 106, in _submit\n    row = c.pipeline.submit(who, plan, repo, jobs, idempotency_key=key, body_fingerprint=fingerprint(body),\n          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/core/pipeline.py\", line 927, in submit\n    rid = repo.claim_id(request_id) if request_id else repo.next_id(in_git=self.ids_in_git())\n                                                                           ^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/core/pipeline.py\", line 301, in ids_in_git\n    heads = [*self.git.list_branches(BRANCH_PREFIX), *self.git.pr_branches(BRANCH_PREFIX, since)]\n              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/Users/olasumbo/gitRepos/workbench/cmapi/wt-low-b1-before/cmapi/src/cmapi/core/git/gitea.py\", line 239, in list_branches\n    return {b[\"name\"]: b[\"commit\"][\"id\"] for b in self._list_pages(\"branches\", \"branches\")\n                       ~^^^^^^^^^^\nKeyError: 'commit'"}
+{"method": "POST", "route": "/api/v1/clusters/{cluster_id}/namespaces", "status": 500, "caller_sub": "sub-ola", "client": "cmapi-portal", "ms": 296.6, "event": "http", "request_id": "0bd9f5c1be434a01", "level": "info", "timestamp": "2026-12-02T16:48:12.834288Z"}
+_____ test_gitea_refuses_request_numbering_if_the_second_scan_also_shifts ______
+
+    def test_gitea_refuses_request_numbering_if_the_second_scan_also_shifts():
+        prs = [gitea_pr(f"cmapi/{n}", SINCE, index=n) for n in range(1, 105)]
+        host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+    
+        def moving_list(request):
+            if request.url.params["page"] == "2":
+                del prs[49]
+            return host(request)
+    
+>       with pytest.raises(GitUnavailable, match="changed repeatedly"):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE GitUnavailable
+
+tests/service/test_lost_id_history_855.py:315: Failed
+----------------------------- Captured stdout call -----------------------------
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 1.3, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:12.916601Z"}
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 1.2, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:12.918678Z"}
+{"request_id": null, "cluster": null, "namespace": null, "branch": null, "attempt": null, "job_id": null, "job_kind": null, "worker": null, "lease_generation": null, "platform": "gitea", "pr_number": null, "method": "GET", "path": "/repos/o/r/pulls", "http_status": 200, "host_request_id": null, "op": "pr_list", "outcome": "ok", "duration_ms": 1.7, "event": "git_op", "level": "info", "timestamp": "2026-12-02T16:48:12.921133Z"}
+=========================== short test summary info ============================
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_its_default_sort
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_rejects_a_malformed_branch_entry[entry0]
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_rejects_a_malformed_branch_entry[None]
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_rejects_a_malformed_branch_entry[entry2]
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_rejects_a_malformed_branch_entry[entry3]
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_rejects_a_malformed_branch_entry[entry4]
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_lists_and_finds_an_open_pr_whose_head_branch_was_deleted
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_counts_the_pr_that_moves_across_a_page_boundary
+FAILED tests/service/test_lost_id_history_855.py::test_a_submit_reports_502_for_a_gitea_branch_without_a_commit
+FAILED tests/service/test_lost_id_history_855.py::test_gitea_refuses_request_numbering_if_the_second_scan_also_shifts
+10 failed, 26 passed in 154.57s (0:02:34)
