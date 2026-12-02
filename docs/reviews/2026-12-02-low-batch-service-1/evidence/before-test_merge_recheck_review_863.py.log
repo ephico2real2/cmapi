@@ -1,0 +1,17 @@
+.......F                                                                 [100%]
+=================================== FAILURES ===================================
+_________________ test_worker_job_table_includes_merge_recheck _________________
+
+    def test_worker_job_table_includes_merge_recheck():
+        from pathlib import Path
+    
+        guide = Path(__file__).resolve().parents[3] / "docs" / "02-technical-design-v2.md"
+        table = guide.read_text().split("| Job | Trigger | Does | Phase |", 1)[1].split("\n\n", 1)[0]
+>       assert any(line.startswith(r"| merge\_recheck |") for line in table.splitlines())
+E       assert False
+E        +  where False = any(<generator object test_worker_job_table_includes_merge_recheck.<locals>.<genexpr> at 0x10b4e3850>)
+
+tests/service/test_merge_recheck_review_863.py:195: AssertionError
+=========================== short test summary info ============================
+FAILED tests/service/test_merge_recheck_review_863.py::test_worker_job_table_includes_merge_recheck
+1 failed, 7 passed in 258.17s (0:04:18)

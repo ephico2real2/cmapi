@@ -1,0 +1,33 @@
+....................F                                                    [100%]
+=================================== FAILURES ===================================
+__________ test_pull_request_delivery_hastens_a_waiting_merge_recheck __________
+
+hooked = (<starlette.testclient.TestClient object at 0x1112b8b90>, AppContext(settings=Settings(config_dir=PosixPath('/private/...FakeKube object at 0x11123f590>, <conftest.FakeValidator object at 0x11123df10>, <conftest.Keys object at 0x10eb75e80>)
+
+    def test_pull_request_delivery_hastens_a_waiting_merge_recheck(hooked):
+        client, ctx, git, kube, validator, keys = hooked
+        rid, branch = waiting_request(client, ctx, git, keys)
+        with ctx.db.session() as s:
+            jobs = JobRepo(s)
+            jobs.done(jobs.pending("pr_checks", rid))
+            jid = jobs.enqueue("merge_recheck", request_id=rid, delay=405).job_id
+        body = body_of(git, "pull_request", branch, "closed")
+>       assert post(client, body, "pull_request", "merge-read").json()["outcome"] == "queued"
+E       AssertionError: assert 'ignored' == 'queued'
+E         
+E         - queued
+E         + ignored
+
+tests/service/test_git_webhook_783.py:502: AssertionError
+---------------------------- Captured stdout setup -----------------------------
+{"cluster_id": "CRC", "mode": "trusted", "previous": null, "server_name": null, "event": "cluster_tls_mode", "level": "info", "timestamp": "2026-12-02T16:35:46.957407Z"}
+{"instance": "nonprod", "issuer": "https://keycloak.test/realms/cmapi", "audience": "cmapi-nonprod", "version": "0.2.0", "commit": "unknown", "clusters": {"CRC": "connected"}, "plugins": ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"], "plugins_file": false, "event": "startup", "level": "info", "timestamp": "2026-12-02T16:35:53.042209Z"}
+{"client_ids": ["svc-payments-ci"], "detail": "no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is named when it first sends onBehalfOf", "event": "client_without_owners", "level": "warning", "timestamp": "2026-12-02T16:35:53.414577Z"}
+----------------------------- Captured stdout call -----------------------------
+{"method": "POST", "route": "/api/v1/clusters/{cluster_id}/namespaces", "status": 202, "caller_sub": "sub-ola", "client": "cmapi-portal", "ms": 994.0, "event": "http", "request_id": "e422614902d14244", "level": "info", "timestamp": "2026-12-02T16:35:54.506168Z"}
+{"method": "GET", "route": "/api/v1/requests/{request_id}", "status": 200, "caller_sub": "sub-ola", "client": "cmapi-portal", "ms": 90.4, "event": "http", "request_id": "5a37ad38806d493c", "level": "info", "timestamp": "2026-12-02T16:35:55.517245Z"}
+{"delivery": "merge-read", "gh_event": "pull_request", "action": "closed", "outcome": "ignored", "request_id": "req-20261202-0001", "reason": "no PR check of req-20261202-0001 is waiting: it runs now, it retries after an error, or the checks are done", "event": "git_webhook", "level": "info", "timestamp": "2026-12-02T16:35:55.756401Z"}
+{"method": "POST", "route": "/api/v1/webhooks/git", "status": 200, "caller_sub": null, "client": null, "ms": 155.8, "event": "http", "request_id": "64a87de8f2054b1c", "level": "info", "timestamp": "2026-12-02T16:35:55.761027Z"}
+=========================== short test summary info ============================
+FAILED tests/service/test_git_webhook_783.py::test_pull_request_delivery_hastens_a_waiting_merge_recheck
+1 failed, 20 passed in 136.58s (0:02:16)
