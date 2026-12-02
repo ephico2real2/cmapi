@@ -1,0 +1,30 @@
+# Give cmapi-instance, cmapi-api and cmapi-worker the same values file (helm/README.md): this chart hashes `config` into
+# checksum/config, so a changed instance file restarts the API.
+
+images:
+  # ghcr.io/ephico2real2/cmapi@sha256:<64 hex>: by digest only, as deploy/render.sh requires. Required.
+  cmapi: ""
+
+# The instance's configuration, written by cmapi-instance; here only hashed. Required.
+config: {}
+
+importsNamespace: cmapi-imports
+
+api:
+  replicas: 1
+  resources:
+    requests: {cpu: 100m, memory: 160Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  # A PodDisruptionBudget of maxUnavailable 1: turn it on with two or more replicas.
+  podDisruptionBudget:
+    enabled: false
+
+# The initContainer that migrates the database to head.
+migrate:
+  resources:
+    requests: {cpu: 50m, memory: 96Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+monitoring:
+  # ServiceMonitor cmapi-api. Needs the monitoring.coreos.com CRDs (OpenShift user workload monitoring).
+  enabled: false

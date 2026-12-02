@@ -1,0 +1,39 @@
+{{- if .Values.routes.enabled }}
+# Two hosts, both on the front door (environments/crc/40-routes.yaml): the instance's, which serves the portal and the API's paths on
+# one origin, and the standalone mockup's. The API has no Route of its own. Edge TLS with a redirect, so a token never goes in the
+# clear; set-forwarded-headers replace, so a client cannot prefix the X-Forwarded-* that the front door and the API read; and a
+# timeout above nginx's 2 x (2 s + 60 s) on an API path, so a slow call gets nginx's own answer, never the router's 504 halfway.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: cmapi
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/set-forwarded-headers: replace
+    haproxy.router.openshift.io/timeout: {{ .Values.routes.apiTimeout }}
+spec:
+  host: {{ .Values.portal.hosts.portal }}
+  to: {kind: Service, name: cmapi-portal}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+---
+# The standalone mockup: a static page with no API behind it, not the portal, and not evidence that the application works.
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: cmapi-mockup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+  annotations:
+    haproxy.router.openshift.io/set-forwarded-headers: replace
+spec:
+  host: {{ .Values.portal.hosts.mockup }}
+  to: {kind: Service, name: cmapi-portal}
+  port: {targetPort: http}
+  tls: {termination: edge, insecureEdgeTerminationPolicy: Redirect}
+{{- end }}

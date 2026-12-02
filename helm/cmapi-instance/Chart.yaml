@@ -1,0 +1,11 @@
+apiVersion: v2
+name: cmapi-instance
+description: >-
+  What the cmapi api and worker of one instance share: its configuration (ConfigMaps cmapi-env, cmapi-config, cmapi-trust),
+  the imports reader grant, the jobs ServiceAccount, the ingress policy of their ports and, on OpenShift, the injected cluster
+  trust and the alert rules. Install it before cmapi-api and cmapi-worker, with the same values file (helm/README.md).
+type: application
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/ephico2real2/cmapi
+sources: [https://github.com/ephico2real2/cmapi/tree/main/deploy/manifests]

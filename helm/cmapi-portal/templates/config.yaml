@@ -1,0 +1,18 @@
+{{- $p := .Values.portal }}
+# What differs between instances for the front door (environments/<env>/*portal.yaml). nginx reads the three hosts once, at start,
+# and config.json is mounted by subPath, which a changed ConfigMap never updates: so its checksum is in the pod template.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: cmapi-portal-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/component: portal
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+data:
+  CMAPI_PORTAL_HOST: {{ required "portal.hosts.portal is required: the instance's one host" $p.hosts.portal | quote }}
+  CMAPI_MOCKUP_HOST: {{ required "portal.hosts.mockup is required: the standalone mockup's host" $p.hosts.mockup | quote }}
+  CMAPI_OIDC_ORIGIN: {{ required "portal.oidcOrigin is required: the issuer's origin, for the Content-Security-Policy" $p.oidcOrigin | quote }}
+  config.json: |
+    {{- required "portal.configJson is required: the portal's config.json" $p.configJson | nindent 4 }}

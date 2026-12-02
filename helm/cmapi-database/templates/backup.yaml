@@ -1,0 +1,50 @@
+{{- $db := .Values.database }}
+{{- if $db.backup.enabled }}
+{{- $store := $db.backup.objectStore }}
+{{- if $store.serverName }}
+{{- fail "database.backup.objectStore.serverName must be empty (plugin-barman-cloud usage.md: it \"must always be left empty\"): the server name is database.backup.serverName, the plugin's own parameter" }}
+{{- end }}
+{{- if not $store.destinationPath }}
+{{- fail "database.backup.objectStore.destinationPath is required: the ObjectStore's spec.configuration (destinationPath, endpointURL, s3Credentials ...)" }}
+{{- end }}
+# Where the WAL archive and the base backups go (plugin-barman-cloud docs/object_stores.md). The credentials are a Secret the site
+# writes; this object names it and never holds a key. Kept on helm uninstall: it is the way back to the data.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: {{ $db.name }}-backup
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/component: database
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-11"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    helm.sh/resource-policy: keep
+spec:
+  retentionPolicy: {{ $db.backup.retentionPolicy | quote }}
+  configuration:
+    {{- toYaml $store | nindent 4 }}
+---
+# A base backup on a schedule; between two, the WAL archive keeps the data loss to minutes (docs/01, "Database recovery").
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ $db.name }}-daily
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/component: database
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+spec:
+  # Six fields, seconds first: the Go cron format CloudNativePG reads (backup.md, "Cron Schedule").
+  schedule: {{ $db.backup.schedule | quote }}
+  immediate: {{ $db.backup.immediate }}
+  backupOwnerReference: self
+  cluster:
+    name: {{ $db.name }}
+  method: plugin
+  pluginConfiguration:
+    name: {{ include "cmapi.barmanPlugin" . }}
+{{- end }}

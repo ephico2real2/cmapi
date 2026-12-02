@@ -96,6 +96,14 @@ jobs:
           [ -x /usr/sbin/sshd ] || { sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends openssh-server; }
           sudo mkdir -p /run/sshd
           git --version
+      # tests/service/test_sdk_cli_28.py generates the SDK and the CLI (#28) on the generator's own hashed set, in a venv of
+      # its own: it is not the image's set, and the test fails rather than skip without it.
+      - name: The SDK generator's set
+        run: |
+          python -m venv "$RUNNER_TEMP/sdk-generator"
+          cmapi/locked-pip.sh "$RUNNER_TEMP/sdk-generator/bin/python"
+          "$RUNNER_TEMP/sdk-generator/bin/python" -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi-sdk/requirements.txt
+          "$RUNNER_TEMP/sdk-generator/bin/python" -m pip check
       - name: Test
         working-directory: cmapi
         env:
@@ -104,6 +112,8 @@ jobs:
           CMAPI_TEST_REQUIRE_SSHD: "1"
           CMAPI_REQUIRE_GO: "1"
           CMAPI_REQUIRE_OASDIFF: "1"
+          CMAPI_REQUIRE_SDK: "1"
+          CMAPI_SDK_PYTHON: ${{ runner.temp }}/sdk-generator/bin/python
         run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning
 
   dependency-audit:
@@ -426,7 +436,7 @@ jobs:
           # The stubs and the guards read YAML.
           python -m pip install pyyaml==6.0.2 httpx==0.28.1 google-re2==1.1.20251105
       - name: Shellcheck
-        run: shellcheck cmapi/audit.sh cmapi/lock.sh cmapi/locked-pip.sh deploy/render.sh deploy/render-test.sh deploy/secrets.sh deploy/secrets-test.sh deploy/kind-test.sh deploy/crc-image.sh deploy/crc-trust.sh deploy/crc-reader-import.sh deploy/crc-backup.sh deploy/crc-proof.sh deploy/crc-rollback.sh deploy/kind-import/*.sh examples/cmapi-sso/ldap/apply-test-identities.sh deploy/tests/*.sh deploy/tests/kind-test-stubs/* deploy/tests/secrets-stub/stub.sh cmapi/contract/gate.sh cmapi/contract/gate-test.sh cmapi/contract/lint.sh
+        run: shellcheck cmapi/audit.sh cmapi/lock.sh cmapi/locked-pip.sh deploy/render.sh deploy/render-test.sh deploy/secrets.sh deploy/secrets-test.sh deploy/kind-test.sh deploy/crc-image.sh deploy/crc-trust.sh deploy/crc-reader-import.sh deploy/crc-backup.sh deploy/crc-proof.sh deploy/crc-rollback.sh deploy/kind-import/*.sh examples/cmapi-sso/ldap/apply-test-identities.sh deploy/tests/*.sh helm/tests/kind-lib.sh deploy/tests/kind-test-stubs/* deploy/tests/secrets-stub/stub.sh cmapi/contract/gate.sh cmapi/contract/gate-test.sh cmapi/contract/lint.sh
       - name: This job's own guards
         run: python deploy/tests/ci-guard.py .github/workflows/ci.yml
       - name: Each download survives a transient 503, and each base image two refused tokens (#609, #663)
@@ -492,3 +502,106 @@ jobs:
       - name: Delete the kind cluster
         if: ${{ !cancelled() }}
         run: kind delete cluster --name cmapi-ci --kubeconfig "$PWD/.ci.kubeconfig"
+
+  sdk:
+    # The SDK and its CLI, generated from cmapi/contract/openapi.json on the generator's hashed set and built as a wheel whose
+    # version is the contract's (#28; cmapi-sdk/README.md). tests/service/test_sdk_cli_28.py proves what it does; this job keeps
+    # the wheel of each run, which a release attaches (cmapi/contract/README.md, "Release a version").
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        # Named, so a step is run with pipefail: with no shell named it is `bash -e`, and `cmapi commands | wc -l` passes
+        # when cmapi fails (GitHub's workflow syntax, defaults.run.shell).
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: The generator's set
+        run: |
+          python -m venv "$RUNNER_TEMP/sdk-generator"
+          cmapi/locked-pip.sh "$RUNNER_TEMP/sdk-generator/bin/python"
+          "$RUNNER_TEMP/sdk-generator/bin/python" -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi-sdk/requirements.txt
+      - name: Generate and build
+        run: |
+          "$RUNNER_TEMP/sdk-generator/bin/python" cmapi-sdk/generate.py --out "$RUNNER_TEMP/cmapi-sdk" --wheel "$RUNNER_TEMP/wheels"
+          "$RUNNER_TEMP/sdk-generator/bin/python" -m pip install --no-deps --no-index "$RUNNER_TEMP"/wheels/cmapi_sdk-*.whl
+          "$RUNNER_TEMP/sdk-generator/bin/cmapi" --version
+          "$RUNNER_TEMP/sdk-generator/bin/cmapi" commands | wc -l
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cmapi-sdk
+          path: ${{ runner.temp }}/wheels/cmapi_sdk-*.whl
+          if-no-files-found: error
+
+  charts:
+    # One Helm chart per component under helm/ (#28; helm/README.md): helm lint, the charts against the plain manifests object by
+    # object (helm/tests/compare-plain.py), kubeconform on every site and profile, and on kind the five charts installed as two
+    # instances, then a database backed up, destroyed and restored (deploy/tests/restore-test.sh). The images are from GHCR by
+    # digest, the newest main commit that has both: a pull request builds none.
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        # Named, for pipefail: the image lookup below is a pipe into tee (see the sdk job).
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 50
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Tools
+        run: |
+          # Helm by its published checksum, as the tools below: azure/setup-helm downloads the archive and verifies nothing.
+          # PyYAML from cmapi's hashed lock, the pyyaml entry alone.
+          curl -fsSL --retry 5 -o helm.tar.gz https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz
+          echo "a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496  helm.tar.gz" | sha256sum -c -
+          tar xzf helm.tar.gz linux-amd64/helm && sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
+          curl -fsSL --retry 5 -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          echo "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  kubeconform.tar.gz" | sha256sum -c -
+          tar xzf kubeconform.tar.gz kubeconform && sudo mv kubeconform /usr/local/bin/
+          curl -fsSL --retry 5 -o shellcheck.tar.gz https://github.com/koalaman/shellcheck/releases/download/v0.11.0/shellcheck-v0.11.0.linux.x86_64.tar.gz
+          echo "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6  shellcheck.tar.gz" | sha256sum -c -
+          tar xzf shellcheck.tar.gz --strip-components=1 shellcheck-v0.11.0/shellcheck && sudo mv shellcheck /usr/local/bin/
+          curl -fsSL --retry 5 -o kubectl https://dl.k8s.io/release/v1.35.8/bin/linux/amd64/kubectl
+          echo "874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl" | sha256sum -c -
+          chmod +x kubectl && sudo mv kubectl /usr/local/bin/
+          curl -fsSL --retry 5 -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c -
+          chmod +x kind && sudo mv kind /usr/local/bin/
+          awk '/^pyyaml==/ { on=1 } on { print; if ($0 !~ /\\$/) exit }' cmapi/requirements.txt >"$RUNNER_TEMP/pyyaml.txt"
+          grep -q '^pyyaml==' "$RUNNER_TEMP/pyyaml.txt"
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r "$RUNNER_TEMP/pyyaml.txt"
+          helm version --short
+      - name: Shellcheck
+        run: shellcheck -x helm/tests/*.sh deploy/tests/restore-test.sh
+      - name: helm/values/kind.yaml and crc.yaml are the plain manifests' values
+        run: python helm/tests/plain-values.py --check
+      - name: The charts render the plain manifests, and their own cases
+        run: |
+          python helm/tests/negative-controls.py
+          python helm/tests/compare-plain.py
+      - name: kubeconform on every site and profile
+        env:
+          SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
+          CRDS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+        run: |
+          helm/tests/render-all.sh "$RUNNER_TEMP/charts"
+          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" "$RUNNER_TEMP/charts"
+      - name: The images, by digest, of the newest main commit that has both
+        run: |
+          # HEAD^1 is the base branch on a pull request's merge commit, and the commit before this one on a push to main.
+          python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n 40 HEAD^1) | tee -a "$GITHUB_ENV"
+      - name: The charts on kind, two instances
+        env:
+          CMAPI_KIND_NAME: cmapi-charts
+        run: helm/tests/kind-charts.sh "$IMAGE" "$PORTAL_IMAGE" "$COMMIT"
+      - name: A database backed up, destroyed and restored on kind
+        env:
+          CMAPI_KIND_NAME: cmapi-restore
+        run: deploy/tests/restore-test.sh "$IMAGE" "$PORTAL_IMAGE" "$COMMIT"

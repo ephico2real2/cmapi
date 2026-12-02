@@ -1,0 +1,25 @@
+# Give cmapi-instance, cmapi-api and cmapi-worker the same values file: the api and the worker hash `config` into their
+# checksum/config, so a changed file restarts them. helm/values/ holds the files of each site and the profiles of each instance.
+
+# The instance's configuration (docs/18). Required: the chart refuses to render without files.instance.yaml and trustBundle.
+config:
+  # ConfigMap cmapi-env: CMAPI_GIT_PROVIDER, CMAPI_GIT_URL, CMAPI_GIT_DEFAULT_BRANCH, CMAPI_LOG_LEVEL, and on OpenShift where the
+  # pods reach Keycloak: CMAPI_OIDC_JWKS_URL, CMAPI_KEYCLOAK_ADMIN_URL.
+  env: {}
+  # ConfigMap cmapi-config: one key per file, each the file's text (instance.yaml, clusters.yaml, integrations.yaml, ...).
+  files: {}
+  # ConfigMap cmapi-trust: the PEM bundle of the Keycloak CA.
+  trustBundle: ""
+
+# Where the baseline writes one import Secret per cluster; it must exist first (helm/README.md).
+importsNamespace: cmapi-imports
+
+openshift:
+  # ConfigMap cmapi-trusted-ca, labelled for the Cluster Network Operator's trust bundle (docs/18, "Cluster trust").
+  injectTrustedCA: false
+
+monitoring:
+  # PrometheusRule cmapi. Needs the monitoring.coreos.com CRDs (OpenShift user workload monitoring).
+  enabled: false
+  # The namespace whose pods scrape port 9090: the NetworkPolicy admits it.
+  namespace: openshift-user-workload-monitoring
