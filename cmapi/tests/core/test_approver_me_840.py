@@ -34,6 +34,19 @@ CALLERS = {
 }
 
 
+EXPECTED_PROBLEMS = {
+    "eligible": None,
+    "requester": "self-approval",
+    "submitter": "self-approval",
+    "owner-by-sub": "self-approval",
+    "owner-by-group": "self-approval",
+    "already-approved": "already-approved",
+    "other-group": "not-eligible",
+    "service": "person-required",
+    "automation": "person-required",
+}
+
+
 def ledger() -> ApprovalLedger:
     """Two approvals of approver-platform, one of them amy's; ola asked, through bot, a client that kim and team-a own."""
     one = ApprovalLedger.for_request(TWO, "sub-ola", RECORD)
@@ -56,7 +69,9 @@ def test_can_approve_is_approve_without_the_write(name, permitted):
     """One rule: can_approve is true exactly where approve() takes the approval, for each caller of each refusal."""
     one, who = ledger(), CALLERS[name]
     entries = copy.deepcopy(one.entries)
-    assert one.can_approve(who, permitted=permitted) is (approve_answer(who, permitted) is None)
+    expected = EXPECTED_PROBLEMS[name] if permitted else "forbidden"
+    assert approve_answer(who, permitted) == expected
+    assert one.can_approve(who, permitted=permitted) is (expected is None)
     assert one.entries == entries                     # nothing written
 
 

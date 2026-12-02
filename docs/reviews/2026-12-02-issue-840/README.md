@@ -120,3 +120,14 @@ The files re-run after the fix, one at a time, on macOS with PostgreSQL 16 on `1
 - The portal suites were not run. The portal's API stand-in (`cmapi-portal-ui/tests/api/standin.mjs:1064-1068`) still filters
   `approver=me` by group alone, and portal tests 10 and R4 show a requester their own row to prove the 409 refusal on screen.
   Filed as #845 (sev:low, Backlog, part of #840's portal work).
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (one availability finding; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable
+5.2 (`r2-report.md`): no source change. The PR's list and `:approve` agree on every case (environment, permission, requester,
+submitter, client owner, a rebuilt request's named requester, already approved, service, automation account, unnamed token), each
+proven by a test. Reviewer 1's bulk read is not taken here: the per-row cost predates this PR (main already read the ledger per
+row), and the PR is never worse (a viewer drops from 701 statements to 1, measured with 300 pending rows). Filed as #851 (Medium,
+availability) with reviewer 2's corrected follow-up diff. `final.diff` adds three of reviewer 1's tests, each killing a mutation
+that head's tests let through; the coordinator applied it with `patch -p1 -F0` and found both files byte-identical to reviewer 2's
+(`cmp`). Service `test_approver_me_840.py` now has 10 tests (head 8).

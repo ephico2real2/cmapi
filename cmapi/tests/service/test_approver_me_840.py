@@ -14,6 +14,7 @@ from __future__ import annotations
 from sqlalchemy import event
 
 from cmapi.core.authz import RolePolicy
+from cmapi.core.db.repo import RequestRepo
 from cmapi.core.identity.claims import Person
 from cmapi.core.identity.directory import CachedDirectory, InMemoryDirectory
 from test_client_owners_789 import KIM, for_jane, owned, people
@@ -122,6 +123,37 @@ def test_a_caller_whose_approve_role_is_for_another_environment_does_not_see_it(
     assert listed(client, keys, "rae", rae) == []
     assert refused(client, keys, ctx, rid, "rae", rae) == (403, "environment-forbidden")
     assert listed(client, keys, "amy", AMY) == [rid]
+
+
+def test_list_honors_instance_automation_roles_for_an_otherwise_eligible_caller(world):
+    """The list reads the instance's identity.automationRoles, as :approve does (#811), and not the default roles. sam
+    holds cmapi-approver, the approving group and custom-bot, and is neither requester nor submitter, so only that setting
+    decides: while custom-bot is an automation role, :approve answers 403 person-required and the list is empty; once it
+    is not, the list shows the request and :approve takes the approval."""
+    client, ctx, git, kube, validator, keys = world
+    rid = pending(client, keys)
+    sam = dict(roles=["cmapi-approver", "custom-bot"], groups=[PLATFORM], sub="sub-sam")
+    identity = ctx.cfg.raw_instance["instance"].setdefault("identity", {})
+    identity["automationRoles"] = ["custom-bot"]
+    assert listed(client, keys, "sam", sam) == []
+    assert refused(client, keys, ctx, rid, "sam", sam) == (403, "person-required")
+    identity["automationRoles"] = []
+    assert listed(client, keys, "sam", sam) == [rid]
+    r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, "sam", **sam))
+    assert r.status_code == 200, r.text
+
+
+def test_rebuilt_requester_is_hidden_even_when_self_approval_is_allowed(world):
+    """A rebuilt request (#762) names its requester in plan.rebuilt.requester, by username. :approve answers that person
+    409 self-approval whatever the rule's selfApproval says, so the list does not offer it to them; amos still sees it."""
+    client, ctx, git, kube, validator, keys = world
+    rid = pending(client, keys)
+    with ctx.db.session() as s:
+        row = RequestRepo(s).get(rid)
+        row.plan = {**row.plan, "rebuilt": {"requester": "amy"}}
+    assert listed(client, keys, "amy", AMY) == []
+    assert refused(client, keys, ctx, rid, "amy", AMY) == (409, "self-approval")
+    assert listed(client, keys, "amos", AMOS) == [rid]
 
 
 def test_what_the_list_reads(world):
