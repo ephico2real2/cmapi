@@ -57,6 +57,8 @@ MERGE_CONFLICTS = Counter("cmapi_git_merge_conflicts_total", "Merge checks that 
 # The Git host's webhook (#783): outcome is queued (a waiting PR check runs now), duplicate (a delivery ID seen before), ignored,
 # refused (403, 400 or 422) or off (no secret configured, 404).
 WEBHOOK_DELIVERIES = Counter("cmapi_git_webhook_deliveries_total", "Deliveries of the Git host's webhook", ["outcome"])
+ARGOCD_DELIVERIES = Counter("cmapi_argocd_webhook_deliveries_total", "Notifications of the clusters' Argo CD Notifications",
+                            ["outcome"])
 REQUESTS_IN_STATE = Gauge("cmapi_requests_in_state", "Requests in a state the alerts watch", ["state"])
 GIT_WORKDIR_BYTES = Gauge("cmapi_git_workdir_bytes", "Size of this pod's Git workdir")
 GIT_WORKTREES = Gauge("cmapi_git_worktrees", "Request worktrees in this pod's Git workdir")

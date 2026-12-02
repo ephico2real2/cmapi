@@ -57,6 +57,11 @@ class Settings(BaseSettings):
                                     "POST /api/v1/webhooks/git verifies each delivery's HMAC-SHA256 with it. Empty: the receiver is "
                                     "off and answers 404 webhook-not-configured (#783)")
 
+    argocd_webhook_tokens_dir: Path | None = Field(
+        default=None, description="Secret cmapi-argocd-webhook mounted as a folder: one key per cluster ID, its value the bearer "
+                                  "token that the cluster's Argo CD Notifications sends to POST /api/v1/webhooks/argocd. Unset or "
+                                  "absent: the receiver is off and answers 404 webhook-not-configured (#26)")
+
     cursor_key: str = Field(default="", description="HMAC key signing list cursors; generated per instance")
     link_key: str = Field(default="", description="HMAC key signing email approval links")
 

@@ -111,6 +111,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                        "webhook secret"),
     "webhook-not-configured": (404, "This instance has no Git webhook secret, so its receiver is off; the worker polls the pull "
                                     "requests instead"),
+    "webhook-token-invalid": (401, "Authorization is missing, or its bearer token is not one cluster's token in Secret "
+                                   "cmapi-argocd-webhook"),
     "precondition-required": (428, "If-Match is required on a change"),
     "idempotency-key-required": (400, "Idempotency-Key header is required on writes"),
     "invalid-cursor": (400, "The cursor is not valid"),

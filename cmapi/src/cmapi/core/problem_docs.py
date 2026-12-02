@@ -22,6 +22,10 @@ ACTIONS: dict[str, str] = {
     "webhook-not-configured": "Nothing is lost: the worker polls each pull request. To turn the receiver on, create Secret "
                               "`cmapi-git-webhook` with the key `secret` and restart the API (docs/13), or remove the webhook "
                               "from the Git host.",
+    "webhook-token-invalid": "Set the header `Authorization: Bearer $cmapi-token` on the cluster's Argo CD Notifications webhook "
+                             "service, with `cmapi-token` in argocd-notifications-secret equal to the cluster's key of Secret "
+                             "`cmapi-argocd-webhook` (docs/13, \"Argo CD Notifications\"), and `clusterId` in the body naming that "
+                             "cluster. Nothing is lost meanwhile: the worker polls the cluster.",
     "environment-forbidden": "Use an environment that your roles permit, or ask for a role that permits this one.",
     "cluster-not-found": "Use a cluster ID from `GET /api/v1/clusters`.",
     "object-not-found": "Check the identifier. The object does not exist, or this instance does not serve it.",
