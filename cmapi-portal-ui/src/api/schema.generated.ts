@@ -1062,9 +1062,10 @@ export interface paths {
         /**
          * Approve a request
          * @description Records one approval from an eligible person. When every slot is filled the request becomes approved
-         *     and the worker opens the bot PR. The approver's own token decides: no relay, no Git review. The last approval checks
-         *     the capacity that the request holds again: when the cluster can no longer take it, 422 capacity-exceeded, and neither the
-         *     approval nor the state change is recorded.
+         *     and the worker opens the bot PR. The approver's own token decides: no relay, no Git review. A service client or an
+         *     automation account decides no request: 403 person-required (#811). The last approval checks the capacity that the
+         *     request holds again: when the cluster can no longer take it, 422 capacity-exceeded, and neither the approval nor the
+         *     state change is recorded.
          *
          *     **Requires** `requests:approve`.
          */
@@ -1109,8 +1110,9 @@ export interface paths {
         /**
          * Reject a request
          * @description Rejects a pending request with a comment, which the requester sees. Releases the namespace lock. The rejecter is
-         *     checked as an approver is: in an approving group that the request still needs, not its requester where the environment
-         *     forbids self-approval, and not a person who approved it. One rejection ends the request.
+         *     checked as an approver is: a person, not a service client or an automation account (#811), in an approving group that
+         *     the request still needs, not its requester where the environment forbids self-approval, and not a person who approved
+         *     it. One rejection ends the request.
          *
          *     **Requires** `requests:reject`.
          */
@@ -15907,7 +15909,7 @@ export interface operations {
             /**
              * @description The caller may not do this, or not in this environment.
              *
-             *     Codes: `forbidden`, `not-eligible`, `environment-forbidden`.
+             *     Codes: `forbidden`, `person-required`, `not-eligible`, `environment-forbidden`.
              */
             403: {
                 headers: {
@@ -16367,7 +16369,7 @@ export interface operations {
             /**
              * @description The caller may not do this, or not in this environment.
              *
-             *     Codes: `forbidden`, `not-eligible`, `environment-forbidden`.
+             *     Codes: `forbidden`, `person-required`, `not-eligible`, `environment-forbidden`.
              */
             403: {
                 headers: {
@@ -16940,7 +16942,7 @@ export interface operations {
             /**
              * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
              *
-             *     Codes: `validation-failed`.
+             *     Codes: `identity-incomplete`, `validation-failed`.
              */
             422: {
                 headers: {

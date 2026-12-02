@@ -86,7 +86,9 @@ def test_a_requester_cannot_reject_their_own_request_where_self_approval_is_forb
 
 
 def test_the_submitter_on_behalf_of_someone_cannot_reject_what_it_filed(world):
-    """The second identity of a request (submittedBySub) is refused on :reject as on :approve."""
+    """The second identity of a request (submittedBySub) is refused on :reject as on :approve. Only a service client or an
+    automation account files for another person, and since #811 neither decides any request: 403 person-required, before the
+    submitter check. The person it names is refused as the requester."""
     client, ctx, git, kube, validator, keys = world
     strict(ctx)
     ctx.pipeline.directory = CachedDirectory(InMemoryDirectory([Person(username="jane", email="jane@ephico2real.com", sub="sub-jane")]))
@@ -94,6 +96,9 @@ def test_the_submitter_on_behalf_of_someone_cannot_reject_what_it_filed(world):
     rid = pending(client, keys, who=("bot-user", bot), onBehalfOf="jane")
     before = recorded(ctx, rid)
     r = client.post(f"/api/v1/requests/{rid}:reject", json={"comment": "no"}, headers=auth(keys, "bot-user", **bot))
+    assert (r.status_code, r.json()["code"]) == (403, "person-required"), r.text
+    jane = dict(roles=["cmapi-approver"], groups=[PLATFORM], sub="sub-jane")
+    r = client.post(f"/api/v1/requests/{rid}:reject", json={"comment": "no"}, headers=auth(keys, "jane", **jane))
     assert (r.status_code, r.json()["code"]) == (409, "self-approval"), r.text
     assert recorded(ctx, rid) == before and status(client, keys, rid) == "pending_approval"
 

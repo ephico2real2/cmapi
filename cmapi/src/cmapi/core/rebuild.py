@@ -4,7 +4,7 @@ docs/01: after a restore "a reconcile job rebuilds requests already in Git (pr_o
 bodies, which carry the request ID and plan hash". A rebuilt row is a request made from text in Git, and anyone who can push
 a branch named cmapi/<cluster>/<requestId> can write that text. Git's author and committer are what the client wrote
 (git-commit(1): "This name has no effect on authentication"), and the bot does not sign its commits, so GitHub's verification
-of them reads "unsigned". Nothing in Git proves who pushed the branch. So the rebuild does three things:
+of them reads "unsigned". Nothing in Git proves who pushed the branch. So the rebuild does four things:
 
 1. It shows that the head has exactly the shape of the bot's commit for this request (`verify`). That means one parent on
    main, the bot's name and email as author and committer with one date, and the trailers the bot writes: this request, this
@@ -19,6 +19,9 @@ of them reads "unsigned". Nothing in Git proves who pushed the branch. So the re
 3. It holds the files to what a request can write (Pipeline.check_rebuilt). The plan hash says that the trailer names
    these files, and nothing about what they are, so they take the checks a request's body takes and must be the files the
    renderer gives for the values they state. A branch that fails is reported with the outcome `refused`.
+4. In apply mode it rebuilds a create or a change only when the cluster holds none of it (check_not_applied, #813). A request
+   lost after its apply has its change on the cluster and not in main, and a rejection must not leave it there: it is
+   reported with the outcome `cluster-ahead`, and a person decides.
 
 The decision record and its sources: docs/reviews/2026-12-01-issue-762/README.md.
 """
@@ -27,9 +30,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
+from cmapi.core import kube_yaml
 from cmapi.core.db.models import ChangeRequestRow
 from cmapi.core.db.repo import REQUEST_ID, AuditRepo, JobRepo, RequestRepo, fingerprint
 from cmapi.core.errors import Problem
@@ -151,6 +156,89 @@ def verify(git: HostGitProvider, record: CommitRecord, *, cluster_id: str, reque
     return Proven(ns, action, files, prev, parent, record.sha, stated, named, _one(record, TRAILER_APPROVAL))
 
 
+def _shown(value: Any) -> str:
+    return "absent" if value is None else repr(value)
+
+
+def _foreign_object(files: Mapping[str, str | None], namespace: str) -> str | None:
+    """The first document of a branch's folder that is not an object a request for `namespace` writes, or None.
+
+    check_not_applied reads the cluster before Pipeline.check_rebuilt has held the branch's files to the renderer's, so
+    whoever pushed the branch chose every kind and name in them. The reader builds a GET path from the kind and the name
+    with no escaping (core/clients/kube.py, get_object), and httpx removes dot segments and reads a "?" as the start of the
+    query. A name such as "a/../../../kube-system" or "a?resourceVersion=0" would send the reader's token to another path,
+    or to the watch cache that #753 B4 rules out. And an object that the reader cannot read, or one in another namespace,
+    would be reported as `cluster-ahead`, whose note says to merge the PR. So each document must be what the renderer
+    always gives (core/render/manifests.py):
+
+    - a kind the renderer writes (plan_read._ORDER);
+    - for a namespaced object, the request's own namespace in metadata.namespace, or none there;
+    - for a kind the reader gets by name, a name that is one URL path segment as it is written: only the characters that
+      RFC 3986 section 2.3 leaves unescaped, and not "." or "..". Kubernetes holds a ResourceQuota's and a LimitRange's
+      name to a DNS subdomain (kubernetes v1.31.0 pkg/apis/core/validation/validation.go, NameIsDNSSubdomain), which is
+      within that. A ServiceAccount or a RoleBinding is found in a list of the namespace (jobs/watch_sync.py, _LISTED), so
+      its name reaches no path, and a RoleBinding's may hold any character but "/" and "%" (ValidateRBACName)."""
+    from cmapi.core.plan_read import _ORDER
+    from cmapi.jobs.watch_sync import _LISTED
+
+    for path in sorted(files):
+        text = files[path]
+        if not text or not path.endswith(".yaml"):
+            continue
+        for doc in kube_yaml.load_all(text):
+            kind, meta = doc.get("kind"), doc.get("metadata")
+            name = meta.get("name") if isinstance(meta, dict) else None
+            if (isinstance(kind, str) and kind in _ORDER and isinstance(name, str) and name
+                    and (kind == "Namespace" or (meta.get("namespace") or namespace) == namespace)
+                    and (kind in _LISTED or (name not in (".", "..") and quote(name, safe="") == name))):
+                continue
+            return f"{str(kind)[:40]}/{str(name)[:80]} in {path.rsplit('/', 1)[-1][:80]}"
+    return None
+
+
+def check_not_applied(ctx: Any, cluster_id: str, proven: Proven, *, request_id: str, pr: PrRef | None) -> None:
+    """NotRebuilt (`cluster-ahead`) when the cluster may hold any of the branch's change (#813). In apply mode a create or a
+    change is applied before its PR merges (docs/02, Git delivery, #286), so a request lost in applied, merge_failed, or
+    sync_failed after its apply started has its change on the cluster and not in main. Rebuilt into pending_approval, a
+    rejection, a cancel or the approval timeout would release the namespace with the cluster ahead of Git, which #286 allows
+    no event to do from applied or merge_failed (core/lifecycle.py). Its approval cannot be taken from Git, nor from the cluster (D1 of the #762
+    record), so it is reported and a person decides. Argo CD and gitops modes, and every delete, merge first: their branch
+    was never delivered, and nothing is read. The decision and its sources: docs/reviews/2026-12-01-issue-813/README.md.
+
+    The read is the one that ends a request (core/plan_read.py), live from the API server (#753 B4), against what main holds.
+    Any way the cluster is not main is reported, since the read cannot tell a part of the change from other drift. A cluster
+    that cannot be read raises, and the operations engine tries the step again.
+
+    A branch that holds a document no request writes is refused before the read (`refused`, _foreign_object): the reader is
+    never sent for an object that whoever pushed the branch named."""
+    from cmapi.core.plan_read import read_unapplied
+    from cmapi.jobs.delivery import mode_of
+    from cmapi.jobs.watch_sync import _live, _rules
+
+    if proven.action == "delete" or mode_of(ctx, cluster_id) != "apply":
+        return
+    foreign = _foreign_object(proven.files, proven.namespace)
+    if foreign is not None:
+        raise NotRebuilt("refused", f"{request_id} is not rebuilt: validation-failed: its branch holds {foreign}, which is "
+                                    f"not an object that a request for {proven.namespace} writes, so the cluster was not "
+                                    "read for it. Ask for the change again")
+    found = read_unapplied(_live(ctx.registry.cache(cluster_id).client), proven.namespace, proven.files, proven.prev,
+                           **_rules(ctx))
+    if found.ok:
+        return
+    main = ctx.git.default_branch
+    shown = "; ".join(f"{d.object} {d.field}".rstrip() + f": {main} {_shown(d.plan)}, live {_shown(d.live)}"
+                      for d in found.differences[:3])
+    more = len(found.differences) - 3
+    if more > 0:
+        shown += f"; and {more} more"
+    where = f"PR #{pr.number}" if pr is not None else f"the branch at {proven.head[:8]}"
+    raise NotRebuilt("cluster-ahead", f"{request_id} is not rebuilt: the cluster is not what {main} holds for {proven.namespace}, "
+                                      f"so it may hold the change that apply mode applies before the merge ({shown}). Rebuilt "
+                                      f"for approval, a rejection would leave the cluster ahead of Git. Merge {where} by the "
+                                      f"break-glass path, or put the cluster back to what {main} holds and run reconcile again")
+
+
 def rebuild(ctx: Any, s: Session, *, starter: Identity, actor: Identity, cluster_id: str, branch: str, request_id: str,
             key: str, operation_id: str) -> ChangeRequestRow:
     """The request of a bot branch that the database lacks, back in pending_approval under its own ID, or NotRebuilt."""
@@ -171,6 +259,7 @@ def rebuild(ctx: Any, s: Session, *, starter: Identity, actor: Identity, cluster
     if holder is not None:
         raise NotRebuilt("namespace-held", f"{holder.request_id} ({holder.status}) holds {proven.namespace} now, so {request_id} "
                                            "cannot take it back. Decide which change stands, then ask for the other again")
+    check_not_applied(ctx, cluster_id, proven, request_id=request_id, pr=pr)
     evidence = {"branch": branch, "head": proven.head, "base": proven.base,
                 "pr": {"number": pr.number, "url": pr.url} if pr is not None else None,
                 "requester": proven.named_requester, "approval": proven.approval, "operationId": operation_id}

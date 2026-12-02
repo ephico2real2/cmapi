@@ -212,7 +212,8 @@ def test_self_approval_refused_when_the_environment_forbids_it(world):
 
 
 def test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone(world):
-    """The second identity path: an automation account files for jane, then approves its own submission."""
+    """The second identity path: an automation account files for jane, then approves its own submission. Since #811 an
+    automation account decides no request, so it is refused before the submitter check: 403 person-required."""
     client, ctx, git, kube, validator, keys = world
     strict(ctx)
     ctx.pipeline.directory = CachedDirectory(InMemoryDirectory([Person(username="jane", email="jane@ephico2real.com", sub="sub-jane")]))
@@ -221,7 +222,7 @@ def test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone(world):
     assert r.status_code == 202 and r.json()["requester"]["requester"]["username"] == "jane", r.text
     rid = r.json()["requestId"]
     r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, "bot-user", **bot))
-    assert r.status_code == 409 and r.json()["code"] == "self-approval", f"{r.status_code}: status {r.json().get('status')}"
+    assert r.status_code == 403 and r.json()["code"] == "person-required", f"{r.status_code}: status {r.json().get('status')}"
     # and the person named cannot approve either
     r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, "jane", roles=["cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-platform"], sub="sub-jane"))
     assert r.status_code == 409 and r.json()["code"] == "self-approval"
