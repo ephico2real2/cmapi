@@ -1,5 +1,28 @@
 {
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|361-367": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|329-349": [
+  "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
+  "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
+  "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
+  "    before it reads a request's ledger, so a caller who can decide nothing costs no read (#840).",
+  "",
+  "    permitted and automated are as in ApprovalLedger.approve().\"\"\"",
+  "    permission = f\"requests:{verb}\"",
+  "    ok = permitted if permitted is not None else permission in builtin_permissions(person)",
+  "    if not ok:",
+  "        return Problem.forbidden(f\"Missing permission {permission} for this environment\")",
+  "    # A decision is a person's own (docs/01, \"Approval of record\": \"take the approver's own token\"). A service takes part",
+  "    # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).",
+  "    if person.kind == \"service\" or (automated if automated is not None else is_automated(person)):",
+  "        return Problem.forbidden(f\"A person decides a request with their own token: {person.username} is a service client \"",
+  "                                 f\"or an automation account, and cannot {verb} it\", code=\"person-required\")",
+  "    # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without",
+  "    # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.",
+  "    if not person.named:",
+  "        return Problem.forbidden(f\"A person decides a request with their own token: this token names no person (it has \"",
+  "                                 f\"no preferred_username claim), and cannot {verb} it\", code=\"person-required\")",
+  "    return None"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|384-390": [
   "        owners = [] if requirement.self_approval else \\",
   "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
   "        return cls(requirement, requester_sub=requester_sub,",
@@ -8,36 +31,39 @@
   "                   client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())),",
   "                   named_requester=named_requester)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|417-420": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-443": [
   "        if relay is not None:",
   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
   "            if not ok:",
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|420-420": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|443-443": [
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-477": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|463-474": [
+  "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
+  "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
+  "",
+  "        GET /api/v1/requests?approver=me asks it of each pending request, so the list holds only what :approve accepts",
+  "        (docs/01, \"Approval of record\": it \"lists what a person can approve\"; #840). permitted and automated are as in",
+  "        approve(). The entry is approve()'s without its comment and relay, which no check reads.\"\"\"",
+  "        entry = {\"sub\": person.sub, \"username\": person.username, \"groups\": frozenset(person.groups)}",
+  "        try:",
+  "            self._eligible(person, \"approve\", permitted, entry, automated)",
+  "        except Problem:",
+  "            return False",
+  "        return True"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|476-502": [
   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
   "                  automated: bool | None = None) -> int:",
   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
   "",
   "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could",
   "        count now may veto the request, and a person decides a request once.\"\"\"",
-  "        permission = f\"requests:{verb}\"",
-  "        ok = permitted if permitted is not None else permission in builtin_permissions(person)",
-  "        if not ok:",
-  "            raise Problem.forbidden(f\"Missing permission {permission} for this environment\")",
-  "        # A decision is a person's own (docs/01, \"Approval of record\": \"take the approver's own token\"). A service takes part",
-  "        # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).",
-  "        if person.kind == \"service\" or (automated if automated is not None else is_automated(person)):",
-  "            raise Problem.forbidden(f\"A person decides a request with their own token: {person.username} is a service client \"",
-  "                                    f\"or an automation account, and cannot {verb} it\", code=\"person-required\")",
-  "        # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without",
-  "        # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.",
-  "        if not person.named:",
-  "            raise Problem.forbidden(f\"A person decides a request with their own token: this token names no person (it has \"",
-  "                                    f\"no preferred_username claim), and cannot {verb} it\", code=\"person-required\")",
+  "        refusal = decider_refusal(person, verb, permitted, automated)",
+  "        if refusal is not None:",
+  "            raise refusal",
   "        if person.sub in {e[\"sub\"] for e in self.entries}:",
   "            raise Problem.conflict(\"already-approved\", \"This person already approved the request\"",
   "                                   + (\"\" if verb == \"approve\" else \", and a person decides a request once\"))",
@@ -57,12 +83,12 @@
   "        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.",
   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|463-465": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|488-490": [
   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
   "                or person.sub == self.operation_starter_sub:",
   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|466-468": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|491-493": [
   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
@@ -685,35 +711,47 @@
   "            \"instance\": c.cfg.name, \"operator\": roles.is_operator(who),",
   "            \"operatorEnvironments\": roles.operator_environments(who)}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|112-112": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|123-123": [
   "        c.cfg.roles.require(who, \"requests:read\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|125-125": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|136-136": [
   "        c.cfg.roles.require(who, \"requests:read\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|139-139": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|150-150": [
   "        c.cfg.roles.require(who, \"requests:read\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|164-164": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|175-175": [
   "        c.cfg.roles.require(who, \"requests:approve\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|204-204": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|215-215": [
   "        c.cfg.roles.require(who, \"requests:reject\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|229-229": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|240-240": [
   "        c.cfg.roles.require(who, \"requests:cancel\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|234-234": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|245-245": [
   "                  actor_is_operator=c.cfg.roles.is_operator(who, row.env))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|256-256": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|267-267": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|290-290": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|301-301": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|30-30": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|31-31": [
   "    envs = c.cfg.roles.environments(who, \"requests:read\")"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|91-100": [
+  "def _can_still_approve(c: AppContext, repo: RequestRepo, row: Any, who: Identity, automated: bool) -> bool:",
+  "    \"\"\"Whether :approve would take the caller's approval of this pending request now, asked with :approve's own checks and",
+  "    nothing written (#840): its permission in the request's environment (the route's roles.require), then the ledger's",
+  "    checks (ApprovalLedger.can_approve). The checks that read only the caller come first (decider_refusal), so a caller who",
+  "    can decide nothing costs no read of the request's ledger.\"\"\"",
+  "    permitted = c.cfg.roles.allowed(who, \"requests:approve\", row.env)",
+  "    if decider_refusal(who, \"approve\", permitted, automated) is not None:",
+  "        return False",
+  "    ledger = repo.ledger(row)",
+  "    return ledger is not None and ledger.can_approve(who, permitted=permitted, automated=automated)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/tools/realm_sync.py|261-262": [
   "    if cfg.get(\"usersFilter\"):",

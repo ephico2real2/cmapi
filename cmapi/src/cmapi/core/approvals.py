@@ -326,6 +326,29 @@ class ApprovalRules:
 # ---------------------------------------------------------------------------- the ledger
 
 
+def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:
+    """The first checks of a decision, approve or reject, which read the person and not the request: the problem that every
+    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them
+    before it reads a request's ledger, so a caller who can decide nothing costs no read (#840).
+
+    permitted and automated are as in ApprovalLedger.approve()."""
+    permission = f"requests:{verb}"
+    ok = permitted if permitted is not None else permission in builtin_permissions(person)
+    if not ok:
+        return Problem.forbidden(f"Missing permission {permission} for this environment")
+    # A decision is a person's own (docs/01, "Approval of record": "take the approver's own token"). A service takes part
+    # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).
+    if person.kind == "service" or (automated if automated is not None else is_automated(person)):
+        return Problem.forbidden(f"A person decides a request with their own token: {person.username} is a service client "
+                                 f"or an automation account, and cannot {verb} it", code="person-required")
+    # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without
+    # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.
+    if not person.named:
+        return Problem.forbidden(f"A person decides a request with their own token: this token names no person (it has "
+                                 f"no preferred_username claim), and cannot {verb} it", code="person-required")
+    return None
+
+
 @dataclass
 class ApprovalLedger:
     """Who has approved one request. Persisted as approvals rows.
@@ -437,26 +460,28 @@ class ApprovalLedger:
         still_open = [r["group"] for r in self.remaining() if self.requirement.token_group(r["group"]) in rejecter.groups]
         return still_open[0] if still_open else self._seats()[seat]
 
+    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:
+        """Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.
+
+        GET /api/v1/requests?approver=me asks it of each pending request, so the list holds only what :approve accepts
+        (docs/01, "Approval of record": it "lists what a person can approve"; #840). permitted and automated are as in
+        approve(). The entry is approve()'s without its comment and relay, which no check reads."""
+        entry = {"sub": person.sub, "username": person.username, "groups": frozenset(person.groups)}
+        try:
+            self._eligible(person, "approve", permitted, entry, automated)
+        except Problem:
+            return False
+        return True
+
     def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],
                   automated: bool | None = None) -> int:
         """The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.
 
         A rejection takes the checks of an approval (docs/01, "Approval of record"; #779): only a person whose approval could
         count now may veto the request, and a person decides a request once."""
-        permission = f"requests:{verb}"
-        ok = permitted if permitted is not None else permission in builtin_permissions(person)
-        if not ok:
-            raise Problem.forbidden(f"Missing permission {permission} for this environment")
-        # A decision is a person's own (docs/01, "Approval of record": "take the approver's own token"). A service takes part
-        # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).
-        if person.kind == "service" or (automated if automated is not None else is_automated(person)):
-            raise Problem.forbidden(f"A person decides a request with their own token: {person.username} is a service client "
-                                    f"or an automation account, and cannot {verb} it", code="person-required")
-        # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without
-        # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.
-        if not person.named:
-            raise Problem.forbidden(f"A person decides a request with their own token: this token names no person (it has "
-                                    f"no preferred_username claim), and cannot {verb} it", code="person-required")
+        refusal = decider_refusal(person, verb, permitted, automated)
+        if refusal is not None:
+            raise refusal
         if person.sub in {e["sub"] for e in self.entries}:
             raise Problem.conflict("already-approved", "This person already approved the request"
                                    + ("" if verb == "approve" else ", and a person decides a request once"))
