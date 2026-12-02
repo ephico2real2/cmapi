@@ -21,12 +21,12 @@ Nine clients are in the import. The table is read from the file.
 
 | Client | Type | Flow | Used by | Note |
 |---|---|---|---|---|
-| `cmapi-nonprod` | Confidential, bearer only | None: it issues no token | The API. It is the audience of each token and holds the eight client roles | The audience name is `cmapi-<instance>` |
+| `cmapi-nonprod` | Confidential, bearer only | None: it issues no token | The API. It is the audience of each token and holds the nine client roles | The audience name is `cmapi-<instance>` |
 | `cmapi-portal` | Public | Authorization Code with PKCE (`S256`) | The portal | Redirects: `https://cmapi.apps-crc.testing/` and `https://cmapi.apps-crc.testing/index.html`, exact, on the instance's one host (#226) (see "The redirect URIs of the portal"). Signed in on CRC's Keycloak on 2026-11-16: see "The portal's sign-in" |
 | `cmapi-docs` | Public | Authorization Code with PKCE (`S256`) | Swagger UI at `/docs` | Redirect: `https://cmapi.apps-crc.testing/docs/oauth2-redirect`. Session: 1 hour idle, 8 hours at most |
 | `cmapi-cli` | Public | Device authorization | The `cmapi` CLI | `offline_access` is optional. The CLI is not built |
-| `cmapi-automation` | Confidential | Client credentials | An AI agent or a script, by the client's service account | The service account holds `cmapi-onboarding` only |
-| `svc-payments-ci` | Confidential | Client credentials | A sample pipeline | One client for each pipeline |
+| `cmapi-automation` | Confidential | Client credentials | An AI agent or a script, by the client's service account | The service account holds the bot role `cmapi-automation` only (#841) |
+| `svc-payments-ci` | Confidential | Client credentials | A sample pipeline | One client for each pipeline. The service account holds the bot role, beside a pipeline's own roles |
 | `cmapi-directory` | Confidential | Client credentials | The API's people search | Realm-management roles `view-users` and `query-users` only |
 | `cmapi-realm-admin` | Confidential | Client credentials | The Job `cmapi-realm-sync`, and the rollback's realm delete | Realm-management role `realm-admin`, in realm `cmapi` only |
 | `admin-cli` | Public | None | Nobody | Disabled. Keycloak makes it in each realm, and it would take a password with no secret |
@@ -40,9 +40,9 @@ Each client that gets a token for the API has the default scopes `basic`, `cmapi
 | Scope | Mapper | Claim in the access token | cmapi reads it as |
 |---|---|---|---|
 | `cmapi-audience` | Audience | `aud` contains `cmapi-nonprod` | The audience check (`cmapi/src/cmapi/core/auth.py:195-197`) |
-| `roles` | Client roles | `resource_access.cmapi-nonprod.roles` | The roles of the caller (`cmapi/src/cmapi/core/identity/claims.py:76`) |
-| `cmapi-identity` | Group membership, full path | `groups`, for example `/cmapi/app-cmapi-rbac-requester` | The approving groups (`claims.py:88`) |
-| `cmapi-identity` | User attribute `employeeId` | `employee_id` | The requester's record (`claims.py:86`) |
+| `roles` | Client roles | `resource_access.cmapi-nonprod.roles` | The roles of the caller (`cmapi/src/cmapi/core/identity/claims.py:80`) |
+| `cmapi-identity` | Group membership, full path | `groups`, for example `/cmapi/app-cmapi-rbac-requester` | The approving groups (`claims.py:92`) |
+| `cmapi-identity` | User attribute `employeeId` | `employee_id` | The requester's record (`claims.py:90`) |
 | `cmapi-identity` | User attribute `middleName` | `middle_name` | The requester's record |
 | `profile` | Username, first name, last name | `preferred_username`, `given_name`, `family_name` | The username and the record |
 | `email` | Email | `email` | The record |
@@ -52,13 +52,15 @@ Each client that gets a token for the API has the default scopes `basic`, `cmapi
 
 ## The roles and the groups
 
-The eight client roles of `cmapi-nonprod` are `cmapi-viewer`, `cmapi-onboarding`, `cmapi-requester`, `cmapi-approver`, `cmapi-operator`, `cmapi-admin`, `cmapi-auditor` and `cmapi-approval-relay`. The realm has no realm role of cmapi.
+The nine client roles of `cmapi-nonprod` are `cmapi-viewer`, `cmapi-onboarding`, `cmapi-automation`, `cmapi-requester`, `cmapi-approver`, `cmapi-operator`, `cmapi-admin`, `cmapi-auditor` and `cmapi-approval-relay`. The realm has no realm role of cmapi.
 
-The group tree is `/cmapi` with ten groups under it, `app-cmapi-rbac-<role>`, each with its client roles. `docs/14`, "The contract in one table", lists them. The import creates the tree (`10-realm-import.yaml:391-445`), and the sync sets the same mapping from `CMAPI_REALM_GROUPS` (`20-realm-sync.yaml:36-37`), so a later change of the mapping needs no new import.
+`cmapi-automation` is the bot role (#841). It grants what `cmapi-onboarding` grants, and only the service accounts of automation clients hold it: `cmapi-automation` and `svc-payments-ci` in the import, and no group. It is the default `identity.automationRoles` (docs/18), so its holder needs no employee ID, may send `onBehalfOf`, and decides no request. `cmapi-onboarding` is a person's role. The role and the client `cmapi-automation` share a name without a clash: Keycloak's guide, "Client roles are namespaces dedicated to clients. Each client gets its own namespace" ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html#con-client-roles_server_administration_guide), read on 2026-12-02), and a client's ID is not a role. In the token the role is in `resource_access.cmapi-nonprod.roles` and the client in `azp`. It is not a composite of `cmapi-onboarding`, because "When a composite role is mapped to a user, the user gains the roles associated with the composite role" (the same guide), and a person's role would then be in every bot token. The record: `docs/reviews/2026-12-02-issue-841/README.md`.
+
+The group tree is `/cmapi` with ten groups under it, `app-cmapi-rbac-<role>`, each with its client roles. `docs/14`, "The contract in one table", lists them. The import creates the tree (`10-realm-import.yaml:399-453`), and the sync sets the same mapping from `CMAPI_REALM_GROUPS` (`20-realm-sync.yaml:36-37`), so a later change of the mapping needs no new import.
 
 ## The LDAP federation
 
-The sync creates one LDAP provider in realm `cmapi` (`realm_sync.py:234-306`).
+The sync creates one LDAP provider in realm `cmapi` (`realm_sync.py:272-344`).
 
 | Setting | Value on CRC | Effect |
 |---|---|---|
@@ -237,7 +239,7 @@ TOKEN=$(curl -s "$KC/token" \
   -d client_secret="$CMAPI_CLIENT_SECRET" | jq -r .access_token)
 ```
 
-An AI agent or a script signs in as the client `cmapi-automation`, also with the client credentials grant. Its service account holds the role `cmapi-onboarding`, so it can create a namespace and follow its requests. cmapi sees the caller `cmapi-automation` of the kind `service`.
+An AI agent or a script signs in as the client `cmapi-automation`, also with the client credentials grant. Its service account holds the bot role `cmapi-automation`, so it can create a namespace and follow its requests, and it is an automation account (#841). cmapi sees the caller `cmapi-automation` of the kind `service`.
 
 ```bash
 TOKEN=$(curl -s "$KC/token" \

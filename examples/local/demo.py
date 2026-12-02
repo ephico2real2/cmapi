@@ -144,7 +144,7 @@ print(f"- the same client without onBehalfOf: {s}; requester {b['requester']['re
       f"automated {b['requester']['automated']}")
 
 s, b = call("bot", "GET", "/me")
-print("\n### 8. bot-user: a local Keycloak account with the cmapi-onboarding role (an AI agent signs in as it)")
+print("\n### 8. bot-user: a local Keycloak account with the bot role cmapi-automation (an AI agent signs in as it)")
 print(f"- roles {b['roles']}, employee ID {b['identity']['employeeId']}, permissions {b['access']['permissions']}")
 s, b = call("bot", "POST", f"/clusters/{CL}/namespaces",
             {"namespace": "agent-sandbox", "tier": "small", "labels": {**NS, "cmapi.net/team": "platform-ai"},

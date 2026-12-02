@@ -199,9 +199,9 @@ LDAP-federated, with `employeeId` and `middleName` set directly.
 | Client `cmapi-automation` | Public, password grant, for local automation accounts such as `bot-user` only |
 | Client `svc-payments-ci` | Confidential, secret `svc-secret`; its service account has `cmapi-requester`. A pipeline: it may request in its own name or send `onBehalfOf` to record a person |
 | Client `cmapi-directory` | Confidential, secret `dir-secret`; `realm-management` `view-users` and `query-users` only. The DirectoryProvider's read-only identity |
-| Client roles on `cmapi-nonprod` | `cmapi-viewer`, `cmapi-onboarding`, `cmapi-requester`, `cmapi-approver`, `cmapi-operator`, `cmapi-admin`, `cmapi-auditor`, `cmapi-approval-relay` |
+| Client roles on `cmapi-nonprod` | `cmapi-viewer`, `cmapi-onboarding`, `cmapi-automation` (the bot role), `cmapi-requester`, `cmapi-approver`, `cmapi-operator`, `cmapi-admin`, `cmapi-auditor`, `cmapi-approval-relay` |
 | Groups | `/cmapi/cmapi-requesters` → requester; `/cmapi/cmapi-onboarding` → onboarding; `/cmapi/cmapi-platform-leads` → approver; `/cmapi/cmapi-platform-operators` → operator and approver |
-| Users (password `demo`) | `ola` (1001, requester), `amy` (1002, platform lead: approves, cannot create), `opal` (1003, platform operator), `bot-user` (a local account with no employee ID, holding `cmapi-onboarding` directly: what an AI agent signs in as) |
+| Users (password `demo`) | `ola` (1001, requester), `amy` (1002, platform lead: approves, cannot create), `opal` (1003, platform operator), `bot-user` (a local account with no employee ID, holding the bot role `cmapi-automation` directly: what an AI agent signs in as) |
 
 What it looks like in the admin console (http://localhost:8080/admin, admin / admin, realm `ephico2real`):
 
@@ -211,14 +211,15 @@ What it looks like in the admin console (http://localhost:8080/admin, admin / ad
 | ![ola's groups](screenshots/kc-03-user-ola-groups.png) ola's group | ![User Profile attributes](screenshots/kc-04-user-profile.png) Realm settings → User profile: `employeeId`, `middleName` declared |
 | ![Clients](screenshots/kc-05-clients.png) Clients | ![cmapi-nonprod client roles](screenshots/kc-06-client-roles.png) `cmapi-nonprod` client roles |
 | ![cmapi-identity mappers](screenshots/kc-07-client-scope-mappers.png) Client scope `cmapi-identity` mappers | ![Groups](screenshots/kc-08-groups.png) The `/cmapi` groups |
-| ![bot-user role mapping](screenshots/kc-09-bot-user-roles.png) `bot-user`: `cmapi-onboarding` assigned to the account | |
+| ![bot-user role mapping](screenshots/kc-09-bot-user-roles.png) `bot-user`: a role assigned to the account (recorded before #841, when it was `cmapi-onboarding`; `keycloak_setup.py` now assigns `cmapi-automation`) | |
 
 **Who may do what.** Roles alone decide. There are no team or namespace-name rules:
 
 - **Requester:** anyone holding `cmapi-requester` may create any namespace name (outside the reserved
   ones), and may change or delete any managed namespace. Approval rules still decide what needs
   approval.
-- **Onboarding:** `cmapi-onboarding` may only create.
+- **Onboarding:** `cmapi-onboarding` may only create. It is a person's role and makes no one an automation account.
+- **Bot:** `cmapi-automation` has onboarding's permissions and goes only to bots (`bot-user`, `svc-payments-ci`).
 
 To give someone a role, use one of these:
 
@@ -233,8 +234,9 @@ environments (section 4.6).
 **An AI agent or other automation** signs in as a local account, `bot-user` here, through the
 `cmapi-automation` client:
 
-- It needs no employee ID, because it holds an automation role (`identity.automationRoles` in
-  `config/instance.yaml`).
+- It needs no employee ID, because it holds the bot role `cmapi-automation`, the automation role of
+  `identity.automationRoles` in `config/instance.yaml` (#841). A person never holds it: a person with
+  `cmapi-onboarding` still needs an employee ID, cannot send `onBehalfOf`, and decides as any approver.
 - Each request records `"automated": true`.
 - Approval rules can treat agent requests differently with the `automated` fact.
 - A real deployment keeps the account's password in a vault, or uses a confidential client with a
@@ -452,7 +454,8 @@ $CMAPI_STACK/venv/bin/python demo.py | tee transcript.txt
 5. An auto-approved create, from submit to synced.
 6. A large namespace approved by `amy`, after `ola` and `opal` are refused.
 7. A pipeline request on behalf of employee 1001, and the same client in its own name.
-8. `bot-user` (role `cmapi-onboarding`) creates `agent-sandbox`. Its attempts to change and delete it are refused.
+8. `bot-user` (the bot role `cmapi-automation`) creates `agent-sandbox`. Its attempts to change and delete it are refused.
+   `transcript.txt` was recorded before #841, when `bot-user` held `cmapi-onboarding`; a new run lists `cmapi-automation`.
 9. A tier change.
 10. Expiry extensions: 40 days refused, 30 days accepted.
 11. A sensitive label change that needs platform-leads.
@@ -511,7 +514,7 @@ SVC=$(curl -s localhost:8080/realms/ephico2real/protocol/openid-connect/token \
 curl -s -X POST "$API/clusters/OCP_LOCAL/namespaces?dryRun=true" -H "Authorization: Bearer $SVC" "${H[@]}" \
   -d "$(echo "$NS" | jq '.namespace="payments-ci2" | .onBehalfOf="1001"')" | jq .requester
 
-# an AI agent: bot-user holds cmapi-onboarding, signs in through cmapi-automation, may only create
+# an AI agent: bot-user holds the bot role cmapi-automation, signs in through the client cmapi-automation, may only create
 BOT=$(curl -s localhost:8080/realms/ephico2real/protocol/openid-connect/token \
   -d grant_type=password -d client_id=cmapi-automation -d username=bot-user -d password=demo | jq -r .access_token)
 curl -s $API/me -H "Authorization: Bearer $BOT" | jq .access.permissions
@@ -548,7 +551,7 @@ request at a time holds a namespace: a second change before the first is `synced
 | Keycloak master `admin` | `admin` | Keycloak administrator |
 | `ola`, `amy`, `opal` | `demo` | Requester, platform lead, platform operator |
 | `svc-payments-ci` | `svc-secret` | Pipeline client, requester; `onBehalfOf` optional |
-| `bot-user` (via `cmapi-automation`) | `demo` | Local automation account, `cmapi-onboarding`: create only |
+| `bot-user` (via `cmapi-automation`) | `demo` | Local automation account, the bot role `cmapi-automation`: create only |
 | `cmapi-directory` | `dir-secret` | Read-only directory lookups |
 
 These are local demo credentials only.

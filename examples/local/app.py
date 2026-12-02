@@ -41,7 +41,7 @@ from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import add_client_owners, public_record, resolve_requester
-from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_access_token, is_automated
+from cmapi.core.identity.claims import Identity, automation_roles_of, is_access_token, is_automated
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.identity.owners import OwnerUnknown
@@ -238,8 +238,8 @@ def requester_for(who: Identity, on_behalf_of: str | None):
         raise Problem(500, "internal-error", "The service failed; its log names the cause") from exc
 
 
-def automation_roles() -> list[str]:
-    return IDENTITY.get("automationRoles", list(DEFAULT_AUTOMATION_ROLES))
+def automation_roles() -> tuple[str, ...]:
+    return automation_roles_of(IDENTITY)
 
 
 def plan_namespace(who: Identity, cluster_id: str, body: dict[str, Any], *, action: str,

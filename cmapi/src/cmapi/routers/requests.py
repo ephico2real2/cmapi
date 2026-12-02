@@ -12,7 +12,7 @@ from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, utcnow
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import revert_payload
-from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_automated
+from cmapi.core.identity.claims import Identity, automation_roles_of, is_automated
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
 from cmapi.core.models import ApprovalStatus, ChangeRequest, DecisionBody, RequestEvents, RequestPage
@@ -98,7 +98,7 @@ def list_requests(
 def _automated(c: AppContext, who: Identity) -> bool:
     """A service client or an automation account, by the instance's identity.automationRoles: the reading of the requester
     check (Pipeline.requester_for). Such a caller decides no request (#811)."""
-    return is_automated(who, c.pipeline.identity.get("automationRoles", DEFAULT_AUTOMATION_ROLES))
+    return is_automated(who, automation_roles_of(c.pipeline.identity))
 
 
 class RequestIdConvertor(StringConvertor):

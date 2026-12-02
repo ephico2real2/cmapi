@@ -1,9 +1,9 @@
 import pytest
 
-from cmapi.core.authz import RolePolicy
+from cmapi.core.authz import ROLE_PERMISSIONS, RolePolicy
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import check_team_dl, email_in_domains, resolve_requester
-from cmapi.core.identity.claims import Identity, Person
+from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, Person, is_automated
 from cmapi.core.identity.directory import CachedDirectory, DirectoryProvider, DirectoryUnavailable, InMemoryDirectory
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.metadata import MetadataKeys
@@ -227,18 +227,66 @@ def test_first_set_of_a_sensitive_key_is_not_a_change(keys):
 
 
 # ---- onboarding role, automation accounts, namespace names
-def test_onboarding_role_creates_and_nothing_else():
+@pytest.mark.parametrize("role", ["cmapi-onboarding", "cmapi-automation"])
+def test_onboarding_role_creates_and_nothing_else(role):
+    """cmapi-onboarding (people) and the bot role cmapi-automation (#841) grant the same: create, and nothing else."""
     pol = RolePolicy()
-    bot = person("bot-user", roles={"cmapi-onboarding"}, employee_id=None)
-    assert pol.allowed(bot, "namespaces:create", "dev")
+    holder = person("kim", roles={role}, employee_id=None)
+    assert pol.allowed(holder, "namespaces:create", "dev")
     for perm in ["namespaces:write", "quotas:write", "requests:approve", "operations:run"]:
-        assert not pol.allowed(bot, perm, "dev"), perm
+        assert not pol.allowed(holder, perm, "dev"), perm
     ola = person("ola", roles={"cmapi-requester"})
     assert pol.allowed(ola, "namespaces:create") and pol.allowed(ola, "namespaces:write")
+    assert ROLE_PERMISSIONS["cmapi-automation"] == ROLE_PERMISSIONS["cmapi-onboarding"]
+
+
+def test_the_greater_permission_supersedes():
+    """#841, the owner's rule: permissions from roles only add up. A lesser role held beside greater ones takes nothing
+    away, and no role but the bot role makes its holder automation."""
+    pol = RolePolicy()
+    lee = person("lee", roles={"cmapi-onboarding", "cmapi-approver", "cmapi-requester"})
+    union = ROLE_PERMISSIONS["cmapi-onboarding"] | ROLE_PERMISSIONS["cmapi-approver"] | ROLE_PERMISSIONS["cmapi-requester"]
+    assert pol.permissions(lee) == union and {"requests:approve", "namespaces:write"} <= union
+    assert not is_automated(lee) and not is_automated(person("kim", roles={"cmapi-onboarding"}))
+    assert is_automated(person("bot-user", roles={"cmapi-automation"}))
+
+
+def test_an_onboarding_entry_does_not_reach_the_bot_role():
+    """#841. Before it, an authz-roles.yaml entry for cmapi-onboarding was also the bots'. Now the bot role has its own
+    built-in grant, in every environment, and `inherits` copies permissions and never environments (RolePolicy). So a site
+    that narrowed onboarding gives cmapi-automation its own entry, as docs/18, "Upgrading to the bot role", says."""
+    bot = person("bot-user", roles={"cmapi-automation"}, employee_id=None)
+    narrowed = {"cmapi-onboarding": {"environments": ["dev"]}}
+    assert RolePolicy({"roles": narrowed}, ["dev", "prod"]).allowed(bot, "namespaces:create", "prod")
+    inherits = RolePolicy({"roles": {**narrowed, "cmapi-automation": {"inherits": ["cmapi-onboarding"]}}}, ["dev", "prod"])
+    assert inherits.allowed(bot, "namespaces:create", "prod")
+    own = RolePolicy({"roles": {**narrowed, "cmapi-automation": {"environments": ["dev"]}}}, ["dev", "prod"])
+    assert own.allowed(bot, "namespaces:create", "dev") and not own.allowed(bot, "namespaces:create", "prod")
+
+
+def test_onboarding_is_a_persons_role(directory):
+    """#841. Before the fix the default automation role was cmapi-onboarding: kim, a person who onboards, filed without an
+    employee ID and could name another person."""
+    assert DEFAULT_AUTOMATION_ROLES == ("cmapi-automation",)
+    kim = person("kim", roles={"cmapi-onboarding"})
+    assert resolve_requester(kim, None, directory).automated is False
+    with pytest.raises(Problem) as e:
+        resolve_requester(kim, "ola", directory)
+    assert e.value.code == "on-behalf-of-not-allowed"
+    with pytest.raises(Problem) as e:
+        resolve_requester(person("kim", roles={"cmapi-onboarding"}, employee_id=None), None, directory)
+    assert e.value.code == "identity-incomplete"
+
+
+def test_automation_roles_of_reads_the_instance_or_the_default():
+    from cmapi.core.identity.claims import automation_roles_of    # here, so the other tests run against code without it
+    assert automation_roles_of({"automationRoles": []}) == ()
+    assert automation_roles_of({}) == ("cmapi-automation",)
+    assert automation_roles_of({"automationRoles": ["cmapi-onboarding"]}) == ("cmapi-onboarding",)   # an instance's own value
 
 
 def test_automation_account_needs_no_employee_id(directory):
-    bot = person("bot-user", roles={"cmapi-onboarding"}, employee_id=None)
+    bot = person("bot-user", roles={"cmapi-automation"}, employee_id=None)
     r = resolve_requester(bot, None, directory)
     assert r.username == "bot-user" and r.automated and r.record()["automated"] is True
     r2 = resolve_requester(bot, "ola", directory)                   # an agent acting for a person

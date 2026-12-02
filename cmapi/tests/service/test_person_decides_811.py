@@ -26,7 +26,7 @@ from test_reject_decision_779_780 import PLATFORM, pending, recorded, status
 # Each holds the approver role and the approving group that the pending dev create needs (1 from approver-platform).
 SERVICE = ("service-account-svc-reviewer", dict(roles=["cmapi-approver"], groups=[PLATFORM], sub="sub-svc-reviewer",
                                                 employee_id=None, client="svc-reviewer"))
-AUTOMATION = ("bot-user", dict(roles=["cmapi-onboarding", "cmapi-approver"], groups=[PLATFORM], sub="sub-bot",
+AUTOMATION = ("bot-user", dict(roles=["cmapi-automation", "cmapi-approver"], groups=[PLATFORM], sub="sub-bot",
                                employee_id=None, client="cmapi-automation"))
 
 
@@ -64,7 +64,7 @@ def test_a_person_still_rejects(world):
 
 def test_the_instance_names_its_automation_roles(world):
     """An automation account is one that holds a role of instance.yaml `identity.automationRoles` (docs/01, "Requester
-    identity"). The decision reads the instance's list, as the requester check does: with cmapi-onboarding left out of it,
+    identity"). The decision reads the instance's list, as the requester check does: with cmapi-automation left out of it,
     bot-user is a person and decides; a service client never does."""
     client, ctx, git, kube, validator, keys = world
     ctx.cfg.raw_instance["instance"].setdefault("identity", {})["automationRoles"] = ["cmapi-agent"]
