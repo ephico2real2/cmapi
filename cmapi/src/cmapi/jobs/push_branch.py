@@ -2,9 +2,9 @@
 stored plan, check the plan hash, and put the request branch on the host, then queue open_pr (#286; Fable's design, 2).
 
 One external effect: the branch. The Git layer adopts a branch that an earlier attempt pushed (the adoption test, Fable 2.2),
-replaces this request's own stale attempt with a lease, and refuses a branch whose head is not cmapi's for this request: that
-fails the request, counts in cmapi_git_orphans_total{kind="foreign_branch"} for the alert, and leaves the branch alone (the
-arbitration, row 3)."""
+replaces this request's own stale attempt (its request ID and plan hash) with a lease, and refuses a branch whose head is not
+cmapi's for this request and plan (#797): that fails the request, counts in cmapi_git_orphans_total{kind="foreign_branch"} for
+the alert, and leaves the branch alone (the arbitration, row 3)."""
 from __future__ import annotations
 
 from sqlalchemy.orm import Session

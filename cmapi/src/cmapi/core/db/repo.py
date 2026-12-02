@@ -14,7 +14,7 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
-from sqlalchemy import and_, func, or_, select, text, update
+from sqlalchemy import Numeric, and_, cast, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, defer
 
@@ -163,15 +163,28 @@ class RequestRepo:
     def in_states(self, states: Iterable[str]) -> list[ChangeRequestRow]:
         return list(self.s.scalars(select(ChangeRequestRow).where(ChangeRequestRow.status.in_(list(states)))))
 
-    def next_id(self, today: datetime | None = None) -> str:
-        """req-YYYYMMDD-NNNN, the next number for the day (under the day's advisory lock)."""
+    def next_id(self, today: datetime | None = None, *, in_git: Iterable[str] = ()) -> str:
+        """req-YYYYMMDD-NNNN: one past the day's highest number that the database or Git holds, under the day's advisory lock.
+
+        `in_git` is each request ID that a bot branch names (Pipeline.ids_in_git). After a database restore, Git can hold
+        requests the database lost, and their IDs must not be given again: the new request would take up the lost one's
+        branch and PR, and the reconcile operation would no longer find it (#797). Numbers are compared by value: as text,
+        "req-...-9999" sorts after "req-...-10000" (#814 item 1). The decision and its sources:
+        docs/reviews/2026-12-02-issue-797/README.md."""
         day = (today or utcnow()).strftime("%Y%m%d")
         self.s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(day)})
         prefix = f"req-{day}-"
-        last = self.s.scalar(select(func.max(ChangeRequestRow.request_id)).where(
-            ChangeRequestRow.request_id.like(prefix + "%")))
-        n = int(last.rsplit("-", 1)[1]) + 1 if last else 1
-        return f"{prefix}{n:04d}"
+        # numeric, not bigint: REQUEST_ID allows 27 digits, and bigint holds 19 (PostgreSQL 16, Numeric Types).
+        number = cast(func.substr(ChangeRequestRow.request_id, len(prefix) + 1), Numeric)
+        recorded = self.s.scalar(select(func.max(number)).where(
+            ChangeRequestRow.request_id.like(prefix + "%"), ChangeRequestRow.request_id.regexp_match(f"^{prefix}[0-9]+$")))
+        held = (int(m[2]) for rid in in_git if (m := REQUEST_ID.fullmatch(rid)) is not None and m[1] == day)
+        n = max(int(recorded or 0), max(held, default=0)) + 1
+        request_id = f"{prefix}{n:04d}"
+        if REQUEST_ID.fullmatch(request_id) is None:
+            # Only a branch that someone named past the 27 digits that request_id holds can get here.
+            raise RuntimeError(f"no request ID is left for {day}: the highest the database or Git holds is {n - 1}")
+        return request_id
 
     def claim_id(self, request_id: str) -> str:
         """A request ID that Git already names, for a request rebuilt from its bot branch (#762): taken under its day's

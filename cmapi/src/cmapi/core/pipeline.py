@@ -34,6 +34,7 @@ from cmapi.core.docs import PROBLEMS
 from cmapi.core.errors import Problem
 from cmapi.core.etag import if_match_tags
 from cmapi.core.git.base import GitUnavailable, HostGitProvider, NotUtf8
+from cmapi.core.git.workspace import BRANCH_PREFIX
 from cmapi.core.identity.checks import Requester, add_client_owners, public_record, resolve_requester, sends_as_client
 from cmapi.core.identity.claims import EXPIRY_NAME, Identity, label_value_of
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
@@ -278,6 +279,19 @@ class Pipeline:
         if errors:
             raise folder_not_yaml(ns, errors)
         return files, sha
+
+    def ids_in_git(self) -> list[str]:
+        """The request ID of each branch under cmapi/, its last segment as git_reconcile reads it: what next_id numbers past
+        (#797). After a database restore these include the lost requests, whose branches and PRs are their only record. Every
+        cluster's branches count, since an ID is unique in the database whatever the cluster, and the reconcile matches a
+        branch to its row by the ID alone. An open PR needs no list of its own: GitHub and Gitea close a PR when its head
+        branch is deleted. A list the host cannot give refuses the submit (502 git-unavailable): an ID given without it could
+        be a lost request's."""
+        try:
+            branches = self.git.list_branches(BRANCH_PREFIX)
+        except GitUnavailable as exc:
+            raise Problem(502, "git-unavailable", str(exc)[:300]) from exc
+        return [b.rsplit("/", 1)[-1] for b in branches if b.startswith(BRANCH_PREFIX)]
 
     def read_folder(self, cluster_id: str, ns: str) -> tuple[dict[str, str], str]:
         """The namespace's folder on the default branch and its head: the files a plan starts from, checked as a plan checks
@@ -897,8 +911,10 @@ class Pipeline:
     def submit(self, who: Identity, plan: Plan, repo: RequestRepo, jobs: JobRepo, *, idempotency_key: str | None,
                body_fingerprint: str, justification: str | None, request_id: str | None = None) -> ChangeRequestRow:
         """`request_id`: the ID that Git already names, for a request rebuilt from its bot branch (#762); else the next."""
-        # Each takes the day's advisory lock: submits are serial from here to the commit
-        rid = repo.claim_id(request_id) if request_id else repo.next_id()
+        # Each takes the day's advisory lock: submits are serial from here to the commit. Git is read before it, so the lock
+        # never waits on the host. A branch that the database lacks predates the restore, so a list read now holds it; one
+        # that a worker caught by the restore pushes after this read is refused by push_branch (#797).
+        rid = repo.claim_id(request_id) if request_id else repo.next_id(in_git=self.ids_in_git())
         # A delete too: the expired-namespace policy approves one, and the team's daily allowance is a guard that no policy
         # switches off (docs/01). Any other delete falls back on the guard "delete" first, as when it was planned.
         decide_again = bool(plan.facts.get("team"))

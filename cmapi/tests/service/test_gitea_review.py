@@ -101,10 +101,22 @@ def test_this_requests_current_commit_is_adopted_with_no_write():
 
 
 def test_this_requests_stale_attempt_is_replaced():
-    host = Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: an-older-plan\n", dict(PLAN), open_pr=False)
+    """Its trailers name this request and this plan, and its folder is not the plan's files: an attempt cut short."""
+    host = Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: hash\n", {REL: "kind: Namespace\n# cut short\n"},
+                open_pr=False)
     pushed = provider(host).push_request_branch(req())
     assert pushed.result == "replaced"
     assert writes(host)[:2] == [("DELETE", f"/branches/{BRANCH}"), ("POST", "/branches")]
+
+
+@pytest.mark.parametrize("open_pr", [True, False])
+def test_a_head_that_names_this_request_with_another_plan_is_refused_and_left_alone(open_pr):
+    """#797: a request's plan hash never changes, so this is not its attempt. It is a lost request's, whose ID was given
+    again after a database restore, and the only record of that change: never replaced, nor its PR taken up."""
+    host = Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: an-older-plan\n", dict(PLAN), open_pr)
+    with pytest.raises(BranchRefused):
+        provider(host).push_request_branch(req())
+    assert writes(host) == [] and host.branch == HEAD
 
 
 def test_the_branch_of_a_merged_request_is_still_deleted():

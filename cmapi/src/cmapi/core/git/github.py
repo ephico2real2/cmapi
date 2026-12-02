@@ -194,7 +194,17 @@ class GitHubProvider(HostGitProvider):
         return self._git().delete_branch(branch, expected)
 
     def list_branches(self, prefix: str) -> dict[str, str]:
-        return self._git().ls_remote(f"{prefix}*")
+        """{branch: sha} under prefix. The worker asks Git (ls-remote). The API process, which has no Git layer, needs it for
+        every submit (Pipeline.ids_in_git, #797), and asks REST: List matching references, "an array of references from your
+        Git database that match the supplied name", where "The :ref in the URL must be formatted as heads/<branch name> for
+        branches", under the Contents read permission (REST docs, Git references, and Permissions required for fine-grained
+        personal access tokens, fetched 2026-12-02). The documentation names no pagination, and the Link header is followed if
+        GitHub sends one."""
+        if self.workspace is not None:
+            return self.workspace.ls_remote(f"{prefix}*")
+        refs = self._pages("branch_list", f"{self._repo()}/git/matching-refs/heads/{quote(prefix)}", None)
+        heads = "refs/heads/"
+        return {r["ref"][len(heads):]: r["object"]["sha"] for r in refs if r["ref"].startswith(heads + prefix)}
 
     def branch_time(self, sha: str) -> int:
         return self._git().commit_time(sha)

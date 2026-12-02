@@ -212,7 +212,8 @@ class FakeGit(HostGitProvider):
 
     def push_request_branch(self, req):
         """The Git layer's contract (#286), in memory: the branch from main with the plan's files. A branch that exists is
-        adopted when it is this request's with these files, replaced when it is this request's stale attempt, refused otherwise."""
+        adopted when it is this request's with these files, replaced when it is this request's stale attempt of this plan,
+        refused otherwise (#797)."""
         from cmapi.core.git.base import PushResult
         from cmapi.core.git.workspace import BranchRefused, request_branch
 
@@ -229,7 +230,7 @@ class FakeGit(HostGitProvider):
             owner = self.owners.get(branch)
             if owner == (req.request_id, req.plan_hash) and self.branches[branch] == want:
                 return PushResult(self.heads[branch], self.based_on_sha.get(branch, base), "adopted")
-            if not owner or owner[0] != req.request_id:
+            if owner != (req.request_id, req.plan_hash):
                 raise BranchRefused(f"branch {branch} exists and its head is not cmapi's commit for {req.request_id}")
         self.branches[branch] = want
         self.based_on[branch] = dict(self.branches["main"])
