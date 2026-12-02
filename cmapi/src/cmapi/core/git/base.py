@@ -380,10 +380,10 @@ class HostGitProvider:
         raise NotImplementedError
 
     def pr_branches(self, prefix: str, since: datetime) -> set[str]:
-        """The head branch under prefix of each PR, open, closed or merged, that the host created at or after since: one page of
-        the host's PR list, newest first, on a day of up to a page of PRs (heads_created_since). A merged request's branch is
-        deleted after the merge, and its PR is then what names its ID besides main's merge commit (Pipeline.ids_in_git, #855).
-        GitUnavailable when the host cannot give the list."""
+        """The head branch under prefix of each PR, open, closed or merged, that the host created at or after since. The host's
+        list is read newest first and stops at the first older PR (heads_created_since), so a day of up to a page of PRs costs
+        one call. A merged request's branch is deleted after the merge, and its PR is then what names its ID besides main's
+        merge commit (Pipeline.ids_in_git, #855). GitUnavailable when the host cannot give the list."""
         raise NotImplementedError
 
     def request_of(self, sha: str) -> str | None:
