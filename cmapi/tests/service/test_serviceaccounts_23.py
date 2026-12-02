@@ -23,7 +23,7 @@ from cmapi.core.approvals import ApprovalRules
 from cmapi.core.db.models import AuditEventRow
 from cmapi.core.identity.claims import Identity
 from cmapi.core.plan_read import read_plan
-from test_flow import AMY, NS, OLA, auth, run_jobs
+from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs
 
 BASE = "/api/v1/clusters/CRC/namespaces/payments-dev"
 FOLDER = "clusters/CRC/namespaces/payments-dev/"
@@ -587,3 +587,199 @@ def test_admin_is_grantable_in_the_namespace_with_one_more_approval(sa_world):
     removed = client.delete(f"{grants}/payments-deployer-admin?dryRun=true",
                             headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)})
     assert removed.status_code == 200 and removed.json()["approval"]["slots"] == [], removed.text   # a removal asks nobody in dev
+
+
+# ---------------------------------------------------------------------------------------------------- the review of PR #901
+
+
+def test_the_role_read_sends_the_name_as_one_path_segment(monkeypatch):
+    """A Role's name may hold "?" and "#" (apimachinery IsValidPathSegmentName refuses only ".", "..", "/" and "%"). Sent as it
+    is, the read was of the Role before the "?", and the grant bound the one named in full."""
+    import httpx
+    from cmapi.core.clients.kube import KubeClient
+
+    client = object.__new__(KubeClient)
+    paths = []
+
+    def read(method, path):
+        paths.append(path)
+        return httpx.Response(200, json={"metadata": {"name": "review?#"}})
+    monkeypatch.setattr(client, "_request", read)
+    monkeypatch.setattr(client, "_object", lambda response, path: response.json())
+    client.get_object("Role", "payments-dev", "review?#")
+    assert paths == ["/apis/rbac.authorization.k8s.io/v1/namespaces/payments-dev/roles/review%3F%23"]
+
+
+def test_the_admin_exemption_is_roles_and_rolebindings_alone_and_odd_rules_fail_closed():
+    """The owner's decision 16 exempts what defines admin: writes of Roles and RoleBindings. A rule of an aggregated admin that
+    writes clusterroles, clusterrolebindings or every RBAC resource is still a finding."""
+    rbac = "rbac.authorization.k8s.io"
+    assert unsafe_rules(ADMIN, exempt_rbac_writes=True) == []
+    assert unsafe_rules([{"apiGroups": [rbac], "resources": ["roles", "clusterroles"], "verbs": ["patch"]}],
+                        exempt_rbac_writes=True) == ["it may patch clusterroles"]
+    assert unsafe_rules([{"apiGroups": [rbac], "resources": ["*"], "verbs": ["create"]}], exempt_rbac_writes=True) == [
+        "it may create *"]
+    # userextras/<name> is a subresource, and "*/<name>" names it too.
+    assert unsafe_rules([{"apiGroups": ["authentication.k8s.io"], "resources": ["*/scopes"], "verbs": ["impersonate"]}])
+    # Rules that are not rules are a finding, never "no rule".
+    assert unsafe_rules(None) == []
+    assert unsafe_rules({"invalid": True}) and unsafe_rules([None]) and unsafe_rules([{"verbs": "*"}])
+    assert scc_role_problem({"rules": [None]}, "anyuid")
+    assert scc_role_problem({**scc_role("anyuid"), "aggregationRule": {}}, "anyuid")
+
+
+def test_cluster_admin_is_refused_by_its_rules_even_on_the_allowlist(sa_world):
+    """Why access.yaml's loader does not refuse the name: an allowlist that names cluster-admin still grants nothing, since the
+    role is read live and its rules refuse it. (This passes before the review's fixes too: it holds the ruling.)"""
+    from cmapi.core.access import Allowlist
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    kube.objects[("ClusterRole", "", "cluster-admin")] = {
+        "kind": "ClusterRole", "metadata": {"name": "cluster-admin"},
+        "rules": [{"apiGroups": ["*"], "resources": ["*"], "verbs": ["*"]}, {"nonResourceURLs": ["*"], "verbs": ["*"]}]}
+    object.__setattr__(ctx.cfg.access, "environments", {"dev": Allowlist(cluster_roles=("view", "cluster-admin"))})
+    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/payments-deployer/grants",
+                           {"kind": "ClusterRole", "name": "cluster-admin"})
+    assert status == 422 and {e["code"] for e in body["errors"]} == {"role_unsafe"}, body
+
+
+def test_a_grant_does_not_take_over_a_rolebinding_that_only_the_cluster_holds(sa_world):
+    """The grant's RoleBinding name was checked in Git alone. One of that name made on the cluster by hand, with the same role,
+    would have its subjects replaced by the apply (subjects is an atomic list). Refused at the plan, as a ServiceAccount is."""
+    from cmapi.core.access import binding_doc
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    name = SA["name"] + "-view"
+    kube.objects[("RoleBinding", "payments-dev", name)] = binding_doc("payments-dev", name, "legacy", "ClusterRole", "view", {},
+                                                                     "other")
+    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/{SA['name']}/grants", {"kind": "ClusterRole", "name": "view"})
+    assert status == 409 and body["code"] == "grant-exists" and body["grant"] == name, body
+    assert binding(kube, name)["subjects"][0]["name"] == "legacy"
+    # Another name is free.
+    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/{SA['name']}/grants", {"kind": "ClusterRole", "name": "edit"})
+    assert status == 200, body
+
+
+def test_a_binding_whose_role_differs_on_the_cluster_is_listed_as_two_grants():
+    from cmapi.core.access import AccessFolder, binding_doc
+    from cmapi.plugins.serviceaccounts.router import _rows
+    desired = binding_doc("dev", "reader", "bot", "ClusterRole", "view", {"cmapi.net/managed": "true"}, "nonprod")
+    actual = {**desired, "roleRef": {**desired["roleRef"], "name": "edit"}}
+    rows = _rows(AccessFolder("dev", [], [desired]), [actual], "dev", "bot", of_scc=False)
+    assert [(r["ref"]["name"], r["onCluster"], r["inGit"], r["managed"]) for r in rows] == [
+        ("edit", True, False, False), ("view", False, True, True)]
+    same = _rows(AccessFolder("dev", [], [desired]), [desired], "dev", "bot", of_scc=False)
+    assert [(r["ref"]["name"], r["onCluster"], r["inGit"], r["managed"]) for r in same] == [("view", True, True, True)]
+
+
+def test_the_revert_of_a_namespace_delete_judges_the_grants_it_gives_back(sa_world):
+    """The revert of a namespace's delete writes the folder back, its ServiceAccounts and grants too, as a namespace's create:
+    in dev that create is auto-approved (baseline-rnd-namespace). The grants are judged as new ones now: the admin rule seats
+    approver-platform, and a grant that today's allowlist refuses stops the revert."""
+    from sqlalchemy import text
+
+    from cmapi.core.access import Allowlist
+    from cmapi.core.errors import Problem
+    from test_revert_inverse_policy import facts_of, revert_once, view
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    deliver(client, ctx, keys, "POST", f"{BASE}/serviceaccounts/{SA['name']}/grants", {"kind": "ClusterRole", "name": "admin"},
+            approvers=(("amy", AMY), ("pat", PAT)))
+    gone = client.delete(BASE, headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)}).json()["requestId"]
+    approve_all(client, ctx, keys, gone, ("amy", AMY))
+    child = revert_once(sa_world, gone)
+    facts, approval = facts_of(sa_world, child), view(sa_world, child)["approval"]
+    assert view(sa_world, child)["action"] == "create" and facts["plugin"] == "namespaces", facts
+    assert facts["clusterRoles"] == ["admin"], facts
+    assert approval["auto"] is None and {s["group"]: s["count"] for s in approval["slots"]} == {"approver-platform": 2}, approval
+
+    # The same revert once admin is off the dev allowlist: refused, and the delete stays sync_failed.
+    with ctx.db.session() as s:
+        s.execute(text("update change_requests set status='cancelled' where request_id=:r"), {"r": child})
+        s.execute(text("update change_requests set status='sync_failed' where request_id=:r"), {"r": gone})
+    object.__setattr__(ctx.cfg.access, "environments", {"dev": Allowlist(cluster_roles=("view", "edit"))})
+    assert client.post(f"/api/v1/requests/{gone}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    with pytest.raises(Problem) as refused:
+        run_jobs(ctx, limit=10)
+    assert [e["code"] for e in refused.value.errors] == ["not_allowlisted"], refused.value.errors
+    assert view(sa_world, gone)["status"] == "sync_failed"
+
+
+def test_a_revert_reads_the_role_it_gives_back_as_the_cluster_holds_it_now(sa_world):
+    """A grant given back is judged as a new one: the role is read live again. A Role that binds now is refused, where the
+    revert checked the allowlist alone and no Role at all."""
+    from sqlalchemy import text
+
+    from cmapi.core.errors import Problem
+    from test_revert_inverse_policy import facts_of, revert_once, view
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    role(kube, "deployer", VIEW)
+    grants = f"{BASE}/serviceaccounts/{SA['name']}/grants"
+    deliver(client, ctx, keys, "POST", grants, {"kind": "Role", "name": "deployer"})
+    gone = deliver(client, ctx, keys, "DELETE", f"{grants}/{SA['name']}-role-deployer", approvers=(),
+                   headers={"If-Match": etag(client, keys)})["requestId"]
+    # With the Role as it was, the revert opens, as the sa-grants plugin's.
+    child = revert_once(sa_world, gone)
+    assert child is not None and facts_of(sa_world, child)["plugin"] == "sa-grants"
+
+    # The same revert once the Role lets its holder write RoleBindings: refused, and the removal stays sync_failed.
+    with ctx.db.session() as s:
+        s.execute(text("update change_requests set status='cancelled' where request_id=:r"), {"r": child})
+        s.execute(text("update change_requests set status='sync_failed' where request_id=:r"), {"r": gone})
+    role(kube, "deployer", [*VIEW, {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["rolebindings"],
+                                    "verbs": ["create"]}])
+    assert client.post(f"/api/v1/requests/{gone}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    with pytest.raises(Problem) as refused:
+        run_jobs(ctx, limit=10)
+    assert [e["code"] for e in refused.value.errors] == ["role_unsafe"], refused.value.errors
+    assert view(sa_world, gone)["status"] == "sync_failed"
+
+
+def test_the_revert_of_a_metadata_change_is_judged_on_the_serviceaccounts_keys(sa_world):
+    """The revert's key facts were the Namespace's, which a ServiceAccount's revert does not change: no key class, so the
+    shipped team-metadata policy auto-approved the revert of a change of cmapi.net/team, a governed and sensitive key."""
+    from test_revert_inverse_policy import facts_of, revert_once, view
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    path = f"{BASE}/serviceaccounts/{SA['name']}/metadata"
+    planned = client.patch(f"{path}?dryRun=true", json={"labels": {"cmapi.net/team": "finance"}},
+                           headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)}).json()
+    seats = [(("amy", AMY), ("pat", PAT))[i] for i in range(sum(s["count"] for s in planned["approval"]["slots"]))]
+    change = deliver(client, ctx, keys, "PATCH", path, {"labels": {"cmapi.net/team": "finance"}}, approvers=tuple(seats),
+                     headers={"If-Match": etag(client, keys)})
+    child = revert_once(sa_world, change["requestId"])
+    facts, approval = facts_of(sa_world, child), view(sa_world, child)["approval"]
+    assert approval["auto"] is None and approval["slots"], approval
+    assert facts["plugin"] == "metadata" and facts["sensitiveKeyChanged"] is True and facts["keyClasses"] == ["governed"], facts
+
+
+def test_a_role_in_the_folder_is_not_applied_or_pruned():
+    """Role and ClusterRole are in the client's table of kinds for the live read of a grant's role. That table is also what
+    the apply and the prune take as "a kind cmapi writes": a Role that a folder holds was refused before, and still is."""
+    from cmapi.core.sync import ApplyRefused, _outside, scoped_documents
+    doc = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
+           "metadata": {"name": "read-only", "namespace": "dev"}, "rules": []}
+    with pytest.raises(ApplyRefused, match="no API path for Role"):
+        scoped_documents({"role.yaml": yaml.safe_dump(doc)}, "dev")
+    assert "no API path for Role" in _outside("dev", "Role", "dev", "read-only")            # the prune asks the same question
+    assert _outside("dev", "RoleBinding", "dev", "reader") is None
+
+
+def test_the_reads_serve_only_a_namespace_that_cmapi_manages(sa_world):
+    """The reader lists ServiceAccounts and RoleBindings in every namespace of the cluster. The reads answered for any
+    namespace that had a ServiceAccount, and every namespace has `default`: a viewer of the environment read who holds which
+    role in kube-system or in another tenant's namespace. Now only a namespace whose folder Git holds, as the writes."""
+    client, ctx, git, kube, validator, keys = sa_world
+    kube.objects[("ServiceAccount", "kube-system", "default")] = {"kind": "ServiceAccount",
+                                                                  "metadata": {"name": "default", "namespace": "kube-system"}}
+    kube.objects[("RoleBinding", "kube-system", "ops")] = {
+        "kind": "RoleBinding", "metadata": {"name": "ops", "namespace": "kube-system"},
+        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"},
+        "subjects": [{"kind": "ServiceAccount", "name": "default", "namespace": "kube-system"}]}
+    h = auth(keys, "viewer", **VIEWER)
+    other = "/api/v1/clusters/CRC/namespaces/kube-system/serviceaccounts"
+    for path in (other, f"{other}/default", f"{other}/default/grants", f"{other}/default/scc", f"{other}/default/metadata"):
+        got = client.get(path, headers=h)
+        assert got.status_code == 404 and got.json()["code"] == "object-not-found", (path, got.text)
+    assert client.get(f"{BASE}/serviceaccounts", headers=h).status_code == 200          # a managed namespace still answers

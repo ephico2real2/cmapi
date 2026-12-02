@@ -112,8 +112,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     if policy.environment != row.env:
         raise Problem.conflict("invalid-transition", f"{row.cluster_id} is in {policy.environment} now, not {row.env} as when "
                                                      f"{row.request_id} was planned: plan the change again")
-    # A revert of a ServiceAccount request is that plugin's (story #23): offered there, and the grants it gives back judged as
-    # new ones, against today's allowlist and by the same facts (restored_access_facts). Every other revert is a namespace's.
+    # A revert of a ServiceAccount request is that plugin's (story #23), offered there. Every other revert is a namespace's.
     plugin = row.plugin if row.plugin in ACCESS_PLUGINS else "namespaces"
     ctx.pipeline.check_plugin_offered(plugin, row.env)
     facts = {"plugin": plugin, "action": action, "environment": row.env, "namespace": row.namespace,
@@ -123,8 +122,6 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     # As sent, the worker's facts. The caller of :revert as on its own revert: its automated and its client (#815). The rules
     # decide both and the request satisfies both (ApprovalRules.decide), so a rule about a person who starts a change, or
     # about a named client, adds its approvers. Stored with the plan, so the decision that submit takes again is the same.
-    if plugin in ACCESS_PLUGINS:
-        facts.update(restored_access_facts(ctx.cfg.access, row.env, row.namespace, now_files, prev))
     starter = initiator_facts(job.payload or {})
     if starter is not None:
         facts["starterApprovalFacts"] = starter
@@ -136,6 +133,11 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
         cap, restore_facts, usage, beyond, hold = ctx.pipeline.restore_facts(row.cluster_id, row.env, row.namespace, now_files,
                                                                              prev, session=s)
         facts.update(restore_facts, tier=labels.get("cmapi.net/tier"))
+        # Whatever the plugin, the grants it gives back are judged as new ones, and the ServiceAccounts' keys it writes as a
+        # change of them (restored_access_facts). The revert of a namespace's delete gives back every grant of the folder.
+        access = restored_access_facts(ctx.pipeline, row.cluster_id, row.env, row.namespace, now_files, prev)
+        facts.update(access, keyClasses=sorted({*facts["keyClasses"], *access["keyClasses"]}),
+                     sensitiveKeyChanged=facts["sensitiveKeyChanged"] or access["sensitiveKeyChanged"])
         # Its findings go to the approvers, as a plan's do ("when the plan has warnings", docs/01), since the PR check passes
         # an audit finding as one the approvers saw (pr_checks). An outage of the validator fails the job as a Git outage does.
         findings = ctx.pipeline.validator.validate(prev, row.cluster_id, row.env, previous=now_files)

@@ -110,9 +110,12 @@ def _sa_view(cluster_id: str, ns: str, name: str, live: dict[str, Any] | None, g
 def _service_accounts(c: AppContext, who: Identity, cluster_id: str, ns: str
                       ) -> tuple[dict[str, str], AccessFolder, dict[str, dict[str, Any]]]:
     files, folder_ = _read(c, who, cluster_id, ns)
+    if namespace_doc(files) is None:
+        # Only a namespace that cmapi manages, as the writes take it (plan_access). The reader lists ServiceAccounts and
+        # RoleBindings in every namespace of the cluster: without this, objects:read in the cluster's environment read the
+        # access of kube-system, of the platform's namespaces and of other tenants' through it.
+        raise Problem(404, "object-not-found", f"{ns} is not managed on {cluster_id}")
     live = {_name(o): o for o in _live(c, cluster_id, "ServiceAccount", ns)}
-    if namespace_doc(files) is None and not live:
-        raise Problem(404, "object-not-found", f"{ns} is not on {cluster_id} and not in Git")
     return files, folder_, live
 
 
@@ -161,14 +164,19 @@ def get_serviceaccount(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAcco
 
 
 def _rows(folder_: AccessFolder, live_bindings: list[dict[str, Any]], ns: str, sa: str, *, of_scc: bool) -> list[dict]:
-    """The RoleBindings of the namespace that name the ServiceAccount, live or in Git: the SCC grants or the others."""
-    live = {_name(b): b for b in live_bindings if names_subject(b, sa, ns) and is_scc_binding(b) == of_scc}
-    git = {_name(b): b for b in folder_.bindings if names_subject(b, sa, ns) and is_scc_binding(b) == of_scc}
+    """The RoleBindings of the namespace that name the ServiceAccount, live or in Git: the SCC grants or the others. One row
+    for each binding and the role it binds: a binding that the cluster holds with another role than Git does (deleted and
+    made again by hand, since roleRef cannot change) is two rows, so `onCluster` is never said of a role the cluster lacks."""
+    def by_grant(bindings: list[dict[str, Any]]) -> dict[tuple[str, str, str], dict[str, Any]]:
+        return {(_name(b), str(ref.get("kind")), str(ref.get("name"))): b for b in bindings
+                if names_subject(b, sa, ns) and is_scc_binding(b) == of_scc for ref in [b.get("roleRef") or {}]}
+
+    live, git = by_grant(live_bindings), by_grant(folder_.bindings)
     rows = []
-    for name in sorted(set(live) | set(git)):
-        doc = git.get(name) or live[name]
-        rows.append({"name": name, "ref": doc.get("roleRef") or {}, "onCluster": name in live, "inGit": name in git,
-                     "managed": name in git and is_managed(git[name]) and sole_subject(git[name], ns) == sa})
+    for key in sorted(set(live) | set(git)):
+        doc = git.get(key) or live[key]
+        rows.append({"name": key[0], "ref": doc.get("roleRef") or {}, "onCluster": key in live, "inGit": key in git,
+                     "managed": key in git and is_managed(git[key]) and sole_subject(git[key], ns) == sa})
     return rows
 
 

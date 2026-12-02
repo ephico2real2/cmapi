@@ -174,20 +174,34 @@ def unsafe_rules(rules: Any, *, exempt_rbac_writes: bool = False) -> list[str]:
     passes the writes of Roles and RoleBindings that define it. Every other finding still refuses it: escalate or bind,
     impersonating a user or a group, using an SCC (an `admin` aggregated with such a rule on a cluster is not the default role)."""
     reasons: list[str] = []
-    for rule in rules if isinstance(rules, list) else []:
-        if not isinstance(rule, Mapping):
-            continue
+    if rules is None:
+        return []                     # the API server leaves `rules` out of a role that has none
+    # Fail closed: rules that are not the API's shape (a list of rules, each with lists of names) are not read as "no rule".
+    if not isinstance(rules, list):
+        return ["its rules are not a list"]
+    for rule in rules:
+        if not isinstance(rule, Mapping) or any(
+                not isinstance(rule.get(key, []), list) or not all(isinstance(v, str) for v in rule.get(key, []))
+                for key in ("apiGroups", "resources", "verbs")):
+            return ["a rule of it is not a rule with lists of apiGroups, resources and verbs"]
         groups = set(rule.get("apiGroups") or [])
         resources = set(rule.get("resources") or [])
         verbs = set(rule.get("verbs") or [])
         if groups & _RBAC_GROUPS and resources & _RBAC_RESOURCES:
-            if verbs & _RBAC_WRITES and not exempt_rbac_writes:
+            # The exemption is admin's own two resources, by name: clusterroles, clusterrolebindings and "*" still refuse.
+            writes = resources & _RBAC_RESOURCES
+            if exempt_rbac_writes:
+                writes -= {"roles", "rolebindings"}
+            if verbs & _RBAC_WRITES and writes:
                 reasons.append(f"it may {'/'.join(sorted(verbs & _RBAC_WRITES))} "
-                               f"{'/'.join(sorted(resources & _RBAC_RESOURCES))}")
+                               f"{'/'.join(sorted(writes))}")
             if verbs & _RBAC_ESCALATION:
                 reasons.append(f"it may {'/'.join(sorted(verbs & _RBAC_ESCALATION))} "
                                f"{'/'.join(sorted(resources & _RBAC_RESOURCES))}")
-        impersonated = sorted(r for r in resources if r in _IMPERSONATED or r.startswith("userextras"))
+        # userextras/<name> is a subresource, which "*/<name>" names too (rbac/v1 ResourceMatches: "We can also match a
+        # */subresource").
+        impersonated = sorted(r for r in resources
+                              if r in _IMPERSONATED or r == "userextras" or r.startswith(("userextras/", "*/")))
         if verbs & {"impersonate", "*"} and groups & _IMPERSONATION_GROUPS and impersonated:
             reasons.append(f"it may impersonate {'/'.join(impersonated)}")
         if groups & _SCC_GROUPS and resources & _SCC_RESOURCES and verbs & {"use", "*"}:
@@ -203,8 +217,8 @@ def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:
     want = {"apiGroups": ["security.openshift.io"], "resources": ["securitycontextconstraints"],
             "resourceNames": [scc], "verbs": ["use"]}
     rules = role.get("rules") or []
-    if role.get("aggregationRule") or not rules or any(
-            {k: sorted(r.get(k) or []) for k in want} != want for r in rules if isinstance(r, Mapping)):
+    # Exactly the one rule OpenShift ships, every rule of it: a rule of another shape, or one that is not a rule, is "more".
+    if "aggregationRule" in role or not isinstance(rules, list) or not rules or any(r != want for r in rules):
         return f"{SCC_ROLE_PREFIX}{scc} grants more than use on the SCC {scc}"
     return None
 
@@ -322,9 +336,14 @@ def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous
             continue
         written = []
         for doc in sorted(docs, key=lambda d: str(_meta(d).get("name"))):
+            was = old.get((doc.get("kind"), _meta(doc).get("name")))
+            if was == doc:
+                # Not changed by this request: written back as Git holds it. One written by hand is not cmapi's to stamp
+                # with a request ID (delete_service_account: "keeps it as Git holds it").
+                written.append(doc)
+                continue
             d = _without_request_id(doc)
             meta = d.get("metadata") or {}
-            was = old.get((d.get("kind"), meta.get("name")))
             kept_id = ((_meta(was).get("annotations") or {}).get("cmapi.net/request-id")
                        if was is not None and _without_request_id(was) == d else None)
             # The order the namespace renderer writes: name, namespace, labels (system first), annotations, then the rest.

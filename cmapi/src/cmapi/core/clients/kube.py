@@ -350,7 +350,7 @@ class KubeClient:
 
     def get_object(self, kind: str, namespace: str | None, name: str) -> dict[str, Any] | None:
         collection = resource_path(kind, namespace)
-        path = f"{collection}/{name}"
+        path = f"{collection}/{quote(name, safe='')}"
         r = self._request("GET", path)
         if r.status_code == 404:
             # A proxy or a missing API route can also answer 404. Only a named
