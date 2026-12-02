@@ -87,8 +87,13 @@ in time. Time it from the first step; the measured run is below.
    Requests newer than the last archived WAL segment are lost; their callers send them again with the same Idempotency-Key.
 8. **Resume auto-approval** once the rebuilt requests are reviewed: `cmapi admin-resume --body <file>` (the body names the reason).
 
-Measured on kind (`deploy/tests/restore-test.sh`, CloudNativePG 1.30.1, plugin v0.16.0, RustFS 1.0.4): see the run recorded in
-[`docs/reviews/2026-12-02-helm/README.md`](reviews/2026-12-02-helm/README.md), "Measured". Not measured on CRC or on a real S3.
+Measured on kind (`deploy/tests/restore-test.sh`, CloudNativePG 1.30.1, plugin v0.16.0, RustFS 1.0.4, 2026-12-02):
+- A row written after the last base backup came back from the WAL archive.
+- The database was healthy 112 s after the install of step 4.
+- The instance answered again after step 6.
+
+The run is in [`docs/reviews/2026-12-02-helm/README.md`](reviews/2026-12-02-helm/README.md), "Measured". Not measured on CRC or on a
+real S3, and the hour of docs/01 is not timed on a database of production size.
 
 ## When it fails
 

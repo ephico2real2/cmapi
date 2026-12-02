@@ -132,3 +132,23 @@ On this Mac, kind v0.33.0 on Podman, cluster `cmapi-fp-helm`, node `kindest/node
 GHCR by digest (`ghcr.io/ephico2real2/cmapi@sha256:01b6b009...` and `cmapi-portal@sha256:e024e89e...`, both of commit
 `5c5b78318b`). The NetworkPolicies were deleted on Podman kind (`CMAPI_KIND_WITHOUT_NETPOL=true`), where they drop the selected
 pods' DNS replies (the deployment design, D8): these runs prove nothing about them; CI's Docker runner keeps them.
+
+`helm/tests/kind-charts.sh`: exit 0 in 1142 s. Two instances ready: `cmapi` with the kind site, and `cmapi-staging` with the
+staging profile over it (2 api, 2 worker and 2 front door pods; 2 database instances). Each answered `/readyz` 200, and
+`{"version":"0.2.0","commit":"5c5b78318b","component":"api"}` through the front door. Their databases are two
+(`cmapi-db-rw.cmapi` and `cmapi-db-rw.cmapi-staging`, each at migration head 0015), and so are their `cmapi-keys`. A `helm upgrade`
+of `CMAPI_LOG_LEVEL` and `config.json` replaced the api, the worker and the front door, and the new pods read the new values.
+`helm uninstall cmapi-database` left Cluster `cmapi-db` in a healthy state.
+
+`deploy/tests/restore-test.sh`: exit 0 in 1330 s.
+- The first row was written before a base backup: `20261202T172214`, WAL `000000010000000000000006`.
+- The second row was written after it. Its segment, `000000010000000000000008`, was archived (`pg_stat_archiver`) before the
+  database was destroyed.
+- Deleting the Cluster removed its volumes and `cmapi-db-app`; the ObjectStore was kept, and `/readyz` went to 503.
+- The chart restored the database, healthy 112 s after the install, with both rows and migration head 0015. The restored Cluster
+  archived again as `cmapi-db-r1`. After the api and the worker restarted, `/readyz` was 200 and the version was answered through
+  the front door.
+- The first run (`restore-1`) failed at a check, not at the restore. Two seconds after the API rolled out, the front door answered
+  an HTML error page for `/api/v1/version`. The kind tests now try that check for up to 90 s (`helm/tests/kind-lib.sh`,
+  `api_answers`). The cause I infer is that nginx re-resolves the headless Service only when its last answer expires. This is not
+  measured.
