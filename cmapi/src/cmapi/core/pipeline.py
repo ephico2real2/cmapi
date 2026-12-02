@@ -30,12 +30,14 @@ from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
 from cmapi.core.config import InstanceConfig, environment_not_served
 from cmapi.core.db.models import ChangeRequestRow
 from cmapi.core.db.repo import JobRepo, RequestRepo, fingerprint, hold_term, requirement_to_json
+from cmapi.core.docs import PROBLEMS
 from cmapi.core.errors import Problem
 from cmapi.core.etag import if_match_tags
 from cmapi.core.git.base import GitUnavailable, HostGitProvider, NotUtf8
-from cmapi.core.identity.checks import Requester, resolve_requester
+from cmapi.core.identity.checks import Requester, public_record, resolve_requester
 from cmapi.core.identity.claims import EXPIRY_NAME, Identity, label_value_of
-from cmapi.core.identity.directory import CachedDirectory
+from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
+from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.lifecycle import Event as E
 from cmapi.core.naming import check_name, check_not_unmanaged, is_label
 from cmapi.core.observability import (AUTO_APPROVALS, AUTO_FALLBACKS, CHANGE_REQUESTS, ENV_NOT_SERVED, PLUGIN_DISABLED,
@@ -91,7 +93,7 @@ class Plan:
     def view(self) -> dict[str, Any]:
         r = self.requirement
         return {"changes": self.changes, "planHash": self.hash, "etag": self.etag,
-                "requester": {k: v for k, v in self.requester.record().items() if k != "submittedBySub"},
+                "requester": public_record(self.requester.record()),
                 "capacity": {"status": self.capacity.status, "fresh": self.capacity.fresh,
                              "bindingResource": self.capacity.binding_resource, **dict(self.capacity.detail)},
                 "approval": approval_view(r, None),
@@ -188,12 +190,43 @@ class Pipeline:
         self.renderer = ManifestRenderer(cfg.tiers, cfg.metadata)
         self.auto_paused = auto_paused
         self.identity = cfg.raw_instance["instance"].get("identity", {})
+        self._unowned_named: set[str] = set()      # the clients without owners that this process has logged (#789)
 
     # ---- who
     def requester_for(self, who: Identity, on_behalf_of: str | None) -> Requester:
-        return resolve_requester(who, on_behalf_of, self.directory, self.identity.get("requireEmployeeId", True),
-                                 self.identity.get("requireOnBehalfOf", False),
-                                 self.identity.get("automationRoles", ["cmapi-onboarding"]))
+        try:
+            requester = resolve_requester(who, on_behalf_of, self.directory, self.identity.get("requireEmployeeId", True),
+                                          self.identity.get("requireOnBehalfOf", False),
+                                          self.identity.get("automationRoles", ["cmapi-onboarding"]))
+        except DirectoryUnavailable as exc:
+            raise directory_unavailable(exc) from exc
+        return self.with_client_owners(requester, warn=bool(on_behalf_of))
+
+    def with_client_owners(self, requester: Requester, *, warn: bool = False) -> Requester:
+        """The requester with the owners of the service client that sends it (identity.clientOwners, #789), resolved now and
+        stored with the request: the ledger refuses them as approvers unless the rule has selfApproval: true.
+
+        warn: a client without an entry that names another person (onBehalfOf) keeps the rule from before #789, no owners,
+        and is logged once in each process (`client_without_owners`), as the start logs the clients it knows of
+        (main.py, check_client_owners)."""
+        caller = requester.caller
+        if caller.kind != "service":
+            return requester
+        if not self.cfg.client_owners.configured(caller.client_id):
+            if warn and caller.client_id not in self._unowned_named:
+                self._unowned_named.add(caller.client_id)
+                log.warning("client_without_owners", client_ids=[caller.client_id], detail=UNOWNED_DETAIL)
+            return requester
+        try:
+            owners = self.cfg.client_owners.resolve(caller.client_id, self.directory)
+        except DirectoryUnavailable as exc:
+            raise directory_unavailable(exc) from exc
+        except OwnerUnknown as exc:
+            # The instance's configuration is at fault, not the request: internal-error, and the cause in this log line,
+            # which carries the answer's request ID (OWASP Secure Coding Practices: "Access controls should fail securely").
+            log.error("client_owner_unknown", client_id=exc.client_id, username=exc.username, directory=exc.directory)
+            raise Problem(500, "internal-error", PROBLEMS["internal-error"][1]) from exc
+        return replace(requester, client_owners=owners)
 
     def environment_of(self, cluster_id: str) -> str:
         st = self.registry.get(cluster_id)
@@ -296,7 +329,12 @@ class Pipeline:
             check_name(ns, self.reserved)
             check_not_unmanaged(ns, cache.namespace(ns))
         direct = self.requester_for(who, body.get("onBehalfOf"))
-        requester = Requester(direct.person, submitted_by, automated=True) if submitted_by else direct
+        requester = direct
+        if submitted_by:
+            # The starter's own request would refuse the owners of the starter's client, so the step's request refuses
+            # them too, beside the owners of the client that sends it: delegation lowers no check (ApprovalRules.decide).
+            requester = self.with_client_owners(Requester(direct.person, submitted_by, automated=True,
+                                                          starter_client_owners=direct.client_owners))
         if action == "create":
             # The label is only written at create; refuse here, not as a 422 from the API server at apply. The refusal is
             # explicit: a ValueError that escapes a route is the service's fault, 500 internal-error (#648).
@@ -1121,6 +1159,15 @@ def refuse_held_keys(ns: str, added: Mapping[str, Mapping[str, str]], live: Mapp
         raise Problem.unprocessable("adoption-key-held", f"{ns} already has the {names}: an adoption keeps each key it finds as "
                                                          "it is. Leave it out, and change it with a request after the adoption",
                                     keys=held)
+
+
+UNOWNED_DETAIL = ("no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is "
+                  "named when it first sends onBehalfOf")
+
+
+def directory_unavailable(exc: DirectoryUnavailable) -> Problem:
+    """Keycloak down and the name not cached: 503 idp-unavailable, the answer GET /directory/users gives."""
+    return Problem(503, "idp-unavailable", f"Directory unavailable: {exc}", extra={"retryAfter": 30})
 
 
 def count_refusal(problem: Problem) -> None:

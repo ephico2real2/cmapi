@@ -149,6 +149,12 @@ class RequestRepo:
             ChangeRequestRow.team == team, ChangeRequestRow.created_at >= start,
             ChangeRequestRow.requirement["auto"].astext.like("auto:%"))) or 0
 
+    def clients_that_filed_for_others(self) -> list[str]:
+        """Each service client that has filed a request for another person (onBehalfOf): what the start names when the
+        client has no entry in identity.clientOwners (#789)."""
+        return sorted(self.s.scalars(select(ChangeRequestRow.requester_client).distinct().where(
+            ChangeRequestRow.requester_kind == "service", ChangeRequestRow.requester.has_key("submittedByClient"))))
+
     def in_states(self, states: Iterable[str]) -> list[ChangeRequestRow]:
         return list(self.s.scalars(select(ChangeRequestRow).where(ChangeRequestRow.status.in_(list(states)))))
 
@@ -244,11 +250,15 @@ class RequestRepo:
         req = requirement_from_json(row.requirement)
         if req is None or not req.slots:
             return None
-        # Who filed it for someone else is a second identity on the request: under a no-self-approval
-        # rule that identity may not approve it either.
-        submitter = (row.requester or {}).get("submittedBySub")
+        # Who filed it for someone else is a second identity on the request, and the owners of the service client that
+        # filed it are a third (#789, stored when it was filed): under a no-self-approval rule none of them may decide it.
+        # An operation's step holds two snapshots, its sender's and its starter's client's, and the ledger refuses both.
+        record = row.requester or {}
+        owners = [] if req.self_approval else [record[k] for k in ("clientOwners", "starterClientOwners") if record.get(k)]
         ledger = ApprovalLedger(req, requester_sub=row.requester_sub,
-                                operation_starter_sub=None if req.self_approval else submitter)
+                                operation_starter_sub=None if req.self_approval else record.get("submittedBySub"),
+                                client_owner_subs=frozenset(sub for o in owners for sub in o.get("subs", ())),
+                                client_owner_groups=frozenset(group for o in owners for group in o.get("groups", ())))
         for a in self.approvals(row.request_id):
             ledger.entries.append({"sub": a.approver_sub, "username": a.username, "groups": frozenset(a.groups),
                                    "comment": a.comment, "relayedBy": a.relayed_by, "at": a.at})

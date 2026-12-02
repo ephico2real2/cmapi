@@ -24,6 +24,7 @@ instance:
     requireOnBehalfOf: false         # bots (service-account clients) may request in their own name
     automationRoles: [cmapi-onboarding]   # callers with these roles need no employee ID (cmapi-automation)
     groupPath: /cmapi/app-cmapi-rbac-{name}   # the token's group for an approving group in approval-rules.yaml; a site with its own directory sets its own (docs/11)
+    # clientOwners: {svc-payments-ci: [jane, /cmapi/team-payments]}   # who owns a service client: never decides what it sends (docs/18, #789)
     # email domains for the team DL: emailDomains in cluster-configs/policies/metadata-keys.yaml (format only; DLs are not looked up)
   git:
     repository: caas/cluster-configs-nonprod

@@ -10,7 +10,8 @@ file can make:
 - the tier catalog covers exactly the served environments (expiration.yaml may leave a non-prod
   environment out: expiry is then refused there, the same as prod);
 - metadata-keys.yaml has emailDomains when any governed key uses email-in-domains;
-- instance.yaml's identity.groupPath can name a group;
+- instance.yaml's identity.groupPath can name a group, and identity.clientOwners maps each client ID to a list of usernames
+  and group paths (core/identity/owners.py, #789);
 - plugins.yaml, when the instance has one, names only plugins of this build, and its overrides for this instance name
   only served environments (core/plugins.py);
 - instance.yaml's git.url is a URL the Git layer may use, git.hostChecks is a boolean, git.username one line (#286),
@@ -44,6 +45,7 @@ from cmapi.core.configfile import ConfigError, parse_config, read_text
 from cmapi.core.errors import Problem
 from cmapi.core.giturl import GitConfigError, parse_remote
 from cmapi.core.http_settings import DEFAULT_MAX_REQUEST_BODY_BYTES, parse_http
+from cmapi.core.identity.owners import ClientOwners
 from cmapi.core.metadata import MetadataKeys
 from cmapi.core.plugins import PluginSwitch
 from cmapi.core.policy import PolicySettings
@@ -70,6 +72,7 @@ class InstanceConfig:
     max_request_body_bytes: int = DEFAULT_MAX_REQUEST_BODY_BYTES   # instance.yaml `http.maxRequestBodyBytes` (#683)
     rate_limits: dict[str, Limit] = field(default_factory=lambda: dict(DEFAULT_RATE_LIMITS))   # `http.rateLimits` (#689)
     adoption: AdoptionSettings = field(default_factory=AdoptionSettings)   # adoption.yaml, optional (story #26)
+    client_owners: ClientOwners = field(default_factory=ClientOwners)      # instance.yaml `identity.clientOwners` (#789)
 
 
 def environment_not_served(cfg: InstanceConfig, env: str) -> Problem:
@@ -111,7 +114,8 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
             problems.append(f"{name}: {exc}")
             return None
 
-    template = (me.get("identity") or {}).get("groupPath", DEFAULT_GROUP_PATH)
+    identity = me.get("identity") or {}
+    template = identity.get("groupPath", DEFAULT_GROUP_PATH)
     try:
         check_group_path(template)
     except ValueError as exc:
@@ -171,6 +175,8 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
     http = me.get("http")
     rate_limits, rate_problems = parse_rate_limits(http.get("rateLimits") if isinstance(http, Mapping) else None)
     problems.extend(rate_problems)
+    client_owners, owner_problems = ClientOwners.parse(identity.get("clientOwners"))
+    problems.extend(owner_problems)
     try:
         cluster_tokens = TokenPolicy().override(me.get("clusterTokens", {}))
     except ValueError as exc:
@@ -178,7 +184,7 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
     if problems:
         raise ConfigError(problems)
     return InstanceConfig(me["name"], allowed, inst, approvals, roles, tiers, expiration, metadata, plugins, hashes, policy,
-                          cluster_tls, cluster_tokens, max_request_body_bytes, rate_limits, adoption)
+                          cluster_tls, cluster_tokens, max_request_body_bytes, rate_limits, adoption, client_owners)
 
 
 def _directory_problems(directory: Any) -> list[str]:
