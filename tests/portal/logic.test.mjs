@@ -3,7 +3,7 @@
 // Also checks the two promises the standalone build makes: ES2019 syntax, and a dist file that is up to date.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse } from "acorn";
 import { repoRoot } from "./views.mjs";
@@ -202,6 +202,166 @@ test("#537 Results by policy: 25 a page, the numbered pages, 25, 50 or 100 a pag
   pol(c).pg.sizes.find((o) => o.label === "100").pick();
   assert.equal(pol(c).pageRows.length, Math.min(100, all.length));
   assert.deepEqual(pol(c).pg.slots.map((s) => s.text), ["1"]);
+});
+
+// #840: every event name the API writes has a label, read from the API's source rather than from a copy of the list.
+const pyFiles = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((e) => e.isDirectory() ? pyFiles(join(dir, e.name)) : e.name.endsWith(".py") ? [join(dir, e.name)] : []);
+function eventsTheApiWrites() {
+  const src = join(repoRoot, "cmapi", "src", "cmapi");
+  const files = pyFiles(src).map((f) => [f, readFileSync(f, "utf8")]);
+  const constants = new Map(files.flatMap(([, t]) => [...t.matchAll(/^([A-Z_]+) = "([a-z_-]+)"$/gm)].map((m) => [m[1], m[2]])));
+  const lifecycle = readFileSync(join(src, "core", "lifecycle.py"), "utf8");
+  const members = new Map([...lifecycle.slice(lifecycle.indexOf("class Event")).matchAll(/^    ([A-Z_]+) = "([a-z_]+)"/gm)].map((m) => [m[1], m[2]]));
+  const names = new Set();
+  for (const [file, text] of files) {
+    for (const m of text.matchAll(/\.event\(\s*[^,()]+(?:\([^()]*\))?,\s*"([a-z_-]+)"/g)) names.add(m[1]);
+    for (const m of text.matchAll(/\.event\(\s*[^,()]+(?:\([^()]*\))?,\s*([A-Z_]+)\s*,/g)) if (constants.has(m[1])) names.add(constants.get(m[1]));
+    // A lifecycle event is written by RequestRepo.insert or .move wherever code outside the table names it.
+    if (!file.endsWith("lifecycle.py")) for (const m of text.matchAll(/\b(?:E|Event)\.([A-Z_]+)\b/g)) if (members.has(m[1])) names.add(members.get(m[1]));
+  }
+  return { names, members };
+}
+const { EVENT_LABELS: LABELS, eventView: viewOf } = new Function("DCLogic", `${script}\n;return { EVENT_LABELS, eventView };`)(DCLogic);
+
+test("#840 every event name the API writes has a label, and the table names no event the API does not write", () => {
+  const { names, members } = eventsTheApiWrites();
+  assert.ok(names.size >= 45, `the patterns no longer find the API's events (${names.size})`);
+  assert.ok(!names.has("plan_failed") && members.has("PLAN_FAILED"), "plan_failed is in the table and written by no code");
+  const labelled = new Set(LABELS.map((e) => e[0]));
+  assert.deepEqual([...names].filter((n) => !labelled.has(n)).sort(), [], "written by the API, with no label");
+  assert.deepEqual([...labelled].filter((n) => !names.has(n)).sort(), [], "labelled, and written by no code");
+  assert.equal(new Set(LABELS.map((e) => e[1])).size, LABELS.length, "two events share a label");
+});
+
+test("#840 every event a scenario shows has a label, and its raw name stays beside it", () => {
+  for (const instance of INSTANCES) {
+    const c = make(instance);
+    for (const scenario of c.renderVals().wf.scenarios) {
+      c.renderVals().wf.scenarios.find((s) => s.label === scenario.label).pick();
+      for (const wf of walkScenario(c)) {
+        for (const e of wf.events) {
+          assert.ok(!/no label yet/.test(e.raw), `${scenario.label}: ${e.type}`);
+          assert.ok(e.raw.includes(e.type) && e.label !== e.type, `${scenario.label}: ${e.type} shows its label and its name`);
+        }
+      }
+    }
+  }
+  assert.equal(viewOf("rebuilt").label, "Rebuilt after a restore");
+});
+
+// #846, #857 (#829 item 3): the Approvals tab lists only what :approve would accept from the person signed in.
+const approvalsFor = (instance, who) => { const c = make(instance, "approvals"); c.setState({ who }); return c.renderVals().apv; };
+const titles = (apv) => apv.items.map((a) => a.title.split(" · ")[0]);
+
+test("#846 approver=me: the requester, the operation starter and a viewer are not listed; each listed card's checks all pass", () => {
+  assert.deepEqual(titles(approvalsFor("nonprod", "ola")), ["op-20261103-0c4f", "req-20261102-7b1e", "req-20261103-b8f2"]);
+  // platform-operator requested the onboarding and started the reconcile run that rebuilt 7b1e.
+  assert.deepEqual(titles(approvalsFor("nonprod", "ops")), ["req-20261103-b8f2"]);
+  // ola requested 3d51 and is not in qa-leads: the API no longer lists it to her (it was listed before #846).
+  assert.deepEqual(titles(approvalsFor("staging", "ola")), []);
+  assert.match(approvalsFor("staging", "ola").noneWhy, /req-20261103-3d51 \(409 self-approval: you opened this request\)/);
+  for (const instance of INSTANCES) {
+    assert.deepEqual(titles(approvalsFor(instance, "vic")), [], `${instance}: a viewer in the group decides nothing`);
+    for (const who of ["ola", "ops"]) for (const a of approvalsFor(instance, who).items) assert.ok(a.elig.every((c) => c.s === "pass"), `${instance} ${who} ${a.title}`);
+  }
+  assert.equal(make("staging").renderVals().tabs.find((t) => t.label === "Approvals").hasCount, false);
+});
+
+test("#840 the rebuilt request says why it needs approval again and that its first approval was lost", () => {
+  const card = approvalsFor("nonprod", "ola").items.find((a) => a.isRebuilt);
+  assert.ok(card, "a rebuilt card");
+  assert.match(card.rb.title, /first approval was lost/);
+  assert.match(card.rb.text, /lost with the database/);
+  assert.match(JSON.stringify(card.reasons), /approved again by people, with no self-approval/);
+  assert.match(JSON.stringify(card.rb.rows), /orders-lead, named by the commit: may not approve it/);
+});
+
+// #150: Cancel, Retry, Revert and Confirm prune on the Requests tab, by person and state.
+const rowActs = (instance, who) => { const c = make(instance, "requests"); c.setState({ who }); return Object.fromEntries(c.renderVals().requests.map((r) => [r.id, r.acts.map((a) => a.label)])); };
+
+test("#150 each request offers only what the person may do in its state", () => {
+  const ola = rowActs("nonprod", "ola"), ops = rowActs("nonprod", "ops"), vic = rowActs("nonprod", "vic");
+  assert.deepEqual(ola["req-20261103-81bd"], ["Cancel"], "her own pr_open request");
+  assert.deepEqual(ola["req-20261102-7b1e"], [], "pending, and not hers");
+  assert.deepEqual(ola["req-20261103-5a19"], [], "sync_failed: a requester holds no requests:retry");
+  assert.deepEqual(ola["req-20261103-d4c8"], [], "awaiting_prune: a requester holds no operations:run");
+  assert.deepEqual(ops["req-20261103-5a19"], ["Retry", "Revert"]);
+  assert.deepEqual(ops["req-20261103-d4c8"], ["Confirm prune"], "apply delivery");
+  assert.deepEqual(ops["req-20261103-e7d0"], [], "Argo CD delivery: the prune is confirmed in Argo CD");
+  assert.deepEqual(ops["req-20261102-7b1e"], ["Cancel"], "an operator cancels another person's request");
+  assert.deepEqual(ops["op-20261103-0c4f"], [], "an operation's row");
+  assert.ok(Object.values(vic).every((a) => a.length === 0), "a viewer is offered nothing");
+  assert.deepEqual(rowActs("prod", "ola")["req-20261103-7f3a"], [], "synced");
+});
+
+test("#150 the Workflow card says why each action is not offered", () => {
+  const c = make("nonprod");
+  c.setState({ who: "ola" });
+  c.openScn("sync-failed", 1, "req-20261103-5a19");
+  const acts = c.renderVals().wf.acts;
+  assert.equal(acts.has, true);
+  assert.deepEqual(acts.offers.map((o) => [o.label, o.offered]), [["Cancel", false], ["Retry", false], ["Revert", false], ["Confirm prune", false]]);
+  assert.match(acts.offers[1].why, /requests:retry/);
+  assert.match(acts.offers[1].why, /403 forbidden/);
+  c.setState({ who: "ops" });
+  assert.deepEqual(c.renderVals().wf.acts.offers.map((o) => o.offered), [false, true, true, false]);
+  c.openScn("rnd-create", 0);
+  assert.equal(c.renderVals().wf.acts.has, false, "no request stored yet");
+});
+
+test("#150 cancel: a built-in confirmation, then 200 cancelled; the mockup switch shows the API's 409 instead", () => {
+  const c = make("nonprod", "requests");
+  const row = () => c.renderVals().requests.find((r) => r.id === "req-20261103-81bd");
+  row().acts[0].pick();
+  let p = c.renderVals().reqAct;
+  assert.deepEqual([p.show, p.asking, p.done, p.confirmLabel, p.keepLabel], [true, true, false, "Cancel request", "Keep request"]);
+  assert.match(p.lede, /pull request #413 is closed/);
+  p.confirm();
+  p = c.renderVals().reqAct;
+  assert.deepEqual([p.asking, p.done, p.resultTitle], [false, true, "200 OK · req-20261103-81bd · cancelled"]);
+  assert.deepEqual([row().status, row().acts.length], ["cancelled", 0]);
+  p.flip();
+  p = c.renderVals().reqAct;
+  assert.match(p.resultBody, /"code": "invalid-transition"/);
+  assert.equal(row().status, "pr_open", "a refused cancel changes nothing");
+  p.keep();
+  assert.equal(c.renderVals().reqAct.show, false);
+});
+
+test("#150 confirm prune: the button stays off until the namespace's name is typed", () => {
+  const c = make("nonprod", "requests");
+  c.setState({ who: "ops" });
+  c.renderVals().requests.find((r) => r.id === "req-20261103-d4c8").acts[0].pick();
+  let p = c.renderVals().reqAct;
+  assert.deepEqual([p.needsType, p.locked, p.confirmCls, p.tone], [true, true, "danger", "danger"]);
+  p.confirm();
+  assert.equal(c.renderVals().reqAct.done, false, "a locked confirm does nothing");
+  p.onType({ target: { value: "search-ml-de" } });
+  assert.equal(c.renderVals().reqAct.locked, true);
+  c.renderVals().reqAct.onType({ target: { value: "search-ml-dev" } });
+  p = c.renderVals().reqAct;
+  assert.equal(p.locked, false);
+  p.confirm();
+  assert.match(c.renderVals().reqAct.resultBody, /prune_confirm/);
+  c.renderVals().reqAct.flip();
+  assert.match(c.renderVals().reqAct.resultBody, /No delete of search-ml-dev is awaiting a prune/);
+});
+
+test("#150 delete namespace: offered to a requester, not to a viewer, not on a protected or held namespace", () => {
+  const view = (instance, who, qns) => { const c = make(instance, "quotas"); c.setState({ who, qns }); return [c, c.renderVals().qdel]; };
+  const [c, d] = view("nonprod", "ola", "OCP_GF15/ledger-dev");
+  assert.deepEqual([d.offered, d.off], [true, false]);
+  d.start();
+  let p = c.renderVals().qdel.panel;
+  assert.deepEqual([p.show, p.confirmLabel, p.keepLabel, p.tone], [true, "Delete namespace", "Keep namespace", "danger"]);
+  assert.match(JSON.stringify(p.list), /If-Match matches the ETag/);
+  p.confirm();
+  assert.match(c.renderVals().qdel.panel.resultTitle, /^202 Accepted · req-20261103-\w{4} · pending_approval$/);
+  c.renderVals().qdel.panel.keep();
+  assert.match(c.renderVals().qdel.offTitle, /^Delete requested/);
+  assert.match(view("nonprod", "vic", "OCP_GF15/ledger-dev")[1].offText, /Missing permission namespaces:write/);
+  assert.match(view("prod", "ola", "OCP_GF2/ledger-prod")[1].offText, /namespace-protected/);
+  assert.match(view("prod", "ola", "OCP_GF1/payments-prod")[1].offText, /409 change-pending: "req-20261103-9c02 holds payments-prod"/);
 });
 
 test("the standalone runtime parses as ES2019", () => {

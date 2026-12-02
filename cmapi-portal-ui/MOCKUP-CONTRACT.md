@@ -382,12 +382,12 @@ Consequences in the demo build:
 
 | Tab | State in the model | Datasets, and the API behind each | Actions |
 |---|---|---|---|
-| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing` | `wf`: `GET /api/v1/requests/{id}/events` | Scenario, step, Back, Next, Reset, Play |
+| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing`, `act`, `evNamesOpen`, `who` (proposed, #150, #840) | `wf`: `GET /api/v1/requests/{id}/events`; `evNames`: the event labels (proposed) | Scenario, step, Back, Next, Reset, Play; Cancel, Retry, Revert, Confirm prune (proposed) |
 | New namespace | `env`, `tier`, `team`, `region`, `name`, `nsExp`, `dry` | `place`: `POST /api/v1/capacity:place?dryRun=true`, and without dryRun at Submit (#303); `appr`: `POST ...?dryRun=true`; `GET /api/v1/tiers`; the regions: `GET /api/v1/clusters`; the labels and annotations: `GET /api/v1/metadata-keys` | Dry run, Submit |
-| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent` | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}`; the change: `PATCH .../namespaces/{ns}` | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection |
+| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted` (proposed) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}`; the change: `PATCH .../namespaces/{ns}`; `qdel`: `DELETE .../namespaces/{ns}` (proposed) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace (proposed) |
 | Expiration | `xstate`, `xenv`, `xq`, `xcursor`, `xsel`, `xact`, `xuntil`, `xsent` | `exp`: `GET /api/v1/expirations`; the change: `POST .../expiration:extend`, `:set`, `:makePermanent` | Extend, set a date, make permanent |
-| Requests | `filter`, `rq`, `rcursor` | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`) | Open at current step, replay |
-| Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests` | Approve, reject with a reason, open |
+| Requests | `filter`, `rq`, `rcursor`, `cancelled` (proposed) | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`); `reqAct`: the confirmation of an action (proposed) | Open at current step, replay; Cancel, Retry, Revert, Confirm prune (proposed) |
+| Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests?status=pending_approval&approver=me` | Approve, reject with a reason, open |
 | Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
 | Capacity | none | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21) | None |
 | KPIs | none | `sys`, `db`, `kpis`, `dashboards`: `GET /api/v1/admin/kpi` | None |
@@ -405,6 +405,34 @@ Consequences in the demo build:
 | The selected type-ahead suggestion shows a check mark | `MenuItem` draws it with `isSelected`, which also gives the option its `aria-selected` |
 | The brand mark and avatar letter are gone | Both are decorative (`aria-hidden`) in the mockup |
 | Light theme only, with no switch | As the mockup specifies |
+
+## Proposed in the mockup, not built: the actions of #150 and the API changes of #840
+
+**Mockup only, not built.** These rows are in `mockups/portal/Main.dc.html` for the owner's approval (the approval pack of
+2026-12-02). The portal has none of them yet: no hook, no component and no test. Each is marked "proposed" on the mockup's
+page. Until the portal builds a row, the parity suite cannot pass on it (#879).
+
+| Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
+|---|---|---|---|---|---|
+| Cancel | A Requests row; the Workflow tab's "Actions on this request" | `POST /api/v1/requests/{request_id}:cancel` | `requests:cancel`, and the requester or an operator (`namespaces:protect`) | `pending_approval`, `approved`, or `pr_open` before an `apply_started` event | 403 "Only the requester or an operator can cancel"; 409 `invalid-transition` "cancel is not allowed in state merged", or "…an apply has started, so the cluster may be ahead of main; it can no longer be cancelled" |
+| Retry | The same two places | `POST /api/v1/requests/{request_id}:retry` | `requests:retry` (operator, admin) | `failed`, `merge_failed`, `sync_failed` | 409 `change-pending` "req-… holds <ns>" (from `failed`); 409 `invalid-transition`; 422 `capacity-exceeded` (named in the step, not shown) |
+| Revert | The same two places | `POST /api/v1/requests/{request_id}:revert` | `requests:retry` | `sync_failed` with a merge (not an adoption) | 409 `invalid-transition` "A revert of req-… is already queued", or "…was never merged: there is nothing in Git to revert; :retry applies it again" |
+| Confirm prune | The same two places, on a delete | `POST /api/v1/admin/prune:confirm` with `namespace` and `clusterId` | `operations:run` | `awaiting_prune`, on a cluster in `apply` delivery. In `argocd` delivery the prune is confirmed in Argo CD, so it is not offered | 409 `nothing-to-prune` "No delete of <ns> is awaiting a prune" |
+| Delete namespace | The Quotas tab's namespace detail, a card under Change quota | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}` with `If-Match` and `Idempotency-Key`; the confirmation shows its `?dryRun=true` plan | `namespaces:write` | No open request holds the namespace and it is not protected | 403 missing `namespaces:write`; 422 `namespace-protected` "Protected namespaces cannot be deleted"; 409 `change-pending` "req-… holds <ns>" |
+| Event labels | The Workflow tab's Events list, and its "Event names" table | `GET /api/v1/requests/{request_id}/events` (`event`) | `requests:read` | Always: each event shows its label, and its name under it | None |
+| A rebuilt request (#762) | An Approvals card, "Rebuilt after a database restore: its first approval was lost", with what Git still holds; the "Rebuilt after a restore" Workflow scenario | `GET /api/v1/requests/{request_id}` (`reason: rebuild`, the `rebuilt` event's note) and `:approve` | `requests:read`; `requests:approve` to decide | A `pending_approval` request whose events hold `rebuilt` | `:approve`'s refusals: 409 `self-approval` for the person the commit names and for the operation's starter |
+| Approvals listed by `approver=me` (#829 item 3, #846, #857) | The Approvals tab; its foot names what waits and is not yours | `GET /api/v1/requests?status=pending_approval&approver=me` | `requests:read` | The tab lists only what `:approve` would accept from the caller | The empty card says why each pending request is not listed (403 missing `requests:approve`, 409 `self-approval`, 403 `not-eligible`) |
+
+Each action's confirmation step is built into the page (no `window.confirm`). Cancel, Retry and Revert confirm with the action's
+verb and a "Keep" or "Not now" choice; Confirm prune and Delete namespace use the danger style, and Confirm prune stays off until
+the namespace's name is typed. After the call the page shows the API's answer: 200 (202 for the delete) with an excerpt of its
+body, or the problem. In the mockup a button marked "Mockup only" switches between the two answers.
+
+New state in the model: `who` (a mockup-only "Signed in as" switch: ola, platform-operator, vic; the portal reads `GET /api/v1/me`),
+`act` (the action whose confirmation is open: `where`, `id`, `key`, `typed`, `done`, `refused`), `cancelled` and `deleted` (what a
+confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (49 names, each with its label, meaning and kind),
+`PEOPLE`, `ROLE_PERMS`, `DELIVERY`, `DELETE_RULE` and `ACT_DEFS`. `tests/portal/logic.test.mjs` reads `cmapi/src` and fails when the
+API writes an event name with no label.
 
 ## Run it
 
