@@ -2507,8 +2507,9 @@ try {
       api.state.answers.push({ route: "GET /api/v1/me", status: 200,
         body: { ...me, access: { roles, permissions: [...read, "quotas:write", "namespaces:write"] } } });
       await manage(page, row);
+      // Since main's #884 the form group is a group named "New size" too, around the toggle group: wait for one of them.
       const choices = changeCard(page).getByRole("group", { name: "New size" });
-      await choices.waitFor();
+      await choices.first().waitFor();
       assert.equal(await choices.getByRole("button", { name: /^custom/ }).count(), Number(quotaOnly));
       assert.equal(await choices.getByRole("button", { name: /^medium/ }).count(), Number(!quotaOnly));
       assert.equal(await changeCard(page).getByLabel("requests.cpu (cores)").count(), Number(quotaOnly));
@@ -2521,9 +2522,14 @@ try {
     const row = { ...target, tier: "custom" };
     const { page, context } = await quotaFresh({ quotas: [row] });
     await manage(page, row);
-    const plan = page.waitForRequest((req) => req.method() === "PATCH" && req.url().includes("?dryRun=true"));
+    const before = patches(row).length;
     await planOf(page, "small");
-    assert.deepEqual((await plan).postDataJSON(), { tier: "small", justification: null });
+    // The stand-in's record of the call (as check 12 reads it): the browser's request object may hold no body to read.
+    await changeCard(page).locator(".pf-v6-c-alert").first().waitFor();
+    const sent = patches(row).slice(before).filter((c) => c.query.dryRun === "true");
+    assert.equal(sent.length, 1, "the named move is planned, not taken for no change");
+    assert.equal(sent[0].path, `/api/v1/clusters/${row.clusterId}/namespaces/${row.name}`);
+    assert.deepEqual(sent[0].body, { tier: "small", justification: null });
     await context.close();
   });
 
