@@ -1,0 +1,37 @@
+# Old build (main 5c5b7831), check 479-P9-P11 alone at 390 px, 4x CPU throttle. Times in ms after the "+ Add annotation" click event.
+# raf = the deferred focus of the new key; window = from the value field taking the focus to its input event (fill = focus, then insertText).
+raf+43 keyInput+95 valueFocus+160 valueInput+176 window=16
+raf+62 keyInput+272 valueFocus+347 valueInput+363 window=16
+raf+43 keyInput+103 valueFocus+160 valueInput+175 window=15
+raf+47 keyInput+111 valueFocus+187 valueInput+202 window=15
+raf+45 keyInput+111 valueFocus+172 valueInput+180 window=8
+raf+43 keyInput+106 valueFocus+173 valueInput+188 window=15
+raf+46 keyInput+108 valueFocus+170 valueInput+187 window=17
+raf+44 keyInput+106 valueFocus+173 valueInput+188 window=15
+raf+44 keyInput+103 valueFocus+157 valueInput+172 window=15
+raf+44 keyInput+106 valueFocus+170 valueInput+186 window=16
+raf+45 keyInput+112 valueFocus+177 valueInput+196 window=19
+raf+44 keyInput+94 valueFocus+163 valueInput+170 window=7
+raf+46 keyInput+102 valueFocus+169 valueInput+187 window=18
+raf+44 keyInput+111 valueFocus+172 valueInput+188 window=16
+raf+48 keyInput+111 valueFocus+176 valueInput+193 window=17
+raf+47 keyInput+101 valueFocus+167 valueInput+182 window=15
+raf+44 keyInput+110 valueFocus+180 valueInput+196 window=16
+raf+73 keyInput+137 valueFocus+209 valueInput+217 window=8
+raf+72 keyInput+135 valueFocus+203 valueInput+219 window=16
+raf+43 keyInput+102 valueFocus+165 valueInput+181 window=16
+raf+44 keyInput+107 valueFocus+171 valueInput+179 window=8
+raf+44 keyInput+106 valueFocus+162 valueInput+178 window=16
+raf+42 keyInput+104 valueFocus+168 valueInput+183 window=15
+raf+45 keyInput+107 valueFocus+166 valueInput+181 window=15
+raf+47 keyInput+114 valueFocus+186 valueInput+204 window=18
+raf+43 keyInput+107 valueFocus+170 valueInput+177 window=7
+raf+47 keyInput+109 valueFocus+187 valueInput+202 window=15
+raf+45 keyInput+110 valueFocus+170 valueInput+187 window=17
+raf+46 keyInput+109 valueFocus+169 valueInput+185 window=16
+raf+50 keyInput+113 valueFocus+172 valueInput+180 window=8
+raf+42 keyInput+105 valueFocus+171 valueInput+179 window=8
+raf+45 keyInput+107 valueFocus+175 valueInput+190 window=15
+raf+41 keyInput+113 valueFocus+174 valueInput+189 window=15
+raf+46 keyInput+111 valueFocus+174 valueInput+192 window=18
+# 34 runs: raf 41 to 73 ms; value focus 157 to 347 ms; window 7 to 19 ms
