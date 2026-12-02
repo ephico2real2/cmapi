@@ -2303,8 +2303,8 @@ function offerOf(key, r, p) {
 /* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (proposed, mockup only) ----------
    The routes as the branches feat/23-serviceaccounts and feat/24-sa-tokens build them: plugins/serviceaccounts/router.py,
    core/access_plan.py, core/access.py, and docs/reviews/2026-12-02-issue-24/BOUNDARY.md. */
-// dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → ServiceAccountView[], and for each row
-// GET .../serviceaccounts/{sa}/grants → GrantView[] and GET .../serviceaccounts/{sa}/scc → SccGrantView[]
+// dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → ServiceAccountView[], each with its grants
+// and sccs (the owner's D1, 2026-12-02: one call; GET .../{sa}/grants and .../{sa}/scc stay for one ServiceAccount)
 // type ServiceAccountRow = { name: string; managed: boolean; onCluster: boolean; by: 'cmapi'|'platform'|'hand';
 //   grants: { name: string; kind: 'ClusterRole'|'Role'; role: string; managed: boolean }[]; sccs: { name: string; scc: string; managed: boolean }[] }
 // state saMenu: owner=App type={ ns: string; sa: string } | null default=null url=none (the ServiceAccount whose kebab menu is open)
@@ -2329,8 +2329,10 @@ var SA_HAND = {
 };
 // The Roles every sample namespace holds, as the plan reads them live: why each may not be granted (core/access.py, unsafe_rules).
 var NS_ROLES = { "secret-reader": [], "config-editor": [], "rbac-manager": ["it may create/delete/patch/update rolebindings"] };
-// access.yaml's allowlists: docs/05's proposal, the default without the file, and the file's own example of a narrower prod.
-var SA_ALLOW = { clusterRoles: ["view", "edit"], sccs: ["nonroot-v2", "anyuid"], env: { prod: { sccs: ["nonroot-v2"] } } };
+// access.yaml's allowlists: docs/05's proposal, the file's own example of a narrower prod, and admin, which the owner allowed on
+// 2026-12-02 ("view, edit OR admin in its namespace"); an admin grant adds one approval (when: "admin" in clusterRoles).
+var SA_ALLOW = { clusterRoles: ["view", "edit", "admin"], sccs: ["nonroot-v2", "anyuid"], env: { prod: { sccs: ["nonroot-v2"] } } };
+var ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them";
 function allowOf(env) { var o = SA_ALLOW.env[env] || {}; return { clusterRoles: o.clusterRoles || SA_ALLOW.clusterRoles, sccs: o.sccs || SA_ALLOW.sccs }; }
 function pyList(a) { return "['" + a.join("', '") + "']"; }
 // plugins.yaml: docs/02's example override, "no self-service tokens in prod".
@@ -3372,10 +3374,11 @@ class Component extends DCLogic {
 
     // The approval of a request, from the rules: a create needs the environment's create count, anyuid adds one, and a removal
     // counts as a change (approvals.action_kind).
-    var approval = function (k, scc) {
+    var approval = function (k, scc, role) {
       var removal = k === "delete" || k === "ungrant" || k === "unscc", need = removal ? CHANGE_RULE[env] : SA_CREATE_RULE[env], groups = need ? [APPROVER[env]] : [];
       var reasons = [removal ? "Removing counts as a change, and " + env + " requires " + need + " approval" + (need === 1 ? "" : "s") + " for a change." : "Environment " + env + " requires " + need + " approval for a create (" + APPROVER[env] + ")."];
       if (k === "scc" && scc === "anyuid") { need++; if (groups.indexOf("platform-leads") < 0) groups.push("platform-leads"); reasons.push("SCC anyuid adds one (+1 platform-leads)."); }
+      if (k === "grant" && role === "admin") { need++; if (groups.indexOf("platform-leads") < 0) groups.push("platform-leads"); reasons.push("ClusterRole admin adds one (+1 platform-leads): " + ADMIN_RISK + "."); }
       return { need: need, groups: groups, rule: env + (removal ? "-change" : "-create"), tone: need ? (need > 1 ? "warn" : "info") : "ok",
         title: need ? need + " approval" + (need > 1 ? "s" : "") + " in cmapi from " + groups.join(" + ") : "No approval needed",
         text: reasons.join(" ") + (need ? (SA_SELF[env] ? " Self-approval is allowed in " + env + "." : " The requester cannot approve their own request.") + " Nothing reaches Git until the count is met." : " The bot's pull request opens at once.") };
@@ -3419,12 +3422,13 @@ class Component extends DCLogic {
           : kind === "Role" && NS_ROLES[role].length ? { status: 422, code: "policy-violation", detail: "Role " + role + " cannot be granted to a ServiceAccount", errors: NS_ROLES[role].map(function (r) { return { code: "role_unsafe", field: "name", detail: r }; }) }
           : had ? { status: 409, code: "grant-exists", detail: a.sa + " already has " + kind + " " + role + " through RoleBinding " + had.name, extra: { grant: had.name } }
           : { ok: true };
-        appr = approval(k);
+        var isAdmin = kind === "ClusterRole" && role === "admin";
+        appr = approval(k, null, isAdmin ? "admin" : null);
         plan = [MKS("pass", "ServiceAccount managed by cmapi", a.sa), kind === "ClusterRole" ? MKS("pass", "On the " + env + " allowlist", "access.yaml clusterRoles: " + allow.clusterRoles.join(", ")) : MKS("pass", "A Role of " + cur.ns, "read live"),
-          MKS("pass", "Safe to grant, read live", "it writes no RBAC object, cannot escalate, bind or impersonate, and uses no SCC"), MKS("pass", "Subject", "ServiceAccount " + a.sa + " in " + cur.ns + " only: the body has no subject")];
+          isAdmin ? MKS("warn", "admin: its risk", ADMIN_RISK) : MKS("pass", "Safe to grant, read live", "it writes no RBAC object, cannot escalate, bind or impersonate, and uses no SCC"), MKS("pass", "Subject", "ServiceAccount " + a.sa + " in " + cur.ns + " only: the body has no subject")];
         yaml = bindingYaml(gname, kind, role);
         panel.title = "Grant a role to " + a.sa;
-        panel.lede = "The RoleBinding gives " + a.sa + " the role in " + cur.ns + " only. A ClusterRole must be on this environment's allowlist; a Role must be one of the namespace. cmapi reads the role live and refuses one that would let the ServiceAccount grant access itself.";
+        panel.lede = "The RoleBinding gives " + a.sa + " the role in " + cur.ns + " only. A ClusterRole must be on this environment's allowlist (view, edit or admin; admin needs one more approval); a Role must be one of the namespace, and cmapi reads it live and refuses one that writes RBAC objects, escalates, binds, impersonates or uses an SCC.";
         panel.isGrant = true; panel.confirmLabel = "Submit request"; panel.keepLabel = "Cancel";
         f.kinds = [["ClusterRole", "on the allowlist"], ["Role", "of " + cur.ns]].map(function (o) { var on = kind === o[0]; return { label: o[0], sub: o[1], cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { var n = {}, q; for (q in a.f) n[q] = a.f[q]; n.kind = o[0]; upd({ f: n, planned: false, sent: false, refused: false }); } }; });
         f.roleLabel = kind + " (required)"; f.rolePlaceholder = kind === "ClusterRole" ? "e.g. edit" : "e.g. secret-reader"; f.role = x.role || ""; f.onRole = field("role");
@@ -3540,7 +3544,7 @@ class Component extends DCLogic {
       off: !!off, offTone: off ? off[0] : "", offTitle: off ? off[1] : "", offText: off ? off[2] : "",
       canCreate: canSa && !lock, createOpen: a && a.key === "create" ? "true" : "false",
       startCreate: function () { start({ key: "create", f: { name: "", team: cur.team, dl: cur.team + "-team@ephico2real.com", why: "" } }); },
-      foot: "GET " + path + ", and for each row GET …/{sa}/grants and …/{sa}/scc (objects:read). Writes: POST " + path + " and DELETE …/{sa} (serviceaccounts:write); POST and DELETE …/{sa}/grants and …/{sa}/scc (grants:write). Each is checked first with ?dryRun=true; a DELETE sends If-Match " + cur.etag + ", the namespace's ETag, and an Idempotency-Key.",
+      foot: "GET " + path + " (objects:read): one call, each row with its grants and SCC grants. Writes: POST " + path + " and DELETE …/{sa} (serviceaccounts:write); POST and DELETE …/{sa}/grants and …/{sa}/scc (grants:write). Each is checked first with ?dryRun=true; a DELETE sends If-Match " + cur.etag + ", the namespace's ETag, and an Idempotency-Key.",
       tokFoot: !tokOn ? "Issue token is not offered on the " + me.label + " instance: plugins.yaml turns sa-tokens off in " + env + " (docs/02's example), and the API answers 422 plugin-disabled."
         : !canTok ? "Issue token needs serviceaccounts:token in " + env + ", which " + who.name + "'s roles do not grant."
         : "Issue token: POST …/serviceaccounts/{sa}/tokens · serviceaccounts:token in " + env + " · no Idempotency-Key and no dry run: a retry is a new token, and its answer is never stored." };
