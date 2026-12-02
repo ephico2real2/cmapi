@@ -2,8 +2,6 @@
 decisions :approve, :reject, :cancel, :retry. Every decision is an audit event."""
 from __future__ import annotations
 
-from typing import Any
-
 from fastapi import Depends, Query
 from starlette.convertors import StringConvertor, register_url_convertor
 
@@ -65,20 +63,35 @@ def list_requests(
         raise Problem.unprocessable("validation-failed", f"state is open or closed, not {state}")
     with c.db.session() as s:
         repo = RequestRepo(s)
-        rows = repo.list(status=status, cluster_id=cluster_id, requested_by=requested_by, envs=_visible_envs(c, who),
-                         open_=None if state is None else state == "open")
+        envs, wanted, ledgers = _visible_envs(c, who), status, None
         if approver == "me":
+            # :approve's checks of the caller alone (decider_refusal) decide whole environments before anything is read, and
+            # the query keeps only the pending requests there, so the 5000-row window holds candidates only (#851).
             automated = _automated(c, who)
-            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and _can_still_approve(c, repo, r, who, automated)]
+            permitted = {env: c.cfg.roles.allowed(who, "requests:approve", env) for env in envs}
+            envs = {env for env, ok in permitted.items() if decider_refusal(who, "approve", ok, automated) is None}
+            if status and status != S.PENDING_APPROVAL.value:
+                envs = set()                # only a pending request can be approved, so another status lists none
+            wanted = S.PENDING_APPROVAL.value
+        rows = repo.list(status=wanted, cluster_id=cluster_id, requested_by=requested_by, envs=envs,
+                         open_=None if state is None else state == "open")
         if q:
             t = q.lower()
             rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]
-        # Views cost two queries each: page over the bare rows, then build a view for the page only.
+        if approver == "me":
+            # Then the ledger's checks, :approve's own rule, on every candidate's ledger, read in two statements (#840, #851).
+            ledgers = repo.ledgers(rows)
+            rows = [r for r in rows if r.request_id in ledgers
+                    and ledgers[r.request_id].can_approve(who, permitted=permitted[r.env], automated=automated)]
+        # Page over the bare rows, then view the page only: its ledgers at once, then each row's plan and events.
         paging = [{"name": r.request_id, "clusterId": r.cluster_id, "_created": r.created_at.timestamp(), "_row": r} for r in rows]
         page = c.lister.page(paging, ListQuery(q="", sort="newest", limit=limit, cursor=cursor,
                                                context={"status": status or "", "state": state or "", "approver": approver or "", "q": q,
                                                         "clusterId": cluster_id or "", "requestedBy": requested_by or ""}))
-        page["items"] = [request_view(repo, it["_row"], with_events=True) for it in page["items"]]
+        shown = [it["_row"] for it in page["items"]]
+        if ledgers is None:
+            ledgers = repo.ledgers(shown)
+        page["items"] = [request_view(repo, r, with_events=True, ledgers=ledgers) for r in shown]
     return page
 
 
@@ -86,18 +99,6 @@ def _automated(c: AppContext, who: Identity) -> bool:
     """A service client or an automation account, by the instance's identity.automationRoles: the reading of the requester
     check (Pipeline.requester_for). Such a caller decides no request (#811)."""
     return is_automated(who, c.pipeline.identity.get("automationRoles", DEFAULT_AUTOMATION_ROLES))
-
-
-def _can_still_approve(c: AppContext, repo: RequestRepo, row: Any, who: Identity, automated: bool) -> bool:
-    """Whether :approve would take the caller's approval of this pending request now, asked with :approve's own checks and
-    nothing written (#840): its permission in the request's environment (the route's roles.require), then the ledger's
-    checks (ApprovalLedger.can_approve). The checks that read only the caller come first (decider_refusal), so a caller who
-    can decide nothing costs no read of the request's ledger."""
-    permitted = c.cfg.roles.allowed(who, "requests:approve", row.env)
-    if decider_refusal(who, "approve", permitted, automated) is not None:
-        return False
-    ledger = repo.ledger(row)
-    return ledger is not None and ledger.can_approve(who, permitted=permitted, automated=automated)
 
 
 class RequestIdConvertor(StringConvertor):
