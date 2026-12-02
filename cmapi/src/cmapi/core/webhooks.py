@@ -1,8 +1,7 @@
 """The Git host's webhook (#783; docs/02, "Missing pieces needed for success", "Git webhook receiver").
 
-POST /api/v1/webhooks/git makes the worker's PR check run sooner. It never changes a request itself: it moves the request's
-waiting pr_checks job to now, and that job reads the PR from the host as it does on every poll. Polling stays the fallback, so a
-delivery that is lost, refused or late costs at most one poll interval (`delivery.pollInterval`).
+POST /api/v1/webhooks/git advances a waiting pr_checks or merge_recheck job. The worker reads the PR from the host.
+A lost delivery leaves the check or recheck due at its scheduled time.
 
 Each step, and the source it rests on:
 
@@ -169,9 +168,10 @@ def head_branch(d: Delivery, repository: str) -> tuple[str | None, str]:
 
 
 def receive(s: Session, d: Delivery, repository: str) -> Receipt:
-    """Record the delivery once, then move the request's waiting PR check to now, in the caller's one transaction. The insert
-    comes first and takes the delivery's key: a second delivery with the same ID, even one sent at the same moment, waits for
-    the first transaction and then finds the row (PostgreSQL's INSERT ... ON CONFLICT DO NOTHING), so it moves nothing."""
+    """Record the delivery once, then move the request's waiting PR check or merge recheck to now, in the caller's one
+    transaction. The insert comes first and takes the delivery's key: a second delivery with the same ID, even one sent at the
+    same moment, waits for the first transaction and then finds the row (PostgreSQL's INSERT ... ON CONFLICT DO NOTHING), so
+    it moves nothing."""
     inserted = s.scalar(insert(WebhookDeliveryRow).values(
         provider=d.provider, delivery_id=d.delivery_id, event=d.event, outcome="ignored", reason="")
         .on_conflict_do_nothing(index_elements=["provider", "delivery_id"]).returning(WebhookDeliveryRow.delivery_id))
@@ -190,14 +190,24 @@ def receive(s: Session, d: Delivery, repository: str) -> Receipt:
             ChangeRequestRow.status == S.PR_OPEN.value, ChangeRequestRow.pr["branch"].astext == branch).with_for_update())
         if request_id is None:
             reason = f"no request with an open pull request has the branch {branch}"
-        elif JobRepo(s).hasten("pr_checks", request_id) is None:
-            reason = f"no PR check of {request_id} is waiting: it runs now, it retries after an error, or the checks are done"
         else:
-            queued = True
-            reason = f"{d.event} {d.action}: the PR check of {request_id} runs now"
-            repo = RequestRepo(s)
-            repo.event(repo.get(request_id), "git_webhook", BY, f"{d.event} {d.action} from the Git host: the PR check runs now",
-                       {"delivery": d.delivery_id, "event": d.event, "action": d.action})
+            jobs = JobRepo(s)
+            checks = jobs.hasten("pr_checks", request_id)
+            recheck = jobs.hasten("merge_recheck", request_id)
+            queued = checks is not None or recheck is not None
+            if queued:
+                task = "PR check" if recheck is None else "merge recheck"
+                verb = "runs"
+                if checks is not None and recheck is not None:
+                    task, verb = "PR check and merge recheck", "run"
+                reason = f"{d.event} {d.action}: the {task} of {request_id} {verb} now"
+                repo = RequestRepo(s)
+                repo.event(repo.get(request_id), "git_webhook", BY,
+                           f"{d.event} {d.action} from the Git host: the {task} {verb} now",
+                           {"delivery": d.delivery_id, "event": d.event, "action": d.action})
+            else:
+                reason = (f"no PR check or merge recheck of {request_id} is waiting: "
+                          "it runs now, it retries after an error, or the checks are done")
     outcome: Outcome = "queued" if queued else "ignored"
     row = s.get(WebhookDeliveryRow, (d.provider, d.delivery_id))
     row.outcome, row.request_id, row.reason = outcome, request_id, reason[:500]
