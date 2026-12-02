@@ -161,7 +161,7 @@ def cluster_sync(cluster_id: ClusterId, who: Identity = Depends(require(PERMISSI
     return out
 
 
-@router.read("/namespaces/{ns}/drift", summary="Compare a namespace on the cluster with Git",
+@router.read("/namespaces/{ns}/drift", summary="Get how a namespace on the cluster differs from Git",
              returns="How the live namespace and its objects differ from its folder on Git's default branch: each difference, "
                      "each Namespace key that differs, and the open request that holds the namespace.",
              permission=PERMISSION, response_model=NamespaceDrift,

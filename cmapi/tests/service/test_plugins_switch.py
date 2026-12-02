@@ -19,7 +19,7 @@ from test_flow import NS, OLA, auth
 
 ADMIN = dict(roles=["cmapi-admin"], groups=["/cmapi/app-cmapi-rbac-admin"])
 VIEWER = dict(roles=["cmapi-viewer"], groups=["/cmapi/app-cmapi-rbac-viewer"])
-ALL = ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"]
+ALL = ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption", "rbac_read", "identity_read", "sync"]
 
 
 def config_with(test_config: Path, tmp_path: Path, plugins: object) -> Path:
