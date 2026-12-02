@@ -276,7 +276,8 @@ class ChangeRequest(ClusterScoped):
     namespace: str = Field(description="Target namespace", examples=["payments-dev"])
     env: str = Field(description="Environment", examples=["dev"])
     plugin: str = Field(description="Plugin that planned it", examples=["namespaces"])
-    action: str = Field(description="create, update or delete", examples=["create"])
+    action: str = Field(description="create, update, patch (a merge patch of a ServiceAccount's metadata), delete or adopt",
+                        examples=["create"])
     reason: str | None = Field(description="Why the request was opened, when a plugin sets one", examples=["expiration:extend"])
     justification: str | None = Field(default=None, description="The requester's justification", examples=["Payments dev namespace"])
     status: ChangeStatus = Field(description="Lifecycle state", examples=["pending_approval"])
@@ -1463,3 +1464,153 @@ class MetadataKeysView(Api):
 class PruneConfirm(RequestBody):
     namespace: str = Field(description="Namespace whose delete is awaiting a prune", examples=["payments-dev"])
     cluster_id: str | None = Field(default=None, description="Cluster, when the name is ambiguous", examples=["CRC"])
+
+
+# --------------------------------------------------------------------------- ServiceAccounts and their grants (story #23)
+
+SA_LABELS_EXAMPLE = {"cmapi.net/team": "payments"}
+SA_ANNOTATIONS_EXAMPLE = {"cmapi.net/team-dl": "payments-team@ephico2real.com"}
+ON_BEHALF_OF = "Username or employee ID of the person the request is for, sent by a service or an automation account"
+
+
+class ServiceAccountCreate(RequestBody):
+    name: str = Field(description="The ServiceAccount's name: a DNS-1123 subdomain, not one that the platform makes in every "
+                                  "namespace (default, builder, deployer), and not one in the namespace already",
+                      examples=["payments-deployer"])
+    labels: dict[str, str] = Field(default_factory=dict, description="Its labels, by the same key classes and rules as a "
+                                                                     "namespace's (docs/02, Labels and annotations): the "
+                                                                     "governed required keys must be present",
+                                   examples=[SA_LABELS_EXAMPLE])
+    annotations: dict[str, str] = Field(default_factory=dict, description="Its annotations, by the same rules",
+                                        examples=[SA_ANNOTATIONS_EXAMPLE])
+    on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
+    justification: str | None = Field(default=None, description="Why the ServiceAccount is needed",
+                                      examples=["The payments pipeline deploys with it"])
+
+
+class GrantCreate(RequestBody):
+    """A role for the ServiceAccount of the path, in its namespace. The subject is always that ServiceAccount: the body has no
+    subject, so a grant to a user, a group or a ServiceAccount of another namespace cannot be sent (422 validation-failed)."""
+    kind: Literal["ClusterRole", "Role"] = Field(description="ClusterRole: one that the environment's allowlist names "
+                                                             "(access.yaml clusterRoles). Role: a Role of the namespace",
+                                                 examples=["ClusterRole"])
+    name: str = Field(description="The role's name. It is read live: a role that would let the ServiceAccount write RBAC "
+                                  "objects, escalate or bind a role, impersonate a user or a group, or use an SCC is "
+                                  "refused", examples=["edit"])
+    on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
+    justification: str | None = Field(default=None, description="Why the ServiceAccount needs the role",
+                                      examples=["The pipeline deploys the payments service"])
+
+
+class SccGrantCreate(RequestBody):
+    scc: str = Field(description="An SCC that the environment's allowlist names (access.yaml sccs). It is granted through "
+                                 "the cluster's ClusterRole system:openshift:scc:<scc>, which must exist and grant only `use` "
+                                 "on that SCC", examples=["anyuid"])
+    on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
+    justification: str | None = Field(default=None, description="Why the ServiceAccount needs the SCC",
+                                      examples=["The vendor image runs as a fixed UID"])
+
+
+class ServiceAccountMetadataPatch(RequestBody):
+    labels: dict[str, str | None] | None = Field(default=None, description="JSON merge patch (RFC 7396): a value sets a key, "
+                                                                           "null removes it, a key left out stays",
+                                                 examples=[{"app.ephico2real.com/component": "deployer"}])
+    annotations: dict[str, str | None] | None = Field(default=None, description="The same, for annotations", examples=[None])
+    on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["Name the component"])
+
+
+class ServiceAccountMetadataPut(RequestBody):
+    labels: dict[str, str] = Field(description="The governed and team labels the ServiceAccount carries after the change: each "
+                                               "one that Git holds and this leaves out is removed. System keys stay, and so "
+                                               "does any other key that this does not name", examples=[SA_LABELS_EXAMPLE])
+    annotations: dict[str, str] = Field(description="The same, for annotations", examples=[SA_ANNOTATIONS_EXAMPLE])
+    on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["Replace the keys"])
+
+
+class ObjectMetadata(Api):
+    labels: dict[str, str] = Field(description="Its labels", examples=[SA_LABELS_EXAMPLE])
+    annotations: dict[str, str] = Field(description="Its annotations", examples=[SA_ANNOTATIONS_EXAMPLE])
+
+
+ETAG_OF_FOLDER = ("The namespace's entity tag, as `GET .../namespaces/{ns}` gives it: a ServiceAccount and its grants are files "
+                  "of the namespace's folder. Send it, in double quotes, as `If-Match` on a delete or a change of metadata. "
+                  "Compare it; never parse it")
+
+
+class ServiceAccountView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    name: str = Field(description="The ServiceAccount's name", examples=["payments-deployer"])
+    managed: bool = Field(description="cmapi manages it: Git holds it with cmapi.net/managed. Only such a ServiceAccount can be "
+                                      "granted, changed or deleted through cmapi", examples=[True])
+    on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])
+    labels: dict[str, str] = Field(description="Its live labels; empty when the cluster does not have it",
+                                   examples=[SA_LABELS_EXAMPLE])
+    annotations: dict[str, str] = Field(description="Its live annotations", examples=[SA_ANNOTATIONS_EXAMPLE])
+    git: ObjectMetadata | None = Field(description="Its labels and annotations in Git, the desired state; null when Git does not "
+                                                   "hold it")
+    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
+
+
+class ServiceAccountList(Api):
+    items: list[ServiceAccountView] = Field(description="Each ServiceAccount of the namespace, on the cluster or in Git, by name")
+
+
+class GrantView(Api):
+    name: str = Field(description="The RoleBinding's name: the `grant` of `DELETE .../grants/{grant}`",
+                      examples=["payments-deployer-edit"])
+    kind: Literal["ClusterRole", "Role"] = Field(description="The kind of the role it binds", examples=["ClusterRole"])
+    role: str = Field(description="The role it binds", examples=["edit"])
+    managed: bool = Field(description="cmapi wrote it: Git holds it with cmapi.net/managed, with this ServiceAccount as its "
+                                      "one subject. Only such a grant is removed through cmapi", examples=[True])
+    on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])
+    in_git: bool = Field(description="Git holds it", examples=[True])
+
+
+class GrantList(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    service_account: str = Field(description="The ServiceAccount", examples=["payments-deployer"])
+    items: list[GrantView] = Field(description="Each RoleBinding of the namespace, on the cluster or in Git, that names the "
+                                               "ServiceAccount as a subject, by name")
+    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
+
+
+class SccGrantView(Api):
+    name: str = Field(description="The RoleBinding's name", examples=["payments-deployer-scc-anyuid"])
+    scc: str = Field(description="The SCC: the `scc` of `DELETE .../scc/{scc}`", examples=["anyuid"])
+    managed: bool = Field(description="cmapi wrote it", examples=[True])
+    on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])
+    in_git: bool = Field(description="Git holds it", examples=[True])
+
+
+class SccGrantList(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    service_account: str = Field(description="The ServiceAccount", examples=["payments-deployer"])
+    items: list[SccGrantView] = Field(description="Each RoleBinding of the namespace, on the cluster or in Git, that binds a "
+                                                  "system:openshift:scc:<name> ClusterRole to the ServiceAccount, by name. A "
+                                                  "grant through the SCC's own users or groups fields is not cmapi's and not "
+                                                  "listed")
+    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
+
+
+class KeyState(Api):
+    value: str = Field(description="The value: Git's, or the live one for an unmanaged key", examples=["payments"])
+    owner: Literal["system", "operator", "governed", "team", "reserved", "disallowed", "unmanaged"] = Field(
+        description="Who may set it (docs/02, Labels and annotations): system (cmapi's renderer), operator (an operator only), "
+                    "governed (a key that metadata-keys.yaml declares), team (a key that allowOther admits), reserved (the "
+                    "platform's prefixes, kept as Git holds it), disallowed (no rule admits it: a change may remove it, "
+                    "never set it), or unmanaged: on the cluster and not in Git",
+        examples=["governed"])
+
+
+class ServiceAccountMetadataView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    service_account: str = Field(description="The ServiceAccount", examples=["payments-deployer"])
+    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
+    labels: dict[str, KeyState] = Field(description="Each label in Git with its class, and each live label that Git does not hold "
+                                                    "as unmanaged", examples=[{"cmapi.net/team": {"value": "payments",
+                                                                                                  "owner": "governed"}}])
+    annotations: dict[str, KeyState] = Field(description="The same, for annotations",
+                                             examples=[{"cmapi.net/team-dl": {"value": "payments-team@ephico2real.com",
+                                                                             "owner": "governed"}}])

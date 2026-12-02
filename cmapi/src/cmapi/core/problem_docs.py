@@ -110,7 +110,13 @@ ACTIONS: dict[str, str] = {
     "expiration-not-set": "Use `:set` to give the namespace its first expiration.",
     "expiration-already-set": "Use `:extend` to move the date that exists.",
     "namespace-protected": "Ask the platform team. A protected namespace is not deleted through the API.",
-    "unknown-serviceaccount": "Use the name of a ServiceAccount of this namespace.",
+    "reserved-serviceaccount": "Use another name. The platform makes default, builder and deployer in every namespace, and "
+                               "its controllers own them.",
+    "serviceaccount-exists": "Use another name, or change the ServiceAccount that exists.",
+    "serviceaccount-exists-unmanaged": "Use another name. A ServiceAccount made outside cmapi stays outside it: delete it on "
+                                       "the cluster first if cmapi is to manage one of that name.",
+    "grant-exists": "Nothing to do: the ServiceAccount has the role already, through the RoleBinding in `grant`. To change "
+                    "it, delete that grant first.",
     "on-behalf-of-not-allowed": "Remove `onBehalfOf`. A person calls as themselves.",
     "on-behalf-of-required": "Name the person in `onBehalfOf`. A service client must say for whom it calls.",
     "not-eligible": "Ask a person of an approving group that the request still needs. Only such a person can approve or reject it.",

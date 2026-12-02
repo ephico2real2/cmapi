@@ -39,7 +39,7 @@ WRITE_PROBLEMS = ["cluster-not-found", "cluster-not-writable", "environment-not-
 # A body with onBehalfOf: create and change (resolve_requester). A metadata refusal, team-dl too, is a policy-violation item.
 ON_BEHALF_PROBLEMS = ["unknown-user", "on-behalf-of-not-allowed"]
 # Rendering and checking the new files: every write but a delete, which renders no namespace (plan_delete).
-RENDER_PROBLEMS = ["policy-violation", "capacity-exceeded", "validator-unavailable", "validator-busy", "unknown-serviceaccount"]
+RENDER_PROBLEMS = ["policy-violation", "capacity-exceeded", "validator-unavailable", "validator-busy"]
 # A namespace that exists, changed under If-Match.
 CHANGE_PROBLEMS = ["object-not-found", "precondition-required", "precondition-failed"]
 
@@ -98,7 +98,11 @@ def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any])
         return request_view(repo, row)
 
 
-def _submit(c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any], justification: str | None) -> dict:
+def _submit(c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any], justification: str | None,
+            audit: tuple[str, str] | None = None) -> dict:
+    """Records the plan as a change request, with its audit event: `audit` is (action, target), by default the namespace's
+    (namespace.<action>, <cluster>/<namespace>); a write of another object of the folder names its own (story #23)."""
+    action, target = audit or (f"namespace.{plan.action}", f"{plan.cluster_id}/{plan.namespace}")
     try:
         # 429 rate-limited for the team before the request is recorded, and its token back if none is recorded (#689)
         with team_request(c, who, plan.facts.get("team")), c.db.session() as s:
@@ -107,8 +111,7 @@ def _submit(c: AppContext, who: Identity, plan: Any, key: str | None, body: dict
                                     justification=justification)
             # Kyverno's warnings on this plan, beside cmapi's refusals on the Policies tab (#302).
             record_warned(s, c, plan, row.request_id)
-            AuditRepo(s).record(who, f"namespace.{plan.action}", f"{plan.cluster_id}/{plan.namespace}",
-                                {"requestId": row.request_id, "status": row.status})
+            AuditRepo(s).record(who, action, target, {"requestId": row.request_id, "status": row.status})
             return request_view(repo, row)
     except Problem as exc:
         # Lost a race to the same key: the winner's commit is visible now, and its request is this caller's answer. So

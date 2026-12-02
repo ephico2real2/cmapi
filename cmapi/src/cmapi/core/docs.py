@@ -46,6 +46,10 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "change-pending": (409, "req-20261105-0001 holds payments-dev"),
     "namespace-exists": (409, "payments-dev is already in Git"),
     "namespace-exists-unmanaged": (409, "payments-dev exists on the cluster and is not managed by cmapi"),
+    "serviceaccount-exists": (409, "payments-deployer is already a ServiceAccount of payments-dev in Git"),
+    "serviceaccount-exists-unmanaged": (409, "payments-deployer already exists in payments-dev on CRC and cmapi does not manage "
+                                             "it"),
+    "grant-exists": (409, "payments-deployer already has ClusterRole edit through RoleBinding payments-deployer-edit"),
     "not-pending": (409, "req-20261105-0001 is synced"),
     "invalid-transition": (409, "cancel is not allowed in state merged"),
     "already-approved": (409, "This person already approved the request"),
@@ -100,7 +104,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "expiration-not-set": (422, "The namespace is permanent; use :set"),
     "expiration-already-set": (422, "Use :extend to move an existing date"),
     "namespace-protected": (422, "Protected namespaces cannot be deleted"),
-    "unknown-serviceaccount": (422, "ci-deployer is not a ServiceAccount of payments-dev"),
+    "reserved-serviceaccount": (422, "builder is made in every namespace by the platform; cmapi does not manage it. Choose "
+                                     "another name"),
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
     "on-behalf-of-required": (422, "A service client must name the person"),
     "not-eligible": (403, "Not in an approving group still needed"),
@@ -231,6 +236,7 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "folder-not-utf8": {"paths": ["clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml"]},
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
+    "grant-exists": {"grant": "payments-deployer-edit"},
     "operation-template-unknown": {"templates": ["cluster-onboard", "rebuild-verify", "reconcile", "tiers-rerender"]},
     # the instance that serves qa, from instance.yaml directory (core/config.py environment_not_served, #671)
     "environment-not-served": {"instanceUrl": "https://cmapi-staging.ephico2real.com",
@@ -374,7 +380,9 @@ class DocumentedRouter(APIRouter):
                 raise RuntimeError(f"{self.plugin} {method} {path}: route {fn.__name__} has no docstring")
             if permission:
                 desc += f"\n\n**Requires** `{permission}`."
-            op_id = f"{self.plugin}_{fn.__name__}"
+            # A plugin's name may hold "-" (sa-grants, scc-grants: docs/02's module table); an operationId is a name of
+            # code, so it takes "_" there (contract/spectral, cmapi-operation-id-of-plugin).
+            op_id = f"{self.plugin.replace('-', '_')}_{fn.__name__}"
             responses = problem_responses(codes, permission)
             x: dict[str, Any] = {"x-cmapi-permission": permission, "x-cmapi-plugin": self.plugin,
                                  "x-plugin-version": self.version, **extra}
@@ -1056,7 +1064,11 @@ def _document_retry_after(spec: dict[str, Any]) -> None:
 # The five writes whose route requires If-Match (plugins/namespaces/router.py): the change, the delete and the three
 # expiry writes. A create takes none.
 IF_MATCH_OPERATIONS = frozenset({"namespaces_update_namespace", "namespaces_delete_namespace", "namespaces_extend",
-                                 "namespaces_set_expiry", "namespaces_make_permanent"})
+                                 "namespaces_set_expiry", "namespaces_make_permanent",
+                                 # story #23: a ServiceAccount's delete, a grant's removal, a change of its metadata
+                                 "serviceaccounts_delete_serviceaccount", "sa_grants_delete_grant",
+                                 "scc_grants_delete_scc_grant", "metadata_patch_serviceaccount_metadata",
+                                 "metadata_replace_serviceaccount_metadata"})
 
 
 def _document_if_match_required(spec: dict[str, Any]) -> None:

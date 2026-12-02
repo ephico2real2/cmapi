@@ -463,7 +463,7 @@ CREATE_ANSWERS = {
     "413": ["content-too-large"],
     "429": ["rate-limited"],
     "422": ["cluster-not-writable", "environment-not-served", "plugin-disabled", "validation-failed", "policy-violation",
-            "capacity-exceeded", "identity-incomplete", "unknown-user", "unknown-serviceaccount", "reserved-namespace",
+            "capacity-exceeded", "identity-incomplete", "unknown-user", "reserved-namespace",
             "invalid-namespace-name", "expiration-not-allowed", "expiration-in-past", "on-behalf-of-not-allowed",
             "on-behalf-of-required", "placement-not-found", "placement-mismatch"],
     "502": ["git-unavailable"],
@@ -501,7 +501,7 @@ def test_revert_takes_no_namespace_lock_so_it_has_no_change_pending(spec):
 def test_a_delete_renders_nothing_and_names_no_requester(spec):
     """plan_delete runs no validator, no capacity check and no render of a namespace, and sends no onBehalfOf."""
     codes = _codes(spec, "namespaces_delete_namespace", "422") | _codes(spec, "namespaces_delete_namespace", "503")
-    assert codes.isdisjoint({"policy-violation", "capacity-exceeded", "unknown-serviceaccount", "no-change",
+    assert codes.isdisjoint({"policy-violation", "capacity-exceeded", "no-change",
                              "validator-unavailable", "validator-busy", "unknown-user", "on-behalf-of-not-allowed"})
     assert "on-behalf-of-required" in codes
 

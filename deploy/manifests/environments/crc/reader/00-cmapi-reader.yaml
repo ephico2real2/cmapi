@@ -41,6 +41,9 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io] # the same count of RoleBindings; list only, as the code never gets or watches them
     resources: [rolebindings]
     verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,
+    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name
+    verbs: [get]
   - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)
     resources: [policyreports, clusterpolicyreports]
     verbs: [get, list, watch]
