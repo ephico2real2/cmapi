@@ -164,7 +164,8 @@ def test_realm_sync_runs_and_prints_no_secret(monkeypatch, capsys):
         if "/role-mappings/" in p and m == "GET":
             return httpx.Response(200, json=[])
         if p.endswith("/roles"):
-            return httpx.Response(200, json=[{"name": n} for n in ("realm-admin", "view-users", "query-users", "cmapi-viewer", "cmapi-onboarding")])
+            return httpx.Response(200, json=[{"id": n, "name": n} for n in ("realm-admin", "view-users", "query-users", "cmapi-viewer", "cmapi-onboarding",
+                                                             "cmapi-automation")])
         if p.endswith("/groups") and m == "GET":
             return httpx.Response(200, json=[{"name": "cmapi", "id": "g"}])
         if p.endswith("/children") and m == "GET":
@@ -191,7 +192,7 @@ def test_realm_sync_runs_and_prints_no_secret(monkeypatch, capsys):
     client_put = next(json.loads(b) for m, p, b in host.calls if m == "PUT" and p.endswith("/clients/c"))
     assert client_put["directAccessGrantsEnabled"] is False and client_put["serviceAccountsEnabled"] is True
     granted = [json.loads(b) for m, p, b in host.calls if m == "POST" and p.endswith("/users/sa/role-mappings/clients/c")]
-    assert [{"name": "cmapi-onboarding"}] in granted
+    assert [{"id": "cmapi-automation", "name": "cmapi-automation"}] in granted     # the bot role (#841)
     asked = [str(r) for r in host.asked if "username=bot-user" in str(r)]
     assert asked and ("DELETE", "/admin/realms/cmapi/users/u", "") in host.calls, "bot-user is not removed"
     assert "password grant: off on each client (changed: cmapi-automation)" in out.out

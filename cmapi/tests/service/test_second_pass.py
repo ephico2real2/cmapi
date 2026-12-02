@@ -282,7 +282,7 @@ def test_an_unmanaged_namespace_at_prune_leaves_a_way_out(world):
 def test_dry_run_on_behalf_of_works(world):
     client, ctx, git, kube, validator, keys = world
     ctx.pipeline.directory = CachedDirectory(InMemoryDirectory([Person(username="jane", email="jane@ephico2real.com", sub="sub-jane")]))
-    bot = dict(roles=["cmapi-onboarding"], groups=[], sub="sub-bot")
+    bot = dict(roles=["cmapi-automation"], groups=[], sub="sub-bot")
     r = client.post("/api/v1/clusters/CRC/namespaces?dryRun=true", json={**NS, "onBehalfOf": "jane"}, headers=auth(keys, "bot-user", **bot))
     assert r.status_code == 200, r.text[:300]
     assert "sub-bot" not in r.text

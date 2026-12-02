@@ -156,7 +156,7 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
   `namespaces`, the gate of the user-defined Prometheus's `/federate` (`docs/reviews/2026-11-26-reader-thanos-baseline/README.md`).
 - **Nothing in the user-workload Prometheus.** No rule or binding of the file is in `openshift-user-workload-monitoring`, and
   the `RoleBinding` of the platform Role is namespaced to `openshift-monitoring`. `deploy/crc-proof.sh` checks it: `get` on
-  `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:233-234`).
+  `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:234-235`).
 
 **CRC differs.** The reader of CRC, `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`, is cut to what the code
 calls, and is not the baseline:
@@ -236,11 +236,11 @@ a new client kept private until its grants are checked; and the create and quota
 The reader's checks in `deploy/crc-proof.sh` are:
 
 1. Each of the three grants is allowed for the reader, with its groups and without `system:authenticated`, and by its own
-   RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:229-232`).
-2. The same `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` is refused (`:233-234`).
+   RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:230-233`).
+2. The same `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` is refused (`:234-235`).
 3. The reader discovers the Route host, and one query through it, with the options of `ThanosQuerier`, answers cleanly with a
-   positive `count(kube_resourcequota)` (`:236-264`).
-4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:265-270`).
+   positive `count(kube_resourcequota)` (`:237-265`).
+4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:266-271`).
 
 The earlier measurement of #726 is the only live evidence of a query with these grants (CRC 4.22.14); the owner has no 4.18
 cluster, so for 4.18 the sources below are the evidence.

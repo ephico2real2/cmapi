@@ -203,7 +203,7 @@ def test_a_service_or_an_automation_account_decides_nothing(rules):
     is unchanged. Before #811 the service approved, filling the request's one slot."""
     led = ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola")
     service = person("svc-reviewer", kind="service", client="svc-reviewer", groups=PROD, **APPROVER)
-    automation = person("bot-user", roles={"cmapi-onboarding", "cmapi-approver"}, groups=PROD, client="cmapi-automation")
+    automation = person("bot-user", roles={"cmapi-automation", "cmapi-approver"}, groups=PROD, client="cmapi-automation")
     for who in (service, automation):
         for verb, decide in (("approve", led.approve), ("reject", led.reject)):
             with pytest.raises(Problem) as e:
@@ -217,6 +217,14 @@ def test_a_service_or_an_automation_account_decides_nothing(rules):
     with pytest.raises(Problem) as e:
         ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola").approve(service, automated=False)
     assert e.value.code == "person-required"
+
+
+def test_a_person_with_onboarding_decides(rules):
+    """#841: cmapi-onboarding is a person's role. Before the fix it was the default automation role, so a person holding it
+    beside cmapi-approver and the approving group got 403 person-required on both verbs."""
+    kim = person("kim", roles={"cmapi-onboarding", "cmapi-approver"}, groups=PROD)
+    assert ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola").approve(kim)
+    assert ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola").reject(kim)
 
 
 def test_a_relay_that_names_a_service_is_refused(rules):

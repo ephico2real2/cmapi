@@ -145,10 +145,11 @@ say "another namespace's pod reaches an unselected pod of cmapi and is blocked f
 cleanup_probe; trap - EXIT
 
 # The automation client signs in by its service account: the client credentials grant, the secret on stdin. No password of any account.
+# Its roles are the bot role alone (#841): cmapi-onboarding beside it would be a realm the sync has not brought to the bot role.
 secret=$(oc_ get secret cmapi-keycloak -n cmapi -o 'jsonpath={.data.automationClientSecret}' | base64 -d)
 token=$(printf 'grant_type=client_credentials&client_id=cmapi-automation&scope=openid&client_secret=%s' "$secret" | c -X POST --data @- "$KC/realms/cmapi/protocol/openid-connect/token" | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])') || fail "no token for cmapi-automation"
 me=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | c --config - "$API/api/v1/me")
-printf '%s' "$me" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("proof: /api/v1/me:",d["username"],d["roles"]); sys.exit(0 if d["username"]=="cmapi-automation" and d["roles"]==["cmapi-onboarding"] else 1)' || fail "/api/v1/me"
+printf '%s' "$me" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("proof: /api/v1/me:",d["username"],d["roles"]); sys.exit(0 if d["username"]=="cmapi-automation" and d["roles"]==["cmapi-automation"] else 1)' || fail "/api/v1/me"
 # No client takes the resource owner password grant (RFC 9700, section 2.4; #181). The one confidential client that had it must answer
 # unauthorized_client, which Keycloak decides before it reads the account: so the name is of no account, and the password is not a password.
 refused=$(printf 'grant_type=password&client_id=cmapi-automation&username=no-such-account&password=not-a-password&scope=openid&client_secret=%s' "$secret" | c -X POST --data @- "$KC/realms/cmapi/protocol/openid-connect/token" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("error"))') || fail "the token endpoint did not answer the password grant"

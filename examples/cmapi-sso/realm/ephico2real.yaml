@@ -69,12 +69,16 @@ clientScopes:
 # the directory's admin client cmapi-directory holds realm-management view-users and query-users only
 
 # Access additions: roles gate the API (config/authz-roles.yaml); no team or namespace-name scoping.
-# The built-in client roles exist on every instance client; cmapi-onboarding may create namespaces only.
+# The built-in client roles exist on every instance client; cmapi-onboarding may create namespaces only. cmapi-automation,
+# the bot role, carries onboarding's permissions and goes only to the service accounts of automation clients (#841). It is a
+# client role of the instance client, so it does not clash with the client cmapi-automation: Keycloak gives each client its
+# own namespace of roles.
 roles:
   client:
     cmapi-nonprod: &cmapi-roles
       - {name: cmapi-viewer}
-      - {name: cmapi-onboarding, description: "Create namespaces only. For people and automation clients"}
+      - {name: cmapi-onboarding, description: "Create namespaces only. For people"}
+      - {name: cmapi-automation, description: "The bot role: onboarding's permissions, for the service accounts of automation clients only"}
       - {name: cmapi-requester}
       - {name: cmapi-approver}
       - {name: cmapi-operator}
@@ -91,10 +95,11 @@ groups:
       - name: app-cmapi-rbac-requester
         clientRoles: {cmapi-nonprod: [cmapi-requester], cmapi-staging: [cmapi-requester], cmapi-prod: [cmapi-requester]}
 # The service account of the automation client, for an AI agent or a script. It needs no employee ID because
-# it is a service client, and it holds an automation role (instance.yaml identity.automationRoles). The client
-# secret lives in a vault, never in this file. Give it cmapi-onboarding only on the instances where it may onboard.
+# it is a service client, and it holds the bot role cmapi-automation (instance.yaml identity.automationRoles). The client
+# secret lives in a vault, never in this file. Give it the bot role only on the instances where it may onboard; a person
+# never holds it. Each pipeline client's service account (svc-{team}-{purpose}) holds the bot role too, beside its own.
 users:
   - username: service-account-cmapi-automation
     enabled: true
     serviceAccountClientId: cmapi-automation
-    clientRoles: {cmapi-nonprod: [cmapi-onboarding]}
+    clientRoles: {cmapi-nonprod: [cmapi-automation]}

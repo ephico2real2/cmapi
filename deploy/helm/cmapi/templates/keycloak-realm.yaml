@@ -7,15 +7,18 @@ shared instance's master credential. Secrets are placeholders read from Secret c
 in the same namespace (templates/secrets.yaml).
 
 Content mirrors examples/cmapi-sso/realm/ephico2real.yaml and the clients in docs/02:
-  <audience>        the resource client that owns the eight client roles (the audience)
+  <audience>        the resource client that owns the nine client roles (the audience)
   cmapi-portal      public, Authorization Code + PKCE S256
   cmapi-docs        public, PKCE, for Swagger UI's Authorize button
   cmapi-cli         public, Device Authorization Grant, offline_access optional
-  cmapi-automation  confidential, service account with cmapi-onboarding: an AI agent or a script signs in with the
-                    client credentials grant. No client takes the password grant (RFC 9700, section 2.4; #181)
-  svc-payments-ci   confidential, service account, the example pipeline client
+  cmapi-automation  confidential, service account with the bot role cmapi-automation (#841): an AI agent or a script
+                    signs in with the client credentials grant. No client takes the password grant (RFC 9700, section 2.4; #181)
+  svc-payments-ci   confidential, service account with the bot role, the example pipeline client
   cmapi-directory   confidential, realm-management view-users and query-users only
   cmapi-realm-admin confidential, realm-management realm-admin: the sync Job's identity
+The bot role cmapi-automation is a client role of <audience>, granted only to the two bot clients' service accounts.
+Keycloak keeps a client's roles in that client's own namespace, apart from client IDs, so it does not clash with the
+client cmapi-automation (#841).
 Each client that gets a token for cmapi has access.token.header.type.rfc9068, so the token's JOSE header says
 typ: at+jwt (RFC 9068), which core/auth.py requires (#184).
 The cmapi-identity scope adds employee_id, middle_name and the group paths; cmapi-audience adds
@@ -133,7 +136,8 @@ spec:
       client:
         {{ $aud }}:
           - {name: cmapi-viewer, description: "clusters:read, objects:read, capacity:read, requests:read"}
-          - {name: cmapi-onboarding, description: "Create namespaces only. For people and automation clients"}
+          - {name: cmapi-onboarding, description: "Create namespaces only. For people"}
+          - {name: cmapi-automation, description: "The bot role: onboarding's permissions, for the service accounts of automation clients only"}
           - {name: cmapi-requester, description: "Onboarding plus change and delete, quotas, service accounts and grants"}
           - {name: cmapi-approver, description: "requests:approve and requests:reject"}
           - {name: cmapi-operator, description: "Requester plus retry, adoption, reports and operations"}
@@ -190,7 +194,7 @@ spec:
         name: "Automation (an AI agent or a script), by its service account"
         enabled: true
         # Client credentials (RFC 6749, section 4.4): the automation holds the secret of this client and no password
-        # of any account. Its service account has cmapi-onboarding, which is an automation role of instance.yaml.
+        # of any account. Its service account has the bot role cmapi-automation, the automation role of instance.yaml (#841).
         publicClient: false
         secret: "${CMAPI_AUTOMATION_SECRET}"
         standardFlowEnabled: false
@@ -240,7 +244,11 @@ spec:
       - username: service-account-cmapi-automation
         enabled: true
         serviceAccountClientId: cmapi-automation
-        clientRoles: { {{ $aud | quote }}: [cmapi-onboarding] }
+        clientRoles: { {{ $aud | quote }}: [cmapi-automation] }
+      - username: service-account-svc-payments-ci
+        enabled: true
+        serviceAccountClientId: svc-payments-ci
+        clientRoles: { {{ $aud | quote }}: [cmapi-automation] }
     groups:
       - name: cmapi
         path: /cmapi

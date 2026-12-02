@@ -22,7 +22,7 @@ instance:
     cacheSeconds: 900
     requireEmployeeId: true
     requireOnBehalfOf: false         # bots (service-account clients) may request in their own name
-    automationRoles: [cmapi-onboarding]   # accounts with these roles need no employee ID (bot-user)
+    automationRoles: [cmapi-automation]   # the bot role (#841): its holders need no employee ID (bot-user); people never hold it
     groupPath: /cmapi/cmapi-{name}   # keycloak_setup.py's groups: this local demo keeps the names its transcript shows
     # clientOwners: {svc-payments-ci: [ola]}   # who owns a service client: never decides what it sends (docs/18, #789)
   git:

@@ -62,13 +62,13 @@ def test_the_requester_sees_it_where_the_rule_allows_self_approval(world):
 
 
 def test_the_submitter_does_not_see_what_it_filed_for_someone(world):
-    """bot-user files for jane as an automation account. Once the instance no longer counts cmapi-onboarding as automation,
+    """bot-user files for jane as an automation account. Once the instance no longer counts its bot role (cmapi-automation, #841) as automation,
     bot-user is a person, and :approve refuses it as the submitter: 409 self-approval."""
     client, ctx, git, kube, validator, keys = world
     strict(ctx)
     ctx.pipeline.directory = CachedDirectory(InMemoryDirectory([Person(username="jane", email="jane@ephico2real.com",
                                                                        sub="sub-jane")]))
-    bot = dict(roles=["cmapi-onboarding", "cmapi-approver"], groups=[PLATFORM], sub="sub-bot", employee_id=None,
+    bot = dict(roles=["cmapi-automation", "cmapi-approver"], groups=[PLATFORM], sub="sub-bot", employee_id=None,
                client="cmapi-automation")
     rid = pending(client, keys, who=("bot-user", bot), onBehalfOf="jane")
     ctx.cfg.raw_instance["instance"].setdefault("identity", {})["automationRoles"] = ["cmapi-agent"]

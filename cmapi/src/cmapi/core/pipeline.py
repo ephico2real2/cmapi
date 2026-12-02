@@ -36,7 +36,7 @@ from cmapi.core.etag import if_match_tags
 from cmapi.core.git.base import GitUnavailable, HostGitProvider, NotUtf8
 from cmapi.core.git.workspace import BRANCH_PREFIX
 from cmapi.core.identity.checks import Requester, add_client_owners, public_record, resolve_requester, sends_as_client
-from cmapi.core.identity.claims import EXPIRY_NAME, Identity, label_value_of
+from cmapi.core.identity.claims import EXPIRY_NAME, Identity, automation_roles_of, label_value_of
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.lifecycle import Event as E
@@ -201,7 +201,7 @@ class Pipeline:
         try:
             requester = resolve_requester(who, on_behalf_of, self.directory, self.identity.get("requireEmployeeId", True),
                                           self.identity.get("requireOnBehalfOf", False),
-                                          self.identity.get("automationRoles", ["cmapi-onboarding"]))
+                                          automation_roles_of(self.identity))
         except DirectoryUnavailable as exc:
             raise directory_unavailable(exc) from exc
         return self.with_client_owners(requester, warn=bool(on_behalf_of))
@@ -213,7 +213,7 @@ class Pipeline:
         for the original requester, whom the reverted request names, so identity.requireOnBehalfOf is met and no directory
         is read for a person. Then its client's owners, as when a client files a request (with_client_owners)."""
         requester = resolve_requester(who, None, None, self.identity.get("requireEmployeeId", True), False,
-                                      self.identity.get("automationRoles", ["cmapi-onboarding"]))
+                                      automation_roles_of(self.identity))
         return self.with_client_owners(requester, warn=warn)
 
     def with_client_owners(self, requester: Requester, *, warn: bool = False) -> Requester:

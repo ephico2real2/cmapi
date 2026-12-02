@@ -19,7 +19,7 @@ CLUSTER=existing ./run.sh        # the cluster your kubeconfig points at
 | --- | --- | --- |
 | Identity | Keycloak 26, realm `ephico2real` built by `keycloak_setup.py` | Same realm, LDAP-federated users |
 | Access | Keycloak client roles → permissions in `config/authz-roles.yaml`; no team or namespace-name scoping | Same |
-| Automation | `bot-user`, a local Keycloak account holding `cmapi-onboarding` (create only), signing in through `cmapi-automation` | Same, password in a vault, or a service-account client |
+| Automation | `bot-user`, a local Keycloak account holding the bot role `cmapi-automation` (onboarding's permissions: create only), signing in through the client `cmapi-automation` | Same, password in a vault, or a service-account client |
 | Tokens | Verified offline against the realm's JWKS, audience `cmapi-nonprod` | Same |
 | Directory | `core/identity/keycloak_admin.py` against the admin API as `cmapi-directory` | Same |
 | Git | A local bare repository; a bot PR is a branch; the bot merges `--no-ff` against the expected head | GitHub or GitLab REST |

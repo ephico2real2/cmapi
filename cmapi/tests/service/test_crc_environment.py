@@ -65,7 +65,7 @@ def crc(tmp_path, fresh_db, keys, monkeypatch):
     ctx.registry.cache("CRC").wait_ready(5)
     ctx.deliverer_factory = lambda cid: kube
     ctx.auth = Authenticator(ISSUER, AUDIENCE, Jwks(ISSUER, env["CMAPI_OIDC_JWKS_URL"], fetch=lambda url: [keys.jwk]))
-    bot = {"Authorization": "Bearer " + keys.token("bot-user", roles=["cmapi-onboarding"], employee_id=None, iss=ISSUER, aud=AUDIENCE, client="cmapi-automation")}
+    bot = {"Authorization": "Bearer " + keys.token("bot-user", roles=["cmapi-automation"], employee_id=None, iss=ISSUER, aud=AUDIENCE, client="cmapi-automation")}
     with TestClient(create_app(settings, ctx)) as client:
         yield client, ctx, bot, git, kube, built
     ctx.registry.stop()

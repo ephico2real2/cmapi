@@ -497,7 +497,18 @@ def test_crc_realm_takes_a_password_through_no_client_and_limits_guesses():
     auto = next(c for c in realm["clients"] if c["clientId"] == "cmapi-automation")
     assert auto["serviceAccountsEnabled"] is True and auto["publicClient"] is False and auto["standardFlowEnabled"] is False
     account = next(u for u in realm["users"] if u.get("serviceAccountClientId") == "cmapi-automation")
-    assert account["clientRoles"] == {"cmapi-nonprod": ["cmapi-onboarding"]}
+    assert account["clientRoles"] == {"cmapi-nonprod": ["cmapi-automation"]}
+    # #841: the bot role is a client role of the instance client, held by the automation clients' service accounts and by no
+    # group, and the instance names it as its automation role.
+    roles = [r["name"] for r in realm["roles"]["client"]["cmapi-nonprod"]]
+    assert "cmapi-automation" in roles and "cmapi-onboarding" in roles
+    bots = {u["serviceAccountClientId"]: u["clientRoles"] for u in realm["users"] if "serviceAccountClientId" in u}
+    assert bots["svc-payments-ci"] == {"cmapi-nonprod": ["cmapi-automation"]}
+    assert all("cmapi-automation" not in g["clientRoles"]["cmapi-nonprod"] for g in realm_groups())
+    holders = [u for u in realm["users"] if "cmapi-automation" in (u.get("clientRoles") or {}).get("cmapi-nonprod", [])]
+    assert all(u["username"].startswith("service-account-") for u in holders), "a person holds the bot role"
+    identity = yaml.safe_load(config_file("crc", "instance.yaml"))["instance"]["identity"]
+    assert identity["automationRoles"] == ["cmapi-automation"]
     assert [u["username"] for u in realm["users"] if "serviceAccountClientId" not in u] == [], "a local account in the import"
 
 

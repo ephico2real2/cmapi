@@ -194,6 +194,19 @@ def _instance_with(tmp_path, group_path):
     return load_instance(tmp_path, EX / "cluster-configs/policies/metadata-keys.yaml")
 
 
+@pytest.mark.parametrize("invalid", ["cmapi-automation", None, {"custom": True}, [None], [" "]])
+def test_automation_roles_that_are_not_a_list_of_names_stop_the_instance(tmp_path, invalid):
+    """#841. Before the fix each of these loaded: the text was read as one role for each letter, so a bot with the bot role
+    was a person, and null failed inside the first request."""
+    _instance_with(tmp_path, None)
+    path = tmp_path / "instance.yaml"
+    doc = yaml.safe_load(path.read_text())
+    doc["instance"]["identity"]["automationRoles"] = invalid
+    path.write_text(yaml.safe_dump(doc))
+    with pytest.raises(ConfigError, match="identity.automationRoles"):
+        load_instance(tmp_path, EX / "cluster-configs/policies/metadata-keys.yaml")
+
+
 def test_group_path_comes_from_the_instance(tmp_path):
     assert _instance_with(tmp_path, None).approvals.group_path == "/cmapi/app-cmapi-rbac-{name}"
     assert _instance_with(tmp_path, "/corp/{name}").approvals.group_path == "/corp/{name}"
