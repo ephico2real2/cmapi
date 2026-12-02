@@ -64,7 +64,7 @@ def list_requests(
                          open_=None if state is None else state == "open")
         if approver == "me":
             automated = _automated(c, who)
-            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and not automated
+            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and not automated and who.named
                     and _can_still_approve(repo, r, who)]
         if q:
             t = q.lower()

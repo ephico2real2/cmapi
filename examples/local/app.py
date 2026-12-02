@@ -424,7 +424,7 @@ def list_requests(status: str | None = None, approver: str | None = None, who: I
     rows = [r.view() for r in REQS.values() if status is None or (r.state and r.state.value == status)]
     if approver == "me":            # what the caller can still decide: nothing for a service or an automation account (#811)
         rows = [x for x in rows if x["approval"] and x["approval"]["remaining"] and not is_automated(who, automation_roles())
-                and any(f"/cmapi/cmapi-{s['group']}" in who.groups for s in x["approval"]["remaining"])]
+                and who.named and any(f"/cmapi/cmapi-{s['group']}" in who.groups for s in x["approval"]["remaining"])]
     return {"items": sorted(rows, key=lambda x: x["requestId"], reverse=True)}
 
 

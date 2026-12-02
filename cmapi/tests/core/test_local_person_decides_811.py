@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cmapi.core.approvals import ApprovalLedger, Requirement, Slot
+from cmapi.core.identity.claims import Identity
 from conftest import person
 from test_local_dry_run_613 import local  # noqa: F401 - a fixture
 
@@ -58,3 +59,17 @@ def test_the_local_reject_takes_the_checks_of_an_approval(local, pending):  # no
     assert pending.state == local.S.PENDING_APPROVAL
     r = as_(local, AMY).post(f"/api/v1/requests/{pending.id}:reject", json={"comment": "too big"})
     assert (r.status_code, r.json()["status"]) == (200, "rejected"), r.text
+
+
+def test_a_token_that_names_no_person_decides_nothing(local, pending):  # noqa: F811
+    """A client-credentials token of a client without Keycloak's `profile` scope has no preferred_username: it reads as kind
+    user, with the service account's roles and groups. Before the review fix of #826 it approved here."""
+    unnamed = Identity.from_claims({"sub": "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11", "azp": "svc-reviewer", "groups": [PLATFORM],
+                                    "resource_access": {"cmapi-nonprod": {"roles": ["cmapi-approver"]}}}, "cmapi-nonprod")
+    assert unnamed.kind == "user"
+    client = as_(local, unnamed)
+    for verb, body in (("approve", {}), ("reject", {"comment": "no"})):
+        r = client.post(f"/api/v1/requests/{pending.id}:{verb}", json=body)
+        assert (r.status_code, r.json().get("code")) == (403, "person-required"), (verb, r.text)
+    assert pending.state == local.S.PENDING_APPROVAL and pending.ledger.entries == [] and pending.events == []
+    assert client.get("/api/v1/requests?approver=me").json()["items"] == []

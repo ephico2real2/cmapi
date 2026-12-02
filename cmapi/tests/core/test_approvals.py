@@ -229,6 +229,38 @@ def test_a_relay_that_names_a_service_is_refused(rules):
     assert e.value.code == "person-required" and led.entries == []
 
 
+# The claims that Keycloak 26.6.4 writes on the client-credentials grant for a client without the `profile` client scope, which
+# holds the preferred_username mapper: `sub` is the service account's user ID and `azp` the client (TokenManager.initToken), the
+# roles and the groups are the service account's own, and no claim says it is a service account.
+UNNAMED = {"sub": "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11", "azp": "svc-reviewer", "typ": "Bearer", "groups": sorted(PROD),
+           "resource_access": {"cmapi-nonprod": {"roles": ["cmapi-approver"]}}}
+
+
+def test_a_token_that_names_no_person_decides_nothing(rules):
+    """Reviewer 1's finding on #826: the token above reads as kind user, so before the fix it approved and rejected. It is
+    refused whatever the route passes, as a service client is, and it gets none of a service's rights."""
+    from cmapi.core.identity.claims import Identity, is_automated
+    unnamed = Identity.from_claims(UNNAMED, "cmapi-nonprod")
+    assert (unnamed.kind, unnamed.username) == ("user", unnamed.sub) and not is_automated(unnamed)
+    led = ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola")
+    for verb, decide in (("approve", led.approve), ("reject", led.reject)):
+        for automated in (None, False):
+            with pytest.raises(Problem) as e:
+                decide(unnamed, automated=automated)
+            assert (e.value.status, e.value.code) == (403, "person-required"), (verb, automated)
+            assert f"cannot {verb}" in e.value.detail and "preferred_username" in e.value.detail
+    assert led.entries == [] and not led.met
+    # A relay cannot name it either, and the same subject with a name is a person, in a client of any name.
+    relay = person("svc-servicenow", kind="service", client="svc-servicenow", roles={"cmapi-approval-relay"})
+    with pytest.raises(Problem) as e:
+        led.approve(unnamed, relay=relay)
+    assert e.value.code == "person-required" and led.entries == []
+    for blank in ("", "  "):
+        assert not Identity.from_claims({**UNNAMED, "preferred_username": blank}, "cmapi-nonprod").named
+    amy = Identity.from_claims({**UNNAMED, "preferred_username": "amy", "azp": "portal-of-another-name"}, "cmapi-nonprod")
+    assert amy.named and led.approve(amy)
+
+
 # ---- regressions from the code review
 def test_sensitive_key_adds_platform_leads_and_blocks_auto(rules):
     f = facts(plugin="metadata", action="patch", keyClasses=["team"], sensitiveKeyChanged=True)

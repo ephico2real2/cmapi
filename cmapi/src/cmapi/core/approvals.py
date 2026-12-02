@@ -391,7 +391,7 @@ class ApprovalLedger:
         permitted / relay_permitted: whether the instance's role policy grants requests:approve (in
         this request's environment) and approvals:relay. None falls back to the built-in roles.
         automated: whether the instance counts the approver as an automation account (identity.automationRoles); None falls
-        back to the default roles. A service client is refused whatever it says (#811).
+        back to the default roles. A service client, or a token that names no person, is refused whatever it says (#811).
         """
         if relay is not None:
             ok = relay_permitted if relay_permitted is not None else "approvals:relay" in builtin_permissions(relay)
@@ -431,6 +431,11 @@ class ApprovalLedger:
         if person.kind == "service" or (automated if automated is not None else is_automated(person)):
             raise Problem.forbidden(f"A person decides a request with their own token: {person.username} is a service client "
                                     f"or an automation account, and cannot {verb} it", code="person-required")
+        # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without
+        # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.
+        if not person.named:
+            raise Problem.forbidden(f"A person decides a request with their own token: this token names no person (it has "
+                                    f"no preferred_username claim), and cannot {verb} it", code="person-required")
         if person.sub in {e["sub"] for e in self.entries}:
             raise Problem.conflict("already-approved", "This person already approved the request"
                                    + ("" if verb == "approve" else ", and a person decides a request once"))

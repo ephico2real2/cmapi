@@ -50,6 +50,8 @@ class Identity:
     employee_id: str | None = None
     roles: frozenset[str] = frozenset()
     groups: frozenset[str] = frozenset()
+    # False for a token with no preferred_username (from_claims): it names no person, so it decides no request (#811).
+    named: bool = True
 
     @property
     def label_value(self) -> str:
@@ -81,6 +83,9 @@ class Identity:
             employee_id=claims.get("employee_id"),
             roles=frozenset(roles),
             groups=frozenset(claims.get("groups", [])),
+            # Keycloak writes preferred_username from the `profile` client scope. Without that scope a client-credentials
+            # token has only `sub` (the service account's user ID) and `azp`: it reads as kind user, and names nobody.
+            named=bool(str(claims.get("preferred_username") or "").strip()),
         )
 
 

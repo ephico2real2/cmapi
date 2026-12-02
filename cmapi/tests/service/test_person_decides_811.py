@@ -13,8 +13,13 @@ tested in tests/core/test_approvals.py. The decision and its sources: docs/revie
 """
 from __future__ import annotations
 
+import time
+import uuid
+
+import jwt
 import pytest
 
+from conftest import AUDIENCE, ISSUER
 from test_flow import AMY, auth
 from test_reject_decision_779_780 import PLATFORM, pending, recorded, status
 
@@ -78,3 +83,35 @@ def test_approver_me_lists_nothing_for_a_service(world):
         r = client.get(url, headers=auth(keys, who[0], **who[1]))
         assert r.status_code == 200 and r.json()["items"] == [], (who[0], r.text)
     assert [x["requestId"] for x in client.get(url, headers=auth(keys, "amy", **AMY)).json()["items"]] == [rid]
+
+
+def unnamed(keys) -> dict[str, str]:
+    """A signed access token with the claims that Keycloak 26.6.4 writes on the client-credentials grant for a client without
+    the `profile` client scope, which holds the preferred_username mapper: `sub` is the service account's user ID, `azp` is
+    the client (TokenManager.initToken), and the roles and groups are the service account's own. No claim names the account
+    or says it is a service account, so cmapi reads it as kind user (docs/reviews/2026-12-01-issue-811/README.md)."""
+    now = int(time.time())
+    claims = {"iss": ISSUER, "aud": [AUDIENCE], "sub": "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11", "azp": "svc-reviewer",
+              "typ": "Bearer", "iat": now, "exp": now + 300, "groups": [PLATFORM],
+              "resource_access": {AUDIENCE: {"roles": ["cmapi-approver"]}}}
+    token = jwt.encode(claims, keys.pem, algorithm="RS256", headers={"kid": keys.kid, "typ": "at+jwt"})
+    return {"Authorization": f"Bearer {token}", "Idempotency-Key": str(uuid.uuid4())}
+
+
+def test_a_token_that_names_no_person_cannot_approve_or_reject(world):
+    """Reviewer 1's finding on #826. Before the fix `:approve` answered 200 for this token and wrote its approvals row. The
+    token still signs in and reads, as before: only a decision asks for a named person."""
+    client, ctx, git, kube, validator, keys = world
+    rid = pending(client, keys)
+    before = recorded(ctx, rid)
+    me = client.get("/api/v1/me", headers=unnamed(keys))
+    assert (me.status_code, me.json()["kind"], me.json()["username"]) == (200, "user", "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11")
+    for verb in ("approve", "reject"):
+        r = client.post(f"/api/v1/requests/{rid}:{verb}", json={"comment": "decided by a tool"}, headers=unnamed(keys))
+        assert (r.status_code, r.json().get("code")) == (403, "person-required"), (verb, r.text)
+        assert f"cannot {verb}" in r.json()["detail"] and "preferred_username" in r.json()["detail"], r.text
+        assert recorded(ctx, rid) == before and status(client, keys, rid) == "pending_approval", verb
+    r = client.get("/api/v1/requests?status=pending_approval&approver=me", headers=unnamed(keys))
+    assert r.status_code == 200 and r.json()["items"] == [], r.text
+    r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, "amy", **AMY))
+    assert (r.status_code, r.json()["status"]) == (200, "approved"), r.text
