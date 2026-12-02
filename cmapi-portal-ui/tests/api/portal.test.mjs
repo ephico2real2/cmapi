@@ -4892,10 +4892,23 @@ try {
   // the value went into the key and the byte summary never said 36. Here the page's frames are held back and released
   // between those two steps of a fill, so a focus put off to a frame lands exactly there.
   await check("668 + Add gives the new row's key the focus before the click returns: a late frame cannot move the focus under the typing (New namespace, Namespaces)", async () => {
+    // Held frames get their own negative handles, so a cancel during the hold is honoured and never meets a native handle.
     const holdFrames = (page) => page.evaluate(() => {
-      const held = [], raf = window.requestAnimationFrame;
-      window.requestAnimationFrame = (callback) => held.push(callback);
-      window.releaseFrames = () => { window.requestAnimationFrame = raf; for (const callback of held.splice(0)) callback(performance.now()); };
+      const request = window.requestAnimationFrame, cancel = window.cancelAnimationFrame;
+      const held = new Map();
+      let next = -1;
+      window.requestAnimationFrame = (callback) => { const id = next--; held.set(id, callback); return id; };
+      window.cancelAnimationFrame = (id) => { if (id < 0) held.delete(id); else cancel.call(window, id); };
+      window.releaseFrames = () => {
+        window.requestAnimationFrame = request;
+        const now = performance.now();
+        try {
+          for (const [id, callback] of held) { held.delete(id); callback.call(window, now); }
+        } finally {
+          window.cancelAnimationFrame = cancel;
+          delete window.releaseFrames;
+        }
+      };
     });
     /** A fill whose two steps have the held frames run between them. */
     const fillAcrossAFrame = async (page, input, text) => {
@@ -4915,6 +4928,15 @@ try {
           await openNamespace(page);
           await panel(page).getByRole("button", { name: /^Add labels and annotations \(optional\)/ }).click();
         }
+        // The stub itself: a frame cancelled during the hold does not run when the frames are released.
+        await holdFrames(page);
+        assert.deepEqual(await page.evaluate(() => {
+          const calls = [];
+          cancelAnimationFrame(requestAnimationFrame(() => calls.push("cancelled")));
+          requestAnimationFrame(() => calls.push("live"));
+          window.releaseFrames();
+          return calls;
+        }), ["live"], `${tab}: the frame stub honours a cancel`);
         await holdFrames(page);
         await panel(page).getByRole("button", { name: "+ Add annotation" }).click();
         const key = page.getByLabel("Key of additional annotation 1"), value = page.getByLabel("Value of additional annotation 1");

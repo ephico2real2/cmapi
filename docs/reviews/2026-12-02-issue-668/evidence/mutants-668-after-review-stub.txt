@@ -1,0 +1,4 @@
+baseline: passes
+killed 668: the helper puts the focus off to the next frame: AssertionError [ERR_ASSERTION]: New namespace: the new row's key has the focus when the click returns, with no frame run
+killed 668: New namespace's + Add puts the focus off to the next frame: AssertionError [ERR_ASSERTION]: New namespace: the new row's key has the focus when the click returns, with no frame run
+killed 668: Namespaces' + Add puts the focus off to the next frame: AssertionError [ERR_ASSERTION]: Namespaces: the new row's key has the focus when the click returns, with no frame run
