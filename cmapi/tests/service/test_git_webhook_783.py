@@ -489,3 +489,18 @@ def test_the_chart_mounts_the_secret_optional_and_writes_it_only_when_asked(tmp_
                 if d["kind"] == "Secret" and d["metadata"]["name"] == "cmapi-git-webhook"]
     assert secret["metadata"]["annotations"]["helm.sh/resource-policy"] == "keep", "an uninstall keeps what the host holds"
     assert len(base64.b64decode(secret["data"]["secret"])) == 48
+
+
+def test_pull_request_delivery_hastens_a_waiting_merge_recheck(hooked):
+    client, ctx, git, kube, validator, keys = hooked
+    rid, branch = waiting_request(client, ctx, git, keys)
+    with ctx.db.session() as s:
+        jobs = JobRepo(s)
+        jobs.done(jobs.pending("pr_checks", rid))
+        jid = jobs.enqueue("merge_recheck", request_id=rid, delay=405).job_id
+    body = body_of(git, "pull_request", branch, "closed")
+    assert post(client, body, "pull_request", "merge-read").json()["outcome"] == "queued"
+    with ctx.db.session() as s:
+        assert s.get(JobRow, jid).run_after <= utcnow()
+    assert "merge recheck" in events(ctx, rid, "git_webhook")[0].note
+    assert post(client, body, "pull_request", "merge-read").json()["outcome"] == "duplicate"

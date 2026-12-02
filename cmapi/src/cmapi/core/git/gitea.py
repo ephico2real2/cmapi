@@ -213,31 +213,74 @@ class GiteaProvider(HostGitProvider):
         r = self._call("delete_branch", "DELETE", f"{self._repo()}/branches/{quote(branch)}", ok=(204, 404))
         return r.status_code in (204, 404)
 
-    def _list_pages(self, operation: str, resource: str, **filters: str) -> Iterator[dict[str, Any]]:
+    def _list_page(self, operation: str, resource: str, page: int, filters: Mapping[str, str]) -> tuple[list[dict[str, Any]], bool]:
         path = f"{self._repo()}/{resource}"
+        response = self._call(operation, "GET", path, params={**filters, "limit": 50, "page": page})
+        if response.status_code != 200:
+            raise GitUnavailable(f"{operation}: GET {path} page {page}: HTTP {response.status_code}")
+        # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
+        # submit numbers from (#797).
+        try:
+            entries = response.json()
+        except ValueError as exc:
+            raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not JSON") from exc
+        if not isinstance(entries, list):
+            raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+        return entries, "next" in response.links
+
+    def _list_pages(self, operation: str, resource: str, **filters: str) -> Iterator[dict[str, Any]]:
         for page in count(1):
-            response = self._call(operation, "GET", path, params={**filters, "limit": 50, "page": page})
-            if response.status_code != 200:
-                raise GitUnavailable(f"{operation}: GET {path} page {page}: HTTP {response.status_code}")
-            # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
-            # submit numbers from (#797).
-            try:
-                entries = response.json()
-            except ValueError as exc:
-                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not JSON") from exc
-            if not isinstance(entries, list):
-                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+            entries, more = self._list_page(operation, resource, page, filters)
             yield from entries
-            if "next" not in response.links:
+            if not more:
                 return
+
+    def _pr_history(self) -> Iterator[dict[str, Any]]:
+        # After fetching the next offset, verify the preceding boundary before trusting the join.
+        # Restart once on drift. Retain PRs already observed, including one deleted during this read.
+        filters = {"state": "all"}
+        seen: set[int] = set()
+        for _ in range(2):
+            previous_numbers: list[int] = []
+            for page in count(1):
+                entries, more = self._list_page("pr_list", "pulls", page, filters)
+                if page > 1:
+                    previous, _ = self._list_page("pr_list", "pulls", page - 1, filters)
+                    if [self._pr_number(entry) for entry in previous] != previous_numbers:
+                        break
+                previous_numbers = []
+                for entry in entries:
+                    number = self._pr_number(entry)
+                    previous_numbers.append(number)
+                    if number not in seen:
+                        seen.add(number)
+                        yield entry
+                if not more:
+                    return
+        raise GitUnavailable("pr_list: the PR list changed repeatedly during pagination")
+
+    @staticmethod
+    def _pr_number(entry: Any) -> int:
+        if not isinstance(entry, dict) or type(entry.get("number")) is not int:
+            raise GitUnavailable("pr_list: an entry has no PR number")
+        return entry["number"]
 
     def list_open(self, prefix: str) -> list[PrRef]:
         return [self._pr_ref(p) for p in self._list_pages("find_pr", "pulls", state="open")
-                if p["head"]["ref"].startswith(prefix)]
+                if p["head"]["label"].startswith(prefix)]
 
     def list_branches(self, prefix: str) -> dict[str, str]:
-        return {b["name"]: b["commit"]["id"] for b in self._list_pages("branches", "branches")
-                if b["name"].startswith(prefix)}
+        branches = {}
+        for entry in self._list_pages("branches", "branches"):
+            try:
+                name, sha = entry["name"], entry["commit"]["id"]
+            except (KeyError, TypeError) as exc:
+                raise GitUnavailable("branches: an entry lacks a branch name or commit ID") from exc
+            if not isinstance(name, str) or not name or not isinstance(sha, str) or not sha:
+                raise GitUnavailable("branches: an entry has an invalid branch name or commit ID")
+            if name.startswith(prefix):
+                branches[name] = sha
+        return branches
 
     def pr_branches(self, prefix: str, since: datetime) -> set[str]:
         """Gitea 1.25 offers sort values oldest, recentupdate, recentclose, leastupdate, mostcomment, leastcomment and priority,
@@ -250,7 +293,7 @@ class GiteaProvider(HostGitProvider):
         there ("if exist { apiPullRequest.Head.Ref = pr.HeadBranch }", services/convert/pull.go, ToAPIPullRequests,
         release/v1.25, fetched 2026-12-02). git_cleanup deletes the branch of every request that ended, so ref would name
         none of the IDs this list is read for. An AGit PR has no branch and an empty label."""
-        return heads_created_since(self._list_pages("pr_list", "pulls", state="all"), prefix, since, "pr_list",
+        return heads_created_since(self._pr_history(), prefix, since, "pr_list",
                                    repository=self.repository, branch_field="label")
 
     def branch_time(self, sha: str) -> int:
@@ -279,7 +322,7 @@ class GiteaProvider(HostGitProvider):
 
     def _pr_ref(self, p: Mapping[str, Any]) -> PrRef:
         return PrRef(number=p["number"], url=p.get("html_url") or f"{self.web_url}/{self.repository}/pulls/{p['number']}",
-                     branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
+                     branch=p["head"]["label"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
         """The open PR from branch into the default branch, on any page (#812). Gitea keeps one open PR per head repository,
@@ -289,7 +332,7 @@ class GiteaProvider(HostGitProvider):
         of the pull request"); each answer is checked again for a host that ignores it. The list has no head filter, so the
         source repository is checked too (_is_branch_pr)."""
         for p in self._list_pages("find_pr", "pulls", state="open", base_branch=self.default_branch):
-            if self._is_branch_pr(p, branch):
+            if self._is_branch_pr(p, branch, branch_field="label"):
                 return self._pr_ref(p)
         return None
 

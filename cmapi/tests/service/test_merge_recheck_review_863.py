@@ -185,3 +185,11 @@ def test_after_a_retry_the_new_prs_merge_writes_its_own_merge_started(layer, mon
     host["busy"] = False
     drive(w.ctx)
     assert w.view(rid)["status"] == "merged" and w.host.prs[2]["merged"] and len(w.host.merges) == 1, notes(w, rid)
+
+
+def test_worker_job_table_includes_merge_recheck():
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[3] / "docs" / "02-technical-design-v2.md"
+    table = guide.read_text().split("| Job | Trigger | Does | Phase |", 1)[1].split("\n\n", 1)[0]
+    assert any(line.startswith(r"| merge\_recheck |") for line in table.splitlines())

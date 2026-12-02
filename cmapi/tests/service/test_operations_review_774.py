@@ -250,7 +250,7 @@ def test_reconcile_reads_later_gitea_result_pages(monkeypatch):
         number = params.get("page", 1)
         branch = "main" if number == 1 else name
         row = ({"name": branch, "commit": {"id": "sha"}} if path.endswith("/branches") else
-               {"number": 5, "head": {"ref": branch, "sha": "sha"}})
+               {"number": 5, "head": {"ref": branch, "label": branch, "sha": "sha"}})
         return httpx.Response(200, headers={"Link": '</more>; rel="next"'} if number == 1 else {}, json=[row])
 
     monkeypatch.setattr(git, "_call", page)

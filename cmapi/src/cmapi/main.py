@@ -565,6 +565,9 @@ SWAGGER_UI_PARAMETERS: dict[str, Any] = {
     "defaultModelsExpandDepth": 1,
     "defaultModelExpandDepth": 3,
     "tryItOutEnabled": False,
+    # The legacy Curl box prints the authorization header. Render commands only when the reader expands Snippets.
+    "requestSnippetsEnabled": True,
+    "requestSnippets": {"defaultExpanded": False},
 }
 # /docs's stylesheet (#556): Swagger UI's own, then cmapi's rules. get_swagger_ui_html takes one stylesheet URL, so this
 # one imports the bundle's first; an imported sheet's rules count "as if they were written literally into the stylesheet

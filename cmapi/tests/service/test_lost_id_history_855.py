@@ -235,7 +235,7 @@ def test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_it
     host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
     found = gitea(host).pr_branches("cmapi/", SINCE)
     assert found == {f"cmapi/CRC/req-20991231-{n:04d}" for n in range(60)}
-    assert [q["page"] for q in host.queries] == ["1", "2"]
+    assert [q["page"] for q in host.queries] == ["1", "2", "1"]
     assert all(q["state"] == "all" and "sort" not in q for q in host.queries), host.queries
     with pytest.raises(GitUnavailable):
         gitea(lambda request: httpx.Response(200, json={"message": "not a list"})).pr_branches("cmapi/", SINCE)
@@ -258,5 +258,59 @@ def test_a_pr_from_another_repository_names_no_id(provider, entry):
     ours = entry("cmapi/CRC/req-20991231-0001", SINCE + timedelta(minutes=3), source="O/R")
     forks = entry("cmapi/CRC/req-20991231-0002", SINCE + timedelta(minutes=2), source="someone/r")
     deleted_forks = entry("cmapi/CRC/req-20991231-0003", SINCE + timedelta(minutes=1), source=None)
+    for number, pull in enumerate([ours, forks, deleted_forks], 1):
+        pull["number"] = number
     adapter = provider(lambda request: httpx.Response(200, json=[ours, forks, deleted_forks]))
     assert adapter.pr_branches("cmapi/", SINCE) == {"cmapi/CRC/req-20991231-0001"}
+
+
+@pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
+                                   {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+def test_gitea_rejects_a_malformed_branch_entry(entry):
+    adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+    with pytest.raises(GitUnavailable):
+        adapter.list_branches("cmapi/")
+
+
+def test_gitea_lists_and_finds_an_open_pr_whose_head_branch_was_deleted():
+    branch = "cmapi/CRC/req-1"
+    entry = dict(gitea_pr(branch, SINCE), state="open", base={"ref": "main"})
+    adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
+    [listed] = adapter.list_open("cmapi/")
+    assert listed.branch == branch
+    assert adapter.find_pr(branch) == listed
+
+
+def test_gitea_counts_the_pr_that_moves_across_a_page_boundary():
+    prs = [gitea_pr(f"cmapi/{n}", SINCE, index=n) for n in range(1, 115)]
+    host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+
+    def delete_between_pages(request):
+        if len(host.queries) == 1:
+            assert request.url.params["page"] == "2"
+            assert prs.pop(49)["number"] == 50
+        return host(request)
+
+    found = gitea(delete_between_pages).pr_branches("cmapi/", SINCE)
+    assert found == {f"cmapi/{n}" for n in range(1, 115)}
+
+
+def test_a_submit_reports_502_for_a_gitea_branch_without_a_commit(world, monkeypatch):
+    client, ctx, git, kube, validator, keys = world
+    adapter = gitea(lambda request: httpx.Response(200, json=[{"name": "cmapi/CRC/req-1"}]))
+    monkeypatch.setattr(git, "list_branches", adapter.list_branches)
+    response = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA))
+    assert response.status_code == 502 and response.json()["code"] == "git-unavailable"
+
+
+def test_gitea_refuses_request_numbering_if_the_second_scan_also_shifts():
+    prs = [gitea_pr(f"cmapi/{n}", SINCE, index=n) for n in range(1, 105)]
+    host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+
+    def moving_list(request):
+        if request.url.params["page"] == "2":
+            del prs[49]
+        return host(request)
+
+    with pytest.raises(GitUnavailable, match="changed repeatedly"):
+        gitea(moving_list).pr_branches("cmapi/", SINCE)
