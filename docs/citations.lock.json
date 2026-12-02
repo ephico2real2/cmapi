@@ -1120,6 +1120,26 @@
  "docs/16-data-model.md|cmapi/src/cmapi/jobs/channel_notify.py|30-30": [
   "        s.add(ApprovalNotificationRow(request_id=row.request_id, channel=ch.name, kind=kind,"
  ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/retention.py|29-29": [
+  "RETENTION_QUERY = 'prometheus_tsdb_retention_limit_seconds{namespace=\"openshift-monitoring\", job=\"prometheus-k8s\"}'"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/retention.py|32-46": [
+  "def platform_retention_seconds(metrics: MetricsSource, cluster_id: str) -> float:",
+  "    \"\"\"The shortest time retention of the cluster's platform Prometheus replicas, in seconds, or math.inf when none has a time",
+  "    limit. MetricsUnavailable when it cannot be read: the query fails, no replica reports the gauge, or a value is not a",
+  "    number of seconds. Never a default: a retention that is not read is not assumed.\"\"\"",
+  "    series = metrics.query(cluster_id, RETENTION_QUERY)",
+  "    if not series:",
+  "        raise MetricsUnavailable(f\"{cluster_id}: the Thanos Querier has no prometheus_tsdb_retention_limit_seconds of \"",
+  "                                 \"job prometheus-k8s in openshift-monitoring\")",
+  "    seconds: list[float] = []",
+  "    for s in series:",
+  "        v = sample(s)",
+  "        if v is None or v < 0:",
+  "            raise MetricsUnavailable(f\"{cluster_id}: a prometheus_tsdb_retention_limit_seconds that is not a number of seconds\")",
+  "        seconds.append(math.inf if v == 0 else v)",
+  "    return min(seconds)"
+ ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|87-87": [
   "        measured = usage.cluster(st.cluster_id, idle_days=t.idle_days, ceiling=t.quota_tight_at, at=at)"
  ],
@@ -1704,6 +1724,38 @@
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|168-168": [
   "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|323-349": [
+  "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
+  "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
+  "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
+  "    readers need no grant for it (#724), so there is nothing to check.\"\"\"",
+  "    from cmapi.capacity.retention import MIN_RETENTION_DAYS, platform_retention_seconds",
+  "    from cmapi.capacity.usage import MetricsUnavailable",
+  "",
+  "    if not ctx.usage.configured:",
+  "        return \"notApplicable\", \"capacity.yaml usage.source is none: cmapi reads no Thanos Querier\", {}",
+  "    # `metrics` is not part of UsageSource: a configured source without it is a finding, never a check that does not apply.",
+  "    metrics = getattr(ctx.usage, \"metrics\", None)",
+  "    if metrics is None:",
+  "        return \"finding\", \"the Thanos retention cannot be read: the usage source has no metrics reader\", {}",
+  "    try:",
+  "        seconds = platform_retention_seconds(metrics, cid)",
+  "    except MetricsUnavailable as exc:",
+  "        return \"finding\", f\"the Thanos retention cannot be read: {exc}\"[:300], {}",
+  "    if seconds == math.inf:",
+  "        return \"check\", \"Thanos answers; platform Prometheus has no time retention limit\", {\"retentionDays\": None}",
+  "    days = seconds / 86400",
+  "    # In seconds when not whole days, so a rounded figure never reads as the bound it misses (15 days less a second).",
+  "    kept = f\"{days:g} days\" if seconds % 86400 == 0 else f\"{seconds:.15g} seconds\"",
+  "    facts = {\"retentionDays\": days}",
+  "    if seconds < MIN_RETENTION_DAYS * 86400:",
+  "        return (\"finding\", f\"platform Prometheus keeps {kept}, less than {MIN_RETENTION_DAYS} days: set prometheusK8s.retention \"",
+  "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
+  "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|375-375": [
+  "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [
   "def test_a_namespace_is_created_and_its_quota_changed_without_the_grants(test_config, fresh_db, keys, monkeypatch, tmp_path):",

@@ -1,5 +1,6 @@
 # docs/02, "Onboarding becomes shorter", and its template (config/operations/cluster-onboard.yaml). The steps that the build
-# has: wait-import (the baseline's import Secret appears and connects) and preflight (the import's checks). propose-registry
+# has: wait-import (the baseline's import Secret appears and connects) and preflight (the import's checks, the Thanos retention
+# and the root Application, #763). propose-registry
 # needs POST /api/v1/admin/clusters:propose and smoke-test a namespace made and removed, which are not built: each refuses with
 # its issue, after the steps before it ran. A cluster that clusters.yaml already names skips propose-registry and wait-request.
 # docs/02's onExit: cleanup is left out: the bootstrap left cluster-onboard for the baseline, so no step makes anything to
