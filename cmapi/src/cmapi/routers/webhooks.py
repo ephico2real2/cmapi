@@ -26,7 +26,7 @@ from cmapi.core.context import AppContext
 from cmapi.core.docs import CORE, DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.models import Api
-from cmapi.core.argocd_webhook import Notification, Receipt as ArgoReceipt, Unauthorized, authenticate, configured, parse
+from cmapi.core.argocd_webhook import Notification, Receipt as ArgoReceipt, Unauthorized, authenticate, parse, tokens
 from cmapi.core.argocd_webhook import receive as receive_argocd
 from cmapi.core.observability import ARGOCD_DELIVERIES, WEBHOOK_DELIVERIES, log
 from cmapi.core.webhooks import RECEIVERS, Receipt, receive
@@ -190,20 +190,21 @@ async def argocd_webhook(request: Request, c: AppContext = Depends(ctx),
     """A cluster's Argo CD Notifications calls this when an Application syncs; no person calls it. It needs no person's token:
     the cluster's own bearer token, from Secret `cmapi-argocd-webhook` (one key per cluster ID), says that the cluster's Argo CD
     sent it, and is checked before the body is read. A missing or unknown token is 401 `webhook-token-invalid`, and so is a
-    body whose `clusterId` is not the token's cluster. With no Secret mounted the receiver is off: 404 `webhook-not-configured`.
+    body whose `clusterId` is not the token's cluster. With no token in the Secret, or none mounted, the receiver is off: 404
+    `webhook-not-configured`.
 
     A notification never changes a request. It moves the waiting read of each merged request (and each one awaiting its
     prune) that the notified Application delivers to now, and the worker reads the cluster as it does on every poll, so
     polling stays the fallback. A notification is identified by the SHA-256 of its body: the same body again, as Argo CD's
     retry sends it, is answered 200 `duplicate` and does nothing. docs/13, "Argo CD Notifications", has the service, the
     trigger and the template."""
-    tokens = c.settings.argocd_webhook_tokens_dir
-    if not configured(tokens):
+    known = tokens(c.settings.argocd_webhook_tokens_dir)          # read once, at each notification: a rotation needs no restart
+    if not known:
         ARGOCD_DELIVERIES.labels("off").inc()
-        raise Problem(404, "webhook-not-configured", "This instance has no Secret cmapi-argocd-webhook mounted, so its Argo CD "
+        raise Problem(404, "webhook-not-configured", "This instance has no token in Secret cmapi-argocd-webhook, so its Argo CD "
                                                      "receiver is off; the worker polls each cluster instead")
     try:
-        cluster_id = authenticate(tokens, authorization)
+        cluster_id = authenticate(known, authorization)
     except Unauthorized:
         ARGOCD_DELIVERIES.labels("refused").inc()
         log.warning("argocd_webhook_refused", code="webhook-token-invalid")

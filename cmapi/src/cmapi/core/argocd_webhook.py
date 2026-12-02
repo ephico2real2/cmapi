@@ -71,16 +71,13 @@ class Unauthorized(Exception):
     """The token is missing, or is not the cluster's: the route answers 401 webhook-token-invalid."""
 
 
-def configured(tokens_dir: Path | None) -> bool:
-    """The receiver is on when the folder holds a token. The manifests mount the Secret as optional, so without it the folder
-    is there and empty: off, as with no folder at all."""
-    return tokens_dir is not None and bool(tokens(tokens_dir))
-
-
-def tokens(tokens_dir: Path) -> dict[str, bytes]:
-    """Each cluster's token in the mounted Secret, read now. Only an entry named as a cluster ID is read (valid_cluster_id),
+def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
+    """Each cluster's token in the mounted Secret, read now; {} when no folder is set, which is the receiver off. The manifests
+    mount the Secret as optional, so without it the folder is there and empty: off too. Only an entry named as a cluster ID is read (valid_cluster_id),
     so the volume's `..data` and its timestamped folder are not, and an empty or oversized file is no token."""
     out: dict[str, bytes] = {}
+    if tokens_dir is None:
+        return out
     try:
         entries = sorted(tokens_dir.iterdir())
     except OSError:
@@ -111,14 +108,14 @@ def bearer(header: str | None) -> bytes | None:
     return token.encode("latin-1", "replace")
 
 
-def authenticate(tokens_dir: Path, authorization: str | None) -> str:
+def authenticate(known: dict[str, bytes], authorization: str | None) -> str:
     """The cluster whose token the bearer token is, before anything of the body is read; Unauthorized for none. Every
     cluster's token is compared, each in constant time on bytes (hmac.compare_digest), so the time says nothing of which
     token, if any, matched. Two clusters given the same token are refused: neither can be told from the other."""
     sent = bearer(authorization)
     if sent is None:
         raise Unauthorized()
-    matched = [cid for cid, token in tokens(tokens_dir).items() if hmac.compare_digest(sent, token)]
+    matched = [cid for cid, token in known.items() if hmac.compare_digest(sent, token)]
     if len(matched) != 1:
         raise Unauthorized()
     return matched[0]

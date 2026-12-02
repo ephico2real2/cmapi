@@ -89,11 +89,12 @@ class Reloader:
     """One process's reload: the running files' hashes, a lock so the API's call and its watch never reload at once, and the
     last refused set of hashes, so a watch logs a refusal once and not every WATCH_SECONDS."""
 
-    def __init__(self, ctx: "AppContext"):
+    def __init__(self, ctx: "AppContext", running: dict[str, str | None]):
+        """`running`: the files' hashes read before the running configuration was loaded from them. Read before, so a file
+        that changes while it loads differs from them, and the next watch reloads it, never the reverse."""
         self.ctx = ctx
         self.lock = threading.Lock()
-        s = ctx.settings
-        self.running = file_hashes(s.config_dir, s.metadata_keys_path)
+        self.running = running
         self._refused: dict[str, str | None] | None = None
         self._failed_files: set[str] = set()
 

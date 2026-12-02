@@ -118,6 +118,8 @@ def _http_for_directory(verify: str | bool):
 
 
 def build_context(settings: Settings, *, start_registry: bool = True, import_source: ImportSource | None = None) -> AppContext:
+    from cmapi.core.reload import Reloader, file_hashes
+    loaded = file_hashes(settings.config_dir, settings.metadata_keys_path)      # before the load: core/reload.py, Reloader
     cfg = load_instance(settings.config_dir, settings.metadata_keys_path)
     inst = cfg.raw_instance["instance"]
     ident = inst.get("identity") or {}
@@ -222,8 +224,7 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
     ctx.pipeline = Pipeline(cfg, registry, git, validator, capacity, directory, reserved, auto_paused=ctx.auto_paused,
                             usage=usage)
     running.append(ctx)
-    from cmapi.core.reload import Reloader
-    ctx.reloader = Reloader(ctx)
+    ctx.reloader = Reloader(ctx, loaded)
     return ctx
 
 
