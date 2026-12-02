@@ -98,12 +98,15 @@ def test_a_lost_branch_that_git_shows_only_after_the_id_was_given_is_refused_not
     restore_without(w, lost["rid"])
     bare = ["--git-dir", str(w.bare)]
     git(*bare, "update-ref", "-d", f"refs/heads/{branch}", cwd=w.bare, home=w.tmp)       # not on the host when the list is read
+    # Nor its PR: the caught worker opens it after the push (#855 counts the day's PRs, so a PR already open would name the ID).
+    opened_later = w.host.prs.pop(pr)
 
     # Another change for the namespace. The same body would give the same files, so the same plan hash: the lost commit would
     # be this change exactly, and adopting it is the adoption test's to decide (Fable 2.2).
     rid = w.create({**NS, "labels": {**NS["labels"], "cmapi.net/cost-center": "cc-5520"}})
     assert rid == lost["rid"], "the list showed no branch, so the ID is given again"
     git(*bare, "update-ref", f"refs/heads/{branch}", head, cwd=w.bare, home=w.tmp)        # the in-flight push lands
+    w.host.prs[pr] = opened_later
     drive(w.ctx, limit=8)
     view = w.view(rid)
     assert view["status"] == "failed" and "branch_refused" in [e["event"] for e in view["events"]], view["status"]
@@ -180,9 +183,11 @@ def test_the_lost_branch_that_push_branch_refused_is_still_there_after_cleanup(l
     restore_without(w, lost["rid"])
     bare = ["--git-dir", str(w.bare)]
     git(*bare, "update-ref", "-d", f"refs/heads/{branch}", cwd=w.bare, home=w.tmp)
+    opened_later = w.host.prs.pop(pr)                     # as above: the PR too is opened after the list is read (#855)
     rid = w.create({**NS, "labels": {**NS["labels"], "cmapi.net/cost-center": "cc-5520"}})
     assert rid == lost["rid"]
     git(*bare, "update-ref", f"refs/heads/{branch}", head, cwd=w.bare, home=w.tmp)
+    w.host.prs[pr] = opened_later
     drive(w.ctx, limit=8)
     assert w.view(rid)["status"] == "failed" and pr_of(w, rid) is None
 

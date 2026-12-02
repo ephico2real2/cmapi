@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import asdict, dataclass, field, replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Callable, Mapping
 
@@ -29,7 +29,7 @@ from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, na
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
 from cmapi.core.config import InstanceConfig, environment_not_served
 from cmapi.core.db.models import ChangeRequestRow
-from cmapi.core.db.repo import JobRepo, RequestRepo, fingerprint, hold_term, requirement_to_json
+from cmapi.core.db.repo import JobRepo, RequestRepo, fingerprint, hold_term, requirement_to_json, utcnow
 from cmapi.core.docs import PROBLEMS
 from cmapi.core.errors import Problem
 from cmapi.core.etag import if_match_tags
@@ -54,6 +54,10 @@ from cmapi.plugins.expiration.rules import ExpiryInfo, utc_day, utc_today
 SYSTEM_PREFIX = "cmapi.net/"
 ADOPTION_PLUGIN = "adoption"
 REBUILD_REASON = "rebuild"           # the reason of a request rebuilt from its bot branch after a restore (#762)
+# How far before the start of cmapi's day the submit reads the host's PRs (#855). A PR's created_at is the host's clock and the
+# day is cmapi's, so a host clock behind cmapi's would date the day's first PRs the day before. An hour is far past the skew of
+# two NTP-synchronised clocks, and costs at most an hour more of PRs on the page the submit reads.
+PR_CLOCK_MARGIN = timedelta(hours=1)
 # The requester of the delete that expire_check opens after an expiry's grace: cmapi itself, never a person's identity.
 EXPIRY_REQUESTER = Identity(sub=EXPIRY_NAME, username=EXPIRY_NAME, kind="service", client_id="cmapi-worker")
 
@@ -281,17 +285,23 @@ class Pipeline:
         return files, sha
 
     def ids_in_git(self) -> list[str]:
-        """The request ID of each branch under cmapi/, its last segment as git_reconcile reads it: what next_id numbers past
-        (#797). After a database restore these include the lost requests, whose branches and PRs are their only record. Every
-        cluster's branches count, since an ID is unique in the database whatever the cluster, and the reconcile matches a
-        branch to its row by the ID alone. An open PR needs no list of its own: GitHub and Gitea close a PR when its head
-        branch is deleted. A list the host cannot give refuses the submit (502 git-unavailable): an ID given without it could
-        be a lost request's."""
+        """The request ID that each branch under cmapi/ names, and each PR from one that the host created today: what next_id
+        numbers past. The ID is a branch's last segment, as git_reconcile reads it. After a database restore these include the
+        lost requests, whose branches and PRs are their only record (#797). Every cluster's count, since an ID is unique in the
+        database whatever the cluster, and the reconcile matches a branch to its row by the ID alone.
+
+        The branches hold each request in flight. A request that reached Git and ended has none: git_cleanup deletes the branch
+        after the merge, and closes the PR and deletes the branch of one that ended unmerged (failed, cancelled, superseded).
+        Its PR is kept, merged or closed, and a merged one's merge commit on main names the ID too, so the day's PRs hold each
+        of those (#855). Only the day's are read: next_id numbers within the day, and a request's PR is opened after its row is
+        recorded. The decision and its sources: docs/reviews/2026-12-02-issue-855/README.md. A list the host cannot give
+        refuses the submit (502 git-unavailable): an ID given without it could be a lost request's."""
+        since = utcnow().replace(hour=0, minute=0, second=0, microsecond=0) - PR_CLOCK_MARGIN
         try:
-            branches = self.git.list_branches(BRANCH_PREFIX)
+            heads = [*self.git.list_branches(BRANCH_PREFIX), *self.git.pr_branches(BRANCH_PREFIX, since)]
         except GitUnavailable as exc:
             raise Problem(502, "git-unavailable", str(exc)[:300]) from exc
-        return [b.rsplit("/", 1)[-1] for b in branches if b.startswith(BRANCH_PREFIX)]
+        return [b.rsplit("/", 1)[-1] for b in heads if b.startswith(BRANCH_PREFIX)]
 
     def read_folder(self, cluster_id: str, ns: str) -> tuple[dict[str, str], str]:
         """The namespace's folder on the default branch and its head: the files a plan starts from, checked as a plan checks

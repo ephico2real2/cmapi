@@ -107,6 +107,7 @@ CALLS: dict[str, Callable[[Any], Any]] = {
     "close": lambda g: g.close(PR, "c"),
     "set_check": lambda g: g.set_check(SHA, "cmapi/check", "success", "d"),
     "list_open": lambda g: g.list_open("cmapi/"),
+    "pr_branches": lambda g: g.pr_branches("cmapi/", datetime(2026, 12, 2, tzinfo=timezone.utc)),
 }
 GITEA_CALLS: dict[str, Callable[[Any], Any]] = {
     "push_request_branch": lambda g: g.push_request_branch(REQ),
