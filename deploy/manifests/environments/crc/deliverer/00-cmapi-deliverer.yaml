@@ -14,7 +14,8 @@
 # and permissions").
 #
 # The allowlist here is CRC's access.yaml (20-config.yaml: ClusterRoles view, edit and admin; SCCs nonroot-v2 and anyuid), as the
-# chart renders it from the values access.clusterRoles and access.sccs; test_crc_deliverer_is_the_charts holds the three equal.
+# chart renders it from the values access.clusterRoles and access.sccs; test_crc_deliverer_is_the_charts and
+# test_crc_deliverer_binds_what_crc_access_allows hold the three equal.
 #
 # No cmapi-token-issuer ClusterRole here: each rendered folder binds it for the sa-tokens plugin, which cmapi does not have yet, so
 # the binding grants nothing until a later pull request adds the role. bind on its name is what lets the worker write that binding.
