@@ -63,6 +63,7 @@ def _open_pr(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow
 
 def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     """A :revert on a sync_failed request: a new request that restores the folder as it was before the plan."""
+    from cmapi.core.identity.checks import with_initiator
     from cmapi.core.identity.claims import Identity
     from cmapi.core.pipeline import Plan, CapacityResult, created_day, metadata_of, namespace_doc, utc_today
 
@@ -144,6 +145,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     requester = ctx.pipeline.requester_for(Identity(sub=row.requester_sub, username=row.requester_username, kind="user",
                                                     client_id="cmapi-worker", employee_id="revert",
                                                     roles=frozenset({"cmapi-onboarding"})), None)
+    # Submitted by whoever called :revert, with its client's owners as they were then (#807); a job from before has `by` only.
+    requester = with_initiator(requester, job.payload or {})
     plan = Plan(row.cluster_id, row.namespace, row.env, action, "namespaces", None, files, now_files, changes, requirement,
                 cap, facts, requester, findings, base_sha, reason="revert", usage=usage, warnings=facts["warnings"],
                 beyond_tier=ctx.pipeline.beyond_view(facts, beyond), hold=hold)
