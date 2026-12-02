@@ -64,7 +64,9 @@ def test_apply_adopts_a_hand_merge_whose_branch_is_gone(status):
     r = row(status)
     repo = Repo([NS(event="apply_started", detail={"head": HEAD})] if status == "sync_failed" else [])
     jobs = Jobs()
-    ctx = NS(git=NS(pr_status=lambda pr: PrStatus("merged", {}, MERGE, HEAD), branch_head=lambda b: None,
+    # main holds the merge (#818): the branch is gone, main's head is the merge.
+    ctx = NS(git=NS(pr_status=lambda pr: PrStatus("merged", {}, MERGE, HEAD, base="main"), default_branch="main",
+                    branch_head=lambda b: MERGE if b == "main" else None, contains=lambda rev, sha: rev == sha,
                     tree_files=lambda sha, f: {REL: "approved"}, cleanup=lambda *a: None))
     apply_mod._apply(ctx, repo, jobs, r, NS(payload={"head": HEAD}))
     assert (r.status, r.merge_sha, jobs.queued) == ("merged", MERGE, ["watch_sync", "git_cleanup"])
@@ -114,7 +116,9 @@ def test_a_merge_with_no_sha_to_read_is_sync_failed():
 def test_pr_checks_sends_a_hand_merge_through_the_post_merge_check():
     checks = importlib.import_module("cmapi.jobs.pr_checks")
     r, repo, jobs = row(), Repo(), Jobs()
-    ctx = NS(git=NS(pr_status=lambda pr: PrStatus("merged", {}, MERGE, HEAD), tree_files=lambda sha, f: {REL: "unapproved"},
+    ctx = NS(git=NS(pr_status=lambda pr: PrStatus("merged", {}, MERGE, HEAD, base="main"), default_branch="main",
+                    branch_head=lambda b: MERGE, contains=lambda rev, sha: rev == sha,
+                    tree_files=lambda sha, f: {REL: "unapproved"},
                     cleanup=lambda *a: None))
     checks._pr_checks(ctx, repo, jobs, r, NS())
     assert r.status == "sync_failed" and "merge_verified" in repo.seen and "watch_sync" not in jobs.queued
@@ -148,7 +152,8 @@ def test_pr_checks_uses_the_worker_contexts_validator_slots(tmp_path, monkeypatc
     checks = importlib.import_module("cmapi.jobs.pr_checks")
     r = row()
     r.env, r.plan_hash = "dev", plan_hash(r.plan["files"])
-    git = NS(external_ci=False, pr_status=lambda pr: PrStatus("open", {}), changed_paths=lambda head: set(),
+    git = NS(external_ci=False, pr_status=lambda pr: PrStatus("open", {}, base="main"), default_branch="main",
+             changed_paths=lambda head: set(),
              tree_files=lambda head, folder: r.plan["files"], branch_head=lambda branch: HEAD, read_folder=lambda f: ({}, HEAD))
     slots = ValidatorSlots(1, queue=0, wait_seconds=0)
     ctx = NS(git=git, pipeline=NS(validator=CliValidator(tmp_path, slots=slots)))
@@ -165,7 +170,8 @@ def test_pr_checks_refuses_ci_when_the_rest_and_approved_heads_disagree(monkeypa
     r, repo, jobs = row(), Repo(), Jobs()
     r.env, r.plan_hash = "dev", plan_hash(r.plan["files"])
     git = Mock(external_ci=True, post_statuses=True, posts_ci=False)
-    git.pr_status.return_value = PrStatus("open", {}, head_sha=MERGE)
+    git.pr_status.return_value = PrStatus("open", {}, head_sha=MERGE, base="main")
+    git.default_branch = "main"
     git.branch_head.return_value = HEAD
     git.changed_paths.return_value = set()
     git.tree_files.return_value = r.plan["files"]

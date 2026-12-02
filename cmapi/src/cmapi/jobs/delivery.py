@@ -21,14 +21,16 @@ from cmapi.core.adoption import ADOPT_LABEL, AdoptionSettings, Staleness, cleane
 from cmapi.core.context import AppContext
 from cmapi.core.db.models import JobRow
 from cmapi.core.db.repo import JobRepo, RequestRepo
-from cmapi.core.git.base import BranchRequest
+from cmapi.core.git.base import BranchRequest, GitUnavailable
 from cmapi.core.git.oplog import git_context
 from cmapi.core.git.workspace import TRAILER_PLAN_HASH, TRAILER_REQUEST, request_branch
 from cmapi.core.lifecycle import Event, State as S
-from cmapi.core.ports import PrRef
+from cmapi.core.ports import PrRef, PrStatus
 from cmapi.core.render.manifests import NamespaceSpec, folder, plan_hash
 
 APPLY_STARTED = "apply_started"
+# The timeline's note when the PR's base, or the branch it merged into, is not the default branch (#818).
+PR_RETARGETED = "pr_retargeted"
 
 
 def spec_from(d: dict[str, Any]) -> NamespaceSpec:
@@ -215,4 +217,49 @@ def end_pr(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row: Any, why: str
         jobs.fence()
         ctx.git.close(pr_of(row), f"cmapi: {row.request_id} is {row.status}: {why}. This PR will not merge.")
         repo.event(row, "pr_closed", "worker", f"#{row.pr['number']}: {why}"[:300], {"number": row.pr["number"]})
+    jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)
+
+
+def retargeted(ctx: AppContext, status: PrStatus) -> str | None:
+    """Why cmapi will not merge an open PR, or None (#818). A person with write access can change the PR's base after cmapi opened
+    it ("base: The name of the branch you want your changes pulled into", GitHub REST docs, Update a pull request; Gitea's
+    EditPullRequest takes `base`), and the merge names no base (PUT .../merge takes commit_title, commit_message, sha and
+    merge_method), so the merge would land there while the merge check, _merged and watch_sync read the default branch. cmapi
+    does not set the base back: the person's change stands, and the request ends with this reason
+    (docs/reviews/2026-12-02-issue-818). A base the host did not report is refused too."""
+    default = ctx.git.default_branch
+    if status.base == default:
+        return None
+    return f"the PR's base is {status.base or 'not reported by the Git host'}, not {default}: cmapi merges only into {default}"
+
+
+def merged_elsewhere(ctx: AppContext, sha: str, base: str | None) -> str | None:
+    """Why a merge the host reports is not on the default branch, or None when it is (#818). The default branch holding the
+    merge sha is the evidence; base, the PR's base as the host reports it, names where the merge went when it does not:
+
+    - the default branch holds sha: None, whatever the base (a branch merged on into the default branch holds it too);
+    - no sha to read and the base is the default branch: None, and _merged's own gate fails it as before (#449);
+    - the base is another branch: the reason, naming it;
+    - the base is the default branch and the default branch does not hold sha: GitUnavailable, retried with the worker's
+      backoff. The host merged into the default branch, so the read is behind it; past five attempts the worker's failure
+      handling ends the request."""
+    default = ctx.git.default_branch
+    if sha:
+        head = ctx.git.branch_head(default)
+        if head and ctx.git.contains(head, sha):
+            return None
+    elif base == default:
+        return None
+    if base == default:
+        raise GitUnavailable(f"the PR merged into {default} at {sha[:8]}, and {default} does not hold it yet")
+    return f"the PR was merged into {base or 'a branch the Git host did not name'}, not into {default}"
+
+
+def end_merged_elsewhere(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row: Any, why: str, by: str) -> None:
+    """Before any apply, a PR merged into another branch (#818): it can no longer merge into the default branch, so the request
+    is failed, as for a PR closed unmerged, and may be retried. The reason goes on the PR, and the branch to git_cleanup."""
+    repo.move(row, Event.PR_FAILED, by, why[:240])
+    jobs.fence()
+    ctx.git.comment(pr_of(row), f"cmapi: {row.request_id} is {row.status}: {why}. cmapi records only a merge into "
+                                f"{ctx.git.default_branch}; the request may be retried.")
     jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)

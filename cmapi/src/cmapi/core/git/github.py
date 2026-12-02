@@ -292,14 +292,18 @@ class GitHubProvider(HostGitProvider):
             raise PlatformRefused(f"PR {pr.number}: {r.status_code} {text[:200]}", r.status_code, text)
         p = r.json()
         head = (p.get("head") or {}).get("sha")
+        # base.ref is a required field of a pull request (REST docs, Get a pull request, fetched 2026-12-01). It can change while
+        # the PR is open ("base: The name of the branch you want your changes pulled into", Update a pull request), and it is
+        # where a merge lands (#818).
+        base = (p.get("base") or {}).get("ref")
         if p["state"] != "open":      # nothing reads a finished PR's checks, and a refused read must not hold back recording its end
             merged = bool(p.get("merged"))
             return PrStatus(state="merged" if merged else "closed", checks={}, merge_sha=p.get("merge_commit_sha") if merged else None,
-                            head_sha=head)
+                            head_sha=head, base=base)
         # CI counts only for the head this request approved (pr.head_sha, the head the PR was opened on). A PR the host reports
         # on another head, or on none, gives no CI: the worker fails its cmapi check on the head_sha returned here.
         checks = self._actions_checks(pr) if self.external_ci and head and head == pr.head_sha else {}
-        return PrStatus(state="open", checks=checks, head_sha=head)
+        return PrStatus(state="open", checks=checks, head_sha=head, base=base)
 
     def _actions_checks(self, pr: PrRef) -> dict[str, CheckState]:
         """The jobs of the CI workflow's pull_request runs on the approved head, by job name: a job named ci/kyverno is the
@@ -354,7 +358,8 @@ class GitHubProvider(HostGitProvider):
 
     def merge(self, pr: PrRef, expected_head: str) -> str:
         """PUT .../merge with sha: GitHub merges only if the head is that sha. 409 is HeadMoved, 405 NotMergeable. The branch is
-        not deleted here: git_cleanup deletes it with a lease."""
+        not deleted here: git_cleanup deletes it with a lease. The body names no base, so the merge lands on the PR's base at that
+        moment: the merge job reads the base first and checks after that the default branch holds the merge (#818)."""
         r = self._call("merge", "PUT", f"{self._repo()}/pulls/{pr.number}/merge", ok=(200,), log_fields={"pinned_sha": expected_head,
                        "pr_number": pr.number, "merge_method": "merge"},
                        json={"sha": expected_head, "merge_method": "merge", "commit_title": f"Merge {pr.branch}"})

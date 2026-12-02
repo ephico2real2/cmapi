@@ -18,6 +18,10 @@ row 4) and never come here.
 A person may merge the PR between the checks and this job, and delete its branch: the branch is then gone or behind main, and
 the merge check sees main already holding the plan. Each of those refusals reads the PR first, and a merged PR is adopted
 through the merge job's post-merge check, never failed (the arbitration, row 16; #448).
+
+The PR is read once more, just before apply_started (#818): a person can also change its base, and merge it into that base
+with the branch kept, and then nothing above refuses. Open on another base, or merged into one, the request is failed with
+nothing applied; merged into the default branch, it is adopted as above.
 """
 from __future__ import annotations
 
@@ -33,10 +37,12 @@ from cmapi.core.errors import Problem
 from cmapi.core.git.oplog import Op
 from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import MERGE_CONFLICTS
+from cmapi.core.ports import PrStatus
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, confirmed_by_read, scoped_documents
-from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, adoption_stored, adoption_writes, apply_started, end_adoption,
-                                 end_pr, mark_apply_started, mode_of, planned, pr_of, request_context)
+from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, adoption_stored, adoption_writes, apply_started,
+                                 end_adoption, end_merged_elsewhere, end_pr, mark_apply_started, merged_elsewhere, mode_of,
+                                 planned, pr_of, request_context, retargeted)
 
 
 def apply(ctx: AppContext, s: Session, job: JobRow) -> None:
@@ -74,14 +80,14 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
     previous = row.plan.get("prev") or {}
     current = ctx.git.branch_head(row.pr["branch"])
     if current != head:
-        if _adopt_merged(ctx, repo, jobs, row, job):
+        if _adopt_merged(ctx, repo, jobs, row, job, started):
             return
         return _stop(ctx, repo, jobs, row, job, f"the PR head moved from {head[:8]} to {(current or 'nothing')[:8]}", started)
     if ctx.git.tree_files(head, where) != files:
         return _stop(ctx, repo, jobs, row, job, f"the branch's folder at {head[:8]} is not the approved plan", started)
     check = ctx.git.merge_check(head, where, previous, row.plan["files"])
     if not check.ok:
-        if _adopt_merged(ctx, repo, jobs, row, job):
+        if _adopt_merged(ctx, repo, jobs, row, job, started):
             return
         MERGE_CONFLICTS.labels("apply").inc()
         why = check.reason(ctx.git.default_branch)
@@ -110,6 +116,17 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
         # A document outside the request's namespace is refused before apply_started, so the PR ends with nothing applied (#756).
         scoped_documents(writes, row.namespace)
         if not started:
+            # The PR, read once before the first write (#818): a PR a person moved onto another base would be merged there
+            # after this apply, so it ends here with nothing applied. So does one merged into another base, which the checks
+            # above pass while its branch is kept; _adopt_merged fails it, and adopts a merge the default branch holds. Only
+            # this first attempt reads it: a wait on the cluster makes no host call, and once an apply started the request
+            # goes on to applied, where the merge job reads the PR. A PR closed meanwhile is the merge job's too.
+            status = ctx.git.pr_status(pr_of(row))
+            if _adopt_merged(ctx, repo, jobs, row, job, started, status):
+                return
+            if status.state == "open" and (why := retargeted(ctx, status)) is not None:
+                repo.event(row, PR_RETARGETED, "cmapi-deliverer", why[:300], {"base": status.base})
+                return _stop(ctx, repo, jobs, row, job, why, started)
             if not mark_apply_started(ctx, row.request_id, head):
                 jobs.done(job)                   # a :cancel won the row first: nothing applied
                 return
@@ -140,12 +157,25 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
     jobs.enqueue("merge", request_id=row.request_id, cluster_id=row.cluster_id, payload={"head": head})
 
 
-def _adopt_merged(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) -> bool:
+def _adopt_merged(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow, started: bool,
+                  state: PrStatus | None = None) -> bool:
     """A person merged the PR: adopted through the merge job's post-merge check (merged, then watch_sync applies from main), and
-    True. False while the PR is open or closed unmerged, and the caller's refusal stands."""
-    state = ctx.git.pr_status(pr_of(row))
+    True. False while the PR is open or closed unmerged, and the caller's refusal stands. Merged into another base (#818), it
+    never reaches main: the request stops with that reason, failed before an apply started and sync_failed after, and True.
+    state is the PR's status when the caller has just read it; otherwise it is read here."""
+    if state is None:
+        state = ctx.git.pr_status(pr_of(row))
     if state.state != "merged":
         return False
+    elsewhere = merged_elsewhere(ctx, state.merge_sha or "", state.base)
+    if elsewhere is not None:
+        repo.event(row, PR_RETARGETED, "cmapi-deliverer", elsewhere[:300], {"base": state.base, "merge_sha": state.merge_sha})
+        if started:
+            _stop(ctx, repo, jobs, row, job, elsewhere, started)
+        else:                                   # a merged PR cannot be closed: failed, with the reason on the PR
+            end_merged_elsewhere(ctx, repo, jobs, row, elsewhere, "cmapi-deliverer")
+            jobs.done(job)
+        return True
     from cmapi.jobs.merge import _merged
 
     _merged(ctx, repo, jobs, row, job, state.merge_sha or "", adopted=True)
