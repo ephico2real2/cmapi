@@ -90,7 +90,7 @@ Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pa
 | Low (batch) | #775, #776, #777, #778, #786, #790, #794, #799, #800, #804, #806, #808, #814, #817, #819, #823, #827, #828, #829, #831, #833, #835, #837, #839, #840 |
 | Not built, tasks | #761 (`POST /api/v1/admin/clusters:propose`), #765 (cluster-onboard smoke-test), #766, #767, #768 (clusters.yaml `gitopsPath`, `syncSignal: notify`, `metadata`) |
 
-Eight open issues have no work tag (the register's "must be 0" row): #706, #744, #792, #797, #834, #836, #838 and #839. #835's severity is `low` in the register and "Medium" in the record of #830: not verified which is right.
+Every open issue has one work tag (the register's "must be 0" row is 0; the coordinator tagged #706, #744, #792, #797, #834, #836, #838, #839 and #841 on 2026-12-02). #835 is Low: the coordinator ruled it from docs/01:258 (comment on #835), so the record of #830's "Medium" is superseded.
 
 **Questions for the owner (2026-12-02).**
 - The standing items in the handover: **Actions: Read** on the `cmapi-git-bot` token, and the `cmapi-onboarding` consequence of #811.
