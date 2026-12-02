@@ -4887,6 +4887,48 @@ try {
     });
   });
 
+  // #668: "+ Add" gave the new row's key the focus one frame later (requestAnimationFrame). On a busy CI runner that frame
+  // came while the next fill was under way: Playwright's fill focuses the field, then types into whatever has the focus, so
+  // the value went into the key and the byte summary never said 36. Here the page's frames are held back and released
+  // between those two steps of a fill, so a focus put off to a frame lands exactly there.
+  await check("668 + Add gives the new row's key the focus before the click returns: a late frame cannot move the focus under the typing (New namespace, Namespaces)", async () => {
+    const holdFrames = (page) => page.evaluate(() => {
+      const held = [], raf = window.requestAnimationFrame;
+      window.requestAnimationFrame = (callback) => held.push(callback);
+      window.releaseFrames = () => { window.requestAnimationFrame = raf; for (const callback of held.splice(0)) callback(performance.now()); };
+    });
+    /** A fill whose two steps have the held frames run between them. */
+    const fillAcrossAFrame = async (page, input, text) => {
+      await input.focus();
+      await page.evaluate(() => window.releaseFrames());
+      await page.keyboard.insertText(text);
+    };
+    const isFocused = (input) => input.evaluate((el) => el === document.activeElement);
+    const url = "https://wiki.company.net/abc/runbook";
+    for (const tab of ["New namespace", "Namespaces"]) {
+      const { context, page, errors } = tab === "New namespace" ? await fresh({ width: 390, metadataKeys: KEYS_479 }) : await nsFresh({ width: 390 });
+      try {
+        if (tab === "New namespace") {
+          await newTab(page);
+          await extraToggle(page).click();
+        } else {
+          await openNamespace(page);
+          await panel(page).getByRole("button", { name: /^Add labels and annotations \(optional\)/ }).click();
+        }
+        await holdFrames(page);
+        await panel(page).getByRole("button", { name: "+ Add annotation" }).click();
+        const key = page.getByLabel("Key of additional annotation 1"), value = page.getByLabel("Value of additional annotation 1");
+        assert.equal(await isFocused(key), true, `${tab}: the new row's key has the focus when the click returns, with no frame run`);
+        await key.fill("runbook.company.net/url");
+        await fillAcrossAFrame(page, value, url);
+        assert.equal(await isFocused(value), true, `${tab}: the focus stays where the typing is`);
+        assert.deepEqual([await key.inputValue(), await value.inputValue()], ["runbook.company.net/url", url], `${tab}: each text is in its own field`);
+        if (tab === "New namespace") await panel(page).getByText("1 of 50 · 36 of 65536 bytes").waitFor();
+        assert.deepEqual(errors, [], tab);
+      } finally { await context.close(); }
+    }
+  });
+
   await check("484-T6 the change box lists only effective changes, before and after, with the sensitive mark; Justification is required", async () => {
     await atEachNsView(async (page) => {
       await openNamespace(page);
