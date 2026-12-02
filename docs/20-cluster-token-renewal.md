@@ -147,7 +147,9 @@ cmapi's 20.
   (`cmapi.net/secret-type: token-issuer`, docs/02, "The token issuer") with the same policy. The issuer renews itself
   through the Role `cmapi-issuer-renew` (`resourceNames: [cmapi-issuer]`, `examples/baseline/cmapi-issuer-rbac.yaml`), and the
   TokenRequest goes to the address and trust of the cluster's one reader import, never to a connection of its own. A
-  cluster with no single reader import is a failure with that reason. The expiry gauge and the alert cover the reader's
+  cluster with no single reader import is a failure with that reason, and so is a cluster whose connection is `insecure`: the
+  issuer's credential, old and new, never crosses unverified TLS (the review of #24, finding E); the reader's renewal keeps the
+  mode its environment allows. The expiry gauge and the alert cover the reader's
   import only; an expired issuer import shows as 503 `token-issuer-unavailable` on issuance.
 
 ## Failure, alerting and the manual fallback

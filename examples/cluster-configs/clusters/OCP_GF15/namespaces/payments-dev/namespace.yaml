@@ -21,6 +21,7 @@ metadata:
     cmapi.net/instance: nonprod          # system
     cmapi.net/request-id: req-20261104-2b17               # system
     cmapi.net/requested-by: ola@ephico2real.com           # system: email from the token
+    cmapi.net/token-serviceaccounts: payments-deployer    # system: serviceaccounts.yaml's names, for the token issuer (#24)
     cmapi.net/team-dl: payments-team@ephico2real.com      # governed, required; format-checked only
     ops.ephico2real.com/pager: payments-oncall            # team
 # Employee ID and the requester's names are kept in cmapi's database, never here.

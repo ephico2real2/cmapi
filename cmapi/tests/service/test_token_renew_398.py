@@ -643,3 +643,29 @@ def test_cluster_clock_ahead_of_the_worker_still_renews(endpoints, ahead, renewe
     if renewed:
         assert api.doc["data"]["token"] == encoded(api.grants[0])
     api.no_credentials_logged()
+
+
+def test_a_due_issuer_import_is_not_renewed_over_unverified_tls(monkeypatch):
+    """#24's boundary review, finding E: the issuer's credential, old and new, never crosses a connection that authenticates
+    no server, though instance.clusterTLS lets the cluster's environment be read that way. No client is built."""
+    from cmapi.core.clients.trust import Trust
+    job = import_module("cmapi.jobs.token_renew")
+    registry, source = Mock(), Mock()
+    registry.policies = {}
+    registry.import_trust.return_value = (Trust("insecure"), [])
+    grant = Mock(issued=0, expires=200)
+    grant.renewal_time.return_value = 50
+    monkeypatch.setattr(job.ReaderGrant, "parse", lambda *args: grant)
+    monkeypatch.setattr(job, "time", lambda: 100)
+    secret = {"resourceVersion": "1", "name": "fixture", "data": {"token": "placeholder"},
+              "annotations": {"cmapi.net/token-expires-at": "1970-01-01T00:03:20Z"}}
+    connection = {"data": {"apiUrl": "https://cluster.invalid"}}
+    with pytest.raises(job.RenewalError, match="verified cluster TLS"):
+        job._renew(registry, source, "fixture", secret, Mock(), account=job.ISSUER, connection=connection)
+    registry.client_factory.assert_not_called()
+    source.patch_token.assert_not_called()
+    # The reader's renewal keeps the mode its environment allows: the same call for the reader builds its client.
+    registry.client_factory.return_value.request_token.side_effect = job.RenewalError("stop here")
+    with pytest.raises(job.RenewalError, match="stop here"):
+        job._renew(registry, source, "fixture", secret, Mock(), connection={**secret, "data": {**secret["data"], **connection["data"]}})
+    registry.client_factory.assert_called_once()

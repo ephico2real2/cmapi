@@ -57,6 +57,10 @@ def _renew(registry: ClusterRegistry, source: HubImportSource, cid: str, secret:
     trust, _ = registry.import_trust(connection, cluster)
     if trust is None:
         raise RenewalError("invalid cluster connection")
+    if account == ISSUER and trust.source == "insecure":
+        # As the route refuses (plugins/sa_tokens): the issuer's credential, old and new, never crosses unverified TLS. The
+        # reader's renewal keeps the mode its environment allows (instance.clusterTLS, #434).
+        raise RenewalError("issuer renewal requires verified cluster TLS")
     # Construct from this exact Secret version. The registry's cached client may belong to an older import.
     with closing(registry.client_factory(cid, connection["data"]["apiUrl"], secret["data"]["token"], trust,
                                          insecure=trust.source == "insecure")) as client:

@@ -105,8 +105,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "serviceaccount-not-managed": (422, "builder is not a ServiceAccount that cmapi manages in payments-dev: the namespace's "
                                         "folder in Git does not declare it"),
     "token-issuer-not-imported": (422, "No token-issuer import names CRC"),
-    "token-issuer-not-bound": (422, "The cluster refused the token issuer in payments-dev (HTTP 403): the namespace has no "
-                                    "RoleBinding cmapi-issuer on the cluster yet; the namespace's next change adds it"),
+    "token-issuer-not-bound": (422, "payments-dev on CRC does not list ci-deployer for the token issuer yet (annotation "
+                                    "cmapi.net/token-serviceaccounts): the namespace's next change delivers the list"),
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
     "on-behalf-of-required": (422, "A service client must name the person"),
     "not-eligible": (403, "Not in an approving group still needed"),

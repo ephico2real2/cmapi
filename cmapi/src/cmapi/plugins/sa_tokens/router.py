@@ -15,7 +15,7 @@ import base64
 import json
 import re
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from fastapi import Depends, Path, Response
@@ -25,7 +25,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from cmapi import __version__
 from cmapi.core import kube_yaml
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, IssuedToken, KubeError, ServiceAccountMissing
-from cmapi.core.cluster_tokens import ISSUER_IDENTITY, ISSUER_NAME, ReaderGrant
+from cmapi.core.cluster_tokens import (CLOCK_SKEW, ISSUER_IDENTITY, ISSUER_NAME, MAX_WORKLOAD_TOKEN_SECONDS,
+                                       TOKEN_ACCOUNTS_ANNOTATION, ReaderGrant)
 from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo
 from cmapi.core.docs import PROBLEMS, DocumentedRouter
@@ -42,8 +43,9 @@ PERMISSION = "serviceaccounts:token"
 AUDIT_ACTION = "serviceaccount.token"
 # The lifetime the caller may ask for. 600 s is the API server's floor ("may not specify a duration less than 10 minutes",
 # pkg/apis/authentication/validation/validation.go) and 3600 s its default (pkg/apis/authentication/v1/defaults.go), both
-# at release-1.31. 86400 s is the one fixed bound of #24; a policy per environment is the deferred lifetime cap.
-MIN_SECONDS, DEFAULT_SECONDS, MAX_SECONDS = 600, 3600, 86400
+# at release-1.31. 86400 s is the one fixed bound of #24; a policy per environment is the deferred lifetime cap. The
+# cluster's policy cmapi-issuer-declared-only holds the issuer to the same ceiling (examples/baseline/cmapi-issuer-rbac.yaml).
+MIN_SECONDS, DEFAULT_SECONDS, MAX_SECONDS = 600, 3600, MAX_WORKLOAD_TOKEN_SECONDS
 MAX_AUDIENCES, MAX_AUDIENCE_LENGTH = 10, 253
 
 # A ServiceAccount's name is a DNS-1123 subdomain (Kubernetes API conventions, "Names"): checked before it is part of a path
@@ -122,15 +124,27 @@ def _issuer_token(c: AppContext, cluster_id: str) -> str:
 
 
 def _declared(files: dict[str, str], ns: str, sa: str) -> bool:
-    """Whether the namespace's folder in Git declares the ServiceAccount: the ServiceAccounts cmapi manages and audits. The
-    folder was parsed once already by _read_folder, which refuses a file that is not YAML."""
-    for text in files.values():
+    """Whether the folder's serviceaccounts.yaml in Git declares the ServiceAccount: the file the renderer writes for the
+    ServiceAccounts cmapi manages, and the one it reads their names from for the Namespace's list (core/pipeline.py,
+    _service_accounts). A ServiceAccount in any other file of the folder is not one cmapi renders, and the cluster's policy
+    would refuse it. The folder was parsed once already by _read_folder, which refuses a file that is not YAML."""
+    for path, text in files.items():
+        if path.rpartition("/")[2] != "serviceaccounts.yaml":
+            continue
         for doc in kube_yaml.load_all(text):
             meta = doc.get("metadata")
             if (doc.get("kind") == "ServiceAccount" and isinstance(meta, dict) and meta.get("name") == sa
                     and meta.get("namespace", ns) == ns):
                 return True
     return False
+
+
+def _listed(live: dict[str, Any], sa: str) -> bool:
+    """Whether the live Namespace lists the ServiceAccount for the issuer (TOKEN_ACCOUNTS_ANNOTATION): what the cluster's
+    policy reads. False for a namespace delivered before the list existed, and for a ServiceAccount that Git declares and
+    the delivery has not reached yet."""
+    listed = ((live.get("metadata") or {}).get("annotations") or {}).get(TOKEN_ACCOUNTS_ANNOTATION)
+    return isinstance(listed, str) and sa in listed.split(",")
 
 
 def _credential_id(token: str) -> str | None:
@@ -150,6 +164,12 @@ def _request_token(c: AppContext, cluster_id: str, ns: str, sa: str, seconds: in
     of the cluster's answer only."""
     api_url, trust = c.registry.connection(cluster_id)
     target = f"{cluster_id}/{ns}/{sa}"
+    if trust.source == "insecure":
+        # instance.clusterTLS lets a cluster of this environment be READ without verification (docs/18, #434). The issuer's
+        # credential mints identities, and the answer is one: neither crosses a connection that authenticates no server.
+        log.warning("sa_token_refused", target=target, reason="cluster TLS is not verified")
+        raise Problem(503, "token-issuer-unavailable", f"{cluster_id} is read with insecure: \"true\": token issuance needs "
+                                                       "verified TLS to the cluster", extra={"retryAfter": 30})
     try:
         client = c.registry.client_factory(cluster_id, api_url, issuer, trust, insecure=trust.source == "insecure")
     except OSError as exc:                          # the TLS context of the cluster's trust did not load
@@ -165,9 +185,8 @@ def _request_token(c: AppContext, cluster_id: str, ns: str, sa: str, seconds: in
             log.warning("sa_token_refused", target=target, reason="TokenRequest refused", http_status=exc.status)
             if exc.status == 403:
                 raise Problem.unprocessable(
-                    "token-issuer-not-bound", f"The cluster refused the token issuer in {ns} (HTTP 403): the namespace has "
-                                              f"no RoleBinding {ISSUER_NAME} on the cluster yet; the namespace's next change "
-                                              "adds it") from None
+                    "token-issuer-not-bound", f"The cluster refused the token issuer for {sa} in {ns} (HTTP 403): check the "
+                                              f"namespace's RoleBinding {ISSUER_NAME} and the cluster's baseline policy") from None
             raise Problem(503, "token-issuer-unavailable", f"{cluster_id} refused the token issuer's TokenRequest (HTTP "
                                                            f"{exc.status})", extra={"retryAfter": 30}) from None
         except ClusterUnreachable:
@@ -180,7 +199,7 @@ def _request_token(c: AppContext, cluster_id: str, ns: str, sa: str, seconds: in
                                                            f"(HTTP {exc.status})", extra={"retryAfter": 30}) from None
 
 
-@router.write("/namespaces/{ns}/serviceaccounts/{sa}/tokens", summary="Issue a ServiceAccount token", permission=PERMISSION,
+@router.write("/namespaces/{ns}/serviceaccounts/{sa}/tokens", summary="Create a ServiceAccount token", permission=PERMISSION,
               response_model=ServiceAccountToken, status_code=200,
               returns="The token, once, with when it expires and who it is for. The answer carries `Cache-Control: no-store`.",
               problems=["cluster-not-found", "cluster-not-writable", "environment-not-served", "environment-forbidden",
@@ -211,10 +230,12 @@ def issue_token(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountName
     issuance is audited (`serviceaccount.token`: who, the ServiceAccount, the expiry and the audiences, never the token), and
     the token is returned only once that record is written. There is no dry run.
 
-    **Refusals from the cluster.** 422 `token-issuer-not-bound`: the namespace does not hold the issuer's RoleBinding yet,
-    as a namespace delivered before token issuance existed until its next change. 422 `token-issuer-not-imported`: the
-    cluster has no token-issuer import on the hub. 503 `token-issuer-unavailable`: the cluster refused the issuer itself.
-    None of these names a text of the cluster's answer."""
+    **Refusals from the cluster.** 422 `token-issuer-not-bound`: the live namespace does not list the ServiceAccount for
+    the issuer yet (a namespace delivered before token issuance existed, or a ServiceAccount whose delivery is not there:
+    the namespace's next change delivers the list), or the cluster answered the issuer 403. 422 `token-issuer-not-imported`:
+    the cluster has no token-issuer import on the hub. 503 `token-issuer-unavailable`: the cluster refused the issuer
+    itself, granted an expiry outside the request, or is read without TLS verification. None of these names a text of the
+    cluster's answer."""
     st = c.registry.writable(cluster_id)
     env = st.policy.environment
     c.pipeline.check_env_served(env)
@@ -231,15 +252,28 @@ def issue_token(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountName
     if not _declared(files, ns, sa):
         raise Problem.unprocessable("serviceaccount-not-managed", f"{sa} is not a ServiceAccount that cmapi manages in {ns}: "
                                                                   "the namespace's folder in Git does not declare it")
+    if not _listed(live, sa):
+        raise Problem.unprocessable("token-issuer-not-bound", f"{ns} on {cluster_id} does not list {sa} for the token issuer "
+                                                              f"yet (annotation {TOKEN_ACCOUNTS_ANNOTATION}): the namespace's "
+                                                              "next change delivers the list")
     issuer = _issuer_token(c, cluster_id)
     seconds = body.expiration_seconds or DEFAULT_SECONDS
     issued = _request_token(c, cluster_id, ns, sa, seconds, body.audiences, issuer)
     expires = parse_token_expiry(issued.expires_at)
-    if expires is None or issued.audiences is None:
+    if expires is None or not issued.audiences:
         log.warning("sa_token_refused", target=f"{cluster_id}/{ns}/{sa}", reason="TokenRequest answer incomplete")
         raise Problem(503, "token-issuer-unavailable", f"{cluster_id} answered the TokenRequest without a valid expiry and "
                                                        "audiences", extra={"retryAfter": 30})
     expires = expires.astimezone(timezone.utc)
+    # The API server grants the seconds asked for or fewer, from its own clock (registry/core/serviceaccount/storage/token.go:
+    # "shortened to", then nowTime plus the seconds). An expiry outside that, with CLOCK_SKEW for a cluster clock ahead of
+    # this one, is not a grant of this request: the token is dropped, as one without an audit row is.
+    now = datetime.now(timezone.utc)
+    if not now < expires <= now + timedelta(seconds=seconds + CLOCK_SKEW):
+        log.warning("sa_token_refused", target=f"{cluster_id}/{ns}/{sa}", reason="granted expiry outside the request",
+                    requested_seconds=seconds)
+        raise Problem(503, "token-issuer-unavailable", f"{cluster_id} answered the TokenRequest with an expiry outside the "
+                                                       f"{seconds} seconds asked for", extra={"retryAfter": 30})
     record = {"clusterId": cluster_id, "namespace": ns, "serviceAccount": sa, "requestedSeconds": seconds,
               "expiresAt": expires.strftime("%Y-%m-%dT%H:%M:%SZ"), "audiences": issued.audiences,
               "credentialId": _credential_id(issued.token)}

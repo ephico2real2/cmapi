@@ -681,7 +681,7 @@ An example, a site that requires its own owner label beside the reference keys (
 metadata:
   system: [cmapi.net/cluster-id, cmapi.net/managed, cmapi.net/request-id, cmapi.net/requested-by,
            cmapi.net/requested-by-user, cmapi.net/tier, cmapi.net/instance, cmapi.net/env, cmapi.net/tier-hash,
-           cmapi.net/beyond-tier, cmapi.net/expiry, cmapi.net/expires-at]
+           cmapi.net/beyond-tier, cmapi.net/expiry, cmapi.net/expires-at, cmapi.net/token-serviceaccounts]
   operatorOnly: [cmapi.net/protected, do-not-delete]
   reservedPrefixes: [kubernetes.io/, "*.kubernetes.io/", k8s.io/, openshift.io/, "*.openshift.io/",
                      argocd.argoproj.io/, "*.kyverno.io/", redhatcop.redhat.io/,

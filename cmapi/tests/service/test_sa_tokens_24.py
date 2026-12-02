@@ -27,7 +27,7 @@ import yaml
 from sqlalchemy import select
 
 from cmapi.core.clients.kube import IssuedToken, KubeClient, KubeError, ServiceAccountMissing
-from cmapi.core.cluster_tokens import ISSUER_IDENTITY, READER_IDENTITY
+from cmapi.core.cluster_tokens import CLOCK_SKEW, ISSUER_IDENTITY, READER_IDENTITY, TOKEN_ACCOUNTS_ANNOTATION
 from cmapi.core.db.models import AuditEventRow, ChangeRequestRow
 from conftest import build_world
 
@@ -55,9 +55,10 @@ def issuer_import(token: str = ISSUER_CREDENTIAL, cluster_id: str = CLUSTER) -> 
 
 
 class FakeIssuer(KubeClient):
-    """The cluster's TokenRequest API as the issuer meets it, on the suite's FakeKube: 403 where the namespace has no
-    RoleBinding cmapi-issuer, the API server's NotFound for a ServiceAccount it does not hold, and `max_seconds` as an API
-    server's --service-account-max-token-expiration. `calls` holds what was asked, never a token."""
+    """The cluster's TokenRequest API as the issuer meets it, on the suite's FakeKube: the API server's NotFound for a
+    ServiceAccount it does not hold (looked up before admission, token.go), 403 where the namespace has no RoleBinding
+    cmapi-issuer or its annotation does not list the ServiceAccount (the baseline's policy cmapi-issuer-declared-only), and
+    `max_seconds` as an API server's --service-account-max-token-expiration. `calls` holds what was asked, never a token."""
 
     def __init__(self, kube, *, max_seconds: int | None = None):
         self.kube, self.max_seconds = kube, max_seconds
@@ -77,21 +78,29 @@ class FakeIssuer(KubeClient):
             raise KubeError(403, path, "TokenRequest failed")
         if ("ServiceAccount", namespace, name) not in self.kube.objects:
             raise ServiceAccountMissing(path)
+        listed = (self.kube.objects[("Namespace", "", namespace)]["metadata"].get("annotations") or {}).get(TOKEN_ACCOUNTS_ANNOTATION, "")
+        if name not in listed.split(","):
+            raise KubeError(403, path, "TokenRequest failed")
         granted = min(expiration_seconds, self.max_seconds or expiration_seconds)
         expires = (datetime.now(timezone.utc) + timedelta(seconds=granted)).strftime("%Y-%m-%dT%H:%M:%SZ")
         return IssuedToken(self.issued, expires, list(audiences or [API_SERVER_AUDIENCE]))
 
 
-def declare_service_account(git, kube, ns: str = NS, sa: str = SA, *, on_cluster: bool = True, bound: bool = True) -> None:
+def declare_service_account(git, kube, ns: str = NS, sa: str = SA, *, on_cluster: bool = True, bound: bool = True,
+                            listed: bool = True) -> None:
     """A managed namespace whose folder in Git declares the ServiceAccount, as the renderer writes it, and the live objects:
-    the namespace, the ServiceAccount and the issuer's RoleBinding, as Argo CD or the deliverer would apply them."""
+    the namespace with the issuer's list, the ServiceAccount and the issuer's RoleBinding, as Argo CD or the deliverer would
+    apply them. `listed=False`: a namespace delivered before the list existed."""
     base = f"clusters/{CLUSTER}/namespaces/{ns}/"
+    annotations = {TOKEN_ACCOUNTS_ANNOTATION: sa}
     git.branches["main"][base + "namespace.yaml"] = yaml.safe_dump(
-        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": {"cmapi.net/managed": "true"}}})
+        {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": ns, "labels": {"cmapi.net/managed": "true"},
+                                                               "annotations": annotations}})
     git.branches["main"][base + "serviceaccounts.yaml"] = yaml.safe_dump(
         {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": sa, "namespace": ns}})
     git._sha("main")
-    kube.objects[("Namespace", "", ns)] = {"kind": "Namespace", "metadata": {"name": ns, "labels": {"cmapi.net/managed": "true"}}}
+    kube.objects[("Namespace", "", ns)] = {"kind": "Namespace", "metadata": {"name": ns, "labels": {"cmapi.net/managed": "true"},
+                                                                             "annotations": annotations if listed else {}}}
     if on_cluster:
         kube.objects[("ServiceAccount", ns, sa)] = {"kind": "ServiceAccount", "metadata": {"name": sa, "namespace": ns}}
     if bound:
@@ -254,12 +263,119 @@ def test_a_service_account_in_git_but_not_on_the_cluster_is_404(issuing):
     assert len(issuer.calls) == 1 and audit_rows(ctx) == []
 
 
-def test_a_namespace_without_the_issuer_binding_says_its_next_change_adds_it(issuing):
-    client, ctx, _git, kube, _issuer, keys = issuing
+def test_a_403_of_the_cluster_names_what_to_check_and_guesses_no_cause(issuing):
+    """The cluster's 403 has more than one cause (no RoleBinding, the policy, another admission rule), and its body is never
+    read: the answer names the status and what to check, as reviewer 1 asked."""
+    client, ctx, _git, kube, issuer, keys = issuing
     del kube.objects[("RoleBinding", NS, "cmapi-issuer")]
     r = client.post(URL, json={}, headers=headers(keys))
     assert r.status_code == 422 and r.json()["code"] == "token-issuer-not-bound", r.text
-    assert "next change" in r.json()["detail"] and audit_rows(ctx) == []
+    detail = r.json()["detail"]
+    assert "HTTP 403" in detail and "RoleBinding cmapi-issuer" in detail and "baseline policy" in detail
+    assert "yet" not in detail and "next change" not in detail
+    assert len(issuer.calls) == 1 and audit_rows(ctx) == []
+
+
+def test_a_service_account_the_live_namespace_does_not_list_is_refused_before_the_issuer_is_read(issuing):
+    """Finding A: the cluster's policy lets the issuer mint only for the names on the Namespace's list. A namespace delivered
+    before the list existed, or a ServiceAccount whose delivery has not arrived, is told so from the live namespace, and the
+    issuer's credential is neither read nor sent."""
+    client, ctx, git, kube, issuer, keys = issuing
+    declare_service_account(git, kube, listed=False)
+    ctx.registry.cache(CLUSTER)._list("Namespace")
+    ctx.registry.source.issuers[:] = []                     # were the issuer read, the answer would be token-issuer-not-imported
+    r = client.post(URL, json={}, headers=headers(keys))
+    assert r.status_code == 422 and r.json()["code"] == "token-issuer-not-bound", r.text
+    assert TOKEN_ACCOUNTS_ANNOTATION in r.json()["detail"] and "next change" in r.json()["detail"]
+    assert issuer.calls == [] and audit_rows(ctx) == []
+
+
+def test_a_listed_name_is_matched_whole(issuing):
+    client, ctx, _git, kube, issuer, keys = issuing
+    kube.objects[("Namespace", "", NS)]["metadata"]["annotations"][TOKEN_ACCOUNTS_ANNOTATION] = f"{SA}-two,x{SA}"
+    ctx.registry.cache(CLUSTER)._list("Namespace")
+    r = client.post(URL, json={}, headers=headers(keys))
+    assert r.status_code == 422 and r.json()["code"] == "token-issuer-not-bound", r.text
+    assert issuer.calls == []
+
+
+def test_a_service_account_declared_outside_serviceaccounts_yaml_is_not_managed(issuing):
+    """The renderer reads the namespace's ServiceAccounts from serviceaccounts.yaml alone (core/pipeline.py,
+    _service_accounts) and removes any other file at the folder's next change; the route reads the same file."""
+    client, ctx, git, kube, issuer, keys = issuing
+    git.branches["main"][f"clusters/{CLUSTER}/namespaces/{NS}/extra.yaml"] = yaml.safe_dump(
+        {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "builder", "namespace": NS}})
+    git._sha("main")
+    kube.objects[("ServiceAccount", NS, "builder")] = {"kind": "ServiceAccount", "metadata": {"name": "builder", "namespace": NS}}
+    r = client.post(URL.replace(SA, "builder"), json={}, headers=headers(keys))
+    assert r.status_code == 422 and r.json()["code"] == "serviceaccount-not-managed", r.text
+    assert issuer.calls == [] and audit_rows(ctx) == []
+
+
+# ------------------------------------------------------------------------- finding C: the granted expiry is the request's
+
+
+def granting(issuer, monkeypatch, remaining: int, audiences: list[str] | None = None) -> None:
+    """A cluster whose answer says the token expires `remaining` seconds from now, whatever was asked."""
+    def request_token(*_args):
+        expires = datetime.now(timezone.utc) + timedelta(seconds=remaining)
+        return IssuedToken(PLACEHOLDER, expires.isoformat(), [API_SERVER_AUDIENCE] if audiences is None else audiences)
+    monkeypatch.setattr(issuer, "request_token", request_token)
+
+
+@pytest.mark.parametrize("remaining", [-60, 0, 3600 + CLOCK_SKEW + 30, 7200, 86400 * 365],
+                         ids=["expired", "expires-now", "past-the-skew", "twice-the-request", "a-year"])
+def test_a_granted_expiry_outside_the_request_is_withheld(issuing, monkeypatch, remaining):
+    client, ctx, _git, _kube, issuer, keys = issuing
+    granting(issuer, monkeypatch, remaining)
+    with captured_log(monkeypatch) as log:
+        r = client.post(URL, headers=headers(keys), json={"expirationSeconds": 3600})
+    assert r.status_code == 503 and r.json()["code"] == "token-issuer-unavailable" and r.headers["retry-after"], r.text
+    assert PLACEHOLDER not in r.text + log.getvalue() and audit_rows(ctx) == []
+    assert json.loads(log.getvalue())["reason"] == "granted expiry outside the request"
+
+
+@pytest.mark.parametrize("remaining", [600, 3600, 3600 + CLOCK_SKEW - 5], ids=["shortened", "as-asked", "cluster-clock-ahead"])
+def test_a_grant_inside_the_request_is_returned_also_when_the_cluster_clock_runs_ahead(issuing, monkeypatch, remaining):
+    """The API server stamps the expiry from its own clock (token.go: nowTime plus the seconds). A cluster a few seconds
+    ahead of cmapi answers a little over `now + seconds` here: that is the request's grant, not a longer one."""
+    client, ctx, _git, _kube, issuer, keys = issuing
+    granting(issuer, monkeypatch, remaining)
+    r = client.post(URL, headers=headers(keys), json={"expirationSeconds": 3600})
+    assert r.status_code == 200 and r.json()["token"] == PLACEHOLDER, r.text
+    assert len(audit_rows(ctx)) == 1
+
+
+def test_an_answer_with_no_audience_is_withheld(issuing, monkeypatch):
+    client, ctx, _git, _kube, issuer, keys = issuing
+    granting(issuer, monkeypatch, 3600, audiences=[])
+    r = client.post(URL, headers=headers(keys), json={})
+    assert r.status_code == 503 and r.json()["code"] == "token-issuer-unavailable", r.text
+    assert audit_rows(ctx) == []
+
+
+# ------------------------------------------------------------- finding E: the issuer's credential needs a verified cluster
+
+
+def test_a_cluster_read_without_tls_verification_never_gets_the_issuer_credential(issuing, monkeypatch):
+    from cmapi.core.clients.trust import Trust
+    client, ctx, _git, _kube, issuer, keys = issuing
+    url, _ = ctx.registry.connection(CLUSTER)
+    monkeypatch.setattr(ctx.registry, "connection", lambda cid: (url, Trust("insecure")))
+    built: list[str] = []
+    factory = ctx.registry.client_factory
+
+    def recording(cid, url, token, trust, **kw):
+        if token == ISSUER_CREDENTIAL:                      # a client that would hold the issuer's credential
+            built.append(cid)
+        return factory(cid, url, token, trust, **kw)
+
+    monkeypatch.setattr(ctx.registry, "client_factory", recording)
+    with captured_log(monkeypatch) as log:
+        r = client.post(URL, json={}, headers=headers(keys))
+    assert r.status_code == 503 and r.json()["code"] == "token-issuer-unavailable", r.text
+    assert "verified TLS" in r.json()["detail"] and json.loads(log.getvalue())["reason"] == "cluster TLS is not verified"
+    assert built == [] and issuer.calls == [] and audit_rows(ctx) == []
 
 
 @pytest.mark.parametrize("imports,why", [

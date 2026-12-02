@@ -208,7 +208,7 @@ spec:
         request.kind.kind != "RoleBinding" || request.operation == "DELETE"
         || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-issuer"
             && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-issuer" && s.namespace == "cmapi-system"))
-        || (object.roleRef.name == "cmapi-token-issuer"
+        || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-token-issuer"
             && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-reader" && s.namespace == "cmapi-system"))
       message: cmapi-deliverer may only bind cmapi-issuer to cmapi-system/cmapi-issuer, or the reserved cmapi-token-issuer to cmapi-system/cmapi-reader
 ---

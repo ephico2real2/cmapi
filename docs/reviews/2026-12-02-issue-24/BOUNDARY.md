@@ -7,7 +7,15 @@ and the coordinator has it reviewed by two reviewers before the code is reviewed
 from `origin/main` `c295a31c`.
 
 Each sentence below says either what the code of this stream does ("built"), or what the design defers ("deferred"). Nothing
-here is built yet at the commit that adds this file.
+was built at the commit that added this file (`0fbcb0a1`); this version is corrected after the two reviews (below).
+
+**The reviews, and what criterion 3 asked.** Reviewer 1 (Codex) and reviewer 2 (Fable) each reviewed this record together with
+the implemented head of PR #890 (`0974e60d`) on 2026-12-02: `review/codex-report.md` and `review/r2-report.md`. So the record
+was reviewed, but not "before this story starts" as the criterion reads: the record was committed before the code, and both
+reviews read the code too. The rulings, applied in this PR: A (the issuer held to the declared ServiceAccounts by an admission
+policy), B (the prod profile ships issuance off), C (a granted expiry outside the request is withheld), E (no issuer credential
+over unverified TLS), M3 (`serviceaccounts.yaml` only), M4 (`roleRef.kind` in the deliverer's policy) and the 403 wording. D
+(any audience) stays deferred. M1 (the requester's default) is the owner's decision, recorded below.
 
 ## What the design says
 
@@ -92,13 +100,15 @@ Read on 2026-12-02. Each file is kept in the builder's notes folder, `feature-pu
 | The caller's bucket of the `write` class (`core/ratelimit.py`, `rate_class`: a POST) | 429 `rate-limited` | As every write (#689) |
 | The new permission `serviceaccounts:token`, in the cluster's environment | 403 `forbidden`, 403 `environment-forbidden` | A permission of its own, so an instance can give or take it apart from `serviceaccounts:write` in `authz-roles.yaml`. Built-in holders: `cmapi-requester`, `cmapi-operator` and `cmapi-admin`, who already request ServiceAccounts (`serviceaccounts:write`). The bot role `cmapi-automation` and `cmapi-onboarding` do not hold it; a site that wants a pipeline to issue tokens gives its bot role the permission in `authz-roles.yaml` |
 | The cluster is known, served by this instance and writable (`ClusterRegistry.writable`: a clusters.yaml entry with `writes` not false) | 404 `cluster-not-found`, 422 `environment-not-served`, 422 `cluster-not-writable` | Issuance is a write, the one direct one (docs/01). A cluster that takes no writes takes none |
-| plugins.yaml enables `sa-tokens`, and no override disables it in the cluster's environment | No route (disabled), 422 `plugin-disabled` (overridden) | docs/02's own example disables it in prod |
+| plugins.yaml enables `sa-tokens`, and no override disables it in the cluster's environment | No route (disabled), 422 `plugin-disabled` (overridden) | docs/02's own example disables it in prod, and the shipped prod profile (`examples/instances/prod/plugins.yaml`) does so (review finding B). The switch has no rule of its own about prod: a site that wants issuance in prod removes the override |
 | The namespace is on the cluster and labelled `cmapi.net/managed=true` (the reader's watch cache) | 404 `object-not-found`, 422 `namespace-not-managed` | cmapi grants access only in namespaces it manages (docs/01, "ServiceAccount access") |
-| The ServiceAccount is declared in the namespace's folder in Git (`serviceaccounts.yaml`, which the renderer writes for the ServiceAccounts cmapi manages) | 422 `serviceaccount-not-managed` | The cluster's grant covers every ServiceAccount of the namespace, including `default`, `builder`, `deployer` and those other operators make. cmapi issues tokens only for the ServiceAccounts it grants and audits, so the target is the one the caller requested *and* one cmapi manages |
+| The ServiceAccount is declared in the folder's `serviceaccounts.yaml` in Git, the file the renderer writes for the ServiceAccounts cmapi manages and reads their names from; a ServiceAccount in another file of the folder is not one (review finding M3) | 422 `serviceaccount-not-managed` | The cluster's grant covers every ServiceAccount of the namespace (`default`, `builder`, `deployer`, those other operators make). cmapi issues tokens only for the ServiceAccounts it grants and audits, and the cluster's policy holds the issuer to the same names (below) |
 | The ServiceAccount exists on the cluster | 404 `object-not-found` | The TokenRequest of a missing ServiceAccount is 404 on the cluster |
-| The namespace holds the issuer's RoleBinding (below) | 422 `token-issuer-not-bound` | A namespace delivered before this change holds only the old, inert binding until its next change re-renders its folder |
+| The live Namespace lists the ServiceAccount in its annotation `cmapi.net/token-serviceaccounts` (below), read from the watch cache before the issuer's import is read | 422 `token-issuer-not-bound` | A namespace delivered before #24, or a ServiceAccount whose delivery has not arrived, is not on the list the cluster's policy reads; the namespace's next change delivers it |
 | An issuer credential is imported for the cluster: exactly one issuer import names it, with a token | 422 `token-issuer-not-imported` | The reader cannot issue (docs/02); without the issuer import no token can be issued |
-| The cluster takes the issuer's TokenRequest | 503 `token-issuer-unavailable` when it answers 401 or 403 (the issuer token expired, or the binding is not on the cluster yet) or an answer without a token and its expiry; 503 `cluster-unreachable` when it cannot be reached | A fault of the deployment, not of the call; the detail names the status only |
+| The cluster's connection is verified TLS (review finding E) | 503 `token-issuer-unavailable` | `instance.clusterTLS` may let a cluster of an environment be read without verification (#434); the issuer's credential mints identities, and the answer is one, so neither crosses a connection that authenticates no server. The worker's renewal of the issuer's import refuses the same |
+| The cluster takes the issuer's TokenRequest | Upstream 403: 422 `token-issuer-not-bound`, "check the namespace's RoleBinding cmapi-issuer and the cluster's baseline policy" (the issuer lacks effective permission for this target; its cause is not guessed). Upstream 401, any other status, or an answer without a token, an expiry and audiences: 503 `token-issuer-unavailable`. No answer: 503 `cluster-unreachable` | A fault of the deployment, not of the call; the detail names the status only |
+| The granted expiry is the request's: after now, and at most the seconds asked for plus `CLOCK_SKEW` (60 s) for a cluster clock ahead of cmapi's (review finding C) | 503 `token-issuer-unavailable`; the token is dropped, as one without an audit row is | The API server grants the seconds asked for or fewer, from its own clock (`token.go`: "shortened to", then `nowTime` plus the seconds) |
 
 `Idempotency-Key` is not read: docs/01 keeps sa-tokens responses out of the idempotency cache, so a retry is a new issuance
 and a new token. `?dryRun` is refused with 400 `dry-run-not-supported`, as on every write without a dry run (#606). There is
@@ -127,6 +137,7 @@ for good:
 | Object (on each cluster, laid down by the baseline) | What it holds |
 |---|---|
 | ServiceAccount `cmapi-system/cmapi-issuer` | The issuer identity. It reads nothing |
+| ValidatingAdmissionPolicy and binding `cmapi-issuer-declared-only` (review finding A) | Matches the issuer's username alone. Refuses, with `reason: Forbidden` (403), its TokenRequest for any ServiceAccount that the Namespace's annotation `cmapi.net/token-serviceaccounts` does not list, and any workload token over 86400 seconds; its own renewal in `cmapi-system` is exempt. In the file before the grant it narrows, so `oc apply` creates it first |
 | ClusterRole `cmapi-issuer` | `create` on `serviceaccounts/token`, and nothing else. Never bound cluster-wide |
 | Role and RoleBinding `cmapi-issuer-renew` in `cmapi-system` | `create` on `serviceaccounts/token` with `resourceNames: [cmapi-issuer]`: the issuer renews its own import, as the reader does with `cmapi-reader-renew` |
 | ClusterRole `cmapi-token-issuer` | Unchanged: `rules: []`, reserved, so the old bindings to the reader grant nothing |
@@ -135,9 +146,15 @@ for good:
 |---|---|
 | RoleBinding `cmapi-issuer` | `roleRef` ClusterRole `cmapi-issuer`, subject ServiceAccount `cmapi-system/cmapi-issuer`. It replaces the RoleBinding `cmapi-token-issuer`, which the next change of each folder removes (its `roleRef` cannot change in place) |
 
+The renderer writes the annotation `cmapi.net/token-serviceaccounts` on every managed Namespace: the sorted names of the
+folder's `serviceaccounts.yaml`, empty when it declares none, set after the request's own keys so a request cannot set it. It is
+a system key of `metadata-keys.yaml`, so the Kyverno bundle knows it. RBAC alone cannot name ServiceAccounts that follow Git
+without giving the deliverer a second minter or `escalate` (the RBAC escalation rule), so the policy reads the list instead.
+
 The deliverer's `bind` on ClusterRoles (`deploy/helm/cmapi/templates/rbac.yaml`, the CRC copy under
 `deploy/manifests/environments/crc/deliverer/`) adds `cmapi-issuer`, and its ValidatingAdmissionPolicy admits that one
-binding to that one subject beside the old one, which a request planned before the upgrade may still carry.
+binding to that one subject beside the old one, which a request planned before the upgrade may still carry. Both clauses
+check `roleRef.kind: ClusterRole` (review finding M4).
 
 | Hub object | What it holds |
 |---|---|
@@ -165,14 +182,16 @@ The audit row is written in the transaction that ends before the answer is sent.
 and the token is not returned: no token leaves cmapi without its audit row. A token minted and not returned is held by no one
 and expires.
 
-The tests use a fake cluster whose TokenRequest answer holds a fixed placeholder that is not a JWT, so no test log, fixture,
-recorded sample or report carries anything shaped like a token. A test asserts that the placeholder is in no audit row and no
+The tests use a fake cluster whose TokenRequest answer, the workload's token, holds a fixed placeholder that is not a JWT, so
+no test log, fixture, recorded sample or report carries a workload token. The tests of the issuer's identity and of the
+credential ID use synthetic, unsigned JWTs whose signature is the text `synthetic-signature`: they authenticate to nothing. A test asserts that the placeholder is in no audit row and no
 log line, and that a cluster answer echoing the issuer's credential reaches no response or log.
 
 ## What the design defers (not built)
 
 Each item below is deferred by docs/01 ("SA token guardrails: Deferred") and docs/02 ("lifetime caps, active-token limits,
-issuance alerts"), or is a guardrail that the sources above name and the design does not have. None is built by this stream.
+issuance alerts"), or is a guardrail that the sources above name and the design does not have. None is built by this stream
+but the one struck through, which the reviews moved into it.
 
 | Guardrail | Deferred because | What holds until it is built |
 |---|---|---|
@@ -181,21 +200,27 @@ issuance alerts"), or is a guardrail that the sources above name and the design 
 | **Issuance alerts**: an alert on a rate or a pattern of issuance | docs/02 names it as deferred | The log line `sa_token_issued` and the audit rows; no metric or PrometheusRule is added |
 | **Revocation** of one token | Kubernetes has none for an unbound token (source 4). A token bound to a Secret can be revoked by deleting it (source 4), but that makes cmapi create and delete Secrets on clusters, a second direct write | Short lifetimes, and deleting the ServiceAccount through cmapi's normal request (Git), which invalidates every token of it (source 4) |
 | **Approval** of an issuance | The design makes the call direct; approval rules decide change requests only | The permission, in the environment; the plugin override per environment (docs/02's example: off in prod) |
-| **Per-ServiceAccount cluster grant**: `create serviceaccounts/token` limited by `resourceNames` to the ServiceAccounts cmapi manages (source 5) | Not in the design; it would render one Role per namespace with the managed names, and change it with every ServiceAccount request | The cmapi-side check that the ServiceAccount is in the folder's `serviceaccounts.yaml`; the cluster grant covers the namespace |
-| **Audience allowlist** | Not in the design | Any audiences the caller names, 1 to 10; with none, the API server's |
+| ~~Per-ServiceAccount cluster grant~~ | Built after the reviews, as the policy `cmapi-issuer-declared-only` (finding A), not as RBAC `resourceNames` | The cluster refuses the issuer any ServiceAccount its Namespace does not list |
+| **Audience allowlist** | Not in the design. Reviewer 1 (finding D) proposed refusing every custom audience; reviewer 2 kept the deferral, since a named integration (Vault) needs one, and the coordinator accepted it | Any audiences the caller names, 1 to 10; with none, the API server's. A token names a recipient but grants nothing there by itself |
 | **A hub namespace of its own for issuer imports**, readable by the API only | Not in the design; the import contract has one namespace | The worker and the API can read both imports, as they read the reader's today |
 | **Reading the audit**: a route that lists issuances | docs/16: "No route reads it yet" for every audit row; `audit:export` has no route | The `audit_events` table |
 | **Baseline writers for the issuer import on CRC and kind** (`deploy/crc-reader-import.sh`, `deploy/kind-import/`) | Deployment scripts; no cluster access in this stream | The baseline manifest `examples/baseline/cmapi-issuer-rbac.yaml`, which `deploy/baseline-crc.sh` applies, and the contract above. Filed as #895 |
 
-## Residual risks the reviewers should rule on
+## Residual risks, as ruled
 
-1. **The issuer can mint for every ServiceAccount of every namespace that holds the binding.** cmapi checks the
-   ServiceAccount against Git first, but a stolen issuer token skips cmapi. The bound is the namespaces cmapi manages; the
-   per-ServiceAccount grant above is the deferred fix.
-2. **The issuer renews itself.** As with the reader (#398's review, "A stolen reader token can keep minting successors,
-   bounded by the API server's maximum token lifetime"), a stolen issuer token can mint its own successors. Deleting
-   `cmapi-system/cmapi-issuer` revokes them all.
-3. **A token for many audiences.** The caller chooses them; source 1 warns that it "implies a high degree of trust between
-   the target audiences". The allowlist is deferred.
-4. **The response carries a credential.** It is never stored by cmapi, logged or kept for replay, and is sent with
+1. **The issuer's reach (finding A, closed).** RBAC lets the issuer mint for every ServiceAccount of a namespace that holds
+   its binding; the policy `cmapi-issuer-declared-only` holds it, cmapi's route and a stolen issuer token alike, to the names
+   the Namespace lists and to 86400 seconds (reviewer 2's M5). A cluster with the ClusterRole and without the policy is as
+   wide as RBAC: the policy ships in the same baseline file, before the grant.
+2. **The issuer renews itself (finding A, accepted, Medium).** As with the reader (#398's review, "A stolen reader token can
+   keep minting successors, bounded by the API server's maximum token lifetime"), a stolen issuer token can mint its own
+   successors. Deleting `cmapi-system/cmapi-issuer` revokes them all.
+3. **Any requester issues directly (M1, accepted by the owner on 2026-12-02,
+   <https://github.com/ephico2real2/cmapi/issues/24#issuecomment-7353314569>).** `serviceaccounts:token` stays in the
+   `cmapi-requester` default: any requester can issue a token for a declared ServiceAccount of a managed namespace in its
+   environment, with no approval and no team scope (docs/01). Bounded by the admission policy's declared-only and 86400 s
+   limits and by the token-free audit. Revisit when team scopes exist.
+4. **A token for many audiences (finding D, accepted, Low).** The caller chooses them; source 1 warns that it "implies a high
+   degree of trust between the target audiences". The allowlist is deferred.
+5. **The response carries a credential.** It is never stored by cmapi, logged or kept for replay, and is sent with
    `no-store`; what the caller does with it is outside cmapi.

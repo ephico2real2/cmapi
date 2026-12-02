@@ -11,6 +11,15 @@ READER_IDENTITY = "system:serviceaccount:cmapi-system:cmapi-reader"
 # never mints a workload's token (docs/02, "A future sa-tokens implementation needs a separate issuer identity").
 ISSUER_NAMESPACE, ISSUER_NAME = "cmapi-system", "cmapi-issuer"
 ISSUER_IDENTITY = f"system:serviceaccount:{ISSUER_NAMESPACE}:{ISSUER_NAME}"
+# The Namespace annotation that lists, comma-separated and sorted, the ServiceAccounts the issuer may mint for in that
+# namespace: the ones its folder declares in serviceaccounts.yaml. The renderer writes it on every namespace (empty when the
+# folder declares none), and the baseline's ValidatingAdmissionPolicy cmapi-issuer-declared-only refuses the issuer any other
+# name (examples/baseline/cmapi-issuer-rbac.yaml), so the cluster's grant follows Git (#24, review finding A). A
+# ServiceAccount name is a DNS-1123 subdomain and never holds a comma.
+TOKEN_ACCOUNTS_ANNOTATION = "cmapi.net/token-serviceaccounts"
+# The longest workload token the issuer may mint, in seconds: the router's ceiling and the same policy's, so a stolen
+# issuer token is held to it too.
+MAX_WORKLOAD_TOKEN_SECONDS = 86400
 # Exceed the registry relist (300 s, relist_seconds) plus the scan delay so every API pod reads the new token before expiry.
 MIN_WINDOW = 600
 # A cluster stamps `iat` with its own clock. Allow it to run this far ahead of the worker or the operator.
