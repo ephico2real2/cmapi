@@ -1,0 +1,198 @@
+.......................FFF                                               [100%]
+=================================== FAILURES ===================================
+_____ test_failure_recording_after_a_concurrent_cancel_releases_the_claim ______
+
+ctx = AppContext(settings=Settings(config_dir=PosixPath('/private/var/folders/fg/jr6hdz6962516sgpfclbrvqw0000gn/T/pytest-of-....operations.BuiltinEngine object at 0x116f923f0>, builtin=<cmapi.core.operations.BuiltinEngine object at 0x116f923f0>))
+session = <sqlalchemy.orm.session.Session object at 0x11717c740>
+job = <cmapi.core.db.models.JobRow object at 0x116f90e00>
+
+    def cancel_then_fail(ctx, session, job):
+        with ctx.db.session() as other:
+            repo = RequestRepo(other)
+            repo.move(repo.get_for_update(rid), Event.CANCEL, "operator", actor_is_operator=True)
+>       raise RuntimeError("handler failed")
+E       RuntimeError: handler failed
+
+tests/service/test_review_e_recovery.py:305: RuntimeError
+
+During handling of the above exception, another exception occurred:
+
+world = (<starlette.testclient.TestClient object at 0x117111df0>, AppContext(settings=Settings(config_dir=PosixPath('/private/...FakeKube object at 0x116d8edb0>, <conftest.FakeValidator object at 0x116ee1d60>, <conftest.Keys object at 0x1137e7140>)
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x116b16c30>
+
+    def test_failure_recording_after_a_concurrent_cancel_releases_the_claim(world, monkeypatch):
+        from unittest.mock import Mock
+    
+        import cmapi.worker as worker
+        from cmapi.core.db.models import JobRow
+        from cmapi.core.db.repo import RequestRepo
+        from cmapi.core.lifecycle import Event
+    
+        client, ctx, git, kube, validator, keys = world
+        rid = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA)).json()["requestId"]
+        with ctx.db.session() as s:
+            jid = JobRepo(s).pending("push_branch", rid).job_id
+    
+        def cancel_then_fail(ctx, session, job):
+            with ctx.db.session() as other:
+                repo = RequestRepo(other)
+                repo.move(repo.get_for_update(rid), Event.CANCEL, "operator", actor_is_operator=True)
+            raise RuntimeError("handler failed")
+    
+        def stale_decision(*args):
+            with ctx.db.session() as s:
+                repo = RequestRepo(s)
+                repo.move(repo.get(rid), Event.PR_FAILED, "worker")
+    
+        w = Worker(ctx, "w1")
+        monkeypatch.setitem(worker.HANDLERS, "push_branch", cancel_then_fail)
+        monkeypatch.setattr(w, "_record_failure", stale_decision)
+        logger = Mock()
+        monkeypatch.setattr(worker, "log", logger)
+>       assert w.run_one()
+               ^^^^^^^^^^^
+
+tests/service/test_review_e_recovery.py:317: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/cmapi/worker.py:146: in run_one
+    self._record_failure(job_id, kind, request_id, attempts, generation, err)
+tests/service/test_review_e_recovery.py:310: in stale_decision
+    repo.move(repo.get(rid), Event.PR_FAILED, "worker")
+src/cmapi/core/db/repo.py:252: in move
+    t = transition(before, event, **kw)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+state = <State.CANCELLED: 'cancelled'>, event = <Event.PR_FAILED: 'pr_failed'>
+actor_is_requester = True, actor_is_operator = False
+
+    def transition(state: State | None, event: Event, *, actor_is_requester: bool = True,
+                   actor_is_operator: bool = False) -> Transition:
+        if event is E.CANCEL and not (actor_is_requester or actor_is_operator):
+            raise Problem.forbidden("Only the requester or an operator can cancel")
+        after = _T.get((state, event))
+        if after is None:
+            code = "not-pending" if event in (E.APPROVED, E.REJECTED) else "invalid-transition"
+>           raise Problem.conflict(code, f"{event.value} is not allowed in state {state.value if state else 'new'}",
+                                   state=state.value if state else None)
+E           cmapi.core.errors.Problem: pr_failed is not allowed in state cancelled
+
+src/cmapi/core/lifecycle.py:129: Problem
+---------------------------- Captured stdout setup -----------------------------
+{"cluster_id": "CRC", "mode": "trusted", "previous": null, "server_name": null, "event": "cluster_tls_mode", "level": "info", "timestamp": "2026-12-02T17:10:22.722936Z"}
+{"instance": "nonprod", "issuer": "https://keycloak.test/realms/cmapi", "audience": "cmapi-nonprod", "version": "0.2.0", "commit": "unknown", "clusters": {"CRC": "connected"}, "plugins": ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"], "plugins_file": false, "event": "startup", "level": "info", "timestamp": "2026-12-02T17:10:23.291834Z"}
+{"client_ids": ["svc-payments-ci"], "detail": "no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is named when it first sends onBehalfOf", "event": "client_without_owners", "level": "warning", "timestamp": "2026-12-02T17:10:23.502824Z"}
+----------------------------- Captured stdout call -----------------------------
+{"method": "POST", "route": "/api/v1/clusters/{cluster_id}/namespaces", "status": 202, "caller_sub": "sub-ola", "client": "cmapi-portal", "ms": 280.0, "event": "http", "request_id": "b877efe78fbd4b6c", "level": "info", "timestamp": "2026-12-02T17:10:23.947111Z"}
+_______ test_record_failure_locks_the_request_before_the_error_event[1] ________
+
+world = (<starlette.testclient.TestClient object at 0x11753a660>, AppContext(settings=Settings(config_dir=PosixPath('/private/...FakeKube object at 0x11717deb0>, <conftest.FakeValidator object at 0x11717c500>, <conftest.Keys object at 0x1137e7140>)
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x11717e030>
+attempt = 1
+
+    @pytest.mark.parametrize("attempt", [1, 5])
+    def test_record_failure_locks_the_request_before_the_error_event(world, monkeypatch, attempt):
+        from sqlalchemy.exc import OperationalError
+    
+        from cmapi.core.db.repo import RequestRepo
+    
+        client, ctx, git, kube, validator, keys = world
+        rid = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA)).json()["requestId"]
+        with ctx.db.session() as s:
+            job = JobRepo(s).claim("w1")
+        original = RequestRepo.event
+        observed = []
+    
+        def check_lock(repo, row, event, *args, **kwargs):
+            if event == "error":
+                with pytest.raises(OperationalError) as locked, ctx.db.session() as other:
+                    other.execute(text("SELECT 1 FROM change_requests WHERE request_id = :rid FOR UPDATE NOWAIT"), {"rid": rid})
+                assert locked.value.orig.sqlstate == "55P03"
+                observed.append(row.request_id)
+            return original(repo, row, event, *args, **kwargs)
+    
+        monkeypatch.setattr(RequestRepo, "event", check_lock)
+>       Worker(ctx, "w1")._record_failure(job.job_id, job.kind, rid, attempt, job.lease_generation, "handler failed")
+
+tests/service/test_review_e_recovery.py:348: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/cmapi/worker.py:198: in _record_failure
+    repo.event(repo.get(request_id), "error", "worker", f"{kind}: {err[:200]}; retrying")
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+repo = <cmapi.core.db.repo.RequestRepo object at 0x117517920>
+row = <cmapi.core.db.models.ChangeRequestRow object at 0x11757d040>
+event = 'error', args = ('worker', 'push_branch: handler failed; retrying')
+kwargs = {}
+
+    def check_lock(repo, row, event, *args, **kwargs):
+        if event == "error":
+>           with pytest.raises(OperationalError) as locked, ctx.db.session() as other:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE OperationalError
+
+tests/service/test_review_e_recovery.py:341: Failed
+---------------------------- Captured stdout setup -----------------------------
+{"cluster_id": "CRC", "mode": "trusted", "previous": null, "server_name": null, "event": "cluster_tls_mode", "level": "info", "timestamp": "2026-12-02T17:10:26.398418Z"}
+{"instance": "nonprod", "issuer": "https://keycloak.test/realms/cmapi", "audience": "cmapi-nonprod", "version": "0.2.0", "commit": "unknown", "clusters": {"CRC": "connected"}, "plugins": ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"], "plugins_file": false, "event": "startup", "level": "info", "timestamp": "2026-12-02T17:10:26.963801Z"}
+{"client_ids": ["svc-payments-ci"], "detail": "no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is named when it first sends onBehalfOf", "event": "client_without_owners", "level": "warning", "timestamp": "2026-12-02T17:10:27.071265Z"}
+----------------------------- Captured stdout call -----------------------------
+{"method": "POST", "route": "/api/v1/clusters/{cluster_id}/namespaces", "status": 202, "caller_sub": "sub-ola", "client": "cmapi-portal", "ms": 251.0, "event": "http", "request_id": "6114d45cdfa947fe", "level": "info", "timestamp": "2026-12-02T17:10:27.426401Z"}
+_______ test_record_failure_locks_the_request_before_the_error_event[5] ________
+
+world = (<starlette.testclient.TestClient object at 0x117644e30>, AppContext(settings=Settings(config_dir=PosixPath('/private/...FakeKube object at 0x11755db20>, <conftest.FakeValidator object at 0x11755d9a0>, <conftest.Keys object at 0x1137e7140>)
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x1171df080>
+attempt = 5
+
+    @pytest.mark.parametrize("attempt", [1, 5])
+    def test_record_failure_locks_the_request_before_the_error_event(world, monkeypatch, attempt):
+        from sqlalchemy.exc import OperationalError
+    
+        from cmapi.core.db.repo import RequestRepo
+    
+        client, ctx, git, kube, validator, keys = world
+        rid = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA)).json()["requestId"]
+        with ctx.db.session() as s:
+            job = JobRepo(s).claim("w1")
+        original = RequestRepo.event
+        observed = []
+    
+        def check_lock(repo, row, event, *args, **kwargs):
+            if event == "error":
+                with pytest.raises(OperationalError) as locked, ctx.db.session() as other:
+                    other.execute(text("SELECT 1 FROM change_requests WHERE request_id = :rid FOR UPDATE NOWAIT"), {"rid": rid})
+                assert locked.value.orig.sqlstate == "55P03"
+                observed.append(row.request_id)
+            return original(repo, row, event, *args, **kwargs)
+    
+        monkeypatch.setattr(RequestRepo, "event", check_lock)
+>       Worker(ctx, "w1")._record_failure(job.job_id, job.kind, rid, attempt, job.lease_generation, "handler failed")
+
+tests/service/test_review_e_recovery.py:348: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+src/cmapi/worker.py:164: in _record_failure
+    repo.event(row, "error", "worker", err[:300])
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+repo = <cmapi.core.db.repo.RequestRepo object at 0x11765f6e0>
+row = <cmapi.core.db.models.ChangeRequestRow object at 0x1176b3860>
+event = 'error', args = ('worker', 'handler failed'), kwargs = {}
+
+    def check_lock(repo, row, event, *args, **kwargs):
+        if event == "error":
+>           with pytest.raises(OperationalError) as locked, ctx.db.session() as other:
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           Failed: DID NOT RAISE OperationalError
+
+tests/service/test_review_e_recovery.py:341: Failed
+---------------------------- Captured stdout setup -----------------------------
+{"cluster_id": "CRC", "mode": "trusted", "previous": null, "server_name": null, "event": "cluster_tls_mode", "level": "info", "timestamp": "2026-12-02T17:10:30.230472Z"}
+{"instance": "nonprod", "issuer": "https://keycloak.test/realms/cmapi", "audience": "cmapi-nonprod", "version": "0.2.0", "commit": "unknown", "clusters": {"CRC": "connected"}, "plugins": ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"], "plugins_file": false, "event": "startup", "level": "info", "timestamp": "2026-12-02T17:10:30.662285Z"}
+{"client_ids": ["svc-payments-ci"], "detail": "no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is named when it first sends onBehalfOf", "event": "client_without_owners", "level": "warning", "timestamp": "2026-12-02T17:10:30.783069Z"}
+----------------------------- Captured stdout call -----------------------------
+{"method": "POST", "route": "/api/v1/clusters/{cluster_id}/namespaces", "status": 202, "caller_sub": "sub-ola", "client": "cmapi-portal", "ms": 296.4, "event": "http", "request_id": "ed30f6115ec641c8", "level": "info", "timestamp": "2026-12-02T17:10:31.172427Z"}
+=========================== short test summary info ============================
+FAILED tests/service/test_review_e_recovery.py::test_failure_recording_after_a_concurrent_cancel_releases_the_claim
+FAILED tests/service/test_review_e_recovery.py::test_record_failure_locks_the_request_before_the_error_event[1]
+FAILED tests/service/test_review_e_recovery.py::test_record_failure_locks_the_request_before_the_error_event[5]
+3 failed, 23 passed in 152.20s (0:02:32)

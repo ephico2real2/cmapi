@@ -54,8 +54,8 @@ GIT_OPS = Counter("cmapi_git_operations_total", "Git and Git host operations", [
 GIT_DURATION = Histogram("cmapi_git_operation_seconds", "Git and Git host operation duration", ["op"])
 PLATFORM_REQUESTS = Counter("cmapi_git_platform_requests_total", "Git host API calls", ["platform", "op", "code"])
 MERGE_CONFLICTS = Counter("cmapi_git_merge_conflicts_total", "Merge checks that refused: a conflict or a folder that moved", ["caller"])
-# The Git host's webhook (#783): outcome is queued (a waiting PR check runs now), duplicate (a delivery ID seen before), ignored,
-# refused (403, 400 or 422) or off (no secret configured, 404).
+# The Git host's webhook (#783): outcome is queued (a waiting PR check or merge recheck runs now), duplicate (a delivery ID seen
+# before), ignored, refused (403, 400 or 422) or off (no secret configured, 404).
 WEBHOOK_DELIVERIES = Counter("cmapi_git_webhook_deliveries_total", "Deliveries of the Git host's webhook", ["outcome"])
 ARGOCD_DELIVERIES = Counter("cmapi_argocd_webhook_deliveries_total", "Notifications of the clusters' Argo CD Notifications",
                             ["outcome"])

@@ -1411,10 +1411,11 @@ export interface paths {
          *     delivery's HMAC-SHA256 signature, with the secret that the host and this instance share, says that the host sent it
          *     (Secret `cmapi-git-webhook`, docs/13). With no secret configured the receiver is off: 404 `webhook-not-configured`.
          *
-         *     A delivery never changes a request. It moves the request's waiting PR check to now, and the worker reads the pull request
-         *     and its CI from the host, as it does on every poll; polling stays the fallback. Each delivery ID is acted on once: the same
-         *     ID again, as a redelivery sends it, is answered 200 `duplicate` and does nothing. Subscribe the webhook to `pull_request`
-         *     and `workflow_run`, with the content type application/json.
+         *     A delivery never changes a request. It moves the request's waiting PR check, or the read that follows a merge whose outcome
+         *     is unknown (`merge_recheck`), to now, and the worker reads the pull request and its CI from the host, as it does on every
+         *     poll; polling stays the fallback. Each delivery ID is acted on once: the same ID again, as a redelivery sends it, is
+         *     answered 200 `duplicate` and does nothing. Subscribe the webhook to `pull_request` and `workflow_run`, with the content
+         *     type application/json.
          */
         post: operations["core_git_webhook"];
         delete?: never;
@@ -6889,7 +6890,7 @@ export interface components {
             event: string;
             /**
              * Outcome
-             * @description `queued`: the request's waiting PR check runs now. `duplicate`: this delivery ID was received before, and nothing is done again. `ignored`: nothing to do, and `reason` says why
+             * @description `queued`: the request's waiting PR check or merge recheck runs now. `duplicate`: this delivery ID was received before, and nothing is done again. `ignored`: nothing to do, and `reason` says why
              * @example queued
              */
             outcome: string;
