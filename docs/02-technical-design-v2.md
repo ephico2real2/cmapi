@@ -194,9 +194,9 @@ Reads return the live object now; writes return a ChangeRequest at once (202) an
 | quotas | GET, PUT, PATCH /namespaces/{ns}/quota; GET /api/v1/quotas?q=&env=&clusterId=&team=&tier=&verdict=&state=&sort=name\|used\|severity&limit=50&cursor=&startsWith= (one page of namespaces in scope: hard and used for requests.cpu, requests.memory and pods, tier, verdict; with total, cursors, attention counts and letter counts); GET /api/v1/quotas:suggest?q= (up to 10 type-ahead matches); GET /api/v1/quotas:export?format=csv (every matching row) | Read live; write Git |
 | limitranges | GET, PUT, PATCH /namespaces/{ns}/limitrange | Read live; write Git |
 | expiration | GET /namespaces/{ns}/expiration, POST .../expiration:extend, POST .../expiration:makePermanent, POST .../expiration:set, GET /api/v1/expirations?state=expiring\|grace\|pending\_delete\|permanent&within=14d (paged); refused in prod | Read live; write Git |
-| serviceaccounts | GET, POST /namespaces/{ns}/serviceaccounts, GET, DELETE .../{sa} | Read live; write Git |
-| sa-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/grants, DELETE .../grants/{grant} | Read live; write Git |
-| scc-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/scc, DELETE .../scc/{scc} | Read live; write Git |
+| serviceaccounts | GET, POST /namespaces/{ns}/serviceaccounts, GET, DELETE .../{sa}; each listed ServiceAccount carries its grants and SCC grants; built, story #23 | Read live; write Git |
+| sa-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/grants, DELETE .../grants/{grant}: a RoleBinding in the ServiceAccount's namespace to a Role of it or to an allowlisted ClusterRole (`view`, `edit`, `admin` by default; `admin` one more approval), never a ClusterRoleBinding (the owner, 2026-12-02); built, story #23 | Read live; write Git |
+| scc-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/scc, DELETE .../scc/{scc}: a RoleBinding in the ServiceAccount's namespace to `system:openshift:scc:<scc>` for an allowlisted SCC (`nonroot-v2`, `anyuid` by default; `anyuid` one more approval); built, story #23 | Read live; write Git |
 | sa-tokens | POST /namespaces/{ns}/serviceaccounts/{sa}/tokens | Direct (TokenRequest) |
 | directory | GET /directory/users?q=, GET /directory/users/{username} | Read (DirectoryProvider: Keycloak admin API, cached 15 min); employee ID returned to cmapi-operator and above only |
 | tiers | GET /tiers, GET /tiers/{tier}, GET /tiers/{tier}/namespaces | Read (config/tiers.yaml through core/tiers.py); re-rendering is the tiers-rerender operation |

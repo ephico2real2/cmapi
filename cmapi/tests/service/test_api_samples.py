@@ -521,7 +521,10 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("serviceaccounts_list_serviceaccounts", "GET", sas, ola)
     rec.call("serviceaccounts_get_serviceaccount", "GET", sa_url, ola)
     edit = {"kind": "ClusterRole", "name": "edit", "justification": "The pipeline deploys the payments service"}
-    rec.call("sa_grants_create_grant:dryRun", "POST", f"{sa_url}/grants?dryRun=true", ola, json_body=edit)
+    # The dry run is admin's: the owner's decision of 2026-12-02 puts it on the default allowlist with one more approval.
+    planned_admin = rec.call("sa_grants_create_grant:dryRun", "POST", f"{sa_url}/grants?dryRun=true", ola,
+                             json_body={"kind": "ClusterRole", "name": "admin", "justification": "The team's operator SA"})
+    assert sum(s["count"] for s in planned_admin.json()["approval"]["slots"]) == 2, planned_admin.text
     delivered(rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants", ola, json_body=edit, key=True), amy)
     rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola, json_body=edit)                         # 409 grant-exists
     rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola,

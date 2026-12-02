@@ -1491,22 +1491,31 @@ class ServiceAccountCreate(RequestBody):
 
 class GrantCreate(RequestBody):
     """A role for the ServiceAccount of the path, in its namespace. The subject is always that ServiceAccount: the body has no
-    subject, so a grant to a user, a group or a ServiceAccount of another namespace cannot be sent (422 validation-failed)."""
+    subject, so a grant to a user, a group or a ServiceAccount of another namespace cannot be sent (422 validation-failed).
+    It is written as a RoleBinding in the ServiceAccount's namespace, never a ClusterRoleBinding: a ClusterRole grant is
+    namespace-scoped too (the owner, 2026-12-02)."""
     kind: Literal["ClusterRole", "Role"] = Field(description="ClusterRole: one that the environment's allowlist names "
-                                                             "(access.yaml clusterRoles). Role: a Role of the namespace",
-                                                 examples=["ClusterRole"])
-    name: str = Field(description="The role's name. It is read live: a role that would let the ServiceAccount write RBAC "
-                                  "objects, escalate or bind a role, impersonate a user or a group, or use an SCC is "
-                                  "refused", examples=["edit"])
+                                                             "(access.yaml clusterRoles; by default view, edit and admin), "
+                                                             "bound in the ServiceAccount's namespace only. Role: a Role of the "
+                                                             "ServiceAccount's namespace", examples=["ClusterRole"])
+    name: str = Field(description="The role's name, read live before the plan. A ClusterRole off the allowlist is 422 "
+                                  "policy-violation `not_allowlisted`, whose detail names the allowed ones; cluster-admin is "
+                                  "never on it. A role that would let the ServiceAccount write RBAC objects, escalate or bind a "
+                                  "role, impersonate a user or a group, or use an SCC is 422 `role_unsafe`, except the "
+                                  "allowlisted ClusterRole admin, whose Role and RoleBinding writes are what it is; an admin "
+                                  "grant needs one more approval (approver-platform, the shipped rules)", examples=["edit"])
     on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
     justification: str | None = Field(default=None, description="Why the ServiceAccount needs the role",
                                       examples=["The pipeline deploys the payments service"])
 
 
 class SccGrantCreate(RequestBody):
-    scc: str = Field(description="An SCC that the environment's allowlist names (access.yaml sccs). It is granted through "
-                                 "the cluster's ClusterRole system:openshift:scc:<scc>, which must exist and grant only `use` "
-                                 "on that SCC", examples=["anyuid"])
+    scc: str = Field(description="An SCC that the environment's allowlist names (access.yaml sccs; by default nonroot-v2 "
+                                 "and anyuid). Off the list it is 422 policy-violation `not_allowlisted`, whose detail names "
+                                 "the allowed ones. It is granted by a RoleBinding in the ServiceAccount's namespace to the "
+                                 "cluster's ClusterRole system:openshift:scc:<scc>, which must exist and grant only `use` on that "
+                                 "SCC (`scc_role_unusable` otherwise). anyuid needs one more approval (approver-platform, the "
+                                 "shipped rules)", examples=["anyuid"])
     on_behalf_of: str | None = Field(default=None, description=ON_BEHALF_OF, examples=[None])
     justification: str | None = Field(default=None, description="Why the ServiceAccount needs the SCC",
                                       examples=["The vendor image runs as a fixed UID"])
@@ -1543,8 +1552,10 @@ ETAG_OF_FOLDER = ("The namespace's entity tag, as `GET .../namespaces/{ns}` give
 class GrantView(Api):
     name: str = Field(description="The RoleBinding's name: the `grant` of `DELETE .../grants/{grant}`",
                       examples=["payments-deployer-edit"])
-    kind: Literal["ClusterRole", "Role"] = Field(description="The kind of the role it binds", examples=["ClusterRole"])
-    role: str = Field(description="The role it binds", examples=["edit"])
+    kind: Literal["ClusterRole", "Role"] = Field(description="The kind of the role it binds. Either way the binding is a "
+                                                             "RoleBinding in the ServiceAccount's namespace", examples=["ClusterRole"])
+    role: str = Field(description="The role it binds: an allowlisted ClusterRole (by default view, edit or admin) or a Role "
+                                  "of the namespace, for the grants cmapi writes", examples=["edit"])
     managed: bool = Field(description="cmapi wrote it: Git holds it with cmapi.net/managed, with this ServiceAccount as its "
                                       "one subject. Only such a grant is removed through cmapi", examples=[True])
     on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])

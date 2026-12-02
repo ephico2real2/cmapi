@@ -308,10 +308,16 @@ def create_grant(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountNam
                        dry_run: DryRun = False, key: str | None = Depends(idempotency_key),
                        who: Identity = Depends(require(GRANT_PERMISSION)), c: AppContext = Depends(ctx)):
     """Plans a RoleBinding in rolebindings.yaml that gives the ServiceAccount a role in its namespace, and submits a change
-    request. `kind` ClusterRole takes a ClusterRole that the environment's allowlist names (access.yaml), `kind` Role a Role
-    of the namespace. The role is read live: one that would let the ServiceAccount write RBAC objects, escalate or bind a
-    role, impersonate a user or a group, or use an SCC is refused (422 `policy-violation`, `role_unsafe`), as is a role that is
-    not on the allowlist (`not_allowlisted`) or not on the cluster (`role_not_found`).
+    request. **Scope:** a RoleBinding in the ServiceAccount's own namespace, never a ClusterRoleBinding, whatever the kind of
+    the role (the owner, 2026-12-02).
+
+    `kind` ClusterRole takes a ClusterRole that the environment's allowlist names (access.yaml; by default view, edit and
+    admin), `kind` Role a Role of the namespace. Off the allowlist the answer is 422 `policy-violation` with the error
+    `not_allowlisted`, whose detail names the allowed ClusterRoles; cluster-admin is never on it. The role is read live: one
+    that would let the ServiceAccount write RBAC objects, escalate or bind a role, impersonate a user or a group, or use an
+    SCC is refused (`role_unsafe`), except the allowlisted ClusterRole admin, whose Role and RoleBinding writes are what it is
+    (the owner's decision of 2026-12-02); a role not on the cluster is `role_not_found`. The shipped rules add one approver of
+    approver-platform for an admin grant.
 
     The subject is always this ServiceAccount, in this namespace: the body has no subject, so a grant to a user, a group or a
     ServiceAccount of another namespace cannot be sent (422 `validation-failed`). The approval rules read the facts
@@ -344,8 +350,8 @@ def create_scc_grant(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccoun
                            who: Identity = Depends(require(GRANT_PERMISSION)), c: AppContext = Depends(ctx)):
     """Plans a RoleBinding in rolebindings.yaml to the ClusterRole system:openshift:scc:<scc>, which lets the ServiceAccount
     use the SCC in its namespace, and submits a change request. The SCC must be on the environment's allowlist (access.yaml
-    sccs; 422 `policy-violation`, `not_allowlisted`), and its ClusterRole must be on the cluster and grant only `use` on
-    that SCC (`scc_role_unusable`). cmapi never creates or changes an SCC, and never writes its users or groups. The
+    sccs; by default nonroot-v2 and anyuid; 422 `policy-violation`, `not_allowlisted`, whose detail names the allowed SCCs),
+    and its ClusterRole must be on the cluster and grant only `use` on that SCC (`scc_role_unusable`). cmapi never creates or changes an SCC, and never writes its users or groups. The
     approval rules read the fact `scc`; the shipped rules add approver-platform for anyuid. `dryRun=true` answers 200."""
     raw = _raw(body, cluster_id, ns, "scc", serviceAccount=sa)
     return _write(c, who, cluster_id, ns, raw, edits.create_scc_grant(sa, body.scc), plugin=SCC_GRANTS, action="create",

@@ -47,16 +47,16 @@ a { color: var(--remote); }
 
 <div class="page">
   <header>
-    <div class="eyebrow">cmapi · data model · as built on main, 2026-12-02</div>
+    <div class="eyebrow">cmapi · data model · as built, 2026-12-02 (story #23)</div>
     <h1>The seventeen tables of the cmapi database</h1>
-    <p class="lede">The request is the centre of the schema. Seven tables refer to it, two more form the operation runs, and seven stand alone. <code>docs/16-data-model.md</code> lists each column, index and constraint from a live database.</p>
+    <p class="lede">The request is the centre of the schema. Seven tables refer to it, two more form the operation runs, and seven stand alone. A namespace's ServiceAccounts and their grants are held in Git, not in a table, each written by a request. <code>docs/16-data-model.md</code> lists each column, index and constraint from a live database.</p>
     <p class="muted">Read from the models and the migrations up to 0015 in <code>cmapi/src/cmapi/core/db/</code>.</p>
   </header>
   <section>
     <h2>The tables and their relations</h2>
     <figure>
       <div class="fig-scroll">
-        <svg viewBox="0 0 1100 1026" role="img" aria-label="The cmapi database has 17 tables at migration 0015. change_requests is the centre: request_events, approvals, jobs, approval_notifications, policy_rejections, capacity_reservations and webhook_deliveries refer to it by request_id. operation_steps refers to operations. Seven tables have no foreign key. Highlighted, built on 2026-12-01 and 2026-12-02: operations, operation_steps and webhook_deliveries, the decision column of approvals, and the clientOwners and starterClientOwners keys of the requester record.">
+        <svg viewBox="0 0 1100 1284" role="img" aria-label="The cmapi database has 17 tables at migration 0015. change_requests is the centre: request_events, approvals, jobs, approval_notifications, policy_rejections, capacity_reservations and webhook_deliveries refer to it by request_id. operation_steps refers to operations. Seven tables have no foreign key. Highlighted, built on 2026-12-02 for story #23 and held in Git, not in the database: a namespace's ServiceAccount (serviceaccounts.yaml), the RoleBinding of a role grant (a ClusterRole view, edit or admin, admin with one more approval, or a Role of the namespace, in the ServiceAccount's namespace only, never a ClusterRoleBinding) and the RoleBinding of an SCC grant (system:openshift:scc:nonroot-v2 or anyuid, anyuid with one more approval), each with that one ServiceAccount as its subject, written by a change request whose request_id it carries.">
 <defs><marker id="ahe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
           <g font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="currentColor">
 <rect x="400" y="20" width="300" height="300" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
@@ -71,7 +71,7 @@ a { color: var(--remote); }
 <text x="414" y="180" font-family="IBM Plex Mono, monospace" font-size="11.5">pr (jsonb), merge_sha</text>
 <text x="414" y="197" font-family="IBM Plex Mono, monospace" font-size="11.5">created_at … finished_at</text>
 <text x="414" y="311" font-size="11.5" fill="var(--muted)">one row for each write to a namespace</text>
-<rect x="412" y="226" width="276" height="62" rx="5" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<rect x="412" y="226" width="276" height="62" rx="5" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="422" y="244" font-family="IBM Plex Mono, monospace" font-size="11.5">requester (jsonb) keeps, unsent:</text>
 <text x="422" y="261" font-family="IBM Plex Mono, monospace" font-size="11.5">submittedBySub, clientOwners,</text>
 <text x="422" y="278" font-family="IBM Plex Mono, monospace" font-size="11.5">starterClientOwners  (#789)</text>
@@ -90,7 +90,7 @@ a { color: var(--remote); }
 <text x="34" y="209" font-family="IBM Plex Mono, monospace" font-size="11.5">approver_sub, username, groups</text>
 <text x="34" y="226" font-family="IBM Plex Mono, monospace" font-size="11.5">UQ (request_id, approver_sub)</text>
 <text x="34" y="283" font-size="11.5" fill="var(--muted)">one decision of each person</text>
-<rect x="30" y="236" width="280" height="26" rx="5" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<rect x="30" y="236" width="280" height="26" rx="5" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="40" y="253" font-family="IBM Plex Mono, monospace" font-size="11.5">decision: approve | reject  (0014)</text>
 <polyline points="320,170 396,170" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
 <text x="326" y="163" font-size="11" fill="var(--muted)" text-anchor="start">many to one</text>
@@ -128,8 +128,8 @@ a { color: var(--remote); }
 <text x="794" y="365" font-size="11.5" fill="var(--muted)">a hold until the quota is live (0011)</text>
 <polyline points="780,290 704,290" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
 <text x="774" y="283" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
-<rect x="780" y="392" width="300" height="126" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
-<text x="794" y="413" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">webhook_deliveries</text>
+<rect x="780" y="392" width="300" height="126" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="794" y="413" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">webhook_deliveries</text>
 <text x="794" y="433" font-family="IBM Plex Mono, monospace" font-size="11.5">PK provider, delivery_id</text>
 <text x="794" y="450" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id (optional)</text>
 <text x="794" y="467" font-family="IBM Plex Mono, monospace" font-size="11.5">event, received_at, outcome</text>
@@ -138,15 +138,15 @@ a { color: var(--remote); }
 <polyline points="780,448 742,448 742,308 704,308" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
 <text x="736" y="441" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
 <text x="20" y="558" font-weight="600">Operation runs: one foreign key between them, none to a request</text>
-<rect x="20" y="572" width="300" height="126" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
-<text x="34" y="593" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">operations</text>
+<rect x="20" y="572" width="300" height="126" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="593" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">operations</text>
 <text x="34" y="613" font-family="IBM Plex Mono, monospace" font-size="11.5">PK operation_id</text>
 <text x="34" y="630" font-family="IBM Plex Mono, monospace" font-size="11.5">template, parameters, engine</text>
 <text x="34" y="647" font-family="IBM Plex Mono, monospace" font-size="11.5">phase, run_name, started_by_sub</text>
 <text x="34" y="664" font-family="IBM Plex Mono, monospace" font-size="11.5">report (jsonb), finished_at</text>
 <text x="34" y="689" font-size="11.5" fill="var(--muted)">one run of an operation template (0013)</text>
-<rect x="400" y="572" width="300" height="126" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
-<text x="414" y="593" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">operation_steps</text>
+<rect x="400" y="572" width="300" height="126" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="414" y="593" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">operation_steps</text>
 <text x="414" y="613" font-family="IBM Plex Mono, monospace" font-size="11.5">PK operation_id, step, item</text>
 <text x="414" y="630" font-family="IBM Plex Mono, monospace" font-size="11.5">FK operation_id</text>
 <text x="414" y="647" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, phase, attempts</text>
@@ -197,12 +197,42 @@ a { color: var(--remote); }
 <text x="574" y="908" font-family="IBM Plex Mono, monospace" font-size="11.5">   resource, verdict</text>
 <text x="574" y="925" font-family="IBM Plex Mono, monospace" font-size="11.5">kind, evidence (jsonb)</text>
 <text x="574" y="941" font-size="11.5" fill="var(--muted)">a usage verdict a day (0010)</text>
-<rect x="20" y="975" width="22" height="14" rx="3" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
-<text x="50" y="986" font-size="11.5" font-weight="600" fill="var(--new)">Highlighted: built 2026-12-01 to 12-02 (migrations 0013, 0014, 0015: #26, #780, #783; #789, #801). Solid: a table that built code writes.</text>
-<text x="20" y="1011">Arrow = a foreign key. PK = primary key, FK = foreign key, UQ = unique index. 17 tables at migration head 0015, read from models.py.</text>
+<text x="20" y="986" font-weight="600">Held in Git, not in the database: a namespace's ServiceAccounts and their grants (story #23)</text>
+<rect x="20" y="1000" width="340" height="150" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="34" y="1021" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">ServiceAccount</text>
+<text x="34" y="1041" font-family="IBM Plex Mono, monospace" font-size="11.5">serviceaccounts.yaml</text>
+<text x="34" y="1058" font-family="IBM Plex Mono, monospace" font-size="11.5">name: a DNS-1123 subdomain, not</text>
+<text x="34" y="1075" font-family="IBM Plex Mono, monospace" font-size="11.5">  default, builder or deployer</text>
+<text x="34" y="1092" font-family="IBM Plex Mono, monospace" font-size="11.5">labels: the request's + managed</text>
+<text x="34" y="1109" font-family="IBM Plex Mono, monospace" font-size="11.5">annotations: + cmapi.net/request-id</text>
+<text x="34" y="1141" font-size="11.5" fill="var(--muted)">managedBy (read): cmapi, platform, other</text>
+<rect x="380" y="1000" width="340" height="150" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="394" y="1021" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">RoleBinding: role grant</text>
+<text x="394" y="1041" font-family="IBM Plex Mono, monospace" font-size="11.5">rolebindings.yaml, &lt;sa&gt;-&lt;role&gt;</text>
+<text x="394" y="1058" font-family="IBM Plex Mono, monospace" font-size="11.5">roleRef ClusterRole: view, edit,</text>
+<text x="394" y="1075" font-family="IBM Plex Mono, monospace" font-size="11.5">  admin (+1 approval), or a Role</text>
+<text x="394" y="1092" font-family="IBM Plex Mono, monospace" font-size="11.5">  of the namespace</text>
+<text x="394" y="1109" font-family="IBM Plex Mono, monospace" font-size="11.5">in the SA's namespace only</text>
+<text x="394" y="1141" font-size="11.5" fill="var(--muted)">never a ClusterRoleBinding; no cluster-admin</text>
+<rect x="740" y="1000" width="340" height="150" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="754" y="1021" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">RoleBinding: SCC grant</text>
+<text x="754" y="1041" font-family="IBM Plex Mono, monospace" font-size="11.5">rolebindings.yaml, &lt;sa&gt;-scc-&lt;scc&gt;</text>
+<text x="754" y="1058" font-family="IBM Plex Mono, monospace" font-size="11.5">roleRef ClusterRole</text>
+<text x="754" y="1075" font-family="IBM Plex Mono, monospace" font-size="11.5">  system:openshift:scc:&lt;scc&gt;</text>
+<text x="754" y="1092" font-family="IBM Plex Mono, monospace" font-size="11.5">SCC: nonroot-v2, anyuid</text>
+<text x="754" y="1109" font-family="IBM Plex Mono, monospace" font-size="11.5">  (anyuid +1 approval)</text>
+<text x="754" y="1141" font-size="11.5" fill="var(--muted)">cmapi never writes an SCC</text>
+<polyline points="380,1075 364,1075" fill="none" stroke="var(--new)" stroke-width="1.6" marker-end="url(#ahe)"/>
+<polyline points="910,1150 910,1172 190,1172 190,1154" fill="none" stroke="var(--new)" stroke-width="1.6" marker-end="url(#ahe)"/>
+<text x="550" y="1166" font-size="11" fill="var(--new)" text-anchor="middle">subject: that one ServiceAccount, of the same namespace</text>
+<text x="20" y="1198" font-size="12">Each is written by a request (change_requests: plugin serviceaccounts, sa-grants, scc-grants or metadata; the files in plan) and</text>
+<text x="20" y="1215" font-size="12">carries its request_id in cmapi.net/request-id; request_events, approvals and audit_events record the write. Read live, never stored.</text>
+<rect x="20" y="1233" width="22" height="14" rx="3" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="50" y="1244" font-size="11.5" font-weight="600" fill="var(--new)">Highlighted: built 2026-12-02 (story #23), objects in Git beside the tables. Solid: a table that built code writes.</text>
+<text x="20" y="1269">Arrow = a foreign key; in the highlighted band, the RoleBinding's subject. PK = primary key, FK = foreign key, UQ = unique index. 17 tables at 0015.</text>
 </svg>
       </div>
-      <figcaption>One request has many events, many approvals or rejections (one decision of each person), many jobs, many notices, many stored refusals, many capacity holds and many webhook deliveries. A job, a refusal, a hold and a delivery can exist with no request. An operation run has many steps and no foreign key to a request. The column lists are short: docs/16 has each column, index and constraint.</figcaption>
+      <figcaption>One request has many events, many approvals or rejections (one decision of each person), many jobs, many notices, many stored refusals, many capacity holds and many webhook deliveries. A job, a refusal, a hold and a delivery can exist with no request. An operation run has many steps and no foreign key to a request. The column lists are short: docs/16 has each column, index and constraint. Highlighted: a namespace's ServiceAccounts, role grants and SCC grants (story #23), objects in Git that a request writes, not rows (docs/16, "ServiceAccounts and their grants").</figcaption>
     </figure>
   </section>
 </div>
