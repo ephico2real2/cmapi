@@ -157,9 +157,10 @@ def test_rebuilt_requester_is_hidden_even_when_self_approval_is_allowed(world):
 
 
 def test_what_the_list_reads(world):
-    """The cost of the answer, measured: approver=me reads each pending request's ledger (its approvals rows, and its plan
-    for a rebuilt request's named requester) only for a caller that :approve could take a decision from. A caller that no
-    request could take one from, a service or a caller without requests:approve, costs no read per request."""
+    """The cost of the answer, measured: approver=me reads the ledgers of its candidates at once, one SELECT of their
+    approvals, and the page's views use the same ledgers (#851). A caller that no request could take a decision from, a
+    service or a caller without requests:approve, reads no ledger. test_approver_me_bulk_851.py shows the count does not
+    grow with the pending rows."""
     client, ctx, git, kube, validator, keys = world
     for namespace in ("payments-batch", "payments-batch-2", "payments-batch-3"):
         pending(client, keys, namespace=namespace)
@@ -179,4 +180,4 @@ def test_what_the_list_reads(world):
         finally:
             event.remove(ctx.db.engine, "before_cursor_execute", capture)
         reads[name] = (count, sum("FROM approvals" in s for s in statements))
-    assert reads == {"amy": (3, 3 + 3), "service-account-svc-reviewer": (0, 0), "vic": (0, 0)}, reads
+    assert reads == {"amy": (3, 1), "service-account-svc-reviewer": (0, 0), "vic": (0, 0)}, reads

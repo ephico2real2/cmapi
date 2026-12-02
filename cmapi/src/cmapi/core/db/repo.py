@@ -61,6 +61,11 @@ def fingerprint(body: Mapping[str, Any]) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
+# The username that a rebuilt request's Git commit names as its requester (#762; plan.rebuilt.requester, a string or
+# null), read in PostgreSQL as plan #>> '{rebuilt,requester}': NULL where the request was not rebuilt. The ledger reads it
+# this way alone, so it never loads a plan for it (#851).
+REBUILT_REQUESTER = ChangeRequestRow.plan[("rebuilt", "requester")].astext
+
 # What next_id writes: req-YYYYMMDD-NNNN, the number growing past four digits, up to the 40 characters request_id holds.
 REQUEST_ID = re.compile(r"req-([0-9]{8})-([0-9]{4,27})")
 
@@ -274,14 +279,33 @@ class RequestRepo:
         return t.after
 
     def ledger(self, row: ChangeRequestRow) -> ApprovalLedger | None:
-        ledger = ApprovalLedger.for_request(requirement_from_json(row.requirement), row.requester_sub, row.requester,
-                                            named_requester=((row.plan or {}).get("rebuilt") or {}).get("requester"))
-        if ledger is None:
-            return None
-        for a in self.approvals(row.request_id):
-            ledger.entries.append({"sub": a.approver_sub, "username": a.username, "groups": frozenset(a.groups),
-                                   "comment": a.comment, "relayedBy": a.relayed_by, "at": a.at})
-        return ledger
+        """The request's ledger, or None when its requirement has no slot."""
+        return self.ledgers([row]).get(row.request_id)
+
+    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:
+        """The ledger of each request whose requirement has a slot, by request ID: every ledger the service builds, one or
+        many, is built here (#851). Two statements whatever the number of rows, one for the names that rebuilt requests'
+        commits give (REBUILT_REQUESTER) and one for the approvals, so `approver=me` reads its candidates at once instead of
+        one request at a time. Neither loads `plan`, which holds every rendered file."""
+        by_id = {row.request_id: row for row in rows}
+        if not by_id:
+            return {}
+        names = {rid: name for rid, name in self.s.execute(select(ChangeRequestRow.request_id, REBUILT_REQUESTER)
+                                                           .where(ChangeRequestRow.request_id.in_(list(by_id))))}
+        ledgers = {}
+        for rid, row in by_id.items():
+            ledger = ApprovalLedger.for_request(requirement_from_json(row.requirement), row.requester_sub, row.requester,
+                                                named_requester=names.get(rid))
+            if ledger is not None:
+                ledgers[rid] = ledger
+        if ledgers:
+            # A rejection's row fills no slot (#780); oldest first, as RequestRepo.approvals reads them.
+            for a in self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id.in_(list(ledgers)),
+                                                              ApprovalRow.decision == "approve").order_by(ApprovalRow.id)):
+                ledgers[a.request_id].entries.append({"sub": a.approver_sub, "username": a.username,
+                                                      "groups": frozenset(a.groups), "comment": a.comment,
+                                                      "relayedBy": a.relayed_by, "at": a.at})
+        return ledgers
 
     def record_approval(self, row: ChangeRequestRow, who: Identity, comment: str, relayed_by: str | None,
                         counted_for: Mapping[str, str]) -> None:

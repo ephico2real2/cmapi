@@ -1,8 +1,9 @@
 """Response bodies built from rows: the ChangeRequest view every request route returns."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Mapping
 
+from cmapi.core.approvals import ApprovalLedger
 from cmapi.core.db.models import ChangeRequestRow
 from cmapi.core.db.repo import RequestRepo, requirement_from_json
 from cmapi.core.identity.checks import public_record
@@ -10,9 +11,11 @@ from cmapi.core.pipeline import approval_view
 from cmapi.core.render.manifests import diff_files
 
 
-def request_view(repo: RequestRepo, row: ChangeRequestRow, *, with_events: bool = True) -> dict[str, Any]:
+def request_view(repo: RequestRepo, row: ChangeRequestRow, *, with_events: bool = True,
+                 ledgers: Mapping[str, ApprovalLedger] | None = None) -> dict[str, Any]:
+    """`ledgers`: RequestRepo.ledgers of the rows being viewed, read once for a page (#851); None reads this row's."""
     req = requirement_from_json(row.requirement)
-    ledger = repo.ledger(row)
+    ledger = repo.ledger(row) if ledgers is None else ledgers.get(row.request_id)
     plan = row.plan or {}
     pr = row.pr or None
     base = f"/api/v1/requests/{row.request_id}"
