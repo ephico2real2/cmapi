@@ -3,7 +3,8 @@
 Part of #19. Found by the review of #830 (`docs/reviews/2026-12-02-issue-818/README.md`, "The coordinator's ruling"): #834 by
 reviewer 1 (Codex, finding 2) and measured by reviewer 2 (Fable, item A, probes `f2_*`); #836 by reviewer 1 (finding 7) and
 measured by reviewer 2 (item F, probes `f7_*`). Both predate #830. The implementer (Opus 5.5, high) wrote this record and every
-commit of the change on 2026-12-02, on the branch of #830 (`fix/818-pr-base-changed`), which changes the same files.
+commit of the change on 2026-12-02. It started on the branch of #830 (`fix/818-pr-base-changed`), which changes the same
+files, and merged `origin/main` once #830 landed (`be723fab`).
 
 ## The defects
 
@@ -68,8 +69,9 @@ answer at all. The PR's state is what both hosts document as the answer. So:
    check, then `merged`, and `synced` after an apply); a merge into another base is never adopted (#818). A PR not merged
    leaves the refusal or the error as it was. A read back that fails raises, and the retry reads the PR first.
 2. **`pr_checks` reads the PR back when its merge check refuses**, and a merged PR goes to the hand-merge handling it already had
-   for its first read (`_hand_merge`). Its other refusals are not caused by a merge: the branch head falls back to the approved
-   head, and nothing else in the checks reads `main`.
+   for its first read (`_hand_merge`). Its other refusals do not follow from a merge, by reading the code (the tests race the
+   merge check only): the branch head falls back to the approved head when a merge deleted the branch, and `main`'s folder is
+   read only as the validators' previous state.
 3. **The new PR that replaces a closed one commits before its merge.** `_finished` opens it, ends the job and queues the next
    merge job, which reads the new PR first. A lost reply then rolls back only that attempt, and the row still names the new PR.
    The new PR's merge also gets its own five attempts.
@@ -109,4 +111,34 @@ the status. The read back costs one call, only on a refusal or an error.
 
 ## Tests
 
-`cmapi/tests/service/test_merge_readback_834_836.py`. RESULTS
+`cmapi/tests/service/test_merge_readback_834_836.py`, 18 tests: 13 on StubGitHub over a real bare repository and the real
+worker loop, 2 on FakeGit with the real worker loop, 3 on the GitHub adapter with a stub transport.
+
+| Test | What it shows |
+|---|---|
+| a reply lost on the last attempt, apply and argocd | four errors, then the host merges and the reply is lost: `synced` (apply) or `merged` (argocd), the merge read back ("adopted"), one merge, one PR |
+| a reply lost on the new PR that replaces a closed one | `synced` on PR 2, two PRs, one merge (reviewer 2's `f2_closed_after_apply_reply_lost`) |
+| the same after a merge into `release` | `synced` on PR 2 into `main`; the merge into `release` is not the one recorded (`f2_merged_elsewhere_reply_lost`) |
+| the merge and its read back both fail | the retry reads PR 2, committed before its merge, and adopts it: `synced`, two PRs, one merge |
+| a hand merge into `main` racing `pr_checks`' merge check, `merge`'s merge check, and `merge`'s PUT; apply and argocd | the person's merge adopted after one job, never `superseded`; `synced` in apply mode (reviewer 2's `f7_*`) |
+| a hand merge into `release` racing the PUT, apply and argocd | never adopted (#818): `failed` with the reason on the PR before an apply; PR 2 into `main` and `synced` after one |
+| FakeGit: a reply lost on the last attempt; a hand merge just before the PUT | `synced`, the merge adopted |
+| the adapter: 405 "Merge already in progress", "Pull Request is not mergeable", a required check "is expected" | transient, not transient, transient (#838) |
+
+| Run | Result |
+|---|---|
+| `test_merge_readback_834_836.py` before the fix: the production code of `722c0bdb` (#830's head) with this change's tests and test doubles | 16 failed, 2 passed (the two adapter cases already classified right) |
+| the same after the fix, and again on the head with `origin/main` (`be723fab`) merged in | 18 passed, 18 passed |
+| `test_pr_base_changed_818.py`, `test_flow.py` (FakeGit), `test_review_e_recovery.py`, `test_delivery_states_review.py` | 13, 20, 23 and 10 passed |
+| `test_git_layer.py` (StubGitHub, real Git) | 89 passed |
+| `test_pr_base_812.py`, `test_reconcile_applied_813.py`, `test_review_288_f4.py`, `test_second_pass.py`, `test_git_webhook_783.py` | 12, 14, 1, 29 and 20 passed |
+| `test_delete_whole_folder_616.py`, `test_non_utf8_review_647.py`, `test_non_utf8_names_626.py`, `test_gitea_review.py`, `test_delivery_states_db_review.py` | 33, 19, 17, 7 and 3 passed |
+
+Before the fix, each failure was the defect: `merge_failed` or `failed` after the reply lost on the last attempt, `merge_failed`
+on PR 3 after a replacement PR's lost reply, `superseded`, `superseded` and `merge_failed` or `failed` for the three race
+placements, and `transient` False for "Merge already in progress". The argocd race into `release` ended `failed` before too, but
+through the host's 405 and a close of the merged PR, without the reason on the PR.
+
+Each file ran alone against PostgreSQL 16 on `127.0.0.1:55432`, on the Mac, with no cluster, the one-minute load under 16. The
+regression files ran on the fix before `origin/main` was merged in; `origin/main` changed none of the files this change touches.
+Not tested: a real GitHub or Gitea host, kind, CRC, and the full suite, which CI runs.
