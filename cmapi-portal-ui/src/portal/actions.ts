@@ -5,7 +5,8 @@
 //   - :cancel's delivery marks of the open PR (routers/requests.py cancel, repo.py delivery_mark; #858);
 //   - :cancel's requester-or-operator rule and each action's states (core/lifecycle.py transition and _T);
 //   - :revert's adoption and never-merged refusals (routers/requests.py revert);
-//   - the prune confirmation of apply delivery only (routers/admin.py prune_confirm; the owner's D2 of 2026-12-02).
+//   - the prune confirmation of apply delivery only (routers/admin.py prune_confirm; the owner's D2 of 2026-12-02), the delivery of
+//     the request's own cluster read from its prune_pending event (jobs/watch_sync.py).
 // Nothing here is an authority: the API checks every call again, and the dialog shows its answer. tests/api/direct.test.mjs
 // holds each quoted refusal to the service's source, so a change of the API's words fails a test here.
 import type { ChangeRequest, Me, RequestEvent } from "../api/hooks";
@@ -22,11 +23,23 @@ export const ACTIONS: Record<ActionKey, { label: string; permission: string; sta
 };
 export const ACTION_KEYS: readonly ActionKey[] = ["cancel", "retry", "revert", "prune"];
 
-/**
- * The instance's delivery (GET /api/v1/admin/integrations, `delivery.mode`): one mode for every cluster of the instance
- * (core/sync.py DeliveryConfig). `unknown` carries why it could not be read.
- */
+/** How the request's cluster delivers (docs/02, "Delivery modes"), or `unknown` with why it could not be told. */
 export type Delivery = { mode: "argocd" | "gitops" | "apply" } | { mode: "unknown"; why: string };
+
+/**
+ * The worker writes a delete's prune_pending event as the actor of its cluster's delivery mode (jobs/watch_sync.py: ACTOR, and
+ * `repo.move(row, E.PRUNE_PENDING, ACTOR[mode], note)`), and the mode is the cluster's own: clusters.yaml `delivery`, else the
+ * instance's (jobs/delivery.py mode_of). So the request itself says who confirms its prune; no other answer of the API names a
+ * cluster's mode.
+ */
+const MODE_OF_ACTOR: Record<string, "apply" | "argocd" | "gitops"> = { "cmapi-deliverer": "apply", argocd: "argocd", gitops: "gitops" };
+
+export function deliveryOf(events: readonly Pick<RequestEvent, "event" | "by">[]): Delivery {
+  const pending = events.filter((e) => e.event === "prune_pending").at(-1);
+  if (!pending) return { mode: "unknown", why: "the request has no prune_pending event" };
+  const mode = MODE_OF_ACTOR[pending.by];
+  return mode ? { mode } : { mode: "unknown", why: `its prune_pending event was written by ${pending.by}, which names no delivery mode` };
+}
 
 /** One action as the person is offered it: offered, or not with the reason. */
 export interface Offer {
@@ -80,13 +93,13 @@ const STATE_WHY: Record<ActionKey, (status: string) => string> = {
 
 /** Why Confirm prune is not offered on an instance that does not deliver by apply (D2: Argo CD or the deliverer confirms it). */
 function pruneElsewhere(cluster: string, delivery: Delivery): string {
-  if (delivery.mode === "unknown") return `the delivery mode of this instance did not load (${delivery.why}), and POST /admin/prune:confirm is the confirmation only in apply delivery.`;
+  if (delivery.mode === "unknown") return `the delivery of ${cluster} is not known here: ${delivery.why}. POST /admin/prune:confirm is the confirmation only in apply delivery.`;
   if (delivery.mode === "argocd") return `${cluster} delivers through Argo CD, so the prune is confirmed in Argo CD (Prune=confirm) and cmapi reads the result. POST /admin/prune:confirm is the confirmation only in apply delivery.`;
   return `${cluster} delivers through GitOps, so the deliverer removes the namespace and cmapi reads that it is gone. POST /admin/prune:confirm is the confirmation only in apply delivery.`;
 }
 
 /** Whether the person is offered one action on the request, and why not; the checks run in the API's order. */
-export function offerOf(key: ActionKey, r: ChangeRequest, me: Me, delivery: Delivery): Offer {
+export function offerOf(key: ActionKey, r: ChangeRequest, me: Me): Offer {
   const { label, permission, states } = ACTIONS[key];
   const no = (why: string): Offer => ({ key, label, offered: false, why });
   const requester = r.requester.requester.username;
@@ -102,7 +115,10 @@ export function offerOf(key: ActionKey, r: ChangeRequest, me: Me, delivery: Deli
     return no(`409 invalid-transition: "${r.requestId} is an adoption: it is never reverted, because a revert would prune objects that existed before cmapi; :retry it once the cause is removed".`);
   }
   if (key === "revert" && !r.mergeSha) return no(`409 invalid-transition: "${r.requestId} was never merged: there is nothing in Git to revert; :retry applies it again".`);
-  if (key === "prune" && delivery.mode !== "apply") return no(pruneElsewhere(r.clusterId, delivery));
+  if (key === "prune") {
+    const delivery = deliveryOf(r.events);
+    if (delivery.mode !== "apply") return no(pruneElsewhere(r.clusterId, delivery));
+  }
   const why: Record<ActionKey, string> = {
     cancel: requester === me.username ? "your request" : "as an operator",
     retry: `requests:retry in ${r.env}`,
@@ -113,7 +129,7 @@ export function offerOf(key: ActionKey, r: ChangeRequest, me: Me, delivery: Deli
 }
 
 /** Every action on the request, in the mockup's order. */
-export const offersOf = (r: ChangeRequest, me: Me, delivery: Delivery): Offer[] => ACTION_KEYS.map((key) => offerOf(key, r, me, delivery));
+export const offersOf = (r: ChangeRequest, me: Me): Offer[] => ACTION_KEYS.map((key) => offerOf(key, r, me));
 
 /** The confirmation step of one action: the mockup's actPanel() words, with the request's own values. */
 export interface Step {

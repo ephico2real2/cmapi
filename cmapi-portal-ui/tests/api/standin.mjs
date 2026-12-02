@@ -975,7 +975,11 @@ export function apiHandler({ issuer, portalOrigin }) {
      * POST /api/v1/capacity:place (#303): `placement` ranks an ask, `(ask) => ({ ranked, excluded })`, or null for the
      * default; `placements` holds each placement made, by id, until a create claims it; `placed` counts them.
      */
-    placement: null, placements: new Map(), placed: 0
+    placement: null, placements: new Map(), placed: 0,
+    /** The requests whose :revert is queued: a second caller is refused (routers/requests.py revert, uq_jobs_pending). */
+    reverts: new Set(),
+    deletePlan: SAMPLES.operations["namespaces_delete_namespace:dryRun"].response.body,
+    deleted: SAMPLES.operations.namespaces_delete_namespace.response.body
   };
   const problem = (res, body, cors) => {
     res.writeHead(body.status, { ...cors, "content-type": "application/problem+json" });
@@ -986,7 +990,7 @@ export function apiHandler({ issuer, portalOrigin }) {
     const url = new URL(req.url, "http://api");
     // The API allows the portal's origin and no other, and takes no cookie. The headers are cmapi/src/cmapi/core/cors.py's.
     const cors = { "access-control-allow-origin": portalOrigin(), "access-control-allow-headers": "authorization, content-type, idempotency-key, if-match",
-      "access-control-allow-methods": "GET, POST, PATCH", "access-control-expose-headers": "etag", vary: "origin" };
+      "access-control-allow-methods": "GET, POST, PATCH, DELETE", "access-control-expose-headers": "etag", vary: "origin" };
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors);
       return res.end();
@@ -1030,6 +1034,12 @@ export function apiHandler({ issuer, portalOrigin }) {
         .map((key) => ({ code: "invalid_value", key, kind: "label", detail: "only 'true', the value that protects; null removes it" }));
       return errors.length ? { ...SAMPLES.problems["policy-violation"].response.body, errors } : null;
     };
+    // authz.py RolePolicy.require: the permission in the object's environment; held elsewhere, 403 environment-forbidden.
+    const envDenied = (permission, environment) => {
+      const where = ROLE_ENVIRONMENTS[user.role];
+      if (!where || where.includes(environment)) return null;
+      return refuse(403, "environment-forbidden", `Your roles grant ${permission} only in [${where.map((e) => `'${e}'`).join(", ")}], not ${environment}`);
+    };
     const find = (id) => state.items.find((r) => r.requestId === id);
     // A decision makes a new copy: the recorded samples are shared by every check and stay as they were recorded.
     const replace = (r, fields) => {
@@ -1038,7 +1048,7 @@ export function apiHandler({ issuer, portalOrigin }) {
       return next;
     };
     // The replays keep the API's rules for what the portal sends, as the header says: a new crypto.randomUUID key for each
-    // request or change (src/portal/*Tab.tsx), its etag in quotes as If-Match, dryRun=true, and no DELETE.
+    // request or change (src/portal/*Tab.tsx, DeleteNamespace.tsx), its etag in quotes as If-Match, and dryRun=true.
     // plugins/namespaces/router.py _replay: a replay answers request_view of the stored row, the request as it is now. The key
     // map holds the first object, and a decision replaces it in state.items, so the replay looks it up there (#595).
     const replayed = (held) => ok(find(held.request.requestId), 202);
@@ -1082,15 +1092,43 @@ export function apiHandler({ issuer, portalOrigin }) {
         limit, total: rows.length, from: items.length ? start + 1 : 0, to: start + items.length,
         nextCursor: start + limit < rows.length ? cursorAt(start + limit) : null, prevCursor: start > 0 ? cursorAt(Math.max(0, start - limit)) : null } });
     }
-    const one = /^\/api\/v1\/requests\/([^/:]+)(\/events|:approve|:reject)?$/.exec(url.pathname);
+    const one = /^\/api\/v1\/requests\/([^/:]+)(\/events|:approve|:reject|:cancel|:retry|:revert)?$/.exec(url.pathname);
     if (one) {
       const [, id, what = ""] = one;
       const r = find(id);
-      const denied = lacks(what === ":approve" ? "requests:approve" : what === ":reject" ? "requests:reject" : "requests:read");
+      const PERMISSIONS = { ":approve": "requests:approve", ":reject": "requests:reject", ":cancel": "requests:cancel", ":retry": "requests:retry", ":revert": "requests:retry" };
+      const denied = lacks(PERMISSIONS[what] ?? "requests:read");
       if (denied) return problem(res, denied, cors);
       if (!r) return problem(res, refuse(404, "object-not-found", `No request ${id}`), cors);
       if (req.method === "GET" && what === "") return ok(r);
       if (req.method === "GET" && what === "/events") return ok({ requestId: r.requestId, status: r.status, events: r.events });
+      if (req.method === "POST" && [":cancel", ":retry", ":revert"].includes(what)) {
+        // cmapi/src/cmapi/routers/requests.py cancel, retry and revert, with core/lifecycle.py transition, in their order.
+        const forbiddenHere = envDenied(PERMISSIONS[what], r.env);
+        if (forbiddenHere) return problem(res, forbiddenHere, cors);
+        const conflict = (detail) => problem(res, { ...refuse(409, "invalid-transition", detail), state: r.status }, cors);
+        const now = new Date().toISOString();
+        const moved = (status, event, note = "") => ok(replace(r, { status, updatedAt: now, events: [...r.events, { at: now, by: user.username, event, note, status }] }));
+        if (what === ":cancel") {
+          const names = r.status === "pr_open" ? r.events.map((e) => e.event) : [];
+          if (names.includes("apply_started")) return conflict(`${id}: an apply has started, so the cluster may be ahead of main; it can no longer be cancelled`);
+          if (names.lastIndexOf("merge_started") > names.lastIndexOf("pr_opened")) return conflict(`${id}: its merge was sent to the Git host, so main may hold the change; it can no longer be cancelled`);
+          if (r.requester.requester.username !== user.username && !permissions.includes(PROTECT_PERMISSION)) return problem(res, refuse(403, "forbidden", "Only the requester or an operator can cancel"), cors);
+          if (!["pending_approval", "approved", "pr_open"].includes(r.status)) return conflict(`cancel is not allowed in state ${r.status}`);
+          return moved("cancelled", "cancel");
+        }
+        if (what === ":retry") {
+          const after = { failed: "approved", merge_failed: "merge_failed", sync_failed: "sync_failed" }[r.status];
+          if (!after) return conflict(`retry is not allowed in state ${r.status}`);
+          return moved(after, "retry", "retry requested");
+        }
+        if (r.status !== "sync_failed") return conflict(`revert is not allowed in state ${r.status}`);
+        if (r.plugin === "adoption") return conflict(`${id} is an adoption: it is never reverted, because a revert would prune objects that existed before cmapi; :retry it once the cause is removed`);
+        if (!r.mergeSha) return conflict(`${id} was never merged: there is nothing in Git to revert; :retry applies it again`);
+        if (state.reverts.has(id)) return conflict(`A revert of ${id} is already queued`);
+        state.reverts.add(id);
+        return moved(r.status, "revert_requested");
+      }
       if (req.method === "POST" && r.status !== "pending_approval") return problem(res, refuse(409, "not-pending", `Request ${id} is ${r.status}, not pending_approval`), cors);
       const now = new Date().toISOString();
       if (req.method === "POST" && what === ":approve") {
@@ -1511,6 +1549,54 @@ export function apiHandler({ issuer, portalOrigin }) {
       const request = requestWith(state.updated, { requestId, namespace: ns, status: pending ? "pending_approval" : "approved", pr: null, mergeSha: null,
         events: [{ at: now, by: user.username, event: pending ? "plan_needs_approval" : "plan_auto_approved", note: "", status: pending ? "pending_approval" : "approved" }] });
       Object.assign(request, { clusterId, approval, justification: body.justification ?? null });
+      state.items = [request, ...state.items];
+      state.quotas = state.quotas.map((r) => (r === row ? { ...r, openRequest: requestId } : r));
+      state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });
+      return ok(request, 202);
+    }
+    if (url.pathname === "/api/v1/admin/prune:confirm" && req.method === "POST") {
+      // cmapi/src/cmapi/routers/admin.py prune_confirm: a delete in awaiting_prune or sync_failed, then operations:run in its environment.
+      const denied = lacks("operations:run");
+      if (denied) return problem(res, denied, cors);
+      const r = state.items.find((x) => ["awaiting_prune", "sync_failed"].includes(x.status) && x.action === "delete" && x.namespace === body?.namespace
+        && (!body?.clusterId || x.clusterId === body.clusterId));
+      if (!r) return problem(res, refuse(409, "nothing-to-prune", `No delete of ${body?.namespace} is awaiting a prune`), cors);
+      const forbiddenHere = envDenied("operations:run", r.env);
+      if (forbiddenHere) return problem(res, forbiddenHere, cors);
+      const now = new Date().toISOString();
+      return ok(replace(r, { updatedAt: now, events: [...r.events, { at: now, by: user.username, event: "prune_confirm", note: "operator confirmed the prune", status: r.status }] }));
+    }
+    if (nsPath && req.method === "DELETE") {
+      // cmapi/src/cmapi/plugins/namespaces/router.py delete_namespace: the key and its replay, If-Match (428, 412), a protected
+      // namespace (422, the dry run too), then the lock (409 change-pending, never the dry run).
+      const [, clusterId, ns] = nsPath;
+      const denied = lacks("namespaces:write");
+      if (denied) return problem(res, denied, cors);
+      const row = state.quotas.find((r) => r.clusterId === clusterId && r.name === ns);
+      if (!row) return problem(res, refuse(404, "object-not-found", `No managed namespace ${ns} on ${clusterId}`), cors);
+      const forbiddenHere = envDenied("namespaces:write", row.env);
+      if (forbiddenHere) return problem(res, forbiddenHere, cors);
+      const etag = state.etags.get(`${clusterId}/${ns}`) ?? createHash("sha256").update(`${clusterId}/${ns}`).digest("hex").slice(0, 16);
+      state.etags.set(`${clusterId}/${ns}`, etag);
+      const dry = url.searchParams.get("dryRun") === "true";
+      if (!dry && !call.key) return problem(res, SAMPLES.problems["idempotency-key-required"].response.body, cors);
+      const print = fingerprint({ delete: true, clusterId, namespace: ns });
+      const held = dry ? null : state.keys.get(`${user.sub} ${call.key}`);
+      if (held) {
+        if (held.fingerprint !== print) return problem(res, replayRefused(held), cors);
+        return replayed(held);
+      }
+      if (preconditionMissing(call.ifMatch)) return problem(res, SAMPLES.problems["precondition-required"].response.body, cors);
+      if (call.ifMatch.replace(/^"|"$/g, "") !== etag) return problem(res, { ...SAMPLES.problems["precondition-failed"].response.body, etag }, cors);
+      if ((state.protection.get(`${clusterId}/${ns}`) ?? []).length) return problem(res, refuse(422, "namespace-protected", "Protected namespaces cannot be deleted"), cors);
+      const changes = Object.fromEntries(Object.entries(state.deletePlan.changes).map(([path, what]) => [path.replaceAll("search-dev", ns).replace(/^clusters\/[^/]+\//, `clusters/${clusterId}/`), what]));
+      if (dry) return ok({ ...state.deletePlan, etag, changes });
+      if (row.openRequest) return problem(res, { ...refuse(409, "change-pending", `${row.openRequest} holds ${ns}`), requestId: row.openRequest }, cors);
+      const now = new Date().toISOString();
+      const requestId = `req-${now.slice(0, 10).replaceAll("-", "")}-9${String(++state.created).padStart(3, "0")}`;
+      const request = requestWith(state.deleted, { requestId, namespace: ns, status: "pending_approval", pr: null, mergeSha: null,
+        events: [{ at: now, by: user.username, event: "plan_needs_approval", note: "waiting for [('approver-platform', 1)]", status: "pending_approval" }] });
+      Object.assign(request, { clusterId, env: row.env, files: changes });
       state.items = [request, ...state.items];
       state.quotas = state.quotas.map((r) => (r === row ? { ...r, openRequest: requestId } : r));
       state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });

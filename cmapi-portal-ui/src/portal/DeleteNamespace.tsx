@@ -93,7 +93,7 @@ function DeleteDialog({ target, env, me, reread, onClose, onOpen }: { target: Pl
   const files = planned ? Object.keys(planned.changes).map((path) => path.split("/").at(-1)).join(", ") : "";
   return (
     <Modal variant="small" isOpen onClose={() => onClose(done)} aria-labelledby="q-del-title" aria-describedby="q-del-lede">
-      <ModalHeader title={`Delete ${ns} from ${cluster}?`} labelId="q-del-title" titleIconVariant="danger" />
+      <ModalHeader title={`Delete ${ns} from ${cluster}?`} labelId="q-del-title" titleIconVariant="warning" />
       <ModalBody>
         <Stack hasGutter className="cp-wrap">
           <span id="q-del-lede">This opens a delete request; nothing is removed now. After its approvals the bot's pull request removes the namespace's folder from Git, and the namespace stays on the cluster until an operator confirms the prune. Then the namespace, its quota and every object and volume in it go, and that cannot be undone. Until its pull request merges, the request can be cancelled.</span>

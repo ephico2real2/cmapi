@@ -6,7 +6,7 @@ import { useMe, useRequests } from "../api/hooks";
 import type { RequestsQuery } from "../api/hooks";
 import { DataTable, Empty, Filter, Head, Pager, Panel, Pill, Small } from "../components/ui";
 import { actionOf, approvalOf, prOf, rangeOf, toneOf, whenOf, whereOf } from "./format";
-import { RowActions, useDelivery } from "./RequestActions";
+import { RowActions } from "./RequestActions";
 import type { TabProps } from "./route";
 
 const LIMIT = 25;
@@ -41,7 +41,6 @@ export function RequestsTab({ config, params, setParams, open }: TabProps) {
   const result = useRequests(query);
   const me = useMe();
   const person = me.state === "ok" ? me.data : null;
-  const delivery = useDelivery(person);
 
   const head = <Head title="Requests" lede="Every write you or your team started, newest first. Open one to replay it step by step in the workflow." />;
   if (result.state === "forbidden") {
@@ -107,7 +106,7 @@ export function RequestsTab({ config, params, setParams, open }: TabProps) {
                   approvalOf(r), prOf(r), whenOf(r.updatedAt, now),
                   <Flex gap={{ default: "gapSm" }} alignItems={{ default: "alignItemsCenter" }} flexWrap={{ default: "nowrap" }}>
                     <Button variant="secondary" size="sm" onClick={() => open("workflow", { request: r.requestId })}>Open at current step</Button>
-                    {person && <RowActions request={r} me={person} delivery={delivery} />}
+                    {person && <RowActions request={r} me={person} />}
                   </Flex>
                 ];
               }}

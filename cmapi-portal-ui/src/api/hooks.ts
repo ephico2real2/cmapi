@@ -814,27 +814,6 @@ export function useSubmitExpiry(): Outcome<ChangeRequest> & { submit: (change: P
   return { ...outcomeOf(mutation), submit: (planned, key) => send({ change: planned, key }) };
 }
 
-export type Integrations = components["schemas"]["Integrations"];
-
-/**
- * GET /api/v1/admin/integrations: the instance's delivery mode, one for all its clusters (#150, D2: Confirm prune is offered in
- * apply delivery only). Read once a session: the mode is the instance's configuration and changes only with a restart.
- */
-export function useIntegrations(enabled = true): Result<Integrations> & { reload: () => void } {
-  const api = useApi();
-  const query = useQuery({
-    queryKey: ["integrations"],
-    enabled,
-    staleTime: Infinity,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET("/api/v1/admin/integrations", { signal });
-      if (!data) throw problemOf(response, error);
-      return data;
-    }
-  });
-  return { ...resultOf(query), reload: () => void query.refetch() };
-}
-
 /** One action on a request (#150): its route and, for Confirm prune, the body that names the delete. */
 export type RequestAction = "cancel" | "retry" | "revert" | "prune";
 
