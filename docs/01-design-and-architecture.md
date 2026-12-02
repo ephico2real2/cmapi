@@ -2,7 +2,7 @@
 
 Nov 3, 2026 · @Ola
 
-**Rendered page:** [https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq](https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq). It is built from this file and its figures by `workbench/cmapi/docs0102/build-page.sh` (pandoc) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+**Rendered page:** [https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq](https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
 
 ## Summary
 
