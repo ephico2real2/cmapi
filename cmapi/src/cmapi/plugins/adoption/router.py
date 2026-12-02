@@ -4,7 +4,8 @@ skips, and the adoption of one namespace with its dry run.
 An unmanaged namespace is never taken over silently: it must carry the opt-in label (`cmapi.net/adopt: "true"`), the request
 needs a person's approval (approvals.py never auto-approves an adoption unless a policy names the plugin), and the folder
 reaches the cluster only through the bot's pull request and its checks. The scan of a whole cluster (`POST .../adoption:scan`)
-and the unmanaged-namespaces report are #252's admin operations and are not built here.
+plans each candidate as `:adopt` does, and with `dryRun=false` opens one ordinary adoption request for each: it is an admin
+operation (#252) and needs adoption:write. The unmanaged-namespaces report is not built here.
 
 Self-service (#739, the owner's decision of 2026-11-26 on #26): each route needs namespaces:write in the cluster's environment,
 the permission of every other change of a namespace, and the approval rules are the gate (D10). adoption:write stays for the
@@ -12,21 +13,24 @@ admin operations of #252.
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import replace
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import Depends
+from fastapi import Depends, Query
 from fastapi.responses import JSONResponse
 
 from cmapi import __version__
 from cmapi.core.adoption import ADOPT_PERMISSION, Standing, standing
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
 from cmapi.core.context import AppContext
+from cmapi.core.db.repo import AuditRepo
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.git.base import GitUnavailable, IncompleteList
 from cmapi.core.identity.claims import Identity
-from cmapi.core.models import AdoptBody, AdoptionList, ChangeRequest, PlanView
+from cmapi.core.models import AdoptBody, AdoptionList, AdoptionScanBody, AdoptionScanView, ChangeRequest, PlanView
+from cmapi.core.pipeline import not_adoptable
 from cmapi.core.rejections import refusals
 from cmapi.core.sync import application_name
 from cmapi.plugins.namespaces.router import WRITE_PROBLEMS, _idem, _replay, _submit
@@ -48,13 +52,13 @@ def _own_application(c: AppContext, cluster_id: str, ns: str) -> str:
     return application_name(c.delivery.argocd_root_application, cluster_id, ns)
 
 
-def _standings(c: AppContext, who: Identity, cluster_id: str) -> list[Standing]:
+def _standings(c: AppContext, who: Identity, cluster_id: str, permission: str = ADOPT_PERMISSION) -> list[Standing]:
     """Where each namespace of the cluster stands (D1), read now from the cluster, with the folders of Git."""
     env = c.registry.get(cluster_id).environment
     if env is None:
         # No clusters.yaml entry, so no environment: RoleGrant.covers(None) would admit a grant limited to any environment.
         raise Problem.forbidden(f"{cluster_id} has no clusters.yaml entry, so no environment", code="environment-forbidden")
-    c.cfg.roles.require(who, ADOPT_PERMISSION, env)
+    c.cfg.roles.require(who, permission, env)
     client = c.registry.cache(cluster_id).client
     try:
         namespaces = client.list("Namespace")["items"]
@@ -160,3 +164,92 @@ def adopt(cluster_id: ClusterId, ns: NamespaceName, body: AdoptBody | None = Non
     if dry_run:
         return JSONResponse(PlanView.model_validate(plan.view()).model_dump(by_alias=True), status_code=200)
     return _submit(c, who, plan, key, raw, justification)
+
+
+# --------------------------------------------------------------------------- the scan of a cluster (#252's admin operation)
+
+SCAN_PERMISSION = "adoption:write"
+# The most candidates one scan plans. Each plan reads the cluster and runs the policy check (core/validate, whose slots are
+# shared with every write), so one call stays within a request's time; the rest are named in notScanned.
+SCAN_MAX = 25
+ScanDryRun = Annotated[bool, Query(alias="dryRun", examples=[True],
+                                   description="`true`, the default: plan each candidate and open nothing. `false` opens one "
+                                               "adoption request for each candidate whose plan passes, and needs an "
+                                               "Idempotency-Key. Send it at most once: a repeated `dryRun` is 422 "
+                                               "`validation-failed`.")]
+
+
+def _scan_key(key: str, ns: str) -> str:
+    """Each namespace's Idempotency-Key, from the scan's: a scan sent again with its key finds each request it opened, and
+    a request of one namespace never takes another's key. 64 hex characters, within the column's 100."""
+    return hashlib.sha256(f"adoption-scan\n{key}\n{ns}".encode()).hexdigest()
+
+
+@router.write("/adoption:scan", summary="Plan or request the adoption of every candidate", permission=SCAN_PERMISSION,
+              response_model=AdoptionScanView, dry_run_model=AdoptionScanView,
+              returns="The adoption requests that the scan opened, one for each candidate whose plan passed, with each refusal.",
+              problems=["cluster-not-found", "cluster-unreachable", "environment-forbidden", "git-unavailable",
+                        "idempotency-key-required", "validation-failed"])
+def scan(cluster_id: ClusterId, body: AdoptionScanBody | None = None, dry_run: ScanDryRun = True,
+         key: str | None = Depends(idempotency_key), who: Identity = Depends(require(SCAN_PERMISSION)),
+         c: AppContext = Depends(ctx)):
+    """Plans the adoption of each candidate of the cluster (`GET .../adoption/candidates`), or of the names in `namespaces`,
+    as `POST .../namespaces/{ns}:adopt` plans one: the live objects as they are, under tier `custom`, with each difference
+    from the rules as a finding. At most 25 in one call, by name; `notScanned` names the rest.
+
+    `dryRun=true` is the default, so a scan opens nothing unless asked (docs/02, "Adoption plugin"): 200 with each plan's
+    hash, findings and approval. `dryRun=false` opens one ordinary adoption request for each candidate whose plan passes,
+    each approved by a person as any adoption is (no auto-approval covers one), and answers 202. A plan that is refused is
+    listed with its problem, and the others go on. Each request records the caller, and the scan is audited.
+
+    It needs adoption:write in the cluster's environment, an admin operation (#252); one adoption alone is `:adopt`, which
+    needs namespaces:write. The Idempotency-Key of `dryRun=false` covers the whole scan: the same key again returns each
+    request it opened, and opens none twice."""
+    key = _idem(key, dry_run)
+    names = body.namespaces if body and body.namespaces is not None else None
+    justification = body.justification if body else None
+    standings = {s.name: s for s in _standings(c, who, cluster_id, SCAN_PERMISSION)}
+    candidates = sorted(n for n, s in standings.items() if s.state == "candidate") if names is None else sorted(set(names))
+    planned, rest = candidates[:SCAN_MAX], candidates[SCAN_MAX:]
+    items = []
+    for ns in planned:
+        where = standings.get(ns)
+        if where is None or where.state != "candidate":
+            items.append(_refused(ns, not_adoptable(ns, where) if where else
+                                  Problem(404, "object-not-found", f"{ns} is not a namespace of {cluster_id}")))
+            continue
+        items.append(_scan_one(c, who, cluster_id, ns, dry_run, key, justification))
+    with c.db.session() as s:
+        AuditRepo(s).record(who, "adoption.scan", cluster_id, {"dryRun": dry_run, "candidates": len(candidates),
+                                                               "requested": [i["requestId"] for i in items if i["requestId"]]})
+    view = AdoptionScanView.model_validate({"clusterId": cluster_id, "dryRun": dry_run, "candidates": len(candidates),
+                                            "items": items, "notScanned": rest}).model_dump(by_alias=True)
+    return JSONResponse(view, status_code=200 if dry_run else 202)
+
+
+def _refused(ns: str, p: Problem) -> dict[str, Any]:
+    return {"namespace": ns, "outcome": "refused", "requestId": None, "status": None, "planHash": None, "findings": None,
+            "approval": None, "problem": {"code": p.code, "detail": p.detail}}
+
+
+def _scan_one(c: AppContext, who: Identity, cluster_id: str, ns: str, dry_run: bool, key: str | None,
+              justification: str | None) -> dict[str, Any]:
+    raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "action": "adopt", "justification": justification}
+    ns_key = _scan_key(key, ns) if key else None
+    try:
+        replay = _replay(c, who, ns_key, raw)
+        if replay:
+            return {"namespace": ns, "outcome": "requested", "requestId": replay["requestId"], "status": replay["status"],
+                    "planHash": None, "findings": None, "approval": None, "problem": None}
+        with refusals(c, who, cluster_id, ns, "adopt", dry_run=dry_run, plugin="adoption"):
+            plan = c.pipeline.plan_adoption(who, cluster_id, ns, own_application=_own_application(c, cluster_id, ns),
+                                            labels=None, annotations=None)
+        view = plan.view()
+        summary = {"planHash": view["planHash"], "findings": len(view["findings"]), "approval": view["approval"]}
+        if dry_run:
+            return {"namespace": ns, "outcome": "planned", "requestId": None, "status": None, "problem": None, **summary}
+        request = _submit(c, who, plan, ns_key, raw, justification)
+        return {"namespace": ns, "outcome": "requested", "requestId": request["requestId"], "status": request["status"],
+                "problem": None, **summary}
+    except Problem as exc:
+        return _refused(ns, exc)

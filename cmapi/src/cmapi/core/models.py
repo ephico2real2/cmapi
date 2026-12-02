@@ -404,6 +404,45 @@ class AdoptionList(Api):
                        examples=["cmapi.net/adopt"])
 
 
+class AdoptionScanBody(RequestBody):
+    namespaces: list[DnsLabel] | None = Field(default=None, max_length=200,
+                                              description="Only these candidates, by name. Left out: every candidate of the "
+                                                          "cluster, by name. A name that is not a candidate is listed with its "
+                                                          "refusal, `namespace-not-adoptable` and its `rule`",
+                                              examples=[["abc-rnd"]])
+    justification: str | None = Field(default=None, description="Why the namespaces are adopted: each request carries it",
+                                      examples=["Bring the platform team's namespaces under cmapi"])
+
+
+class AdoptionScanProblem(Api):
+    code: str = Field(description="The problem code that `POST .../namespaces/{ns}:adopt` would answer", examples=["namespace-not-adoptable"])
+    detail: str = Field(description="Its detail", examples=["abc-rnd is not a candidate for adoption: it is managed"])
+
+
+class AdoptionScanItem(Api):
+    namespace: str = Field(description="The namespace", examples=["abc-rnd"])
+    outcome: Literal["planned", "requested", "refused"] = Field(
+        description="`planned`: the dry run's plan, nothing opened. `requested`: its adoption request is open (or was, for a "
+                    "scan sent again with the same Idempotency-Key). `refused`: the plan was refused, and `problem` says why",
+        examples=["planned"])
+    request_id: str | None = Field(description="The adoption request, when one is open", examples=[None])
+    status: str | None = Field(description="That request's status", examples=[None])
+    plan_hash: str | None = Field(description="The plan's hash, as the dry run of `:adopt` gives it", examples=["9f2c..."])
+    findings: int | None = Field(description="How many findings the plan has: each difference from the instance's rules, which "
+                                             "the adoption keeps and reports", examples=[2])
+    approval: ApprovalView | None = Field(description="The approval that the adoption needs", examples=[None])
+    problem: AdoptionScanProblem | None = Field(description="Why it was refused; null otherwise", examples=[None])
+
+
+class AdoptionScanView(Api):
+    cluster_id: str = Field(description="The cluster scanned", examples=["CRC"])
+    dry_run: bool = Field(description="True when nothing was opened: the default", examples=[True])
+    candidates: int = Field(description="The candidates of the cluster, or the names asked for", examples=[3])
+    items: list[AdoptionScanItem] = Field(description="Each namespace planned in this call, by name")
+    not_scanned: list[str] = Field(description="The candidates past the most that one call plans (25): send them in `namespaces` "
+                                               "in another call", examples=[[]])
+
+
 class NamespaceCreate(RequestBody):
     namespace: DnsLabel = Field(description="Namespace name: DNS-1123, not reserved", examples=["payments-dev"])
     tier: str = Field(default="small", description="A tier from the catalog, or custom", examples=["small"])
