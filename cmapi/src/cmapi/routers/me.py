@@ -46,7 +46,7 @@ def clusters(who: Identity = Depends(require("clusters:read")), c: AppContext = 
     return {"items": [st.view() for st in c.registry.snapshots()]}
 
 
-@router.read("/clusters/{cluster_id}", summary="Get one cluster",
+@router.read("/clusters/{cluster_id:cluster_id}", summary="Get one cluster",
              returns="The cluster with its environment, import status and the findings of its checks.",
              permission="clusters:read", response_model=ClusterView, problems=["cluster-not-found"])
 def get_cluster(cluster_id: ClusterId, who: Identity = Depends(require("clusters:read")), c: AppContext = Depends(ctx)) -> dict:

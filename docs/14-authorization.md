@@ -163,13 +163,13 @@ Each 401 has the header `WWW-Authenticate: Bearer error="invalid_token"` (`auth.
 
 ### Step 3: the permission
 
-Each route calls `require("<permission>")` (`cmapi/src/cmapi/routers/__init__.py:48-60`, where `dep` is the check). It asks the role policy of the instance (`authz.py:184-192`).
+Each route calls `require("<permission>")` (`cmapi/src/cmapi/routers/__init__.py:59-71`, where `dep` is the check). It asks the role policy of the instance (`authz.py:184-192`).
 
 1. The policy collects the roles of the caller that it knows (`authz.py:147-148`). It ignores an unknown role.
 2. If one of them has the permission, the request continues.
 3. If none has it, the answer is 403 `forbidden`: "Missing permission namespaces:create: no role in your token grants it (roles: [...])".
 
-Each refusal adds 1 to the metric `cmapi_authz_denied_total` for that permission (`routers/__init__.py:53-57`).
+Each refusal adds 1 to the metric `cmapi_authz_denied_total` for that permission (`routers/__init__.py:64-68`).
 
 ### Step 4: the environment limit
 

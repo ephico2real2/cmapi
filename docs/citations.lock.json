@@ -704,7 +704,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|62-62": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|48-60": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|59-71": [
   "def require(permission: str, env_from: Callable[..., str | None] | None = None) -> Callable[..., Identity]:",
   "    \"\"\"A dependency that checks one permission (the route's x-cmapi-permission).\"\"\"",
   "",
@@ -719,7 +719,7 @@
   "",
   "    return dep"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|53-57": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|64-68": [
   "        try:",
   "            c.cfg.roles.require(who, permission)",
   "        except Problem:",

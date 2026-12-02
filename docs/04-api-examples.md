@@ -5269,18 +5269,18 @@ The answer was 200 (`application/json`):
       "cpuThrottledPeriods": null,
       "cpuThrottledSeconds": null,
       "cpuUsageSeconds": null,
-      "measuredAt": 1796233420.421616,
+      "measuredAt": 1796156701.385838,
       "memoryBytes": null,
       "memoryLimitBytes": null
     }
   ],
   "database": {
-    "connections": 17,
+    "connections": 9,
     "connectionsMax": 100,
-    "oldestTransactionSeconds": 0.57393,
+    "oldestTransactionSeconds": 0.0,
     "poolInUse": 0,
     "poolSize": 5,
-    "sizeBytes": 9034775,
+    "sizeBytes": 10288151,
     "walBytes": 83886080
   },
   "instance": "nonprod",
@@ -5292,7 +5292,7 @@ The answer was 200 (`application/json`):
       "target": "under 10 min",
       "targetStatus": "proposed",
       "unit": "seconds",
-      "value": 0.46545
+      "value": 0.396099
     }
   ],
   "thresholds": {
