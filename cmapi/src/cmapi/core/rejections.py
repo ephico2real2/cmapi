@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from cmapi.core.db.models import PolicyRejectionRow
 from cmapi.core.errors import Problem
-from cmapi.core.identity.claims import Identity
+from cmapi.core.identity.claims import Identity, is_automated
 from cmapi.core.observability import PLAN_REFUSALS, REJECTIONS_UNRECORDED, log
 from cmapi.core.pipeline import CMAPI_REFUSALS
 
@@ -110,11 +110,6 @@ class RejectionRepo:
         """Deletes the rows last seen more than `days` days ago. Returns how many."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=days)
         return self.s.execute(delete(PolicyRejectionRow).where(PolicyRejectionRow.last_at < cutoff)).rowcount or 0
-
-
-def is_automated(who: Identity, automation_roles: Sequence[str]) -> bool:
-    """A service client, or an account with an automation role: the same rule as resolve_requester (core/identity/checks.py)."""
-    return who.kind == "service" or bool(set(automation_roles) & set(who.roles))
 
 
 @contextmanager

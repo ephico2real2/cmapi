@@ -26,7 +26,7 @@ from cmapi.core.authz import DEFAULT_GROUP_PATH, group_path, permissions as buil
 from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
 from cmapi.core.expression import Expression
-from cmapi.core.identity.claims import Identity
+from cmapi.core.identity.claims import Identity, is_automated
 
 
 def action_kind(action: str) -> str:
@@ -385,11 +385,13 @@ class ApprovalLedger:
         return [{"group": g, "needed": n} for g, n in need.items()]
 
     def approve(self, approver: Identity, *, permitted: bool | None = None, relay: Identity | None = None,
-                relay_permitted: bool | None = None, comment: str = "") -> bool:
+                relay_permitted: bool | None = None, comment: str = "", automated: bool | None = None) -> bool:
         """approver is the eligible person; relay is the channel client (approvals:relay) if any.
 
         permitted / relay_permitted: whether the instance's role policy grants requests:approve (in
         this request's environment) and approvals:relay. None falls back to the built-in roles.
+        automated: whether the instance counts the approver as an automation account (identity.automationRoles); None falls
+        back to the default roles. A service client, or a token that names no person, is refused whatever it says (#811).
         """
         if relay is not None:
             ok = relay_permitted if relay_permitted is not None else "approvals:relay" in builtin_permissions(relay)
@@ -397,23 +399,25 @@ class ApprovalLedger:
                 raise Problem.forbidden("Relay client lacks approvals:relay")
         entry = {"sub": approver.sub, "username": approver.username, "groups": frozenset(approver.groups),
                  "comment": comment, "relayedBy": relay.client_id if relay else None}
-        self._eligible(approver, "approve", permitted, entry)
+        self._eligible(approver, "approve", permitted, entry, automated)
         self.entries.append(entry)
         return self.met
 
-    def reject(self, rejecter: Identity, *, permitted: bool | None = None) -> str:
+    def reject(self, rejecter: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> str:
         """Checks a rejection as an approval is checked, and returns the approving group it is decided for (#779, #780).
 
         permitted: whether the instance's role policy grants requests:reject in this request's environment; None falls back
-        to the built-in roles. The rejection fills no slot and is not added to the entries: one eligible rejection ends the
-        request. Who may reject is who may approve. The group is one that remaining() names when the person is in one,
-        because a rejection moves no approval; otherwise it is the group their approval would have counted for."""
+        to the built-in roles. automated: as in approve(). The rejection fills no slot and is not added to the entries: one
+        eligible rejection ends the request. Who may reject is who may approve. The group is one that remaining() names when
+        the person is in one, because a rejection moves no approval; otherwise it is the group their approval would have
+        counted for."""
         entry = {"sub": rejecter.sub, "username": rejecter.username, "groups": frozenset(rejecter.groups)}
-        seat = self._eligible(rejecter, "reject", permitted, entry)
+        seat = self._eligible(rejecter, "reject", permitted, entry, automated)
         still_open = [r["group"] for r in self.remaining() if self.requirement.token_group(r["group"]) in rejecter.groups]
         return still_open[0] if still_open else self._seats()[seat]
 
-    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any]) -> int:
+    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],
+                  automated: bool | None = None) -> int:
         """The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.
 
         A rejection takes the checks of an approval (docs/01, "Approval of record"; #779): only a person whose approval could
@@ -422,6 +426,16 @@ class ApprovalLedger:
         ok = permitted if permitted is not None else permission in builtin_permissions(person)
         if not ok:
             raise Problem.forbidden(f"Missing permission {permission} for this environment")
+        # A decision is a person's own (docs/01, "Approval of record": "take the approver's own token"). A service takes part
+        # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).
+        if person.kind == "service" or (automated if automated is not None else is_automated(person)):
+            raise Problem.forbidden(f"A person decides a request with their own token: {person.username} is a service client "
+                                    f"or an automation account, and cannot {verb} it", code="person-required")
+        # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without
+        # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.
+        if not person.named:
+            raise Problem.forbidden(f"A person decides a request with their own token: this token names no person (it has "
+                                    f"no preferred_username claim), and cannot {verb} it", code="person-required")
         if person.sub in {e["sub"] for e in self.entries}:
             raise Problem.conflict("already-approved", "This person already approved the request"
                                    + ("" if verb == "approve" else ", and a person decides a request once"))

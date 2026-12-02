@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal, Mapping
+from typing import Any, Iterable, Literal, Mapping
 
 from cmapi.core.errors import Problem
+
+# instance.yaml `identity.automationRoles` when it names none: an account holding one of these is an automation account.
+DEFAULT_AUTOMATION_ROLES = ("cmapi-onboarding",)
 
 # The name of cmapi's own expire_check, the requester of the delete it opens after an expiry's grace (core/pipeline.py). No
 # token and no directory entry may carry it: a request's requester may cancel it by username (routers/requests.py), and the
@@ -47,6 +50,8 @@ class Identity:
     employee_id: str | None = None
     roles: frozenset[str] = frozenset()
     groups: frozenset[str] = frozenset()
+    # False for a token with no preferred_username (from_claims): it names no person, so it decides no request (#811).
+    named: bool = True
 
     @property
     def label_value(self) -> str:
@@ -78,7 +83,18 @@ class Identity:
             employee_id=claims.get("employee_id"),
             roles=frozenset(roles),
             groups=frozenset(claims.get("groups", [])),
+            # Keycloak writes preferred_username from the `profile` client scope. Without that scope a client-credentials
+            # token has only `sub` (the service account's user ID) and `azp`: it reads as kind user, and names nobody.
+            named=bool(str(claims.get("preferred_username") or "").strip()),
         )
+
+
+def is_automated(who: Identity, automation_roles: Iterable[str] = DEFAULT_AUTOMATION_ROLES) -> bool:
+    """A service client, or an account that holds a role of `identity.automationRoles` (docs/01, "Requester identity").
+
+    One rule for its two uses: such a caller may file for a person with onBehalfOf (core/identity/checks.py), and it decides
+    no request (ApprovalLedger._eligible, #811)."""
+    return who.kind == "service" or bool(set(automation_roles) & set(who.roles))
 
 
 @dataclass(frozen=True)

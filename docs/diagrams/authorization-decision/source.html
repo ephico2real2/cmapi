@@ -69,7 +69,7 @@ a { color: var(--remote); }
     <h2>The authorization decision</h2>
     <figure>
       <div class="fig-scroll">
-        <svg viewBox="0 0 1100 740" role="img" aria-label="cmapi decides a request in five ordered steps: the token (401 unauthenticated, or 503 idp-unavailable when the keys are unreachable), the claims, the permission (403 forbidden), the environment limit (403 environment-forbidden) and, for an approval or a rejection only, who can decide (409 self-approval, 409 already-approved, 403 not-eligible). Only then does the route run.">
+        <svg viewBox="0 0 1100 740" role="img" aria-label="cmapi decides a request in five ordered steps: the token (401 unauthenticated, or 503 idp-unavailable when the keys are unreachable), the claims, the permission (403 forbidden), the environment limit (403 environment-forbidden) and, for an approval or a rejection only, who can decide (403 person-required, 409 self-approval, 409 already-approved, 403 not-eligible). Only then does the route run.">
           <defs><marker id="ahz" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
           <g font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="currentColor">
 <g font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600"><rect x="20" y="14" width="250" height="30" rx="6" fill="var(--none-wash)" stroke="var(--none)"/><text x="145" y="34" text-anchor="middle" fill="var(--none)">CALLER</text><rect x="330" y="14" width="400" height="30" rx="6" fill="var(--remote-wash)" stroke="var(--remote)"/><text x="530" y="34" text-anchor="middle" fill="var(--remote)">CMAPI-API  ·  in this order</text><rect x="790" y="14" width="290" height="30" rx="6" fill="var(--gap-wash)" stroke="var(--gap)"/><text x="935" y="34" text-anchor="middle" fill="var(--gap)">REFUSAL  ·  RFC 9457 problem</text></g>
@@ -122,12 +122,12 @@ a { color: var(--remote); }
 <text x="540" y="479" font-size="11" fill="var(--muted)" text-anchor="start">yes</text>
 <rect x="330" y="490" width="400" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="344" y="511" font-weight="600">5  Approve and reject only</text>
-<text x="344" y="529">not the requester, not twice, in a needed group</text>
+<text x="344" y="529">a person, not the requester, once, in a needed group</text>
 <text x="344" y="546" fill="var(--muted)">core/approvals.py · ApprovalLedger._eligible</text>
 <rect x="790" y="490" width="290" height="76" rx="8" fill="var(--gap-wash)" stroke="var(--gap)" stroke-width="1.2"/>
-<text x="804" y="511" font-weight="600">409 self-approval · 409 already-approved</text>
-<text x="804" y="529">403 not-eligible: in no group</text>
-<text x="804" y="546" fill="var(--muted)">that the request still needs</text>
+<text x="804" y="511" font-weight="600">403 person-required · 403 not-eligible</text>
+<text x="804" y="529">409 self-approval · 409 already-approved</text>
+<text x="804" y="546" fill="var(--muted)">a service, or in no group still needed</text>
 <polyline points="730,528 786,528" fill="none" stroke="var(--gap)" stroke-width="1.2" marker-end="url(#ahz)"/>
 <text x="746" y="521" font-size="11" fill="var(--muted)" text-anchor="middle">no</text>
 <polyline points="530,566 530,590" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahz)"/>
@@ -143,7 +143,7 @@ a { color: var(--remote); }
 <text x="772" y="167" font-size="11" fill="var(--muted)" text-anchor="start">keys unreachable</text>
 <text x="20" y="686">Each box is built code with tests in the service suite. Plain arrow = the check passed. Red arrow = the check refused.</text>
 <text x="20" y="705">Step 5 runs only on POST /requests/{request_id}:approve and :reject. Keycloak decides who holds a role or a group; cmapi only reads the token.</text>
-<text x="20" y="724" fill="var(--host)" font-weight="600">Measured in the service suite on 2026-11-13; step 5 on :reject on 2026-12-01 (#779). Not yet measured with a token of the realm on CRC.</text>
+<text x="20" y="724" fill="var(--host)" font-weight="600">Measured in the service suite on 2026-11-13; step 5 on :reject and person-required on 2026-12-01 (#779, #811). Not yet measured with a token of the realm on CRC.</text>
           </g>
         </svg>
       </div>
