@@ -194,6 +194,41 @@ def test_relay_names_an_eligible_person(rules):
     assert led.entries[0]["relayedBy"] == "svc-servicenow"
 
 
+# ---- a decision is a person's (#811): a service decides only as a relay that names an eligible person
+PROD = {"/cmapi/app-cmapi-rbac-approver-prod"}
+
+
+def test_a_service_or_an_automation_account_decides_nothing(rules):
+    """Each holds requests:approve, requests:reject and the approving group; each is refused, on both verbs, and the ledger
+    is unchanged. Before #811 the service approved, filling the request's one slot."""
+    led = ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola")
+    service = person("svc-reviewer", kind="service", client="svc-reviewer", groups=PROD, **APPROVER)
+    automation = person("bot-user", roles={"cmapi-onboarding", "cmapi-approver"}, groups=PROD, client="cmapi-automation")
+    for who in (service, automation):
+        for verb, decide in (("approve", led.approve), ("reject", led.reject)):
+            with pytest.raises(Problem) as e:
+                decide(who)
+            assert (e.value.status, e.value.code) == (403, "person-required"), (who.username, verb)
+            assert f"cannot {verb}" in e.value.detail
+    assert led.entries == [] and not led.met
+    # The route passes the instance's answer (identity.automationRoles): an account that the instance does not count as
+    # automation is a person, and a service client is never one.
+    assert led.approve(automation, automated=False)
+    with pytest.raises(Problem) as e:
+        ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola").approve(service, automated=False)
+    assert e.value.code == "person-required"
+
+
+def test_a_relay_that_names_a_service_is_refused(rules):
+    """The relay names the person who decides: a service named there is refused as it is with its own token."""
+    led = ApprovalLedger(rules.decide(facts()), requester_sub="sub-ola")
+    relay = person("svc-servicenow", kind="service", client="svc-servicenow", roles={"cmapi-approval-relay"})
+    named = person("svc-reviewer", kind="service", client="svc-reviewer", groups=PROD, **APPROVER)
+    with pytest.raises(Problem) as e:
+        led.approve(named, relay=relay)
+    assert e.value.code == "person-required" and led.entries == []
+
+
 # ---- regressions from the code review
 def test_sensitive_key_adds_platform_leads_and_blocks_auto(rules):
     f = facts(plugin="metadata", action="patch", keyClasses=["team"], sensitiveKeyChanged=True)

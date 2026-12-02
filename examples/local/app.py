@@ -40,7 +40,7 @@ from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import resolve_requester
-from cmapi.core.identity.claims import Identity
+from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_automated
 from cmapi.core.identity.directory import CachedDirectory
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.naming import check_name, check_not_unmanaged
@@ -216,8 +216,11 @@ async def tier_error_handler(_: Request, exc: TierError):
 
 def requester_for(who: Identity, on_behalf_of: str | None):
     return resolve_requester(who, on_behalf_of, DIRECTORY, IDENTITY.get("requireEmployeeId", True),
-                             IDENTITY.get("requireOnBehalfOf", False),
-                             IDENTITY.get("automationRoles", ["cmapi-onboarding"]))
+                             IDENTITY.get("requireOnBehalfOf", False), automation_roles())
+
+
+def automation_roles() -> list[str]:
+    return IDENTITY.get("automationRoles", list(DEFAULT_AUTOMATION_ROLES))
 
 
 def plan_namespace(who: Identity, cluster_id: str, body: dict[str, Any], *, action: str,
@@ -419,9 +422,9 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
 @app.get("/api/v1/requests")
 def list_requests(status: str | None = None, approver: str | None = None, who: Identity = Depends(caller)):
     rows = [r.view() for r in REQS.values() if status is None or (r.state and r.state.value == status)]
-    if approver == "me":
-        rows = [x for x in rows if x["approval"] and x["approval"]["remaining"] and
-                any(f"/cmapi/cmapi-{s['group']}" in who.groups for s in x["approval"]["remaining"])]
+    if approver == "me":            # what the caller can still decide: nothing for a service or an automation account (#811)
+        rows = [x for x in rows if x["approval"] and x["approval"]["remaining"] and not is_automated(who, automation_roles())
+                and any(f"/cmapi/cmapi-{s['group']}" in who.groups for s in x["approval"]["remaining"])]
     return {"items": sorted(rows, key=lambda x: x["requestId"], reverse=True)}
 
 
@@ -443,7 +446,7 @@ def approve(rid: str, body: dict = Body(default={}), who: Identity = Depends(cal
         if r.state != S.PENDING_APPROVAL:
             raise Problem.conflict("not-pending", f"{rid} is {r.state.value}")
         met = r.ledger.approve(who, permitted=CFG.roles.allowed(who, "requests:approve", r.env),
-                               comment=body.get("comment", ""))
+                               comment=body.get("comment", ""), automated=is_automated(who, automation_roles()))
         r.events.append({"at": now(), "event": "approval", "status": r.state.value, "by": who.username,
                          "note": body.get("comment", "")})
         if met:
@@ -456,6 +459,12 @@ def reject(rid: str, body: dict = Body(...), who: Identity = Depends(caller)):
     with LOCK:
         r = find(rid)
         CFG.roles.require(who, "requests:reject", r.env)
+        transition(r.state, E.REJECTED)                  # 409 not-pending unless pending_approval, as before
+        if r.ledger is None:
+            raise Problem.conflict("not-pending", f"{rid} needs no approval")
+        # The checks of an approval, as in the service (#779, #811): only a person whose approval could count may veto it.
+        r.ledger.reject(who, permitted=CFG.roles.allowed(who, "requests:reject", r.env),
+                        automated=is_automated(who, automation_roles()))
         move(r, E.REJECTED, who.username, body["comment"])
     return r.view()
 

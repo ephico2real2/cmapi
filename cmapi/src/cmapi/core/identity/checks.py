@@ -25,7 +25,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
 
 from cmapi.core.errors import Problem
-from cmapi.core.identity.claims import Identity, Person, is_reserved
+from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, Person, is_automated, is_reserved
 from cmapi.core.identity.directory import CachedDirectory, DirectoryProvider
 from cmapi.core.identity.owners import OwnerSnapshot
 
@@ -91,8 +91,8 @@ def public_record(record: dict) -> dict:
 def resolve_requester(caller: Identity, on_behalf_of: str | None,
                       directory: DirectoryProvider | CachedDirectory | None,
                       require_employee_id: bool = True, require_on_behalf_of: bool = False,
-                      automation_roles: Iterable[str] = ("cmapi-onboarding",)) -> Requester:
-    automated = caller.kind == "service" or bool(set(automation_roles) & set(caller.roles))
+                      automation_roles: Iterable[str] = DEFAULT_AUTOMATION_ROLES) -> Requester:
+    automated = is_automated(caller, automation_roles)
     if not automated:
         if on_behalf_of:
             raise Problem.unprocessable("on-behalf-of-not-allowed",

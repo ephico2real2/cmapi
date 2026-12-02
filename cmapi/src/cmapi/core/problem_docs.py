@@ -114,6 +114,9 @@ ACTIONS: dict[str, str] = {
     "on-behalf-of-not-allowed": "Remove `onBehalfOf`. A person calls as themselves.",
     "on-behalf-of-required": "Name the person in `onBehalfOf`. A service client must say for whom it calls.",
     "not-eligible": "Ask a person of an approving group that the request still needs. Only such a person can approve or reject it.",
+    "person-required": "Approve or reject with a person's own token, from the portal or the CLI. A service client or an "
+                       "automation account (a role of `identity.automationRoles`) decides no request; a channel integration "
+                       "takes part only as the relay that names the person who decides (`approvals:relay`).",
     "precondition-required": "Read the object, and send its `ETag` in `If-Match`.",
     "idempotency-key-required": "Send an `Idempotency-Key` header with each write.",
     "invalid-cursor": "Start the list again without `cursor`. A cursor is valid only for the list that gave it.",
