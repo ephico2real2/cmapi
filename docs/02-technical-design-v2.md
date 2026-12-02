@@ -2,6 +2,8 @@
 
 Nov 3, 2026 · @Ola
 
+**Rendered page:** [https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb](https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+
 The API is rebuilt in Python with FastAPI as a small core plus plugins; the consolidated design (Doc) is the business requirements baseline, and this doc is how we build it.
 
 **Read this first.** The overview, system architecture, deployment instances (nonprod, staging, prod), modularity and reuse, API documentation, request lifecycle and delivery plan now live in [cmapi — Design and Architecture](01-design-and-architecture.md). This doc stays the detailed reference for fields, schemas, queries and settings. Where the two differ, Design and Architecture wins.
@@ -186,7 +188,7 @@ Reads return the live object now; writes return a ChangeRequest at once (202) an
 | core | GET /api/v1/clusters, GET /, GET /health | Read |
 | core | POST /api/v1/clusters/{id}:probe | Read one cluster with its held credential (`operations:run`) |
 | core | GET /api/v1/requests/{id}, /events, GET /api/v1/requests?clusterId&status&requestedBy, POST /api/v1/requests/{id}:cancel, :approve, :reject, :retry, :revert; GET /api/v1/requests?status=pending\_approval&approver=me | Database |
-| core | GET /api/v1/me; GET /api/v1/admin/plugins; POST /api/v1/admin/reload; POST /api/v1/admin/clusters:propose; POST /api/v1/webhooks/git; POST /api/v1/webhooks/argocd; POST, GET /api/v1/operations, GET /api/v1/operations/{id}, POST /api/v1/operations/{id}:cancel; GET /api/v1/admin/integrations | API |
+| core | GET /api/v1/me; GET /api/v1/admin/plugins; POST /api/v1/admin/reload; POST /api/v1/admin/clusters:propose; POST /api/v1/webhooks/git; POST /api/v1/webhooks/argocd; POST, GET /api/v1/operations, GET /api/v1/operations/{id}, POST /api/v1/operations/{id}:cancel; GET /api/v1/admin/integrations. Built: webhooks/git (#783) and the operations routes (#26). Not built: admin/clusters:propose (#761) and webhooks/argocd | API |
 | namespaces | GET /namespaces, GET, POST, PATCH, DELETE /namespaces/{ns} | Read live; write Git |
 | metadata | GET, PATCH, PUT /namespaces/{ns}/metadata; GET, PATCH, PUT /namespaces/{ns}/serviceaccounts/{sa}/metadata | Write Git |
 | quotas | GET, PUT, PATCH /namespaces/{ns}/quota; GET /api/v1/quotas?q=&env=&clusterId=&team=&tier=&verdict=&state=&sort=name\|used\|severity&limit=50&cursor=&startsWith= (one page of namespaces in scope: hard and used for requests.cpu, requests.memory and pods, tier, verdict; with total, cursors, attention counts and letter counts); GET /api/v1/quotas:suggest?q= (up to 10 type-ahead matches); GET /api/v1/quotas:export?format=csv (every matching row) | Read live; write Git |
@@ -346,7 +348,8 @@ The mapping lives in config/authz-roles.yaml, one per instance, versioned in Git
 # config/authz-roles.yaml (nonprod)
 roles:
   cmapi-viewer: {}          # clusters:read, objects:read, capacity:read, requests:read
-  cmapi-onboarding: {}      # viewer + namespaces:create, requests:cancel; create only (people, cmapi-automation)
+  cmapi-onboarding: {}      # viewer + namespaces:create, requests:cancel; create only (people)
+  cmapi-automation: {}      # the bot role: the same permissions as onboarding, for automation clients only
   cmapi-requester: {}       # onboarding + namespaces:write, quotas:write, serviceaccounts:write, grants:write
   cmapi-approver: {}        # viewer + requests:approve, requests:reject
   cmapi-operator: {}        # requester + requests:retry, adoption:write, reports:read, operations:run
@@ -456,7 +459,8 @@ _OPERATE = _REQUEST | {"requests:retry", "adoption:write", "reports:read", "oper
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "cmapi-viewer": frozenset(_VIEW),
-    "cmapi-onboarding": frozenset(_ONBOARD),        # create only: people and cmapi-automation
+    "cmapi-onboarding": frozenset(_ONBOARD),        # create only: people
+    "cmapi-automation": frozenset(_ONBOARD),        # the bot role: automation clients only
     "cmapi-requester": frozenset(_REQUEST),
     "cmapi-approver": frozenset(_VIEW | {"requests:approve", "requests:reject"}),
     "cmapi-operator": frozenset(_OPERATE),
@@ -501,9 +505,9 @@ The cmapi.net/requested-by annotation keeps the email (the client ID for a servi
 
 **Approvals and Git identity.** The approving groups in approval-rules.yaml become Keycloak group paths (/cmapi/app-cmapi-rbac-approver-prod, /cmapi/app-cmapi-rbac-approver-platform). Superseded: approvers act through POST /requests/{id}:approve with their own Keycloak token, so no Git username is mapped. The CI cmapi check calls GET /api/v1/requests/{id}/approval-status as svc-cmapi-ci only to confirm the request is approved and the PR head matches the plan hash. The text that follows described the earlier model: cmapi maps each PR reviewer's Git username to a Keycloak user, then checks group, approver role, binding scope and self-approval by sub. That mapping only works if the Git host signs in through the same realm (or the same LDAP), so Git usernames equal preferred\_username. A reviewer with no Keycloak match does not count.
 
-**Automation clients.** Each pipeline gets its own confidential client svc-{team}-{purpose} with the service account on and every browser flow off. Its role is assigned to the service account directly; a role limited by environments in authz-roles.yaml (such as cmapi-bot-rnd) narrows where it may act. It may request in its own name, or name a person with onBehalfOf. Client authentication is a signed JWT where the CI system can sign one, otherwise a client secret rotated every 90 days from the CI secret store. New clients are added through the realm repository below, not self-service.
+**Automation clients.** Each pipeline gets its own confidential client svc-{team}-{purpose} with the service account on and every browser flow off. Its role is assigned to the service account directly; a role limited by environments in authz-roles.yaml (such as cmapi-bot-rnd) narrows where it may act. It may request in its own name, or name a person with onBehalfOf. `identity.clientOwners` in instance.yaml names the people who own each client, by username or by Keycloak group path. An owner of the client that filed a request cannot approve or reject it where the environment forbids self-approval. A client that sends onBehalfOf with no entry is allowed, and the start names it in a warning. Client authentication is a signed JWT where the CI system can sign one, otherwise a client secret rotated every 90 days from the CI secret store. New clients are added through the realm repository below, not self-service.
 
-**Onboarding and automation accounts.** cmapi-onboarding is viewer plus namespaces:create and requests:cancel: it creates namespaces and follows its requests, and cannot change or delete a namespace. cmapi-requester is onboarding plus namespaces:write, quotas:write, serviceaccounts:write and grants:write. Onboarding goes to people (directly or through the group /cmapi/app-cmapi-rbac-onboarding) or to the service account of an automation client such as cmapi-automation, which an AI agent or a script signs in as with the client credentials grant. No client takes the resource owner password grant (RFC 9700, section 2.4). instance.yaml sets two identity rules: automationRoles (default \[cmapi-onboarding\]), whose holders need no employee ID and may send onBehalfOf, and requireOnBehalfOf (default false), which, when true, makes service clients and automation accounts name a person again. Every request records automated, and approval rules get the facts automated and requesterClient, so agent requests can be routed differently; otherwise they follow the same rules, auto-approval included. Anyone holding namespaces:write may change or delete any managed namespace; approval rules still apply, and a delete still needs its approvals and an operator's prune confirmation.
+**Onboarding and automation accounts.** cmapi-onboarding is viewer plus namespaces:create and requests:cancel: it creates namespaces and follows its requests, and cannot change or delete a namespace. cmapi-requester is onboarding plus namespaces:write, quotas:write, serviceaccounts:write and grants:write. Onboarding goes to people (directly or through the group /cmapi/app-cmapi-rbac-onboarding) and is an ordinary role. cmapi-automation, the bot role, has the same permissions and goes only to the service account of an automation client such as cmapi-automation, which an AI agent or a script signs in as with the client credentials grant. No client takes the resource owner password grant (RFC 9700, section 2.4). instance.yaml sets two identity rules: automationRoles (default \[cmapi-automation\], the bot role), whose holders need no employee ID, may send onBehalfOf, and decide no request, and requireOnBehalfOf (default false), which, when true, makes service clients and automation accounts name a person again. Every request records automated, and approval rules get the facts automated and requesterClient, so agent requests can be routed differently; otherwise they follow the same rules, auto-approval included. Anyone holding namespaces:write may change or delete any managed namespace; approval rules still apply, and a delete still needs its approvals and an operator's prune confirmation.
 
 **Namespace names.** With no name prefixes per team, the name itself is checked by core/naming.py: a DNS-1123 label of 2 to 63 characters (422 invalid-namespace-name); not reserved, either built in (default, openshift, openshift-\*, kube-\*, cmapi-system, cmapi-imports) or listed in instance.yaml namespaces.reservedPatterns, such as ocp-\* and kubernetes-\* (422 reserved-namespace); and at create, not a namespace already on the cluster without cmapi.net/managed (409 namespace-exists-unmanaged; adoption is the way in).
 
@@ -822,7 +826,7 @@ Refused, as `invalid-secret` before any client is built, so the token is never s
 
 `POST /api/v1/clusters/{id}:probe` requires `operations:run` in the cluster's environment. An import without a configured environment requires an unrestricted grant. The probe tests only this cluster's credential from the last successful discovery. It reads `GET /version`, then `GET /apis/user.openshift.io/v1/users/~` (with the relist's non-persistent SelfSubjectReview fallback), then lists namespaces to check the reader's grant, and, when the instance reads usage, reviews the reader's grants for Thanos as the relist does. It writes no hub or cluster resources. It shares the relist lock and publishes the same diagnostics, transition events and cache decisions. A healthy cache with the same fingerprint stays in use. Failure drops the cache, and recovery or a changed fingerprint installs a fresh one. The response is the cluster view, including for a known cluster without an import. An unknown ID or one outside the caller’s grant returns 404 `cluster-not-found`. Built (#456): a check of an import Secret logs `cluster_import` once when its status or redacted findings change (`ClusterRegistry._set`, `cmapi/src/cmapi/core/registry.py`). A new or different problem is a warning; recovery to `connected` is info, with empty findings. The first healthy import emits no recovery event. Each event has `cluster_id`, `status`, `previous` (the previous status) and `findings`. Relists with the same status and redacted findings emit no further event. Findings are redacted before comparison, storage and logging (#420); the status metric is still updated on every check. A cluster that loses its Secret becomes `not-imported` and logs one warning with the previous status and the finding `no import Secret`; repeated relists without the Secret stay silent (`ClusterRegistry._refresh`). Concurrent refresh passes are serialized, including their events and retirement. The fields phase, outcome and action are not built.
 
-**Onboarding becomes shorter.** The bootstrap and store-credential steps leave cluster-onboard; the baseline does that work. What remains, as designed. *Built (#26) on the built-in engine (`cmapi/src/cmapi/ops/templates/cluster-onboard.yaml`): step 1, and step 2 (#763): the import's check (connected, no finding, with the reader's Thanos grants, #724); then the platform Prometheus's time retention, its gauge `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in openshift-monitoring read through the Thanos Querier as usage is, at least 15 days, 0 being no time limit; and the root Application of `delivery.argocd` with `status.sync.status` Synced. A check that cannot be read is a finding. The retention check applies when `capacity.yaml` `usage.source` is `thanos`, the root Application in `argocd` mode and in `gitops` mode with `delivery.signal: argocd`; otherwise the step's `notApplicable` output says why (`cmapi/src/cmapi/ops/__init__.py`, `preflight`; docs/reviews/2026-12-01-issue-763). Not built: step 3 (`POST /api/v1/admin/clusters:propose`, #761; a cluster that clusters.yaml names skips it and step 4), and step 5 (#765), which refuses with its issue. Today step 3 is manual.*
+**Onboarding becomes shorter.** The bootstrap and store-credential steps leave cluster-onboard; the baseline does that work. What remains, as designed. *Built (#26) on the built-in engine (`cmapi/src/cmapi/ops/templates/cluster-onboard.yaml`): step 1, and step 2 (#763): the import's check (connected, no finding, with the reader's Thanos grants, #724); then the platform Prometheus's time retention, its gauge `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in openshift-monitoring read through the Thanos Querier as usage is, at least 15 days, 0 being no time limit; and the root Application of `delivery.argocd` with `status.sync.status` Synced. A check that cannot be read is a finding. The retention check applies when `capacity.yaml` `usage.source` is `thanos`, the root Application in `argocd` mode and in `gitops` mode with `delivery.signal: argocd`; otherwise the step's `notApplicable` output says why (`cmapi/src/cmapi/ops/__init__.py`, `preflight`; docs/reviews/2026-12-01-issue-763). Both checks run, and one Failed step names every finding. A root Application template with {namespace} is not applicable: the cluster has none before its first namespace. The fix text of a short retention names the setting: prometheusK8s.retention in openshift-monitoring/cluster-monitoring-config. Not built: step 3 (`POST /api/v1/admin/clusters:propose`, #761; a cluster that clusters.yaml names skips it and step 4), and step 5 (#765), which refuses with its issue. Today step 3 is manual.*
 
 1. wait-import: the import Secret appears and the cluster connects.
 2. preflight: the Thanos Route answers, retention is at least 15 days, and the root Application exists and is Synced.
@@ -1750,10 +1754,7 @@ The total is multiplied by the cluster's placement.weight and capped at 100. Tie
 
 Built for one namespace at a time (story #26, criterion 1): `cmapi/src/cmapi/plugins/adoption/router.py` and `cmapi/src/cmapi/core/adoption.py`, with the candidates, the skipped list, `:adopt` and its dry run, the reads of D16 in the delivery jobs, the snapshot as the policies' base (#248), no revert of an adoption, and the Adopt view of the portal's Namespaces tab. Not built yet: `POST .../adoption:scan` and the unmanaged-namespaces report (with #252's admin operations), the namespace admin's SubjectAccessReview path, the worker's comparison after the sync (B4), the in-place change of a named adopted object (B3) and the label removal of D18. The design, with each decision, its reason and its sources, is docs/reviews/2026-11-14-issue-26-adoption/README.md; this section is its short form. The owner decided on #26: opt-in with `cmapi.net/adopt: "true"`, which stays on the namespace and is ignored once it is managed; cmapi reads only the live namespace state from the cluster and stays read-only there; the Namespace, ResourceQuota and LimitRange go to `cmapi-cluster-configs` as raw YAML, as they are, under tier `custom`; values that break a rule, and a missing required key, are adopted and reported, never changed or forced.
 
-<picture>
-  <source srcset="diagrams/adoption/adoption.light.png">
-  <img alt="cmapi adopts a namespace that carries the opt-in label. It reads the live Namespace, ResourceQuota and LimitRange from the cluster, drops server-set fields and skipped keys, adds its system keys under tier custom, and lists each difference from the rules as a finding. After approval the bot opens a pull request with the raw YAML; Argo CD applies it, and cmapi checks that only its own keys and the field managers changed. The opt-in label stays, inert." src="diagrams/adoption/adoption.light.png">
-</picture>
+<img alt="cmapi adopts a namespace that carries the opt-in label. It reads the live Namespace, ResourceQuota and LimitRange from the cluster, drops server-set fields and skipped keys, adds its system keys under tier custom, and lists each difference from the rules as a finding. After approval the bot opens a pull request with the raw YAML; Argo CD applies it, and cmapi checks that only its own keys and the field managers changed. The opt-in label stays, inert." src="diagrams/adoption/adoption.light.png">
 
 *The adoption flow, on the owner's sample of an existing namespace. Dashed: designed, not built. The source is `diagrams/adoption/source.html`, drawn by `diagrams/tools/draft-adoption.py`; the picture, this text and the page change together.*
 
@@ -1905,7 +1906,7 @@ protected:                      # never deletable through the API
 
 1. The planner returns facts (action, environment, namespace age, quota increase, usage ratios, capacity result).
 2. The engine applies environment, then pattern, then thresholds, then any auto-approval policy and its guards, and returns an ApprovalRequirement: rule name, required count, approving group and every reason.
-3. Core stores it in the approvals table and the request waits in pending\_approval; approvers act through POST /requests/{id}:approve or :reject (see Approval of record in Design and Architecture). Nothing is written to Git until the count is met.
+3. Core stores it in the approvals table and the request waits in pending\_approval; approvers act through POST /requests/{id}:approve or :reject (see Approval of record in Design and Architecture). A decision is a person's: a service client, an automation account (a holder of the bot role) and a token that names no person are refused with 403 person-required, whatever roles and groups they hold. A person who holds cmapi-onboarding is not one of them. Nothing is written to Git until the count is met.
 4. Once the count is met the request is approved and the bot opens the PR. The Git host's CI runs the Kyverno bundle and kubeconform (on GitHub, the configuration repository's Actions jobs `ci/kubeconform` and `ci/kyverno`), and `cmapi/check` confirms that the request is approved and the PR head matches the plan. The worker posts `cmapi/check` alone and never a `ci/*` context, so the CI it waits for comes from a runner it does not hold (#60). It reads CI from the Actions API, not from commit statuses, which its own token can post: the jobs of one workflow file (`instance.git.ciWorkflow`, `ci.yml` by default) in its `pull_request` runs on the approved head, so a job of the same name in another workflow or in a push run is not CI, and CI of another head is never credited to the approved one. Requiring the checks for every merge, the bot's included, needs branch protection with `ci/*` pinned to the GitHub Actions app (#227). The Gitea stand-in has no runner: there the worker still posts all three (#85 retires it).
 5. A timeout job marks a request still in pending\_approval as timeout after timeoutHours; no PR exists yet, so nothing in Git changes.
 
@@ -1953,7 +1954,8 @@ autoApproval:
 
 **Guards that no policy can switch off.** A request matching a policy still goes to humans when any of these holds:
 
-- The action is a delete. Deletes are never auto-approved. The same holds for a request with a value beyond its tier (beyondTier), unless the policy's match says beyondTier: true (the guard is beyond-tier).
+- The action is a delete, other than the delete that follows an expiry grace period (a policy whose match says reason: expired, such as expired-namespace, which has its own guards). The same holds for a request with a value beyond its tier (beyondTier), unless the policy's match says beyondTier: true (the guard is beyond-tier).
+- The request was rebuilt from Git after a database restore (the guard is rebuilt): its approval was lost with the database, so people approve it again.
 - A namespace pattern or threshold added approvals: capacity warn, request-to-peak ratio, quota increase over 100%, a sensitive label key, or a critical-\* namespace.
 - Placement or the capacity check is anything other than fits on fresh data.
 - The Plan has warnings.
@@ -1968,7 +1970,7 @@ CI must still pass: auto-approval replaces the human review, not the checks.
 - has the cmapi check pass, since the request is approved and the PR head matches the plan hash;
 - records an approvals row with approver auto:\<policy> and an auto\_approved event.
 
-Where branch protection is available, the intended merge requirements are CI, `ci/kubeconform` and `ci/kyverno` required from the GitHub Actions app (`checks[].app_id`, #60), and `cmapi/check`. Issue #227 tracks that protection for the config repository. Approval of a namespace request takes place in cmapi. A dry run shows whether the request would be auto-approved and, if not, which guard stopped it.
+Where branch protection is available, the intended merge requirements are CI, `ci/kubeconform` and `ci/kyverno` required from the GitHub Actions app (`checks[].app_id`, #60), and `cmapi/check`. Decided 2026-12-01 (#227): the lab's config repository has no branch protection, and the risk is accepted. A request PR can change the workflow that runs the checks (#764). A PR head that differs from the approved head fails the request with a head_moved event. The bot's token needs Actions: Read. Approval of a namespace request takes place in cmapi. A dry run shows whether the request would be auto-approved and, if not, which guard stopped it.
 
 **Changing the policies.** approval-rules.yaml is owned by approver-platform in CODEOWNERS. A PR that adds or widens a policy reaching prod needs two of them. cmapi\_auto\_approvals\_total{policy, environment} and cmapi\_auto\_approval\_fallbacks\_total{guard} show how often each baseline is used, and which guard sends requests back to humans.
 
@@ -2128,7 +2130,7 @@ None of the earlier designs covered these; each is small, but launching without 
 | Piece | Why it is needed | Approach |
 | --- | --- | --- |
 | Status worker | Requests must move from pr\_open to synced without a user polling Git | Async worker on the jobs table (SELECT … FOR UPDATE SKIP LOCKED); runs in the same image with a different command |
-| Git webhook receiver | Polling alone is slow and rate-limited | POST /api/v1/webhooks/git with signature check; enqueues sync\_pr\_state. *Built (#783): sync\_pr\_state is the job pr\_checks. A delivery whose `X-Hub-Signature-256` verifies moves the request's waiting pr\_checks to now, in the transaction that records its `X-GitHub-Delivery` in webhook\_deliveries; the same ID again does nothing and answers 200. Polling stays the fallback. Off (404) with no secret; a bad signature is 403. The decisions and sources: docs/reviews/2026-12-01-issue-783/README.md* |
+| Git webhook receiver | Polling alone is slow and rate-limited | POST /api/v1/webhooks/git with signature check; enqueues sync\_pr\_state. *Built (#783): sync\_pr\_state is the job pr\_checks. A delivery whose `X-Hub-Signature-256` verifies moves the request's waiting pr\_checks to now, in the transaction that records its `X-GitHub-Delivery` in webhook\_deliveries; the same ID again does nothing and answers 200. Only a check that waits for CI with no attempt spent is moved; one that retries after an error keeps its backoff. A payload is never believed for a request's state: the worker reads the host again. Subscribe the webhook to pull\_request and workflow\_run. Polling stays the fallback. Off (404) with no secret; a bad signature is 403. The decisions and sources: docs/reviews/2026-12-01-issue-783/README.md* |
 | ArgoCD status watcher | Merged is not done; synced is | Poll the cluster's root Application every 30 s while a request is merged |
 | Idempotency and per-object lock | Retries and double clicks must not open two PRs | Idempotency-Key + the partial unique index in Schemas |
 | Drift detection | Someone edits a cluster by hand | GET /namespaces/{ns}/drift plus a drift\_detected event when the Application is OutOfSync with no open request |
@@ -2144,7 +2146,7 @@ None of the earlier designs covered these; each is small, but launching without 
 | Runbooks | On-call needs steps, not architecture | Cluster unreachable, Git down, sync stuck, drift, token rotation, rebuild verification |
 | Deprecation policy | Plugins and fields will change | Sunset header and 6 months' notice for removed fields or endpoints |
 
-Two capacity-specific checks belong in cluster onboarding: confirm the Thanos Route answers with the API token, and confirm platform Prometheus retention is at least 15 days (or note the shorter window in the registry), so 14-day queries never return silently short data.
+Two capacity-specific checks belong in cluster onboarding: confirm the Thanos Route answers with the API token, and confirm platform Prometheus retention is at least 15 days: a shorter retention is a finding that fails the cluster-onboard preflight, so 14-day queries never return silently short data.
 
 ## Application layout
 
@@ -2283,7 +2285,7 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 
 | Module | Endpoints | Uses | Phase | Status |
 | --- | --- | --- | --- | --- |
-| routers/requests.py | GET /requests (status=, approver=me, paged), GET /requests/{id}, /events; :approve, :reject, :cancel, :retry, :revert | lifecycle, approvals ledger, authz, listquery | 2 | Specified |
+| routers/requests.py | GET /requests (status=, approver=me, paged), GET /requests/{id}, /events; :approve, :reject, :cancel, :retry, :revert. approver=me keeps a pending request only when :approve would take the caller's approval of it now: one rule, shared with :approve, so a viewer, the requester, the submitter, an owner of the client that filed it and a person who approved it already see none of those rows. It reads the candidates' ledgers in two statements, not two per row (#851) | lifecycle, approvals ledger, authz, listquery | 2 | Specified |
 | routers/operations.py | POST, GET /operations, GET /operations/{id}, :cancel | OperationsEngine | 5 | Built (#26) |
 | routers/admin.py | GET /admin/kpi, POST /admin/reload, /admin/auto-approval:pause and :resume | kpi, config | 1, 2 | Specified |
 | routers/me.py | GET /me: identity, roles, permissions and their environments | authz, identity | 1 | Specified |
@@ -2308,11 +2310,11 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 
 | Job | Trigger | Does | Phase |
 | --- | --- | --- | --- |
-| push\_branch | A request becomes approved | Fetches main, refuses a moved folder, renders and checks the plan hash, pushes `cmapi/<cluster>/<requestId>` with a lease: adopts its own earlier push, replaces its own stale one, refuses anyone else's (#286) | 2 |
-| open\_pr | The branch is pushed | Opens the PR, or adopts the open one | 2 |
+| push\_branch | A request becomes approved | Fetches main, refuses a moved folder, renders and checks the plan hash, pushes `cmapi/<cluster>/<requestId>` with a lease: adopts its own earlier push, replaces its own stale one (the same request and the same plan hash), refuses anyone else's, a lost request's included (#286, #797) | 2 |
+| open\_pr | The branch is pushed | Opens the PR into the default branch, or takes up the open one from this repository's branch into it (#812) | 2 |
 | pr\_checks | Every PR open | Runs the validators and the cmapi check, then the merge check; queues apply (apply mode) or merge; failed or superseded otherwise | 2 |
-| apply | Apply mode, a create or a change | `apply_started`, server-side apply of the branch's folder, a confirming read; then applied | 2 |
-| merge | gitops or argocd mode, a delete, or applied | The merge check, then the host's merge pinned to a sha; adopts a merge the host already made; merge\_failed after an apply | 2 |
+| apply | Apply mode, a create or a change | `apply_started`, server-side apply of the branch's folder, a confirming read (every object is read from the API server, never from the watch cache; a 404 that is not a Kubernetes NotFound is a failed read, not an absence); then applied | 2 |
+| merge | gitops or argocd mode, a delete, or applied | The merge check, then the host's merge pinned to a sha; adopts a merge the default branch holds, and reads the PR back after a refusal or an error (#834, #844); merge\_failed after an apply | 2 |
 | watch\_sync | merged, or a :retry from sync\_failed | Waits for the full-plan read (`core/plan_read.py`): after Argo CD's own gate in argocd mode, after cmapi's apply in apply mode, alone in gitops mode (#751). Synced; sync\_failed at `syncTimeout` with the differences named; in gitops, awaiting\_prune when only unpruned removals are left. A delete moves to awaiting\_prune | 2 |
 | prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`). A gitops change: the full-plan read, until each removed object is gone | 2 |
 | git\_cleanup | A final state, or merged | Closes a PR left open, deletes the branch with a lease, removes the worktree | 2 |
@@ -2322,13 +2324,10 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 **Git delivery (#286).** The worker's two layers, the request's states in both modes, and one request in apply mode. The decisions are in `docs/reviews/2026-11-15-issue-286/README.md`.
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/git-delivery/architecture.light.png">
-  <img alt="Two layers in the worker: a Git layer with one bare partial mirror and one worktree per request in an emptyDir, and a thin PR adapter. The API reads through the host's API. The bot's token is in both pods; its SSH key and known hosts only in the worker. GitLab and Bitbucket are proposed. Built in PR #288, not merged, not deployed." src="diagrams/git-delivery/architecture.light.png">
-</picture>
+<img alt="Two layers in the worker: a Git layer with one bare partial mirror and one worktree per request in an emptyDir, and a thin PR adapter. The API reads through the host's API. The bot's token is in both pods; its SSH key and known hosts only in the worker. GitLab and Bitbucket are proposed. A pull request's base other than main is refused before the merge, and a merge that main holds is adopted (#818, #844). A rebuild after a restore reads the live cluster first (#813). Only this repository's PR into main is taken up (#812)." src="diagrams/git-delivery/architecture.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in PR #288 (#286 PR-A); not merged, not deployed. The architecture: the Git layer and the thin PR adapter in the worker, the bot account's credentials, and the hosts. Dashed box: proposed, not built.*
+*Built in PR #288 (#286 PR-A); merged, in use on CRC. The architecture: the Git layer and the thin PR adapter in the worker, the bot account's credentials, and the hosts. Dashed box: proposed, not built.*
 
 ```text
 cmapi-api: plan-time reads through the host's API (github.py with no workspace)
@@ -2343,17 +2342,13 @@ cmapi-worker, one job at a time:
 worker -> any Git host (SSH or HTTPS): fetch main, push and delete the request branch with a lease; never main
 worker -> the host's PR API: GitHub REST, Gitea REST; proposed: GitLab, Bitbucket (PR-B, PR-C)
 apply job -> the cluster: server-side apply, then read back (apply mode). Argo CD reads main (argocd mode)
-Built in PR #288 (#286 PR-A); not merged, not deployed
 ```
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/git-delivery/states.light.png">
-  <img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. Built in PR #288, not merged, not deployed." src="diagrams/git-delivery/states.light.png">
-</picture>
+<img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/states.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in PR #288 (#286 PR-A); not merged, not deployed. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
+*Built in PR #288 (#286 PR-A); merged, in use on CRC. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
 
 ```text
 approved (lock) --push_branch, open_pr--> pr_open (lock)
@@ -2364,30 +2359,27 @@ argocd mode, and every delete: pr_open --merge--> merged (lock)
 apply mode, create or change: pr_open --apply job--> apply_started (event, own transaction)
   --> applied (lock) --merge, pinned to the applied head--> merged --> synced (one transaction)
   apply or read not finished --> sync_failed (lock); :retry applies again
-  merge refused, or 5 attempts --> merge_failed (lock); :retry merges
+  merge refused after a read-back finds the PR not merged, or 5 attempts --> merge_failed (lock); :retry merges
   no CANCEL, PR_FAILED or BASE_CHANGED from applied or merge_failed (core/lifecycle.py)
-Built in PR #288 (#286 PR-A); not merged, not deployed
 ```
 
+A merge that the host or a person already made is adopted, never counted as a failure: when the merge check refuses, or the merge call fails for any reason, cmapi reads the PR back, and a PR that the default branch holds goes on as merged. A person can change a PR's base after cmapi opened it, and the merge call names no base. cmapi never merges an open PR whose base is not the default branch, and never takes a merge as its own unless the default branch holds the merge sha. Before an apply, the request fails and the PR is closed with the reason (the event pr\_retargeted). After an apply, it is merge\_failed, the PR and the branch are kept, and :retry merges once a person sets the base back. A PR that a person merges into another base fails the request before an apply; after an apply, a new PR from the same branch is opened into the default branch. GitHub's 405 "Merge already in progress" is waited for, not refused. This holds while a read-back succeeds within the worker's five attempts: a merge job that gives up with its merge call sent and the PR unreadable is not covered yet (#858, #861; PR #863).
+
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/git-delivery/apply-sequence.light.png">
-  <img alt="One request in apply mode: fetch, worktree, commit, push of the branch with a lease, the PR, the checks, the merge check, apply_started, the apply and its read, the merge check again, the merge pinned to the applied head, the cleanup; merge_failed when refused after the apply. Built in PR #288, not merged, not deployed." src="diagrams/git-delivery/apply-sequence.light.png">
-</picture>
+<img alt="One request in apply mode: fetch, worktree, commit, push of the branch with a lease, the PR, the checks, the merge check, apply_started, the apply and its read, the merge check again, the merge pinned to the applied head, the cleanup; merge_failed when refused after the apply. Step 6 reads the PR and needs its base to be main; step 11 reads it again; a refusal or an error at step 12 reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/apply-sequence.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in PR #288 (#286 PR-A); not merged, not deployed. One request in apply mode, each numbered step one Git or host operation.*
+*Built in PR #288 (#286 PR-A); merged, in use on CRC. One request in apply mode, each numbered step one Git or host operation.*
 
 ```text
 push_branch  1 fetch origin main   2 worktree add -b cmapi/<cluster>/<requestId> at origin/main
              3 commit (trailers; dates = approved_at)   4 push the branch, lease: must not exist
-open_pr      5 open the PR, or adopt it
-pr_checks    6 kubeconform, Kyverno, cmapi check   7 fetch main, merge-tree --write-tree, folder = plan's prev
+open_pr      5 open the PR into the default branch, or take up the open one from this repository's branch into it
+pr_checks    6 the PR's base is the default branch (else failed, the PR closed), kubeconform, Kyverno, cmapi check   7 fetch main, merge-tree --write-tree, folder = plan's prev
 apply        8 check again, apply_started   9 server-side apply   10 confirmed_by_read
-merge        11 check again   12 merge pinned to the applied head
+merge        11 the PR is open with base the default branch; check again   12 merge pinned to the applied head; a refusal or an error reads the PR back, and a merge the default branch holds is adopted
 git_cleanup  13 delete the branch with a lease, worktree remove
-refused at 11 or 12, or 5 attempts: merge_failed, PR and branch kept, lock held, :retry
-Built in PR #288 (#286 PR-A); not merged, not deployed
+refused at 11 or 12 while the PR is not merged, or 5 attempts: merge_failed, PR and branch kept, lock held, :retry
 ```
 | watch\_sync | Requests in merged | SyncSignal plus a direct read; synced, awaiting\_prune, or sync\_failed after 30 minutes | 2 |
 | prune\_watch | Requests in awaiting\_prune | Synced once the operator confirms the prune; CmapiPruneAwaiting after 24 hours | 5 |
@@ -2397,7 +2389,7 @@ Built in PR #288 (#286 PR-A); not merged, not deployed
 | reservation\_expiry | Every minute | Ends placement reservations past their TTL | 3 |
 | policy\_report\_sweep | Every 5 minutes | cmapi\_policy\_results and the Policies tab cache | 5 |
 | token\_renew | Every minute | Renew bounded baseline imports at the configured point in the issued lifetime | 1 |
-| reconcile | After a restore, or on demand | Rebuilds open requests from bot PRs; auto-approval starts paused | 5. Built (#26, #762) as the reconcile operation. It pauses auto-approval and lists the bot branches and PRs whose requests the database lacks. It rebuilds each one whose head is the bot's commit for the request, with files that hash to its plan hash, under its own ID and in pending\_approval: the approval was lost with the database, so people approve it again, with no auto-approval or self-approval. Any other branch is reported, not rebuilt. Approved, the request takes up the same branch and PR (`core/rebuild.py`; docs/reviews/2026-12-01-issue-762). In apply mode a create or a change is rebuilt only when a live read finds the cluster as main holds it: a request lost after its apply, its change on the cluster and not in main, is reported as `cluster-ahead`, so no rejection can leave the cluster ahead of Git; a person merges its PR by the break-glass path, or puts the cluster back and runs reconcile again (#813; docs/reviews/2026-12-01-issue-813) |
+| reconcile | After a restore, or on demand | Rebuilds open requests from bot PRs; auto-approval starts paused | 5. Built (#26, #762) as the reconcile operation. It pauses auto-approval and lists the bot branches and PRs whose requests the database lacks. It rebuilds each one whose head is the bot's commit for the request, with files that hash to its plan hash, under its own ID and in pending\_approval: the approval was lost with the database, so people approve it again, with no auto-approval or self-approval. Any other branch is reported, not rebuilt. Approved, the request takes up the same branch and PR (`core/rebuild.py`; docs/reviews/2026-12-01-issue-762). A new request's ID is one past the highest number of the day that the database or a bot branch in Git holds, so after a restore it never repeats the ID of a lost request whose branch is still in Git; a host that cannot list the branches refuses the submit with 502 git-unavailable. A lost request that has no branch is not covered yet (#855). In apply mode a create or a change is rebuilt only when a live read finds the cluster as main holds it: a request lost after its apply, its change on the cluster and not in main, is reported as `cluster-ahead`, so no rejection can leave the cluster ahead of Git; a person merges its PR by the break-glass path, or puts the cluster back and runs reconcile again (#813; docs/reviews/2026-12-01-issue-813) |
 | kpi\_export | Monthly | KPI rows for the 30-day KPIs | 5 |
 | outbox\_publish | Continuous, when an EventPublisher is on | Drains the outbox | Backlog |
 | operations | POST /operations | tiers-rerender, adoption-sweep, cluster-onboard, rebuild-verify, bulk-migrate through OperationsEngine | 5. Built (#26): the job `operation_step` runs one step of the built-in engine; tiers-rerender, rebuild-verify, reconcile and cluster-onboard. adoption-sweep and bulk-migrate are not built |
@@ -2435,10 +2427,7 @@ Each candidate was updated on npm in 2026 (checked 2026-11-04). uniforms-pattern
 
 Each instance has one host, on nginx: the portal at `/`, and the API's paths sent to the API pods, so the browser sees one origin and the API needs no CORS (#226, #206). The image is `cmapi-portal-ui/Containerfile`: nginx 1.30.6 (stable), the portal's build and the mockup. The configuration is code in `cmapi-portal-ui/nginx/`, filled at start with four values from the chart; a start check refuses a missing or malformed one.
 
-<picture>
-  <source srcset="diagrams/front-door/front-door.light.png">
-  <img alt="The browser and the CLI reach one host, the Route cmapi, which goes to the front door, nginx in the cmapi-portal image. The front door serves the portal's files and sends the API's paths to the API pods, which it finds through the headless Service cmapi-api-pods. A failed GET goes to another pod; a POST is never sent twice. Keycloak is on its own host." src="diagrams/front-door/front-door.light.png">
-</picture>
+<img alt="The browser and the CLI reach one host, the Route cmapi, which goes to the front door, nginx in the cmapi-portal image. The front door serves the portal's files and sends the API's paths to the API pods, which it finds through the headless Service cmapi-api-pods. A failed GET goes to another pod; a POST is never sent twice. Keycloak is on its own host." src="diagrams/front-door/front-door.light.png">
 
 *The request path through the front door, with CRC's host names. Built in the chart; measured on this Mac only (#157). The source is `diagrams/front-door/source.html`, drawn by `diagrams/tools/draft-front-door.py`; the picture, this text and the page change together.*
 
@@ -2481,7 +2470,7 @@ An independent review of the reference code against this design then found sixte
 - **Expiry beyond limits** (past 180 days, or make permanent) never reached the engine: the plan's expirationBeyondLimits fact now has its threshold.
 - **Slots were filled first come, first served,** so a person in two approving groups could block a second approver; the ledger now re-solves the assignment on every approve.
 - **Removing the last ServiceAccount or grant left its file in Git** (an access-revocation failure): the renderer now removes files that are no longer rendered.
-- **Lifecycle:** :retry from failed now says it must re-take the lock and the reservation; :retry from sync\_failed re-watches the sync without claiming a reservation it no longer has; :revert moves the request to a new terminal state, reverted, which releases its lock for the revert request; operators may cancel.
+- **Lifecycle:** :retry from failed now says it must re-take the lock and the reservation; :retry from sync\_failed re-watches the sync without claiming a reservation it no longer has; :revert moves the request to a new terminal state, reverted, which releases its lock for the revert request; operators may cancel. The caller of :revert is the submitter of the new request, and the original requester stays its requester, so under selfApproval: false the caller cannot approve it. The caller's identity is checked at :revert. The rules decide the new request twice, as the worker's request and as the caller's own, and it must satisfy both. A second caller who asks for a revert that is queued gets 409 invalid-transition.
 - **Grace starts on the expiry date,** and lasts graceDays including that date.
 - **A namespace pattern's group** now replaces the environment's group (critical-\* needs 2 from approver-platform, not 2 approver-prod).
 - **Requests made on someone's behalf:** the directory's user ID becomes the requester, so that person cannot approve their own request.
@@ -2501,7 +2490,7 @@ An independent review of the reference code against this design then found sixte
 - **Tier refusals must reach the caller as 422 policy-violation** with errors\[\].code from the tier module, not as a server error.
 - **POST /admin/prune:confirm with nothing awaiting a prune, and an unknown request ID, returned 500.** They now return 409 nothing-to-prune and 404 object-not-found.
 - **Cancel by the requester compared the wrong field** of the stored requester record, so a requester could never cancel; it now reads the requester's username.
-- **The access model changed** after running it: Keycloak roles only (authz-roles.yaml), no team or namespace-name gate, cmapi-onboarding for people and bot-user, and namespace-name checks in core/naming.py.
+- **The access model changed** after running it: Keycloak roles only (authz-roles.yaml), no team or namespace-name gate, cmapi-onboarding for people and cmapi-automation, the bot role, for bot-user and the automation clients, and namespace-name checks in core/naming.py.
 
 ### Delivery modes and the read that ends a request (#751)
 
@@ -2556,13 +2545,10 @@ request. A Flux signal needs `get` on that Kustomization for the reader, in its 
 until this one ends. A change of the folder that no request made (a direct commit) is refused at once.
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/gitops-delivery/gitops-read.light.png">
-  <img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751's pull request, not merged, not deployed." src="diagrams/gitops-delivery/gitops-read.light.png">
-</picture>
+<img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in #751's pull request; not merged, not deployed. One request after the merge, in `gitops` mode, and the read every mode ends with. Shown in its light theme; `gitops-read.dark.png` is beside it.*
+*Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
 ```text
 merge (gitops, argocd, every delete) --> main holds the plan's folder --> the deliverer applies main
@@ -2577,7 +2563,6 @@ watch_sync, every pollInterval:
     only unpruned removals at syncTimeout --> awaiting_prune, an operator's notice --> prune job reads --> synced
 gitops delete: awaiting_prune at the merge --> synced when a read finds the namespace gone
 the deliverer's status (delivery.signal): beside the differences in the notes, never the proof
-Built in #751's pull request; not merged, not deployed
 ```
 
 ## Optional integrations: sync signal, operations, events
@@ -2586,7 +2571,7 @@ cmapi runs fully with no Argo Workflows, no Argo Events and no Argo CD Notificat
 
 | Capability | Built-in default (no Argo) | With the optional integration |
 | --- | --- | --- |
-| Sync status | The worker reads each merged request's objects every 30 seconds (the full-plan read, #751); in argocd mode it reads the root Application first | Argo CD Notifications push results; polling drops to a 10-minute reconcile pass |
+| Sync status | The worker reads each merged request's objects every 30 seconds (the full-plan read, #751); every object is read from the API server, never from the watch cache, and a 404 that is not a Kubernetes NotFound is a failed read, not an absence; in argocd mode it reads the root Application first | Argo CD Notifications push results; polling drops to a 10-minute reconcile pass |
 | Operations: cluster-onboard, rebuild-verify, adoption-sweep, bulk-migrate, promote | The built-in engine runs the steps inside the cmapi worker, with state in PostgreSQL | Argo Workflows (or Tekton) runs the same steps as pods, with its UI, archive and S3 reports |
 | Fan-out limits | Per-cluster cap enforced through the jobs table | Workflow semaphores |
 | Outbound events | Off, or a signed webhook or Kafka topic that any consumer can read | Argo Events Sensors are one such consumer; cmapi does not know they exist |
@@ -2690,7 +2675,7 @@ CREATE TABLE operation_steps (
 
 - Steps change managed objects only by calling cmapi. The only exception is read-only checks.
 - Runs start only through cmapi, which records an operations row and labels Argo or Tekton runs cmapi.net/operation-id.
-- No pause nodes: a step that needs approval opens a cmapi request and polls it, and people approve in the PR.
+- No pause nodes: a step that needs approval opens a cmapi request and polls it, and people approve it in cmapi, with :approve; the starter of the operation cannot approve what it opened where the environment forbids self-approval.
 - Steps call cmapi as svc-cmapi-workflows, and every request they open records both that client and the person who started the operation.
 
 **Events.** The EventPublisher has three adapters: none (the default), webhook (an HMAC-signed POST with the signature in X-Cmapi-Signature) and kafka. The outbox is written only when a publisher is on, in the same transaction as request\_events, and a publish job drains it. Argo Events reads the webhook or the Kafka topic like any other consumer.
@@ -2758,6 +2743,6 @@ Superseded by the resequenced plan in Design and Architecture; kept here for ref
 
 ## Diagram sources
 
-The gitops delivery figure (#751) is `docs/diagrams/gitops-delivery/source.html`, written by hand from the diagram-kit template. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/gitops-delivery/source.html docs/diagrams/gitops-delivery gitops-read`, which writes the light and dark PNGs only when its checks pass. The picture, its text twin and the page change together.
+The gitops delivery figure (#751) is `docs/diagrams/gitops-delivery/source.html`, written by hand from the diagram-kit template. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/gitops-delivery/source.html docs/diagrams/gitops-delivery gitops-read`, which writes the light PNG only when its checks pass. The picture, its text twin and the page change together.
 
-The Git delivery figures (#286) are `docs/diagrams/git-delivery/source.html`. `docs/diagrams/tools/draft-git-delivery.py` writes that page and then runs the kit's renderer, set with `DIAGRAM_RENDER`. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/git-delivery/source.html docs/diagrams/git-delivery architecture,states,apply-sequence`: diagram-kit at main `548d42f`, whose `pyproject.toml` says 0.2.6 (the installed package's metadata says 0.2.5). It writes the light and dark PNGs only when its checks pass. The picture, its text twin and the page change together.
+The Git delivery figures (#286) are `docs/diagrams/git-delivery/source.html`. It is edited by hand with diagram-kit's `/visual`, as the gitops figure is; the draft script that wrote it until 2026-12-01 is removed, because two sources of one figure drift (#869). To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/git-delivery/source.html docs/diagrams/git-delivery architecture,states,apply-sequence`: diagram-kit at main `548d42f`, whose `pyproject.toml` says 0.2.6 (the installed package's metadata says 0.2.5). It writes the light PNGs only when its checks pass. The picture, its text twin and the page change together.
