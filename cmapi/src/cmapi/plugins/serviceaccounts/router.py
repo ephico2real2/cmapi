@@ -16,7 +16,7 @@ from fastapi import Depends, Path, Response
 from fastapi.responses import JSONResponse
 
 from cmapi import __version__
-from cmapi.core.access import SCC_ROLE_PREFIX, AccessFolder, is_managed, is_scc_binding, names_subject, sole_subject
+from cmapi.core.access import PLATFORM_SERVICE_ACCOUNTS, SCC_ROLE_PREFIX, AccessFolder, is_managed, is_scc_binding, names_subject, sole_subject
 from cmapi.core import access_plan as edits
 from cmapi.core.access_plan import (GRANT_PERMISSION, METADATA, SA_GRANTS, SA_PERMISSION, SCC_GRANTS, SERVICEACCOUNTS,
                                     plan_access)
@@ -92,15 +92,19 @@ def _name(doc: dict[str, Any]) -> str:
     return str((doc.get("metadata") or {}).get("name") or "")
 
 
-def _sa_view(cluster_id: str, ns: str, name: str, live: dict[str, Any] | None, git: dict[str, Any] | None,
-             etag: str) -> dict[str, Any]:
+def _sa_view(cluster_id: str, ns: str, name: str, live: dict[str, Any] | None, git: dict[str, Any] | None, etag: str,
+             folder_: AccessFolder, live_bindings: list[dict[str, Any]]) -> dict[str, Any]:
     meta = (live or {}).get("metadata") or {}
     gmeta = (git or {}).get("metadata") or {}
-    return {"clusterId": cluster_id, "namespace": ns, "name": name, "managed": git is not None and is_managed(git),
+    managed = git is not None and is_managed(git)
+    by = "cmapi" if managed else "platform" if name in PLATFORM_SERVICE_ACCOUNTS else "other"
+    return {"clusterId": cluster_id, "namespace": ns, "name": name, "managed": managed, "managedBy": by,
             "onCluster": live is not None, "labels": dict(meta.get("labels") or {}),
             "annotations": dict(meta.get("annotations") or {}),
             "git": {"labels": dict(gmeta.get("labels") or {}), "annotations": dict(gmeta.get("annotations") or {})}
-            if git is not None else None, "etag": etag}
+            if git is not None else None,
+            "grants": _grant_items(_rows(folder_, live_bindings, ns, name, of_scc=False)),
+            "sccs": _scc_items(_rows(folder_, live_bindings, ns, name, of_scc=True)), "etag": etag}
 
 
 def _service_accounts(c: AppContext, who: Identity, cluster_id: str, ns: str
@@ -128,11 +132,17 @@ def list_serviceaccounts(cluster_id: ClusterId, ns: NamespaceName, who: Identity
                          c: AppContext = Depends(ctx)) -> dict:
     """The ServiceAccounts of the namespace: each one the cluster has, listed live through the reader, and each one that Git
     holds and the cluster does not have yet. `managed` says which cmapi manages: only those can be granted, changed or
-    deleted here. A ServiceAccount that the platform makes (default, builder, deployer) is listed and is not managed."""
+    deleted here. A ServiceAccount that the platform makes (default, builder, deployer) is listed and is not managed.
+
+    Each item carries its `grants` and `sccs`, as `GET .../grants` and `GET .../scc` give them, from one list of the
+    namespace's RoleBindings, so a page shows the namespace's access with this one call (the owner's decision D1 on the
+    portal's mockup, 2026-12-02)."""
     files, folder_, live = _service_accounts(c, who, cluster_id, ns)
     etag = folder_etag(files)
+    bindings = _live(c, cluster_id, "RoleBinding", ns)          # one list for every item's grants (the portal's one call)
     names = sorted(set(live) | {_name(d) for d in folder_.service_accounts})
-    return {"items": [_sa_view(cluster_id, ns, n, live.get(n), folder_.service_account(n), etag) for n in names]}
+    return {"items": [_sa_view(cluster_id, ns, n, live.get(n), folder_.service_account(n), etag, folder_, bindings)
+                      for n in names]}
 
 
 @serviceaccounts.read("/namespaces/{ns}/serviceaccounts/{sa}", summary="Get a ServiceAccount and its namespace's ETag",
@@ -144,24 +154,37 @@ def get_serviceaccount(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAcco
                        who: Identity = Depends(require("objects:read")), c: AppContext = Depends(ctx)) -> dict:
     """The ServiceAccount as the cluster has it (`labels`, `annotations`, read live) and as Git holds it (`git`). `etag` is
     the namespace's: a ServiceAccount is a file of the namespace's folder. The `ETag` header has the same value."""
-    files, _, live, git = _one(c, who, cluster_id, ns, sa)
-    view = _sa_view(cluster_id, ns, sa, live, git, folder_etag(files))
+    files, folder_, live, git = _one(c, who, cluster_id, ns, sa)
+    view = _sa_view(cluster_id, ns, sa, live, git, folder_etag(files), folder_, _live(c, cluster_id, "RoleBinding", ns))
     response.headers["ETag"] = f'"{view["etag"]}"'
     return view
 
 
-def _bindings(c: AppContext, who: Identity, cluster_id: str, ns: str, sa: str, *, of_scc: bool) -> tuple[str, list[dict]]:
+def _rows(folder_: AccessFolder, live_bindings: list[dict[str, Any]], ns: str, sa: str, *, of_scc: bool) -> list[dict]:
     """The RoleBindings of the namespace that name the ServiceAccount, live or in Git: the SCC grants or the others."""
-    files, folder_, _, _ = _one(c, who, cluster_id, ns, sa)
-    live = {_name(b): b for b in _live(c, cluster_id, "RoleBinding", ns)
-            if names_subject(b, sa, ns) and is_scc_binding(b) == of_scc}
+    live = {_name(b): b for b in live_bindings if names_subject(b, sa, ns) and is_scc_binding(b) == of_scc}
     git = {_name(b): b for b in folder_.bindings if names_subject(b, sa, ns) and is_scc_binding(b) == of_scc}
     rows = []
     for name in sorted(set(live) | set(git)):
         doc = git.get(name) or live[name]
         rows.append({"name": name, "ref": doc.get("roleRef") or {}, "onCluster": name in live, "inGit": name in git,
                      "managed": name in git and is_managed(git[name]) and sole_subject(git[name], ns) == sa})
-    return folder_etag(files), rows
+    return rows
+
+
+def _grant_items(rows: list[dict]) -> list[dict]:
+    return [{"name": r["name"], "kind": r["ref"].get("kind"), "role": r["ref"].get("name"), "managed": r["managed"],
+             "onCluster": r["onCluster"], "inGit": r["inGit"]} for r in rows if r["ref"].get("kind") in ("Role", "ClusterRole")]
+
+
+def _scc_items(rows: list[dict]) -> list[dict]:
+    return [{"name": r["name"], "scc": str(r["ref"].get("name")).removeprefix(SCC_ROLE_PREFIX), "managed": r["managed"],
+             "onCluster": r["onCluster"], "inGit": r["inGit"]} for r in rows]
+
+
+def _bindings(c: AppContext, who: Identity, cluster_id: str, ns: str, sa: str, *, of_scc: bool) -> tuple[str, list[dict]]:
+    files, folder_, _, _ = _one(c, who, cluster_id, ns, sa)
+    return folder_etag(files), _rows(folder_, _live(c, cluster_id, "RoleBinding", ns), ns, sa, of_scc=of_scc)
 
 
 @grants.read("/namespaces/{ns}/serviceaccounts/{sa}/grants", summary="List a ServiceAccount's role grants",
@@ -173,8 +196,7 @@ def list_grants(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountName
     listed live through the reader and from Git. `managed` marks the grants that cmapi wrote: only those are removed through
     `DELETE .../grants/{grant}`. A ClusterRoleBinding is not read here."""
     etag, rows = _bindings(c, who, cluster_id, ns, sa, of_scc=False)
-    items = [{"name": r["name"], "kind": r["ref"].get("kind"), "role": r["ref"].get("name"), "managed": r["managed"],
-              "onCluster": r["onCluster"], "inGit": r["inGit"]} for r in rows if r["ref"].get("kind") in ("Role", "ClusterRole")]
+    items = _grant_items(rows)
     return {"clusterId": cluster_id, "namespace": ns, "serviceAccount": sa, "items": items, "etag": etag}
 
 
@@ -186,8 +208,7 @@ def list_scc_grants(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccount
     """The RoleBindings of the namespace that bind a system:openshift:scc:<name> ClusterRole to the ServiceAccount, listed live
     and from Git. `managed` marks the ones that cmapi wrote: only those are removed through `DELETE .../scc/{scc}`."""
     etag, rows = _bindings(c, who, cluster_id, ns, sa, of_scc=True)
-    items = [{"name": r["name"], "scc": str(r["ref"].get("name")).removeprefix(SCC_ROLE_PREFIX), "managed": r["managed"],
-              "onCluster": r["onCluster"], "inGit": r["inGit"]} for r in rows]
+    items = _scc_items(rows)
     return {"clusterId": cluster_id, "namespace": ns, "serviceAccount": sa, "items": items, "etag": etag}
 
 

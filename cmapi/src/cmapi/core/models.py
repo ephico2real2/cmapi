@@ -1540,24 +1540,6 @@ ETAG_OF_FOLDER = ("The namespace's entity tag, as `GET .../namespaces/{ns}` give
                   "Compare it; never parse it")
 
 
-class ServiceAccountView(ClusterScoped):
-    namespace: str = Field(description="The namespace", examples=["payments-dev"])
-    name: str = Field(description="The ServiceAccount's name", examples=["payments-deployer"])
-    managed: bool = Field(description="cmapi manages it: Git holds it with cmapi.net/managed. Only such a ServiceAccount can be "
-                                      "granted, changed or deleted through cmapi", examples=[True])
-    on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])
-    labels: dict[str, str] = Field(description="Its live labels; empty when the cluster does not have it",
-                                   examples=[SA_LABELS_EXAMPLE])
-    annotations: dict[str, str] = Field(description="Its live annotations", examples=[SA_ANNOTATIONS_EXAMPLE])
-    git: ObjectMetadata | None = Field(description="Its labels and annotations in Git, the desired state; null when Git does not "
-                                                   "hold it")
-    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
-
-
-class ServiceAccountList(Api):
-    items: list[ServiceAccountView] = Field(description="Each ServiceAccount of the namespace, on the cluster or in Git, by name")
-
-
 class GrantView(Api):
     name: str = Field(description="The RoleBinding's name: the `grant` of `DELETE .../grants/{grant}`",
                       examples=["payments-deployer-edit"])
@@ -1569,20 +1551,45 @@ class GrantView(Api):
     in_git: bool = Field(description="Git holds it", examples=[True])
 
 
-class GrantList(ClusterScoped):
-    namespace: str = Field(description="The namespace", examples=["payments-dev"])
-    service_account: str = Field(description="The ServiceAccount", examples=["payments-deployer"])
-    items: list[GrantView] = Field(description="Each RoleBinding of the namespace, on the cluster or in Git, that names the "
-                                               "ServiceAccount as a subject, by name")
-    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
-
-
 class SccGrantView(Api):
     name: str = Field(description="The RoleBinding's name", examples=["payments-deployer-scc-anyuid"])
     scc: str = Field(description="The SCC: the `scc` of `DELETE .../scc/{scc}`", examples=["anyuid"])
     managed: bool = Field(description="cmapi wrote it", examples=[True])
     on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])
     in_git: bool = Field(description="Git holds it", examples=[True])
+
+
+class ServiceAccountView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    name: str = Field(description="The ServiceAccount's name", examples=["payments-deployer"])
+    managed: bool = Field(description="cmapi manages it: Git holds it with cmapi.net/managed. Only such a ServiceAccount can be "
+                                      "granted, changed or deleted through cmapi", examples=[True])
+    managed_by: Literal["cmapi", "platform", "other"] = Field(
+        description="Who manages it: cmapi (`managed`), the platform (default, builder and deployer, which its controllers "
+                    "make in every namespace), or other (made outside cmapi, by hand or by another tool)", examples=["cmapi"])
+    on_cluster: bool = Field(description="The cluster has it now, read live", examples=[True])
+    labels: dict[str, str] = Field(description="Its live labels; empty when the cluster does not have it",
+                                   examples=[SA_LABELS_EXAMPLE])
+    annotations: dict[str, str] = Field(description="Its live annotations", examples=[SA_ANNOTATIONS_EXAMPLE])
+    git: ObjectMetadata | None = Field(description="Its labels and annotations in Git, the desired state; null when Git does not "
+                                                   "hold it")
+    grants: list[GrantView] = Field(description="Each RoleBinding of the namespace that gives it a role, live or in Git, as "
+                                                "`GET .../grants` lists them")
+    sccs: list[SccGrantView] = Field(description="Each RoleBinding of the namespace that gives it an SCC, live or in Git, as "
+                                                 "`GET .../scc` lists them")
+    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
+
+
+class ServiceAccountList(Api):
+    items: list[ServiceAccountView] = Field(description="Each ServiceAccount of the namespace, on the cluster or in Git, by name")
+
+
+class GrantList(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    service_account: str = Field(description="The ServiceAccount", examples=["payments-deployer"])
+    items: list[GrantView] = Field(description="Each RoleBinding of the namespace, on the cluster or in Git, that names the "
+                                               "ServiceAccount as a subject, by name")
+    etag: str = Field(description=ETAG_OF_FOLDER, examples=["3f9a1c0b7e2d4a68"])
 
 
 class SccGrantList(ClusterScoped):

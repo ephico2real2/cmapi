@@ -517,3 +517,44 @@ def test_a_revert_gives_a_grant_back_only_as_a_new_grant_would_be_given(sa_world
     assert refused.value.errors == [{"code": "not_allowlisted", "field": "scc", "detail": "SCC anyuid is not on the dev allowlist"}]
     with ctx.db.session() as s:
         assert s.get(ChangeRequestRow, gone).status == "sync_failed"
+
+
+def test_the_list_carries_each_serviceaccounts_grants_and_sccs(sa_world):
+    """The owner's decision D1 on the portal's mockup (2026-12-02): one call shows a namespace's access. Each item of
+    GET .../serviceaccounts carries its role grants and SCC grants, as GET .../grants and GET .../scc list them, and who
+    manages it: cmapi, the platform (default, builder, deployer) or another."""
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    deliver(client, ctx, keys, "POST", f"{BASE}/serviceaccounts/payments-deployer/grants", {"kind": "ClusterRole", "name": "edit"})
+    deliver(client, ctx, keys, "POST", f"{BASE}/serviceaccounts/payments-deployer/scc", {"scc": "anyuid"},
+            approvers=(("amy", AMY), ("pat", PAT)))
+    kube.objects[("ServiceAccount", "payments-dev", "builder")] = {"kind": "ServiceAccount",
+                                                                   "metadata": {"name": "builder", "namespace": "payments-dev"}}
+    kube.objects[("ServiceAccount", "payments-dev", "legacy")] = {"kind": "ServiceAccount",
+                                                                  "metadata": {"name": "legacy", "namespace": "payments-dev"}}
+    kube.objects[("RoleBinding", "payments-dev", "legacy-admin")] = {
+        "kind": "RoleBinding", "metadata": {"name": "legacy-admin", "namespace": "payments-dev"},
+        "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"},
+        "subjects": [{"kind": "ServiceAccount", "name": "legacy", "namespace": "payments-dev"}]}
+    h = auth(keys, "viewer", **VIEWER)
+    items = {i["name"]: i for i in client.get(f"{BASE}/serviceaccounts", headers=h).json()["items"]}
+    assert {n: i["managedBy"] for n, i in items.items()} == {"builder": "platform", "legacy": "other", "payments-deployer": "cmapi"}
+    mine = items["payments-deployer"]
+    path = f"{BASE}/serviceaccounts/payments-deployer"
+    assert mine["grants"] == client.get(f"{path}/grants", headers=h).json()["items"] == [
+        {"name": "payments-deployer-edit", "kind": "ClusterRole", "role": "edit", "managed": True, "onCluster": True, "inGit": True}]
+    assert mine["sccs"] == client.get(f"{path}/scc", headers=h).json()["items"] == [
+        {"name": "payments-deployer-scc-anyuid", "scc": "anyuid", "managed": True, "onCluster": True, "inGit": True}]
+    assert items["legacy"]["grants"] == [{"name": "legacy-admin", "kind": "ClusterRole", "role": "admin", "managed": False,
+                                          "onCluster": True, "inGit": False}]
+    assert items["builder"]["grants"] == [] and items["builder"]["sccs"] == []
+
+
+def test_a_role_off_the_allowlist_is_refused_naming_what_it_holds(sa_world):
+    """The owner's decision D2 on the mockup: a role or SCC is free text, and the dry run's refusal names the allowed values."""
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/payments-deployer/grants", {"kind": "ClusterRole", "name": "admin"})
+    assert status == 422 and body["errors"][0]["detail"] == "the ClusterRoles a ServiceAccount may get in dev are ['view', 'edit']"
+    status, body = refusal(client, keys, f"{BASE}/serviceaccounts/payments-deployer/scc", {"scc": "privileged"})
+    assert status == 422 and body["errors"][0]["detail"] == "the SCCs a ServiceAccount may get in dev are ['nonroot-v2', 'anyuid']"
