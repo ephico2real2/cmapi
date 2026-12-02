@@ -38,8 +38,8 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 
 | Permission | viewer | onboarding | automation | requester | approver | operator | admin | auditor | approval-relay | Routes today |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `clusters:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
-| `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 11 |
+| `clusters:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 5 |
+| `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 24 |
 | `capacity:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
 | `requests:read` | yes | yes | yes | yes | yes | yes | yes | yes | yes | 6 |
 | `namespaces:create` | | yes | yes | yes | | yes | yes | | | 1 |
@@ -92,8 +92,8 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | None, and no token | `GET /api/v1/version` |
 | None, no token: the HMAC signature of the Git host | `POST /api/v1/webhooks/git` (#783). No person calls it. The delivery's `X-Hub-Signature-256` must be the HMAC-SHA256 of its body with the secret that the host and the instance share, or the answer is 403 `webhook-signature-invalid`; with no secret configured the receiver is off, 404 `webhook-not-configured`. A bearer token is not read. It takes no rate-limit bucket: it has no caller. A delivery never changes a request; it moves the request's waiting PR check to now (`routers/webhooks.py`, `core/webhooks.py`) |
 | None, with a valid token | `GET /api/v1/me` |
-| `clusters:read` | `GET /api/v1/clusters`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins` |
-| `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers` |
+| `clusters:read` | `GET /api/v1/clusters`<br>`GET /api/v1/clusters/{cluster_id}`<br>`GET /api/v1/clusters/{cluster_id}/health`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins` |
+| `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`<br>`GET /api/v1/clusters/{cluster_id}/clusterroles`<br>`GET /api/v1/clusters/{cluster_id}/clusterrolebindings`<br>`GET /api/v1/clusters/{cluster_id}/sccs`<br>`GET /api/v1/clusters/{cluster_id}/users`<br>`GET /api/v1/clusters/{cluster_id}/users/{name}`<br>`GET /api/v1/clusters/{cluster_id}/users/{name}/bindings`<br>`GET /api/v1/clusters/{cluster_id}/groups`<br>`GET /api/v1/clusters/{cluster_id}/groups/{name}`<br>`GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings`<br>`GET /api/v1/clusters/{cluster_id}/sync`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers` |
 | `capacity:read` | `GET /api/v1/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`POST /api/v1/capacity:place` (its hold also needs `namespaces:create` in the environment, #21) |
 | `requests:read` | `GET /api/v1/policies/rejections`<br>`GET /api/v1/requests`<br>`GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events`<br>`GET /api/v1/requests/{request_id}/approval-status`<br>`GET /api/v1/admin/auto-approval` |
 | `namespaces:create` | `POST /api/v1/clusters/{cluster_id}/namespaces` |
@@ -178,6 +178,7 @@ A role can have a list of environments. The route checks the permission again wh
 | Route group | Where the environment comes from | Source |
 |---|---|---|
 | Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:359`, `:678`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1085`, #762) |
+| Read a cluster's RBAC, SCCs, users and groups, its Argo CD sync and a namespace's drift (story #15) | The cluster's environment. A cluster with no clusters.yaml entry has none, and only a role that no environment limits reads it | `cmapi/src/cmapi/core/live_read.py`, `scoped` |
 | Read the namespaces of a cluster | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/router.py:196`, `:237` |
 | List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:795` |
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:124`, `:137`, `:151` |

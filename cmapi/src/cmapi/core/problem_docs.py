@@ -129,6 +129,10 @@ ACTIONS: dict[str, str] = {
     "rate-limited": "Wait for the number of seconds in `Retry-After`, then send the request again.",
     "idp-unavailable": "Try again after the seconds in `retryAfter`. cmapi cannot read Keycloak's signing keys.",
     "cluster-unreachable": "Try again later. The cluster did not answer.",
+    "read-unavailable": "Read `state`. `loading`: cmapi is listing the kind; try again in a few seconds. `forbidden`: the "
+                        "cluster's cmapi-reader may not list the kind in `kind`; the cluster's baseline must grant it list and "
+                        "watch. `not-served`: the cluster has no such kind (an OpenShift kind on plain Kubernetes), and "
+                        "trying again does not change it.",
     "capacity-service-unavailable": "Try again later. The capacity service did not answer.",
     "git-unavailable": "Try again later. The Git host did not answer.",
     "validator-unavailable": "Try again later. The manifest validator did not start.",

@@ -2298,9 +2298,9 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | plugins/directory | GET /directory/users?q=, /directory/users/{username} | identity | 1 | Specified |
 | plugins/serviceaccounts, sa\_grants, scc\_grants | …/serviceaccounts, /grants, /scc | render (rolebindings.yaml), allowlists | 4 | Specified |
 | plugins/sa\_tokens | POST …/serviceaccounts/{sa}/tokens (direct TokenRequest) | cmapi-token-issuer RoleBinding | 4 | Specified |
-| plugins/rbac\_read, identity\_read | Read-only RBAC, users and groups | clients | 1 | Specified |
+| plugins/rbac\_read, identity\_read | Read-only RBAC, users and groups | clients | 1 | Built (story #15): every endpoint of the catalog, from a watch cache of the cluster's access (`core/clients/access.py`) that the first read starts; Identity, OAuth and GroupSync are not read (docs/reviews/2026-12-02-read) |
 | plugins/adoption | Adoption requests for labelled namespaces | tiers.match, metadata, render | 5 | Specified |
-| plugins/sync | POST /webhooks/argocd (per-cluster token) and sync status | SyncSignal | 2 | Specified |
+| plugins/sync | POST /webhooks/argocd (per-cluster token) and sync status | SyncSignal | 2 | Built (story #15): GET /sync, the Argo CD Application read live, and GET /namespaces/{ns}/drift, Git against the live cluster by read\_plan. Not built: the webhook |
 | plugins/reports | Unmanaged namespaces, creations, drift | clients, db | 5 | Specified |
 | plugins/capacity | Gateway to cmapi-capacity: capacity, :place, usage, analysis | CapacityBackend | 3 | Specified |
 

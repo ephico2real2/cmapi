@@ -120,6 +120,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "rate-limited": (429, "Too many write calls by this caller; try again in 2 s"),
     "idp-unavailable": (503, "Keycloak signing keys are unreachable and this key is not cached"),
     "cluster-unreachable": (503, "CRC did not answer"),
+    "read-unavailable": (503, "CRC does not serve user.openshift.io/v1: it is not OpenShift"),
     "capacity-service-unavailable": (503, "cmapi-capacity cannot be reached"),
     "git-unavailable": (502, "The Git host answered 500"),
     "validator-unavailable": (503, "kubeconform did not start"),
@@ -220,6 +221,7 @@ REJECT_DETAILS: dict[str, str] = {
 PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "idp-unavailable": {"retryAfter": 30},
     "cluster-unreachable": {"retryAfter": 30},
+    "read-unavailable": {"kind": "User", "state": "not-served"},
     "validator-unavailable": {"retryAfter": 60},
     "validator-busy": {"retryAfter": 15},     # CMAPI_VALIDATOR_WAIT_SECONDS, here its default (core/validate, #708)
     "rate-limited": {"retryAfter": 2},

@@ -50,10 +50,35 @@ RESOURCES = {
 }
 
 
+# The kinds that the access cache of the live reads lists and watches (core/clients/access.py, story #15), and nothing else:
+# kind -> (api path for the cluster-wide list, namespaced?). Apart from RESOURCES on purpose. RESOURCES is also the set of kinds
+# that a delivery may write or delete (core/sync.py, `_outside`) and that read_plan gets one object of (jobs/watch_sync.py,
+# `_live`); a kind here is only ever listed and watched by the reader, so adding one changes neither.
+LISTED_RESOURCES = {
+    "Role": ("/apis/rbac.authorization.k8s.io/v1/roles", True),
+    "ClusterRole": ("/apis/rbac.authorization.k8s.io/v1/clusterroles", False),
+    "ClusterRoleBinding": ("/apis/rbac.authorization.k8s.io/v1/clusterrolebindings", False),
+    "SecurityContextConstraints": ("/apis/security.openshift.io/v1/securitycontextconstraints", False),
+    "User": ("/apis/user.openshift.io/v1/users", False),
+    "Group": ("/apis/user.openshift.io/v1/groups", False),
+    "Application": ("/apis/argoproj.io/v1alpha1/applications", True),
+}
+
+
 def resource_path(kind: str, namespace: str | None = None) -> str:
     """The collection path of a kind, in one namespace when the kind is namespaced and a namespace is given:
     /api/v1/namespaces/<ns>/pods, /apis/<group>/<version>/namespaces/<ns>/<plural>."""
-    path, namespaced = RESOURCES[kind]
+    return _collection(RESOURCES[kind], namespace)
+
+
+def list_path(kind: str, namespace: str | None = None) -> str:
+    """The collection path that a list or a watch reads: a kind of RESOURCES, or a kind that is only listed and watched
+    (LISTED_RESOURCES). A get, an apply and a delete use `resource_path`, which knows RESOURCES alone."""
+    return _collection(RESOURCES.get(kind) or LISTED_RESOURCES[kind], namespace)
+
+
+def _collection(entry: tuple[str, bool], namespace: str | None) -> str:
+    path, namespaced = entry
     if namespaced and namespace:
         base, plural = path.rsplit("/", 1)
         return f"{base}/namespaces/{namespace}/{plural}"
@@ -326,7 +351,7 @@ class KubeClient:
         """One list call. `limit` and `continue_` page a large collection (API concepts, "Retrieving large results sets in
         chunks"); without them the API server answers in one response. The answer always has `items`, a list of objects:
         anything else is BadResponse (`list_items`, #421)."""
-        path = resource_path(kind, namespace)
+        path = list_path(kind, namespace)
         params: dict[str, Any] = {}
         if label_selector:
             params["labelSelector"] = label_selector
@@ -364,7 +389,7 @@ class KubeClient:
         return self._object(r, path)
 
     def watch(self, kind: str, resource_version: str, timeout_seconds: int = 300) -> Iterator[dict[str, Any]]:
-        path, _ = RESOURCES[kind]
+        path = list_path(kind)
         params = {"watch": "1", "resourceVersion": resource_version, "timeoutSeconds": timeout_seconds,
                   "allowWatchBookmarks": "true"}
         try:
