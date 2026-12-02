@@ -23,7 +23,7 @@ from urllib.parse import quote
 
 import httpx
 
-from cmapi.core.clients.redact import redact, secret_forms
+from cmapi.core.clients.redact import redact, redact_field_value, secret_forms
 from cmapi.core.clients.trust import Trust, file_context, require_https, trusted_context
 from cmapi.core.errors import Problem
 from cmapi.core.observability import CLUSTER_CALLS, cluster_http_call, log
@@ -84,21 +84,21 @@ def json_object(r: httpx.Response, path: str, redact: Callable[[str], str] | Non
     cluster's answer, never a crash of the caller (#419).
 
     The Content-Type is the one text of the server's that the error names. RFC 9110 §5.6.6 lets its parameters hold any
-    quoted string, so a proxy can echo the credential there: `redact` removes the caller's credential from the whole value,
-    and only then is it cut to 60 characters (docs/02 "Client rules", #803). None names no text of the server's, for an
-    answer that may hold a secret."""
+    quoted string, so a proxy can echo the credential there: `redact` removes it from the whole value, and only then is the
+    value cut to 60 characters (docs/02 "Client rules", #803). None names no text of the server's: the answer may hold one."""
     try:
         body = r.json()
-    except (ValueError, RecursionError) as exc:     # JSONDecodeError, UnicodeDecodeError; a body nested past the limit
-        if redact is not None:
-            content_type = redact(r.headers.get("content-type", "no content type"))[:60]
-            raise BadResponse(path, r.status_code, f"not JSON ({content_type})") from exc
+    except (ValueError, RecursionError):            # JSONDecodeError, UnicodeDecodeError; a body nested past the limit
+        pass                                        # raised below, outside the handler: the decode error holds the body
     else:
         if not isinstance(body, dict):
             raise BadResponse(path, r.status_code, f"a JSON {_JSON_TYPES.get(type(body), 'value')}, not an object")
         return body
-    # Raising outside the handler also keeps the decode error, which holds the body, out of __context__.
-    raise BadResponse(path, r.status_code, "not JSON")
+    if redact is None:
+        raise BadResponse(path, r.status_code, "not JSON")
+    value = r.headers.get("content-type")           # the words for a missing header are this function's own: not redacted
+    content_type = "no content type" if value is None else redact_field_value(value, redact)[:60]
+    raise BadResponse(path, r.status_code, f"not JSON ({content_type})")
 
 
 def list_items(body: Mapping[str, Any], path: str, status: int) -> list[dict[str, Any]]:
