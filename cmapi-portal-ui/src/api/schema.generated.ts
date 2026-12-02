@@ -188,6 +188,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reload the instance's rules
+         * @description Reads the instance's config files again and puts the new rules in place in this process, with no restart. Every file
+         *     is checked together, as the start checks them, and the running configuration is replaced only when all pass: otherwise
+         *     422 `config-invalid` names each problem, and nothing changes.
+         *
+         *     A reload replaces approval-rules.yaml, tiers.yaml, expiration.yaml, authz-roles.yaml and adoption.yaml, and renders the
+         *     Kyverno bundle again from them. A change to any other file (instance.yaml, metadata-keys.yaml, plugins.yaml,
+         *     clusters.yaml, integrations.yaml, capacity.yaml, analysis.yaml, placement.yaml) needs a restart: 409
+         *     `reload-needs-restart` names it, and nothing changes.
+         *
+         *     The API process that answers reloads now; each other API and worker process reads the same mounted files every 30
+         *     seconds and reloads them the same way, so the instance converges without a call reaching each pod. A request that is
+         *     being planned keeps the rules it started with.
+         *
+         *     **Requires** `admin:reload`.
+         */
+        post: operations["admin_reload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/capacity": {
         parameters: {
             query?: never;
@@ -318,6 +351,39 @@ export interface paths {
         get: operations["adoption_skipped"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/clusters/{cluster_id}/adoption:scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Plan or request the adoption of every candidate
+         * @description Plans the adoption of each candidate of the cluster (`GET .../adoption/candidates`), or of the names in `namespaces`,
+         *     as `POST .../namespaces/{ns}:adopt` plans one: the live objects as they are, under tier `custom`, with each difference
+         *     from the rules as a finding. At most 25 in one call, by name; `notScanned` names the rest.
+         *
+         *     `dryRun=true` is the default, so a scan opens nothing unless asked (docs/02, "Adoption plugin"): 200 with each plan's
+         *     hash, findings and approval. `dryRun=false` opens one ordinary adoption request for each candidate whose plan passes,
+         *     each approved by a person as any adoption is (no auto-approval covers one), and answers 202. A plan that is refused is
+         *     listed with its problem, and the others go on. Each request records the caller, and the scan is audited.
+         *
+         *     It needs adoption:write in the cluster's environment, an admin operation (#252); one adoption alone is `:adopt`, which
+         *     needs namespaces:write. The Idempotency-Key of `dryRun=false` covers the whole scan: the same key again returns each
+         *     request it opened, and opens none twice.
+         *
+         *     **Requires** `adoption:write`.
+         */
+        post: operations["adoption_scan"];
         delete?: never;
         options?: never;
         head?: never;
@@ -844,6 +910,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/policies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get the policy bundle and its readiness
+         * @description The policy bundle of each environment in the caller's scope (the environments where the caller holds objects:read),
+         *     and how each cluster runs it, read from the watch of its ValidatingPolicies and policy reports:
+         *
+         *     - for each cluster, the bundle's version on the cluster against the instance's render (`hashes.rendered`, `hashes.live`,
+         *       `hashState`), how many of its policies are there, current and ready (`bundle`), and the state of its reports, as
+         *       `GET /api/v1/policies/results` gives them;
+         *     - for each policy, its version (`digest`, the render's `cmapi.net/policy-digest`), whether each cluster runs that version
+         *       and has it ready, its counts, and the resources on managed namespaces that it fails, warns or errors on (at most 20,
+         *       `failingTotal` counts them all).
+         *
+         *     A cluster whose policies or reports are not known (Kyverno not installed, not reachable, not readable, its mode off) has a
+         *     state and null values, never zeros or `false`. `clusterId` and `env` narrow the clusters; an unknown one lists none.
+         *
+         *     **Requires** `objects:read`.
+         */
+        get: operations["policies_bundle"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/policies/rejections": {
         parameters: {
             query?: never;
@@ -1197,6 +1296,56 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/tiers/{tier}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get one tier
+         * @description One tier of the catalog, resolved in each environment that offers it: the catalog's defaults, the tier and the
+         *     environment's override for it, merged key by key, and the hash that a namespace rendered from it now carries as
+         *     `cmapi.net/tier-hash`. A tier the catalog does not have, or that the environment asked for does not offer, is 404
+         *     `tier-not-found`.
+         *
+         *     **Requires** `objects:read`.
+         */
+        get: operations["tiers_tier"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tiers/{tier}/namespaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the namespaces on one tier
+         * @description The managed namespaces on the tier, in the environments where the caller holds objects:read, scoped as `GET
+         *     /api/v1/quotas` is, from each cluster's watch cache. Each has `renderedHash`, the `cmapi.net/tier-hash` of its
+         *     ResourceQuota, and `currentHash`, the catalog's hash of the tier in its environment: `outdated` when they differ, which
+         *     the tiers-rerender operation renders again. `facets` counts each state over the other filters.
+         *
+         *     **Requires** `objects:read`.
+         */
+        get: operations["tiers_tier_namespaces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/version": {
         parameters: {
             query?: never;
@@ -1211,6 +1360,36 @@ export interface paths {
         get: operations["core_version"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/webhooks/argocd": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a notification of a cluster's Argo CD
+         * @description A cluster's Argo CD Notifications calls this when an Application syncs; no person calls it. It needs no person's token:
+         *     the cluster's own bearer token, from Secret `cmapi-argocd-webhook` (one key per cluster ID), says that the cluster's Argo CD
+         *     sent it, and is checked before the body is read. A missing or unknown token is 401 `webhook-token-invalid`, and so is a
+         *     body whose `clusterId` is not the token's cluster. With no token in the Secret, or none mounted, the receiver is off: 404
+         *     `webhook-not-configured`.
+         *
+         *     A notification never changes a request. It moves the waiting read of each merged request (and each one awaiting its
+         *     prune) that the notified Application delivers to now, and the worker reads the cluster as it does on every poll, so
+         *     polling stays the fallback. A notification is identified by the SHA-256 of its body: the same body again, as Argo CD's
+         *     retry sends it, is answered 200 `duplicate` and does nothing. docs/13, "Argo CD Notifications", has the service, the
+         *     trigger and the template.
+         */
+        post: operations["core_argocd_webhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1374,6 +1553,120 @@ export interface components {
              * @example 1
              */
             total: number;
+        };
+        /** AdoptionScanBody */
+        AdoptionScanBody: {
+            /**
+             * Justification
+             * @description Why the namespaces are adopted: each request carries it
+             * @example Bring the platform team's namespaces under cmapi
+             */
+            justification?: string | null;
+            /**
+             * Namespaces
+             * @description Only these candidates, by name. Left out: every candidate of the cluster, by name. A name that is not a candidate is listed with its refusal, `namespace-not-adoptable` and its `rule`
+             * @example [
+             *       "abc-rnd"
+             *     ]
+             */
+            namespaces?: string[] | null;
+        };
+        /** AdoptionScanItem */
+        AdoptionScanItem: {
+            /**
+             * @description The approval that the adoption needs
+             * @example null
+             */
+            approval: components["schemas"]["ApprovalView"] | null;
+            /**
+             * Findings
+             * @description How many findings the plan has: each difference from the instance's rules, which the adoption keeps and reports
+             * @example 2
+             */
+            findings: number | null;
+            /**
+             * Namespace
+             * @description The namespace
+             * @example abc-rnd
+             */
+            namespace: string;
+            /**
+             * Outcome
+             * @description `planned`: the dry run's plan, nothing opened. `requested`: its adoption request is open (or was, for a scan sent again with the same Idempotency-Key). `refused`: the plan was refused, and `problem` says why
+             * @example planned
+             * @enum {string}
+             */
+            outcome: "planned" | "requested" | "refused";
+            /**
+             * Planhash
+             * @description The plan's hash, as the dry run of `:adopt` gives it
+             * @example 9f2c...
+             */
+            planHash: string | null;
+            /**
+             * @description Why it was refused; null otherwise
+             * @example null
+             */
+            problem: components["schemas"]["AdoptionScanProblem"] | null;
+            /**
+             * Requestid
+             * @description The adoption request, when one is open
+             * @example null
+             */
+            requestId: string | null;
+            /**
+             * Status
+             * @description That request's status
+             * @example null
+             */
+            status: string | null;
+        };
+        /** AdoptionScanProblem */
+        AdoptionScanProblem: {
+            /**
+             * Code
+             * @description The problem code that `POST .../namespaces/{ns}:adopt` would answer
+             * @example namespace-not-adoptable
+             */
+            code: string;
+            /**
+             * Detail
+             * @description Its detail
+             * @example abc-rnd is not a candidate for adoption: it is managed
+             */
+            detail: string;
+        };
+        /** AdoptionScanView */
+        AdoptionScanView: {
+            /**
+             * Candidates
+             * @description The candidates of the cluster, or the names asked for
+             * @example 3
+             */
+            candidates: number;
+            /**
+             * Clusterid
+             * @description The cluster scanned
+             * @example CRC
+             */
+            clusterId: string;
+            /**
+             * Dryrun
+             * @description True when nothing was opened: the default
+             * @example true
+             */
+            dryRun: boolean;
+            /**
+             * Items
+             * @description Each namespace planned in this call, by name
+             */
+            items: components["schemas"]["AdoptionScanItem"][];
+            /**
+             * Notscanned
+             * @description The candidates past the most that one call plans (25): send them in `namespaces` in another call
+             * @example []
+             */
+            notScanned: string[];
         };
         /** AdoptionStanding */
         AdoptionStanding: {
@@ -1591,6 +1884,92 @@ export interface components {
              */
             timeoutHours: number;
         };
+        /**
+         * ArgoCdNotification
+         * @description The body that the cluster's Argo CD Notifications template sends (docs/13, "Argo CD Notifications"), with the content type
+         *     application/json. cmapi reads these fields; any other the template adds is ignored. The body is read as bytes: the token is
+         *     checked first, and the body's SHA-256 is the notification's identity.
+         */
+        ArgoCdNotification: {
+            /**
+             * Application
+             * @description `{{.app.metadata.name}}`: the Application that synced
+             * @example ns-payments-dev
+             */
+            application: string;
+            /**
+             * Clusterid
+             * @description The cluster whose Argo CD sends the notification: the key of its token in Secret cmapi-argocd-webhook
+             * @example CRC
+             */
+            clusterId: string;
+            /**
+             * Finishedat
+             * @description `{{.app.status.operationState.finishedAt}}`: two syncs of one revision differ by it
+             * @default null
+             * @example 2026-12-02T10:00:00Z
+             */
+            finishedAt: string | null;
+            /**
+             * Healthstatus
+             * @description `{{.app.status.health.status}}`
+             * @default null
+             * @example Healthy
+             */
+            healthStatus: string | null;
+            /**
+             * Phase
+             * @description `{{.app.status.operationState.phase}}`
+             * @default null
+             * @example Succeeded
+             */
+            phase: string | null;
+            /**
+             * Revision
+             * @description `{{.app.status.operationState.syncResult.revision}}`
+             * @default null
+             * @example 0a1b2c3d4e5f60718293a4b5c6d7e8f901234567
+             */
+            revision: string | null;
+            /**
+             * Syncstatus
+             * @description `{{.app.status.sync.status}}`
+             * @default null
+             * @example Synced
+             */
+            syncStatus: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /** ArgoCdReceipt */
+        ArgoCdReceipt: {
+            /**
+             * Deliveryid
+             * @description The notification's identity: `sha256:` and the SHA-256 of its body. Argo CD sends no delivery ID, and its retries resend the same body
+             * @example sha256:5f0c3a6e1b7d49c28e0a9f4b6d2c1e8a7b3f5d9c0e2a4b6c8d1f3e5a7b9c0d2e
+             */
+            deliveryId: string;
+            /**
+             * Outcome
+             * @description `queued`: the read of each request in `requestIds` runs now. `duplicate`: this notification was received before, and nothing is done again. `ignored`: nothing to do, and `reason` says why
+             * @example queued
+             */
+            outcome: string;
+            /**
+             * Reason
+             * @description What was done, or why nothing was
+             * @example ns-payments-dev Succeeded Synced Healthy at 0a1b2c3d: the read of req-20261202-0001 runs now
+             */
+            reason: string;
+            /**
+             * Requestids
+             * @description The merged requests whose read of the cluster runs now
+             * @example [
+             *       "req-20261202-0001"
+             *     ]
+             */
+            requestIds: string[];
+        };
         /** BeyondTier */
         BeyondTier: {
             /**
@@ -1624,6 +2003,73 @@ export interface components {
              * @example 2
              */
             tier: string | null;
+        };
+        /** BundlePolicyView */
+        BundlePolicyView: {
+            /**
+             * @description What a rendered policy checks, from the bundle's index.json; null for a hand-written policy
+             * @example null
+             */
+            check: components["schemas"]["PolicyCheck"] | null;
+            /**
+             * Clusters
+             * @description Each cluster in scope whose environment's bundle has the policy, with the policy's version and readiness there
+             */
+            clusters: components["schemas"]["PolicyOnCluster"][];
+            /**
+             * @description Its results over the clusters in scope that run it and have counts, following `clusterId`, `env` and `namespace`. Null, never zero, when no such cluster has counts: Kyverno not installed, the policy not on the cluster, the reports not readable or not listed yet
+             * @example null
+             */
+            counts: components["schemas"]["PolicyCounts"] | null;
+            /**
+             * Description
+             * @description `policies.kyverno.io/description`
+             * @example The labels and annotations that metadata-keys.yaml requires
+             */
+            description: string | null;
+            /**
+             * Digest
+             * @description `cmapi.net/policy-digest` of the render: the version of the policy that this instance holds. Null for a hand-written policy
+             * @example 9b1f0c4e7a2d5b83
+             */
+            digest: string | null;
+            /**
+             * Environments
+             * @description The environments in scope whose bundle has it
+             * @example [
+             *       "dev"
+             *     ]
+             */
+            environments: string[];
+            /**
+             * Failing
+             * @description The resources on managed namespaces that the policy fails, warns or errors on, by cluster, namespace, kind and name: at most 20, and `failingTotal` counts them all
+             */
+            failing: components["schemas"]["PolicyFailingResource"][];
+            /**
+             * Failingtotal
+             * @description The fail, warn and error results of the policy on the clusters in scope that have counts. Null, never zero, when none of them has counts
+             * @example 1
+             */
+            failingTotal: number | null;
+            /**
+             * Generated
+             * @description True for a policy that cmapi renders from its configuration
+             * @example true
+             */
+            generated: boolean;
+            /**
+             * Kind
+             * @description Its kind
+             * @example ValidatingPolicy
+             */
+            kind: string;
+            /**
+             * Name
+             * @description The policy's name, from the bundle
+             * @example cmapi-metadata-dev-label-cmapi-net-team-pattern
+             */
+            name: string;
         };
         /** CapacityCluster */
         CapacityCluster: {
@@ -4858,6 +5304,21 @@ export interface components {
              */
             rendered: string | null;
         };
+        /** PolicyBundlePage */
+        PolicyBundlePage: {
+            /**
+             * Clusters
+             * @description Each cluster in scope: its bundle's version against the render (`hashes`, `hashState`), its policies' readiness (`bundle`) and the state of its reports, as GET /api/v1/policies/results gives them
+             */
+            clusters: components["schemas"]["PolicyCluster"][];
+            /**
+             * Policies
+             * @description Each policy of the bundles of the environments in scope, by name, with its version, its readiness on each cluster and the resources it fails
+             */
+            policies: components["schemas"]["BundlePolicyView"][];
+            /** @description The engine, the pinned Kyverno version and each environment's mode: the `policy` object of GET /api/v1/admin/integrations */
+            policy: components["schemas"]["Policy"];
+        };
         /** PolicyBundleView */
         PolicyBundleView: {
             /**
@@ -5043,6 +5504,42 @@ export interface components {
              */
             warn: number;
         };
+        /** PolicyFailingResource */
+        PolicyFailingResource: {
+            /**
+             * Clusterid
+             * @description Cluster
+             * @example CRC
+             */
+            clusterId: string;
+            /**
+             * Message
+             * @description Kyverno's message, at most 300 characters
+             * @example the label keys other.example/x are not declared in metadata-keys.yaml
+             */
+            message: string;
+            /**
+             * Namespace
+             * @description The managed namespace: the resource's, or the Namespace itself
+             * @example orders-dev
+             */
+            namespace: string;
+            /**
+             * Observedat
+             * @description The result's timestamp
+             * @example 2026-11-17T17:58:40Z
+             */
+            observedAt: string | null;
+            /** @description The resource that the policy failed on */
+            resource: components["schemas"]["PolicyResource"];
+            /**
+             * Result
+             * @description The verdict: `fail`, `warn` (an unscored failure) or `error` (Kyverno could not evaluate it)
+             * @example fail
+             * @enum {string}
+             */
+            result: "fail" | "warn" | "error";
+        };
         /** PolicyHidden */
         PolicyHidden: {
             /**
@@ -5063,6 +5560,42 @@ export interface components {
              * @example 1840
              */
             unmanaged: number;
+        };
+        /** PolicyOnCluster */
+        PolicyOnCluster: {
+            /**
+             * Actions
+             * @description Its `validationActions` on the cluster; empty when it is not there
+             * @example [
+             *       "Audit",
+             *       "Warn"
+             *     ]
+             */
+            actions: string[];
+            /**
+             * Clusterid
+             * @description A cluster of the policy's environment, in the caller's scope
+             * @example CRC
+             */
+            clusterId: string;
+            /**
+             * Current
+             * @description Whether its `cmapi.net/policy-digest` on the cluster is the render's: the cluster runs this instance's version of the policy. Null when the policy is not on the cluster, or is hand-written and has no digest
+             * @example true
+             */
+            current: boolean | null;
+            /**
+             * Live
+             * @description Whether the policy is on the cluster. Null when the cluster's policies are not read (its `state` in `clusters` says why)
+             * @example true
+             */
+            live: boolean | null;
+            /**
+             * Ready
+             * @description Kyverno's `status.conditionStatus.ready` of the policy on the cluster. Null when it is not on the cluster or Kyverno has not said
+             * @example true
+             */
+            ready: boolean | null;
         };
         /** PolicyResource */
         PolicyResource: {
@@ -5685,6 +6218,52 @@ export interface components {
              */
             truncated: boolean;
         };
+        /** ReloadView */
+        ReloadView: {
+            /**
+             * Changed
+             * @description The files that changed since the running configuration was loaded
+             * @example [
+             *       "tiers.yaml"
+             *     ]
+             */
+            changed: string[];
+            /**
+             * Hashes
+             * @description Each config file's content hash, as this process reads it now; null for an absent file. Every pod reports the hash it runs as cmapi_config_info
+             * @example {
+             *       "tiers.yaml": "5e1f2a9c0b3d4e6f"
+             *     }
+             */
+            hashes: {
+                [key: string]: string | null;
+            };
+            /**
+             * Otherswithinseconds
+             * @description This call reloads the process that answered it. Every other API and worker process reads the same files and reloads within this many seconds
+             * @example 30
+             */
+            othersWithinSeconds: number;
+            /**
+             * Outcome
+             * @description `reloaded`: the files changed and the new rules run in this process now. `unchanged`: the files are the running ones
+             * @example reloaded
+             * @enum {string}
+             */
+            outcome: "reloaded" | "unchanged";
+            /**
+             * Reloadedfiles
+             * @description The files a reload replaces; a change to any other needs a restart
+             * @example [
+             *       "approval-rules.yaml",
+             *       "tiers.yaml",
+             *       "expiration.yaml",
+             *       "authz-roles.yaml",
+             *       "adoption.yaml"
+             *     ]
+             */
+            reloadedFiles: string[];
+        };
         /** RequestEvent */
         RequestEvent: {
             /**
@@ -6063,6 +6642,171 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
+        /** TierNamespacePage */
+        TierNamespacePage: {
+            /**
+             * Facets
+             * @description Over the other filters: how many are `current` and how many `outdated`
+             * @example {
+             *       "current": 3,
+             *       "outdated": 1
+             *     }
+             */
+            facets: {
+                [key: string]: number;
+            };
+            /**
+             * Items
+             * @description One page, by name
+             */
+            items: components["schemas"]["TierNamespaceRow"][];
+            /**
+             * Letters
+             * @description Rows per first letter
+             * @example {
+             *       "P": 3
+             *     }
+             */
+            letters: {
+                [key: string]: number;
+            };
+            /** @description Paging */
+            page: components["schemas"]["PageInfo"];
+        };
+        /** TierNamespaceRow */
+        TierNamespaceRow: {
+            /**
+             * Clusterid
+             * @description Cluster
+             * @example CRC
+             */
+            clusterId: string;
+            /**
+             * Currenthash
+             * @description The hash of the tier in its environment now. Null when the environment no longer offers the tier
+             * @example 5e1f2a9c0b3d
+             */
+            currentHash: string | null;
+            /**
+             * Env
+             * @description Its environment (`cmapi.net/env`)
+             * @example dev
+             */
+            env: string;
+            /**
+             * Name
+             * @description Namespace
+             * @example payments-dev
+             */
+            name: string;
+            /**
+             * Openrequest
+             * @description The open request that holds the namespace
+             * @example null
+             */
+            openRequest: string | null;
+            /**
+             * Renderedhash
+             * @description `cmapi.net/tier-hash` of its ResourceQuota on the cluster: the catalog it was rendered from. Null when it has no quota of cmapi's rendering
+             * @example 5e1f2a9c0b3d
+             */
+            renderedHash: string | null;
+            /**
+             * State
+             * @description `current` when the two hashes are equal; `outdated` otherwise, which the tiers-rerender operation renders again
+             * @example current
+             * @enum {string}
+             */
+            state: "current" | "outdated";
+            /**
+             * Team
+             * @description Team, from the label that metadata-keys.yaml names in `teamKey`
+             * @example payments
+             */
+            team: string | null;
+        };
+        /** TierValues */
+        TierValues: {
+            /**
+             * Custom
+             * @description True for the custom tier, whose sizable values come from each approved request
+             * @example false
+             */
+            custom: boolean;
+            /**
+             * Description
+             * @description What it is for
+             * @example Small team namespace
+             */
+            description: string;
+            /**
+             * Hash
+             * @description The resolved tier's hash: what a namespace rendered from it now carries as `cmapi.net/tier-hash`
+             * @example 5e1f2a9c0b3d
+             */
+            hash: string;
+            /**
+             * Limitrange
+             * @description The LimitRange values it renders, by item type and part
+             * @example {
+             *       "container": {
+             *         "default": {
+             *           "cpu": "500m",
+             *           "memory": "512Mi"
+             *         }
+             *       }
+             *     }
+             */
+            limitRange: {
+                [key: string]: unknown;
+            };
+            /**
+             * Name
+             * @description The tier's name
+             * @example small
+             */
+            name: string;
+            /**
+             * Order
+             * @description Its place among the tiers, smallest first
+             * @example 1
+             */
+            order: number;
+            /**
+             * Quota
+             * @description The quota it renders. For the custom tier, only the keys that are not sizable
+             * @example {
+             *       "pods": "20",
+             *       "requests.cpu": "4",
+             *       "requests.memory": "8Gi"
+             *     }
+             */
+            quota: {
+                [key: string]: string;
+            };
+        };
+        /** TierView */
+        TierView: {
+            /**
+             * Cataloghash
+             * @description The catalog's hash, as GET /api/v1/tiers gives it
+             * @example dec3e603bf8d
+             */
+            catalogHash: string;
+            /**
+             * Environments
+             * @description The tier resolved in each environment asked for that offers it: the catalog's defaults, the tier and the environment's override, merged key by key
+             */
+            environments: {
+                [key: string]: components["schemas"]["TierValues"];
+            };
+            /**
+             * Name
+             * @description The tier
+             * @example small
+             */
+            name: string;
+        };
         /** UsageFigures */
         UsageFigures: {
             /**
@@ -6283,7 +7027,7 @@ export interface operations {
                      * @example {
                      *       "paused": true,
                      *       "reason": "incident 1234",
-                     *       "setAt": "2026-12-01T20:25:04.632851+00:00",
+                     *       "setAt": "2026-12-02T16:46:16.562419+00:00",
                      *       "setBy": "ada"
                      *     }
                      */
@@ -6415,7 +7159,7 @@ export interface operations {
                      * @example {
                      *       "paused": false,
                      *       "reason": "incident 1234 closed",
-                     *       "setAt": "2026-12-01T20:25:04.619326+00:00",
+                     *       "setAt": "2026-12-02T16:46:16.586824+00:00",
                      *       "setBy": "ada"
                      *     }
                      */
@@ -6537,7 +7281,7 @@ export interface operations {
                     /**
                      * @example {
                      *       "log": [
-                     *         "513f40b0 Merge cmapi/CRC/req-20261201-0001",
+                     *         "3e528a8c Merge cmapi/CRC/req-20261202-0001",
                      *         "aaaaaaaa initial"
                      *       ]
                      *     }
@@ -6747,18 +7491,18 @@ export interface operations {
                      *           "cpuThrottledPeriods": null,
                      *           "cpuThrottledSeconds": null,
                      *           "cpuUsageSeconds": null,
-                     *           "measuredAt": 1796156701.385838,
+                     *           "measuredAt": 1796229969.9081879,
                      *           "memoryBytes": null,
                      *           "memoryLimitBytes": null
                      *         }
                      *       ],
                      *       "database": {
-                     *         "connections": 9,
+                     *         "connections": 18,
                      *         "connectionsMax": 100,
-                     *         "oldestTransactionSeconds": 0,
+                     *         "oldestTransactionSeconds": 0.590762,
                      *         "poolInUse": 0,
                      *         "poolSize": 5,
-                     *         "sizeBytes": 10288151,
+                     *         "sizeBytes": 9108503,
                      *         "walBytes": 83886080
                      *       },
                      *       "instance": "nonprod",
@@ -6770,7 +7514,7 @@ export interface operations {
                      *           "target": "under 10 min",
                      *           "targetStatus": "proposed",
                      *           "unit": "seconds",
-                     *           "value": 0.396099
+                     *           "value": 1.802947
                      *         },
                      *         {
                      *           "id": "lead-time-approved-p90",
@@ -7098,7 +7842,7 @@ export interface operations {
                      *       "approval": {
                      *         "approvals": [
                      *           {
-                     *             "at": "2026-12-01T20:25:06.162932Z",
+                     *             "at": "2026-12-02T16:46:20.153070Z",
                      *             "comment": "",
                      *             "relayedBy": null,
                      *             "sub": "sub-amy",
@@ -7122,77 +7866,84 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "b55bd8bf659c7aaac50eaa7698cca83820e74304",
+                     *       "baseSha": "1c9fe244edead75a2b9a7e41988ab85d41c33e80",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:06.068534Z",
+                     *       "createdAt": "2026-12-02T16:46:19.940033Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:06.085158Z",
+                     *           "at": "2026-12-02T16:46:19.977639Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.183959Z",
+                     *           "at": "2026-12-02T16:46:20.226974Z",
                      *           "by": "amy",
                      *           "event": "approval",
                      *           "note": "",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.197723Z",
+                     *           "at": "2026-12-02T16:46:20.259173Z",
                      *           "by": "amy",
                      *           "event": "approved",
                      *           "note": "approval count met",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.274669Z",
+                     *           "at": "2026-12-02T16:46:20.505362Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
-                     *           "note": "cmapi/CRC/req-20261201-0008 at 83b21b94 on b55bd8bf (created)",
+                     *           "note": "cmapi/CRC/req-20261202-0008 at eef86b76 on 1c9fe244 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.343515Z",
+                     *           "at": "2026-12-02T16:46:20.764802Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
-                     *           "note": "cmapi/CRC/req-20261201-0008 #7",
+                     *           "note": "cmapi/CRC/req-20261202-0008 #7",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.381971Z",
+                     *           "at": "2026-12-02T16:46:20.889337Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.429724Z",
-                     *           "by": "worker",
-                     *           "event": "merge_verified",
-                     *           "note": "merged 83b21b94; the folder at it is the plan's",
+                     *           "at": "2026-12-02T16:46:21.042743Z",
+                     *           "by": "cmapi-bot",
+                     *           "event": "merge_started",
+                     *           "note": "merging eef86b76 into main",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.443654Z",
+                     *           "at": "2026-12-02T16:46:21.072260Z",
+                     *           "by": "worker",
+                     *           "event": "merge_verified",
+                     *           "note": "merged eef86b76; the folder at it is the plan's",
+                     *           "status": "pr_open"
+                     *         },
+                     *         {
+                     *           "at": "2026-12-02T16:46:21.103019Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
-                     *           "note": "merged 83b21b94",
+                     *           "note": "merged eef86b76",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.493701Z",
+                     *           "at": "2026-12-02T16:46:21.281433Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "prune_pending",
                      *           "note": "Prune=confirm: waiting for an operator to confirm the prune",
                      *           "status": "awaiting_prune"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.596222Z",
+                     *           "at": "2026-12-02T16:46:21.526554Z",
                      *           "by": "opal",
                      *           "event": "prune_confirm",
                      *           "note": "operator confirmed the prune",
@@ -7209,22 +7960,22 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": null,
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0008/events",
+                     *         "events": "/api/v1/requests/req-20261202-0008/events",
                      *         "pr": "https://git.test/pulls/7",
-                     *         "self": "/api/v1/requests/req-20261201-0008"
+                     *         "self": "/api/v1/requests/req-20261202-0008"
                      *       },
-                     *       "mergeSha": "83b21b94",
+                     *       "mergeSha": "eef86b76",
                      *       "namespace": "search-dev",
                      *       "planHash": "c490196334dad591c3196aa59224d119861392145360aee1d428c93109235dbe",
                      *       "plugin": "namespaces",
                      *       "pr": {
-                     *         "branch": "cmapi/CRC/req-20261201-0008",
-                     *         "head": "83b21b94",
+                     *         "branch": "cmapi/CRC/req-20261202-0008",
+                     *         "head": "eef86b76",
                      *         "number": 7,
                      *         "url": "https://git.test/pulls/7"
                      *       },
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0008",
+                     *       "requestId": "req-20261202-0008",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -7242,7 +7993,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "awaiting_prune",
-                     *       "updatedAt": "2026-12-01T20:25:06.491455Z"
+                     *       "updatedAt": "2026-12-02T16:46:21.356803Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -7358,6 +8109,150 @@ export interface operations {
             };
         };
     };
+    admin_reload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The files reloaded, or unchanged, with each file's hash. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "changed": [],
+                     *       "hashes": {
+                     *         "adoption.yaml": null,
+                     *         "analysis.yaml": null,
+                     *         "approval-rules.yaml": "619cf28e8f95de4e",
+                     *         "authz-roles.yaml": "a1be62c73d99fdfe",
+                     *         "capacity.yaml": "c0b5cd429ad4169f",
+                     *         "clusters.yaml": "9d50859a3c72a102",
+                     *         "expiration.yaml": "f4d2a5545bf086ec",
+                     *         "instance.yaml": "38a4aa230660309b",
+                     *         "integrations.yaml": "89c7cf77dfb57bb7",
+                     *         "metadata-keys.yaml": "8f9cfab482d4df2a",
+                     *         "placement.yaml": null,
+                     *         "plugins.yaml": null,
+                     *         "tiers.yaml": "de254a0305f8a500"
+                     *       },
+                     *       "othersWithinSeconds": 30,
+                     *       "outcome": "unchanged",
+                     *       "reloadedFiles": [
+                     *         "approval-rules.yaml",
+                     *         "tiers.yaml",
+                     *         "expiration.yaml",
+                     *         "authz-roles.yaml",
+                     *         "adoption.yaml"
+                     *       ]
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ReloadView"];
+                };
+            };
+            /**
+             * @description A header or a parameter that cmapi reads first is missing or not valid.
+             *
+             *     Codes: `dry-run-not-supported`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description No token, or the token is not valid.
+             *
+             *     Codes: `unauthenticated`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The caller may not do this, or not in this environment.
+             *
+             *     Codes: `forbidden`.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
+             *
+             *     Codes: `reload-needs-restart`.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
+             *
+             *     Codes: `config-invalid`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.
+             *
+             *     Codes: `rate-limited`.
+             */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `idp-unavailable`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     capacity_capacity: {
         parameters: {
             query?: {
@@ -7391,7 +8286,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-01T20:25:00Z",
+                     *           "asOf": "2026-12-02T16:46:00Z",
                      *           "basis": "simulated",
                      *           "boundBy": "cpu",
                      *           "clusterId": "CRC",
@@ -7686,7 +8581,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "asOf": "2026-12-01T20:25:11Z",
+                     *       "asOf": "2026-12-02T16:46:36Z",
                      *       "clusterId": null,
                      *       "excluded": [],
                      *       "expiresAt": null,
@@ -7719,7 +8614,7 @@ export interface operations {
                      *           },
                      *           "reserved": false,
                      *           "score": 39,
-                     *           "snapshotAt": "2026-12-01T20:00:00Z"
+                     *           "snapshotAt": "2026-12-02T16:30:00Z"
                      *         }
                      *       ],
                      *       "request": {
@@ -7748,11 +8643,11 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "asOf": "2026-12-01T20:25:11Z",
+                     *       "asOf": "2026-12-02T16:46:36Z",
                      *       "clusterId": "CRC",
                      *       "excluded": [],
-                     *       "expiresAt": "2026-12-01T20:40:11.543545Z",
-                     *       "placementId": "pl-20261201-05da823c",
+                     *       "expiresAt": "2026-12-02T17:01:36.936070Z",
+                     *       "placementId": "pl-20261202-8f59b4a5",
                      *       "ranked": [
                      *         {
                      *           "basis": "simulated",
@@ -7781,7 +8676,7 @@ export interface operations {
                      *           },
                      *           "reserved": true,
                      *           "score": 29,
-                     *           "snapshotAt": "2026-12-01T20:00:00Z"
+                     *           "snapshotAt": "2026-12-02T16:30:00Z"
                      *         }
                      *       ],
                      *       "request": {
@@ -7905,7 +8800,7 @@ export interface operations {
                      * @example {
                      *       "items": [
                      *         {
-                     *           "checkedAt": "2026-12-01T20:24:58.143725Z",
+                     *           "checkedAt": "2026-12-02T16:46:02.187013Z",
                      *           "clusterId": "CRC",
                      *           "environment": "dev",
                      *           "findingDetails": [],
@@ -7914,11 +8809,11 @@ export interface operations {
                      *           "labels": {
                      *             "region": "us-central"
                      *           },
-                     *           "lastProbeAt": "2026-12-01T20:24:58.143725Z",
+                     *           "lastProbeAt": "2026-12-02T16:46:02.187013Z",
                      *           "secretName": "cmapi-cluster-crc",
                      *           "serverVersion": "v1.35.6-fake",
                      *           "status": "connected",
-                     *           "statusSince": "2026-12-01T20:24:58.143725Z",
+                     *           "statusSince": "2026-12-02T16:46:02.187013Z",
                      *           "tokenExpiresAt": null,
                      *           "trust": {
                      *             "downgrade": false,
@@ -8296,6 +9191,267 @@ export interface operations {
             };
         };
     };
+    adoption_scan: {
+        parameters: {
+            query?: {
+                /** @description `true`, the default: plan each candidate and open nothing. `false` opens one adoption request for each candidate whose plan passes, and needs an Idempotency-Key. Send it at most once: a repeated `dryRun` is 422 `validation-failed`. */
+                dryRun?: boolean;
+            };
+            header?: {
+                /** @description A new random value for each new request, such as a UUID, of at most 100 characters. Required, except with `dryRun=true`. For 24 hours, the same caller retrying the same request with the same key gets the original request in its current state. The caller is the token's subject: a service that sends `onBehalfOf` holds its key, and the person cannot replay it: the person's own use of that key is a request of their own. The same key with another request is 409 `idempotency-replay`. The expiry writes do not compare `justification`: a retry that changes only it gets the original request. */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                /** @description The cluster's ID, as `GET /api/v1/clusters` returns it. */
+                cluster_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                /**
+                 * @example {
+                 *       "justification": "Bring the platform's namespaces under cmapi",
+                 *       "namespaces": [
+                 *         "xyz-rnd"
+                 *       ]
+                 *     }
+                 */
+                "application/json": components["schemas"]["AdoptionScanBody"] | null;
+            };
+        };
+        responses: {
+            /** @description Dry run (`?dryRun=true`): the plan. The call opens no change request, takes no lock or reservation, queues no job and opens no pull request. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "candidates": 1,
+                     *       "clusterId": "CRC",
+                     *       "dryRun": true,
+                     *       "items": [
+                     *         {
+                     *           "approval": {
+                     *             "approvals": [],
+                     *             "auto": null,
+                     *             "autoFallback": null,
+                     *             "reasons": [
+                     *               "dev change: 0 from approver-platform",
+                     *               "threshold plugin == \"adoption\": +1 approver-platform",
+                     *               "threshold plugin == \"adoption\" and actionableFindingCount > 0: +1 approver-platform"
+                     *             ],
+                     *             "remaining": [
+                     *               {
+                     *                 "group": "approver-platform",
+                     *                 "needed": 2
+                     *               }
+                     *             ],
+                     *             "rule": "dev-change",
+                     *             "selfApproval": true,
+                     *             "slots": [
+                     *               {
+                     *                 "count": 2,
+                     *                 "group": "approver-platform",
+                     *                 "reason": "Adoption of an existing namespace; Adoption with findings"
+                     *               }
+                     *             ],
+                     *             "timeoutHours": 8
+                     *           },
+                     *           "findings": 4,
+                     *           "namespace": "xyz-rnd",
+                     *           "outcome": "planned",
+                     *           "planHash": "2616f7da3b0a8356b25dce488d6956d0af8445ad3bd4f6906226b1fcf192611f",
+                     *           "problem": null,
+                     *           "requestId": null,
+                     *           "status": null
+                     *         }
+                     *       ],
+                     *       "notScanned": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdoptionScanView"];
+                };
+            };
+            /** @description The adoption requests that the scan opened, one for each candidate whose plan passed, with each refusal. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "candidates": 1,
+                     *       "clusterId": "CRC",
+                     *       "dryRun": false,
+                     *       "items": [
+                     *         {
+                     *           "approval": {
+                     *             "approvals": [],
+                     *             "auto": null,
+                     *             "autoFallback": null,
+                     *             "reasons": [
+                     *               "dev change: 0 from approver-platform",
+                     *               "threshold plugin == \"adoption\": +1 approver-platform",
+                     *               "threshold plugin == \"adoption\" and actionableFindingCount > 0: +1 approver-platform"
+                     *             ],
+                     *             "remaining": [
+                     *               {
+                     *                 "group": "approver-platform",
+                     *                 "needed": 2
+                     *               }
+                     *             ],
+                     *             "rule": "dev-change",
+                     *             "selfApproval": true,
+                     *             "slots": [
+                     *               {
+                     *                 "count": 2,
+                     *                 "group": "approver-platform",
+                     *                 "reason": "Adoption of an existing namespace; Adoption with findings"
+                     *               }
+                     *             ],
+                     *             "timeoutHours": 8
+                     *           },
+                     *           "findings": 4,
+                     *           "namespace": "xyz-rnd",
+                     *           "outcome": "requested",
+                     *           "planHash": "2616f7da3b0a8356b25dce488d6956d0af8445ad3bd4f6906226b1fcf192611f",
+                     *           "problem": null,
+                     *           "requestId": "req-20261202-0017",
+                     *           "status": "pending_approval"
+                     *         }
+                     *       ],
+                     *       "notScanned": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["AdoptionScanView"];
+                };
+            };
+            /**
+             * @description A header or a parameter that cmapi reads first is missing or not valid.
+             *
+             *     Codes: `idempotency-key-required`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description No token, or the token is not valid.
+             *
+             *     Codes: `unauthenticated`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The caller may not do this, or not in this environment.
+             *
+             *     Codes: `forbidden`, `environment-forbidden`.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description What the path names is not known.
+             *
+             *     Codes: `cluster-not-found`.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request content is larger than this instance reads; `maxBytes` says how many bytes it reads. Nothing was done.
+             *
+             *     Codes: `content-too-large`.
+             */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
+             *
+             *     Codes: `validation-failed`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.
+             *
+             *     Codes: `rate-limited`.
+             */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The Git host failed.
+             *
+             *     Codes: `git-unavailable`.
+             */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `cluster-unreachable`, `idp-unavailable`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     capacity_cluster_capacity: {
         parameters: {
             query?: never;
@@ -8359,7 +9515,7 @@ export interface operations {
                      *         "detail": null,
                      *         "source": "api",
                      *         "state": "ok",
-                     *         "takenAt": "2026-12-01T20:00:00Z"
+                     *         "takenAt": "2026-12-02T16:30:00Z"
                      *       },
                      *       "staleAfterSeconds": 3600
                      *     }
@@ -8610,7 +9766,7 @@ export interface operations {
                      *           "annotations": {
                      *             "argocd.argoproj.io/sync-options": "Prune=confirm,ServerSideApply=true",
                      *             "cmapi.net/instance": "nonprod",
-                     *             "cmapi.net/request-id": "req-20261201-0001",
+                     *             "cmapi.net/request-id": "req-20261202-0001",
                      *             "cmapi.net/requested-by": "ola@ephico2real.com",
                      *             "cmapi.net/team-dl": "payments-team@ephico2real.com"
                      *           },
@@ -8923,11 +10079,11 @@ export interface operations {
                      *       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:00.203479Z",
+                     *       "createdAt": "2026-12-02T16:46:06.510842Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:00.254772Z",
+                     *           "at": "2026-12-02T16:46:06.854907Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
@@ -8944,16 +10100,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Payments service dev namespace",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0001/events",
-                     *         "self": "/api/v1/requests/req-20261201-0001"
+                     *         "events": "/api/v1/requests/req-20261202-0001/events",
+                     *         "self": "/api/v1/requests/req-20261202-0001"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "payments-dev",
-                     *       "planHash": "4e9af3fc1f212f0387b6958adccca82242cc53b7fd67192be64529da18a31563",
+                     *       "planHash": "db21e7a928cb0b9802c130fc3a2a95a1be9a516bbf118104e71c72127c8688d3",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0001",
+                     *       "requestId": "req-20261202-0001",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -8971,7 +10127,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-01T20:25:00.149125Z"
+                     *       "updatedAt": "2026-12-02T16:46:06.673822Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -9140,19 +10296,19 @@ export interface operations {
                      *       "annotations": {
                      *         "argocd.argoproj.io/sync-options": "Prune=confirm,ServerSideApply=true",
                      *         "cmapi.net/instance": "nonprod",
-                     *         "cmapi.net/request-id": "req-20261201-0001",
+                     *         "cmapi.net/request-id": "req-20261202-0001",
                      *         "cmapi.net/requested-by": "ola@ephico2real.com",
                      *         "cmapi.net/team-dl": "payments-team@ephico2real.com"
                      *       },
                      *       "clusterId": "CRC",
                      *       "env": "dev",
-                     *       "etag": "1b59766bf9a3bbe7",
+                     *       "etag": "5fd74233d27a9261",
                      *       "expiresAt": null,
                      *       "git": {
                      *         "annotations": {
                      *           "argocd.argoproj.io/sync-options": "Prune=confirm,ServerSideApply=true",
                      *           "cmapi.net/instance": "nonprod",
-                     *           "cmapi.net/request-id": "req-20261201-0001",
+                     *           "cmapi.net/request-id": "req-20261202-0001",
                      *           "cmapi.net/requested-by": "ola@ephico2real.com",
                      *           "cmapi.net/team-dl": "payments-team@ephico2real.com"
                      *         },
@@ -9446,7 +10602,7 @@ export interface operations {
                      *         "clusters/CRC/namespaces/search-dev/resourcequota-search-dev-quota.yaml": "removed",
                      *         "clusters/CRC/namespaces/search-dev/token-issuer-rolebinding.yaml": "removed"
                      *       },
-                     *       "etag": "ca777167c63ddb5e",
+                     *       "etag": "0652f93b5eab004f",
                      *       "files": {},
                      *       "findings": [],
                      *       "metadata": null,
@@ -9507,14 +10663,14 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "b55bd8bf659c7aaac50eaa7698cca83820e74304",
+                     *       "baseSha": "1c9fe244edead75a2b9a7e41988ab85d41c33e80",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:06.068534Z",
+                     *       "createdAt": "2026-12-02T16:46:19.940033Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:06.085158Z",
+                     *           "at": "2026-12-02T16:46:19.977639Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -9531,8 +10687,8 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": null,
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0008/events",
-                     *         "self": "/api/v1/requests/req-20261201-0008"
+                     *         "events": "/api/v1/requests/req-20261202-0008/events",
+                     *         "self": "/api/v1/requests/req-20261202-0008"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "search-dev",
@@ -9540,7 +10696,7 @@ export interface operations {
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0008",
+                     *       "requestId": "req-20261202-0008",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -9558,7 +10714,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-01T20:25:05.983733Z"
+                     *       "updatedAt": "2026-12-02T16:46:19.817983Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -9781,7 +10937,7 @@ export interface operations {
                      *         "clusters/CRC/namespaces/payments-dev/namespace.yaml": "changed",
                      *         "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml": "changed"
                      *       },
-                     *       "etag": "5e1cdd2ffbdedd88",
+                     *       "etag": "7c00609339a054b6",
                      *       "files": {
                      *         "clusters/CRC/namespaces/payments-dev/limitrange-payments-dev-limits-cpu.yaml": "apiVersion: v1\nkind: LimitRange\nmetadata:\n  name: payments-dev-limits-cpu\n  namespace: payments-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/managed: 'true'\n    cmapi.net/tier: medium\n  annotations:\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/tier-hash: 44fd85f2d7cb\nspec:\n  limits:\n  - type: Container\n    defaultRequest:\n      cpu: 100m\n    default:\n      cpu: 500m\n    max:\n      cpu: '4'\n",
                      *         "clusters/CRC/namespaces/payments-dev/limitrange-payments-dev-limits-memory.yaml": "apiVersion: v1\nkind: LimitRange\nmetadata:\n  name: payments-dev-limits-memory\n  namespace: payments-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/managed: 'true'\n    cmapi.net/tier: medium\n  annotations:\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/tier-hash: 44fd85f2d7cb\nspec:\n  limits:\n  - type: Container\n    defaultRequest:\n      memory: 256Mi\n    default:\n      memory: 512Mi\n    max:\n      memory: 8Gi\n",
@@ -9806,7 +10962,7 @@ export interface operations {
                      *           }
                      *         }
                      *       },
-                     *       "planHash": "3409c7cab6683ab5c6280d06452d63623f90b3231e915bb31b5b4efee19b9adc",
+                     *       "planHash": "8411e2796ddc209d18b926c37b8181ef7979bdc291d78616734b6f97889deea6",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -9891,14 +11047,14 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "513f40b0ee251859ba80791976ccc3addcfdf1ba",
+                     *       "baseSha": "3e528a8c981cb537b46ee813645a58212a87ac5f",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:01.747938Z",
+                     *       "createdAt": "2026-12-02T16:46:10.596860Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:01.827454Z",
+                     *           "at": "2026-12-02T16:46:10.760535Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -9915,16 +11071,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Load test next sprint",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0002/events",
-                     *         "self": "/api/v1/requests/req-20261201-0002"
+                     *         "events": "/api/v1/requests/req-20261202-0002/events",
+                     *         "self": "/api/v1/requests/req-20261202-0002"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "payments-dev",
-                     *       "planHash": "7aebcbffedf4cef6b095bd7594ab08df7c4f3964ede6f8138b15048c990b9ed3",
+                     *       "planHash": "ecad0e32234d873ac311a76bdc7af53296dddc2ed9b27cc1aef1de96c66b8715",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0002",
+                     *       "requestId": "req-20261202-0002",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -9942,7 +11098,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-01T20:25:01.723746Z"
+                     *       "updatedAt": "2026-12-02T16:46:10.592618Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -10181,9 +11337,9 @@ export interface operations {
                      *       "changes": {
                      *         "clusters/CRC/namespaces/sprint-dev/namespace.yaml": "changed"
                      *       },
-                     *       "etag": "917c7a62361f9e08",
+                     *       "etag": "b381683a25018d57",
                      *       "files": {
-                     *         "clusters/CRC/namespaces/sprint-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: sprint-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/env: dev\n    cmapi.net/expiry: managed\n    cmapi.net/managed: 'true'\n    cmapi.net/requested-by-user: ola\n    cmapi.net/tier: small\n    cmapi.net/cost-center: cc-4410\n    cmapi.net/team: payments\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=confirm,ServerSideApply=true\n    cmapi.net/expires-at: '2027-01-04'\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/requested-by: ola@ephico2real.com\n    cmapi.net/team-dl: payments-team@ephico2real.com\n"
+                     *         "clusters/CRC/namespaces/sprint-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: sprint-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/env: dev\n    cmapi.net/expiry: managed\n    cmapi.net/managed: 'true'\n    cmapi.net/requested-by-user: ola\n    cmapi.net/tier: small\n    cmapi.net/cost-center: cc-4410\n    cmapi.net/team: payments\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=confirm,ServerSideApply=true\n    cmapi.net/expires-at: '2027-01-05'\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/requested-by: ola@ephico2real.com\n    cmapi.net/team-dl: payments-team@ephico2real.com\n"
                      *       },
                      *       "findings": [],
                      *       "metadata": null,
@@ -10191,7 +11347,7 @@ export interface operations {
                      *         "annotations": {},
                      *         "labels": {}
                      *       },
-                     *       "planHash": "1f9cb50d801c839f9d81f17c0bdfa248ec47c1aa58de25faff503e675da9a4f6",
+                     *       "planHash": "fadc626af9d673c727b4d6825fb2c4ec3eecc60672f765d465729f0267a73c41",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -10236,14 +11392,14 @@ export interface operations {
                      *         "slots": [],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "3b3ba2a6af35efea9a5eaeeecf241bd6168ace3c",
+                     *       "baseSha": "69f77833597fd6cd3ae4efe27d1699b12197fda3",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:03.522380Z",
+                     *       "createdAt": "2026-12-02T16:46:14.046322Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:03.592054Z",
+                     *           "at": "2026-12-02T16:46:14.204554Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -10260,16 +11416,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Another sprint",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0004/events",
-                     *         "self": "/api/v1/requests/req-20261201-0004"
+                     *         "events": "/api/v1/requests/req-20261202-0004/events",
+                     *         "self": "/api/v1/requests/req-20261202-0004"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "sprint-dev",
-                     *       "planHash": "94647a196d1eadd68a6e7f32e52ece621b84b432d66fe07079e993d28f81f1a4",
+                     *       "planHash": "c5c1f25c2874a52848d0e14495c461ec352b92a107169b0fb2d258228d065a6c",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": "expiration:extend",
-                     *       "requestId": "req-20261201-0004",
+                     *       "requestId": "req-20261202-0004",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -10287,7 +11443,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-01T20:25:03.489993Z"
+                     *       "updatedAt": "2026-12-02T16:46:14.040397Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -10537,7 +11693,7 @@ export interface operations {
                      *       "changes": {
                      *         "clusters/CRC/namespaces/sprint-dev/namespace.yaml": "changed"
                      *       },
-                     *       "etag": "917c7a62361f9e08",
+                     *       "etag": "b381683a25018d57",
                      *       "files": {
                      *         "clusters/CRC/namespaces/sprint-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: sprint-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/env: dev\n    cmapi.net/managed: 'true'\n    cmapi.net/requested-by-user: ola\n    cmapi.net/tier: small\n    cmapi.net/cost-center: cc-4410\n    cmapi.net/team: payments\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=confirm,ServerSideApply=true\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/requested-by: ola@ephico2real.com\n    cmapi.net/team-dl: payments-team@ephico2real.com\n"
                      *       },
@@ -10547,7 +11703,7 @@ export interface operations {
                      *         "annotations": {},
                      *         "labels": {}
                      *       },
-                     *       "planHash": "70bbacf492d9d66211a7592e0a14a89dcac6317e2376b7674bc0ee2f01e6b85f",
+                     *       "planHash": "7b10a17e59c5cce574e0c89056c1915754c42611a521ef02e300a67251f9be25",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -10604,14 +11760,14 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "118f9712ab1e904ebff872ece9a7889929c9ec9f",
+                     *       "baseSha": "4aa1a22db383c3bd13835ac9d54590bcdfc205f7",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:10.685485Z",
+                     *       "createdAt": "2026-12-02T16:46:30.318331Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:10.765133Z",
+                     *           "at": "2026-12-02T16:46:30.515471Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -10628,16 +11784,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "In production use",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0013/events",
-                     *         "self": "/api/v1/requests/req-20261201-0013"
+                     *         "events": "/api/v1/requests/req-20261202-0013/events",
+                     *         "self": "/api/v1/requests/req-20261202-0013"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "sprint-dev",
-                     *       "planHash": "7e351d77c635272d0628a10556f6e2a86b180aac067848e44417651013b36b00",
+                     *       "planHash": "eeb00bc9acc0d08dfdde3b9498a8928e54c46635d09f5c1a6f8059e17f3233f6",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": "expiration:makePermanent",
-                     *       "requestId": "req-20261201-0013",
+                     *       "requestId": "req-20261202-0013",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -10655,7 +11811,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-01T20:25:10.662732Z"
+                     *       "updatedAt": "2026-12-02T16:46:30.318056Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -10848,7 +12004,7 @@ export interface operations {
                 /**
                  * @example {
                  *       "justification": "A load test this sprint",
-                 *       "until": "2026-12-22"
+                 *       "until": "2026-12-23"
                  *     }
                  */
                 "application/json": components["schemas"]["SetBody"];
@@ -10894,9 +12050,9 @@ export interface operations {
                      *       "changes": {
                      *         "clusters/CRC/namespaces/notes-dev/namespace.yaml": "changed"
                      *       },
-                     *       "etag": "fc99df943d89d3a5",
+                     *       "etag": "87220dcd5230fab6",
                      *       "files": {
-                     *         "clusters/CRC/namespaces/notes-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: notes-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/env: dev\n    cmapi.net/expiry: managed\n    cmapi.net/managed: 'true'\n    cmapi.net/requested-by-user: ola\n    cmapi.net/tier: small\n    cmapi.net/cost-center: cc-4410\n    cmapi.net/team: payments\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=confirm,ServerSideApply=true\n    cmapi.net/expires-at: '2026-12-22'\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/requested-by: ola@ephico2real.com\n    cmapi.net/team-dl: payments-team@ephico2real.com\n"
+                     *         "clusters/CRC/namespaces/notes-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: notes-dev\n  labels:\n    cmapi.net/cluster-id: CRC\n    cmapi.net/env: dev\n    cmapi.net/expiry: managed\n    cmapi.net/managed: 'true'\n    cmapi.net/requested-by-user: ola\n    cmapi.net/tier: small\n    cmapi.net/cost-center: cc-4410\n    cmapi.net/team: payments\n  annotations:\n    argocd.argoproj.io/sync-options: Prune=confirm,ServerSideApply=true\n    cmapi.net/expires-at: '2026-12-23'\n    cmapi.net/instance: nonprod\n    cmapi.net/request-id: (planned)\n    cmapi.net/requested-by: ola@ephico2real.com\n    cmapi.net/team-dl: payments-team@ephico2real.com\n"
                      *       },
                      *       "findings": [],
                      *       "metadata": null,
@@ -10904,7 +12060,7 @@ export interface operations {
                      *         "annotations": {},
                      *         "labels": {}
                      *       },
-                     *       "planHash": "9c1158dfa0d79c5c9f0c241dec6a32d5b2a292a37433713da86353035f89f39e",
+                     *       "planHash": "dd8ced7eff3c57f22b61e571486a8eb0a9409e23134d7356f74df05862919601",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -10949,14 +12105,14 @@ export interface operations {
                      *         "slots": [],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "85380e6bca1366873481776a4cf874ccc2217479",
+                     *       "baseSha": "fbfd1285a16c708299518c2b64730f15535c21c6",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:09.698605Z",
+                     *       "createdAt": "2026-12-02T16:46:28.149623Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:09.766741Z",
+                     *           "at": "2026-12-02T16:46:28.299001Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -10973,16 +12129,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "A load test this sprint",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0012/events",
-                     *         "self": "/api/v1/requests/req-20261201-0012"
+                     *         "events": "/api/v1/requests/req-20261202-0012/events",
+                     *         "self": "/api/v1/requests/req-20261202-0012"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "notes-dev",
-                     *       "planHash": "e03939885c418d98170f15ddf95c7ff62ccfa9557329000845f1b4171c55cc30",
+                     *       "planHash": "dc0caa4d6408662fb6c1aa27f5685b812c4e44f26e11e6cbd7617c4e2b12e2de",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": "expiration:set",
-                     *       "requestId": "req-20261201-0012",
+                     *       "requestId": "req-20261202-0012",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -11000,7 +12156,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-01T20:25:09.665473Z"
+                     *       "updatedAt": "2026-12-02T16:46:28.130077Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -11557,7 +12713,7 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "1bb5c6695e0a66c5f82a3628e48b0fd91e38c19b",
+                     *       "baseSha": "dd626fcc085426001549ca17a983c687530f6718",
                      *       "beyondTier": {
                      *         "approvals": [
                      *           {
@@ -11575,11 +12731,11 @@ export interface operations {
                      *         ]
                      *       },
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:14.441326Z",
+                     *       "createdAt": "2026-12-02T16:46:42.124338Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:14.466800Z",
+                     *           "at": "2026-12-02T16:46:42.178992Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 3)]",
@@ -11595,16 +12751,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Bring abc-rnd under cmapi",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0016/events",
-                     *         "self": "/api/v1/requests/req-20261201-0016"
+                     *         "events": "/api/v1/requests/req-20261202-0016/events",
+                     *         "self": "/api/v1/requests/req-20261202-0016"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "abc-rnd",
-                     *       "planHash": "49c73db929d9a990a0acdf6bd9c262076939964693858d51f17c7de254db4939",
+                     *       "planHash": "fc3eb2f9427c3d543b0398048bb75a69be9c8173133e7ab215fa904a0fe99083",
                      *       "plugin": "adoption",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0016",
+                     *       "requestId": "req-20261202-0016",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -11622,7 +12778,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-01T20:25:14.364591Z"
+                     *       "updatedAt": "2026-12-02T16:46:42.019293Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -11784,7 +12940,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-01T20:24:59.242227Z",
+                     *       "checkedAt": "2026-12-02T16:46:04.812731Z",
                      *       "clusterId": "CRC",
                      *       "environment": "dev",
                      *       "findingDetails": [],
@@ -11793,11 +12949,11 @@ export interface operations {
                      *       "labels": {
                      *         "region": "us-central"
                      *       },
-                     *       "lastProbeAt": "2026-12-01T20:24:59.242227Z",
+                     *       "lastProbeAt": "2026-12-02T16:46:04.812731Z",
                      *       "secretName": "cmapi-cluster-crc",
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-01T20:24:58.143725Z",
+                     *       "statusSince": "2026-12-02T16:46:02.187013Z",
                      *       "tokenExpiresAt": null,
                      *       "trust": {
                      *         "downgrade": false,
@@ -12174,11 +13330,11 @@ export interface operations {
                      *           ],
                      *           "app": null,
                      *           "clusterId": "CRC",
-                     *           "created": "2026-12-01",
+                     *           "created": "2026-12-02",
                      *           "daysLeft": 21,
                      *           "env": "dev",
-                     *           "expiresAt": "2026-12-22",
-                     *           "graceEnds": "2026-12-29",
+                     *           "expiresAt": "2026-12-23",
+                     *           "graceEnds": "2026-12-30",
                      *           "lifetimeDays": 21,
                      *           "name": "notes-dev",
                      *           "noticesSent": 0,
@@ -12193,15 +13349,15 @@ export interface operations {
                      *           ],
                      *           "app": null,
                      *           "clusterId": "CRC",
-                     *           "created": "2026-12-01",
+                     *           "created": "2026-12-02",
                      *           "daysLeft": 27,
                      *           "env": "dev",
-                     *           "expiresAt": "2026-12-28",
-                     *           "graceEnds": "2027-01-04",
+                     *           "expiresAt": "2026-12-29",
+                     *           "graceEnds": "2027-01-05",
                      *           "lifetimeDays": 27,
                      *           "name": "sprint-dev",
                      *           "noticesSent": 0,
-                     *           "openRequest": "req-20261201-0013",
+                     *           "openRequest": "req-20261202-0013",
                      *           "state": "active",
                      *           "team": "payments"
                      *         },
@@ -12211,7 +13367,7 @@ export interface operations {
                      *           ],
                      *           "app": null,
                      *           "clusterId": "CRC",
-                     *           "created": "2026-12-01",
+                     *           "created": "2026-12-02",
                      *           "daysLeft": null,
                      *           "env": "dev",
                      *           "expiresAt": null,
@@ -12249,7 +13405,7 @@ export interface operations {
                      *           ]
                      *         }
                      *       },
-                     *       "today": "2026-12-01"
+                     *       "today": "2026-12-02"
                      *     }
                      */
                     "application/json": components["schemas"]["ExpirationPage"];
@@ -12861,10 +14017,10 @@ export interface operations {
                      *           ],
                      *           "finishedAt": null,
                      *           "links": {
-                     *             "cancel": "/api/v1/operations/op-20261201-d3403b4f:cancel",
-                     *             "self": "/api/v1/operations/op-20261201-d3403b4f"
+                     *             "cancel": "/api/v1/operations/op-20261202-9d4c9e4a:cancel",
+                     *             "self": "/api/v1/operations/op-20261202-9d4c9e4a"
                      *           },
-                     *           "operationId": "op-20261201-d3403b4f",
+                     *           "operationId": "op-20261202-9d4c9e4a",
                      *           "parameters": {
                      *             "batchSize": 20,
                      *             "environments": [
@@ -12881,8 +14037,8 @@ export interface operations {
                      *             },
                      *             "total": 1
                      *           },
-                     *           "runName": "op-20261201-d3403b4f",
-                     *           "startedAt": "2026-12-01T20:25:14.670889Z",
+                     *           "runName": "op-20261202-9d4c9e4a",
+                     *           "startedAt": "2026-12-02T16:46:43.217456Z",
                      *           "startedBy": "opal",
                      *           "template": "tiers-rerender"
                      *         }
@@ -13030,10 +14186,10 @@ export interface operations {
                      *       ],
                      *       "finishedAt": null,
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261201-d3403b4f:cancel",
-                     *         "self": "/api/v1/operations/op-20261201-d3403b4f"
+                     *         "cancel": "/api/v1/operations/op-20261202-9d4c9e4a:cancel",
+                     *         "self": "/api/v1/operations/op-20261202-9d4c9e4a"
                      *       },
-                     *       "operationId": "op-20261201-d3403b4f",
+                     *       "operationId": "op-20261202-9d4c9e4a",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -13051,8 +14207,8 @@ export interface operations {
                      *         "total": 1
                      *       },
                      *       "report": null,
-                     *       "runName": "op-20261201-d3403b4f",
-                     *       "startedAt": "2026-12-01T20:25:14.670889Z",
+                     *       "runName": "op-20261202-9d4c9e4a",
+                     *       "startedAt": "2026-12-02T16:46:43.217456Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
@@ -13063,7 +14219,7 @@ export interface operations {
                      *           "lastError": null,
                      *           "outputs": null,
                      *           "phase": "Running",
-                     *           "startedAt": "2026-12-01T20:25:14.618822Z",
+                     *           "startedAt": "2026-12-02T16:46:43.209474Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -13216,18 +14372,18 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "cancelRequestedAt": "2026-12-01T20:25:14.814500Z",
+                     *       "cancelRequestedAt": "2026-12-02T16:46:43.504793Z",
                      *       "cancelRequestedBy": "opal",
                      *       "engine": "builtin",
                      *       "environments": [
                      *         "dev"
                      *       ],
-                     *       "finishedAt": "2026-12-01T20:25:15.066642Z",
+                     *       "finishedAt": "2026-12-02T16:46:43.948929Z",
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261201-d3403b4f:cancel",
-                     *         "self": "/api/v1/operations/op-20261201-d3403b4f"
+                     *         "cancel": "/api/v1/operations/op-20261202-9d4c9e4a:cancel",
+                     *         "self": "/api/v1/operations/op-20261202-9d4c9e4a"
                      *       },
-                     *       "operationId": "op-20261201-d3403b4f",
+                     *       "operationId": "op-20261202-9d4c9e4a",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -13255,21 +14411,21 @@ export interface operations {
                      *           }
                      *         ]
                      *       },
-                     *       "runName": "op-20261201-d3403b4f",
-                     *       "startedAt": "2026-12-01T20:25:14.670889Z",
+                     *       "runName": "op-20261202-9d4c9e4a",
+                     *       "startedAt": "2026-12-02T16:46:43.217456Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
                      *           "attempts": 0,
                      *           "clusterId": "",
-                     *           "finishedAt": "2026-12-01T20:25:15.042804Z",
+                     *           "finishedAt": "2026-12-02T16:46:43.919007Z",
                      *           "item": "",
                      *           "lastError": null,
                      *           "outputs": {
                      *             "note": "stopped by opal"
                      *           },
                      *           "phase": "Stopped",
-                     *           "startedAt": "2026-12-01T20:25:14.618822Z",
+                     *           "startedAt": "2026-12-02T16:46:43.209474Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -13383,7 +14539,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "cancelRequestedAt": "2026-12-01T20:25:14.814500Z",
+                     *       "cancelRequestedAt": "2026-12-02T16:46:43.504793Z",
                      *       "cancelRequestedBy": "opal",
                      *       "engine": "builtin",
                      *       "environments": [
@@ -13391,10 +14547,10 @@ export interface operations {
                      *       ],
                      *       "finishedAt": null,
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261201-d3403b4f:cancel",
-                     *         "self": "/api/v1/operations/op-20261201-d3403b4f"
+                     *         "cancel": "/api/v1/operations/op-20261202-9d4c9e4a:cancel",
+                     *         "self": "/api/v1/operations/op-20261202-9d4c9e4a"
                      *       },
-                     *       "operationId": "op-20261201-d3403b4f",
+                     *       "operationId": "op-20261202-9d4c9e4a",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -13412,8 +14568,8 @@ export interface operations {
                      *         "total": 1
                      *       },
                      *       "report": null,
-                     *       "runName": "op-20261201-d3403b4f",
-                     *       "startedAt": "2026-12-01T20:25:14.670889Z",
+                     *       "runName": "op-20261202-9d4c9e4a",
+                     *       "startedAt": "2026-12-02T16:46:43.217456Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
@@ -13424,7 +14580,7 @@ export interface operations {
                      *           "lastError": null,
                      *           "outputs": null,
                      *           "phase": "Running",
-                     *           "startedAt": "2026-12-01T20:25:14.618822Z",
+                     *           "startedAt": "2026-12-02T16:46:43.209474Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -13544,6 +14700,1285 @@ export interface operations {
             };
         };
     };
+    policies_bundle: {
+        parameters: {
+            query?: {
+                /** @description Only this cluster. */
+                clusterId?: string | null;
+                /** @description Only the clusters of this environment. */
+                env?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The engine and its pinned version, each cluster's bundle against the render, and each policy with its version, its readiness on each cluster and the resources it fails. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "clusters": [
+                     *         {
+                     *           "asOf": "2026-12-02T16:46:35.138713Z",
+                     *           "bundle": {
+                     *             "actionsDiffer": [],
+                     *             "actionsDifferTotal": 0,
+                     *             "current": 31,
+                     *             "differing": [],
+                     *             "expected": 31,
+                     *             "live": 31,
+                     *             "missing": [],
+                     *             "ready": 31
+                     *           },
+                     *           "clusterId": "CRC",
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 1,
+                     *             "pass": 1,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "dropped": 0,
+                     *           "env": "dev",
+                     *           "hashState": "current",
+                     *           "hashes": {
+                     *             "live": "c7869bb7f8936c28454ec8e27b7fc0a100a10c003e2d1ee1a30d79ae537f45f8",
+                     *             "rendered": "c7869bb7f8936c28454ec8e27b7fc0a100a10c003e2d1ee1a30d79ae537f45f8"
+                     *           },
+                     *           "hidden": {
+                     *             "otherPolicies": 0,
+                     *             "stale": 0,
+                     *             "unmanaged": 0
+                     *           },
+                     *           "liveActions": [
+                     *             "Audit",
+                     *             "Warn"
+                     *           ],
+                     *           "mode": "audit",
+                     *           "state": "ok",
+                     *           "stateDetail": null
+                     *         }
+                     *       ],
+                     *       "policies": [
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.default.cpu",
+                     *             "kind": "limit",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "787e7f0f36da9099308831a17835561ac0f87fe00c814e81d6bd90094aaf3e02",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-default-cpu-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.default.cpu",
+                     *             "kind": "limit",
+                     *             "rule": "order"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "e00ad58cf9972e4f9b9c637341a1367135982d6df37ec3d3308fc221c18d3fce",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-default-cpu-order"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.default.memory",
+                     *             "kind": "limit",
+                     *             "rule": "order"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "0163cfa569c29062050dcd1ad78b4c899d9e9f9744df643debe98e6d80ac658d",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-default-me-084635f0"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.default.memory",
+                     *             "kind": "limit",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "ea7c3e7453dbee3aae66964bb00f2955341820e7f10193ea2ac6c06c44cab4b6",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-default-memory-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.defaultRequest.memory",
+                     *             "kind": "limit",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "06ab9f4cb4c9412ebe365b60906c8874f0a95b8eb7bcdbb685fecc2d06b328e9",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-defaultreq-1acccb96"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.defaultRequest.cpu",
+                     *             "kind": "limit",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "abe87e0af3a4fa80bce092d049ef885c86e2d7a93e1c132c10b92136afe1fc80",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-defaultreq-df4ab28d"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.max.cpu",
+                     *             "kind": "limit",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "6982b2a43ca081d363c46177db87b072ec6459f2ea930a178e73510e8f63910b",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-max-cpu-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.max.cpu",
+                     *             "kind": "limit",
+                     *             "rule": "order"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "59fd26092b4796e8778d1efffca01b0dcf1481a6b88c8905d2c28a8c59fb4938",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-max-cpu-order"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.max.memory",
+                     *             "kind": "limit",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "658d22a0a3edf52faf70eda58977a0bfa5a121bffb72cb005cc8cc993a23ac2c",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-max-memory-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "limitRange.container.max.memory",
+                     *             "kind": "limit",
+                     *             "rule": "order"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each LimitRange value of a managed namespace at or below the dev maximum; limits never below requests.",
+                     *           "digest": "102eb30f6be05a4c95a0d1cc709b2a514d627f2ea548608fc0c0bc932e54b2cf",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-limits-dev-limit-limitrange-container-max-memory-order"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/team-dl",
+                     *             "kind": "annotation",
+                     *             "rule": "format"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "2fb106d42528e546596f6855ce374af27ff20016e14a55f14a466c765fb4f5f7",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-annotation-cmapi-net-team-dl-format"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": null,
+                     *             "kind": "annotation",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "b896f368060715fab24b1f7167b5bc55a23dc03f64f335cd5093d3f7d69b870b",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-annotation-other-keys-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": null,
+                     *             "kind": "annotation",
+                     *             "rule": "max-bytes-total"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "ab21a13e524120cbce2275b369923bd8f063dda4de9dbb06cf355581fadaeccf",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-annotation-other-keys-max-bytes-total"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": null,
+                     *             "kind": "annotation",
+                     *             "rule": "max-value-bytes"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "269a1a5635a356d2bc967e02f6e3a31dba37fac80c1a333e345d8e1478141400",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-annotation-other-keys-max-value-bytes"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": null,
+                     *             "kind": "annotation",
+                     *             "rule": "prefix"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "d32e0f80c734a0fc1a69d30fdd883f4acebbca819d7d09f881c0747c2f3112a6",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-annotation-other-keys-prefix"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/app",
+                     *             "kind": "label",
+                     *             "rule": "pattern"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "587e8188e0e7f1221ed63ecdb3d4f3bda4555389233f56d536cd7f15d4762b36",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-app-pattern"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/cluster-id",
+                     *             "kind": "label",
+                     *             "rule": "required"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "04adb53c2f4c4d1c4f3244ee69a7ecb8f85aae61a9605b92974149e183cd714b",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-cluster-id-required"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/cost-center",
+                     *             "kind": "label",
+                     *             "rule": "pattern"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "6eb705146f6fd3b75697c17df4add4eb2bc390fac60dc0985c59bf6c6e4bdd8b",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-cost-center-pattern"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/env",
+                     *             "kind": "label",
+                     *             "rule": "derived"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "4341e908c2d714b1b32705b1d5c52add8aa5008c5cb68ca0bce879862c504a7e",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-env-derived"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/managed",
+                     *             "kind": "label",
+                     *             "rule": "required"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "cbfe199e08b181b97f7f1eb9261ee07b92532985015805f5f28e667c300bcf34",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-managed-required"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/rightsizing",
+                     *             "kind": "label",
+                     *             "rule": "pattern"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "46c0c1f43fd1d792c8eb600ca9e13e9999bfab4af0c549eee266a8654335e39d",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-rightsizing-pattern"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "cmapi.net/team",
+                     *             "kind": "label",
+                     *             "rule": "pattern"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "0077b6302d7283ab1d8353221d64d524d91a2315bf412ab70b5a09db6034320d",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-cmapi-net-team-pattern"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": null,
+                     *             "kind": "label",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 1,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "1cee1e644bbfdf8aad1994c57a908659b94a65118ee985a9469f5e9466b0e9d8",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-other-keys-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": null,
+                     *             "kind": "label",
+                     *             "rule": "prefix"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 1,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "The labels and annotations that metadata-keys.yaml requires of a managed namespace in dev.",
+                     *           "digest": "5a55146c2963e72635aa0435237ca8a029b55b8208addef8a76a85857390fe2b",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [
+                     *             {
+                     *               "clusterId": "CRC",
+                     *               "message": "the label keys other.example/x are not declared in metadata-keys.yaml, and are outside extraLabels.allowOther.prefixes",
+                     *               "namespace": "payments-dev",
+                     *               "observedAt": "2026-11-17T13:41:10Z",
+                     *               "resource": {
+                     *                 "apiVersion": "v1",
+                     *                 "kind": "Namespace",
+                     *                 "name": "payments-dev"
+                     *               },
+                     *               "result": "fail"
+                     *             }
+                     *           ],
+                     *           "failingTotal": 1,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-metadata-dev-label-other-keys-prefix"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "persistentvolumeclaims",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "d63ad202fb053c0e4b0c1c5ced2a05b4e8cc6b4fd6ec7b534b63fb5528d43853",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-persistentvolumeclaims-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "pods",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "d66cd7df8ba4fc1dda5b736ecfd8d94197daafa5576d56f8a5f4acd18038b5be",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-pods-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "requests.cpu",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "767d79d86512fd5bbfed4eade56793e4e883c0cd01a98bd0b8b6fc75479727f6",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-requests-cpu-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "requests.memory",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "f9b01875c098e99bcd06590f955dc6e09f20cca2500eb51c9eb30f1bc7334843",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-requests-memory-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "requests.storage",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "dd2883dd2518aee4a41dfcbb735411aa2ae5863dfc6c9d569e7eb262156a0143",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-requests-storage-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "services.loadbalancers",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "f9b2154ae4bfffa6d18e55b718f85e007697c4af0c07fabae9a57771151beddb",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-services-loadbalancers-max"
+                     *         },
+                     *         {
+                     *           "check": {
+                     *             "key": "services.nodeports",
+                     *             "kind": "quota",
+                     *             "rule": "max"
+                     *           },
+                     *           "clusters": [
+                     *             {
+                     *               "actions": [
+                     *                 "Audit",
+                     *                 "Warn"
+                     *               ],
+                     *               "clusterId": "CRC",
+                     *               "current": true,
+                     *               "live": true,
+                     *               "ready": true
+                     *             }
+                     *           ],
+                     *           "counts": {
+                     *             "error": 0,
+                     *             "fail": 0,
+                     *             "pass": 0,
+                     *             "skip": 0,
+                     *             "warn": 0
+                     *           },
+                     *           "description": "Each ResourceQuota key of a managed namespace at or below the dev maximum of tiers.yaml.",
+                     *           "digest": "0b453fe2b01a9b057d15691c43c0a35205418464b9c54bde04ab39cf7fc6d387",
+                     *           "environments": [
+                     *             "dev"
+                     *           ],
+                     *           "failing": [],
+                     *           "failingTotal": 0,
+                     *           "generated": true,
+                     *           "kind": "ValidatingPolicy",
+                     *           "name": "cmapi-quota-dev-quota-services-nodeports-max"
+                     *         }
+                     *       ],
+                     *       "policy": {
+                     *         "engine": "kyverno",
+                     *         "environments": {
+                     *           "dev": "audit",
+                     *           "rnd": "audit"
+                     *         },
+                     *         "kyvernoVersion": null
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["PolicyBundlePage"];
+                };
+            };
+            /**
+             * @description No token, or the token is not valid.
+             *
+             *     Codes: `unauthenticated`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The caller may not do this, or not in this environment.
+             *
+             *     Codes: `forbidden`.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
+             *
+             *     Codes: `validation-failed`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.
+             *
+             *     Codes: `rate-limited`.
+             */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `idp-unavailable`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     policies_rejections: {
         parameters: {
             query?: {
@@ -13582,7 +16017,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "from": "2026-11-24T20:25:10.939073Z",
+                     *       "from": "2026-11-25T16:46:35.389448Z",
                      *       "items": [
                      *         {
                      *           "action": "create",
@@ -13601,9 +16036,9 @@ export interface operations {
                      *               "source": "cmapi"
                      *             }
                      *           ],
-                     *           "firstAt": "2026-12-01T20:25:08.193882Z",
+                     *           "firstAt": "2026-12-02T16:46:25.315771Z",
                      *           "id": "rej-2",
-                     *           "lastAt": "2026-12-01T20:25:08.193882Z",
+                     *           "lastAt": "2026-12-02T16:46:25.315771Z",
                      *           "namespace": "kube-tools",
                      *           "outcome": "refused",
                      *           "plugin": "namespaces",
@@ -13621,7 +16056,7 @@ export interface operations {
                      *           "findings": [
                      *             {
                      *               "kyvernoRule": null,
-                     *               "message": "the head moved from b55bd8bf to 4fcf717e after the pull request was opened",
+                     *               "message": "the head moved from 1c9fe244 to 47caa12f after the pull request was opened",
                      *               "path": null,
                      *               "policy": "cmapi-check",
                      *               "rule": null,
@@ -13629,14 +16064,14 @@ export interface operations {
                      *               "source": "cmapi"
                      *             }
                      *           ],
-                     *           "firstAt": "2026-12-01T20:25:05.206803Z",
+                     *           "firstAt": "2026-12-02T16:46:17.879554Z",
                      *           "id": "rej-1",
-                     *           "lastAt": "2026-12-01T20:25:05.206803Z",
+                     *           "lastAt": "2026-12-02T16:46:17.879554Z",
                      *           "namespace": "search-dev",
                      *           "outcome": "refused",
                      *           "plugin": "namespaces",
                      *           "problem": null,
-                     *           "requestId": "req-20261201-0007",
+                     *           "requestId": "req-20261202-0007",
                      *           "stage": "ci",
                      *           "username": "ola"
                      *         }
@@ -13780,7 +16215,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-01T20:25:10.809838Z",
+                     *           "asOf": "2026-12-02T16:46:35.138713Z",
                      *           "bundle": {
                      *             "actionsDiffer": [],
                      *             "actionsDifferTotal": 0,
@@ -15071,14 +17506,14 @@ export interface operations {
                      *             ],
                      *             "timeoutHours": 8
                      *           },
-                     *           "baseSha": "513f40b0ee251859ba80791976ccc3addcfdf1ba",
+                     *           "baseSha": "3e528a8c981cb537b46ee813645a58212a87ac5f",
                      *           "beyondTier": null,
                      *           "clusterId": "CRC",
-                     *           "createdAt": "2026-12-01T20:25:01.747938Z",
+                     *           "createdAt": "2026-12-02T16:46:10.596860Z",
                      *           "env": "dev",
                      *           "events": [
                      *             {
-                     *               "at": "2026-12-01T20:25:01.827454Z",
+                     *               "at": "2026-12-02T16:46:10.760535Z",
                      *               "by": "ola",
                      *               "event": "plan_needs_approval",
                      *               "note": "waiting for [('approver-platform', 1)]",
@@ -15095,16 +17530,16 @@ export interface operations {
                      *           "instance": "nonprod",
                      *           "justification": "Load test next sprint",
                      *           "links": {
-                     *             "events": "/api/v1/requests/req-20261201-0002/events",
-                     *             "self": "/api/v1/requests/req-20261201-0002"
+                     *             "events": "/api/v1/requests/req-20261202-0002/events",
+                     *             "self": "/api/v1/requests/req-20261202-0002"
                      *           },
                      *           "mergeSha": null,
                      *           "namespace": "payments-dev",
-                     *           "planHash": "7aebcbffedf4cef6b095bd7594ab08df7c4f3964ede6f8138b15048c990b9ed3",
+                     *           "planHash": "ecad0e32234d873ac311a76bdc7af53296dddc2ed9b27cc1aef1de96c66b8715",
                      *           "plugin": "namespaces",
                      *           "pr": null,
                      *           "reason": null,
-                     *           "requestId": "req-20261201-0002",
+                     *           "requestId": "req-20261202-0002",
                      *           "requester": {
                      *             "automated": false,
                      *             "requester": {
@@ -15122,7 +17557,7 @@ export interface operations {
                      *             "submittedByClient": null
                      *           },
                      *           "status": "pending_approval",
-                     *           "updatedAt": "2026-12-01T20:25:01.723746Z"
+                     *           "updatedAt": "2026-12-02T16:46:10.592618Z"
                      *         }
                      *       ],
                      *       "letters": {
@@ -15263,67 +17698,67 @@ export interface operations {
                      *       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:00.203479Z",
+                     *       "createdAt": "2026-12-02T16:46:06.510842Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:00.254772Z",
+                     *           "at": "2026-12-02T16:46:06.854907Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.355818Z",
+                     *           "at": "2026-12-02T16:46:07.291721Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
-                     *           "note": "cmapi/CRC/req-20261201-0001 at 513f40b0 on aaaaaaaa (created)",
+                     *           "note": "cmapi/CRC/req-20261202-0001 at 3e528a8c on aaaaaaaa (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.422281Z",
+                     *           "at": "2026-12-02T16:46:07.525519Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
-                     *           "note": "cmapi/CRC/req-20261201-0001 #1",
+                     *           "note": "cmapi/CRC/req-20261202-0001 #1",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.464031Z",
+                     *           "at": "2026-12-02T16:46:07.689447Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.571832Z",
+                     *           "at": "2026-12-02T16:46:07.948657Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "apply_started",
-                     *           "note": "applying 513f40b0 before the merge",
+                     *           "note": "applying 3e528a8c before the merge",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.634464Z",
+                     *           "at": "2026-12-02T16:46:08.244568Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "applied",
-                     *           "note": "5 objects from cmapi/CRC/req-20261201-0001 at 513f40b0, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
+                     *           "note": "5 objects from cmapi/CRC/req-20261202-0001 at 3e528a8c, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.681477Z",
+                     *           "at": "2026-12-02T16:46:08.419017Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
-                     *           "note": "merged 513f40b0; the folder at it is the plan's",
+                     *           "note": "merged 3e528a8c; the folder at it is the plan's",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.693787Z",
+                     *           "at": "2026-12-02T16:46:08.461936Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
-                     *           "note": "merged 513f40b0",
+                     *           "note": "merged 3e528a8c",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.710375Z",
+                     *           "at": "2026-12-02T16:46:08.534688Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "synced",
                      *           "note": "applied and confirmed by a read before the merge",
@@ -15340,22 +17775,22 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Payments service dev namespace",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0001/events",
+                     *         "events": "/api/v1/requests/req-20261202-0001/events",
                      *         "pr": "https://git.test/pulls/1",
-                     *         "self": "/api/v1/requests/req-20261201-0001"
+                     *         "self": "/api/v1/requests/req-20261202-0001"
                      *       },
-                     *       "mergeSha": "513f40b0",
+                     *       "mergeSha": "3e528a8c",
                      *       "namespace": "payments-dev",
-                     *       "planHash": "4e9af3fc1f212f0387b6958adccca82242cc53b7fd67192be64529da18a31563",
+                     *       "planHash": "db21e7a928cb0b9802c130fc3a2a95a1be9a516bbf118104e71c72127c8688d3",
                      *       "plugin": "namespaces",
                      *       "pr": {
-                     *         "branch": "cmapi/CRC/req-20261201-0001",
-                     *         "head": "513f40b0",
+                     *         "branch": "cmapi/CRC/req-20261202-0001",
+                     *         "head": "3e528a8c",
                      *         "number": 1,
                      *         "url": "https://git.test/pulls/1"
                      *       },
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0001",
+                     *       "requestId": "req-20261202-0001",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -15373,7 +17808,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "synced",
-                     *       "updatedAt": "2026-12-01T20:25:00.606567Z"
+                     *       "updatedAt": "2026-12-02T16:46:08.346645Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -15484,8 +17919,8 @@ export interface operations {
                     /**
                      * @example {
                      *       "approved": true,
-                     *       "planHash": "4e9af3fc1f212f0387b6958adccca82242cc53b7fd67192be64529da18a31563",
-                     *       "requestId": "req-20261201-0001",
+                     *       "planHash": "db21e7a928cb0b9802c130fc3a2a95a1be9a516bbf118104e71c72127c8688d3",
+                     *       "requestId": "req-20261202-0001",
                      *       "status": "synced"
                      *     }
                      */
@@ -15598,70 +18033,70 @@ export interface operations {
                      * @example {
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:00.254772Z",
+                     *           "at": "2026-12-02T16:46:06.854907Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.355818Z",
+                     *           "at": "2026-12-02T16:46:07.291721Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
-                     *           "note": "cmapi/CRC/req-20261201-0001 at 513f40b0 on aaaaaaaa (created)",
+                     *           "note": "cmapi/CRC/req-20261202-0001 at 3e528a8c on aaaaaaaa (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.422281Z",
+                     *           "at": "2026-12-02T16:46:07.525519Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
-                     *           "note": "cmapi/CRC/req-20261201-0001 #1",
+                     *           "note": "cmapi/CRC/req-20261202-0001 #1",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.464031Z",
+                     *           "at": "2026-12-02T16:46:07.689447Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.571832Z",
+                     *           "at": "2026-12-02T16:46:07.948657Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "apply_started",
-                     *           "note": "applying 513f40b0 before the merge",
+                     *           "note": "applying 3e528a8c before the merge",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.634464Z",
+                     *           "at": "2026-12-02T16:46:08.244568Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "applied",
-                     *           "note": "5 objects from cmapi/CRC/req-20261201-0001 at 513f40b0, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
+                     *           "note": "5 objects from cmapi/CRC/req-20261202-0001 at 3e528a8c, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.681477Z",
+                     *           "at": "2026-12-02T16:46:08.419017Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
-                     *           "note": "merged 513f40b0; the folder at it is the plan's",
+                     *           "note": "merged 3e528a8c; the folder at it is the plan's",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.693787Z",
+                     *           "at": "2026-12-02T16:46:08.461936Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
-                     *           "note": "merged 513f40b0",
+                     *           "note": "merged 3e528a8c",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:00.710375Z",
+                     *           "at": "2026-12-02T16:46:08.534688Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "synced",
                      *           "note": "applied and confirmed by a read before the merge",
                      *           "status": "synced"
                      *         }
                      *       ],
-                     *       "requestId": "req-20261201-0001",
+                     *       "requestId": "req-20261202-0001",
                      *       "status": "synced"
                      *     }
                      */
@@ -15785,7 +18220,7 @@ export interface operations {
                      *       "approval": {
                      *         "approvals": [
                      *           {
-                     *             "at": "2026-12-01T20:25:02.086854Z",
+                     *             "at": "2026-12-02T16:46:11.177947Z",
                      *             "comment": "sizing reviewed",
                      *             "relayedBy": null,
                      *             "sub": "sub-amy",
@@ -15810,28 +18245,28 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "513f40b0ee251859ba80791976ccc3addcfdf1ba",
+                     *       "baseSha": "3e528a8c981cb537b46ee813645a58212a87ac5f",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:01.747938Z",
+                     *       "createdAt": "2026-12-02T16:46:10.596860Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:01.827454Z",
+                     *           "at": "2026-12-02T16:46:10.760535Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:02.130009Z",
+                     *           "at": "2026-12-02T16:46:11.220880Z",
                      *           "by": "amy",
                      *           "event": "approval",
                      *           "note": "sizing reviewed",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:02.162448Z",
+                     *           "at": "2026-12-02T16:46:11.263225Z",
                      *           "by": "amy",
                      *           "event": "approved",
                      *           "note": "approval count met",
@@ -15848,16 +18283,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Load test next sprint",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0002/events",
-                     *         "self": "/api/v1/requests/req-20261201-0002"
+                     *         "events": "/api/v1/requests/req-20261202-0002/events",
+                     *         "self": "/api/v1/requests/req-20261202-0002"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "payments-dev",
-                     *       "planHash": "7aebcbffedf4cef6b095bd7594ab08df7c4f3964ede6f8138b15048c990b9ed3",
+                     *       "planHash": "ecad0e32234d873ac311a76bdc7af53296dddc2ed9b27cc1aef1de96c66b8715",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0002",
+                     *       "requestId": "req-20261202-0002",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -15875,7 +18310,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-01T20:25:02.050345Z"
+                     *       "updatedAt": "2026-12-02T16:46:11.093009Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -16049,21 +18484,21 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "83b21b94320da709588a8b93c9604382b55d9b9d",
+                     *       "baseSha": "eef86b76d41fb92972be0eecd78773166100d4cc",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:04.145899Z",
+                     *       "createdAt": "2026-12-02T16:46:15.464460Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:04.183348Z",
+                     *           "at": "2026-12-02T16:46:15.550000Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:04.555583Z",
+                     *           "at": "2026-12-02T16:46:16.425852Z",
                      *           "by": "ola",
                      *           "event": "cancel",
                      *           "note": "",
@@ -16080,16 +18515,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Payments service dev namespace",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0005/events",
-                     *         "self": "/api/v1/requests/req-20261201-0005"
+                     *         "events": "/api/v1/requests/req-20261202-0005/events",
+                     *         "self": "/api/v1/requests/req-20261202-0005"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "ledger-dev",
-                     *       "planHash": "ce7e669a03e55261cb76f1ec4054133e9985c1ab51a26c1edf7bfb18ea4bf918",
+                     *       "planHash": "e44ada144281754ced961a5f8026f8e264fae1af54a0b9711b106f684d9c8175",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0005",
+                     *       "requestId": "req-20261202-0005",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -16107,7 +18542,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "cancelled",
-                     *       "updatedAt": "2026-12-01T20:25:04.451783Z"
+                     *       "updatedAt": "2026-12-02T16:46:16.256535Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -16277,21 +18712,21 @@ export interface operations {
                      *         ],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "83b21b94320da709588a8b93c9604382b55d9b9d",
+                     *       "baseSha": "eef86b76d41fb92972be0eecd78773166100d4cc",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:04.318574Z",
+                     *       "createdAt": "2026-12-02T16:46:15.962476Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:04.348714Z",
+                     *           "at": "2026-12-02T16:46:16.013000Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:04.457142Z",
+                     *           "at": "2026-12-02T16:46:16.238118Z",
                      *           "by": "amy",
                      *           "event": "rejected",
                      *           "note": "Use the medium tier",
@@ -16308,16 +18743,16 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Payments service dev namespace",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0006/events",
-                     *         "self": "/api/v1/requests/req-20261201-0006"
+                     *         "events": "/api/v1/requests/req-20261202-0006/events",
+                     *         "self": "/api/v1/requests/req-20261202-0006"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "billing-dev",
-                     *       "planHash": "2dc6e0f17a140f4c9b54f8ba3f3438767816ea38ea0e7288d30ad08d61977635",
+                     *       "planHash": "a449c8492618581af80559195c4ca962750599e5ac53bafb2c99afd8d60ac666",
                      *       "plugin": "namespaces",
                      *       "pr": null,
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0006",
+                     *       "requestId": "req-20261202-0006",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -16335,7 +18770,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "rejected",
-                     *       "updatedAt": "2026-12-01T20:25:04.353565Z"
+                     *       "updatedAt": "2026-12-02T16:46:16.065900Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -16499,70 +18934,70 @@ export interface operations {
                      *         "slots": [],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "83b21b94320da709588a8b93c9604382b55d9b9d",
+                     *       "baseSha": "eef86b76d41fb92972be0eecd78773166100d4cc",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:04.970871Z",
+                     *       "createdAt": "2026-12-02T16:46:17.222377Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:05.007571Z",
+                     *           "at": "2026-12-02T16:46:17.436434Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.066845Z",
+                     *           "at": "2026-12-02T16:46:17.591145Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
-                     *           "note": "cmapi/CRC/req-20261201-0007 at b55bd8bf on 83b21b94 (created)",
+                     *           "note": "cmapi/CRC/req-20261202-0007 at 1c9fe244 on eef86b76 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.109933Z",
+                     *           "at": "2026-12-02T16:46:17.687775Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
-                     *           "note": "cmapi/CRC/req-20261201-0007 #5",
+                     *           "note": "cmapi/CRC/req-20261202-0007 #5",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.215428Z",
+                     *           "at": "2026-12-02T16:46:17.907489Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: fail",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.233994Z",
+                     *           "at": "2026-12-02T16:46:18.019582Z",
                      *           "by": "ci",
                      *           "event": "head_moved",
-                     *           "note": "PR head moved from b55bd8bf to 4fcf717e after approval",
+                     *           "note": "PR head moved from 1c9fe244 to 47caa12f after approval",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.249698Z",
+                     *           "at": "2026-12-02T16:46:18.071849Z",
                      *           "by": "ci",
                      *           "event": "pr_failed",
                      *           "note": "checks failed",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.249775Z",
+                     *           "at": "2026-12-02T16:46:18.072017Z",
                      *           "by": "worker",
                      *           "event": "pr_closed",
                      *           "note": "#5: its checks failed; the request is failed and may be retried",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.288161Z",
+                     *           "at": "2026-12-02T16:46:18.171724Z",
                      *           "by": "worker",
                      *           "event": "branch_deleted",
-                     *           "note": "cmapi/CRC/req-20261201-0007 at 4fcf717e",
+                     *           "note": "cmapi/CRC/req-20261202-0007 at 47caa12f",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:05.386470Z",
+                     *           "at": "2026-12-02T16:46:18.392098Z",
                      *           "by": "opal",
                      *           "event": "retry",
                      *           "note": "retry requested",
@@ -16579,22 +19014,22 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Payments service dev namespace",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0007/events",
+                     *         "events": "/api/v1/requests/req-20261202-0007/events",
                      *         "pr": "https://git.test/pulls/5",
-                     *         "self": "/api/v1/requests/req-20261201-0007"
+                     *         "self": "/api/v1/requests/req-20261202-0007"
                      *       },
                      *       "mergeSha": null,
                      *       "namespace": "search-dev",
-                     *       "planHash": "9e54f6892405d065608268e425a03e3a4ffcbf02c1d0465424fc7f3a06a65833",
+                     *       "planHash": "001779ecc33f8175c5e274f94e3963467fbc4862a0f644519b98f5f2355c45ae",
                      *       "plugin": "namespaces",
                      *       "pr": {
-                     *         "branch": "cmapi/CRC/req-20261201-0007",
-                     *         "head": "b55bd8bf",
+                     *         "branch": "cmapi/CRC/req-20261202-0007",
+                     *         "head": "1c9fe244",
                      *         "number": 5,
                      *         "url": "https://git.test/pulls/5"
                      *       },
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0007",
+                     *       "requestId": "req-20261202-0007",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -16612,7 +19047,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-01T20:25:05.284132Z"
+                     *       "updatedAt": "2026-12-02T16:46:18.228584Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -16763,63 +19198,70 @@ export interface operations {
                      *         "slots": [],
                      *         "timeoutHours": 8
                      *       },
-                     *       "baseSha": "83b21b94320da709588a8b93c9604382b55d9b9d",
+                     *       "baseSha": "eef86b76d41fb92972be0eecd78773166100d4cc",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-01T20:25:06.758037Z",
+                     *       "createdAt": "2026-12-02T16:46:21.894943Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-01T20:25:06.784632Z",
+                     *           "at": "2026-12-02T16:46:21.963342Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.847741Z",
+                     *           "at": "2026-12-02T16:46:22.603458Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
-                     *           "note": "cmapi/CRC/req-20261201-0009 at 8064bee2 on 83b21b94 (created)",
+                     *           "note": "cmapi/CRC/req-20261202-0009 at e40b0529 on eef86b76 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.900732Z",
+                     *           "at": "2026-12-02T16:46:22.704824Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
-                     *           "note": "cmapi/CRC/req-20261201-0009 #8",
+                     *           "note": "cmapi/CRC/req-20261202-0009 #8",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.943707Z",
+                     *           "at": "2026-12-02T16:46:22.782757Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.983541Z",
-                     *           "by": "worker",
-                     *           "event": "merge_verified",
-                     *           "note": "merged 8064bee2; the folder at it is the plan's",
+                     *           "at": "2026-12-02T16:46:22.844854Z",
+                     *           "by": "cmapi-bot",
+                     *           "event": "merge_started",
+                     *           "note": "merging e40b0529 into main",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:06.993824Z",
+                     *           "at": "2026-12-02T16:46:22.870463Z",
+                     *           "by": "worker",
+                     *           "event": "merge_verified",
+                     *           "note": "merged e40b0529; the folder at it is the plan's",
+                     *           "status": "pr_open"
+                     *         },
+                     *         {
+                     *           "at": "2026-12-02T16:46:22.890127Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
-                     *           "note": "merged 8064bee2",
+                     *           "note": "merged e40b0529",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:07.044088Z",
+                     *           "at": "2026-12-02T16:46:23.130536Z",
                      *           "by": "worker",
                      *           "event": "sync_timeout",
                      *           "note": "orders-dev exists on the cluster and cmapi does not manage it; nothing applied",
                      *           "status": "sync_failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-01T20:25:07.279022Z",
+                     *           "at": "2026-12-02T16:46:23.519175Z",
                      *           "by": "opal",
                      *           "event": "revert_requested",
                      *           "note": "",
@@ -16836,22 +19278,22 @@ export interface operations {
                      *       "instance": "nonprod",
                      *       "justification": "Payments service dev namespace",
                      *       "links": {
-                     *         "events": "/api/v1/requests/req-20261201-0009/events",
+                     *         "events": "/api/v1/requests/req-20261202-0009/events",
                      *         "pr": "https://git.test/pulls/8",
-                     *         "self": "/api/v1/requests/req-20261201-0009"
+                     *         "self": "/api/v1/requests/req-20261202-0009"
                      *       },
-                     *       "mergeSha": "8064bee2",
+                     *       "mergeSha": "e40b0529",
                      *       "namespace": "orders-dev",
-                     *       "planHash": "4b5e5a0bd420f5925cbcfcc96fecca8e8fc2c4ccd0a7f579ffa057a49b37af02",
+                     *       "planHash": "ac10381de1524f9b06e8180624af078952a70ff71e623d8eeafc58054ce15180",
                      *       "plugin": "namespaces",
                      *       "pr": {
-                     *         "branch": "cmapi/CRC/req-20261201-0009",
-                     *         "head": "8064bee2",
+                     *         "branch": "cmapi/CRC/req-20261202-0009",
+                     *         "head": "e40b0529",
                      *         "number": 8,
                      *         "url": "https://git.test/pulls/8"
                      *       },
                      *       "reason": null,
-                     *       "requestId": "req-20261201-0009",
+                     *       "requestId": "req-20261202-0009",
                      *       "requester": {
                      *         "automated": false,
                      *         "requester": {
@@ -16869,7 +19311,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "sync_failed",
-                     *       "updatedAt": "2026-12-01T20:25:07.175801Z"
+                     *       "updatedAt": "2026-12-02T16:46:23.346645Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -17262,6 +19704,327 @@ export interface operations {
             };
         };
     };
+    tiers_tier: {
+        parameters: {
+            query?: {
+                /** @description Only this environment. Without it, the answer has each environment that the instance serves. One the instance does not serve returns 422 `environment-not-served`. */
+                environment?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The tier's name, as `GET /api/v1/tiers` lists it. */
+                tier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The tier resolved in each environment asked for that offers it, with its hash. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "catalogHash": "1bc749aee0645c62",
+                     *       "environments": {
+                     *         "dev": {
+                     *           "custom": false,
+                     *           "description": "A team sandbox or a single service",
+                     *           "hash": "f192fb6ba493",
+                     *           "limitRange": {
+                     *             "container": {
+                     *               "default": {
+                     *                 "cpu": "500m",
+                     *                 "memory": "512Mi"
+                     *               },
+                     *               "defaultRequest": {
+                     *                 "cpu": "100m",
+                     *                 "memory": "256Mi"
+                     *               },
+                     *               "max": {
+                     *                 "cpu": "2",
+                     *                 "memory": "4Gi"
+                     *               }
+                     *             }
+                     *           },
+                     *           "name": "small",
+                     *           "order": 1,
+                     *           "quota": {
+                     *             "persistentvolumeclaims": "20",
+                     *             "pods": "50",
+                     *             "requests.cpu": "8",
+                     *             "requests.memory": "16Gi",
+                     *             "requests.storage": "200Gi",
+                     *             "services.loadbalancers": "0",
+                     *             "services.nodeports": "0"
+                     *           }
+                     *         }
+                     *       },
+                     *       "name": "small"
+                     *     }
+                     */
+                    "application/json": components["schemas"]["TierView"];
+                };
+            };
+            /**
+             * @description No token, or the token is not valid.
+             *
+             *     Codes: `unauthenticated`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The caller may not do this, or not in this environment.
+             *
+             *     Codes: `forbidden`.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description What the path names is not known.
+             *
+             *     Codes: `tier-not-found`.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
+             *
+             *     Codes: `environment-not-served`, `validation-failed`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.
+             *
+             *     Codes: `rate-limited`.
+             */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `idp-unavailable`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
+    tiers_tier_namespaces: {
+        parameters: {
+            query?: {
+                /** @description Only this environment. Without it, the answer has each environment that the instance serves. One the instance does not serve returns 422 `environment-not-served`. */
+                environment?: string | null;
+                /** @description Only `current` or only `outdated` namespaces. Another value returns 422 `validation-failed`. */
+                state?: string | null;
+                /** @description Only the namespaces on this cluster. */
+                clusterId?: string | null;
+                /** @description Text that the name or the team contains. Case does not matter. */
+                q?: string;
+                /** @description The number of rows in one page: 25, 50 or 100, and never more than 200. A larger result is not cut: `page.nextCursor` gives the next page. */
+                limit?: number;
+                /** @description `page.nextCursor` or `page.prevCursor` of an earlier page of the same filters and sort. A cursor of other filters returns 400 `invalid-cursor`. */
+                cursor?: string | null;
+            };
+            header?: never;
+            path: {
+                /** @description The tier's name, as `GET /api/v1/tiers` lists it. */
+                tier: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of managed namespaces on the tier, each with the hash it was rendered from and the catalog's. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "facets": {
+                     *         "current": 0,
+                     *         "outdated": 2
+                     *       },
+                     *       "items": [
+                     *         {
+                     *           "clusterId": "CRC",
+                     *           "currentHash": "f192fb6ba493",
+                     *           "env": "dev",
+                     *           "name": "notes-dev",
+                     *           "openRequest": null,
+                     *           "renderedHash": null,
+                     *           "state": "outdated",
+                     *           "team": "payments"
+                     *         },
+                     *         {
+                     *           "clusterId": "CRC",
+                     *           "currentHash": "f192fb6ba493",
+                     *           "env": "dev",
+                     *           "name": "sprint-dev",
+                     *           "openRequest": "req-20261202-0013",
+                     *           "renderedHash": null,
+                     *           "state": "outdated",
+                     *           "team": "payments"
+                     *         }
+                     *       ],
+                     *       "letters": {
+                     *         "N": 1,
+                     *         "S": 1
+                     *       },
+                     *       "page": {
+                     *         "from": 1,
+                     *         "limit": 25,
+                     *         "nextCursor": null,
+                     *         "prevCursor": null,
+                     *         "to": 2,
+                     *         "total": 2
+                     *       }
+                     *     }
+                     */
+                    "application/json": components["schemas"]["TierNamespacePage"];
+                };
+            };
+            /**
+             * @description A header or a parameter that cmapi reads first is missing or not valid.
+             *
+             *     Codes: `invalid-cursor`, `invalid-limit`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description No token, or the token is not valid.
+             *
+             *     Codes: `unauthenticated`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The caller may not do this, or not in this environment.
+             *
+             *     Codes: `forbidden`.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description What the path names is not known.
+             *
+             *     Codes: `tier-not-found`.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
+             *
+             *     Codes: `environment-not-served`, `validation-failed`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.
+             *
+             *     Codes: `rate-limited`.
+             */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
+             *
+             *     Codes: `idp-unavailable`.
+             */
+            503: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+        };
+    };
     core_version: {
         parameters: {
             query?: never;
@@ -17285,6 +20048,122 @@ export interface operations {
                      *     }
                      */
                     "application/json": components["schemas"]["Version"];
+                };
+            };
+        };
+    };
+    core_argocd_webhook: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `Bearer ` and the cluster's token from Secret cmapi-argocd-webhook, which the cluster's argocd-notifications-secret holds. Required: without it, or with another value, the answer is 401 `webhook-token-invalid`. */
+                Authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The body that the cluster's Argo CD Notifications template sends (docs/13, "Argo CD Notifications"), with the content type
+         *     application/json. cmapi reads these fields; any other the template adds is ignored. The body is read as bytes: the token is
+         *     checked first, and the body's SHA-256 is the notification's identity.
+         */
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "application": "cluster-configs-crc",
+                 *       "clusterId": "CRC",
+                 *       "finishedAt": "2026-12-02T10:00:00Z",
+                 *       "healthStatus": "Healthy",
+                 *       "phase": "Succeeded",
+                 *       "revision": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                 *       "syncStatus": "Synced"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ArgoCdNotification"];
+            };
+        };
+        responses: {
+            /** @description The notification is received: `outcome` says what it did. Each 2xx tells Argo CD that it arrived. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    /**
+                     * @example {
+                     *       "deliveryId": "sha256:38b957c6967ba9ed453cf59ace587a2e82f59dbec81021dc2bf7c1bd61b753e1",
+                     *       "outcome": "ignored",
+                     *       "reason": "no request delivered by cluster-configs-crc on CRC waits for a read: it runs now, it retries after an error, or none is merged",
+                     *       "requestIds": []
+                     *     }
+                     */
+                    "application/json": components["schemas"]["ArgoCdReceipt"];
+                };
+            };
+            /**
+             * @description A header or a parameter that cmapi reads first is missing or not valid.
+             *
+             *     Codes: `dry-run-not-supported`.
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description No token, or the token is not valid.
+             *
+             *     Codes: `webhook-token-invalid`.
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description What the path names is not known.
+             *
+             *     Codes: `webhook-not-configured`.
+             */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request content is larger than this instance reads; `maxBytes` says how many bytes it reads. Nothing was done.
+             *
+             *     Codes: `content-too-large`.
+             */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
+             *
+             *     Codes: `validation-failed`.
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
                 };
             };
         };
