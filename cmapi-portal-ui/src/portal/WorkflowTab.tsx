@@ -274,7 +274,7 @@ function EventNames() {
   const [open, setOpen] = useState(false);
   return (
     <Section title="Event names · what each one means" count={String(EVENT_LABELS.length)} open={open} onToggle={() => setOpen(!open)}>
-      <Small>Every event name the API writes to a request (GET /api/v1/requests/{"{id}"}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it.</Small>
+      <Small>{"Every event name the API writes to a request (GET /api/v1/requests/{id}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it."}</Small>
       <DataTable label="Event names" cols={["Label", "Event name", "Kind", "What it means"]} rows={[...EVENT_LABELS]} cells={(x) => [<b>{x.label}</b>, x.name, x.kind, x.note]} />
       <Small>Read from cmapi/src on main: RequestRepo.insert and .move write the state changes of core/lifecycle.py, and RequestRepo.event writes the notes. plan_failed is in the lifecycle table, and no code writes it.</Small>
     </Section>

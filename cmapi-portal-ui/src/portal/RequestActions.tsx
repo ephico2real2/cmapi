@@ -51,10 +51,11 @@ export function RowActions({ request, me }: { request: ChangeRequest; me: Me }) 
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Picked | null>(null);
   const offered: Offer[] = offersOf(request, me).filter((o) => o.offered);
-  if (!offered.length) return null;
+  // A dialog stays open after its answer, though the request it moved may offer nothing any more.
+  if (!offered.length && !picked) return null;
   return (
     <>
-      <Dropdown
+      {offered.length > 0 && <Dropdown
         isOpen={open}
         onSelect={() => setOpen(false)}
         onOpenChange={(isOpen) => setOpen(isOpen)}
@@ -70,7 +71,7 @@ export function RowActions({ request, me }: { request: ChangeRequest; me: Me }) 
             <DropdownItem key={o.key} value={o.key} isDanger={o.key === "prune"} description={o.why} onClick={() => setPicked({ action: o.key, request })}>{o.label}</DropdownItem>
           ))}
         </DropdownList>
-      </Dropdown>
+      </Dropdown>}
       {picked && <ActionDialog action={picked.action} request={picked.request} me={me} onClose={() => setPicked(null)} />}
     </>
   );

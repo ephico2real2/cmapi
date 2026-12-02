@@ -194,7 +194,7 @@ export function Workflow({ v }: TabProps) {
       </Grid>
 
       <Section title="Event names · what each one means" count={v.evNames.count} open={v.evNames.show} onToggle={v.evNames.toggle}>
-        <Small>Every event name the API writes to a request (GET /api/v1/requests/{"{id}"}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it.</Small>
+        <Small>{"Every event name the API writes to a request (GET /api/v1/requests/{id}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it."}</Small>
         <DataTable
           label="Event names"
           cols={["Label", "Event name", "Kind", "What it means"]}

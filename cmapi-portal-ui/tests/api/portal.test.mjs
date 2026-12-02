@@ -565,7 +565,7 @@ try {
 
     // The request moves on. The tab reads its events again while it is open, and follows it to synced.
     api.state.items = api.state.items.map((r) => (r.requestId === applied.requestId ? { ...synced, requestId: applied.requestId, namespace: applied.namespace } : r));
-    await page.waitForFunction((id) => document.querySelector("[role=tabpanel]")?.innerText.includes(`${id} finished at step 9 of 9: ${LABEL.synced}.`), applied.requestId, { timeout: 15000 });
+    await page.waitForFunction((want) => document.querySelector("[role=tabpanel]")?.innerText.includes(want), `${applied.requestId} finished at step 9 of 9: ${LABEL.synced}.`, { timeout: 15000 });
     assert.match(await statusPill(page).getAttribute("class"), /pf-m-success/, "synced has the ok tone");
     assert.deepEqual(await listed(page), eventRows(synced.events));
     const prCard = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Pull request · Git" }) });
@@ -576,7 +576,7 @@ try {
 
     // The other request ended in merge_failed: an open state with the bad tone.
     await panel(page).getByRole("group", { name: "Scenarios" }).getByRole("button", { name: new RegExp(mergeFailed.requestId) }).click();
-    await page.waitForFunction((id) => document.querySelector("[role=tabpanel]")?.innerText.includes(`${id} is at step 7 of 7: ${LABEL.merge_failed}.`), mergeFailed.requestId);
+    await page.waitForFunction((want) => document.querySelector("[role=tabpanel]")?.innerText.includes(want), `${mergeFailed.requestId} is at step 7 of 7: ${LABEL.merge_failed}.`);
     assert.match(await statusPill(page).getAttribute("class"), /pf-m-danger/, "merge_failed has the bad tone");
     assert.equal(new URL(page.url()).hash, `#workflow?request=${mergeFailed.requestId}`);
     assert.deepEqual(errors, []);
@@ -1905,8 +1905,10 @@ try {
       await panel(page).locator("table[aria-label='Event names']").waitFor();
       shown.push(...await shownText(page));
       // The mockup's panels that the API has no data for, and its scenario playback words (MOCKUP-CONTRACT.md, "Workflow").
-      const MOCKUP_ONLY = ["Capacity · cmapi-capacity", "Argo CD ·", "Not reached. The live objects below are unchanged.", "Wave", "Kind", "Name", "Applied by",
-        "Status", "Detail", "Systems involved", "+", "−"];
+      const MOCKUP_ONLY = ["Capacity · cmapi-capacity", "Argo CD ·", "Not reached. The live objects below are unchanged.", "Wave", "Name", "Applied by",
+        "Status", "Detail", "Systems involved", "+", "−",
+        // The confirmation of an action (#150) is a Modal, outside the tab panel; checks 150-W, 150-V and 150-P read its words.
+        "Close"];
       const fromMockup = mockupBlock("isWorkflow", "isNew").filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...[applied, done, none].flatMap((r) => [r.requestId, r.namespace, r.clusterId, r.instance, r.action, r.status, approvalOf(r)]),
         ...synced.events.flatMap((e) => [e.event, e.by, e.note, e.status, clock(e.at)]), `#${synced.pr.number}`, `${synced.pr.branch} → main`, ...Object.entries(synced.files).flat(),
@@ -1917,11 +1919,12 @@ try {
       const LOGIC = ["No pull request yet. The worker opens one after the plan and approval are settled.", "Change request", "ID", "Instance", "Cluster", "Namespace",
         "Action", "Approval", "Pull request", "Lead time", "Play", "Pause", "—",
         // #150: ACT_DEFS' labels; #840: evNames.foot and every row of EVENT_LABELS.
-        "Cancel", "Retry", "Revert", "Confirm prune",
+        "Cancel", "Retry", "Revert", "Confirm prune", "Event names", // the labels of ACT_DEFS, and the Event names table's accessible name
         "Read from cmapi/src on main: RequestRepo.insert and .move write the state changes of core/lifecycle.py, and RequestRepo.event writes the notes. plan_failed is in the lifecycle table, and no code writes it.",
         ...EVENT_LABELS.flatMap((e) => [e.label, e.name, e.kind, e.note])];
       // #150: actionsFor()'s caption, as of the request now (MOCKUP-CONTRACT.md), and offerOf()'s reasons; #840: eventView()'s raw line.
       FROM_LOGIC.push(/^The request is [a-z_]+ now\. What [\w.]+ is offered, and why the rest is not:$/, /^event [a-z_-]+( · no label yet)?$/,
+        /^(your request|as an operator|requests:retry in [a-z]+|opens a request that restores the folder|apply delivery: this call is the confirmation)$/,
         /^(only before an apply or a merge starts: |only a failed, merge_failed or sync_failed request\. |only a sync_failed request\. |only a delete awaiting its prune\. |only for a delete\.$|needs requests:[a-z]+ in [a-z]+\. The API answers 403 )/);
       counts.workflow = compare("Workflow", fromMockup, shown, [...data, ...LOGIC, ...LIBRARY], FROM_LOGIC);
       assert.deepEqual(errors, []);
@@ -2073,7 +2076,7 @@ try {
       const FROM_LOGIC = [/^\d+ waiting for you$/, /^\d+ of \d+ approvals$/, /^req-\d{8}-\d{4} · [a-z-]+ on [A-Z_]+$/, /^update · requested by ola@ephico2real\.com · (\d{2}:\d{2}|[A-Z][a-z]{2} \d{1,2} \d{2}:\d{2})$/,
         /^Approved · \d+ of \d+$/, /^The requester sees your reason: “Use the medium tier”\. Nothing was written to Git, and any reservation is released\.$/, /^[✓!✕]$/, /^\d+ from approver-platform$/];
       // #840: approvalsView()'s rebuilt card (rb.title, rb.text, rows), and the call of listFoot and noneWhy for the person signed in.
-      FROM_LOGIC.push(/^(update|create) · requested by adam@ephico2real\.com · /, /^Rebuilt$/, /^\S+ \d+ \d\d:\d\d by svc-cmapi-workflows$|^\d\d:\d\d by svc-cmapi-workflows$/,
+      FROM_LOGIC.push(/^(update|create)( \(rebuild\))? · requested by adam@ephico2real\.com · /, /^Rebuilt$/, /^\S+ \d+ \d\d:\d\d by svc-cmapi-workflows$|^\d\d:\d\d by svc-cmapi-workflows$/,
         /^GET \/api\/v1\/requests\?status=pending_approval&approver=me lists only what :approve would accept from cmapi\.approver \(#846, #857\)\.$/);
       const LOGIC = ["Rebuilt after a database restore: its first approval was lost",
         "This request reached Git before the database was restored, and its row was lost with the database, together with the approval it had. Git still holds its branch and pull request, but no proof of who approved it, and Git carries no authority (docs/01, Approval of record). So it needs approval again: at least one person, no auto-approval, and no self-approval. Check the plan against the PR before you approve.",
@@ -3065,10 +3068,12 @@ try {
   const reqRow = (page, id) => panel(page).locator("table[aria-label=Requests] tbody tr").filter({ hasText: id });
   const kebab = (page, id) => reqRow(page, id).getByRole("button", { name: `Actions on ${id}` });
   const actCard = (page) => panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Actions on this request" }) });
-  const posts = (path) => api.state.seen.filter((c) => c.method === "POST" && c.path === path);
+  const actionPosts = (path) => api.state.seen.filter((c) => c.method === "POST" && c.path === path);
+  // The dialog's own Close, in its footer: PatternFly's ModalHeader adds an X button with the same name.
+  const closeOf = (page) => dialog(page).locator(".pf-v6-c-modal-box__footer").getByRole("button", { name: "Close" });
   const alertIn = (scope, text) => scope.locator(".pf-v6-c-alert").filter({ hasText: text });
-  const shots = join(out, "actions");
-  mkdirSync(shots, { recursive: true });
+  const actionShots = join(out, "actions");
+  mkdirSync(actionShots, { recursive: true });
   const problem409 = (code, detail) => ({ type: `https://cmapi.ephico2real.com/problems/${code}`, title: code.replace(/-/g, " "), status: 409, code, detail });
 
   await check("150-R Requests: each row's kebab offers only what the person may take; Keep sends nothing; Cancel sends one :cancel and shows the API's 200", async () => {
@@ -3081,23 +3086,23 @@ try {
     const items = page.getByRole("menuitem");
     await items.first().waitFor();
     assert.deepEqual((await items.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["Cancel your request"], "the requester's own pending request: Cancel only, with why");
-    await page.screenshot({ path: join(shots, "requests-kebab-1440-light.png") });
+    await page.screenshot({ path: join(actionShots, "requests-kebab-1440-light.png") });
     await items.first().click();
     await dialog(page).getByRole("heading", { name: `Cancel ${pendingReq.requestId}?` }).waitFor();
     assert.match(await dialog(page).innerText(), /This withdraws the request\. Nothing is in Git yet, so nothing there changes\./);
     assert.match(await dialog(page).innerText(), /requests:cancel in dev, as the requester/);
     await dialog(page).getByRole("button", { name: "Keep request" }).click();
     await dialog(page).waitFor({ state: "detached" });
-    assert.equal(posts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 0, "Keep sends nothing");
+    assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 0, "Keep sends nothing");
     await kebab(page, pendingReq.requestId).click();
     await page.getByRole("menuitem").first().click();
-    await page.screenshot({ path: join(shots, "cancel-confirm-1440-light.png") });
+    await page.screenshot({ path: join(actionShots, "cancel-confirm-1440-light.png") });
     await dialog(page).getByRole("button", { name: "Cancel request" }).click();
     await alertIn(dialog(page), `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
     assert.match(await dialog(page).locator("pre, code").first().innerText(), /"status": "cancelled"/);
-    await page.screenshot({ path: join(shots, "cancel-200-1440-light.png") });
-    assert.equal(posts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 1, "one :cancel");
-    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await page.screenshot({ path: join(actionShots, "cancel-200-1440-light.png") });
+    assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 1, "one :cancel");
+    await closeOf(page).click();
     await reqRow(page, pendingReq.requestId).getByText("cancelled", { exact: true }).waitFor();
     assert.equal(await kebab(page, pendingReq.requestId).count(), 0, "a cancelled request has no menu");
     assert.deepEqual(errors, []);
@@ -3123,26 +3128,26 @@ try {
     assert.match(text, /Confirm prune only for a delete\./);
     assert.deepEqual(await actCard(page).getByRole("button").allInnerTexts(), ["Retry"], "only Retry is a button");
     await actCard(page).scrollIntoViewIfNeeded();
-    await actCard(page).screenshot({ path: join(shots, "workflow-actions-1440-light.png") });
+    await actCard(page).screenshot({ path: join(actionShots, "workflow-actions-1440-light.png") });
     const route = `POST /api/v1/requests/${failedReq.requestId}:retry`;
     api.state.answers.push({ route, status: 409, body: problem409("change-pending", `req-20261202-0999 holds ${failedReq.namespace}`) });
     expectedStatus = [409];
     await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
     await dialog(page).getByRole("heading", { name: `Retry ${failedReq.requestId}?` }).waitFor();
     assert.match(await dialog(page).innerText(), /Pushes the branch and opens the pull request again\./);
-    assert.equal(posts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 0, "D3: nothing is sent before the confirmation");
-    await page.screenshot({ path: join(shots, "retry-confirm-1440-light.png") });
+    assert.equal(actionPosts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 0, "D3: nothing is sent before the confirmation");
+    await page.screenshot({ path: join(actionShots, "retry-confirm-1440-light.png") });
     await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
     await alertIn(dialog(page), "409 change-pending · not retried").waitFor();
     assert.match(await dialog(page).innerText(), new RegExp(`req-20261202-0999 holds ${failedReq.namespace}`));
-    await page.screenshot({ path: join(shots, "retry-409-1440-light.png") });
-    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await page.screenshot({ path: join(actionShots, "retry-409-1440-light.png") });
+    await closeOf(page).click();
     await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
     await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
     await alertIn(dialog(page), `200 OK · ${failedReq.requestId} · retry queued`).waitFor();
-    await dialog(page).getByRole("button", { name: "Close" }).click();
+    await closeOf(page).click();
     await actCard(page).getByText(/^The request is approved now\./).waitFor();
-    assert.equal(posts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 2);
+    assert.equal(actionPosts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 2);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -3160,8 +3165,8 @@ try {
     assert.match(await dialog(page).innerText(), new RegExp(`restores clusters/CRC/namespaces/${syncFailedReq.namespace}/ as it was before the plan`));
     await dialog(page).getByRole("button", { name: "Revert request" }).click();
     await alertIn(dialog(page), `200 OK · ${syncFailedReq.requestId} · revert queued`).waitFor();
-    await page.screenshot({ path: join(shots, "revert-200-1440-light.png") });
-    assert.equal(posts(`/api/v1/requests/${syncFailedReq.requestId}:revert`).length, 1);
+    await page.screenshot({ path: join(actionShots, "revert-200-1440-light.png") });
+    assert.equal(actionPosts(`/api/v1/requests/${syncFailedReq.requestId}:revert`).length, 1);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -3177,11 +3182,11 @@ try {
     assert.equal(await go.isDisabled(), true, "off for another name");
     await dialog(page).getByLabel(`Type ${pruneReq.namespace} to confirm`).fill(pruneReq.namespace);
     assert.equal(await go.isDisabled(), false);
-    await page.screenshot({ path: join(shots, "prune-confirm-1440-light.png") });
+    await page.screenshot({ path: join(actionShots, "prune-confirm-1440-light.png") });
     await go.click();
     await alertIn(dialog(page), `200 OK · ${pruneReq.requestId} · prune confirmed`).waitFor();
-    await page.screenshot({ path: join(shots, "prune-200-1440-light.png") });
-    assert.deepEqual(posts("/api/v1/admin/prune:confirm").map((c) => c.body), [{ namespace: pruneReq.namespace, clusterId: pruneReq.clusterId }]);
+    await page.screenshot({ path: join(actionShots, "prune-200-1440-light.png") });
+    assert.deepEqual(actionPosts("/api/v1/admin/prune:confirm").map((c) => c.body), [{ namespace: pruneReq.namespace, clusterId: pruneReq.clusterId }]);
     assert.deepEqual(errors, []);
     await context.close();
     // D2: on a cluster that Argo CD delivers to, the worker writes prune_pending as argocd, and the prune is confirmed there.
@@ -3221,11 +3226,11 @@ try {
     await manage(page, deleteTarget);
     await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
     await dialog(page).getByRole("heading", { name: `Delete ${deleteTarget.name} from ${deleteTarget.clusterId}?` }).waitFor();
-    await dialog(page).getByText("1 from approver-platform").waitFor();
+    await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
     const etag = api.state.etags.get(`${deleteTarget.clusterId}/${deleteTarget.name}`);
     assert.deepEqual(deletes(deleteTarget).map((c) => ({ query: c.query, ifMatch: c.ifMatch, key: c.key })), [{ query: { dryRun: "true" }, ifMatch: `"${etag}"`, key: null }], "the dry run only");
     assert.match(await dialog(page).innerText(), new RegExp(`clusters/CRC/namespaces/${deleteTarget.name}/: .*namespace\\.yaml`));
-    await page.screenshot({ path: join(shots, "delete-confirm-1440-light.png") });
+    await page.screenshot({ path: join(actionShots, "delete-confirm-1440-light.png") });
     const route = `DELETE /api/v1/clusters/${deleteTarget.clusterId}/namespaces/${deleteTarget.name}`;
     api.state.lose.add(route);
     await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
@@ -3233,25 +3238,26 @@ try {
     api.state.lose.clear();
     await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
     await alertIn(dialog(page), /^.*202 Accepted · req-/).waitFor();
-    await page.screenshot({ path: join(shots, "delete-202-1440-light.png") });
+    await page.screenshot({ path: join(actionShots, "delete-202-1440-light.png") });
     const sent = deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
     assert.ok(sent.length >= 2, `the lost delete and the second (${sent.length})`);
     assert.deepEqual(sent.map((c) => c.key), sent.map(() => sent[0].key), "the same delete keeps its Idempotency-Key");
     assert.match(sent[0].key, /^[0-9a-f-]{36}$/);
     assert.ok(sent.every((c) => c.ifMatch === `"${etag}"`), "each with the etag it was planned at");
     assert.equal(api.state.created, 1, "the API made one request");
-    await dialog(page).getByRole("button", { name: "Close" }).click();
-    await deleteCard(page).getByText(/^Delete requested · req-\d{8}-\d{4} · pending_approval$/).waitFor();
+    await closeOf(page).click();
+    await deleteCard(page).getByText(/Delete requested · req-\d{8}-\d{4} · pending_approval$/).waitFor();
     assert.equal(await deleteCard(page).getByRole("button", { name: "Delete namespace" }).count(), 0, "not offered twice");
     assert.deepEqual(errors.filter((e) => !/net::ERR_EMPTY_RESPONSE/.test(e)), []);
     await context.close();
     // Another request took the namespace after the dry run: the API's 409 change-pending, and nothing was opened.
     const again = await quotaFresh({ user: "requester" });
     await manage(again.page, deleteTarget);
+    await deleteCard(again.page).getByRole("button", { name: "Delete namespace" }).click();
+    await dialog(again.page).getByText("1 from approver-platform", { exact: true }).waitFor();
+    // The dry run has the same route: the refusal is queued after it answered.
     api.state.answers.push({ route, status: 409, body: problem409("change-pending", `req-20261202-0998 holds ${deleteTarget.name}`) });
     expectedStatus = [409];
-    await deleteCard(again.page).getByRole("button", { name: "Delete namespace" }).click();
-    await dialog(again.page).getByText("1 from approver-platform").waitFor();
     await dialog(again.page).getByRole("button", { name: "Delete namespace" }).click();
     await alertIn(dialog(again.page), "409 change-pending · not deleted").waitFor();
     assert.match(await dialog(again.page).innerText(), new RegExp(`req-20261202-0998 holds ${deleteTarget.name}`));
@@ -3272,7 +3278,7 @@ try {
     assert.equal(await table.count(), EVENT_LABELS.length);
     assert.deepEqual(await table.first().locator("td").allInnerTexts(), ["Waiting for approval", "plan_needs_approval", "state change", "The plan passed and the request needs approvals in cmapi. Nothing is in Git yet."]);
     await names.scrollIntoViewIfNeeded();
-    await page.screenshot({ path: join(shots, "event-names-1440-light.png"), fullPage: true });
+    await page.screenshot({ path: join(actionShots, "event-names-1440-light.png"), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -3294,13 +3300,14 @@ try {
     }
     await panel(page).getByText("GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from cmapi.approver (#846, #857).").waitFor();
     await cardOf(page, rebuilt.requestId).scrollIntoViewIfNeeded();
-    await cardOf(page, rebuilt.requestId).screenshot({ path: join(shots, "approvals-rebuilt-1440-light.png") });
+    await cardOf(page, rebuilt.requestId).screenshot({ path: join(actionShots, "approvals-rebuilt-1440-light.png") });
     assert.deepEqual(errors, []);
     await context.close();
   });
 
-  await check("150-7 the actions' cards and dialogs at 390, 820 and 1440 px in each theme: no sideways scroll, and axe", async () => {
-    for (const width of [390, 820, 1440]) {
+  // One check for each width: each opens the actions' menu, dialogs and cards in both themes, with an axe scan of each.
+  for (const width of [390, 820, 1440]) await check(`150-7 the actions' cards and dialogs at ${width} px in each theme: no sideways scroll, and axe`, async () => {
+    {
       for (const theme of ["light", "dark"]) {
         const findings = [];
         const scan = async (page, where, include) => {
@@ -3341,9 +3348,9 @@ try {
           await deleteCard(page).waitFor();
           await scan(page, "delete card");
           await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
-          await dialog(page).getByText("1 from approver-platform").waitFor();
+          await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
           await scan(page, "delete dialog", ".pf-v6-c-modal-box");
-          if (width === 1440) await page.screenshot({ path: join(shots, `delete-confirm-${width}-${theme}.png`) });
+          if (width === 1440) await page.screenshot({ path: join(actionShots, `delete-confirm-${width}-${theme}.png`) });
           assert.deepEqual(errors, []);
           await context.close();
         }
