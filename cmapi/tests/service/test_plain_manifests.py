@@ -631,6 +631,8 @@ def test_crc_reader_reads_only_what_the_code_reads():
     from cmapi.core.adoption import UNADOPTED_KINDS
     from_code |= {("" if RESOURCES[k][0].startswith("/api/") else RESOURCES[k][0].split("/")[2], RESOURCES[k][0].rsplit("/", 1)[1])
                   for k in UNADOPTED_KINDS}
+    # The role a ServiceAccount grant binds, read by name before it is planned (story #23, core/access_plan.py _role).
+    from_code |= {(RESOURCES[k][0].split("/")[2], RESOURCES[k][0].rsplit("/", 1)[1]) for k in ("Role", "ClusterRole")}
     rules = crc("ClusterRole", "cmapi-reader")["rules"]
     assert {(g, r) for rule in rules for g in rule["apiGroups"] for r in rule["resources"]} == from_code
     assert all(set(rule["verbs"]) <= {"get", "list", "watch"} for rule in rules)
