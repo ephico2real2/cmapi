@@ -93,6 +93,15 @@ what the cluster must hold, and each object that the plan adds must be absent. A
 `read_plan` leaves a Namespace to a delete's prune. Each object is read live from the API server through the cluster's reader,
 never from the watch cache (`_live`, #753 B4), with the same skip rules (`liveOnlyKeys`, the adoption prefixes).
 
+- **The labels and annotations of every object are read**, not the Namespace's alone as in the read that ends a request
+  (`child_metadata`; the review of PR #822). The renderer writes `cmapi.net/request-id` and `cmapi.net/tier-hash` on each
+  ResourceQuota and LimitRange, so an apply that stopped after an object whose values did not change leaves only those on
+  the cluster.
+- **A branch document that no request writes is refused before the read** (`refused`, `_foreign_object` in
+  `core/rebuild.py`; the review of PR #822). The read comes before `check_rebuilt` holds the branch's files to the
+  renderer's, and whoever can push the branch wrote them (#762). So a kind that the renderer does not write, an object in
+  another namespace, and a ResourceQuota or LimitRange whose name is not one URL path segment are refused, and the reader
+  is never sent for them.
 - **Any difference is reported**, not only a part of the change. The read cannot tell a value the change wrote from other drift,
   and a rebuild into `pending_approval` is safe only when the cluster is what main holds. A namespace drifted by hand after a
   restore is a thing for a person to read anyway.
@@ -137,3 +146,18 @@ GitHub reports a merged PR as closed with `merged: true`, not with a state `merg
 earlier line, the `cluster-ahead` outcome. `cmapi/tests/service/test_reconcile_rebuild_762.py` after the change: 24 passed.
 
 Not tested: a rebuild on CRC or on kind, and a cluster whose reader cannot list ServiceAccounts or RoleBindings.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (4 High, 2 Medium; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`). The coordinator read every production hunk of `final.diff` (`_foreign_object` refuses a branch document that
+no request writes before any read; `read_unapplied` compares every object's labels and annotations), applied it with
+`patch -p1 -F0` and found the five files byte-identical to reviewer 2's tree (`cmp`). Reviewer 2's rulings are accepted:
+
+| R1 finding | Ruling |
+|---|---|
+| A metadata-only change passes the guard | Narrowed to Medium and fixed (`child_metadata`); the ServiceAccount fields rejected, since no request sets them |
+| Private values in the note | Rejected: no Secret or token reaches it; the values already go into request events (#751) |
+| Git text picks the reader's targets before `check_rebuilt` | Narrowed to Medium, security, fixed with `_foreign_object`. Measured on head: a quota name `a/../../../../namespaces/kube-system` sent the reader to `GET /api/v1/namespaces/kube-system`, and `a?resourceVersion=0` to the watch cache |
+| List and GET identity | Rejected: `_live` predates this PR |
+| Stale cache blocks recovery; RBAC defaults in main | Predate this PR, Low: filed in #828 with six more items |

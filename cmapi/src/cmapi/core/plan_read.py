@@ -207,8 +207,8 @@ def _grant(binding: Mapping[str, Any]) -> tuple[Any, list[list[tuple[str, Any]]]
     return binding.get("roleRef"), sorted(sorted(s.items()) for s in binding.get("subjects") or [])
 
 
-def _namespace_differences(obj: str, plan: Mapping[str, Any], previous: Mapping[str, Any] | None, live: Mapping[str, Any],
-                           skipped: Callable[[str], bool]) -> list[Difference]:
+def _metadata_differences(obj: str, plan: Mapping[str, Any], previous: Mapping[str, Any] | None, live: Mapping[str, Any],
+                          skipped: Callable[[str], bool]) -> list[Difference]:
     """Each label and annotation the plan writes, with its value, and each one the previous folder held and the plan drops,
     absent. A live key that neither holds is not the plan's: the drift view (#481) covers it."""
     out: list[Difference] = []
@@ -230,7 +230,8 @@ def _count(n: int, word: str) -> str:
 
 
 def read_plan(get: Getter, namespace: str, files: Mapping[str, str | None], previous: Mapping[str, str | None] | None = None,
-              *, live_only: Iterable[str] = DEFAULT_LIVE_ONLY_KEYS, skip_prefixes: Iterable[str] = DEFAULT_SKIP_PREFIXES) -> PlanRead:
+              *, live_only: Iterable[str] = DEFAULT_LIVE_ONLY_KEYS, skip_prefixes: Iterable[str] = DEFAULT_SKIP_PREFIXES,
+              child_metadata: bool = False) -> PlanRead:
     """The read that ends a request, in every mode (#751, D2): the live cluster against the full approved plan.
 
     - The Namespace: each label and annotation of the plan, and the absence of each one the plan drops from the previous
@@ -239,6 +240,8 @@ def read_plan(get: Getter, namespace: str, files: Mapping[str, str | None], prev
     - Each ResourceQuota: spec.hard in both directions by value, spec.scopes and spec.scopeSelector.
     - Each LimitRange: spec.limits item by item, after the API server's defaults (defaulted_limit).
     - Each ServiceAccount: present. Each RoleBinding: its roleRef and subjects.
+    - With `child_metadata` (read_unapplied, #813), the labels and annotations of every other object too, as the
+      Namespace's are read. The read that ends a request leaves them out, as #751 decided.
     - A planned object marked for deletion (metadata.deletionTimestamp) is a difference, not a match.
     - A planned object of any other kind (a revert restores whatever Git held): present. One that cannot be read is a
       difference, as its removal is. Nothing is confirmed that was not read.
@@ -290,15 +293,16 @@ def read_plan(get: Getter, namespace: str, files: Mapping[str, str | None], prev
         elif (live.get("metadata") or {}).get("deletionTimestamp"):
             # Marked for deletion, a finalizer away from gone (Kubernetes, "Finalizers"): not the object the plan keeps.
             out.append(Difference(obj, "metadata.deletionTimestamp", None, live["metadata"]["deletionTimestamp"]))
-        elif kind == "Namespace":
-            out += _namespace_differences(obj, doc, before.get(ident), live, skipped)
-        elif kind == "ResourceQuota":
-            out += _quota_differences(obj, doc, live)
-        elif kind == "LimitRange":
-            out += _limit_differences(obj, doc, live)
-        elif kind == "RoleBinding" and _grant(doc) != _grant(live):
-            out.append(Difference(obj, "roleRef and subjects", {k: doc.get(k) for k in ("roleRef", "subjects")},
-                                  {k: live.get(k) for k in ("roleRef", "subjects")}))
+        else:
+            if kind == "Namespace" or child_metadata:
+                out += _metadata_differences(obj, doc, before.get(ident), live, skipped)
+            if kind == "ResourceQuota":
+                out += _quota_differences(obj, doc, live)
+            elif kind == "LimitRange":
+                out += _limit_differences(obj, doc, live)
+            elif kind == "RoleBinding" and _grant(doc) != _grant(live):
+                out.append(Difference(obj, "roleRef and subjects", {k: doc.get(k) for k in ("roleRef", "subjects")},
+                                      {k: live.get(k) for k in ("roleRef", "subjects")}))
     removed = removed_objects(namespace, files, previous)
     for ident in removed:
         if _elsewhere(ident, namespace):
@@ -330,9 +334,14 @@ def read_unapplied(get: Getter, namespace: str, files: Mapping[str, str | None],
     and value of `previous` as it is there, and each object that `files` adds absent. So a plan applied in full or in part,
     and an object it removes that is gone, are each a difference, as any other way the cluster is not main is.
 
+    The labels and annotations of every object are read, not the Namespace's alone (`child_metadata`). The renderer writes
+    cmapi.net/request-id and cmapi.net/tier-hash on each ResourceQuota and LimitRange (core/tiers.py, render), so an apply
+    that stopped after an object whose values did not change leaves only those on the cluster.
+
     A create's Namespace is read on its own: read_plan leaves a Namespace that its folder drops to a delete's prune
     (removed_objects), and the folder before a create holds none. A `difference.plan` here is main's value, not the plan's."""
-    found = read_plan(get, namespace, previous or {}, files, live_only=live_only, skip_prefixes=skip_prefixes)
+    found = read_plan(get, namespace, previous or {}, files, live_only=live_only, skip_prefixes=skip_prefixes,
+                      child_metadata=True)
     creates = (not any(d["kind"] == "Namespace" for d in _docs(previous or {}))
                and any(d["kind"] == "Namespace" for d in _docs(files)))
     if not creates:

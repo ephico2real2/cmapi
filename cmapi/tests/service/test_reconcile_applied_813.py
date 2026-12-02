@@ -8,10 +8,17 @@ is docs/reviews/2026-12-01-issue-813/README.md.
 """
 from __future__ import annotations
 
+from contextlib import closing
+from functools import partial
+from types import SimpleNamespace
+
+import httpx
 import pytest
 from sqlalchemy import text
 
+from cmapi.core.clients.kube import KubeClient
 from cmapi.core.db.repo import SwitchRepo
+from cmapi.core.rebuild import NotRebuilt, Proven, check_not_applied
 from test_flow import AMY, NS, auth
 from test_git_layer import FOLDER, argocd, drive, layer, main_files  # noqa: F401  (layer is a fixture)
 from test_reconcile_rebuild_762 import held, in_pr_open, rebuild_rows, reconcile, restore_without
@@ -72,6 +79,7 @@ def test_a_request_lost_after_its_apply_is_reported_and_no_rejection_can_leave_t
     assert row["phase"] == "Failed" and row["outputs"]["outcome"] == "cluster-ahead", row
     note = row["outputs"]["note"]
     assert f"Namespace/{NAME}: main absent, live 'present'" in note and f"PR #{pr['number']}" in note, note
+    assert "break-glass" in note and "put the cluster back" in note, note            # the two ways out
     # The run fails, so auto-approval stays paused until a person reads the report (docs/01, "Database recovery").
     assert view["phase"] == "Failed"
     with w.ctx.db.session() as s:
@@ -122,4 +130,86 @@ def test_in_argocd_mode_nothing_is_applied_before_the_merge_and_the_cluster_is_n
     monkeypatch.setattr(plan_read, "read_unapplied", unread, raising=False)
     [row] = rebuild_rows(reconcile(w))
     assert row["phase"] == "Succeeded" and row["outputs"]["outcome"] == "rebuilt", row
+
+
+# ---- PR #822 review: the branch's files reach the cluster's reader before Pipeline.check_rebuilt has held them to the
+# renderer's, so check_not_applied refuses a document that no request writes before it reads anything.
+
+def read_through_the_real_client(monkeypatch, files: dict):
+    """check_not_applied for a create in apply mode on a real KubeClient, whose transport records each path and answers
+    that nothing is there: a named NotFound for an object, an empty list for a collection. Returns the refusal, or None,
+    and the paths."""
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.raw_path.decode())
+        *_, plural, name = request.url.path.split("/")
+        if name in ("serviceaccounts", "rolebindings"):
+            return httpx.Response(200, json={"kind": "List", "metadata": {}, "items": []})
+        return httpx.Response(404, json={"kind": "Status", "reason": "NotFound", "details": {"name": name, "kind": plural}})
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(answer)))
+    with closing(KubeClient("CRC", "https://cluster.invalid", "test")) as reader:
+        ctx = SimpleNamespace(
+            registry=SimpleNamespace(get=lambda cid: SimpleNamespace(policy=None),
+                                     cache=lambda cid: SimpleNamespace(client=reader)),
+            cfg=SimpleNamespace(metadata=SimpleNamespace(live_only=()), adoption=SimpleNamespace(skip_prefixes=())),
+            delivery=SimpleNamespace(mode="apply"), git=SimpleNamespace(default_branch="main"))
+        proven = Proven(NAME, "create", files, {}, "b" * 40, "a" * 40, "hash", "amy", None)
+        try:
+            check_not_applied(ctx, "CRC", proven, request_id="req-1", pr=None)
+        except NotRebuilt as exc:
+            return exc, seen
+    return None, seen
+
+
+NAMESPACE_FILE = {f"{FOLDER}/namespace.yaml": f"kind: Namespace\nmetadata: {{name: {NAME}}}\n"}
+
+
+@pytest.mark.parametrize("forged", [
+    "kind: Secret\nmetadata: {name: example}\n",
+    "kind: ResourceQuota\nmetadata: {name: a/../../../../namespaces/kube-system}\n",
+    "kind: LimitRange\nmetadata: {name: 'a?resourceVersion=0'}\n",
+    "kind: ResourceQuota\nmetadata: {name: quota, namespace: kube-system}\n",
+    "kind: ResourceQuota\nmetadata: quota\n",
+], ids=["another-kind", "dot-segments", "query", "another-namespace", "no-metadata"])
+def test_a_branch_document_that_no_request_writes_is_refused_before_the_cluster_is_read(monkeypatch, forged):
+    """Whoever can push the branch wrote its files (#762). Before the fix the reader was sent for whatever they named: to
+    /api/v1/namespaces/kube-system for the dot segments, and with resourceVersion=0 (the watch cache, which #753 B4 rules
+    out) for the query. An object it could not read, or one in another namespace, was reported as `cluster-ahead`, whose
+    note says to merge the PR by the break-glass path."""
+    refusal, seen = read_through_the_real_client(monkeypatch, {**NAMESPACE_FILE, f"{FOLDER}/forged.yaml": forged})
+    assert refusal is not None and refusal.outcome == "refused", (seen, refusal and (refusal.outcome, refusal.reason))
+    assert "validation-failed" in refusal.reason and "break-glass" not in refusal.reason, refusal.reason
+    assert seen == [], f"the reader was sent to {seen}"
+
+
+def test_the_objects_a_request_writes_are_read_as_before(monkeypatch):
+    """The control: each kind the renderer writes. Nothing is refused, and the reader is sent only for these objects, in
+    the request's namespace. The RoleBinding's name holds characters that Kubernetes allows in one (ValidateRBACName) and
+    that a URL would not carry as written: it is found in a list of the namespace, so it reaches no path."""
+    files = {**NAMESPACE_FILE,
+             f"{FOLDER}/resourcequota-{NAME}-quota.yaml": f"kind: ResourceQuota\nmetadata: {{name: {NAME}-quota, namespace: {NAME}}}\n",
+             f"{FOLDER}/limitrange-{NAME}-limits-cpu.yaml": f"kind: LimitRange\nmetadata: {{name: {NAME}-limits-cpu}}\n",
+             f"{FOLDER}/serviceaccounts.yaml": f"kind: ServiceAccount\nmetadata: {{name: builder, namespace: {NAME}}}\n",
+             f"{FOLDER}/rolebindings.yaml": "kind: RoleBinding\nmetadata: {name: 'builder-scc-anyuid+v2@team'}\n"}
+    refusal, seen = read_through_the_real_client(monkeypatch, files)
+    assert refusal is None, (refusal.outcome, refusal.reason)
+    assert sorted(seen) == sorted([f"/api/v1/namespaces/{NAME}",
+                                   f"/api/v1/namespaces/{NAME}/resourcequotas/{NAME}-quota",
+                                   f"/api/v1/namespaces/{NAME}/limitranges/{NAME}-limits-cpu",
+                                   f"/api/v1/namespaces/{NAME}/serviceaccounts",
+                                   f"/apis/rbac.authorization.k8s.io/v1/namespaces/{NAME}/rolebindings"])
+
+
+@pytest.mark.parametrize(("mode", "action"), [("gitops", "create"), ("argocd", "update"), ("apply", "delete")])
+def test_a_branch_that_merges_first_is_not_read(mode, action):
+    """Argo CD and gitops modes, and every delete, merge before anything is delivered: no reader is asked for."""
+    def unread(cluster_id):
+        raise AssertionError(f"the cluster was read for a {action} in {mode} mode")
+
+    ctx = SimpleNamespace(registry=SimpleNamespace(get=lambda cid: SimpleNamespace(policy=None), cache=unread),
+                          delivery=SimpleNamespace(mode=mode))
+    proven = Proven(NAME, action, {}, {}, "b" * 40, "a" * 40, "hash", "amy", None)
+    assert check_not_applied(ctx, "CRC", proven, request_id="req-1", pr=None) is None
 
