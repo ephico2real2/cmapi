@@ -1,6 +1,10 @@
 // What tests/parity.test.mjs reads from the mockup and from the page, and how it compares one state of the two.
 // tests/parity-proposed.test.mjs runs the same comparison on small pages of its own. The functions passed to
 // page.evaluate run in the page, so they use nothing from this module's scope.
+//
+// An element of the mockup marked data-proposed="<issue>" is proposed for the owner's approval and not built (#879,
+// MOCKUP-CONTRACT.md): the mockup's side is read without it and everything inside it. The page's side is read whole, so
+// a proposed region the page builds reads as added until its marker is removed.
 
 // Words PatternFly itself adds for screen readers, and the names blank table headings carry for them.
 const LIBRARY_TEXT = /^((Info|Success|Warning|Danger|Custom) alert:|Action|Used of hard)$/;
@@ -13,16 +17,19 @@ function mockStrings() {
   const found = new Set();
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (node.nodeValue.trim() && !node.parentElement.closest("[aria-hidden=true]")) found.add(node.nodeValue.trim());
+    if (node.nodeValue.trim() && !node.parentElement.closest("[aria-hidden=true], [data-proposed]")) found.add(node.nodeValue.trim());
   }
-  document.querySelectorAll("#dc-root input, #dc-root textarea").forEach((el) => { if (el.value) found.add(el.value); });
+  document.querySelectorAll("#dc-root input, #dc-root textarea").forEach((el) => { if (el.value && !el.closest("[data-proposed]")) found.add(el.value); });
   return [...found];
 }
 
 // All the mockup's text, the reverse check's reference.
 function mockText() {
   const root = document.querySelector("#dc-root");
-  return root.textContent + [...root.querySelectorAll("input, textarea")].map((el) => el.value).join(" ");
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = "";
+  while (walker.nextNode()) if (!walker.currentNode.parentElement.closest("[data-proposed]")) text += walker.currentNode.nodeValue;
+  return text + [...root.querySelectorAll("input, textarea")].filter((el) => !el.closest("[data-proposed]")).map((el) => el.value).join(" ");
 }
 
 // The page is #root and each open list that one of its comboboxes controls: PatternFly's Popper puts the list in
@@ -50,8 +57,10 @@ function readPage({ rootSelector, mock }) {
   const squeezeText = (text) => text.replace(/\s+/g, "");
   const root = document.querySelector(rootSelector);
   const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
-  const all = (selector) => [root, ...lists].flatMap((el) => [...el.querySelectorAll(selector)]);
-  const hidden = mock ? "[aria-hidden=true]" : ".pf-v6-screen-reader, .pf-v6-u-screen-reader";
+  // On the mockup's side, nothing in a data-proposed region counts.
+  const built = (el) => !mock || !el.closest("[data-proposed]");
+  const all = (selector) => [root, ...lists].flatMap((el) => [...el.querySelectorAll(selector)]).filter(built);
+  const hidden = mock ? "[aria-hidden=true], [data-proposed]" : ".pf-v6-screen-reader, .pf-v6-u-screen-reader";
   const textOf = (el) => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     let text = "";
@@ -59,7 +68,7 @@ function readPage({ rootSelector, mock }) {
     return squeezeText(text);
   };
   const values = all("input, textarea, select").map((el) => el.value);
-  const tables = all("table").map((table) => [...table.querySelectorAll("tbody tr")].map((row) => [...row.children].map(textOf)));
+  const tables = all("table").map((table) => [...table.querySelectorAll("tbody tr")].filter(built).map((row) => [...row.children].filter(built).map(textOf)));
   const TONES = mock
     ? [["ok", "success"], ["warn", "warning"], ["bad", "danger"], ["info", "info"]]
     : [["pf-m-success", "success"], ["pf-m-warning", "warning"], ["pf-m-danger", "danger"], ["pf-m-info", "info"]];

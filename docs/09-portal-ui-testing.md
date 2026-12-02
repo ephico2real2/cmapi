@@ -620,6 +620,23 @@ states, 15,938 strings, none missing, none added). Not run on CRC in this change
 Screenshots: `UPDATE_COMMITTED_SCREENSHOTS=1 CHECK="484-L … lookup"` rewrote the four `lookup-*` files of
 `cmapi-portal-ui/screenshots/484-namespaces-tab/`, which now show both matches and the footer.
 
+## A mockup ahead of the page: the `data-proposed` marker (#879)
+
+A mockup round is approved before the portal is built, so for a while the mockup shows what the page does not. A region of
+`mockups/portal/Main.dc.html` that the portal does not build carries `data-proposed="<issue>"`; `tests/parity.test.mjs` and
+the mockup checks of portal check 6 leave it out and hold the page to the rest. `MOCKUP-CONTRACT.md` has the rule, and
+`docs/reviews/2026-12-02-issue-879/` the decision, its sources and the runs. Measured on macOS, Chromium, 2026-12-02, on the
+#150 and #840 mockup round with main merged:
+
+| Run | Command | Result |
+|---|---|---|
+| Before, the round alone | `npm test` | exit 1 at portal check 6, Workflow: 8 strings of the round missing |
+| Before, the round alone | `node tests/parity.test.mjs` | 116 states, 20,845 strings, 116 states with a missing string, 116 that differ, 1 added |
+| The new test on the head's comparison | `node tests/parity-proposed.test.mjs` | exit 1: the 8 strings of the fixture's proposed region reported missing |
+| After | `npm test` | exit 0 in 20 min 6 s: 222 checks; parity 116 states, 19,318 strings, none missing, none that differ, none added |
+| After | `npm test` in `tests/portal/` | exit 0 in 25.2 s |
+| Mutant: "Why it needs approval" (Approvals) and the "Events" title (Workflow) dropped from the demo | `node tests/parity.test.mjs` | exit 1: both missing, in 69 states |
+
 ## What testing found
 
 | Found by | Problem | Fix |

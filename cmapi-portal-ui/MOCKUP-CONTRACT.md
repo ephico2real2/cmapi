@@ -4,7 +4,7 @@ The contract between `mockups/portal/Main.dc.html` and this app. The mockup does
 `$target`, hex colours in markup, no section types), so `/mockup-to-page-react` requires this inventory.
 
 **The mockup file is the source.** Copy, labels and fields come from it. `npm run model` extracts its logic class,
-and `tests/parity.test.mjs` fails if a string it shows is missing here.
+and `tests/parity.test.mjs` fails if a string it shows is missing here, except in a region marked `data-proposed` (below).
 
 ## Two builds from one source
 
@@ -408,9 +408,36 @@ Consequences in the demo build:
 
 ## Proposed in the mockup, not built: the actions of #150 and the API changes of #840
 
-**Mockup only, not built.** These rows are in `mockups/portal/Main.dc.html` for the owner's approval (the approval pack of
-2026-12-02). The portal has none of them yet: no hook, no component and no test. Each is marked "proposed" on the mockup's
-page. Until the portal builds a row, the parity suite cannot pass on it (#879).
+**Mockup only, not built.** These rows are in `mockups/portal/Main.dc.html`, approved by the owner on 2026-12-02 (the
+decision is on #150 and #840). The portal has none of them yet: no hook, no component and no test. Each is marked "proposed"
+on the mockup's page, and each region that holds them carries `data-proposed` with its issue (#879).
+
+### The `data-proposed` rule (#879)
+
+A mockup round is approved before the portal is built, so the mockup is ahead of the page until the portal pull request
+lands. The rule that keeps the parity checks on everything built meanwhile:
+
+- An element of `Main.dc.html` that the portal does not build carries `data-proposed="<issue>"`, the issue's number alone.
+  It marks the smallest element that holds the unbuilt part: a button, a card, a line under a label. Text the page already
+  shows stays outside it. A wrapper that exists only to carry the marker has class `proposal` (`display: contents`), so the
+  mockup looks the same.
+- `tests/parity.test.mjs` (through `tests/parity-read.mjs`) and the mockup checks of `tests/api/portal.test.mjs` (through
+  `tests/proposed.mjs`) leave out such an element and all inside it. They hold the page to everything else as before.
+- Each issue that a marker names is listed in the table below. `tests/parity-proposed.test.mjs` fails on a marker with no
+  issue number, or with an issue the table does not list.
+- **The pull request that builds a region removes its marker**, and its issue's row when no marker names it any more. A
+  region that the page builds while still marked fails the parity test: its text reads as added by the page.
+
+| Issue | What is marked `data-proposed` in `Main.dc.html` |
+|---|---|
+| #150 | The "Signed in as" switch and its sentence in the instance bar; the Workflow card's "Actions on this request"; the action buttons of a Requests row, the Requests confirmation step and its foot; the Quotas "Delete namespace" card |
+| #840 | Each event's label, and the words around its name on the line under it ("event ", or a mockup step's note); the "Event names" card; the Approvals card of a rebuilt request (#762); the Approvals foot and empty-state line of `approver=me` (#846, #857) |
+
+What the mockup's logic adds for these regions still runs in the demo build (`src/model/logic.generated.js`): the three new
+nonprod scenarios, their requests and events, the Approvals list that `approver=me` gives ola, and the person `who` (always
+ola in the demo, with no switch). The demo's components show what they already showed, with one change: the Workflow tab's
+Argo CD card takes its title from the logic (`wf.argo.head`), so a cluster in `apply` delivery reads "Delivery · <cluster> ·
+apply" as the mockup does. The parity test proves that the rest matches.
 
 | Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
 |---|---|---|---|---|---|
