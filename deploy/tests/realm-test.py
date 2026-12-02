@@ -215,13 +215,6 @@ userPassword: {TEST_PW[uid]}
     check(httpx.put(f"{R}/clients/{auto['id']}", headers=A, json={**auto, "directAccessGrantsEnabled": True, "serviceAccountsEnabled": False, "attributes": {**(auto.get("attributes") or {}), "access.token.header.type.rfc9068": "false"}}).status_code == 204
           and httpx.post(f"{R}/users", headers=A, json={"username": "bot-user", "enabled": True, "emailVerified": True, "email": "bot-user@ephico2real.com", "firstName": "Onboarding", "lastName": "Bot", "credentials": [{"type": "password", "value": "rt-bot", "temporary": False}]}).status_code == 201,
           "the old state is back: cmapi-automation takes the password grant and has the at+jwt attribute off, and bot-user exists")
-    # And the role state of a realm imported before #841: no bot role on cmapi-nonprod, and the service account holds cmapi-onboarding.
-    api = httpx.get(f"{R}/clients", params={"clientId": "cmapi-nonprod"}, headers=A).json()[0]
-    sa = httpx.get(f"{R}/clients/{auto['id']}/service-account-user", headers=A).json()
-    onboarding = httpx.get(f"{R}/clients/{api['id']}/roles/cmapi-onboarding", headers=A).json()
-    check(httpx.delete(f"{R}/clients/{api['id']}/roles/cmapi-automation", headers=A).status_code == 204
-          and httpx.post(f"{R}/users/{sa['id']}/role-mappings/clients/{api['id']}", headers=A, json=[onboarding]).status_code == 204,
-          "and the realm has no bot role, and the automation client's service account holds cmapi-onboarding, as before #841")
     old = grant(grant_type="password", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], username="bot-user", password="rt-bot", scope="openid")
     check(old.status_code == 200, f"and in that state the password grant gives a token, so the next check can fail: {old.status_code}")
     check(old.status_code == 200 and header(old.json()["access_token"]).get("typ") == "JWT", f"and without the attribute Keycloak writes the header typ JWT, so the check after the sync can fail: {old.status_code == 200 and header(old.json()['access_token']).get('typ')}")
@@ -235,8 +228,27 @@ userPassword: {TEST_PW[uid]}
     check(not httpx.get(f"{R}/users", params={"username": "bot-user", "exact": "true"}, headers=A).json(), "and bot-user is gone")
     r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
     c = claims(r.json()["access_token"]) if r.status_code == 200 else None
-    check(c and holds(c, [], ["cmapi-automation"]), f"and the service account is back, with the bot role the sync created and without cmapi-onboarding (#841): {r.status_code} {c and c.get('resource_access')}")
+    check(c and holds(c, [], ["cmapi-automation"]), f"and the service account is back, with the bot role: {r.status_code} {c and c.get('resource_access')}")
     check(r.status_code == 200 and header(r.json()["access_token"]).get("typ") == "at+jwt", "and the sync put the header typ at+jwt back")
+    # A realm imported after #181 and before #841 (#841): no bot role on cmapi-nonprod, and the automation client's service account
+    # holds cmapi-onboarding. Deleting the role also takes it from each account that held it. Then the sync again.
+    api = httpx.get(f"{R}/clients", params={"clientId": "cmapi-nonprod"}, headers=A).json()[0]
+    sa = httpx.get(f"{R}/clients/{auto['id']}/service-account-user", headers=A).json()
+    onboarding = httpx.get(f"{R}/clients/{api['id']}/roles/cmapi-onboarding", headers=A).json()
+    check(httpx.delete(f"{R}/clients/{api['id']}/roles/cmapi-automation", headers=A).status_code == 204
+          and httpx.post(f"{R}/users/{sa['id']}/role-mappings/clients/{api['id']}", headers=A, json=[onboarding]).status_code == 204,
+          f"the state before #841 is back: no bot role, and the automation client's service account ({sa.get('username')}) holds cmapi-onboarding")
+    r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
+    c = claims(r.json()["access_token"]) if r.status_code == 200 else None
+    check(c and holds(c, [], ["cmapi-onboarding"]), f"and in that state its token holds cmapi-onboarding only, so the next check can fail: {c and c.get('resource_access')}")
+    try:
+        rs.main([]); check(True, "realm_sync.py on the state before #841, exit 0")
+    except SystemExit as e:
+        check(False, f"realm_sync.py on the state before #841, exit 0: {str(e.code)[:200]}")
+    adm = grant(grant_type="client_credentials", client_id="cmapi-realm-admin", client_secret=vals["CMAPI_REALM_ADMIN_SECRET"]).json()["access_token"]; A = {"Authorization": f"Bearer {adm}"}
+    r = grant(grant_type="client_credentials", client_id="cmapi-automation", client_secret=vals["CMAPI_AUTOMATION_SECRET"], scope="openid")
+    c = claims(r.json()["access_token"]) if r.status_code == 200 else None
+    check(c and holds(c, [], ["cmapi-automation"]), f"after the sync the service account holds the bot role it created, and not cmapi-onboarding: {r.status_code} {c and c.get('resource_access')}")
     x = grant(grant_type="client_credentials", client_id="svc-payments-ci", client_secret=vals["CMAPI_SVC_PAYMENTS_CI_SECRET"])
     p = claims(x.json()["access_token"]) if x.status_code == 200 else None
     check(p and holds(p, [], ["cmapi-automation"]), f"and svc-payments-ci's service account has the bot role again: {x.status_code} {p and p.get('resource_access')}")
