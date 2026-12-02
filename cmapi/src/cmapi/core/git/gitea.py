@@ -32,6 +32,8 @@ from cmapi.core.ports import PrRef, PrStatus
 class GiteaProvider(HostGitProvider):
     name = "gitea"
     object_id_lengths = (40, 64)        # a Gitea repository is SHA-1 or SHA-256, as the Git layer's _OID reads both
+    PAGE_SIZE = 50                      # the `limit` of each list read: Gitea's default MAX_RESPONSE_ITEMS
+    PAIR_READS = 3                      # _pr_history: how often a page and the one before it are read while the list changes
 
     def _repo(self) -> str:
         return f"/repos/{self.repository}"
@@ -213,31 +215,132 @@ class GiteaProvider(HostGitProvider):
         r = self._call("delete_branch", "DELETE", f"{self._repo()}/branches/{quote(branch)}", ok=(204, 404))
         return r.status_code in (204, 404)
 
-    def _list_pages(self, operation: str, resource: str, **filters: str) -> Iterator[dict[str, Any]]:
+    def _list_page(self, operation: str, resource: str, page: int,
+                   filters: Mapping[str, str]) -> tuple[list[dict[str, Any]], bool, str | None]:
+        """One page of a list: its entries, whether a page follows, and the size of the whole list as the host counted it for
+        this answer (X-Total-Count; None from a host that sends none)."""
         path = f"{self._repo()}/{resource}"
+        response = self._call(operation, "GET", path, params={**filters, "limit": self.PAGE_SIZE, "page": page})
+        if response.status_code != 200:
+            raise GitUnavailable(f"{operation}: GET {path} page {page}: HTTP {response.status_code}")
+        # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
+        # submit numbers from (#797).
+        try:
+            entries = response.json()
+        except ValueError as exc:
+            raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not JSON") from exc
+        if not isinstance(entries, list):
+            raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+        return entries, "next" in response.links, response.headers.get("X-Total-Count")
+
+    def _list_pages(self, operation: str, resource: str, **filters: str) -> Iterator[dict[str, Any]]:
         for page in count(1):
-            response = self._call(operation, "GET", path, params={**filters, "limit": 50, "page": page})
-            if response.status_code != 200:
-                raise GitUnavailable(f"{operation}: GET {path} page {page}: HTTP {response.status_code}")
-            # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
-            # submit numbers from (#797).
-            try:
-                entries = response.json()
-            except ValueError as exc:
-                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not JSON") from exc
-            if not isinstance(entries, list):
-                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+            entries, more, _ = self._list_page(operation, resource, page, filters)
             yield from entries
-            if "next" not in response.links:
+            if not more:
                 return
+
+    def _pr_history(self) -> Iterator[dict[str, Any]]:
+        """Every PR, newest first, from a list that moves while its pages are read (#868). The list is read by offset
+        ("findSession = db.SetSessionPagination(findSession, opts)", models/issues/pull_list.go, PullRequests) in the order
+        "sess.Desc("issue.created_unix").Desc("issue.id")" (models/issues/issue_search.go, applySorts; both release/v1.25,
+        fetched 2026-12-02), with no cursor and no snapshot. A PR created between two reads moves every entry one place down,
+        so the next page repeats one: dropped here by its number. A PR deleted between two reads moves every entry after it
+        one place up, so the next page starts one entry late, and that entry is by then the last of the page before.
+
+        So each page after the first is followed by a second read of the page before it, and what that read holds after
+        the entries already given is given before the new page: older than all of them and newer than the new page's, so
+        the order heads_created_since checks is kept. A PR above all of page 1 that its first read did not hold was created
+        after that read, and is left out: the list as it was when the read began is what a submit numbers past, and a
+        request's row is recorded before its PR is opened (Pipeline.ids_in_git). Nothing starts again from page 1, so the
+        PRs cmapi opens while a submit numbers refuse no submit.
+
+        The two reads of a pair join only if nothing moved between them, and a deletion before the first of them undone by a
+        creation before the second leaves no trace in either page. The host's count does: each answer carries the size of
+        the whole list ("ctx.SetTotalCountHeader(maxResults)", routers/api/v1/repo/pull.go, ListPullRequests; "X-Total-Count",
+        services/context/base.go; release/v1.25, fetched 2026-12-02), so a pair whose two counts differ is read again,
+        PAIR_READS times at most, and then refused. So is a pair with no count, and what no read can order (_moved_up).
+
+        The Link header is built from the same count ("ctx.SetLinkHeader(int(maxResults), listOptions.PageSize)", pull.go), and
+        the count is taken before the page ("countSession.Count", then "findSession.Find", pull_list.go). A PR created between
+        the two moves the last entry of a full last page onto a page the header does not name, so a full page is always
+        followed by a read of the next one.
+
+        Not a snapshot: a deletion and a creation that land between Gitea's count and its page of an answer can still hide a
+        PR from both counts and both pages (32 of 20,280 two-change cases simulated in the review of PR #904). Each such case
+        deletes a PR, which the API lets only a repository or site administrator do ("Delete(reqToken(), reqAdmin(), ...,
+        repo.DeleteIssue)", routers/api/v1/api.go, release/v1.25); creations alone lost none."""
+        filters = {"state": "all"}
+        seen: set[int] = set()
+        entries, more, _ = self._list_page("pr_list", "pulls", 1, filters)
+        more = more or len(entries) >= self.PAGE_SIZE
+        for page in count(2):
+            for entry in entries:
+                number = self._pr_number(entry)
+                if number not in seen:
+                    seen.add(number)
+                    yield entry
+            if not more:
+                return
+            for _read in range(self.PAIR_READS):
+                entries, more, size = self._list_page("pr_list", "pulls", page, filters)
+                more = more or len(entries) >= self.PAGE_SIZE
+                again, _, size_again = self._list_page("pr_list", "pulls", page - 1, filters)
+                for entry in self._moved_up(again, {self._pr_number(e) for e in entries}, seen, page - 1):
+                    seen.add(self._pr_number(entry))
+                    yield entry
+                if size is None or size_again is None:
+                    raise GitUnavailable(f"pr_list: pages {page - 1} and {page} came with no X-Total-Count, so a list that "
+                                         "changed between the two reads cannot be told from one that did not")
+                if size == size_again:
+                    break
+            else:
+                raise GitUnavailable(f"pr_list: the PR list changed between each of {self.PAIR_READS} reads of pages "
+                                     f"{page - 1} and {page}")
+
+    def _moved_up(self, again: list[dict[str, Any]], following: set[int], seen: set[int], page: int) -> list[dict[str, Any]]:
+        """The entries of a page's second read that a deletion moved up into it: after every entry already given (`seen`,
+        which is pages 1 to `page`), and not in the page after it (`following`, read just before `again`), which gives its
+        own. An entry not yet given that stands before one that was is new only above all of page 1. Anywhere else it is
+        newer than a PR already given, yet was on no page when that page was read, which takes a deletion and a creation
+        between the same reads: given now it would be out of order, and left out it would be lost, so the read is refused."""
+        numbers = [self._pr_number(entry) for entry in again]
+        known = [i for i, number in enumerate(numbers) if number in seen]
+        if not known:
+            raise GitUnavailable(f"pr_list: page {page} holds none of the PRs it held one read earlier")
+        moved = []
+        for i, number in enumerate(numbers):
+            if number in seen:
+                continue
+            if i > known[-1]:
+                if number not in following:
+                    moved.append(again[i])
+            elif page > 1 or i > known[0]:
+                raise GitUnavailable(f"pr_list: PR {number} came into page {page} among PRs already read")
+        return moved
+
+    @staticmethod
+    def _pr_number(entry: Any) -> int:
+        if not isinstance(entry, dict) or type(entry.get("number")) is not int:
+            raise GitUnavailable("pr_list: an entry has no PR number")
+        return entry["number"]
 
     def list_open(self, prefix: str) -> list[PrRef]:
         return [self._pr_ref(p) for p in self._list_pages("find_pr", "pulls", state="open")
-                if p["head"]["ref"].startswith(prefix)]
+                if p["head"]["label"].startswith(prefix)]
 
     def list_branches(self, prefix: str) -> dict[str, str]:
-        return {b["name"]: b["commit"]["id"] for b in self._list_pages("branches", "branches")
-                if b["name"].startswith(prefix)}
+        branches = {}
+        for entry in self._list_pages("branches", "branches"):
+            try:
+                name, sha = entry["name"], entry["commit"]["id"]
+            except (KeyError, TypeError) as exc:
+                raise GitUnavailable("branches: an entry lacks a branch name or commit ID") from exc
+            if not isinstance(name, str) or not name or not isinstance(sha, str) or not sha:
+                raise GitUnavailable("branches: an entry has an invalid branch name or commit ID")
+            if name.startswith(prefix):
+                branches[name] = sha
+        return branches
 
     def pr_branches(self, prefix: str, since: datetime) -> set[str]:
         """Gitea 1.25 offers sort values oldest, recentupdate, recentclose, leastupdate, mostcomment, leastcomment and priority,
@@ -250,7 +353,7 @@ class GiteaProvider(HostGitProvider):
         there ("if exist { apiPullRequest.Head.Ref = pr.HeadBranch }", services/convert/pull.go, ToAPIPullRequests,
         release/v1.25, fetched 2026-12-02). git_cleanup deletes the branch of every request that ended, so ref would name
         none of the IDs this list is read for. An AGit PR has no branch and an empty label."""
-        return heads_created_since(self._list_pages("pr_list", "pulls", state="all"), prefix, since, "pr_list",
+        return heads_created_since(self._pr_history(), prefix, since, "pr_list",
                                    repository=self.repository, branch_field="label")
 
     def branch_time(self, sha: str) -> int:
@@ -279,7 +382,7 @@ class GiteaProvider(HostGitProvider):
 
     def _pr_ref(self, p: Mapping[str, Any]) -> PrRef:
         return PrRef(number=p["number"], url=p.get("html_url") or f"{self.web_url}/{self.repository}/pulls/{p['number']}",
-                     branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
+                     branch=p["head"]["label"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
         """The open PR from branch into the default branch, on any page (#812). Gitea keeps one open PR per head repository,
@@ -289,7 +392,7 @@ class GiteaProvider(HostGitProvider):
         of the pull request"); each answer is checked again for a host that ignores it. The list has no head filter, so the
         source repository is checked too (_is_branch_pr)."""
         for p in self._list_pages("find_pr", "pulls", state="open", base_branch=self.default_branch):
-            if self._is_branch_pr(p, branch):
+            if self._is_branch_pr(p, branch, branch_field="label"):
                 return self._pr_ref(p)
         return None
 

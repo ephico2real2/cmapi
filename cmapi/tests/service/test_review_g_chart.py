@@ -56,7 +56,8 @@ def test_only_declared_objects_leave_namespace_cmapi(docs):
 def test_deliverer_cannot_bind_admin_edit_or_view_anywhere(deviation):
     cr = find(deviation, "ClusterRole", "cmapi-deliverer")[0]
     bind = [r for r in cr["rules"] if "bind" in r["verbs"]][0]
-    assert set(bind["resourceNames"]) == {"cmapi-token-issuer"}, f"bind on {bind['resourceNames']}: a rolebinding to admin in any namespace, namespace keycloak included"
+    # cmapi-issuer, the token issuer's role (#24); the reserved, empty cmapi-token-issuer for a request planned before it.
+    assert set(bind["resourceNames"]) == {"cmapi-issuer", "cmapi-token-issuer"}, f"bind on {bind['resourceNames']}: a rolebinding to admin in any namespace, namespace keycloak included"
 
 
 def test_deliverer_is_contained_by_an_admission_policy(deviation):

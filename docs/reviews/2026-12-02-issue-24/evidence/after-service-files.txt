@@ -1,0 +1,23 @@
+samples: 3 passed in 39.56s
+contract: 1 passed, 25 deselected in 7.04s
+test_sa_tokens_24.py: 59 passed in 122.14s (0:02:02)
+test_token_renew_398.py: 90 passed in 6.91s
+test_api_samples.py: 3 passed in 30.02s
+test_api_docs.py: 26 passed in 81.08s (0:01:21)
+test_api_standard.py: 177 passed in 28.01s
+test_rate_limits_689.py: 19 passed in 58.13s
+test_openapi_render_337.py: 8 passed in 6.88s
+test_plugins_switch.py: 42 passed in 39.09s
+test_review_g_chart.py: 41 passed in 10.45s
+test_second_pass.py: 29 passed in 91.15s (0:01:31)
+test_gitops_delivery_751.py: 24 passed in 82.95s (0:01:22)
+test_apply_object_prune_754.py: 2 passed in 10.77s
+test_reader_thanos_grants_724.py: 28 passed in 9.42s
+test_problem_type_docs.py: 16 passed in 17.39s
+test_review_c_authz.py: 13 passed in 94.36s (0:01:34)
+test_bundle_hash_244.py: 20 passed in 14.05s
+test_bad_response_redaction_803.py: 21 passed in 7.99s
+test_flow.py: 20 passed in 60.94s (0:01:00)
+ALL-DONE
+
+[exited with code 0]

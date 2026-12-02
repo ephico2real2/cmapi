@@ -104,6 +104,13 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "expiration-not-set": (422, "The namespace is permanent; use :set"),
     "expiration-already-set": (422, "Use :extend to move an existing date"),
     "namespace-protected": (422, "Protected namespaces cannot be deleted"),
+    "unknown-serviceaccount": (422, "ci-deployer is not a ServiceAccount of payments-dev"),
+    "namespace-not-managed": (422, "payments-dev on CRC is not managed by cmapi"),
+    "serviceaccount-not-managed": (422, "builder is not a ServiceAccount that cmapi manages in payments-dev: the namespace's "
+                                        "folder in Git does not declare it"),
+    "token-issuer-not-imported": (422, "No token-issuer import names CRC"),
+    "token-issuer-not-bound": (422, "payments-dev on CRC does not list ci-deployer for the token issuer yet (annotation "
+                                    "cmapi.net/token-serviceaccounts): the namespace's next change delivers the list"),
     "reserved-serviceaccount": (422, "builder is made in every namespace by the platform; cmapi does not manage it. Choose "
                                      "another name"),
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
@@ -126,6 +133,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "idp-unavailable": (503, "Keycloak signing keys are unreachable and this key is not cached"),
     "cluster-unreachable": (503, "CRC did not answer"),
     "capacity-service-unavailable": (503, "cmapi-capacity cannot be reached"),
+    "token-issuer-unavailable": (503, "CRC refused the token issuer's TokenRequest (HTTP 401)"),
     "git-unavailable": (502, "The Git host answered 500"),
     "validator-unavailable": (503, "kubeconform did not start"),
     "operations-engine-unavailable": (503, "The argo-workflows engine that integrations.yaml operations.engine names has "
@@ -380,8 +388,8 @@ class DocumentedRouter(APIRouter):
                 raise RuntimeError(f"{self.plugin} {method} {path}: route {fn.__name__} has no docstring")
             if permission:
                 desc += f"\n\n**Requires** `{permission}`."
-            # A plugin's name may hold "-" (sa-grants, scc-grants: docs/02's module table); an operationId is a name of
-            # code, so it takes "_" there (contract/spectral, cmapi-operation-id-of-plugin).
+            # A plugin's name may hold "-" (sa-tokens, sa-grants, scc-grants: docs/02's plugins.yaml); an operationId is lower case with underscores
+            # (docs/01, "operationId"), the form a generated client's function names take.
             op_id = f"{self.plugin.replace('-', '_')}_{fn.__name__}"
             responses = problem_responses(codes, permission)
             x: dict[str, Any] = {"x-cmapi-permission": permission, "x-cmapi-plugin": self.plugin,

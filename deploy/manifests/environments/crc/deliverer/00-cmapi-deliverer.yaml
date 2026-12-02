@@ -10,8 +10,9 @@
 # openshift.io key it adds or changes, and the one RoleBinding the renderer writes. create and patch both: a server-side apply
 # that creates an object needs create as well as patch (kubernetes.io, Server-Side Apply, "Access control and permissions").
 #
-# No cmapi-token-issuer ClusterRole here: each rendered folder binds it for the sa-tokens plugin, which cmapi does not have yet, so
-# the binding grants nothing until a later pull request adds the role. bind on its name is what lets the worker write that binding.
+# No ClusterRole of the token issuer here: the cluster's baseline lays down cmapi-issuer (examples/baseline/cmapi-issuer-rbac.yaml),
+# and each rendered folder binds it to cmapi-system/cmapi-issuer for the sa-tokens plugin (#24). bind on its name is what lets the
+# worker write that binding; bind on the reserved, empty cmapi-token-issuer stays for a request planned before #24.
 # In this order on purpose: oc apply -f creates them as listed, so the policy is in force before the worker holds the write.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -69,12 +70,16 @@ spec:
         variables.newAnnotations.all(k, !k.matches(variables.reservedKey)
         || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k]))
       message: cmapi-deliverer may not set a kubernetes.io, k8s.io or openshift.io annotation
-    # The only binding the renderer writes today (TOKEN_ISSUER in core/render/manifests.py), to the only subject.
+    # The only binding the renderer writes today (TOKEN_ISSUER in core/render/manifests.py): the issuer's, to the issuer alone
+    # (#24). The binding it replaces, the reserved and empty cmapi-token-issuer to the reader, stays admitted for a request planned
+    # before #24, which still carries it.
     - expression: >-
         request.kind.kind != "RoleBinding" || request.operation == "DELETE"
-        || (object.roleRef.name == "cmapi-token-issuer"
+        || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-issuer"
+            && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-issuer" && s.namespace == "cmapi-system"))
+        || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-token-issuer"
             && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-reader" && s.namespace == "cmapi-system"))
-      message: cmapi-deliverer may only bind cmapi-token-issuer to cmapi-system/cmapi-reader
+      message: cmapi-deliverer may only bind cmapi-issuer to cmapi-system/cmapi-issuer, or the reserved cmapi-token-issuer to cmapi-system/cmapi-reader
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -106,7 +111,7 @@ rules:
     verbs: [create, patch, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
-    resourceNames: [cmapi-token-issuer]
+    resourceNames: [cmapi-issuer, cmapi-token-issuer]
     verbs: [bind]
 ---
 apiVersion: rbac.authorization.k8s.io/v1

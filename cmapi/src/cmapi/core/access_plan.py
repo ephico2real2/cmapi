@@ -15,10 +15,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping
 
+from cmapi.core import kube_yaml
 from cmapi.core.access import (ADMIN_ROLE, BINDINGS_FILE, PLATFORM_SERVICE_ACCOUNTS, SCC_ROLE_PREFIX, AccessFolder,
-                               binding_doc, grant_name, is_managed, is_rbac_name, is_scc_binding, is_subdomain, names_subject,
+                               binding_doc, declared_service_accounts, grant_name, is_managed, is_rbac_name, is_scc_binding, is_subdomain, names_subject,
                                render, scc_grant_name, scc_role_problem, unsafe_rules)
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
+from cmapi.core.cluster_tokens import TOKEN_ACCOUNTS_ANNOTATION
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity
 from cmapi.core.pipeline import (Pipeline, Plan, check_if_match, count_refusal, folder_etag, metadata_of, namespace_doc,
@@ -111,8 +113,8 @@ def _plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Cal
     base = folder(cluster_id, ns)
 
     def rerender(request_id: str) -> dict[str, str | None]:
-        return {**prev, **render(base, target.before, result.after, prev, request_id=request_id,
-                                 order=p.cfg.metadata.ordered)}
+        out = {**prev, **render(base, target.before, result.after, prev, request_id=request_id, order=p.cfg.metadata.ordered)}
+        return {**out, **token_accounts(base, prev, out, ns, request_id, p.cfg.metadata.ordered)}
 
     files = rerender("(planned)")
     changes = {path: state for path, state in diff_files(prev, files).items() if state != "unchanged"}
@@ -129,6 +131,27 @@ def _plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Cal
     return Plan(cluster_id, ns, env, action, plugin, None, files, prev, changes, requirement,
                 CapacityResult("fits", True, None, {"source": plugin}), facts, requester, findings, base_sha, etag=etag,
                 warnings=facts["warnings"], metadata=result.metadata, metadata_diff=result.metadata_diff, rerender=rerender)
+
+
+def token_accounts(base: str, prev: Mapping[str, str], files: Mapping[str, str | None], ns: str, request_id: str,
+                   order: Callable[[Mapping[str, str]], dict[str, str]]) -> dict[str, str]:
+    """namespace.yaml again when the request changes which ServiceAccounts the folder declares: the Namespace's list for the
+    token issuer (cmapi.net/token-serviceaccounts, #24) is the names of serviceaccounts.yaml (declared_service_accounts), so a
+    ServiceAccount made here can be issued a token once this request is delivered, and one removed here no longer can. Only
+    that annotation and the request ID change; empty when the list is the same."""
+    names = ",".join(declared_service_accounts(files, ns))
+    path = base + "namespace.yaml"
+    text = prev.get(path)
+    docs = kube_yaml.load_all(text)
+    namespace = next((d for d in docs if d.get("kind") == "Namespace"), None)
+    if namespace is None:
+        return {}
+    annotations = dict((namespace.get("metadata") or {}).get("annotations") or {})
+    if annotations.get(TOKEN_ACCOUNTS_ANNOTATION) == names:
+        return {}
+    annotations.update({TOKEN_ACCOUNTS_ANNOTATION: names, "cmapi.net/request-id": request_id})
+    namespace["metadata"]["annotations"] = order(annotations)
+    return {path: "---\n".join(kube_yaml.dump(d, sort_keys=False, default_flow_style=False) for d in docs)}
 
 
 # ---------------------------------------------------------------------------------------------------- ServiceAccounts

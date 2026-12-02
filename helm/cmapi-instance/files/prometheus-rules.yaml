@@ -1,0 +1,96 @@
+# The alert rules of PrometheusRule cmapi: the spec of deploy/manifests/environments/crc/50-monitoring.yaml, copied verbatim
+# (helm/tests/compare-plain.py holds the two equal). Read by .Files.Get, so Prometheus's {{ $labels }} is not a Helm template;
+# templates/monitoring.yaml writes the release's namespace into each namespace="cmapi" matcher.
+groups:
+  - name: cmapi.alerts
+    rules:
+      - alert: CmapiHighErrorRate
+        expr: |
+          sum(rate(cmapi_http_requests_total{status=~"5..", namespace="cmapi"}[5m]))
+            / sum(rate(cmapi_http_requests_total{namespace="cmapi"}[5m])) > 0.02
+        for: 10m
+        labels: {severity: critical}
+        annotations: {summary: "cmapi 5xx above 2% of requests for 10 minutes"}
+      - alert: CmapiIdpUnavailable
+        expr: sum(increase(cmapi_idp_unavailable_total{namespace="cmapi"}[5m])) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Callers are getting idp-unavailable (Keycloak signing keys unreachable)"}
+      - alert: CmapiGitUnavailable
+        expr: |
+          sum(rate(cmapi_git_operations_total{result=~"error|retry", namespace="cmapi"}[5m]))
+            / sum(rate(cmapi_git_operations_total{namespace="cmapi"}[5m])) > 0.20
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "Git host operation failures above 20% for 5 minutes"}
+      - alert: CmapiClusterTokenExpiring
+        expr: |
+          cmapi_cluster_token_expiry_seconds{namespace="cmapi"}
+            <= 0.1 * cmapi_cluster_token_lifetime_seconds{namespace="cmapi"}
+        labels: {severity: critical}
+        annotations: {summary: "Import token has at most 10% of its issued lifetime remaining. Check worker renewal or rerun the import writer."}
+      - alert: CmapiWorkerNotLooping
+        # A Running worker whose loop died would pass its probes while every request stalls; absent() is the
+        # worker that is gone or never started, which the age alone cannot see (measured with promtool).
+        expr: |
+          absent(cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"})
+          or
+          (time() - max(cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"})) > 120
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "The cmapi worker loop has not run for 120 seconds"}
+      - alert: CmapiClusterUnreachable
+        expr: cmapi_cluster_status{status="unreachable", namespace="cmapi"} == 1
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Cluster {{ $labels.cluster_id }} unreachable for 10 minutes"}
+      # #286: the cluster holds a change that main does not. merge_failed waits for :retry with the PR and branch kept;
+      # applied for long means the merge job is stuck; a branch refused or kept is a person's head on a cmapi branch.
+      - alert: CmapiMergeFailed
+        expr: max(cmapi_requests_in_state{state="merge_failed", namespace="cmapi"}) > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "A request is applied on its cluster and its PR did not merge: :retry merges it"}
+      - alert: CmapiAppliedNotMerged
+        expr: max(cmapi_requests_in_state{state="applied", namespace="cmapi"}) > 0
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "A request has been applied and not merged for 15 minutes"}
+      - alert: CmapiGitForeignBranch
+        expr: sum(increase(cmapi_git_orphans_total{kind="foreign_branch", namespace="cmapi"}[15m])) > 0
+        labels: {severity: warning}
+        annotations: {summary: "A cmapi/ branch holds a head that is not cmapi's: the request failed and the branch was left alone"}
+      - alert: CmapiSyncStuck
+        expr: cmapi_open_change_requests_oldest_age_seconds{status="sync_failed", namespace="cmapi"} > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "A request is in sync_failed"}
+      - alert: CmapiPruneStuck
+        expr: cmapi_open_change_requests_oldest_age_seconds{status="awaiting_prune", namespace="cmapi"} > 86400
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "A delete has waited in awaiting_prune for over a day: no confirmation, or a namespace stuck Terminating"}
+      - alert: CmapiWorkerBacklog
+        expr: sum(cmapi_jobs_pending{namespace="cmapi"}) > 100
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+      - alert: CmapiAutoApprovalPaused
+        expr: cmapi_auto_approval_paused{namespace="cmapi"} == 1
+        for: 24h
+        labels: {severity: info}
+        annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}
+      - alert: CmapiMemoryNearLimit
+        expr: cmapi_process_memory_bytes / cmapi_process_memory_limit_bytes > 0.8
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.component }} above 80% of its memory limit"}
+      - alert: CmapiCpuThrottled
+        expr: rate(cmapi_process_cpu_throttled_periods_total[5m]) / rate(cmapi_process_cpu_periods_total[5m]) > 0.01
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "{{ $labels.component }} throttled in more than 1% of CPU periods"}
+      - alert: CmapiPodRestarting
+        expr: increase(kube_pod_container_status_restarts_total{namespace="cmapi", container=~"api|worker"}[15m]) > 0
+        labels: {severity: warning}
+        annotations: {summary: "A cmapi container restarted in the last 15 minutes"}

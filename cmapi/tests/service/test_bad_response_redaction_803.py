@@ -102,7 +102,7 @@ def test_a_content_type_without_the_token_is_named_as_before(server):
 def test_the_reader_token_request_still_names_no_content_type(server):
     """A sensitive call's answer may hold the new token, so its BadResponse names no text of the server's, as before."""
     with pytest.raises(BadResponse) as caught:
-        KubeClient("C", server(CONTENT_TYPES["whole"]), JWT).request_reader_token(3600)
+        KubeClient("C", server(CONTENT_TYPES["whole"]), JWT).request_token("cmapi-system", "cmapi-reader", 3600)
     assert str(caught.value).endswith("(200): not JSON") and caught.value.__cause__ is None, str(caught.value)
 
 

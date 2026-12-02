@@ -1,0 +1,37 @@
+# The api and the worker read the cluster import Secrets (a reader token per cluster) in the imports namespace. Only the worker can
+# patch an existing import: that grant is the cmapi-worker chart's (components/cmapi/10-imports-reader.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: cmapi-jobs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/component: jobs
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cmapi-imports-reader
+  namespace: {{ .Values.importsNamespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cmapi-imports-reader
+  namespace: {{ .Values.importsNamespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cmapi-imports-reader}
+subjects:
+  - {kind: ServiceAccount, name: cmapi-api, namespace: {{ .Release.Namespace }}}
+  - {kind: ServiceAccount, name: cmapi-worker, namespace: {{ .Release.Namespace }}}

@@ -473,7 +473,8 @@ def test_swagger_ui_is_served_with_the_settings_of_the_standard(bundles, test_co
         params = swagger_parameters(client.get("/docs").text)
     expected = {"persistAuthorization": True, "showExtensions": True, "showCommonExtensions": True,
                 "displayRequestDuration": True, "docExpansion": "list", "defaultModelsExpandDepth": 1,
-                "defaultModelExpandDepth": 3, "tryItOutEnabled": False}
+                "defaultModelExpandDepth": 3, "tryItOutEnabled": False,
+                "requestSnippetsEnabled": True, "requestSnippets": {"defaultExpanded": False}}
     assert {k: params.get(k) for k in expected} == expected
 
 

@@ -1,0 +1,7 @@
+FAILED tests/core/test_issuer_scope_24.py::test_the_namespace_lists_exactly_the_declared_service_accounts_sorted
+FAILED tests/core/test_issuer_scope_24.py::test_a_namespace_with_no_service_account_carries_the_empty_list_not_a_missing_key
+FAILED tests/core/test_issuer_scope_24.py::test_a_request_cannot_set_the_list
+FAILED tests/core/test_issuer_scope_24.py::test_the_baseline_narrows_the_issuer_before_it_grants_it
+FAILED tests/core/test_issuer_scope_24.py::test_the_baseline_policy_reads_the_renderers_annotation_and_cmapis_ceiling
+FAILED tests/core/test_issuer_scope_24.py::test_the_shipped_prod_profile_issues_no_token_in_prod
+6 failed, 2 passed in 1.18s

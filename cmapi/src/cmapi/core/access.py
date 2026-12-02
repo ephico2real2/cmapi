@@ -305,6 +305,14 @@ class AccessFolder:
                      and (b.get("roleRef") or {}).get("kind") == kind and (b.get("roleRef") or {}).get("name") == role), None)
 
 
+def declared_service_accounts(files: Mapping[str, str | None], namespace: str) -> list[str]:
+    """The names of the ServiceAccounts that the folder's serviceaccounts.yaml declares, sorted: the Namespace's list for the
+    token issuer (cluster_tokens.TOKEN_ACCOUNTS_ANNOTATION, #24), which the namespace renderer and every access write keep equal
+    to this file."""
+    return sorted({str(_meta(d).get("name")) for d in AccessFolder.read(files, namespace).service_accounts
+                   if _meta(d).get("name") and _meta(d).get("namespace", namespace) == namespace})
+
+
 def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],
                 instance: str) -> dict[str, Any]:
     """A grant: one RoleBinding in the ServiceAccount's namespace, with that ServiceAccount as its only subject."""

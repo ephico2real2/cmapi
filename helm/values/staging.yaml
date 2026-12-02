@@ -1,0 +1,33 @@
+# The staging instance's profile (qa, uat): replicas, disruption budgets, database size and backups. Layer it over the site's
+# file: -f helm/values/<site>.yaml -f helm/values/staging.yaml (helm/README.md).
+#
+# Sizes are the plain manifests' requests and limits; the load test (#92) is what measures them.
+api:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+worker:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+portal:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+database:
+  # A primary and a standby: a node lost is a failover, not a restore.
+  instances: 2
+  storage: {size: 10Gi}
+  parameters:
+    max_connections: "80"
+    shared_buffers: 128MB
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  backup:
+    enabled: true
+    objectStore:
+      destinationPath: s3://cmapi-backups-staging/
+      s3Credentials:
+        accessKeyId: {name: cmapi-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: cmapi-backup-s3, key: ACCESS_SECRET_KEY}
+      wal: {compression: gzip}
+      data: {compression: gzip}
+    retentionPolicy: 30d
