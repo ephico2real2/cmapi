@@ -329,7 +329,12 @@ class Pipeline:
             check_name(ns, self.reserved)
             check_not_unmanaged(ns, cache.namespace(ns))
         direct = self.requester_for(who, body.get("onBehalfOf"))
-        requester = self.with_client_owners(Requester(direct.person, submitted_by, automated=True)) if submitted_by else direct
+        requester = direct
+        if submitted_by:
+            # The starter's own request would refuse the owners of the starter's client, so the step's request refuses
+            # them too, beside the owners of the client that sends it: delegation lowers no check (ApprovalRules.decide).
+            requester = self.with_client_owners(Requester(direct.person, submitted_by, automated=True,
+                                                          starter_client_owners=direct.client_owners))
         if action == "create":
             # The label is only written at create; refuse here, not as a 422 from the API server at apply. The refusal is
             # explicit: a ValueError that escapes a route is the service's fault, 500 internal-error (#648).

@@ -252,12 +252,13 @@ class RequestRepo:
             return None
         # Who filed it for someone else is a second identity on the request, and the owners of the service client that
         # filed it are a third (#789, stored when it was filed): under a no-self-approval rule none of them may decide it.
+        # An operation's step holds two snapshots, its sender's and its starter's client's, and the ledger refuses both.
         record = row.requester or {}
-        owners = {} if req.self_approval else record.get("clientOwners") or {}
+        owners = [] if req.self_approval else [record[k] for k in ("clientOwners", "starterClientOwners") if record.get(k)]
         ledger = ApprovalLedger(req, requester_sub=row.requester_sub,
                                 operation_starter_sub=None if req.self_approval else record.get("submittedBySub"),
-                                client_owner_subs=frozenset(owners.get("subs", ())),
-                                client_owner_groups=frozenset(owners.get("groups", ())))
+                                client_owner_subs=frozenset(sub for o in owners for sub in o.get("subs", ())),
+                                client_owner_groups=frozenset(group for o in owners for group in o.get("groups", ())))
         for a in self.approvals(row.request_id):
             ledger.entries.append({"sub": a.approver_sub, "username": a.username, "groups": frozenset(a.groups),
                                    "comment": a.comment, "relayedBy": a.relayed_by, "at": a.at})

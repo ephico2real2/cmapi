@@ -6,9 +6,10 @@ import pytest
 from cmapi.core.approvals import ApprovalLedger, Requirement, Slot
 from cmapi.core.config import ConfigError, load_instance
 from cmapi.core.errors import Problem
-from cmapi.core.identity.checks import public_record, resolve_requester
+from cmapi.core.identity.checks import Requester, public_record, resolve_requester
 from cmapi.core.identity.claims import Person
 from cmapi.core.identity.directory import DirectoryUnavailable, InMemoryDirectory
+from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.identity.owners import ClientOwners, OwnerSnapshot, OwnerUnknown, check_at_start
 from conftest import EX, person
 
@@ -110,3 +111,28 @@ def test_the_record_stores_the_owners_and_the_response_leaves_them_out():
     assert record["clientOwners"] == {"client": "svc-ci", "subs": ["sub-kim"], "groups": ["/g"]}
     assert "clientOwners" not in requester.record()
     assert set(public_record(record)) == {"requester", "automated", "submittedBy", "submittedByClient"}
+
+
+def test_an_operations_step_records_its_starters_owners_and_the_response_leaves_them_out():
+    """A step of an operation that a service client started: the record holds the owners of both clients (#789)."""
+    starter = person("svc-ci", kind="service", client="svc-ci")
+    workflows = person("svc-cmapi-workflows", kind="service", client="svc-cmapi-workflows")
+    record = Requester(starter, workflows, True, OwnerSnapshot("svc-cmapi-workflows", (), ("/ops",)),
+                       OwnerSnapshot("svc-ci", ("sub-kim",), ())).record()
+    assert record["clientOwners"] == {"client": "svc-cmapi-workflows", "subs": [], "groups": ["/ops"]}
+    assert record["starterClientOwners"] == {"client": "svc-ci", "subs": ["sub-kim"], "groups": []}
+    assert set(public_record(record)) == {"requester", "automated", "submittedBy", "submittedByClient"}
+
+
+@pytest.mark.parametrize("status", [302, 400, 404, 429, 502])
+def test_an_answer_that_is_not_200_is_never_read_as_no_such_user(status):
+    """Keycloak answers a search that finds nobody with 200 and []. Before the fix a 302, 400, 404 or 429 was read as an
+    empty list: the owner was `client_owner_unknown` (500) and an onBehalfOf name `unknown-user` (422), with Keycloak
+    having said nothing about either."""
+    def http(method, url, headers, form):
+        return (200, {"access_token": "t", "expires_in": 300}) if url.endswith("/token") else (status, None)
+    keycloak = KeycloakAdminDirectory("https://sso.ephico2real.com", "ephico2real", "cmapi-directory", "s", http)
+    owners, _ = ClientOwners.parse({"svc-ci": ["kim"]})
+    with pytest.raises(DirectoryUnavailable, match=str(status)):
+        owners.resolve("svc-ci", keycloak)
+    assert check_at_start(owners, keycloak, set()).unchecked == f"admin API answered {status}"

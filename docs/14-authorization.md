@@ -63,7 +63,7 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | `audit:export` | | | | | | | yes | | 0 |
 | `approvals:relay` | | | | | | | | yes | 0 |
 
-`namespaces:protect` is what makes an operator (#366). No route declares it: the routes check it inside, in the environment of the object. It lets a caller set and remove the operator-only labels and annotations of `metadata-keys.yaml` (`cmapi.net/protected` and `do-not-delete`; a requester gets 403), cancel another person's request, and read employee IDs in the directory (`cmapi/src/cmapi/core/authz.py:160-166`, `cmapi/src/cmapi/core/pipeline.py:340`). It is a permission, not a role name: a role of `authz-roles.yaml` that inherits `cmapi-operator` is an operator, and a role that grants it in some environments makes an operator there only. A file that lists `permissions:` for `cmapi-operator` itself must name `namespaces:protect`, or that role is no longer an operator.
+`namespaces:protect` is what makes an operator (#366). No route declares it: the routes check it inside, in the environment of the object. It lets a caller set and remove the operator-only labels and annotations of `metadata-keys.yaml` (`cmapi.net/protected` and `do-not-delete`; a requester gets 403), cancel another person's request, and read employee IDs in the directory (`cmapi/src/cmapi/core/authz.py:160-166`, `cmapi/src/cmapi/core/pipeline.py:345`). It is a permission, not a role name: a role of `authz-roles.yaml` that inherits `cmapi-operator` is an operator, and a role that grants it in some environments makes an operator there only. A file that lists `permissions:` for `cmapi-operator` itself must name `namespaces:protect`, or that role is no longer an operator.
 
 Each column name has the prefix `cmapi-` in Keycloak. An operator or an admin cannot approve with those roles alone: `requests:approve` is only in `cmapi-approver`. On CRC the group `app-cmapi-rbac-operator` also gives `cmapi-approver`.
 
@@ -175,9 +175,9 @@ A role can have a list of environments. The route checks the permission again wh
 
 | Route group | Where the environment comes from | Source |
 |---|---|---|
-| Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:325`, `:644` |
+| Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:325`, `:649` |
 | Read the namespaces of a cluster | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/router.py:196`, `:237` |
-| List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:761` |
+| List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:766` |
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:103`, `:116`, `:130` |
 | Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:154`, `:192`, `:216`, `:243`, `:277` |
 | Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:136` |
@@ -212,7 +212,7 @@ An approval and a rejection have more checks than the permission, the same for b
 
 Who can reject is who can approve. The last check is the same matching for both, so it does not depend on the order of the rule's slots: when an approver of two groups holds the seat of the first, a person of that first group can still approve, and so can still reject (`test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open`, `tests/core/test_approvals.py`). A rejection that passes ends the request and moves no approval. Its approvals row records a group that is still needed when the caller is in one, and otherwise the group that the caller's approval would have counted for (`counted_for`, with `decision` reject; docs/16). The tests are in `test_reject_decision_779_780.py`.
 
-The owners of a service client come from the instance's `identity.clientOwners` (docs/18; the owner's decision on #789): a username, compared by the `sub` that the directory gives for it, or a Keycloak group, compared with the `groups` claim of the person who decides. They are resolved when the client sends a request, in its own name or for another person, and stored with the request beside `submittedBySub` (`clientOwners` in the row's `requester`, never in a response), so a later change of the setting does not move who may decide a request already filed (`cmapi/src/cmapi/core/pipeline.py`, `Pipeline.with_client_owners`; `RequestRepo.ledger`). A username that the directory does not know refuses the client's request with 500 `internal-error` and the log line `client_owner_unknown`: an owner is never dropped. A client with no entry has no owners, as before #789; the start names each such client that it knows of, and any other is named the first time it sends `onBehalfOf` (`client_without_owners`). The tests are in `test_client_owners_789.py`.
+The owners of a service client come from the instance's `identity.clientOwners` (docs/18; the owner's decision on #789): a username, compared by the `sub` that the directory gives for it, or a Keycloak group, compared with the `groups` claim of the person who decides. They are resolved when the client sends a request, in its own name or for another person, and stored with the request beside `submittedBySub` (`clientOwners` in the row's `requester`, never in a response), so a later change of the setting does not move who may decide a request already filed (`cmapi/src/cmapi/core/pipeline.py`, `Pipeline.with_client_owners`; `RequestRepo.ledger`). A step of an operation is sent by `svc-cmapi-workflows` for whoever started the run. When a service client started it, the request stores that client's owners too (`starterClientOwners`), and the ledger refuses the owners of both clients: the client's own request would refuse them, and an operation lowers no check. A username that the directory does not know refuses the client's request with 500 `internal-error` and the log line `client_owner_unknown`: an owner is never dropped. A client with no entry has no owners, as before #789; the start names each such client that it knows of, and any other is named the first time it sends `onBehalfOf` (`client_without_owners`). The tests are in `test_client_owners_789.py`.
 
 An approval rule names a group by its short name, for example `approver-platform`. The path template makes the full path, and the check compares it with the `groups` claim. A request keeps the path that it was decided under, so a change of the template does not move the approvers of an open request (`cmapi/src/cmapi/core/db/repo.py:36-44`). The tests are `test_self_approval_refused_when_the_environment_forbids_it` and `test_submitter_cannot_approve_what_it_filed_on_behalf_of_someone` (`test_review_c_authz.py:202-212`).
 
@@ -295,15 +295,15 @@ When a person calls, cmapi records the request under the caller of the token. Th
 
 The record is `Identity.record` (`claims.py:55-60`). It is in the database only, and never in Git: the comment of the method says so, and so does step 2 above. Git holds the plan.
 
-A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with 422 `on-behalf-of-not-allowed` (`checks.py:89-93`). This is step 6.
+A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with 422 `on-behalf-of-not-allowed` (`checks.py:94-98`). This is step 6.
 
 ### No shared submitter
 
-A shared human account, for example `cmapi.requester`, that submits for many people is not in the design. A person cannot use `onBehalfOf` (`checks.py:89-93`), so a shared account would be recorded as the requester. It would have three effects:
+A shared human account, for example `cmapi.requester`, that submits for many people is not in the design. A person cannot use `onBehalfOf` (`checks.py:94-98`), so a shared account would be recorded as the requester. It would have three effects:
 
 - Attribution is lost. Each request would carry the `sub` and the username of the shared account, and not those of the person.
 - The self-approval check fails. The check compares `sub` values (`approvals.py:416-418`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
-- The employee ID record is lost. The token of the shared account has one `employee_id`, or none, and a person's write needs one when the instance requires it (`checks.py:94-96`).
+- The employee ID record is lost. The token of the shared account has one `employee_id`, or none, and a person's write needs one when the instance requires it (`checks.py:99-101`).
 
 A tool that must act for people has its own path: see the next section.
 
@@ -317,15 +317,15 @@ The users filter of realm `cmapi` is `(uid=cmapi.*)` (`docs/15`, "The LDAP feder
 
 ### Tools that act for people
 
-A tool signs in with the client credentials grant. It is a service client, or an account that holds a role in `identity.automationRoles`. The default role is `cmapi-onboarding`, and `cmapi-automation` holds it (`checks.py:1-17`; `docs/15`, "The clients"). The tool is the caller. Three cases follow (`checks.py:85-110`, called from `pipeline.py:331`):
+A tool signs in with the client credentials grant. It is a service client, or an account that holds a role in `identity.automationRoles`. The default role is `cmapi-onboarding`, and `cmapi-automation` holds it (`checks.py:1-18`; `docs/15`, "The clients"). The tool is the caller. Three cases follow (`checks.py:90-115`, called from `pipeline.py:331`):
 
 | Case | What cmapi does | Source |
 |---|---|---|
-| The tool sends no `onBehalfOf` | The tool is the requester. The request is recorded as automated. If `identity.requireOnBehalfOf` is `true`, the tool must name a person, and without one the answer is 422 `on-behalf-of-required` | `checks.py:98-103`; `problem_docs.py:109` |
-| The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:104-110` |
-| A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:89-93`; `problem_docs.py:108` |
+| The tool sends no `onBehalfOf` | The tool is the requester. The request is recorded as automated. If `identity.requireOnBehalfOf` is `true`, the tool must name a person, and without one the answer is 422 `on-behalf-of-required` | `checks.py:103-108`; `problem_docs.py:109` |
+| The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:109-115` |
+| A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:94-98`; `problem_docs.py:108` |
 
-Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:57-61`, `pipeline.py:921`, `approvals.py:416-418`). It also refuses the submitter, which is the `sub` of the tool, and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:253-260`, `approvals.py:413-415`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners`, and the response leaves both out (`checks.py:67-81`, `views.py:26-28`).
+Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:60-64`, `pipeline.py:926`, `approvals.py:416-418`). It also refuses the submitter, which is the `sub` of the tool, and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:253-261`, `approvals.py:413-415`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:70-86`, `views.py:26-28`).
 
 With `onBehalfOf`, cmapi trusts the tool to name the person. The directory proves that the person exists and is enabled. It does not prove that the person signed in.
 

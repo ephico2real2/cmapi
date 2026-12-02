@@ -106,3 +106,23 @@ of every handler: 500 `internal-error`, logged as `unhandled`. It now answers 50
 proof of #789 is `test_an_owner_of_the_client_cannot_approve_or_reject_what_it_filed_for_someone`, by username and by group, for
 `:approve` and for `:reject`: four cases, each 200 before the fix and 409 `self-approval` after.
 The output before and after the change is in `tests-before-after.md` beside this record.
+
+## What the review changed (2026-12-01)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (no test run: its sandbox refused `sysctl`). Reviewer 2: Fable 5.2. The coordinator read
+every production hunk of reviewer 2's `final.diff`, applied it with `patch -p1 -F0` and found the twelve files byte-identical to
+reviewer 2's tree (`cmp`).
+
+| Finding | Ruling |
+|---|---|
+| R1 High: an operation's step loses the starting client's owners | Accepted, simplified. Measured on head: a service client with owner kim starts an operation, and kim's `:approve` of the step's request answered 200. The step now stores `starterClientOwners` beside `clientOwners`, and the ledger refuses both (the RFC 8693 §1.1 rule `ApprovalRules.decide` already applies); 409 `self-approval` with the fix |
+| R1 Medium (R2: worse, a regression of this PR): directory transport errors | Accepted, narrowed. On head, with a username owner configured, the API did not start while Keycloak was down: `httpx.ConnectError` is not an `OSError`, and a gateway's HTML 502 raised `JSONDecodeError`. Any non-200 search answer was read as "no such user". Now each is DirectoryUnavailable (503 `idp-unavailable`, #798) |
+| R1 High: a revert loses who asked for it | True, pre-existing, needs no client: filed #807 (Medium, security), started at once |
+| R1 High: read the directory fresh for each owner on every filing | Rejected: it removes the decided 15-minute cache (docs/01:354). A username reaches a new `sub` only by delete and re-create. Filed in #808 |
+| R1 High and Medium: `examples/local` reference app | Out of this PR: a separate app that never had these checks. Filed #809 |
+| R1 Medium: `clientOwners: null`; a token with no `azp`; a 10 s start budget | Rejected: null means absent for every key; Keycloak always sets `azp` (`TokenManager.initToken`); the first directory failure already ends the start loop. The first and third are in #808 |
+| R1 Low: username grammar | In #808 |
+
+Reviewer 2's runs: service `test_client_owners_789.py` 18 passed (head code with the new tests: 6 failed); core 21 passed (head
+code: 5 failed); `test_reject_decision_779_780` 8, `test_review_c_authz` 13, `test_operations_review_774` 20 passed on head and on
+the final tree.

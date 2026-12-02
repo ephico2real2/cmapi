@@ -320,15 +320,16 @@
   "any namespace name (outside the reserved ones) in the environments that role covers; approval rules decide what needs approval,",
   "and approving groups (Keycloak groups) decide who may approve."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|253-260": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|253-261": [
   "        # Who filed it for someone else is a second identity on the request, and the owners of the service client that",
   "        # filed it are a third (#789, stored when it was filed): under a no-self-approval rule none of them may decide it.",
+  "        # An operation's step holds two snapshots, its sender's and its starter's client's, and the ledger refuses both.",
   "        record = row.requester or {}",
-  "        owners = {} if req.self_approval else record.get(\"clientOwners\") or {}",
+  "        owners = [] if req.self_approval else [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
   "        ledger = ApprovalLedger(req, requester_sub=row.requester_sub,",
   "                                operation_starter_sub=None if req.self_approval else record.get(\"submittedBySub\"),",
-  "                                client_owner_subs=frozenset(owners.get(\"subs\", ())),",
-  "                                client_owner_groups=frozenset(owners.get(\"groups\", ())))"
+  "                                client_owner_subs=frozenset(sub for o in owners for sub in o.get(\"subs\", ())),",
+  "                                client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())))"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|36-44": [
   "    return {\"rule\": r.rule, \"slots\": [asdict(s) for s in r.slots], \"selfApproval\": r.self_approval,",
@@ -349,7 +350,7 @@
   "            x: dict[str, Any] = {\"x-cmapi-permission\": permission, \"x-cmapi-plugin\": self.plugin,",
   "                                 \"x-plugin-version\": self.version, **extra}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|1-17": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|1-18": [
   "\"\"\"Request-time identity checks: who the request is for, and the email-domain rule.",
   "",
   "- A person calling with their own token is the requester; sending onBehalfOf is refused.",
@@ -363,12 +364,21 @@
   "  client cmapi-automation, with client credentials. An automation caller may also send onBehalfOf.",
   "- Every request records whether it was automated (a service client or an automation account).",
   "- A request a service client sends records the owners of that client (identity.clientOwners, core/identity/owners.py; #789),",
-  "  whom the approval ledger refuses as approvers unless the rule has selfApproval: true.",
+  "  whom the approval ledger refuses as approvers unless the rule has selfApproval: true. A step of an operation that a",
+  "  service client started records that client's owners too: the workflow client sends it, and delegation lowers no check.",
   "- Email-valued governed keys (cmapi.net/team-dl) must be an address in one of emailDomains from",
   "  metadata-keys.yaml. Format only: DLs are never looked up.",
   "\"\"\""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|104-110": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|103-108": [
+  "    if not on_behalf_of:",
+  "        if require_on_behalf_of:",
+  "            raise Problem.unprocessable(\"on-behalf-of-required\",",
+  "                                        \"A service client or automation account must name the person the \"",
+  "                                        \"request is for\")",
+  "        return Requester(person=caller, caller=caller, automated=True)    # the bot is the requester"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|109-115": [
   "    if directory is None:",
   "        raise Problem.unprocessable(\"unknown-user\", \"No directory is configured\")",
   "    person = directory.get_user(on_behalf_of) or directory.find_by_employee_id(on_behalf_of)",
@@ -377,14 +387,14 @@
   "                                    onBehalfOf=on_behalf_of)",
   "    return Requester(person=person, caller=caller, automated=True)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|57-61": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|60-64": [
   "    def sub(self) -> str:",
   "        \"\"\"The person's Keycloak user ID: the requester_sub the approval ledger refuses as approver.\"\"\"",
   "        if not self.person.sub:",
   "            raise Problem.unprocessable(\"unknown-user\", f\"No user ID for {self.person.username}\")",
   "        return self.person.sub"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|67-81": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|70-86": [
   "    def record(self) -> dict:",
   "        rec = {\"requester\": self.person.record(), \"automated\": self.automated}",
   "        if self.person is not self.caller:",
@@ -394,6 +404,8 @@
   "                rec[\"submittedByClient\"] = self.caller.client_id",
   "        if self.client_owners is not None:",
   "            rec[\"clientOwners\"] = self.client_owners.record()",
+  "        if self.starter_client_owners is not None:",
+  "            rec[\"starterClientOwners\"] = self.starter_client_owners.record()",
   "        return rec",
   "",
   "",
@@ -401,7 +413,7 @@
   "    \"\"\"A request's requester record as a response shows it: without PRIVATE_RECORD_KEYS.\"\"\"",
   "    return {k: v for k, v in record.items() if k not in PRIVATE_RECORD_KEYS}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|85-110": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|90-115": [
   "                      directory: DirectoryProvider | CachedDirectory | None,",
   "                      require_employee_id: bool = True, require_on_behalf_of: bool = False,",
   "                      automation_roles: Iterable[str] = (\"cmapi-onboarding\",)) -> Requester:",
@@ -429,25 +441,17 @@
   "                                    onBehalfOf=on_behalf_of)",
   "    return Requester(person=person, caller=caller, automated=True)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|89-93": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|94-98": [
   "    if not automated:",
   "        if on_behalf_of:",
   "            raise Problem.unprocessable(\"on-behalf-of-not-allowed\",",
   "                                        \"A person calls as themselves; onBehalfOf is for service clients \"",
   "                                        \"and automation accounts\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|94-96": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|99-101": [
   "        if require_employee_id and not caller.employee_id:",
   "            raise Problem.unprocessable(\"identity-incomplete\",",
   "                                        \"The token has no employee_id claim; check the cmapi-identity client scope\")"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|98-103": [
-  "    if not on_behalf_of:",
-  "        if require_on_behalf_of:",
-  "            raise Problem.unprocessable(\"on-behalf-of-required\",",
-  "                                        \"A service client or automation account must name the person the \"",
-  "                                        \"request is for\")",
-  "        return Requester(person=caller, caller=caller, automated=True)    # the bot is the requester"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|3-5": [
   "The requester's identity is never taken from a request body: username and email go on the",
@@ -529,16 +533,16 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|331-331": [
   "        direct = self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|340-340": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|345-345": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|644-644": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|649-649": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|761-761": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|766-766": [
   "        self.cfg.roles.require(who, ADOPT_PERMISSION, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|921-921": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|926-926": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|108-108": [
@@ -1087,40 +1091,40 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|249-249": [
   "    def ledger(self, row: ChangeRequestRow) -> ApprovalLedger | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|266-266": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|267-267": [
   "    def record_approval(self, row: ChangeRequestRow, who: Identity, comment: str, relayed_by: str | None,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|277-277": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|278-278": [
   "    def record_rejection(self, row: ChangeRequestRow, who: Identity, comment: str, decided_for: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|289-289": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|290-290": [
   "    def enqueue(self, kind: str, *, request_id: str | None = None, cluster_id: str = \"\", delay: float = 0,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|302-302": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|303-303": [
   "    def claim(self, worker_id: str, lease_seconds: int = 300) -> JobRow | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|315-315": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|316-316": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|361-361": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|362-362": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|365-365": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|366-366": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|373-373": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|374-374": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|377-377": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|378-378": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|383-383": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|384-384": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|397-397": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|398-398": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|402-402": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|403-403": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|85-85": [
@@ -1584,7 +1588,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|500-507": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|505-512": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1594,7 +1598,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|724-734": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|729-739": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

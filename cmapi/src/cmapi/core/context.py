@@ -22,7 +22,7 @@ from cmapi.core.configfile import ConfigError, read_config
 from cmapi.core.db import Database
 from cmapi.core.db.repo import DbKeyStore, SwitchRepo
 from cmapi.core.git import HostGitProvider, make_provider
-from cmapi.core.identity.directory import CachedDirectory
+from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory, split_issuer
 from cmapi.core.listquery import Lister, Sorts, severity
 from cmapi.core.observability import AUTO_PAUSED, CONFIG_INFO, POLICY_MODE, VALIDATOR_WAIT
@@ -97,9 +97,22 @@ def _yaml(path: Path) -> dict[str, Any]:
 
 
 def _http_for_directory(verify: str | bool):
+    """The directory's HTTP call (KeycloakAdminDirectory's `http`). A Keycloak that cannot be reached, or that answers 200
+    with a body that is not JSON, is DirectoryUnavailable, which every caller turns into 503 idp-unavailable or serves from
+    the cache (#798). httpx's errors are not OSError, which is all the adapter catches: "RequestError: Base class for all
+    exceptions that may occur when issuing a .request()" (https://www.python-httpx.org/exceptions/). Only a 200 has a body
+    the adapter reads; a gateway's 502 or 503 is an HTML page, and reading it as JSON raised before the status was seen."""
     def http(method: str, url: str, headers: dict[str, str], form: dict[str, str] | None):
-        r = httpx.request(method, url, headers=headers, data=form, timeout=10, verify=verify)
-        return r.status_code, (r.json() if r.content else None)
+        try:
+            r = httpx.request(method, url, headers=headers, data=form, timeout=10, verify=verify)
+        except httpx.RequestError as exc:
+            raise DirectoryUnavailable(f"{type(exc).__name__}: {exc}") from exc
+        if r.status_code != 200:
+            return r.status_code, None
+        try:
+            return r.status_code, r.json()
+        except ValueError as exc:                # json.JSONDecodeError: an empty or non-JSON 200
+            raise DirectoryUnavailable(f"the answer is not JSON: {exc}") from exc
     return http
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import shutil
 
+import httpx
 import pytest
 import structlog
 from sqlalchemy import func, select
@@ -17,9 +18,13 @@ import cmapi.core.pipeline as pipeline_module
 import cmapi.main as main_module
 from cmapi.core.configfile import ConfigError
 from cmapi.core.db.models import ChangeRequestRow
-from cmapi.core.identity.claims import Person
+from cmapi.core.context import _http_for_directory
+from cmapi.core.db.repo import JobRepo, RequestRepo
+from cmapi.core.identity.claims import Identity, Person
 from cmapi.core.identity.directory import CachedDirectory, InMemoryDirectory
+from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.identity.owners import ClientOwners
+from cmapi.core.operations import WORKFLOWS_CLIENT
 from cmapi.main import check_client_owners
 from conftest import build_world
 from test_flow import auth
@@ -102,7 +107,11 @@ def test_the_owners_stay_out_of_every_response(world):
     assert r.status_code == 202, r.text
     rid = r.json()["requestId"]
     assert "clientOwners" in stored(ctx, rid) and "submittedBySub" in stored(ctx, rid)
-    for body in (r.json(), client.get(f"/api/v1/requests/{rid}", headers=auth(keys, "amy", **AMY)).json()):
+    preview = client.post("/api/v1/clusters/CRC/namespaces?dryRun=true",
+                          json={**BIG, "namespace": "payments-preview", "onBehalfOf": "jane"},
+                          headers=auth(keys, SVC_USER, **SVC))
+    assert preview.status_code == 200, preview.text
+    for body in (preview.json(), r.json(), client.get(f"/api/v1/requests/{rid}", headers=auth(keys, "amy", **AMY)).json()):
         assert set(body["requester"]) == {"requester", "automated", "submittedBy", "submittedByClient"}, body["requester"]
 
 
@@ -148,9 +157,9 @@ def test_a_directory_that_cannot_be_reached_is_idp_unavailable(world):
     Before the fix the onBehalfOf lookup's DirectoryUnavailable escaped every handler: 500 internal-error."""
     client, ctx, git, kube, validator, keys = world
     people(ctx, down=True)
-    for entries in (("kim",), ()):
+    for entries, delegation in ((("kim",), {}), ((), {"onBehalfOf": "jane"})):
         owned(ctx, *entries)
-        r = client.post("/api/v1/clusters/CRC/namespaces", json={**BIG, "onBehalfOf": "jane"}, headers=auth(keys, SVC_USER, **SVC))
+        r = client.post("/api/v1/clusters/CRC/namespaces", json={**BIG, **delegation}, headers=auth(keys, SVC_USER, **SVC))
         assert (r.status_code, r.json().get("code"), r.json().get("retryAfter")) == (503, "idp-unavailable", 30), r.text
 
 
@@ -196,3 +205,70 @@ def test_usernames_without_a_directory_stop_the_start(test_config, keys, monkeyp
     with pytest.raises(ConfigError, match=r"identity.clientOwners names usernames \(svc-payments-ci\)"):
         with build_world(d, keys, monkeypatch):
             pass
+
+
+@pytest.mark.parametrize("failure", ["connect", "gateway", "rate-limit", "empty"])
+def test_a_keycloak_that_is_down_is_idp_unavailable_through_the_real_http_call(world, monkeypatch, owner_log, failure):
+    """#798 through the directory that the API pods use (KeycloakAdminDirectory over httpx), where the tests above use
+    InMemoryDirectory: a refused connection (httpx.ConnectError, which is not an OSError), a gateway's 502 page, a 429 and
+    an empty 200. The start goes on with `client_owners_unchecked`, and a filing answers 503 idp-unavailable with
+    Retry-After, for the owner lookup and for onBehalfOf. Before the fix the connection error and the 502 page's JSON error
+    left the start (the API did not start) and answered 500; the 429 was read as "no such user" (500 and 422)."""
+    client, ctx, *_, keys = world
+    owned(ctx, "kim")
+
+    def keycloak(method, url, **kwargs):
+        if method == "POST":                                    # the token: the outage starts after it
+            return httpx.Response(200, json={"access_token": "test-token"})
+        if failure == "connect":
+            raise httpx.ConnectError("fixture offline")
+        if failure == "empty":
+            return httpx.Response(200, content=b"")
+        return httpx.Response(429 if failure == "rate-limit" else 502, text="<html>unavailable</html>")
+
+    monkeypatch.setattr(httpx, "request", keycloak)
+    ctx.pipeline.directory = ctx.directory = CachedDirectory(
+        KeycloakAdminDirectory("https://directory.invalid", "test", "reader", "", _http_for_directory(True)))
+    check_client_owners(ctx)
+    events = [e["event"] for e in owner_log]
+    assert "client_owners_unchecked" in events and "client_owner_unknown" not in events, owner_log
+    for delegation in ({}, {"onBehalfOf": "jane"}):
+        r = client.post("/api/v1/clusters/CRC/namespaces", json={**BIG, **delegation}, headers=auth(keys, SVC_USER, **SVC))
+        assert (r.status_code, r.json()["code"], r.json()["retryAfter"], r.headers["Retry-After"]) == (
+            503, "idp-unavailable", 30, "30"), r.text
+
+
+@pytest.mark.parametrize("workflow_owners", [[], [TEAM]], ids=["workflow-client-no-owners", "workflow-client-owned"])
+def test_an_owner_of_the_client_that_started_an_operation_cannot_decide_its_requests(world, workflow_owners):
+    """An operation's step is sent by svc-cmapi-workflows for whoever started the run (Pipeline.plan_namespace,
+    submitted_by). When a service client started it, the request holds that client's owners beside the workflow client's,
+    and the ledger refuses both: the client's own request would refuse kim, so the operation's request does too.
+    Before the fix the starter's owners were dropped for the sender's: kim approved (200) and rejected (200)."""
+    client, ctx, *_, keys = world
+    people(ctx)
+    strict(ctx)
+    ctx.cfg.client_owners, problems = ClientOwners.parse({"svc-payments-ci": ["kim"], WORKFLOWS_CLIENT: workflow_owners})
+    assert problems == []
+    starter = Identity("sub-svc-payments-ci", "svc-payments-ci", "service", "svc-payments-ci",
+                       roles=frozenset({"cmapi-requester"}))
+    sender = Identity(WORKFLOWS_CLIENT, WORKFLOWS_CLIENT, "service", WORKFLOWS_CLIENT, roles=starter.roles)
+    plan = ctx.pipeline.plan_namespace(starter, "CRC", BIG, action="create", submitted_by=sender)
+    assert set(plan.view()["requester"]) == {"requester", "automated", "submittedBy", "submittedByClient"}
+    with ctx.db.session() as s:
+        row = ctx.pipeline.submit(sender, plan, RequestRepo(s), JobRepo(s), idempotency_key=None,
+                                  body_fingerprint="test", justification="an operation's step")
+        rid, filed_as = row.request_id, row.status
+    assert filed_as == "pending_approval"
+    before = recorded(ctx, rid)
+    deciders = [("kim", KIM)] + ([("bob", BOB)] if workflow_owners else [])
+    for name, who in deciders:
+        for verb, (body, _) in DECISIONS.items():
+            r = client.post(f"/api/v1/requests/{rid}:{verb}", json=body, headers=auth(keys, name, **who))
+            assert (r.status_code, r.json().get("code")) == (409, "self-approval"), r.text
+    assert recorded(ctx, rid) == before
+    record = stored(ctx, rid)
+    assert record["starterClientOwners"] == {"client": "svc-payments-ci", "subs": ["sub-kim"], "groups": []}
+    assert record["clientOwners"] == {"client": WORKFLOWS_CLIENT, "subs": [], "groups": workflow_owners}
+    r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, "amy", **AMY))
+    assert r.status_code == 200 and r.json()["status"] == "approved", r.text
+    assert set(r.json()["requester"]) == {"requester", "automated", "submittedBy", "submittedByClient"}
