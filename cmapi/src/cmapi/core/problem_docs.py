@@ -100,6 +100,7 @@ ACTIONS: dict[str, str] = {
     "reserved-namespace": "Use a name that matches no reserved pattern.",
     "invalid-namespace-name": "Use a DNS-1123 label: lower-case letters, digits and `-`, at most 63 characters.",
     "operation-template-unknown": "Use one of the templates that `templates` lists.",
+    "tier-not-found": "Use a tier that `GET /api/v1/tiers` lists for the environment. `detail` names the tiers of the catalog.",
     "no-change": "Do nothing. The object already has the values of the request.",
     "identity-incomplete": "Ask the identity team. The token does not have a claim that cmapi requires, for example `employee_id`.",
     "unknown-user": "Use the employee ID of an enabled user.",

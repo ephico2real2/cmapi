@@ -50,6 +50,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "invalid-transition": (409, "cancel is not allowed in state merged"),
     "already-approved": (409, "This person already approved the request"),
     "self-approval": (409, "Requesters cannot approve their own request here"),
+    "tier-not-found": (404, "No tier named xlarge in the catalog: the tiers are custom, large, medium, small"),
     "nothing-to-prune": (409, "No delete of payments-dev is awaiting a prune"),
     # The two below are returned by no operation: the daily expire_check holds the expiry delete with them, and the log line
     # expiry_delete_held names them (jobs/expire_check.py, core/pipeline.py check_prune_confirm; #263). Registered so that

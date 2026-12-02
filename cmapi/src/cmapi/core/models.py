@@ -1477,6 +1477,51 @@ class TierCatalogView(BaseModel):
     environments: dict[str, Any] = Field(description="Per environment: tiers, custom bounds, and storageLimitRange.enabled: whether cmapi renders the storage LimitRange <ns>-limits-storage and takes limitRange.pvc.* values (off unless tiers.yaml turns it on)", examples=[{"dev": {"tiers": [], "custom": {}, "storageLimitRange": {"enabled": False}}}])
 
 
+class TierValues(Api):
+    name: str = Field(description="The tier's name", examples=["small"])
+    order: int = Field(description="Its place among the tiers, smallest first", examples=[1])
+    description: str = Field(description="What it is for", examples=["Small team namespace"])
+    custom: bool = Field(description="True for the custom tier, whose sizable values come from each approved request",
+                         examples=[False])
+    hash: str = Field(description="The resolved tier's hash: what a namespace rendered from it now carries as "
+                                  "`cmapi.net/tier-hash`", examples=["5e1f2a9c0b3d"])
+    quota: dict[str, str] = Field(description="The quota it renders. For the custom tier, only the keys that are not sizable",
+                                  examples=[{"requests.cpu": "4", "requests.memory": "8Gi", "pods": "20"}])
+    limit_range: dict[str, Any] = Field(description="The LimitRange values it renders, by item type and part",
+                                        examples=[{"container": {"default": {"cpu": "500m", "memory": "512Mi"}}}])
+
+
+class TierView(Api):
+    name: str = Field(description="The tier", examples=["small"])
+    catalog_hash: str = Field(description="The catalog's hash, as GET /api/v1/tiers gives it", examples=["dec3e603bf8d"])
+    environments: dict[str, TierValues] = Field(description="The tier resolved in each environment asked for that offers it: "
+                                                            "the catalog's defaults, the tier and the environment's override, "
+                                                            "merged key by key")
+
+
+class TierNamespaceRow(Api):
+    name: str = Field(description="Namespace", examples=["payments-dev"])
+    cluster_id: str = Field(description="Cluster", examples=["CRC"])
+    env: str = Field(description="Its environment (`cmapi.net/env`)", examples=["dev"])
+    team: str | None = Field(description="Team, from the label that metadata-keys.yaml names in `teamKey`", examples=["payments"])
+    rendered_hash: str | None = Field(description="`cmapi.net/tier-hash` of its ResourceQuota on the cluster: the catalog it was "
+                                                  "rendered from. Null when it has no quota of cmapi's rendering",
+                                      examples=["5e1f2a9c0b3d"])
+    current_hash: str | None = Field(description="The hash of the tier in its environment now. Null when the environment no "
+                                                 "longer offers the tier", examples=["5e1f2a9c0b3d"])
+    state: Literal["current", "outdated"] = Field(description="`current` when the two hashes are equal; `outdated` otherwise, "
+                                                              "which the tiers-rerender operation renders again", examples=["current"])
+    open_request: str | None = Field(description="The open request that holds the namespace", examples=[None])
+
+
+class TierNamespacePage(Api):
+    items: list[TierNamespaceRow] = Field(description="One page, by name")
+    page: PageInfo = Field(description="Paging")
+    letters: dict[str, int] = Field(description="Rows per first letter", examples=[{"P": 3}])
+    facets: dict[str, int] = Field(description="Over the other filters: how many are `current` and how many `outdated`",
+                                   examples=[{"current": 3, "outdated": 1}])
+
+
 class MetadataKeysView(Api):
     """Body of GET /api/v1/metadata-keys (#336): this instance's metadata-keys.yaml as the JSON Schema 2020-12 of a new
     namespace's labels and annotations. Each object is the one that the API document holds at NamespaceCreate.labels and
