@@ -150,7 +150,8 @@ def test_the_cli_calls_the_api(sdk, served, tmp_path):
     plan = cli(sdk, "namespaces-create-namespace", "--cluster-id", "CRC", "--dry-run", "true", "--body", str(body),
                url=url, token=token)
     assert plan.returncode == 0, plan.stderr
-    assert json.loads(plan.stdout)["namespace"] == "payments-dev"
+    answer = json.loads(plan.stdout)
+    assert answer["planHash"] and any("payments-dev" in path for path in answer["files"]), answer
     assert "Idempotency-Key: " in plan.stderr          # a write's own key, printed so a retry can send it again
 
     missing = cli(sdk, "requests-get-request", "--request-id", "REQ-19700101-0001", url=url, token=token)

@@ -8,3 +8,5 @@ node_modules/
 deploy/rendered/
 # doc-citations.py: the journal and the temporary files of a relocation that a dead process left
 docs/.citations-*
+# cmapi-sdk/generate.py writes here by default (cmapi-sdk/README.md)
+cmapi-sdk/build/

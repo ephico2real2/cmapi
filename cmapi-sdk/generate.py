@@ -61,7 +61,9 @@ def run_generator(contract: pathlib.Path, version: str, package_dir: pathlib.Pat
         cfg = pathlib.Path(tmp) / "generator.yaml"
         cfg.write_text(config)
         # The post hooks call ruff, which the generator's set installs beside this interpreter.
-        env = dict(os.environ, PATH=f"{pathlib.Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}")
+        # RUFF_NO_CACHE: no .ruff_cache is left in the package.
+        env = dict(os.environ, PATH=f"{pathlib.Path(sys.executable).parent}{os.pathsep}{os.environ.get('PATH', '')}",
+                   RUFF_NO_CACHE="true")
         done = subprocess.run(
             [sys.executable, "-m", "openapi_python_client", "generate", "--path", str(contract), "--output-path", str(package_dir),
              "--meta", "none", "--config", str(cfg), "--fail-on-warning"],
@@ -94,6 +96,8 @@ def commands(spec: dict, out: pathlib.Path) -> list[dict]:
                 fail(f"two generated functions call {key}: {calls[key]} and {dotted}")
             calls[key] = dotted
     sys.path.insert(0, str(out))
+    # Imported only to read signatures: no __pycache__ is left in the tree that becomes the wheel.
+    writes_bytecode, sys.dont_write_bytecode = sys.dont_write_bytecode, True
     try:
         entries = []
         for path, item in spec["paths"].items():
@@ -126,6 +130,7 @@ def commands(spec: dict, out: pathlib.Path) -> list[dict]:
                 })
         return sorted(entries, key=lambda e: e["command"])
     finally:
+        sys.dont_write_bytecode = writes_bytecode
         sys.path.remove(str(out))
         for name in [m for m in sys.modules if m == PACKAGE or m.startswith(PACKAGE + ".")]:
             del sys.modules[name]
@@ -207,8 +212,12 @@ def main() -> int:
     version = generate(args.contract.resolve(), out)
     print(f"generated cmapi-sdk {version} in {args.out}")
     if args.wheel:
-        done = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--quiet",
-                               "--wheel-dir", str(args.wheel), str(out)], capture_output=True, text=True)
+        # From a copy: setuptools writes build/ and an .egg-info beside the sources, and the generated tree stays as generated.
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / "cmapi-sdk"
+            shutil.copytree(out, source)
+            done = subprocess.run([sys.executable, "-m", "pip", "wheel", "--no-deps", "--no-build-isolation", "--quiet",
+                                   "--wheel-dir", str(args.wheel.resolve()), str(source)], capture_output=True, text=True)
         if done.returncode != 0:
             fail(f"the wheel did not build:\n{done.stdout}{done.stderr}")
         print(f"built {', '.join(p.name for p in sorted(args.wheel.glob('cmapi_sdk-*.whl')))} in {args.wheel}")
