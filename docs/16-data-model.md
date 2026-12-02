@@ -17,7 +17,7 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 | `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:440`) | `SwitchRepo.get` (`repo.py:430`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:434`), in the caller's transaction when it has one |
 
 | `approval_notifications` | One notice that a channel recorded for a request | The worker job `channel_notify` (`jobs/channel_notify.py:30`) | The same job, to send a notice only once |
-| `expiration_notices` | One expiry notice for a namespace | No code writes it yet. The job `expire_check` is not built | No code reads it yet |
+| `expiration_notices` | One expiry notice for a namespace | The worker job `expire_check` (`jobs/expire_check.py:168`, `:183`, `:214`) | `jobs/expire_check.py:255`, `:264`; `plugins/expiration/router.py:90` |
 | `policy_rejections` | One refusal of cmapi before Git on one UTC day, or Kyverno's warnings on a plan that became a request (#302) | `RejectionRepo.record` (`core/rejections.py`), from the namespace routes, `_submit` and the job `pr_checks`; pruned by the job `rejections_prune` | `GET /api/v1/policies/rejections` |
 | `capacity_reservations` | The CPU and memory that one open request holds on its cluster until its quota is live (#62; docs/02, Placement, "Reservations") | `POST /api/v1/capacity:place` for a placement's 15-minute hold (#21, `plugins/capacity/placement.py`); `Pipeline.submit` through `SimulatedCapacity.reserve` (`core/capacity_backend.py`), under the cluster's advisory lock; `RequestRepo.move` releases a hold as the request leaves a holding state, takes it again on a `:retry` into one, and moves its expiry on at each step between | The capacity check of every plan, dry run, submit, last approval and `:retry` (`SimulatedCapacity.check`), and placement |
 | `operations` | One run of an operation template on the built-in engine: its parameters, its phase, who started it, and its report once it ends (#26, migration `0013`) | `POST /api/v1/operations` (`routers/operations.py`, `start`); the scheduler of the engine (`advance`, `core/operations.py`) moves its phase and writes its report; `:cancel` records who stopped it | `GET /api/v1/operations` and `GET /api/v1/operations/{operation_id}`; the scheduler |
@@ -49,13 +49,10 @@ A request that a step opens is not linked by a key: its ID is in the step's `out
 step's client `svc-cmapi-workflows` and the person who started the run (#26, docs/reviews/2026-12-01-issue-26-operations/design.md, D8).
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/data-model/data-model.light.png">
-  <img alt="The cmapi database has ten tables. change_requests is the centre: request_events, approvals, jobs and approval_notifications refer to it by request_id. policy_rejections also refers to it, and the picture does not show that. audit_events, jwks_keys, admin_switches and expiration_notices have no foreign key." src="diagrams/data-model/data-model.light.png">
-</picture>
+<img src="diagrams/data-model/data-model.light.png" alt="The cmapi database has 17 tables at migration 0015. change_requests is the centre: request_events, approvals, jobs, approval_notifications, policy_rejections, capacity_reservations and webhook_deliveries refer to it by request_id. operation_steps refers to operations, and the two have no key to a request. audit_events, jwks_keys, admin_switches, expiration_notices, capacity_snapshots, analysis_sweeps and namespace_verdicts have no foreign key. Highlighted, built on 2026-12-01 and 2026-12-02: operations, operation_steps and webhook_deliveries, the decision column of approvals, and the clientOwners and starterClientOwners keys of the requester record.">
 <!-- markdownlint-enable MD033 -->
 
-*One request has many events, many approvals, many jobs and many notices. The picture has nine of the ten tables: `policy_rejections` (0006), `capacity_reservations` (0011) and `webhook_deliveries` (0015, #783) are only in the text block above. No built code writes `expiration_notices` yet, so its box is dashed. The text block above is the twin of this figure.*
+*One request has many events, many decisions (one for each person), many jobs, many notices, many stored refusals, many capacity holds and many webhook deliveries. The picture has all 17 tables. Highlighted: what 2026-12-01 and 12-02 added (migrations 0013, 0014 and 0015, and the requester record's `clientOwners` and `starterClientOwners`, #789). The text block above is the twin of this figure.*
 
 ## The rules that the schema holds
 

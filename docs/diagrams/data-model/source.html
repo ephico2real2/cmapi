@@ -5,25 +5,12 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 :root {
-  --ground: #f5f6f8; --surface: #ffffff; --ink: #18212c; --muted: #58636f; --rule: #d7dce3;
+  --ground: #ffffff; --surface: #ffffff; --ink: #18212c; --muted: #58636f; --rule: #d7dce3;
   --host: #a55a0b; --host-wash: #fbf1e4; --remote: #0e6f68; --remote-wash: #e3f3f1;
+  --new: #3949ab; --new-wash: #e8eaf8;
   --gap: #b3261e; --gap-wash: #fbe9e7; --none: #5f6a77; --none-wash: #eef0f3;
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --ground: #0e131a; --surface: #151c25; --ink: #e5e9ef; --muted: #9aa5b3; --rule: #2a3440;
-    --host: #f0a53c; --host-wash: #2a2014; --remote: #3fcfc0; --remote-wash: #122a28;
-    --gap: #f2857c; --gap-wash: #2d1614; --none: #9aa5b3; --none-wash: #1b232d;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --ground: #0e131a; --surface: #151c25; --ink: #e5e9ef; --muted: #9aa5b3; --rule: #2a3440;
-  --host: #f0a53c; --host-wash: #2a2014; --remote: #3fcfc0; --remote-wash: #122a28;
-  --gap: #f2857c; --gap-wash: #2d1614; --none: #9aa5b3; --none-wash: #1b232d;
 }
 * { box-sizing: border-box; }
 body { background: var(--ground); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; margin: 0; }
@@ -60,19 +47,19 @@ a { color: var(--remote); }
 
 <div class="page">
   <header>
-    <div class="eyebrow">cmapi · data model · 2026-11-13</div>
-    <h1>The nine tables of the cmapi database</h1>
-    <p class="lede">The request is the centre of the schema. Four tables refer to it, and four stand alone. <code>docs/16-data-model.md</code> lists each column, index and constraint from a live database.</p>
-    <p class="muted">Read from the migrated test database (PostgreSQL 16) and from <code>cmapi/src/cmapi/core/db/</code>.</p>
+    <div class="eyebrow">cmapi · data model · as built on main, 2026-12-02</div>
+    <h1>The seventeen tables of the cmapi database</h1>
+    <p class="lede">The request is the centre of the schema. Seven tables refer to it, two more form the operation runs, and seven stand alone. <code>docs/16-data-model.md</code> lists each column, index and constraint from a live database.</p>
+    <p class="muted">Read from the models and the migrations up to 0015 in <code>cmapi/src/cmapi/core/db/</code>.</p>
   </header>
   <section>
     <h2>The tables and their relations</h2>
     <figure>
       <div class="fig-scroll">
-        <svg viewBox="0 0 1100 545" role="img" aria-label="The cmapi database has nine tables. change_requests is the centre: request_events, approvals, jobs and approval_notifications each refer to it by request_id. audit_events, jwks_keys, admin_switches and expiration_notices have no foreign key, and no built code writes expiration_notices yet.">
-          <defs><marker id="ahe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
+        <svg viewBox="0 0 1100 1026" role="img" aria-label="The cmapi database has 17 tables at migration 0015. change_requests is the centre: request_events, approvals, jobs, approval_notifications, policy_rejections, capacity_reservations and webhook_deliveries refer to it by request_id. operation_steps refers to operations. Seven tables have no foreign key. Highlighted, built on 2026-12-01 and 2026-12-02: operations, operation_steps and webhook_deliveries, the decision column of approvals, and the clientOwners and starterClientOwners keys of the requester record.">
+<defs><marker id="ahe" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
           <g font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="currentColor">
-<rect x="400" y="20" width="300" height="203" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<rect x="400" y="20" width="300" height="300" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="414" y="41" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">change_requests</text>
 <text x="414" y="61" font-family="IBM Plex Mono, monospace" font-size="11.5">PK request_id</text>
 <text x="414" y="78" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, namespace, env</text>
@@ -83,75 +70,139 @@ a { color: var(--remote); }
 <text x="414" y="163" font-family="IBM Plex Mono, monospace" font-size="11.5">idempotency_key, _fingerprint</text>
 <text x="414" y="180" font-family="IBM Plex Mono, monospace" font-size="11.5">pr (jsonb), merge_sha</text>
 <text x="414" y="197" font-family="IBM Plex Mono, monospace" font-size="11.5">created_at … finished_at</text>
-<text x="414" y="214" font-size="11.5" fill="var(--muted)">one row for each write to a namespace</text>
-<rect x="20" y="20" width="300" height="118" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="414" y="311" font-size="11.5" fill="var(--muted)">one row for each write to a namespace</text>
+<rect x="412" y="226" width="276" height="62" rx="5" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="422" y="244" font-family="IBM Plex Mono, monospace" font-size="11.5">requester (jsonb) keeps, unsent:</text>
+<text x="422" y="261" font-family="IBM Plex Mono, monospace" font-size="11.5">submittedBySub, clientOwners,</text>
+<text x="422" y="278" font-family="IBM Plex Mono, monospace" font-size="11.5">starterClientOwners  (#789)</text>
+<rect x="20" y="20" width="300" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="34" y="41" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">request_events</text>
 <text x="34" y="61" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
 <text x="34" y="78" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id</text>
-<text x="34" y="95" font-family="IBM Plex Mono, monospace" font-size="11.5">event, status, by, note</text>
-<text x="34" y="112" font-family="IBM Plex Mono, monospace" font-size="11.5">at</text>
-<text x="34" y="129" font-size="11.5" fill="var(--muted)">each state change, in order</text>
-<polyline points="320,79 360,79 360,80 396,80" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
-<text x="326" y="72" font-size="11" fill="var(--muted)" text-anchor="start">many to one</text>
-<rect x="20" y="166" width="300" height="118" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="34" y="187" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">approvals</text>
-<text x="34" y="207" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
-<text x="34" y="224" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id</text>
-<text x="34" y="241" font-family="IBM Plex Mono, monospace" font-size="11.5">approver_sub, username, groups</text>
-<text x="34" y="258" font-family="IBM Plex Mono, monospace" font-size="11.5">UQ (request_id, approver_sub)</text>
-<text x="34" y="275" font-size="11.5" fill="var(--muted)">one for each person</text>
-<polyline points="320,225 360,225 360,140 396,140" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
-<text x="326" y="241" font-size="11" fill="var(--muted)" text-anchor="start">many to one</text>
-<rect x="780" y="20" width="300" height="118" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="95" font-family="IBM Plex Mono, monospace" font-size="11.5">event, status, by, note, at</text>
+<text x="34" y="111" font-size="11.5" fill="var(--muted)">each state change, in order</text>
+<polyline points="320,70 396,70" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="326" y="63" font-size="11" fill="var(--muted)" text-anchor="start">many to one</text>
+<rect x="20" y="134" width="300" height="158" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="155" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">approvals</text>
+<text x="34" y="175" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
+<text x="34" y="192" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id</text>
+<text x="34" y="209" font-family="IBM Plex Mono, monospace" font-size="11.5">approver_sub, username, groups</text>
+<text x="34" y="226" font-family="IBM Plex Mono, monospace" font-size="11.5">UQ (request_id, approver_sub)</text>
+<text x="34" y="283" font-size="11.5" fill="var(--muted)">one decision of each person</text>
+<rect x="30" y="236" width="280" height="26" rx="5" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="40" y="253" font-family="IBM Plex Mono, monospace" font-size="11.5">decision: approve | reject  (0014)</text>
+<polyline points="320,170 396,170" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="326" y="163" font-size="11" fill="var(--muted)" text-anchor="start">many to one</text>
+<rect x="20" y="312" width="300" height="126" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="333" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">policy_rejections</text>
+<text x="34" y="353" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
+<text x="34" y="370" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id (optional)</text>
+<text x="34" y="387" font-family="IBM Plex Mono, monospace" font-size="11.5">day, stage, outcome, problem</text>
+<text x="34" y="404" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, env, namespace</text>
+<text x="34" y="429" font-size="11.5" fill="var(--muted)">a refusal, once a day (0006)</text>
+<polyline points="320,350 358,350 358,306 396,306" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="326" y="368" font-size="11" fill="var(--muted)" text-anchor="start">many to one</text>
+<rect x="780" y="20" width="300" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="794" y="41" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">jobs</text>
 <text x="794" y="61" font-family="IBM Plex Mono, monospace" font-size="11.5">PK job_id</text>
 <text x="794" y="78" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id (optional)</text>
-<text x="794" y="95" font-family="IBM Plex Mono, monospace" font-size="11.5">kind, run_after, attempts</text>
-<text x="794" y="112" font-family="IBM Plex Mono, monospace" font-size="11.5">locked_until, lease_generation</text>
-<text x="794" y="129" font-size="11.5" fill="var(--muted)">the worker&#x27;s queue, claimed by lease</text>
-<polyline points="780,79 740,79 740,80 704,80" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
-<text x="774" y="72" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
-<rect x="780" y="166" width="300" height="118" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="794" y="187" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">approval_notifications</text>
-<text x="794" y="207" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
-<text x="794" y="224" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id</text>
-<text x="794" y="241" font-family="IBM Plex Mono, monospace" font-size="11.5">channel, kind, recipients</text>
-<text x="794" y="258" font-family="IBM Plex Mono, monospace" font-size="11.5">sent_at, used_at</text>
-<text x="794" y="275" font-size="11.5" fill="var(--muted)">what channel_notify recorded</text>
-<polyline points="780,225 740,225 740,140 704,140" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
-<text x="774" y="241" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
-<text x="20" y="342" font-weight="600">No foreign key</text>
-<rect x="20" y="356" width="250" height="101" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="34" y="377" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">audit_events</text>
-<text x="34" y="397" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
-<text x="34" y="414" font-family="IBM Plex Mono, monospace" font-size="11.5">actor_sub, action, target</text>
-<text x="34" y="431" font-family="IBM Plex Mono, monospace" font-size="11.5">at</text>
-<text x="34" y="448" font-size="11.5" fill="var(--muted)">who did what</text>
-<rect x="290" y="356" width="250" height="101" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="304" y="377" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">jwks_keys</text>
-<text x="304" y="397" font-family="IBM Plex Mono, monospace" font-size="11.5">PK issuer</text>
-<text x="304" y="414" font-family="IBM Plex Mono, monospace" font-size="11.5">keys (jsonb)</text>
-<text x="304" y="431" font-family="IBM Plex Mono, monospace" font-size="11.5">fetched_at</text>
-<text x="304" y="448" font-size="11.5" fill="var(--muted)">last good signing keys</text>
-<rect x="560" y="356" width="250" height="101" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="574" y="377" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">admin_switches</text>
-<text x="574" y="397" font-family="IBM Plex Mono, monospace" font-size="11.5">PK name</text>
-<text x="574" y="414" font-family="IBM Plex Mono, monospace" font-size="11.5">value (jsonb)</text>
-<text x="574" y="431" font-family="IBM Plex Mono, monospace" font-size="11.5">set_by, set_at</text>
-<text x="574" y="448" font-size="11.5" fill="var(--muted)">auto-approval pause</text>
-<rect x="830" y="356" width="250" height="101" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="844" y="377" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">expiration_notices</text>
-<text x="844" y="397" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
-<text x="844" y="414" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, namespace</text>
-<text x="844" y="431" font-family="IBM Plex Mono, monospace" font-size="11.5">expires_at, threshold_days</text>
-<text x="844" y="448" font-size="11.5" fill="var(--muted)">no code writes it yet</text>
-<text x="20" y="491">Solid box = a table that built code writes. Dashed box = a table of migration 0001 that no built code writes yet.</text>
-<text x="20" y="510">Arrow = a foreign key on request_id. PK = primary key, FK = foreign key, UQ = unique index.</text>
-<text x="20" y="529" fill="var(--host)" font-weight="600">Read from the migrated test database at migration head 0003, on 2026-11-13.</text>
-          </g>
-        </svg>
+<text x="794" y="95" font-family="IBM Plex Mono, monospace" font-size="11.5">kind, run_after, attempts, lease</text>
+<text x="794" y="111" font-size="11.5" fill="var(--muted)">the worker's queue, claimed by lease</text>
+<polyline points="780,70 704,70" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="774" y="63" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
+<rect x="780" y="134" width="300" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="794" y="155" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">approval_notifications</text>
+<text x="794" y="175" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
+<text x="794" y="192" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id</text>
+<text x="794" y="209" font-family="IBM Plex Mono, monospace" font-size="11.5">channel, kind, recipients</text>
+<text x="794" y="225" font-size="11.5" fill="var(--muted)">what channel_notify recorded</text>
+<polyline points="780,170 704,170" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="774" y="163" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
+<rect x="780" y="248" width="300" height="126" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="794" y="269" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">capacity_reservations</text>
+<text x="794" y="289" font-family="IBM Plex Mono, monospace" font-size="11.5">PK reservation_id</text>
+<text x="794" y="306" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id (optional)</text>
+<text x="794" y="323" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, namespace, cpu, memory</text>
+<text x="794" y="340" font-family="IBM Plex Mono, monospace" font-size="11.5">expires_at, released_at</text>
+<text x="794" y="365" font-size="11.5" fill="var(--muted)">a hold until the quota is live (0011)</text>
+<polyline points="780,290 704,290" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="774" y="283" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
+<rect x="780" y="392" width="300" height="126" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="794" y="413" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">webhook_deliveries</text>
+<text x="794" y="433" font-family="IBM Plex Mono, monospace" font-size="11.5">PK provider, delivery_id</text>
+<text x="794" y="450" font-family="IBM Plex Mono, monospace" font-size="11.5">FK request_id (optional)</text>
+<text x="794" y="467" font-family="IBM Plex Mono, monospace" font-size="11.5">event, received_at, outcome</text>
+<text x="794" y="484" font-family="IBM Plex Mono, monospace" font-size="11.5">reason</text>
+<text x="794" y="509" font-size="11.5" fill="var(--muted)">Git webhook deliveries (0015, #783)</text>
+<polyline points="780,448 742,448 742,308 704,308" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="736" y="441" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
+<text x="20" y="558" font-weight="600">Operation runs: one foreign key between them, none to a request</text>
+<rect x="20" y="572" width="300" height="126" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="34" y="593" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">operations</text>
+<text x="34" y="613" font-family="IBM Plex Mono, monospace" font-size="11.5">PK operation_id</text>
+<text x="34" y="630" font-family="IBM Plex Mono, monospace" font-size="11.5">template, parameters, engine</text>
+<text x="34" y="647" font-family="IBM Plex Mono, monospace" font-size="11.5">phase, run_name, started_by_sub</text>
+<text x="34" y="664" font-family="IBM Plex Mono, monospace" font-size="11.5">report (jsonb), finished_at</text>
+<text x="34" y="689" font-size="11.5" fill="var(--muted)">one run of an operation template (0013)</text>
+<rect x="400" y="572" width="300" height="126" rx="8" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="414" y="593" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5" fill="var(--new)">operation_steps</text>
+<text x="414" y="613" font-family="IBM Plex Mono, monospace" font-size="11.5">PK operation_id, step, item</text>
+<text x="414" y="630" font-family="IBM Plex Mono, monospace" font-size="11.5">FK operation_id</text>
+<text x="414" y="647" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, phase, attempts</text>
+<text x="414" y="664" font-family="IBM Plex Mono, monospace" font-size="11.5">inputs, outputs, last_error</text>
+<text x="414" y="689" font-size="11.5" fill="var(--muted)">one step, or one item of a fan-out (0013)</text>
+<polyline points="396,628 324,628" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahe)"/>
+<text x="392" y="621" font-size="11" fill="var(--muted)" text-anchor="end">many to one</text>
+<text x="20" y="722" font-weight="600">No foreign key</text>
+<rect x="20" y="736" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="757" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">audit_events</text>
+<text x="34" y="777" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
+<text x="34" y="794" font-family="IBM Plex Mono, monospace" font-size="11.5">actor_sub, action, target</text>
+<text x="34" y="811" font-family="IBM Plex Mono, monospace" font-size="11.5">at, detail (jsonb)</text>
+<text x="34" y="827" font-size="11.5" fill="var(--muted)">who did what</text>
+<rect x="290" y="736" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="304" y="757" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">jwks_keys</text>
+<text x="304" y="777" font-family="IBM Plex Mono, monospace" font-size="11.5">PK issuer</text>
+<text x="304" y="794" font-family="IBM Plex Mono, monospace" font-size="11.5">keys (jsonb)</text>
+<text x="304" y="811" font-family="IBM Plex Mono, monospace" font-size="11.5">fetched_at</text>
+<text x="304" y="827" font-size="11.5" fill="var(--muted)">last good signing keys</text>
+<rect x="560" y="736" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="574" y="757" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">admin_switches</text>
+<text x="574" y="777" font-family="IBM Plex Mono, monospace" font-size="11.5">PK name</text>
+<text x="574" y="794" font-family="IBM Plex Mono, monospace" font-size="11.5">value (jsonb)</text>
+<text x="574" y="811" font-family="IBM Plex Mono, monospace" font-size="11.5">set_by, set_at</text>
+<text x="574" y="827" font-size="11.5" fill="var(--muted)">auto-approval pause</text>
+<rect x="830" y="736" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="844" y="757" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">expiration_notices</text>
+<text x="844" y="777" font-family="IBM Plex Mono, monospace" font-size="11.5">PK id</text>
+<text x="844" y="794" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster_id, namespace</text>
+<text x="844" y="811" font-family="IBM Plex Mono, monospace" font-size="11.5">expires_at, threshold_days</text>
+<text x="844" y="827" font-size="11.5" fill="var(--muted)">expire_check writes it</text>
+<rect x="20" y="850" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="871" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">capacity_snapshots</text>
+<text x="34" y="891" font-family="IBM Plex Mono, monospace" font-size="11.5">PK cluster_id, taken_at, scope</text>
+<text x="34" y="908" font-family="IBM Plex Mono, monospace" font-size="11.5">source, interval_seconds</text>
+<text x="34" y="925" font-family="IBM Plex Mono, monospace" font-size="11.5">cpu, memory (jsonb), complete</text>
+<text x="34" y="941" font-size="11.5" fill="var(--muted)">capacity each interval (0012)</text>
+<rect x="290" y="850" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="304" y="871" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">analysis_sweeps</text>
+<text x="304" y="891" font-family="IBM Plex Mono, monospace" font-size="11.5">PK cluster_id, day</text>
+<text x="304" y="908" font-family="IBM Plex Mono, monospace" font-size="11.5">evaluated_at, status, step</text>
+<text x="304" y="925" font-family="IBM Plex Mono, monospace" font-size="11.5">namespaces, detail</text>
+<text x="304" y="941" font-size="11.5" fill="var(--muted)">one usage sweep a day (0010)</text>
+<rect x="560" y="850" width="250" height="100" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="574" y="871" font-weight="600" font-family="IBM Plex Mono, monospace" font-size="12.5">namespace_verdicts</text>
+<text x="574" y="891" font-family="IBM Plex Mono, monospace" font-size="11.5">PK cluster_id, namespace, day,</text>
+<text x="574" y="908" font-family="IBM Plex Mono, monospace" font-size="11.5">   resource, verdict</text>
+<text x="574" y="925" font-family="IBM Plex Mono, monospace" font-size="11.5">kind, evidence (jsonb)</text>
+<text x="574" y="941" font-size="11.5" fill="var(--muted)">a usage verdict a day (0010)</text>
+<rect x="20" y="975" width="22" height="14" rx="3" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="50" y="986" font-size="11.5" font-weight="600" fill="var(--new)">Highlighted: built 2026-12-01 to 12-02 (migrations 0013, 0014, 0015: #26, #780, #783; #789, #801). Solid: a table that built code writes.</text>
+<text x="20" y="1011">Arrow = a foreign key. PK = primary key, FK = foreign key, UQ = unique index. 17 tables at migration head 0015, read from models.py.</text>
+</svg>
       </div>
-      <figcaption>One request has many events, many approvals (one for each person), many jobs and many notices. A job can exist with no request. The four tables in the bottom row stand alone. The column lists are short: docs/16 has each column, index and constraint.</figcaption>
+      <figcaption>One request has many events, many approvals or rejections (one decision of each person), many jobs, many notices, many stored refusals, many capacity holds and many webhook deliveries. A job, a refusal, a hold and a delivery can exist with no request. An operation run has many steps and no foreign key to a request. The column lists are short: docs/16 has each column, index and constraint.</figcaption>
     </figure>
   </section>
 </div>
