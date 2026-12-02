@@ -412,7 +412,7 @@ class ApprovalLedger:
                                    + ("" if verb == "approve" else ", and a person decides a request once"))
         if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \
                 or person.sub == self.operation_starter_sub:
-            raise Problem.conflict("self-approval", f"The operation starter or client owner cannot {verb}")
+            raise Problem.conflict("self-approval", f"The submitter, the operation starter or a client owner cannot {verb}")
         if person.sub == self.requester_sub and not self.requirement.self_approval:
             raise Problem.conflict("self-approval", f"Requesters cannot {verb} their own request here"
                                    + ("" if verb == "approve" else "; :cancel withdraws it"))
