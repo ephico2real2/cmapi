@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 from sqlalchemy import select, text
 
-from cmapi.core.db.models import ChangeRequestRow, JobRow, RequestEventRow
+from cmapi.core.db.models import AuditEventRow, ChangeRequestRow, JobRow, RequestEventRow
 from cmapi.worker import Worker
 from test_client_owners_789 import SVC_USER, TEAM, owned, people
 from test_flow import NS, auth, run_jobs
@@ -69,6 +69,15 @@ def stored(ctx, rid: str) -> dict:
 def approve(world, rid: str, name: str, who: dict):
     client, ctx, git, kube, validator, keys = world
     return client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, name, **who))
+
+
+def recorded(ctx, rid: str) -> tuple[list[str], list[str]]:
+    """Who the request's events and the audit trail say asked for its revert."""
+    with ctx.db.session() as s:
+        return (s.scalars(select(RequestEventRow.by).where(RequestEventRow.request_id == rid,
+                                                           RequestEventRow.event == "revert_requested")).all(),
+                s.scalars(select(AuditEventRow.actor_sub).where(AuditEventRow.action == "request.revert",
+                                                                AuditEventRow.target == rid)).all())
 
 
 def test_the_person_who_reverts_cannot_approve_the_inverse(world):
@@ -141,6 +150,7 @@ def test_a_client_whose_owners_cannot_be_read_cannot_revert(world):
     with ctx.db.session() as s:
         assert s.scalars(select(JobRow).where(JobRow.kind == "open_revert")).all() == []
         assert s.get(ChangeRequestRow, rid).status == "sync_failed"
+    assert recorded(ctx, rid) == ([], [])           # refused before anything is recorded: no event, no audit row
 
 
 def test_self_approval_true_still_lets_the_initiator_approve(world):
@@ -183,3 +193,38 @@ def test_a_job_queued_before_this_version_still_runs_as_before(world):
     # The earlier reading: only jane is refused, so amy's approval counts. New jobs close this (the tests above).
     r = approve(world, child, "amy", AMY)
     assert (r.status_code, r.json()["status"]) == (200, "approved"), r.text
+
+
+def test_a_second_caller_is_refused_while_a_revert_is_queued(world):
+    """One revert is queued at a time, and its job names one submitter. Before the fix a second caller got 200 with an event
+    and an audit row of their own, while the inverse held the first caller alone: the records named a party it did not have."""
+    client, ctx, git, kube, validator, keys = world
+    rid = failed_sync(world)
+    strict(ctx)
+    revert(world, rid, "amy", AMY)
+    r = client.post(f"/api/v1/requests/{rid}:revert", headers=auth(keys, "lee", **{**AMY, "sub": "sub-lee"}))
+    assert (r.status_code, r.json().get("code")) == (409, "invalid-transition"), r.text
+    assert "already queued" in r.json()["detail"], r.text
+    # The same caller asking again gets the first call's answer, and is recorded once.
+    revert(world, rid, "amy", AMY)
+    assert recorded(ctx, rid) == (["amy"], ["sub-amy"])
+    child = open_inverse(world, rid)
+    assert stored(ctx, child)["submittedBySub"] == "sub-amy"
+    # lee is no party to the inverse, and may approve it; amy may not.
+    r = approve(world, child, "amy", AMY)
+    assert (r.status_code, r.json().get("code")) == (409, "self-approval"), r.text
+    r = approve(world, child, "lee", LEE)
+    assert (r.status_code, r.json()["status"]) == (200, "approved"), r.text
+
+
+def test_a_caller_is_refused_while_a_job_from_before_this_version_is_queued(world):
+    """A queued job that names no initiator (an earlier version's) is nobody's to repeat: every further caller is refused,
+    so none is answered 200 for a revert that will not hold them as its submitter."""
+    client, ctx, git, kube, validator, keys = world
+    rid = failed_sync(world)
+    revert(world, rid, "amy", AMY)
+    with ctx.db.session() as s:
+        s.scalars(select(JobRow).where(JobRow.kind == "open_revert", JobRow.request_id == rid)).one().payload = {"by": "amy"}
+    r = client.post(f"/api/v1/requests/{rid}:revert", headers=auth(keys, "amy", **AMY))
+    assert (r.status_code, r.json().get("code")) == (409, "invalid-transition"), r.text
+    assert recorded(ctx, rid) == (["amy"], ["sub-amy"])

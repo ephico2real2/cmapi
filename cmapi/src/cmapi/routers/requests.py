@@ -292,7 +292,14 @@ def revert(request_id: RequestId, who: Identity = Depends(require("requests:retr
         # a client files one (#807): under selfApproval: false neither may approve it. A client whose owners cannot be read is
         # refused here (503), before anything is recorded.
         initiator = c.pipeline.with_client_owners(Requester(who, who), warn=who.sub != row.requester_sub)
+        if jobs.enqueue("open_revert", request_id=request_id, cluster_id=row.cluster_id, payload=revert_payload(initiator)) is None:
+            # A revert is queued already (uq_jobs_pending), and its job names one submitter. The same caller asking again gets
+            # the answer of the first call. Anyone else is refused: a 200 would record a revert that this call did not queue,
+            # by a caller the new request does not hold.
+            queued = jobs.pending("open_revert", request_id)
+            if queued is None or ((queued.payload or {}).get("initiator") or {}).get("sub") != who.sub:
+                raise Problem.conflict("invalid-transition", f"A revert of {request_id} is already queued", state=row.status)
+            return request_view(repo, row)
         repo.event(row, "revert_requested", who.username, "")
         AuditRepo(s).record(who, "request.revert", request_id, None)
-        jobs.enqueue("open_revert", request_id=request_id, cluster_id=row.cluster_id, payload=revert_payload(initiator))
         return request_view(repo, row)

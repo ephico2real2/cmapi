@@ -56,6 +56,13 @@ the request is for. Under `selfApproval: false` the ledger refuses both, and the
    queued: an owner is never dropped (#789). A person's `:revert` reads no directory.
 6. The refusal's detail names the submitter: "The submitter, the operation starter or a client owner cannot approve" (or
    "reject"). It said "The operation starter or client owner", which did not fit a tool that files for a person either.
+7. One revert is queued for a request at a time, and its job names one submitter. While it is queued, the same caller asking
+   again gets the first call's answer (200) and nothing more is recorded. Any other caller, and every caller while a job from
+   before this version is queued, is refused with 409 `invalid-transition`, "A revert of ... is already queued". Before the
+   review a second caller got 200 with a `revert_requested` event and an audit row of their own, while the new request held
+   the first caller alone. RFC 9110, section 15.5.10 (<https://www.rfc-editor.org/rfc/rfc9110.txt>, read 2026-12-01): "The
+   409 (Conflict) status code indicates that the request could not be completed due to a conflict with the current state of
+   the target resource." It is also the answer the second caller gets once the job has run (the request is `reverted`).
 
 ### Why
 
@@ -83,6 +90,8 @@ the request is for. Under `selfApproval: false` the ledger refuses both, and the
 | Carry the whole identity (`Identity.record()`) in the job | The job needs only the stable identifiers. Names, email and employee ID would be copied into the jobs table for nothing |
 | Also refuse the original request's submitter and its client owners on the inverse | They did not ask for the revert. The original's rule refused them on the original; on the inverse the parties are the requester and the caller of `:revert` |
 | Refuse every old job (queued before this version) | It would leave a `sync_failed` request with a queued revert that never runs. The window is the seconds between `:revert` and the worker, during a rollout |
+| A new job kind for a job that names its initiator, and a migration `0016` that keeps one pending revert across both kinds (reviewer 1 on PR #810) | It closes one window: an `open_revert` that the new API queues while the worker of the release before still runs, which opens the new request for the original requester alone. `cmapi-api` and `cmapi-worker` are two Deployments of one image in the same sync wave (`deploy/manifests/components/cmapi/20-api.yaml`, `30-worker.yaml`), so the window is the rollout of the release that brings this change, once, and inside it a revert is handled as every revert was before. The cost is a schema revision, a second kind for every later reader of the queue, and a job that an old worker cannot run: it fails it at each attempt (`no handler for job kind`). Not taken; the window is stated here instead |
+| Record a second caller as a second submitter | The record and the ledger hold one submitter (`submittedBySub`). The second caller is told that the revert is queued and stays free to approve it, which is what two people asking for one revert should lead to |
 
 ## Proof
 
@@ -99,3 +108,21 @@ outputs before and after are in the implementer's notes; the PR body has the cou
 | `test_a_job_queued_before_this_version_still_runs_as_before` | passes | passes: the earlier reading, amy's 200 |
 
 Not tested: a real Keycloak, Argo CD or Git host (the service suite's fakes), and CRC.
+
+## The coordinator's ruling (2026-12-01)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (four Medium findings; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`). The coordinator read the production hunk of `final.diff` (`:revert` queues first; a revert already queued
+answers the same caller as before and refuses anyone else with 409 `invalid-transition`), applied it with `patch -p1 -F0` and
+found the four files byte-identical to reviewer 2's tree (`cmp`).
+
+| Finding | Ruling |
+|---|---|
+| R1 1: two callers revert the same request and both get 200 | Accepted, narrowed (decision 7): the unique index `uq_jobs_pending` decides the race; no row lock and no extra read |
+| R1 2: an older worker drops the initiator; a new job kind and migration 0016 | Rejected: the window is the one rollout that ships this change, inside which a revert runs as before (Options not taken) |
+| R1 3: the inverse is planned with `automated: true` and no client | Pre-existing (`jobs/open_pr.py:115-118,143`, on main before this PR): filed #815 (Medium, security), started at once |
+| R1 4: `open_revert` fails under `requireOnBehalfOf: true` | Pre-existing (`jobs/open_pr.py:145-147`): filed #816 (Medium) |
+| R2: three Low items | Filed #817 |
+
+Reviewer 2's runs: `test_revert_initiator_807.py` 9 passed (head's route: 2 failed), `test_client_owners_789.py` 18,
+`test_revert_inverse_policy.py` 10, `test_revert_hardening.py` 4, and the 15 other files that call `:revert` passed.
