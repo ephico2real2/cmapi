@@ -63,7 +63,9 @@ Option (a) of the brief, with a check after the merge.
    that could lead to a merge:
    - `pr_checks`: the request is `failed`, the PR closed with the reason. Nothing applied or merged.
    - `apply`, once, just before `apply_started`: the same, with nothing applied. The read is made only when an apply is about
-     to start, so a wait on the cluster makes no host call (`test_an_apply_that_waits_on_the_cluster_reads_no_pr`).
+     to start, so a wait on the cluster makes no host call (`test_an_apply_that_waits_on_the_cluster_reads_no_pr`). A PR that
+     this read finds merged goes through 3 before anything is applied (review of #830): a person can change the base and
+     merge the PR there with its branch kept, and then the branch, its folder and the merge check all still pass.
    - `merge`: before an apply, `failed` and the PR closed. After one (argocd and gitops never get here after an apply; apply
      mode does), `merge_failed`: the PR and the branch are kept, the reason is on the PR, and `:retry` merges once a person
      sets the base back. This is F1: the cluster holds the change, so the request never becomes failed.
@@ -106,8 +108,8 @@ used; every result is from StubGitHub over a real bare repository on the Mac.
 
 ## Tests
 
-`cmapi/tests/service/test_pr_base_changed_818.py`, 8 tests: 6 on StubGitHub over a real bare repository and the real worker
-loop, 2 on Gitea with a stub transport.
+`cmapi/tests/service/test_pr_base_changed_818.py`, 13 tests: 11 on StubGitHub over a real bare repository and the real worker
+loop, 2 on Gitea with a stub transport. The author wrote 8 of them; the review of #830 added the 5 of the last three rows.
 
 | Test | What it shows |
 |---|---|
@@ -117,6 +119,9 @@ loop, 2 on Gitea with a stub transport.
 | the same, argocd | `failed` after the retry; no second PR, nothing applied |
 | a person merges it into `release` by hand | `failed`, a comment on the PR, `main` untouched |
 | Gitea | `pr_status` reports `base`; a merge with no merge sha returns the base's head, never `main`'s |
+| base moved to `release` after the checks passed, still open or merged there by hand with the branch kept | `failed` at the apply job, no `apply_started`, nothing applied, no second PR, nothing in `main` |
+| the host reports no base for the open PR, apply and argocd | `failed` at the apply or the merge job, no merge, nothing applied |
+| the host reports a merge into `main` and the read of `main` never shows it | five attempts, then `merge_failed` with the PR kept; never `pr_retargeted`, no second PR |
 
 | Run | Result |
 |---|---|
@@ -132,3 +137,19 @@ loop, 2 on Gitea with a stub transport.
 | `test_github_actions_ci.py`, `test_git_host_redaction_424.py` | 67 and 144 passed |
 
 Each file ran alone against PostgreSQL 16 on `127.0.0.1:55432`, on the Mac, with no cluster. The full suite runs in CI.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (nine findings; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`). The coordinator read the production hunk of `final.diff` (`jobs/apply.py`: the status read before
+`apply_started` goes to `_adopt_merged`, so a PR merged into another base meanwhile ends the request failed with nothing
+applied), applied it with `patch -p1 -F0` and found the three files byte-identical to reviewer 2's tree (`cmp`).
+
+Accepted: one finding, narrowed (above). Rejected for this PR: reviewer 1's patch, which strands a started apply in
+`sync_failed` and adds a host call per apply poll. Filed: #834 (High: a merge whose reply is lost strands an applied request in
+`merge_failed`, pre-existing, with a second route added here; started at once), #835 (Medium, owner decision: `synced` read at the
+merge sha, not main's tip), #836 (Medium: a hand merge racing `pr_checks` or `merge`), #837 (six Low items).
+
+Reviewer 2's runs: `test_pr_base_changed_818.py` head 8 passed, final 13 passed (the fix's test fails on head);
+`test_pr_base_812.py` 12, `test_flow.py` 20, `test_delivery_states_review.py` 10, `test_review_e_recovery.py` 23,
+`test_git_layer.py` 89 on head and final.

@@ -47,7 +47,7 @@ def test_a_pr_moved_onto_another_base_after_it_opened_is_never_merged_and_the_re
     assert drive(w.ctx, limit=2) == ["push_branch", "open_pr"]
     before = release(w)
     retarget(w, 1, "release")
-    drive(w.ctx)
+    assert drive(w.ctx, limit=1) == ["pr_checks"], "pr_checks itself refuses it: no later job is needed for what follows"
     v = w.view(rid)
     assert v["status"] == "failed", notes(w, rid)
     assert w.host.merges == [] and w.host.head("release") == before, "nothing merged into release"
@@ -133,6 +133,68 @@ def test_a_person_who_merges_the_pr_into_another_base_by_hand_fails_the_request(
     assert w.view(rid)["status"] == "failed", notes(w, rid)
     assert main_files(w.bare, FOLDER) == {} and not w.kube.applied
     assert any(n == 1 and "merged into release" in text for n, text in w.host.comments)
+
+
+def hand_merge(w, rid: str) -> str:
+    """A person merges PR 1 through the API; the request's branch is kept, as GitHub keeps it unless the repository deletes
+    head branches."""
+    r = w.host(httpx.Request("PUT", f"{API}/repos/{REPO}/pulls/1/merge",
+                             content=json.dumps({"sha": w.host.head(f"cmapi/CRC/{rid}")}).encode()))
+    assert r.status_code == 200 and w.host.prs[1]["merged"]
+    return r.json()["sha"]
+
+
+@pytest.mark.parametrize("state", ["open", "merged"])
+def test_a_base_changed_after_the_checks_ends_the_request_before_the_first_write(layer, state):
+    """Review of #830. The checks passed on a PR into main; then a person changes its base and, in the merged case, merges it
+    there and keeps the branch. The branch is still at the approved head and main is untouched, so only the read just before
+    apply_started can stop the apply. Before the review's fix the merged case was applied, and a second PR then merged it into
+    main."""
+    w = layer
+    rid = w.create()
+    assert drive(w.ctx, limit=3) == ["push_branch", "open_pr", "pr_checks"] and w.view(rid)["status"] == "pr_open"
+    before = release(w)
+    retarget(w, 1, "release")
+    merged = hand_merge(w, rid) if state == "merged" else None
+    assert drive(w.ctx, limit=1) == ["apply"]
+    assert w.view(rid)["status"] == "failed", notes(w, rid)
+    assert "apply_started" not in w.events(rid) and not w.kube.applied, "nothing applied"
+    assert any(e == "pr_retargeted" and "release" in n for e, n in notes(w, rid))
+    assert any(n == 1 and "release" in text for n, text in w.host.comments), "the reason is on the PR"
+    drive(w.ctx)
+    assert w.view(rid)["status"] == "failed" and not w.kube.applied
+    assert len(w.host.prs) == 1 and main_files(w.bare, FOLDER) == {}, "no second PR, and nothing reaches main"
+    assert w.host.head("release") == (merged or before), "cmapi merged nothing into release"
+
+
+@pytest.mark.parametrize("mode", ["apply", "argocd"])
+def test_an_open_pr_whose_base_the_host_does_not_report_is_refused(layer, mode):
+    """Review of #830 (reviewer 1's test): retargeted refuses a base it cannot read, at the apply and at the merge."""
+    w = layer
+    if mode == "argocd":
+        argocd(w)
+    rid = w.create()
+    assert drive(w.ctx, limit=3)[-1] == "pr_checks"
+    w.host.prs[1]["base"] = None
+    assert drive(w.ctx, limit=1) == ["apply" if mode == "apply" else "merge"]
+    assert w.view(rid)["status"] == "failed", notes(w, rid)
+    assert "pr_retargeted" in w.events(rid) and not w.host.merges and not w.kube.applied
+
+
+def test_a_merge_into_main_that_main_never_shows_is_retried_five_times_and_never_read_as_elsewhere(layer, monkeypatch):
+    """Review of #830 (reviewer 1's test): the bound of merged_elsewhere's retry. The host reports the merge into main and the
+    read of main stays behind it: five attempts, then merge_failed with the PR kept (worker.py), never pr_retargeted, never a
+    second PR, and never a wait without an end."""
+    w = layer
+    rid = w.create()
+    assert drive(w.ctx, limit=4)[-1] == "apply" and w.view(rid)["status"] == "applied"
+    stale = w.host.head("main")
+    hand_merge(w, rid)
+    real = w.ctx.git.branch_head
+    monkeypatch.setattr(w.ctx.git, "branch_head", lambda branch: stale if branch == "main" else real(branch))
+    assert drive(w.ctx) == ["merge"] * 5
+    assert w.view(rid)["status"] == "merge_failed", notes(w, rid)
+    assert "pr_retargeted" not in w.events(rid) and len(w.host.prs) == 1
 
 
 # --------------------------------------------------------------------------- the Gitea stand-in reads the base the same way
