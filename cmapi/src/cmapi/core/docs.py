@@ -104,6 +104,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
     "on-behalf-of-required": (422, "A service client must name the person"),
     "not-eligible": (403, "Not in an approving group still needed"),
+    "person-required": (403, "A person decides a request with their own token: svc-payments-ci is a service client or an "
+                             "automation account, and cannot approve it"),
     "webhook-signature-invalid": (403, "X-Hub-Signature-256 is missing, or is not the HMAC-SHA256 of the body with this instance's "
                                        "webhook secret"),
     "webhook-not-configured": (404, "This instance has no Git webhook secret, so its receiver is off; the worker polls the pull "
@@ -203,11 +205,13 @@ PERMISSION_DETAILS: dict[str, str] = {
 }
 
 
-# :reject shares two codes with :approve and words them for a rejection (ApprovalLedger._eligible). Its examples carry
+# :reject shares three codes with :approve and words them for a rejection (ApprovalLedger._eligible). Its examples carry
 # those words, so that a caller who looks the refusal up reads the action they tried and the way out (PR #785 review).
 REJECT_DETAILS: dict[str, str] = {
     "already-approved": "This person already approved the request, and a person decides a request once",
     "self-approval": "Requesters cannot reject their own request here; :cancel withdraws it",
+    "person-required": "A person decides a request with their own token: svc-payments-ci is a service client or an automation "
+                       "account, and cannot reject it",
 }
 
 

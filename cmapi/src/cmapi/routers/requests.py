@@ -13,7 +13,7 @@ from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, utcnow
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import revert_payload
-from cmapi.core.identity.claims import Identity
+from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_automated
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
 from cmapi.core.models import ApprovalStatus, ChangeRequest, DecisionBody, RequestEvents, RequestPage
@@ -63,7 +63,9 @@ def list_requests(
         rows = repo.list(status=status, cluster_id=cluster_id, requested_by=requested_by, envs=_visible_envs(c, who),
                          open_=None if state is None else state == "open")
         if approver == "me":
-            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and _can_still_approve(repo, r, who)]
+            automated = _automated(c, who)
+            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and not automated and who.named
+                    and _can_still_approve(repo, r, who)]
         if q:
             t = q.lower()
             rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]
@@ -74,6 +76,12 @@ def list_requests(
                                                         "clusterId": cluster_id or "", "requestedBy": requested_by or ""}))
         page["items"] = [request_view(repo, it["_row"], with_events=True) for it in page["items"]]
     return page
+
+
+def _automated(c: AppContext, who: Identity) -> bool:
+    """A service client or an automation account, by the instance's identity.automationRoles: the reading of the requester
+    check (Pipeline.requester_for). Such a caller decides no request (#811)."""
+    return is_automated(who, c.pipeline.identity.get("automationRoles", DEFAULT_AUTOMATION_ROLES))
 
 
 def _can_still_approve(repo: RequestRepo, row: Any, who: Identity) -> bool:
@@ -138,14 +146,15 @@ def approval_status(request_id: RequestId, who: Identity = Depends(require("requ
               returns="The request with this approval recorded; `status` says whether more approvals are needed.",
               permission="requests:approve",
               response_model=ChangeRequest, status_code=200,
-              problems=["object-not-found", "not-pending", "already-approved", "self-approval", "not-eligible", "environment-forbidden",
-                        "capacity-exceeded"])
+              problems=["object-not-found", "not-pending", "person-required", "already-approved", "self-approval", "not-eligible",
+                        "environment-forbidden", "capacity-exceeded"])
 def approve(request_id: RequestId, body: DecisionBody | None = None, who: Identity = Depends(require("requests:approve")),
             c: AppContext = Depends(ctx)) -> dict:
     """Records one approval from an eligible person. When every slot is filled the request becomes approved
-    and the worker opens the bot PR. The approver's own token decides: no relay, no Git review. The last approval checks
-    the capacity that the request holds again: when the cluster can no longer take it, 422 capacity-exceeded, and neither the
-    approval nor the state change is recorded."""
+    and the worker opens the bot PR. The approver's own token decides: no relay, no Git review. A service client or an
+    automation account decides no request: 403 person-required (#811). The last approval checks the capacity that the
+    request holds again: when the cluster can no longer take it, 422 capacity-exceeded, and neither the approval nor the
+    state change is recorded."""
     comment = (body.comment if body else "") or ""
     with c.db.session() as s:
         repo, jobs = RequestRepo(s), JobRepo(s)
@@ -158,7 +167,8 @@ def approve(request_id: RequestId, body: DecisionBody | None = None, who: Identi
         ledger = repo.ledger(row)
         if ledger is None:
             raise Problem.conflict("not-pending", f"{request_id} needs no approval")
-        met = ledger.approve(who, permitted=c.cfg.roles.allowed(who, "requests:approve", row.env), comment=comment)
+        met = ledger.approve(who, permitted=c.cfg.roles.allowed(who, "requests:approve", row.env), comment=comment,
+                             automated=_automated(c, who))
         repo.record_approval(row, who, comment, None, ledger.counted_for())
         AuditRepo(s).record(who, "request.approve", request_id, {"comment": comment})
         if met:
@@ -177,13 +187,14 @@ def approve(request_id: RequestId, body: DecisionBody | None = None, who: Identi
               returns="The request, now rejected.",
               permission="requests:reject",
               response_model=ChangeRequest, status_code=200,
-              problems=["object-not-found", "not-pending", "validation-failed", "already-approved", "self-approval",
-                        "not-eligible", "environment-forbidden"])
+              problems=["object-not-found", "not-pending", "validation-failed", "person-required", "already-approved",
+                        "self-approval", "not-eligible", "environment-forbidden"])
 def reject(request_id: RequestId, body: DecisionBody, who: Identity = Depends(require("requests:reject")),
            c: AppContext = Depends(ctx)) -> dict:
     """Rejects a pending request with a comment, which the requester sees. Releases the namespace lock. The rejecter is
-    checked as an approver is: in an approving group that the request still needs, not its requester where the environment
-    forbids self-approval, and not a person who approved it. One rejection ends the request."""
+    checked as an approver is: a person, not a service client or an automation account (#811), in an approving group that
+    the request still needs, not its requester where the environment forbids self-approval, and not a person who approved
+    it. One rejection ends the request."""
     if not body.comment.strip():
         raise Problem.unprocessable("validation-failed", "A comment is required to reject")
     with c.db.session() as s:
@@ -195,7 +206,8 @@ def reject(request_id: RequestId, body: DecisionBody, who: Identity = Depends(re
         ledger = repo.ledger(row)
         if ledger is None:
             raise Problem.conflict("not-pending", f"{request_id} needs no approval")
-        decided_for = ledger.reject(who, permitted=c.cfg.roles.allowed(who, "requests:reject", row.env))
+        decided_for = ledger.reject(who, permitted=c.cfg.roles.allowed(who, "requests:reject", row.env),
+                                    automated=_automated(c, who))
         repo.record_rejection(row, who, body.comment, decided_for)
         repo.move(row, E.REJECTED, who.username, body.comment)
         AuditRepo(s).record(who, "request.reject", request_id, {"comment": body.comment})

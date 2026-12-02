@@ -27338,7 +27338,7 @@
     },
     "/api/v1/requests/{request_id}:approve": {
       "post": {
-        "description": "Records one approval from an eligible person. When every slot is filled the request becomes approved\nand the worker opens the bot PR. The approver's own token decides: no relay, no Git review. The last approval checks\nthe capacity that the request holds again: when the cluster can no longer take it, 422 capacity-exceeded, and neither the\napproval nor the state change is recorded.\n\n**Requires** `requests:approve`.",
+        "description": "Records one approval from an eligible person. When every slot is filled the request becomes approved\nand the worker opens the bot PR. The approver's own token decides: no relay, no Git review. A service client or an\nautomation account decides no request: 403 person-required (#811). The last approval checks the capacity that the\nrequest holds again: when the cluster can no longer take it, 422 capacity-exceeded, and neither the approval nor the\nstate change is recorded.\n\n**Requires** `requests:approve`.",
         "operationId": "requests_approve",
         "parameters": [
           {
@@ -27556,6 +27556,15 @@
                       "title": "not eligible",
                       "type": "https://cmapi.ephico2real.com/problems/not-eligible"
                     }
+                  },
+                  "person-required": {
+                    "value": {
+                      "code": "person-required",
+                      "detail": "A person decides a request with their own token: svc-payments-ci is a service client or an automation account, and cannot approve it",
+                      "status": 403,
+                      "title": "person required",
+                      "type": "https://cmapi.ephico2real.com/problems/person-required"
+                    }
                   }
                 },
                 "schema": {
@@ -27563,7 +27572,7 @@
                 }
               }
             },
-            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`, `not-eligible`, `environment-forbidden`."
+            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`, `person-required`, `not-eligible`, `environment-forbidden`."
           },
           "404": {
             "content": {
@@ -28105,7 +28114,7 @@
     },
     "/api/v1/requests/{request_id}:reject": {
       "post": {
-        "description": "Rejects a pending request with a comment, which the requester sees. Releases the namespace lock. The rejecter is\nchecked as an approver is: in an approving group that the request still needs, not its requester where the environment\nforbids self-approval, and not a person who approved it. One rejection ends the request.\n\n**Requires** `requests:reject`.",
+        "description": "Rejects a pending request with a comment, which the requester sees. Releases the namespace lock. The rejecter is\nchecked as an approver is: a person, not a service client or an automation account (#811), in an approving group that\nthe request still needs, not its requester where the environment forbids self-approval, and not a person who approved\nit. One rejection ends the request.\n\n**Requires** `requests:reject`.",
         "operationId": "requests_reject",
         "parameters": [
           {
@@ -28305,6 +28314,15 @@
                       "title": "not eligible",
                       "type": "https://cmapi.ephico2real.com/problems/not-eligible"
                     }
+                  },
+                  "person-required": {
+                    "value": {
+                      "code": "person-required",
+                      "detail": "A person decides a request with their own token: svc-payments-ci is a service client or an automation account, and cannot reject it",
+                      "status": 403,
+                      "title": "person required",
+                      "type": "https://cmapi.ephico2real.com/problems/person-required"
+                    }
                   }
                 },
                 "schema": {
@@ -28312,7 +28330,7 @@
                 }
               }
             },
-            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`, `not-eligible`, `environment-forbidden`."
+            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`, `person-required`, `not-eligible`, `environment-forbidden`."
           },
           "404": {
             "content": {
