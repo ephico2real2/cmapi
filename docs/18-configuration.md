@@ -87,7 +87,7 @@ How to make the bot account, its token and its SSH key, and how to switch `insta
 | `instance.identity.cacheSeconds` | integer | `900` | How long a directory answer stays in the memory of a process (`core/context.py`) |
 | `instance.identity.requireEmployeeId` | boolean | `true` | A person's token needs the claim `employee_id`. Without it: 422 `identity-incomplete` (`resolve_requester`, `core/identity/checks.py`). It holds for the caller of `:revert` too, who submits the request the revert opens (#816, `Pipeline.revert_initiator`) |
 | `instance.identity.requireOnBehalfOf` | boolean | `false` | `true` makes a service client name the person that the request is for. A `:revert` meets it: the request it opens is for the original requester, whom the reverted request names (#816) |
-| `instance.identity.automationRoles` | list of roles | `[cmapi-onboarding]` | A caller with one of these roles needs no `employee_id` |
+| `instance.identity.automationRoles` | list of roles | `[cmapi-automation]` | The roles that make their holder an automation account (`automation_roles_of`, `core/identity/claims.py`). Such a caller needs no `employee_id`, may send `onBehalfOf`, and decides no request (#811). The default is the bot role, which only the service accounts of automation clients hold; a person's role, such as `cmapi-onboarding`, does not belong here (#841). See "Upgrading to the bot role" |
 | `instance.identity.groupPath` | text | `/cmapi/app-cmapi-rbac-{name}` | The path of the Keycloak group that an approving group of `approval-rules.yaml` names. It starts with `/` and holds `{name}` one time. A bad value stops the start (`core/authz.py`, `check_group_path`) |
 | `instance.identity.clientOwners` | mapping of a client ID to a list of usernames and group paths | `{}` | Who owns each service client (#789). An owner may not approve or reject what the client sends, in its own name or for another person, unless the rule has `selfApproval: true` (docs/14, "Step 5"). An entry that starts with `/` is a Keycloak group by its full path, as the token's `groups` claim carries it, for example `/cmapi/team-payments`; any other entry is a username (Keycloak refuses `/` in a username). A username is resolved to its `sub` through the directory when the client sends a request, and stored with the request; a group is compared with the decider's token. `[]` says the client has no owners. The entry also covers a token of the client that names no person (no `preferred_username` claim: a client without the `profile` scope), which cmapi reads by its `azp`. A value that is not a list of names, or a username with white space, stops the start; usernames with no directory (no `CMAPI_DIRECTORY_CLIENT_SECRET`) stop it too. A username that the directory does not know refuses each request of that client with 500 `internal-error` and the log line `client_owner_unknown`; the API's start logs it first. A client with no entry has no owners: the start names each one it knows of (the clients that `approval-rules.yaml` names in `requester.clients`, and those that filed for another person before) in `client_without_owners`, and any other the first time it sends `onBehalfOf` (`core/identity/owners.py`, `core/pipeline.py`, `main.py`, `check_client_owners`) |
 | `instance.git.repository` | text | None. Needed | The cluster-configs repository of the instance, as `owner/name` |
@@ -107,6 +107,56 @@ How to make the bot account, its token and its SSH key, and how to switch `insta
 | `instance.docs.public` | boolean | `true` | `false` makes each of those pages need a valid token (`main.py`, `_add_docs`) |
 | `instance.policy` | mapping | See "The policy engine" | The policy engine and a mode for each environment |
 | `instance.clusterTLS` | mapping | `{}` | Which environments may read a cluster with TLS verification off. See "Cluster trust" |
+
+### Upgrading to the bot role
+
+From #841 the default of `identity.automationRoles` is `[cmapi-automation]`, the bot role, and no longer
+`[cmapi-onboarding]`. The chart's `values.yaml`, the plain manifests and the example instances name it. `cmapi-onboarding`
+is now a person's role only: holding it no longer exempts a person from `employee_id`, lets them send `onBehalfOf`, or
+stops them from deciding as an approver. The owner's rule is that permissions from roles only add up (docs/14, "The roles
+and their permissions").
+
+- **An instance that set the key keeps its value.** cmapi rewrites no instance's file. One that still names
+  `cmapi-onboarding` keeps reading its holders as automation, people included, until its operator changes the value.
+- **Give each bot the role before the upgrade**, or it becomes a person. A bot that signs in as a user account (such as
+  `bot-user` in `examples/local`), or a client whose token has no `preferred_username` (no `profile` scope), then gets 422
+  `identity-incomplete` with no `employee_id`, and 422 `on-behalf-of-not-allowed` with `onBehalfOf`. A token whose
+  `preferred_username` starts with `service-account-` stays a service client, automated with or without the role. Create the
+  client role `cmapi-automation` on the instance's client and assign it to each bot's account directly, never through a
+  group a person can join. On CRC the realm-sync Job does both for the clients `cmapi-automation` and `svc-payments-ci` (docs/13, step 20).
+
+How an operator checks it, before and after:
+
+1. **Who holds the old role in Keycloak.** With a token that has `view-users` (the `cmapi-directory` client) and the client's
+   ID (its UUID, not `cmapi-nonprod`), list the users and the groups that hold `cmapi-onboarding`, then the users that hold
+   the bot role. Keycloak's admin API: `GET /admin/realms/{realm}/clients/{client-uuid}/roles/{role-name}/users` "Returns a
+   stream of users that have the specified role name", and `.../groups` the groups
+   ([Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/index.html), read on 2026-12-02). Each bot in the
+   first list must be in the third; each person stays as they are.
+
+   ```bash
+   for role in cmapi-onboarding cmapi-automation; do
+     curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "$KC/admin/realms/cmapi/clients/$CLIENT_UUID/roles/$role/users?briefRepresentation=true" \
+       | jq -r --arg r "$role" '.[] | "\($r)\t\(.username)"'
+   done
+   curl -s -H "Authorization: Bearer $ADMIN_TOKEN" "$KC/admin/realms/cmapi/clients/$CLIENT_UUID/roles/cmapi-onboarding/groups" | jq -r '.[].path'
+   ```
+
+2. **Who cmapi has read as automation by a role.** Each account below filed a request as automated while it was not a
+   service client, so a role of `identity.automationRoles` made it automated. Each is a bot that needs the bot role, or a
+   person whom the old default misread:
+
+   ```sql
+   SELECT coalesce(requester->>'submittedBy', requester->'requester'->>'username') AS caller, count(*) AS requests,
+          max(created_at) AS last
+   FROM change_requests
+   WHERE (requester->>'automated')::boolean
+     AND requester->'requester'->>'kind' = 'user' AND NOT requester ? 'submittedByClient'
+   GROUP BY 1 ORDER BY 2 DESC;
+   ```
+
+3. **After the upgrade, each bot.** `GET /api/v1/me` with the bot's token lists `cmapi-automation` in `roles`, and a dry run
+   of a create (`?dryRun=true`) answers with `"automated": true` in `requester`.
 
 ### The request body limit
 
