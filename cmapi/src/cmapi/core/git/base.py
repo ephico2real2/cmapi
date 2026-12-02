@@ -373,11 +373,11 @@ class HostGitProvider:
 
     # ---- the PR: the host's API
     def find_pr(self, branch: str) -> PrRef | None:
-        """The open PR from the branch into the default branch."""
+        """The open PR from the branch into the default branch. A PR from the branch into another base is never returned (#812)."""
         raise NotImplementedError
 
     def open_pr(self, branch: str, head: str, title: str, body: str) -> PrRef:
-        """Open it, or return the one that exists for the branch. Its head must be head."""
+        """Open it into the default branch, or return the one find_pr finds. Its head must be head."""
         raise NotImplementedError
 
     def pr_status(self, pr: PrRef) -> PrStatus:

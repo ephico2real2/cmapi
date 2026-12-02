@@ -280,7 +280,12 @@ class StubGitHub:
 
     The config repository's Actions (#60): opening a PR runs `workflow` on its head, one run whose jobs are named by its keys, as
     cmapi-cluster-configs' ci.yml does (measured 2026-12-01: run 45649310281, jobs ci/kubeconform and ci/kyverno). A value is
-    the job's conclusion; None is a job still in progress. workflow None starts no run. finish() completes a job later."""
+    the job's conclusion; None is a job still in progress. workflow None starts no run. finish() completes a job later.
+
+    Each PR has a base (#812): GET /pulls filters by `head` and by `base` ("Filter pulls by base branch name", REST docs, List
+    pull requests, fetched 2026-12-01), and seed_pr() opens one as a person would, into any base. POST refuses a second open PR
+    for the same head and base with 422. Whether GitHub also refuses one for the same head into another base is not documented;
+    one_pr_per_head=True makes the stub refuse it, so a test can run both answers."""
 
     WORKFLOW = {"ci/kubeconform": "success", "ci/kyverno": "success"}
 
@@ -299,6 +304,7 @@ class StubGitHub:
         # A named call fails: "once", "always", or "after" (it does the work, then answers 502). Keys: pr_open, merge, pr_state.
         self.fail: dict[str, str] = {}
         self.opened = 0
+        self.one_pr_per_head = False
         self.merges: list[str] = []
         self._numbers = itertools.count(1)
 
@@ -323,6 +329,13 @@ class StubGitHub:
         self.runs.append(run)
         return run
 
+    def seed_pr(self, ref: str, base: str, body: str | None = None) -> int:
+        """An open PR from ref into base that a person opened, not the adapter: it is not counted in self.opened."""
+        n = next(self._numbers)
+        self.prs[n] = {"ref": ref, "base": base, "state": "open", "merged": False, "sha": self.head(ref), "title": "a person's",
+                       "body": body}
+        return n
+
     def finish(self, sha: str, name: str, conclusion: str) -> None:
         """The newest run on sha completes its job name with conclusion."""
         job = next(j for r in reversed(self.runs) if r["head_sha"] == sha for j in r["jobs"] if j["name"] == name)
@@ -332,7 +345,7 @@ class StubGitHub:
         p = self.prs[n]
         head = self.head(p["ref"]) or p["sha"]
         return {"number": n, "html_url": f"https://github.test/{self.repo[7:]}/pull/{n}", "state": p["state"], "merged": p["merged"],
-                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head}, "base": {"ref": "main"},
+                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head}, "base": {"ref": p.get("base", "main")},
                 "body": p.get("body")}
 
     def _failing(self, name: str):
@@ -360,20 +373,22 @@ class StubGitHub:
         if "check-runs" in path or "check-suites" in path:
             raise AssertionError("the adapter must never call the Checks API (BUG-69)")
         if path == "/pulls" and request.method == "GET":
-            want = request.url.params.get("head")
+            want, base = request.url.params.get("head"), request.url.params.get("base")
             return httpx.Response(200, json=[self._pr(n) for n, p in self.prs.items()
-                                             if p["state"] == "open" and (want is None or f"{self.owner}:{p['ref']}" == want)])
+                                             if p["state"] == "open" and (want is None or f"{self.owner}:{p['ref']}" == want)
+                                             and (base is None or p.get("base", "main") == base)])
         if path == "/pulls" and request.method == "POST":
             if (failed := self._failing("pr_open")) is not None:
                 return failed
             if self.head(body["head"]) is None:
                 return httpx.Response(422, json={"message": "Validation Failed", "errors": [{"field": "head", "code": "invalid"}]})
-            if any(p["state"] == "open" and p["ref"] == body["head"] for p in self.prs.values()):
+            if any(p["state"] == "open" and p["ref"] == body["head"] and (self.one_pr_per_head or p.get("base", "main") == body["base"])
+                   for p in self.prs.values()):
                 return httpx.Response(422, json={"message": "A pull request already exists"})
             n = next(self._numbers)
             self.opened += 1
-            self.prs[n] = {"ref": body["head"], "state": "open", "merged": False, "sha": self.head(body["head"]), "title": body["title"],
-                           "body": body.get("body")}
+            self.prs[n] = {"ref": body["head"], "base": body["base"], "state": "open", "merged": False, "sha": self.head(body["head"]),
+                           "title": body["title"], "body": body.get("body")}
             if self.workflow is not None:          # on: pull_request (opened)
                 self.run_workflow(n, self.prs[n]["sha"], self.workflow)
             if self.fail.get("pr_open") == "after":

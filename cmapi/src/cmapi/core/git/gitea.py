@@ -253,9 +253,13 @@ class GiteaProvider(HostGitProvider):
                      branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
-        r = self._call("find_pr", "GET", f"{self._repo()}/pulls", params={"state": "open", "limit": 50})
-        for p in r.json():
-            if p["head"]["ref"] == branch:
+        """The open PR from branch into the default branch, on any page (#812). Gitea keeps one open PR per head and base
+        (CreatePullRequest's GetUnmergedPullRequest compares both, routers/api/v1/repo/pull.go, release/v1.25, fetched
+        2026-12-01), so a person's PR from the branch into another base can exist beside it, and is never taken up. base_branch
+        is the 1.25 filter ("Filter by target base branch of the pull request"); each answer is checked again for a host
+        that ignores it."""
+        for p in self._list_pages("find_pr", "pulls", state="open", base_branch=self.default_branch):
+            if p["head"]["ref"] == branch and (p.get("base") or {}).get("ref") == self.default_branch:
                 return self._pr_ref(p)
         return None
 

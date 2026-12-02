@@ -205,7 +205,8 @@ class FakeGit(HostGitProvider):
 
     def find_pr(self, branch):
         for n, p in self.prs.items():
-            if p["branch"] == branch and p["state"] == "open":
+            # As the adapters (#812): only a PR into main is the branch's; a test may add one into another base.
+            if p["branch"] == branch and p["state"] == "open" and p.get("base", "main") == "main":
                 return PrRef(n, p["url"], branch, self.heads[branch], body=p.get("body"))
         return None
 
@@ -243,8 +244,8 @@ class FakeGit(HostGitProvider):
             return pr
         assert branch in self.branches and self.heads[branch] == head, "PR opened on a head that is not the pushed one"
         n = len(self.prs) + 1
-        self.prs[n] = {"branch": branch, "state": "open", "title": title, "body": body, "url": f"https://git.test/pulls/{n}",
-                       "merge_sha": None}
+        self.prs[n] = {"branch": branch, "base": "main", "state": "open", "title": title, "body": body,
+                       "url": f"https://git.test/pulls/{n}", "merge_sha": None}
         return PrRef(n, self.prs[n]["url"], branch, head, body=body)
 
     def comment(self, pr, text):
