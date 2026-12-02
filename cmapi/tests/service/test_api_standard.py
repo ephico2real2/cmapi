@@ -45,9 +45,12 @@ SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
 VERBS = {"Adopt", "Approve", "Cancel", "Change", "Confirm", "Create", "Delete", "Export", "Extend", "Get", "Give", "List", "Pause",
          "Place", "Probe", "Receive", "Reject", "Remove", "Resume", "Retry", "Revert", "Run", "Search",
-         "Start"}         # Place, Run: #21; Receive: #783
+         "Start", "Reload", "Scan"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
+# S3: the operations outside the token check whose 401 is their own bearer credential, not the sign-in's: Argo CD Notifications
+# sends a per-cluster bearer token, and RFC 6750, section 3.1, answers an invalid one with 401 (core/argocd_webhook.py, #26).
+OWN_BEARER = {("post", "/api/v1/webhooks/argocd"): {"webhook-token-invalid"}}
 # S7: the reads that answer 304 to a matching If-None-Match (routers/me.py, plugins/capacity/router.py).
 CONDITIONAL_READS = {("get", "/api/v1/metadata-keys"), ("get", "/api/v1/capacity")}
 # S10: the headers that a write is refused without, so a sample that "runs as written" carries them even where the
@@ -148,7 +151,7 @@ def check_permission(method: str, path: str, op: Op, spec: dict) -> list[str]:
         for status, code in (("401", "unauthenticated"), ("503", "idp-unavailable")):
             if code not in codes.get(status, set()):
                 out.append(f"takes a token and has no {status} {code}, which the token check answers")
-    elif "401" in op["responses"]:
+    elif "401" in op["responses"] and codes.get("401") != OWN_BEARER.get((method, path)):
         out.append("takes no token and declares 401")
     return out
 

@@ -518,8 +518,8 @@ def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
     rec.call("adoption_scan", "POST", "/api/v1/clusters/CRC/adoption:scan?dryRun=false", opal, json_body={})  # 400 no key
 
     # ---- the reload of the rules: the files are the running ones; a requester may not reload
-    rec.call("admin_reload", "POST", "/api/v1/admin/reload", admin, json_body={})
-    rec.call("admin_reload", "POST", "/api/v1/admin/reload", ola, json_body={})                                # 403
+    rec.call("admin_reload", "POST", "/api/v1/admin/reload", admin)
+    rec.call("admin_reload", "POST", "/api/v1/admin/reload", ola)                                              # 403
 
     # ---- operations (story #26, criterion 3): a tiers-rerender started, listed, read and cancelled on the built-in engine
     started = rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,

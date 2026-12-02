@@ -185,7 +185,7 @@ def _scan_key(key: str, ns: str) -> str:
     return hashlib.sha256(f"adoption-scan\n{key}\n{ns}".encode()).hexdigest()
 
 
-@router.write("/adoption:scan", summary="Plan or request the adoption of every candidate", permission=SCAN_PERMISSION,
+@router.write("/adoption:scan", summary="Scan a cluster's adoption candidates", permission=SCAN_PERMISSION,
               response_model=AdoptionScanView, dry_run_model=AdoptionScanView,
               returns="The adoption requests that the scan opened, one for each candidate whose plan passed, with each refusal.",
               problems=["cluster-not-found", "cluster-unreachable", "environment-forbidden", "git-unavailable",
