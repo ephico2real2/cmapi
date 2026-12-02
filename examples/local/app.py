@@ -17,6 +17,7 @@ Environment (run.sh sets these):
 from __future__ import annotations
 
 import itertools
+import logging
 import os
 import threading
 import time
@@ -39,10 +40,11 @@ from cmapi.core.approvals import ApprovalLedger
 from cmapi.core.config import load_instance
 from cmapi.core.configfile import read_config
 from cmapi.core.errors import Problem
-from cmapi.core.identity.checks import resolve_requester
-from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_automated
-from cmapi.core.identity.directory import CachedDirectory
+from cmapi.core.identity.checks import add_client_owners, public_record, resolve_requester
+from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, is_access_token, is_automated
+from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
+from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.naming import check_name, check_not_unmanaged
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import Lister, ListQuery, Sorts
@@ -51,10 +53,13 @@ from cmapi.core.tiers import TierError, qty
 from cmapi.plugins.expiration.rules import ExpiryInfo
 
 HERE = Path(__file__).resolve().parent
+LOG = logging.getLogger("cmapi.local")
 CFG = load_instance(HERE / "config", HERE / "config/metadata-keys.yaml")
 CLUSTERS = read_config(HERE / "config/clusters.yaml")["clusters"]
 ISSUER = CFG.raw_instance["instance"]["auth"]["issuer"]
 AUDIENCE = CFG.raw_instance["instance"]["auth"]["audience"]
+# instance.yaml auth.acceptLegacyTokenType, read as the service reads it (core/context.py): see config/instance.yaml for why.
+LEGACY_TOKEN_TYPE = bool(CFG.raw_instance["instance"]["auth"].get("acceptLegacyTokenType", False))
 JWKS = jwt.PyJWKClient(f"{ISSUER}/protocol/openid-connect/certs", cache_keys=True, lifespan=600)
 
 SEED = {"README.md": "cluster-configs-nonprod (local)\n",
@@ -119,7 +124,7 @@ class Req:
                     "approvals": [{"username": e["username"], "relayedBy": e["relayedBy"]}
                                   for e in (self.ledger.entries if self.ledger else [])],
                     "reasons": list(req.reasons)},
-                "requester": self.requester,
+                "requester": public_record(self.requester),
                 "pr": None if self.pr is None else {"branch": self.pr.branch, "head": self.pr.head_sha[:8]},
                 "mergeSha": self.merge_sha and self.merge_sha[:8],
                 "files": diff_files(GIT_PREV.get(self.id, {}), self.files),
@@ -167,6 +172,10 @@ def caller(cred: HTTPAuthorizationCredentials | None = Depends(BEARER)) -> Ident
                             options={"require": ["exp", "iat", "iss", "aud", "sub"]})
     except jwt.PyJWTError as exc:
         raise Problem(401, "unauthenticated", f"Invalid token: {exc}") from exc
+    # An ID token or a refresh token is never a bearer credential, as in the service (core/auth.py; docs/14, step 1; #809).
+    # The header is under the signature that was just verified.
+    if not is_access_token(jwt.get_unverified_header(token), claims, legacy=LEGACY_TOKEN_TYPE):
+        raise Problem(401, "unauthenticated", "Token is not an access token")
     return Identity.from_claims(claims, AUDIENCE)
 
 
@@ -215,8 +224,18 @@ async def tier_error_handler(_: Request, exc: TierError):
 
 
 def requester_for(who: Identity, on_behalf_of: str | None):
-    return resolve_requester(who, on_behalf_of, DIRECTORY, IDENTITY.get("requireEmployeeId", True),
-                             IDENTITY.get("requireOnBehalfOf", False), automation_roles())
+    """Who the request is for, with the owners of the service client that sends it, as Pipeline.requester_for (#789, #809)."""
+    try:
+        requester = resolve_requester(who, on_behalf_of, DIRECTORY, IDENTITY.get("requireEmployeeId", True),
+                                      IDENTITY.get("requireOnBehalfOf", False), automation_roles())
+        return add_client_owners(requester, CFG.client_owners, DIRECTORY)
+    except DirectoryUnavailable as exc:
+        raise Problem(503, "idp-unavailable", f"Directory unavailable: {exc}", extra={"retryAfter": 30}) from exc
+    except OwnerUnknown as exc:
+        # The instance's configuration is at fault, not the request: nothing is filed without its owner, and the cause goes
+        # to the log, not to the caller, as in the service (Pipeline.with_client_owners).
+        LOG.error("client_owner_unknown: %s", exc)
+        raise Problem(500, "internal-error", "The service failed; its log names the cause") from exc
 
 
 def automation_roles() -> list[str]:
@@ -309,7 +328,7 @@ def plan_namespace(who: Identity, cluster_id: str, body: dict[str, Any], *, acti
 
 def plan_view(p: dict[str, Any]) -> dict[str, Any]:
     r = p["requirement"]
-    return {"changes": p["changes"], "planHash": plan_hash(p["files"]), "requester": p["requester"].record(),
+    return {"changes": p["changes"], "planHash": plan_hash(p["files"]), "requester": public_record(p["requester"].record()),
             "capacity": {"status": p["capacity"].status, **p["capacity"].detail},
             "approval": {"rule": r.rule, "auto": r.auto, "autoFallback": r.auto_fallback,
                          "slots": [{"group": s.group, "count": s.count} for s in r.slots], "reasons": list(r.reasons)},
@@ -327,7 +346,7 @@ def submit(who: Identity, cluster_id: str, p: dict[str, Any], action: str, reaso
         r = Req(id=rid, cluster_id=cluster_id, namespace=spec.namespace, env=p["env"], action=action,
                 plugin="namespaces", state=None, spec=spec, files=files, hash=plan_hash(files),
                 requirement=requirement, team=p["facts"].get("team"), reason=reason,
-                ledger=ApprovalLedger(requirement, requester_sub=requester.sub) if requirement.slots else None,
+                ledger=ApprovalLedger.for_request(requirement, requester.sub, requester.record()),
                 requester=requester.record())
         GIT_PREV[rid] = p["prev"]
         auto = requirement.approved_at_plan
@@ -411,7 +430,7 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
     with LOCK:
         r = Req(id=rid, cluster_id=cluster_id, namespace=ns, env=env, action="delete", plugin="namespaces",
                 state=None, spec=None, files=files, hash=plan_hash(files), requirement=requirement,
-                ledger=ApprovalLedger(requirement, requester_sub=requester.sub) if requirement.slots else None,
+                ledger=ApprovalLedger.for_request(requirement, requester.sub, requester.record()),
                 requester=requester.record(), team=labels.get("cmapi.net/team"))
         GIT_PREV[rid] = prev
         move(r, E.PLAN_AUTO_APPROVED if requirement.approved_at_plan else E.PLAN_NEEDS_APPROVAL, who.username)

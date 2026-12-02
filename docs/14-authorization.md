@@ -63,7 +63,7 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | `audit:export` | | | | | | | yes | | 0 |
 | `approvals:relay` | | | | | | | | yes | 0 |
 
-`namespaces:protect` is what makes an operator (#366). No route declares it: the routes check it inside, in the environment of the object. It lets a caller set and remove the operator-only labels and annotations of `metadata-keys.yaml` (`cmapi.net/protected` and `do-not-delete`; a requester gets 403), cancel another person's request, and read employee IDs in the directory (`cmapi/src/cmapi/core/authz.py:160-166`, `cmapi/src/cmapi/core/pipeline.py:348`). It is a permission, not a role name: a role of `authz-roles.yaml` that inherits `cmapi-operator` is an operator, and a role that grants it in some environments makes an operator there only. A file that lists `permissions:` for `cmapi-operator` itself must name `namespaces:protect`, or that role is no longer an operator.
+`namespaces:protect` is what makes an operator (#366). No route declares it: the routes check it inside, in the environment of the object. It lets a caller set and remove the operator-only labels and annotations of `metadata-keys.yaml` (`cmapi.net/protected` and `do-not-delete`; a requester gets 403), cancel another person's request, and read employee IDs in the directory (`cmapi/src/cmapi/core/authz.py:160-166`, `cmapi/src/cmapi/core/pipeline.py:345`). It is a permission, not a role name: a role of `authz-roles.yaml` that inherits `cmapi-operator` is an operator, and a role that grants it in some environments makes an operator there only. A file that lists `permissions:` for `cmapi-operator` itself must name `namespaces:protect`, or that role is no longer an operator.
 
 Each column name has the prefix `cmapi-` in Keycloak. An operator or an admin cannot approve with those roles alone: `requests:approve` is only in `cmapi-approver`. On CRC the group `app-cmapi-rbac-operator` also gives `cmapi-approver`.
 
@@ -129,27 +129,27 @@ request with a bearer token
 
 ### Step 1: the token
 
-The core routers and the plugin routers have the token check as a dependency, and the rate limit after it (#689) (`cmapi/src/cmapi/main.py:229-233`). These routes answer without a token. `/healthz`, `/readyz` and `/api/v1/version` come from the health routers, which have no such dependency (`cmapi/src/cmapi/main.py:224-225`). `/problems` and `/problems/{code}` are always public (`cmapi/src/cmapi/main.py:440-454`). `POST /api/v1/webhooks/git` (#783) is mounted beside the version, outside the token check: the Git host has no token, and the delivery's HMAC signature is checked by the route instead (see the table above). `/docs/oauth2-redirect` has no guard, and exists unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:517-519`). The seven other docs paths are public unless `docs.public` is `false`; then they need a token and take one from the caller's read bucket, as the API routes do (`cmapi/src/cmapi/main.py:466`). They are `/docs`, `/redoc`, `/openapi.json`, `/openapi.yaml`, `/docs/changelog`, `/docs/redoc-start.js` and `/docs/swagger.css`. They exist unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:413-414`). `cmapi/tests/service/test_review_c_authz.py:15-24` lists these routes and the Git webhook as `PUBLIC`, with the `HEAD` of each GET (#605), and every other route must answer 401 with no token. `/metrics` is not an API route: it is served on its own port (`cmapi/src/cmapi/main.py:266-267`). The check is `Authenticator.authenticate` (`cmapi/src/cmapi/core/auth.py:179-215`). It verifies the token offline against the signing keys of the realm.
+The core routers and the plugin routers have the token check as a dependency, and the rate limit after it (#689) (`cmapi/src/cmapi/main.py:229-233`). These routes answer without a token. `/healthz`, `/readyz` and `/api/v1/version` come from the health routers, which have no such dependency (`cmapi/src/cmapi/main.py:224-225`). `/problems` and `/problems/{code}` are always public (`cmapi/src/cmapi/main.py:440-454`). `POST /api/v1/webhooks/git` (#783) is mounted beside the version, outside the token check: the Git host has no token, and the delivery's HMAC signature is checked by the route instead (see the table above). `/docs/oauth2-redirect` has no guard, and exists unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:517-519`). The seven other docs paths are public unless `docs.public` is `false`; then they need a token and take one from the caller's read bucket, as the API routes do (`cmapi/src/cmapi/main.py:466`). They are `/docs`, `/redoc`, `/openapi.json`, `/openapi.yaml`, `/docs/changelog`, `/docs/redoc-start.js` and `/docs/swagger.css`. They exist unless `docs.enabled` is `false` (`cmapi/src/cmapi/main.py:413-414`). `cmapi/tests/service/test_review_c_authz.py:15-24` lists these routes and the Git webhook as `PUBLIC`, with the `HEAD` of each GET (#605), and every other route must answer 401 with no token. `/metrics` is not an API route: it is served on its own port (`cmapi/src/cmapi/main.py:266-267`). The check is `Authenticator.authenticate` (`cmapi/src/cmapi/core/auth.py:175-208`). It verifies the token offline against the signing keys of the realm.
 
 | Check | Source | Refusal |
 |---|---|---|
-| The `Authorization: Bearer` header is present | `auth.py:230-232` | 401 `unauthenticated`, "Bearer token required" |
-| The token is a JWT, and its header parses. A header nested too deep to parse is refused too, never HTTP 500 (#655) | `auth.py:180-184` | 401 `unauthenticated`, "Invalid token" |
-| The algorithm is RS256 and the header has a `kid` | `auth.py:185-187` | 401 `unauthenticated`, "Invalid token: unsupported algorithm" |
-| The `kid` is a signing key of the realm | `auth.py:188-192` | 401 `unauthenticated`, "Invalid token: unknown signing key" |
+| The `Authorization: Bearer` header is present | `auth.py:223-225` | 401 `unauthenticated`, "Bearer token required" |
+| The token is a JWT, and its header parses. A header nested too deep to parse is refused too, never HTTP 500 (#655) | `auth.py:176-180` | 401 `unauthenticated`, "Invalid token" |
+| The algorithm is RS256 and the header has a `kid` | `auth.py:181-183` | 401 `unauthenticated`, "Invalid token: unsupported algorithm" |
+| The `kid` is a signing key of the realm | `auth.py:184-188` | 401 `unauthenticated`, "Invalid token: unknown signing key" |
 | The signing keys cannot be read and this key is not cached | `auth.py:156-158` | 503 `idp-unavailable`, with `retryAfter` 30. Never 401 |
-| The signature is valid, and `exp`, `iat`, `iss`, `aud` and `sub` are present | `auth.py:194-195`, `:205-207` | 401 `unauthenticated`, "Invalid token" |
-| The header lists no critical extension (`crit`) that cmapi does not understand: RFC 7515, section 4.1.11, "If any of the listed extension Header Parameters are not understood and supported by the recipient, then the JWS is invalid". PyJWT checks it from 2.12.0 (#655) | `auth.py:194-195`, `:205-207` | 401 `unauthenticated`, "Invalid token" |
-| The token is not expired, with a leeway of 30 seconds | `auth.py:196-198` | 401 `unauthenticated`, "Token expired" |
-| `aud` contains the audience of the instance | `auth.py:199-201` | 401 `unauthenticated`, "Token is not for audience cmapi-nonprod" |
-| `iss` is the issuer of the instance | `auth.py:202-204` | 401 `unauthenticated`, "Token issuer is not trusted" |
-| The token is an access token: its JOSE header `typ` is `at+jwt` or `application/at+jwt` (RFC 9068, section 4), and its claim `typ` is `Bearer` or absent. With `auth.acceptLegacyTokenType: true` in `instance.yaml`, the header `JWT` with the claim `Bearer` passes also | `auth.py:209-214` | 401 `unauthenticated`, "Token is not an access token" |
+| The signature is valid, and `exp`, `iat`, `iss`, `aud` and `sub` are present | `auth.py:190-191`, `:201-203` | 401 `unauthenticated`, "Invalid token" |
+| The header lists no critical extension (`crit`) that cmapi does not understand: RFC 7515, section 4.1.11, "If any of the listed extension Header Parameters are not understood and supported by the recipient, then the JWS is invalid". PyJWT checks it from 2.12.0 (#655) | `auth.py:190-191`, `:201-203` | 401 `unauthenticated`, "Invalid token" |
+| The token is not expired, with a leeway of 30 seconds | `auth.py:192-194` | 401 `unauthenticated`, "Token expired" |
+| `aud` contains the audience of the instance | `auth.py:195-197` | 401 `unauthenticated`, "Token is not for audience cmapi-nonprod" |
+| `iss` is the issuer of the instance | `auth.py:198-200` | 401 `unauthenticated`, "Token issuer is not trusted" |
+| The token is an access token: its JOSE header `typ` is `at+jwt` or `application/at+jwt` (RFC 9068, section 4), and its claim `typ` is `Bearer` or absent. With `auth.acceptLegacyTokenType: true` in `instance.yaml`, the header `JWT` with the claim `Bearer` passes also. The rule is `is_access_token` (`cmapi/src/cmapi/core/identity/claims.py:99-108`), which the local reference app takes too (#809) | `cmapi/src/cmapi/core/auth.py:205-207` | 401 `unauthenticated`, "Token is not an access token" |
 
-Each 401 has the header `WWW-Authenticate: Bearer error="invalid_token"` (`auth.py:240-241`, `main.py:311-313`). The tests are in `cmapi/tests/service/test_auth.py`.
+Each 401 has the header `WWW-Authenticate: Bearer error="invalid_token"` (`auth.py:233-234`, `main.py:311-313`). The tests are in `cmapi/tests/service/test_auth.py`.
 
 ### Step 2: the claims
 
-`Identity.from_claims` reads the verified token (`cmapi/src/cmapi/core/identity/claims.py:67-89`).
+`Identity.from_claims` reads the verified token (`cmapi/src/cmapi/core/identity/claims.py:70-92`).
 
 | Claim | Becomes | Note |
 |---|---|---|
@@ -176,9 +176,9 @@ A role can have a list of environments. The route checks the permission again wh
 
 | Route group | Where the environment comes from | Source |
 |---|---|---|
-| Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:328`, `:647`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1052`, #762) |
+| Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:325`, `:644`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1049`, #762) |
 | Read the namespaces of a cluster | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/router.py:196`, `:237` |
-| List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:764` |
+| List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:761` |
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:112`, `:125`, `:139` |
 | Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:164`, `:204`, `:229`, `:256`, `:290` |
 | Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:136` |
@@ -201,7 +201,7 @@ The tests `test_environment_role_cannot_*` cover each route group (`test_review_
 
 ### Step 5: who can approve or reject
 
-An approval and a rejection have more checks than the permission, the same for both (`approvals.py:419-456`, `ApprovalLedger._eligible`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
+An approval and a rejection have more checks than the permission, the same for both (`approvals.py:440-477`, `ApprovalLedger._eligible`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
 
 | Check | Refusal |
 |---|---|
@@ -276,7 +276,7 @@ not in the design:     one shared submitter account: loses attribution and the s
 1. The person has an LDAP account. An administrator of the directory puts the account in the group `app-cmapi-rbac-requester` (`docs/11`, "The groups").
 2. The LDAP federation of realm `cmapi` reads the group. It places the group under `/cmapi`, so the token carries the path `/cmapi/app-cmapi-rbac-requester` (`docs/15`, "The LDAP federation"; `docs/14`, "The contract in one table").
 3. Keycloak gives the members of that group the client role `cmapi-requester` on `cmapi-nonprod` (`10-realm-import.yaml:391-445`).
-4. cmapi reads the role from the token (`claims.py:73`). It looks up the permissions of the role (`authz.py:21-44`).
+4. cmapi reads the role from the token (`claims.py:76`). It looks up the permissions of the role (`authz.py:21-44`).
 
 The role `cmapi-requester` has these permissions (from the table "The roles and their permissions" above):
 
@@ -292,13 +292,13 @@ When a person calls, cmapi records the request under the caller of the token. Th
 
 | Value | Where it comes from | Where it is kept |
 |---|---|---|
-| `sub` | The claim `sub` (`claims.py:75`) | The database. Self-approval compares it (`approvals.py:445-447`) |
-| Username | The claim `preferred_username` (`claims.py:69`) | The database, and as a label of the namespace (`claims.py:3-5`) |
-| `email` | The claim `email` (`claims.py:79`) | The database |
-| `employee_id` | The claim `employee_id` (`claims.py:83`) | The database |
-| Given, middle and family name | The claims of the same names (`claims.py:80-82`) | The database |
+| `sub` | The claim `sub` (`claims.py:78`) | The database. Self-approval compares it (`approvals.py:466-468`) |
+| Username | The claim `preferred_username` (`claims.py:72`) | The database, and as a label of the namespace (`claims.py:3-5`) |
+| `email` | The claim `email` (`claims.py:82`) | The database |
+| `employee_id` | The claim `employee_id` (`claims.py:86`) | The database |
+| Given, middle and family name | The claims of the same names (`claims.py:83-85`) | The database |
 
-The record is `Identity.record` (`claims.py:60-65`). It is in the database only, and never in Git: the comment of the method says so, and so does step 2 above. Git holds the plan.
+The record is `Identity.record` (`claims.py:63-68`). It is in the database only, and never in Git: the comment of the method says so, and so does step 2 above. Git holds the plan.
 
 A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with 422 `on-behalf-of-not-allowed` (`checks.py:96-100`). This is step 6.
 
@@ -307,7 +307,7 @@ A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with
 A shared human account, for example `cmapi.requester`, that submits for many people is not in the design. A person cannot use `onBehalfOf` (`checks.py:96-100`), so a shared account would be recorded as the requester. It would have three effects:
 
 - Attribution is lost. Each request would carry the `sub` and the username of the shared account, and not those of the person.
-- The self-approval check fails. The check compares `sub` values (`approvals.py:445-447`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
+- The self-approval check fails. The check compares `sub` values (`approvals.py:466-468`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
 - The employee ID record is lost. The token of the shared account has one `employee_id`, or none, and a person's write needs one when the instance requires it (`checks.py:101-103`).
 
 A tool that must act for people has its own path: see the next section.
@@ -322,7 +322,7 @@ The users filter of realm `cmapi` is `(uid=cmapi.*)` (`docs/15`, "The LDAP feder
 
 ### Tools that act for people
 
-A tool signs in with the client credentials grant. It is a service client, or an account that holds a role in `identity.automationRoles`. The default role is `cmapi-onboarding`, and `cmapi-automation` holds it (`checks.py:1-20`; `docs/15`, "The clients"). The tool is the caller. Three cases follow (`checks.py:92-117`, called from `pipeline.py:334`):
+A tool signs in with the client credentials grant. It is a service client, or an account that holds a role in `identity.automationRoles`. The default role is `cmapi-onboarding`, and `cmapi-automation` holds it (`checks.py:1-20`; `docs/15`, "The clients"). The tool is the caller. Three cases follow (`checks.py:92-117`, called from `pipeline.py:331`):
 
 | Case | What cmapi does | Source |
 |---|---|---|
@@ -330,7 +330,7 @@ A tool signs in with the client credentials grant. It is a service client, or an
 | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:111-117` |
 | A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:96-100`; `problem_docs.py:114` |
 
-Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:62-66`, `pipeline.py:926`, `approvals.py:445-447`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`cmapi/src/cmapi/core/db/repo.py:267-276`, `approvals.py:442-444`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:72-88`, `views.py:26-28`).
+Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:62-66`, `pipeline.py:923`, `approvals.py:466-468`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`ApprovalLedger.for_request`, `cmapi/src/cmapi/core/approvals.py:361-367`, which `RequestRepo.ledger` and the local reference app both call, #809; `approvals.py:463-465`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:72-88`, `views.py:26-28`).
 
 With `onBehalfOf`, cmapi trusts the tool to name the person. The directory proves that the person exists and is enabled. It does not prove that the person signed in.
 
@@ -383,7 +383,7 @@ The code `forbidden` has two more causes. Each is a refusal of the code, not of 
 | A caller cancels a request that is not theirs and does not hold `namespaces:protect` in its environment | "Only the requester or an operator can cancel" | `cmapi/src/cmapi/core/lifecycle.py:125`, `cmapi/src/cmapi/routers/requests.py:234` |
 | A write sets or removes an operator-only label or annotation (`cmapi.net/protected`, `do-not-delete`) and the caller does not hold `namespaces:protect` in the environment | "Needs namespaces:protect in <environment>. Keys: <keys>." (the cluster's environment, #532) | `cmapi/src/cmapi/core/metadata.py:1434` |
 
-The ledger also refuses a relay client without `approvals:relay` with this code ("Relay client lacks approvals:relay", `cmapi/src/cmapi/core/approvals.py:399`), but no route can reach it: the approve route in `routers/requests.py` passes no relay to `ApprovalLedger.approve` (see "What is not built").
+The ledger also refuses a relay client without `approvals:relay` with this code ("Relay client lacks approvals:relay", `cmapi/src/cmapi/core/approvals.py:420`), but no route can reach it: the approve route in `routers/requests.py` passes no relay to `ApprovalLedger.approve` (see "What is not built").
 
 A sample 403, taken from a run of the service suite's app on 2026-11-13. A caller with the role `cmapi-viewer` sent `POST /api/v1/admin/auto-approval:pause`:
 
@@ -407,7 +407,7 @@ A sample 403, taken from a run of the service suite's app on 2026-11-13. A calle
 |---|---|
 | Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
 | `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
-| The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:396-399`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
+| The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:417-420`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
 | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |
 
 ## Proof

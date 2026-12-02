@@ -21,7 +21,7 @@ from fastapi.security import OAuth2AuthorizationCodeBearer
 from prometheus_client import Counter
 
 from cmapi.core.errors import Problem
-from cmapi.core.identity.claims import Identity
+from cmapi.core.identity.claims import Identity, is_access_token
 from cmapi.core.observability import log
 
 AUTH_FAILURES = Counter("cmapi_auth_failures_total", "Refused tokens", ["reason"])
@@ -158,10 +158,6 @@ class Jwks:
                       extra={"retryAfter": 30})
 
 
-# RFC 9068, section 4: the resource server "MUST verify that the "typ" header value is "at+jwt" or "application/at+jwt"".
-ACCESS_TOKEN_TYPES = frozenset({"at+jwt", "application/at+jwt"})
-
-
 class Authenticator:
     """Verifies tokens for one instance: issuer, audience, the roles claim path, and that the token is an access token.
 
@@ -206,10 +202,7 @@ class Authenticator:
             AUTH_FAILURES.labels("signature").inc()
             raise Problem(401, "unauthenticated", "Invalid token") from exc
         # An ID token or a refresh token is never a bearer credential here. The header is under the signature that was just verified.
-        header_type, claim_type = str(header.get("typ") or "").lower(), claims.get("typ")
-        rfc9068 = header_type in ACCESS_TOKEN_TYPES and claim_type in (None, "Bearer")
-        legacy = self.legacy_token_type and header_type == "jwt" and claim_type == "Bearer"
-        if not (rfc9068 or legacy):
+        if not is_access_token(header, claims, legacy=self.legacy_token_type):
             AUTH_FAILURES.labels("token-type").inc()
             raise Problem(401, "unauthenticated", "Token is not an access token")
         return Identity.from_claims(claims, self.audience)
