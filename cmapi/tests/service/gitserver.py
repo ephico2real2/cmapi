@@ -290,8 +290,9 @@ class StubGitHub:
     Each PR has a base (#812): GET /pulls filters by `head` and by `base` ("Filter pulls by base branch name", REST docs, List
     pull requests, fetched 2026-12-01), and seed_pr() opens one as a person would, into any base. POST refuses a second open PR
     for the same head and base with 422. Whether GitHub also refuses one for the same head into another base is not documented;
-    one_pr_per_head=True makes the stub refuse it, so a test can run both answers. Every PR's head is this repository's
-    (head.repo.full_name): a fork is not modelled here, test_pr_base_812 answers one with a stub transport.
+    one_pr_per_head=True makes the stub refuse it, so a test can run both answers. A PR's head is this repository's
+    (head.repo.full_name) unless a test gives the PR a "source": a fork's full name, or None for a fork since deleted (#855).
+    test_pr_base_812 answers a fork to find_pr with a stub transport.
 
     PATCH /pulls/{n} changes an open PR's base ("base: The name of the branch you want your changes pulled into", REST docs,
     Update a pull request, fetched 2026-12-01), and the merge lands on the PR's base at that moment, since PUT .../merge names
@@ -360,8 +361,10 @@ class StubGitHub:
     def _pr(self, n: int) -> dict:
         p = self.prs[n]
         head = self.head(p["ref"]) or p["sha"]
+        source = p.get("source", self.repo[7:])
         return {"number": n, "html_url": f"https://github.test/{self.repo[7:]}/pull/{n}", "state": p["state"], "merged": p["merged"],
-                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head, "repo": {"full_name": self.repo[7:]}},
+                "merge_commit_sha": p.get("merge_sha"),
+                "head": {"ref": p["ref"], "sha": head, "repo": None if source is None else {"full_name": source}},
                 "base": {"ref": p.get("base", "main")}, "body": p.get("body"), "created_at": p["created_at"]}
 
     def _failing(self, name: str):

@@ -243,8 +243,15 @@ class GiteaProvider(HostGitProvider):
         """Gitea 1.25 offers sort values oldest, recentupdate, recentclose, leastupdate, mostcomment, leastcomment and priority,
         none of them newest first; with no sort its query orders by created_unix, newest first ("default:
         sess.Desc("issue.created_unix").Desc("issue.id")", models/issues/issue_search.go, applySorts, release/v1.25, fetched
-        2026-12-02). So no sort is sent, and heads_created_since refuses a list out of that order."""
-        return heads_created_since(self._list_pages("pr_list", "pulls", state="all"), prefix, since, "pr_list")
+        2026-12-02). So no sort is sent, and heads_created_since refuses a list out of that order.
+
+        The branch is read from head.label, not head.ref. The list sets "Name: pr.HeadBranch" (JSON "label") and "Ref:
+        pr.GetGitHeadRefName()", which is refs/pull/<index>/head, and puts the branch's name in ref only while the branch is
+        there ("if exist { apiPullRequest.Head.Ref = pr.HeadBranch }", services/convert/pull.go, ToAPIPullRequests,
+        release/v1.25, fetched 2026-12-02). git_cleanup deletes the branch of every request that ended, so ref would name
+        none of the IDs this list is read for. An AGit PR has no branch and an empty label."""
+        return heads_created_since(self._list_pages("pr_list", "pulls", state="all"), prefix, since, "pr_list",
+                                   repository=self.repository, branch_field="label")
 
     def branch_time(self, sha: str) -> int:
         r = self._call("commit_read", "GET", f"{self._repo()}/git/commits/{sha}")

@@ -216,9 +216,11 @@ class GitHubProvider(HostGitProvider):
     def pr_branches(self, prefix: str, since: datetime) -> set[str]:
         """List pull requests, every state ("Either open, closed, or all to filter by state"), sorted by "created", "desc" (REST
         docs, List pull requests, fetched 2026-12-02), read page by page until the first PR created before since. REST in both
-        processes, as every PR call here is."""
+        processes, as every PR call here is. head.ref still holds the branch's name after the branch is deleted, and head.repo
+        is null for a fork that was deleted (measured on api.github.com, 2026-12-02: cli/cli #15206 and go-gitea/gitea #40558;
+        docs/reviews/2026-12-02-issue-855/README.md)."""
         pages = self._page_batches("pr_list", f"{self._repo()}/pulls", None, state="all", sort="created", direction="desc")
-        return heads_created_since((pr for page in pages for pr in page), prefix, since, "pr_list")
+        return heads_created_since((pr for page in pages for pr in page), prefix, since, "pr_list", repository=self.repository)
 
     def branch_time(self, sha: str) -> int:
         return self._git().commit_time(sha)

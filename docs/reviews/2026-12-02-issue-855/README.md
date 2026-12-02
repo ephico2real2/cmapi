@@ -58,8 +58,31 @@ the next create got `req-20261202-0001` again.
   "enum: [oldest, recentupdate, recentclose, leastupdate, mostcomment, leastcomment, priority]", passed as `SortType`.
   `models/issues/pull_list.go`, `PullRequests`: `applySorts(findSession, opts.SortType, 0)`; `models/issues/issue_search.go`,
   `applySorts`, the default case: `sess.Desc("issue.created_unix").Desc("issue.id")`. With no `sort`, newest first.
+- Gitea `release/v1.25`, `services/convert/pull.go`, `ToAPIPullRequests` (the list's conversion),
+  https://github.com/go-gitea/gitea/blob/release/v1.25/services/convert/pull.go: the head starts as `Name: pr.HeadBranch,
+  Ref: pr.GetGitHeadRefName(), RepoID: -1`, and only `if exist { apiPullRequest.Head.Ref = pr.HeadBranch }`, where `exist` is
+  `git_model.IsBranchExist(ctx, pr.HeadRepo.ID, pr.HeadBranch)`. `models/issues/pull.go`: `GetGitHeadRefName` returns
+  `fmt.Sprintf("%s%d/head", git.PullPrefix, pr.Index)`, and `PullPrefix = "refs/pull/"` (`modules/git/ref.go`).
+  `modules/structs/pull.go`, `PRBranchInfo`: `Name string` is JSON `label`, `Ref string` is `ref`, `Repository *Repository` is
+  `repo`. So after its branch is deleted a PR's `head.ref` is `refs/pull/<index>/head` and `head.label` still holds the
+  branch's name. The same function: `if pr.HeadRepoID == pr.BaseRepoID { apiPullRequest.Head.Repository =
+  apiPullRequest.Base.Repository }`, and a fork's repository only `if pr.HeadRepo != nil`, so `head.repo` is this repository
+  for its own branch, deleted or not, and null for a deleted fork. An AGit PR: `apiPullRequest.Head.Name = ""`.
 - Gitea `release/v1.25`, `routers/api/v1/repo/commits.go`, `GetAllCommits`: `since`: "Only commits after this date will be
   returned (ISO 8601 format)", read by `baseCommit.CommitsByRange(..., not, since, until)`.
+
+Measured on the hosts' public APIs, 2026-12-02 (reviewer 2 of PR #860), without a token:
+
+- api.github.com, `GET /repos/cli/cli/pulls?state=closed&sort=created&direction=desc`: the merged PR #15206 has `head.ref`
+  `babakks/event-preview-docs-hint` and `head.repo.full_name` `cli/cli`, while `GET /repos/cli/cli/branches/<that branch>`
+  answers 404. GitHub keeps the branch's name in `head.ref` after the branch is deleted.
+- api.github.com, `GET /repos/go-gitea/gitea/pulls?state=closed&sort=created&direction=desc`: PR #40558 has `head.repo` null,
+  and `GET /repos/lazerg/gitea`, the fork its `head.label` names, answers 404. The same answer's Link header ends at page 789
+  of 30: about 23,700 closed PRs, 237 pages of 100.
+- gitea.com (version `29.0.0+dev`, so not 1.25; it agrees with the 1.25 source above),
+  `GET /api/v1/repos/gitea/helm-gitea/pulls?state=all`: the merged PR #1125 from the repository's own branch has `head.label`
+  `renovate/workflow-dependencies-(minor-and-patch)`, `head.ref` `refs/pull/1125/head` and `head.repo.full_name`
+  `gitea/helm-gitea`; the open PR #1116 has the branch's name in both.
 
 ## Options
 
@@ -99,7 +122,8 @@ but a few entries to the page.
   and so is an entry with no head branch or no time with its zone.
 - `GitHubProvider.pr_branches`: `GET /pulls?state=all&sort=created&direction=desc`, 100 to a page, through `_page_batches`
   (the Link header, the cap of 100 pages, a 200 that is not a list). REST in both processes, as every PR call is.
-- `GiteaProvider.pr_branches`: `GET /pulls?state=all` with no sort, Gitea's default order, through `_list_pages`.
+- `GiteaProvider.pr_branches`: `GET /pulls?state=all` with no sort, Gitea's default order, through `_list_pages`. The branch
+  is read from `head.label`: `head.ref` is `refs/pull/<index>/head` once the branch is deleted (the review, below).
 - `Pipeline.ids_in_git`: the IDs of the branches and of the day's PRs. A host that cannot give either refuses the submit with
   502 `git-unavailable`, as #848 does for the branch list. `RequestRepo.next_id` is unchanged.
 - `docs/16-data-model.md`, the `request_id` row. docs/01 and docs/02 are unchanged.
@@ -143,3 +167,60 @@ the tests now hide the PR too until the push lands. The second line of #797 is s
 Not tested: the real GitHub and Gitea APIs (the stubs answer as the quoted documentation and source describe), a real Gitea's
 `created_at` format, and the restore of a real PostgreSQL backup (a restore is simulated by deleting the rows, as in #762's and
 #797's tests). Not run on CRC or kind.
+
+## The review of PR #860
+
+Reviewer 1 (Codex) and reviewer 2 (Fable). The rulings, with what each was checked against, are in the pull request. What
+they changed here:
+
+- **Gitea: the branch is read from `head.label`** (reviewer 1, accepted). As first written, both adapters read `head.ref`.
+  On Gitea that is `refs/pull/<index>/head` for every PR whose branch is deleted (the source and the measurement above), so
+  the Gitea read returned none of the IDs this change exists for. The first Gitea test fed it GitHub's shape.
+- **A fork's PR is not counted** (reviewer 1, accepted). The list of a repository holds its forks' PRs under any branch name
+  their authors chose. Counted, one such PR named `req-<day>-0041` and the next create got `req-20261202-0042`; one naming
+  the 27-digit number `999999999999999999999999999` made the submit answer 500, from `next_id`'s `RuntimeError: no request ID
+  is left for 20261202` (measured on head `e9ab1f2a` with
+  `test_a_forks_pr_under_the_bot_prefix_names_no_id_of_this_repository`). `heads_created_since` now counts a PR only when
+  `head.repo.full_name` is the configured repository, without case, as `_is_branch_pr` does for `find_pr` (#812). A PR from
+  this repository's branch into another base still counts: the branch was this repository's.
+- **Reading every page on every submit was rejected** (reviewer 1 proposed it, for a PR that the host dates more than
+  `PR_CLOCK_MARGIN` before the day of its ID). A request's row is recorded before its PR is opened, so such a PR needs the
+  host's clock to be more than an hour behind cmapi's when it opens the PR. The cost of covering that case is every page of
+  the repository's PR history on every submit: one request is one PR, so the cost grows with each request ever made, against
+  "5,000 requests per hour" and "No more than 900 points per minute are allowed for REST API endpoints" (GitHub, Rate limits
+  for the REST API, fetched 2026-12-02). The read stays bounded by `created_at`; the margin is the stated limit of the
+  guarantee.
+
+## The coordinator's ruling
+
+The coordinator (Opus 5.5) read reviewer 2's production changes line by line (`core/git/base.py`, `gitea.py`, `github.py`).
+
+**Accepted:**
+- **The fork check.** It compares `head.repo.full_name` with the configured repository, case-insensitively, as `_is_branch_pr`
+  does (#812). A null `head.repo` (a deleted fork) is ignored, and any other malformed entry is `GitUnavailable`.
+- **Gitea reads `head.label`**, as reviewer 2 quoted from `services/convert/pull.go`, release/v1.25.
+
+**Rejected:** reviewer 1's read of every page, for the cost reviewer 2 measured. The bounded read with its 1-hour margin is kept.
+
+**Applied:** with `patch -p1 -F0`. Every file is byte-equal (`cmp`) to reviewer 2's tree.
+
+**Rerun on the patched branch** (Mac, PostgreSQL 16, load under 16):
+- `test_lost_id_history_855.py`: 27 passed.
+- `test_next_id_797.py`: 19 passed.
+- `scripts/doc-citations.py --check`: 0 problems.
+
+**Filed Low, in Backlog:**
+- #865: Gitea `list_branches` answers 500, not 502.
+- #866: Gitea `find_pr` and `list_open` read `head.ref`.
+- #867: the one-hour clock margin is not checked. Building the check is the owner's call.
+- #868: a Gitea page shift can skip one PR.
+
+**Who wrote what.**
+
+| Role | Who |
+|---|---|
+| Author | Opus 5.5 |
+| Reviewer 1 | Codex gpt-6.2-astra, xhigh. Its patch is not taken. |
+| Reviewer 2 | Fable 5.2: the fork check, the Gitea label read and 11 tests |
+
+Codex is the PR's one outside model family.

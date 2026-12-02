@@ -7,6 +7,10 @@ The submit also counts the head branch of each PR, open or closed, that the host
 margin for the host's clock): what the merge commits on main came from, read in one host call. The decision, the options
 weighed and their sources: docs/reviews/2026-12-02-issue-855/README.md.
 
+Only a PR from a branch of the configured repository counts: a fork's PR is in the same list under any branch name its author
+chose. On Gitea the branch is read from head.label, since head.ref is refs/pull/<index>/head once the branch is deleted (the
+review of PR #860).
+
 The proofs run on real Git (the Git layer over a bare repository) and GitHub's PR paths (gitserver.StubGitHub), as #797's do.
 The providers' own lists are read through httpx.MockTransport.
 """
@@ -91,6 +95,20 @@ def test_a_pr_that_the_hosts_clock_dates_just_before_the_day_still_counts(layer)
     assert number(rid) > number(lost["rid"]), (rid, lost["rid"])
 
 
+@pytest.mark.parametrize("digits", ["0041", "9" * 27], ids=["a higher number", "the last number an ID holds"])
+@pytest.mark.parametrize("source", ["someone/cluster-configs-test", None], ids=["a fork", "a deleted fork"])
+def test_a_forks_pr_under_the_bot_prefix_names_no_id_of_this_repository(layer, source, digits):  # noqa: F811
+    """Anyone who may open a PR chooses its head branch's name. A fork's PR named as a bot branch must not move the day's
+    number, and one that names the last number a request ID holds (27 digits) must not stop every submit of the day."""
+    w = layer
+    today = utcnow().strftime("%Y%m%d")
+    w.host.prs[900] = {"ref": f"cmapi/CRC/req-{today}-{digits}", "source": source, "base": "main", "state": "open",
+                       "merged": False, "sha": "a" * 40, "title": "a fork's", "body": None, "created_at": stamp(utcnow())}
+    r = w.client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(w.keys, "ola", **OLA))
+    assert r.status_code == 202, r.text
+    assert r.json()["requestId"] == f"req-{today}-0001"
+
+
 def test_a_submit_is_refused_when_the_host_cannot_list_the_prs(layer):  # noqa: F811
     """Fail closed, as #797 does for the branch list: an ID given without the list could be a merged lost request's."""
     w = layer
@@ -121,8 +139,19 @@ class Pulls:
         return httpx.Response(200, json=self.prs[(page - 1) * size:page * size], headers=headers)
 
 
-def pr(ref: str, created: datetime, state: str = "closed") -> dict:
-    return {"number": 1, "state": state, "created_at": stamp(created), "head": {"ref": ref, "sha": "a" * 40}}
+def pr(ref: str, created: datetime, state: str = "closed", source: str | None = "o/r") -> dict:
+    """A PR as GitHub lists it: head.ref is the branch's name, deleted or not, head.label is "<owner>:<branch>", and head.repo
+    is the repository the branch is in, null once a fork is deleted."""
+    return {"number": 1, "state": state, "created_at": stamp(created),
+            "head": {"ref": ref, "label": f"o:{ref}", "sha": "a" * 40, "repo": None if source is None else {"full_name": source}}}
+
+
+def gitea_pr(branch: str, created: datetime, *, index: int = 1, deleted: bool = True, source: str | None = "o/r") -> dict:
+    """A PR as Gitea 1.25 lists it (services/convert/pull.go, ToAPIPullRequests): head.label is the branch's name, and head.ref
+    is the branch's name only while the branch is there, refs/pull/<index>/head after."""
+    return {"number": index, "state": "closed" if deleted else "open", "created_at": stamp(created),
+            "head": {"label": branch, "ref": f"refs/pull/{index}/head" if deleted else branch, "sha": "a" * 40,
+                     "repo_id": -1 if source is None else 7, "repo": None if source is None else {"full_name": source}}}
 
 
 def github(transport) -> GitHubProvider:
@@ -168,7 +197,12 @@ def test_a_list_that_is_not_newest_first_is_git_unavailable():
 
 @pytest.mark.parametrize("body", [b"{}", b"not json", b"[{}]", b'[{"created_at": "2099-12-31T00:00:00Z"}]',
                                   b'[{"created_at": "yesterday", "head": {"ref": "cmapi/CRC/req-20991231-0001"}}]',
-                                  b'[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": 7}}]', b'["cmapi/CRC/req-1"]'])
+                                  b'[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": 7, "repo": null}}]', b'["cmapi/CRC/req-1"]',
+                                  # the head's repository: no such field, not an object, an object with no name, a name that is not text
+                                  b'[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": "cmapi/CRC/req-20991231-0001"}}]',
+                                  b'[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": "cmapi/CRC/req-20991231-0001", "repo": "o/r"}}]',
+                                  b'[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": "cmapi/CRC/req-20991231-0001", "repo": {}}}]',
+                                  b'[{"created_at": "2099-12-31T00:00:00Z", "head": {"ref": "cmapi/CRC/req-20991231-0001", "repo": {"full_name": 7}}}]'])
 def test_a_200_that_is_not_the_list_of_prs_is_git_unavailable_never_an_empty_list(body):
     """#797's rule for the branch list: a submit numbers from what this returns, so anything but GitHub's list is the host's
     failure."""
@@ -193,11 +227,36 @@ def gitea(transport) -> GiteaProvider:
 
 def test_gitea_lists_the_head_branch_of_each_pr_of_the_window_newest_first_by_its_default_sort():
     """Gitea 1.25 offers no "newest" value for sort; with none given, its query orders by created_unix, newest first
-    (models/issues/issue_search.go, applySorts, the default case). So the stand-in sends state=all and no sort."""
-    host = Pulls(window(60, 60), prefix="/api/v1/repos/o/r", size="limit")
+    (models/issues/issue_search.go, applySorts, the default case). So the stand-in sends state=all and no sort. Every second
+    PR has ended and its branch is deleted, as git_cleanup leaves a request that merged or ended unmerged."""
+    prs = ([gitea_pr(f"cmapi/CRC/req-20991231-{n:04d}", SINCE + timedelta(minutes=60 - n), index=n + 1, deleted=bool(n % 2))
+            for n in range(60)]
+           + [gitea_pr(f"cmapi/CRC/req-20991230-{n:04d}", SINCE - timedelta(minutes=1 + n), index=n + 61) for n in range(60)])
+    host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
     found = gitea(host).pr_branches("cmapi/", SINCE)
     assert found == {f"cmapi/CRC/req-20991231-{n:04d}" for n in range(60)}
     assert [q["page"] for q in host.queries] == ["1", "2"]
     assert all(q["state"] == "all" and "sort" not in q for q in host.queries), host.queries
     with pytest.raises(GitUnavailable):
         gitea(lambda request: httpx.Response(200, json={"message": "not a list"})).pr_branches("cmapi/", SINCE)
+
+
+def test_gitea_names_a_pr_by_its_branch_after_the_branch_is_deleted():
+    """The case #855 is about, on Gitea: the request ended and git_cleanup deleted its branch, so the list's head.ref is
+    refs/pull/<index>/head and only head.label still holds the branch's name. An AGit PR has no branch: its label is empty."""
+    ended = gitea_pr("cmapi/CRC/req-20991231-0002", SINCE + timedelta(minutes=2), index=2)
+    assert ended["head"]["ref"] == "refs/pull/2/head"
+    agit = gitea_pr("", SINCE + timedelta(minutes=1), index=3)
+    host = Pulls([ended, agit], prefix="/api/v1/repos/o/r", size="limit")
+    assert gitea(host).pr_branches("cmapi/", SINCE) == {"cmapi/CRC/req-20991231-0002"}
+
+
+@pytest.mark.parametrize("provider, entry", [(github, pr), (gitea, gitea_pr)], ids=["github", "gitea"])
+def test_a_pr_from_another_repository_names_no_id(provider, entry):
+    """The list of a repository holds its forks' PRs too. Only a branch of this repository is a bot branch: its name is compared
+    without case, as the hosts compare owner and repository names (#812), and a deleted fork's head.repo is null."""
+    ours = entry("cmapi/CRC/req-20991231-0001", SINCE + timedelta(minutes=3), source="O/R")
+    forks = entry("cmapi/CRC/req-20991231-0002", SINCE + timedelta(minutes=2), source="someone/r")
+    deleted_forks = entry("cmapi/CRC/req-20991231-0003", SINCE + timedelta(minutes=1), source=None)
+    adapter = provider(lambda request: httpx.Response(200, json=[ours, forks, deleted_forks]))
+    assert adapter.pr_branches("cmapi/", SINCE) == {"cmapi/CRC/req-20991231-0001"}
