@@ -957,6 +957,52 @@ class PolicyResultPage(Api):
     letters: dict[str, int] = Field(description="Rows per first letter of the namespace", examples=[{"O": 1}])
 
 
+class PolicyOnCluster(Api):
+    cluster_id: str = Field(description="A cluster of the policy's environment, in the caller's scope", examples=["CRC"])
+    live: bool | None = Field(description="Whether the policy is on the cluster. Null when the cluster's policies are not read "
+                                          "(its `state` in `clusters` says why)", examples=[True])
+    current: bool | None = Field(description="Whether its `cmapi.net/policy-digest` on the cluster is the render's: the cluster "
+                                             "runs this instance's version of the policy. Null when the policy is not on the "
+                                             "cluster, or is hand-written and has no digest", examples=[True])
+    ready: bool | None = Field(description="Kyverno's `status.conditionStatus.ready` of the policy on the cluster. Null when it "
+                                           "is not on the cluster or Kyverno has not said", examples=[True])
+    actions: list[str] = Field(description="Its `validationActions` on the cluster; empty when it is not there",
+                               examples=[["Audit", "Warn"]])
+
+
+class PolicyFailingResource(Api):
+    cluster_id: str = Field(description="Cluster", examples=["CRC"])
+    namespace: str = Field(description="The managed namespace: the resource's, or the Namespace itself", examples=["orders-dev"])
+    resource: PolicyResource = Field(description="The resource that the policy failed on")
+    result: Literal["fail", "warn", "error"] = Field(description="The verdict: `fail`, `warn` (an unscored failure) or `error` "
+                                                                 "(Kyverno could not evaluate it)", examples=["fail"])
+    message: str = Field(description="Kyverno's message, at most 300 characters",
+                         examples=["the label keys other.example/x are not declared in metadata-keys.yaml"])
+    observed_at: datetime | None = Field(description="The result's timestamp", examples=["2026-11-17T17:58:40Z"])
+
+
+class BundlePolicyView(PolicySummary):
+    digest: str | None = Field(description="`cmapi.net/policy-digest` of the render: the version of the policy that this instance "
+                                           "holds. Null for a hand-written policy", examples=["9b1f0c4e7a2d5b83"])
+    clusters: list[PolicyOnCluster] = Field(description="Each cluster in scope whose environment's bundle has the policy, with "
+                                                        "the policy's version and readiness there")
+    failing: list[PolicyFailingResource] = Field(description="The resources on managed namespaces that the policy fails, warns "
+                                                             "or errors on, by cluster, namespace, kind and name: at most 20, "
+                                                             "and `failingTotal` counts them all")
+    failing_total: int | None = Field(description="The fail, warn and error results of the policy on the clusters in scope that "
+                                                  "have counts. Null, never zero, when none of them has counts", examples=[1])
+
+
+class PolicyBundlePage(Api):
+    policy: Policy = Field(description="The engine, the pinned Kyverno version and each environment's mode: the `policy` object "
+                                       "of GET /api/v1/admin/integrations")
+    clusters: list[PolicyCluster] = Field(description="Each cluster in scope: its bundle's version against the render "
+                                                      "(`hashes`, `hashState`), its policies' readiness (`bundle`) and the state "
+                                                      "of its reports, as GET /api/v1/policies/results gives them")
+    policies: list[BundlePolicyView] = Field(description="Each policy of the bundles of the environments in scope, by name, with "
+                                                         "its version, its readiness on each cluster and the resources it fails")
+
+
 class RejectionFinding(Api):
     source: str = Field(description="`cmapi` (its own checks), `kyverno`, `kubeconform`, or `ci` (the Git host's CI)",
                         examples=["cmapi"])

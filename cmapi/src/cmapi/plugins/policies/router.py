@@ -10,7 +10,10 @@ What a caller sees (design B of #302, adopted by the arbitration):
   the bundle of the cluster's environment that are on the cluster. The rest is counted in `hidden`, with no names;
 - for each cluster a named state, and counts that are null, never zero, when they are not known.
 
-There is no list of policies here: the bundle (core/policybundle.py) names them, and #333 widens it without a change here.
+GET /policies (story #26, criterion 2: "Policies show bundle versions and failing resources") is the bundle itself: for each
+cluster its version against the render, and for each policy its version, its readiness on each cluster and the resources it
+fails, from the same read of each cluster's cache as /policies/results. No policy is named here: the bundle
+(core/policybundle.py) names them, and #333 widens it without a change here.
 """
 from __future__ import annotations
 
@@ -22,13 +25,13 @@ from fastapi import Depends, Query
 
 from cmapi import __version__
 from cmapi.core.clients.kube import WatchCache
-from cmapi.core.clients.policyreports import LISTED, VERDICTS, Snapshot
+from cmapi.core.clients.policyreports import LISTED, VERDICTS, LivePolicy, Snapshot
 from cmapi.core.context import AppContext
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity
 from cmapi.core.listquery import Lister, ListQuery, Sorts
-from cmapi.core.models import PolicyResultPage, RejectionPage
+from cmapi.core.models import PolicyBundlePage, PolicyResultPage, RejectionPage
 from cmapi.core.policybundle import BundlePolicy
 from cmapi.core.policygen import ACTIONS
 from cmapi.core.registry import ClusterState
@@ -58,6 +61,87 @@ Since = Annotated[str, Query(examples=["7d"],
                                          "default). Another value returns 422 `validation-failed`.")]
 Stage = Annotated[str | None, Query(examples=["plan"], description="Only `plan` or only `ci`.")]
 Outcome = Annotated[str | None, Query(examples=["refused"], description="Only `refused` or only `warned`.")]
+
+
+# --------------------------------------------------------------------------- the bundle
+
+FAILING_MAX = 20                   # the failing resources that one policy lists; failingTotal counts them all
+
+
+def _on_cluster(p: BundlePolicy, cluster_id: str, live: Mapping[str, LivePolicy] | None) -> dict[str, Any]:
+    """The policy on one cluster: whether it is there, whether it is the render's version, and whether Kyverno has it ready.
+    The digest compared is the one GET /policies/results compares for `bundle.current` (`_bundle_view`)."""
+    if live is None:
+        return {"clusterId": cluster_id, "live": None, "current": None, "ready": None, "actions": []}
+    on = live.get(p.name)
+    if on is None:
+        return {"clusterId": cluster_id, "live": False, "current": None, "ready": None, "actions": []}
+    return {"clusterId": cluster_id, "live": True, "current": (on.digest == p.digest) if p.digest else None,
+            "ready": on.ready, "actions": list(on.actions)}
+
+
+@router.read("/policies", summary="Get the policy bundle and its readiness",
+             returns="The engine and its pinned version, each cluster's bundle against the render, and each policy with its "
+                     "version, its readiness on each cluster and the resources it fails.",
+             permission="objects:read", response_model=PolicyBundlePage, problems=["validation-failed"])
+def bundle(cluster_id: ClusterFilter = None, env: EnvFilter = None,
+           who: Identity = Depends(require("objects:read")), c: AppContext = Depends(ctx)) -> dict:
+    """The policy bundle of each environment in the caller's scope (the environments where the caller holds objects:read),
+    and how each cluster runs it, read from the watch of its ValidatingPolicies and policy reports:
+
+    - for each cluster, the bundle's version on the cluster against the instance's render (`hashes.rendered`, `hashes.live`,
+      `hashState`), how many of its policies are there, current and ready (`bundle`), and the state of its reports, as
+      `GET /api/v1/policies/results` gives them;
+    - for each policy, its version (`digest`, the render's `cmapi.net/policy-digest`), whether each cluster runs that version
+      and has it ready, its counts, and the resources on managed namespaces that it fails, warns or errors on (at most 20,
+      `failingTotal` counts them all).
+
+    A cluster whose policies or reports are not known (Kyverno not installed, not reachable, not readable, its mode off) has a
+    state and null values, never zeros or `false`. `clusterId` and `env` narrow the clusters; an unknown one lists none."""
+    policies: dict[str, dict[str, Any]] = {}
+    clusters: list[dict[str, Any]] = []
+    if c.cfg.policy.engine != "none" and c.bundle:
+        for st in sorted(c.registry.snapshots(), key=lambda s: s.cluster_id):
+            cenv = st.environment
+            if cenv is None or not c.cfg.roles.allowed(who, "objects:read", cenv):
+                continue
+            if (cluster_id or st.cluster_id) != st.cluster_id or (env or cenv) != cenv:
+                continue
+            view, rows, counts, live = _cluster(c, st, cenv, None)
+            clusters.append(view)
+            if c.cfg.policy.mode_for(cenv) == "off":
+                continue
+            for name, p in c.bundle.for_environment(cenv).items():
+                entry = policies.setdefault(name, {
+                    "name": name, "kind": p.kind, "description": p.description, "check": dict(p.check) if p.check else None,
+                    "environments": set(), "generated": p.generated, "digest": p.digest, "clusters": [], "counts": None,
+                    "failing": [], "failingTotal": None})
+                entry["environments"].add(cenv)
+                entry["clusters"].append(_on_cluster(p, st.cluster_id, live))
+                n = counts.get(name)
+                if n is not None:            # the cluster has counts for this policy: it runs it and its reports are read
+                    total = entry["counts"] = entry["counts"] or _empty()
+                    for v in VERDICTS:
+                        total[v] += n[v]
+                    entry["failingTotal"] = (entry["failingTotal"] or 0) + sum(n[v] for v in LISTED)
+            for r in rows:
+                if r["policy"] in policies:
+                    policies[r["policy"]]["failing"].append(
+                        {"clusterId": r["clusterId"], "namespace": r["namespace"], "resource": r["resource"],
+                         "result": r["result"], "message": r["message"], "observedAt": r["observedAt"]})
+    else:
+        for st in sorted(c.registry.snapshots(), key=lambda s: s.cluster_id):
+            cenv = st.environment
+            if cenv is not None and c.cfg.roles.allowed(who, "objects:read", cenv) \
+                    and (cluster_id or st.cluster_id) == st.cluster_id and (env or cenv) == cenv:
+                clusters.append(_cluster(c, st, cenv, None)[0])
+    out = []
+    for name in sorted(policies):
+        p = policies[name]
+        failing = sorted(p["failing"], key=lambda f: (f["clusterId"], f["namespace"], f["resource"]["kind"],
+                                                      f["resource"]["name"], f["result"]))
+        out.append({**p, "environments": sorted(p["environments"]), "failing": failing[:FAILING_MAX]})
+    return {"policy": c.cfg.policy.view(c.cfg.allowed_environments), "clusters": clusters, "policies": out}
 
 
 # --------------------------------------------------------------------------- results
@@ -108,9 +192,10 @@ def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str) 
 
 
 def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
-             ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, int]]]:
-    """One cluster's view, its listed rows, and the counts of each policy that runs on it (following `namespace`); no
-    policy has counts from a cluster whose state leaves them unknown."""
+             ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, int]], Mapping[str, LivePolicy] | None]:
+    """One cluster's view, its listed rows, the counts of each policy that runs on it (following `namespace`), and the
+    policies on the cluster from the same read of its cache (None when they are not read); no policy has counts from a
+    cluster whose state leaves them unknown."""
     mode = c.cfg.policy.mode_for(env)
     rendered = c.bundle.rendered_hash(env) if c.bundle else None
     view: dict[str, Any] = {"clusterId": st.cluster_id, "env": env, "mode": mode, "liveActions": [], "state": "ok",
@@ -119,7 +204,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
 
     def unknown(state: str, detail: str, as_of: Any = None):
         view.update(state=state, stateDetail=detail, asOf=_iso(as_of), hashState=hash_state(state, rendered, None))
-        return view, [], {}
+        return view, [], {}, None
 
     if c.cfg.policy.engine == "none":
         return unknown("engine-off", "policy.engine is none on this instance: no Kyverno runs and no report is read")
@@ -195,7 +280,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
         observed = c.bundle.observed_hash(env, live.values())
         view["hashes"]["live"] = observed
         view["hashState"] = hash_state(view["state"], rendered, observed)
-    return view, rows, per_policy
+    return view, rows, per_policy, live
 
 
 def _row_names(rows: list[dict[str, Any]]) -> None:
@@ -229,7 +314,7 @@ def results(cluster_id: ClusterFilter = None, env: EnvFilter = None, namespace: 
         cenv = st.environment
         if cenv is None or not c.cfg.roles.allowed(who, "objects:read", cenv):
             continue
-        view, cluster_rows, counts = _cluster(c, st, cenv, namespace)
+        view, cluster_rows, counts, _ = _cluster(c, st, cenv, namespace)
         clusters.append(view)
         if (cluster_id or st.cluster_id) != st.cluster_id or (env or cenv) != cenv:
             continue
