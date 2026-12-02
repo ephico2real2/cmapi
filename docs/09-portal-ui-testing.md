@@ -633,8 +633,8 @@ the mockup checks of portal check 6 leave it out and hold the page to the rest. 
 | Before, the round alone | `npm test` | exit 1 at portal check 6, Workflow: 8 strings of the round missing |
 | Before, the round alone | `node tests/parity.test.mjs` | 116 states, 20,845 strings, 116 states with a missing string, 116 that differ, 1 added |
 | The new test on the head's comparison | `node tests/parity-proposed.test.mjs` | exit 1: the 8 strings of the fixture's proposed region reported missing |
-| After | `npm test` | exit 0 in 20 min 6 s: 222 checks; parity 116 states, 19,318 strings, none missing, none that differ, none added |
-| After | `npm test` in `tests/portal/` | exit 0 in 25.2 s |
+| After, with main at `c295a31c` | `npm test` | exit 0 in 19 min 27 s: 222 checks; parity 116 states, 19,318 strings, none missing, none that differ, none added |
+| After, the same head | `npm test` in `tests/portal/` | exit 0 in 25.1 s |
 | Mutant: "Why it needs approval" (Approvals) and the "Events" title (Workflow) dropped from the demo | `node tests/parity.test.mjs` | exit 1: both missing, in 69 states |
 
 ## What testing found

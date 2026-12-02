@@ -441,7 +441,7 @@ apply" as the mockup does. The parity test proves that the rest matches.
 
 | Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
 |---|---|---|---|---|---|
-| Cancel | A Requests row; the Workflow tab's "Actions on this request" | `POST /api/v1/requests/{request_id}:cancel` | `requests:cancel`, and the requester or an operator (`namespaces:protect`) | `pending_approval`, `approved`, or `pr_open` before an `apply_started` event | 403 "Only the requester or an operator can cancel"; 409 `invalid-transition` "cancel is not allowed in state merged", or "…an apply has started, so the cluster may be ahead of main; it can no longer be cancelled" |
+| Cancel | A Requests row; the Workflow tab's "Actions on this request" | `POST /api/v1/requests/{request_id}:cancel` | `requests:cancel`, and the requester or an operator (`namespaces:protect`) | `pending_approval`, `approved`, or `pr_open` before an `apply_started` or `merge_started` event | 403 "Only the requester or an operator can cancel"; 409 `invalid-transition` "cancel is not allowed in state merged", "…an apply has started, so the cluster may be ahead of main; it can no longer be cancelled", or "…its merge was sent to the Git host, so main may hold the change; it can no longer be cancelled" (#858) |
 | Retry | The same two places | `POST /api/v1/requests/{request_id}:retry` | `requests:retry` (operator, admin) | `failed`, `merge_failed`, `sync_failed` | 409 `change-pending` "req-… holds <ns>" (from `failed`); 409 `invalid-transition`; 422 `capacity-exceeded` (named in the step, not shown) |
 | Revert | The same two places | `POST /api/v1/requests/{request_id}:revert` | `requests:retry` | `sync_failed` with a merge (not an adoption) | 409 `invalid-transition` "A revert of req-… is already queued", or "…was never merged: there is nothing in Git to revert; :retry applies it again" |
 | Confirm prune | The same two places, on a delete | `POST /api/v1/admin/prune:confirm` with `namespace` and `clusterId` | `operations:run` | `awaiting_prune`, on a cluster in `apply` delivery. In `argocd` delivery the prune is confirmed in Argo CD, so it is not offered | 409 `nothing-to-prune` "No delete of <ns> is awaiting a prune" |
@@ -457,7 +457,7 @@ body, or the problem. In the mockup a button marked "Mockup only" switches betwe
 
 New state in the model: `who` (a mockup-only "Signed in as" switch: ola, platform-operator, vic; the portal reads `GET /api/v1/me`),
 `act` (the action whose confirmation is open: `where`, `id`, `key`, `typed`, `done`, `refused`), `cancelled` and `deleted` (what a
-confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (49 names, each with its label, meaning and kind),
+confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (51 names, each with its label, meaning and kind),
 `PEOPLE`, `ROLE_PERMS`, `DELIVERY`, `DELETE_RULE` and `ACT_DEFS`. `tests/portal/logic.test.mjs` reads `cmapi/src` and fails when the
 API writes an event name with no label.
 

@@ -130,13 +130,22 @@ Measured on macOS, Chromium (Playwright 1.64.1), 2026-12-02. Each file is in `ev
 | The test that fails before | `node tests/parity-proposed.test.mjs`, with `tests/parity-read.mjs` as committed in `724fa020` (the code of `tests/parity.test.mjs` at `93906757`, moved unchanged) | exit 1: "a proposed region's strings are not asked of the page", with the 8 strings of the fixture's proposed region missing (`before-parity-proposed.txt`) |
 | And passes after | the same, with the fix | exit 0, 6 checks (`after-parity-proposed.txt`) |
 | The markers alone, before the demo's Argo CD title | `node tests/parity.test.mjs` | 116 states, 19,318 strings; 9 states missing "Delivery · OCP_GF15 · apply"; 1 added, "Argo CD ·" (`markers-only-parity.txt`) |
-| The portal suite | `npm test` in `cmapi-portal-ui/` | exit 0 in 20 min 6 s, 222 checks passed, none failed; parity 116 states, 19,318 strings, 0 missing, 0 that differ, 0 added; layout, axe and console clean (`after-npm-test.txt`) |
-| The mockup suite | `npm test` in `tests/portal/` | exit 0 in 25.2 s (`after-mockup-test.txt`) |
+| The portal suite | `npm test` in `cmapi-portal-ui/` | exit 0 in 19 min 27 s on the head with main at `c295a31c` (20 min 6 s before that merge), 222 checks passed, none failed; parity 116 states, 19,318 strings, 0 missing, 0 that differ, 0 added; layout, axe and console clean (`after-npm-test.txt`) |
+| The mockup suite | `npm test` in `tests/portal/` | exit 0 in 25.1 s on the same head (`after-mockup-test.txt`) |
 | Mutant: two built strings dropped from the demo, "Why it needs approval" (Approvals, beside the rebuilt card) and the title "Events" (Workflow, around the marked labels) | `vite build --mode demo`, then `node tests/parity.test.mjs` | exit 1: "every string the mockup shows is on the page", both missing, 69 states (`mutant-parity.txt`). Restored and rebuilt after |
 
 The walk is unchanged: `tests/parity.test.mjs` compares the same 116 states with and without the markers. It compares 1,527
 fewer strings summed over those states (20,845 before, 19,318 after), the strings of the marked regions, with the Events line
 split so that each event's name is still compared.
+
+## Main moved during the pull request
+
+CI's `portal-mockup` job failed on the first push: `tests/portal/logic.test.mjs` (the round's own check that every event name
+`cmapi/src` writes has a label) found `merge_started` and `merge_unconfirmed`, which #863 (#858) had added to main after the
+branch merged it. Main (`c295a31c`) was merged again; the two names have labels ("Merge sent", "Merge not confirmed yet"), and
+Cancel's offer and its 409 follow #858: a request whose merge was sent can no longer be cancelled
+(`cmapi/src/cmapi/routers/requests.py`, "its merge was sent to the Git host, so main may hold the change"). Both suites were
+run again on that head.
 
 ## Not tested
 

@@ -90,7 +90,7 @@ Proposed for the owner's approval, mockup only and not built (#150, #840; marked
   "Signed in as" in the bar switches between a requester and approver (ola), an operator (platform-operator) and a viewer (vic).
 - **Delete namespace** in the Quotas tab's namespace detail: the dry-run plan in the confirmation, then 202, or the refusal.
 - **Event labels:** each event in the Workflow tab shows a label with its API name under it, and an "Event names" table lists
-  all 49 names the API writes.
+  all 51 names the API writes.
 - **A rebuilt request** (#762): its Approvals card and the "Rebuilt after a restore" scenario say why it needs approval again.
 - **approver=me** (#846, #857): the Approvals tab lists only what `:approve` would accept from the person signed in.
 - New nonprod scenarios: "Delete → prune confirm · dev" (apply delivery), "Sync failed → retry or revert" and "Rebuilt after a

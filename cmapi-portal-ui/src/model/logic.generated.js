@@ -903,6 +903,8 @@ var EVENT_LABELS = [
   ["base_changed", "Superseded by Git", "The namespace's files changed in Git after the plan.", "state change"],
   ["merge_check", "Main compared with the plan", "Before a merge or an apply, cmapi compared main with the plan's base.", "note"],
   ["apply_started", "Apply started", "Apply delivery: cmapi began applying the PR's head before the merge.", "note"],
+  ["merge_started", "Merge sent", "The merge was sent to the Git host, so main may hold the change; the request can no longer be cancelled (#858).", "note"],
+  ["merge_unconfirmed", "Merge not confirmed yet", "The merge attempts ran out with no read of the PR; the request stays pr_open and the PR is read again (#858).", "note"],
   ["applied", "Applied to the cluster", "Apply delivery: the plan was applied and confirmed by a read.", "state change"],
   ["merge_failed", "Merge failed", "Applied, and the merge did not happen. :retry merges again.", "state change"],
   ["merge_retries_spent", "Merge attempts used up", "The merge job used its attempts and waits for :retry.", "note"],
@@ -989,7 +991,7 @@ var DELIVERY = { OCP_GF15: "apply" };
 function deliveryOf(c) { return DELIVERY[c] || "argocd"; }
 // The delete rule of each environment (examples/instances/*/approval-rules.yaml), and the threshold that adds one for a big namespace.
 var DELETE_RULE = { rnd: 1, dev: 1, qa: 1, uat: 1, prod: 2 };
-// The states each action needs, from core/lifecycle.py's table: cancel before an apply starts, retry from failed, merge_failed or
+// The states each action needs, from core/lifecycle.py's table: cancel before an apply or a merge starts, retry from failed, merge_failed or
 // sync_failed, revert from a merged sync_failed request, and the prune of a delete that waits for it.
 var ACT_DEFS = {
   cancel: { label: "Cancel", perm: "requests:cancel", states: ["pending_approval", "approved", "pr_open"] },
@@ -1007,7 +1009,7 @@ function offerOf(key, r, p) {
   if (!can(p, d.perm)) return { ok: false, why: "needs " + d.perm + " in " + r.env + ". The API answers " + forbidden(p, d.perm) + "." };
   if (key === "cancel" && r.requester !== p.name && !can(p, "namespaces:protect")) return { ok: false, why: "only the requester (" + r.requester + ") or an operator. The API answers 403 forbidden: \"Only the requester or an operator can cancel\"." };
   if (d.states.indexOf(r.status) < 0) return { ok: false, why: {
-    cancel: "only before an apply starts: pending_approval, approved or pr_open. This request is " + r.status + ".",
+    cancel: "only before an apply or a merge starts: pending_approval, approved or pr_open. This request is " + r.status + ".",
     retry: "only a failed, merge_failed or sync_failed request. This one is " + r.status + ".",
     revert: "only a sync_failed request. This one is " + r.status + ".",
     prune: "only a delete awaiting its prune. This one is " + r.status + "." }[key] };

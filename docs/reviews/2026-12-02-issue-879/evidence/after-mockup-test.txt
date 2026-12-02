@@ -35,5 +35,5 @@ ok - hash, bar, play, reflow, offline
 ok - no console errors
 ok - standalone
 ok - a custom recommendation reaches the plan
-npm test  27.83s user 5.22s system 131% cpu 25.204 total
+npm test  27.52s user 5.20s system 130% cpu 25.083 total
 exit 0
