@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-11-26 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-02 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,90 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-11-26, 22:30Z
+## Current: 2026-12-02, 06:30Z
+
+`main` is `be723fab` (PR #830). One PR is open: #793 (`fix(git): skip commit statuses for state-only PR reads`, not part of this work). CRC runs `0030e34` (OB1 run 48b, 2026-12-01 16:25Z to 16:38Z, PR #760): main is ahead of CRC by every PR in the table below, so none of them has run on CRC. The next CRC deploy needs the owner's two standing items in the handover (Actions: Read on the `cmapi-git-bot` token, and the `cmapi-onboarding` consequence of #811).
+
+**Stories.** 8 of the 17 core stories are closed: #13, #14, #17, #18, #19, #20, #21 and #22. Closed since the last update: #18 (2026-12-01, owner approval after the proof comment) and #19 (2026-12-02, owner approval after the proof comment 7329132777 on main `290e7f26`, CI 46763751234). Open: #15, #16, #25, #26, #27, #28 (In-Progress) and #23, #24, #29 (Backlog). Story #26 has criterion 1 (adoption) and the first slice of criterion 3 built; its proof draft is for the coordinator.
+
+**Owner decisions of 2026-12-01** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`):
+
+| # | Decision | Where it lands |
+|---|---|---|
+| 1 | One throwaway real request on CRC (run 48) | Run 48b: create, change once, delete, on `cmap-live-r48-dev`; PRs #32 to #34 of cmapi-cluster-configs |
+| 2 | #60: GitHub Actions runs the checks | PR #769 |
+| 3 | B4 of #753: the confirming read always reads live | PR #773 |
+| 4 | F7: an unrecognised provisioner label is informational only | Recorded on #26 (a finding, no extra approver) |
+| 5 | #227: stay free, accept the risk: no branch protection on cmapi-cluster-configs | #60 and #764 stay open as accepted lab risks |
+| 6 | One delete of `openshift-ingress/router-default-84d99846d9-h7fsw` | Run 48b resumed after it (#770 records the router fault) |
+| 7 | #18 closed with owner approval | Closed 2026-12-01T20:45:43Z |
+| 8 | #789: `identity.clientOwners` in the instance config; a client with no entry is allowed, with a warning at start | PR #801 |
+| 9 | #19 closed with owner approval | Closed 2026-12-02T00:07:33Z |
+
+**Merged 2026-12-01 to 2026-12-02 (20 PRs).** Each was reviewed as `fix-defect` and `adversarial-review` say: Codex (gpt-6.2-astra, xhigh) as reviewer 1, Fable 5.2 (or, on #795 and #821, a separate Opus 5.5 at high) as reviewer 2, and the coordinator applied `final.diff` with `patch -p1 -F0` and checked it with `cmp`. #773 and #784 had reviewer 1 only (a small fix, and tests only). The records are in `docs/reviews/2026-12-0{1,2}-issue-*/`.
+
+| Area | Issue | State | Proof |
+|---|---|---|---|
+| Host CI on GitHub: `ci/kubeconform` and `ci/kyverno` come from the config repository's Actions jobs of `instance.git.ciWorkflow` (`ci.yml`), on the approved head only; the worker posts `cmapi/check` alone; `hostChecks` defaults to true | #60 (Part of), #18 | Merged #769 (`839b6386`) | CI. Mac: `test_github_actions_ci.py` 67, `test_delivery_states_review.py` 10, `test_git_layer.py` 89, `test_review_288_f5.py` 11 passed. **Nothing ran against GitHub with the bot token or on CRC.** The `cmapi-git-bot` token needs **Actions: Read** (owner). #60 and #764 stay open (accepted lab risks) |
+| `quotaBelowRequested` reads the pods' live use; the team label is `teamKey` | #256, #258 | Merged #771 (`049077f0`) | CI. Mac: core `test_quota_below_requested_256` 33 (34 after the amendment), `test_review_771` 16, `test_review_479_expiry` 9, service `test_quota_below_requested_256` 5 passed |
+| `clusters.yaml` refuses a key value cmapi would ignore, a file of the wrong shape, `writes: "false"` and a key written twice | #264 | Merged #772 (`957f5a14`) | CI. Mac: `test_clusters_review_772.py` 38 passed (head: 28 failed), `test_git_trust.py` 5 passed |
+| The confirming read reads every object live, never from the watch cache; a 404 that is not a Kubernetes NotFound is not "absent"; `pollInterval` under 1 s is refused | #753 B4 (Part of), #18, #19 | Merged #773 (`307daf98`) | CI. Mac: `test_confirming_reader_review_773.py` 6 passed (head: 4 failed), `test_live_confirming_read_753.py` 9 passed |
+| **The built-in operations engine and the Operations API** (`POST`/`GET /api/v1/operations`, `GET /operations/{id}`, `:cancel`): tiers-rerender and rebuild-verify end to end, reconcile and cluster-onboard as far as built; **migration 0013** | #26 criterion 3, first slice | Merged #774 (`390655af`) | CI. PostgreSQL 16: `test_operations_26.py` 21 passed, `test_operations_review_774.py` 20 passed, `test_api_standard.py` 177 passed; migration 0013 round trip and a worker-crash test pass. **Not tested: kind, CRC, two worker pods** |
+| Tests for story #18: each decision is an audit event; only an approved request gets a bot PR | #18, #19 (Part of) | Merged #784 (`5d15e215`) | Mac: 3 passed in 16.8 s. Code unchanged |
+| A rejection takes the checks of an approval, and is an approvals row; **migration 0014** | #779, #780 | Merged #785 (`03cda30c`) | CI. PostgreSQL 16: core `test_approvals` 40, `test_reject_decision_779_780` 8, `test_decisions_story_18` 3, `test_models_match_migrations` 15, `test_flow` 20 passed. Migration 0014 round trip passes |
+| One reader for every config file; a key written twice stops the start; a config error never prints file text | #781 | Merged #788 (`c252a91e`) | CI. `test_configfile_review_781.py` 14 passed (head: 13 of 13 failed); a fuzz of 150,000 YAML texts gave 0 errors that were not a ConfigError |
+| **The Git webhook receiver**: `POST /api/v1/webhooks/git`, HMAC-SHA256 signature (`X-Hub-Signature-256`), de-duplication by `X-GitHub-Delivery` in the table `webhook_deliveries`, the daily job `webhook_prune`; **migration 0015**, Secret `cmapi-git-webhook`. Off (404) with no secret; a bad signature is 403 | #783 (story #19, criterion 2) | Merged #791 (`290e7f26`) | CI. PostgreSQL 16: `test_git_webhook_783.py` 20 passed; the duplicate-delivery test fails when the delivery-ID check is removed. **Not on CRC or kind** |
+| cluster-onboard's preflight checks the platform Prometheus retention (15 days; 0 is no time limit) and the root Application (`Synced`) | #763 | Merged #795 (`5efab9a2`) | CI. PostgreSQL 16: `test_onboard_preflight_763.py` 21 passed, `test_operations_26.py` 21 passed. Retention gauge measured on CRC (OpenShift 4.22.14, 2026-12-01 21:47Z) with an administrator's token; **the reader's own token on that query is not tested** |
+| **Client owners**: `identity.clientOwners` in `instance.yaml`; an owner of a service client cannot approve or reject what the client filed; a requester lookup with Keycloak down is 503, not 500 | #789, #798 | Merged #801 (`5a9ec2fb`) | CI. PostgreSQL 16: `test_client_owners_789.py` 18 passed (service), core 21 passed; no migration (stored in the request's JSONB) |
+| **Reconcile rebuilds a request from its bot branch**, in `pending_approval`, approved again by people (never from Git); `git_reconcile` keeps a branch with no row; outcomes `merged`, `superseded`, `namespace-held`, `adoption`, `unreadable`, `refused`, `not-the-bot`, `hash-mismatch` | #762, #796 | Merged #802 (`f98cfb64`) | CI. PostgreSQL 16: `test_reconcile_rebuild_762.py` 24 passed. **No rebuild on CRC.** #797 (`next_id` can reissue a lost ID) stays open |
+| `BadResponse` redacts the Content-Type before it cuts it | #803 | Merged #805 (`5f33d7e8`) | CI. `test_bad_response_redaction_803.py` (21 tests in reviewer 2's final run): head 8 failed, final 21 passed; a cut-first mutant fails 3 |
+| A revert's inverse request records who asked for the revert (the caller of `:revert` is its submitter); one revert at a time per request | #807 | Merged #810 (`e0a1eb14`) | CI. PostgreSQL 16: `test_revert_initiator_807.py` 9 passed (head's route: 2 failed), `test_client_owners_789.py` 18, `test_revert_inverse_policy.py` 10 |
+| `open_pr` takes up only a PR into the default branch, from this repository; Gitea `find_pr` reads every page | #812, #820 | Merged #821 (`ffe25b73`) | CI. PostgreSQL 16: `test_pr_base_812.py` 12 passed (record's table says 6 as first written), `test_git_layer.py` 89, `test_gitea_review.py` 7 |
+| A request lost after its apply (apply mode: `applied`, `merge_failed`, `sync_failed` after the apply started) is reported as `cluster-ahead`, not rebuilt; a branch document no request writes is refused before the cluster is read | #813 | Merged #822 (`0720f2a6`) | CI. PostgreSQL 16: `test_reconcile_applied_813.py` 5 passed and `test_read_unapplied_813.py` 6 passed as first written (review added more; final counts not verified), `test_reconcile_rebuild_762.py` 24. **Not on CRC or kind** |
+| The inverse of a revert is decided for its caller (`starterApprovalFacts`), and the caller's identity is checked at `:revert` (422 `identity-incomplete`) | #815, #816 | Merged #825 (`c069902e`) | CI. PostgreSQL 16: `test_revert_plan_815_816.py` 16 passed (head 13); 264,000 generated rule files and payloads: 0 cases need less than either side |
+| **A decision is a person's**: `:approve` and `:reject` refuse a service client, an automation account and a token that names no person with 403 `person-required`; `approver=me` lists nothing for them; the local app's `:reject` takes the ledger | #811, #824 | Merged #826 (`1516cd01`) | CI. PostgreSQL 16: `test_person_decides_811.py` 6, `test_reject_decision_779_780.py` 8, `test_review_c_authz.py` 13; core `test_approvals.py` 45, `test_local_person_decides_811.py` 4 passed. Seven mutants killed. **Not on CRC** |
+| A PR whose base a person changed is never merged by cmapi, and every merge must be held by the default branch; new timeline note `pr_retargeted`; `PrStatus.base` | #818, #827 item 3 | Merged #830 (`be723fab`) | CI. PostgreSQL 16: `test_pr_base_changed_818.py` 13 passed (head's code: the fix's test fails), `test_pr_base_812.py` 12, `test_flow.py` 20, `test_git_layer.py` 89. StubGitHub only: **GitHub's own answer is not measured** |
+| The local reference app takes the service's ledger and sign-in rules: submitter and client owners cannot decide, an ID token is refused; `auth.acceptLegacyTokenType` takes a YAML boolean only | #809 | Merged #832 (`c626c385`) | CI. Core `test_local_ledger_809.py` 20 passed (head: 2 failed of 20 in reviewer 2's run), service `test_review_832_unnamed_client.py` 6 passed. **No local stack (Keycloak 26.0.7) was started** |
+
+**Merged between this tracker's last update (2026-11-26) and 2026-12-01; title only, the drafter did not read their records.** Mark each "not verified" until the coordinator adds its proof.
+
+| PR | Merge | Title |
+|---|---|---|
+| #738 | `cd69ad8d` | #21 #303 Capacity snapshots and safe placement (was "in flight" in the section below) |
+| #740 | `68963d7f` | docs/21: how cmapi reads usage from each managed cluster's Thanos (was "in flight") |
+| #741 | `615628c5` | Build tracker of 2026-11-26 |
+| #742 | `96b16219` | #739 Self-service adoption (was "being built") |
+| #745 | `e091d23f` | Docs: act as if openshift-coo never existed |
+| #750 | `4a86b98d` | #746 #747 #748 #749 Adoption: findings a person should judge add an approver; skipped-key reason; the reader's count; the Adopt button at 390 px |
+| #752 | `bf06c1af` | #751 `delivery.mode: gitops`: the full-plan read confirms, whatever applies the YAML |
+| #755 | `9a799477` | #754 apply mode prunes per object |
+| #759 | `189c07a3` | #756 Security: apply mode writes in the request's own namespace only |
+| #760 | `0030e34b` | #757 Fable's review fixes F1 to F6 (F1, security: held system and operator-only keys count on adoption) |
+
+**CRC, run 48b (2026-12-01, main `0030e34`; record `workbench/cmapi/ob1-run48/resume.md`).** One real request end to end, as `cmapi.requester` on `cmap-live-r48-dev`: create (`req-20261201-0001`, config PR #32, synced 35 s after the PR opened), change small to medium (`req-20261201-0002`, PR #33), delete (`req-20261201-0003`, PR #34, approved by `cmapi.approver-platform`, pruned by `cmapi.operator`). Proven on CRC: #752's full-plan confirming read (apply mode) and #759 (apply writes only in the request's namespace; 11 objects added, 0 outside it). #755's per-object removal is proven by its tests only. The first attempt (48a) stopped at 15:04:24Z on the Keycloak guard, after a router reload failure outside cmapi (#770, filed). The run did not test PRs #769 to #832.
+
+**Filed and open from this work (Backlog unless it says otherwise).**
+
+| Severity | Issues |
+|---|---|
+| High | #764 (a request PR can rewrite the config repository's workflow, so the pinned Actions checks can be made to pass; accepted lab risk, owner decision 5), #834 (a merge whose reply is lost strands an applied request in `merge_failed`; started at once, no label yet), #770 (CRC router reload after a rollout, Blocked) |
+| Medium | #797 (after a restore `next_id` can reissue the ID of a lost request), #836 (a hand merge racing `pr_checks` or `merge`), #838 (GitHub's 405 "Merge already in progress" read as a refusal), #668 |
+| Low (batch) | #775, #776, #777, #778, #786, #790, #794, #799, #800, #804, #806, #808, #814, #817, #819, #823, #827, #828, #829, #831, #833, #835, #837, #839, #840 |
+| Not built, tasks | #761 (`POST /api/v1/admin/clusters:propose`), #765 (cluster-onboard smoke-test), #766, #767, #768 (clusters.yaml `gitopsPath`, `syncSignal: notify`, `metadata`) |
+
+Every open issue has one work tag (the register's "must be 0" row is 0; the coordinator tagged #706, #744, #792, #797, #834, #836, #838, #839 and #841 on 2026-12-02). #835 is Low: the coordinator ruled it from docs/01:258 (comment on #835), so the record of #830's "Medium" is superseded.
+
+**Questions for the owner (2026-12-02).**
+- The standing items in the handover: **Actions: Read** on the `cmapi-git-bot` token, and the `cmapi-onboarding` consequence of #811.
+- #835 (`_merged` reads the folder at the merge sha, not at main's tip): the record calls it an owner decision.
+- How an applied change that is not merged is undone (#286 row 15; #813's record says it stays the owner's decision).
+- Whether rebuilt requests may skip the fresh approval by signing the bot's commits (#762's record, D1: "If the owner wants rebuilt requests to skip it, signing is the follow-up").
+- The earlier questions of 2026-11-26 (placement ownership #737 B1, `""` as a missing required key #736 B-10, delete undo, a real write to prove #25's notices, #728) are not answered in the records read: not verified.
+
+---
+
+
+## Previous: 2026-11-26, 22:30Z (superseded by the section above)
 
 `main` is `64e342c` (PR #735). CRC runs `4db5c48` (run 44, every check passed). OpenShift cluster and user-workload monitoring are on again (the owner, 2026-11-26), and inkcast is scaled down, with a restore script. Run 45 is next: it deploys main with `usage.source: thanos` and is the first live proof of #726 and #734.
 
@@ -57,14 +140,14 @@ Each closes after its CRC proof and the owner's approval.
 | Adoption of an existing namespace through GitOps (#26 criterion 1) | #248, #731 | Merged #733 | CI; 252 service and 877 core tests. kind run of an apply-mode adoption: next |
 | A request adds a missing derived or prefix key with its exact value | #732 | Merged #735 | CI |
 
-**In flight.**
+**In flight on 2026-11-26 (all four merged since: #738 `cd69ad8d`, #740 `68963d7f`, #742 `96b16219`, #774 `390655af`).**
 
 | Item | Issue | State |
 |---|---|---|
-| Capacity snapshots and safe placement, **migration 0012** | #21, #303 | PR #738: two reviewers ruled, main merged in, CI running |
-| docs/21: how cmapi reads Thanos, with every permission of the reader account and a figure | (#22) | PR #740: its citations need relocation after #738. Page: https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd |
-| Self-service adoption: supply the missing metadata at adoption, and add it later from the same screen | #739 | Being built. The owner's decision, 2026-11-26, is on #26 |
-| The built-in operations engine and the Operations API: tiers-rerender, rebuild-verify, reconcile, cluster-onboard; **migration 0013** (#26 criterion 3, first slice) | #26 | Draft PR. Not built: #761, #762, #763, #765; the Argo Workflows and Tekton adapters |
+| Capacity snapshots and safe placement, **migration 0012** | #21, #303 | Merged #738 (`cd69ad8d`) |
+| docs/21: how cmapi reads Thanos, with every permission of the reader account and a figure | (#22) | Merged #740 (`68963d7f`). Page: https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd |
+| Self-service adoption: supply the missing metadata at adoption, and add it later from the same screen | #739 | Merged #742 (`96b16219`). The owner's decision, 2026-11-26, is on #26 |
+| The built-in operations engine and the Operations API: tiers-rerender, rebuild-verify, reconcile, cluster-onboard; **migration 0013** (#26 criterion 3, first slice) | #26 | Merged #774 (`390655af`). Built since: #762 (#802), #763 (#795). Not built: #761, #765; the Argo Workflows and Tekton adapters |
 
 **Backlog, batched:** #736 (adoption follow-ups B-1 to B-10) and #737 (placement follow-ups B1 to B7). The earlier list is in the handover.
 
@@ -463,15 +546,15 @@ needs 3, Wave 5 needs 2 to 4, and Waves 6 and 7 need 5.
 ### Not built, by area (`docs/08` section 4)
 
 - **Service:** config hot reload, most KPIs, metadata plugin, OpenTelemetry, route rate limits, the LDAP directory provider.
-- **Endpoints:** expirations, tiers, quota writes beyond the namespace PATCH, metadata, service accounts, grants, SCC grants, tokens, policies, cluster import, capacity and placement, adoption, reports, admin reload. (Operations: built on the built-in engine, #26.)
-- **Worker jobs:** `expire_check`, `reservation_expiry`, `policy_report_sweep`, `import_clusters`, `reconcile` (the operation is built, #26; its rebuild is #762), `kpi_export`, `outbox_publish`, `operations` (built on the built-in engine, #26).
+- **Endpoints:** service accounts, grants, SCC grants, tokens, reports, admin reload, `POST /api/v1/admin/clusters:propose` (#761), and `POST /api/v1/webhooks/argocd`. Built since this list was written: expirations, tiers, quota writes, metadata, policies, cluster import, capacity and placement, adoption (one namespace at a time), the Operations API (#774) and `POST /api/v1/webhooks/git` (#791). Not verified: whether each earlier "built" item matches its docs/08 row; the drafter checked only the items of this change.
+- **Worker jobs:** `kpi_export`, `outbox_publish`. Built: `operation_step` (one step of the built-in engine, #774), the reconcile operation with its rebuild (#762, #813), `webhook_prune` (daily, #791), `expire_check` (#699), `capacity_snapshot` (seen in run 48's job list). Not verified: `reservation_expiry`, `policy_report_sweep` and `import_clusters`, which this tracker lists as not built and whose state the drafter did not check.
 - **`cmapi-capacity`:** all of it.
 - **Portal:** every API call, sign-in, its Containerfile.
 - **CLI and SDK:** not started.
 
 ### Stories and epics
 
-Issues #7 to #12 are the epics and #13 to #29 the stories. The owner decided, on 2026-11-05: a pull request links with `Part of #N`, and a story closes only after the owner approves, with a comment citing the proof for each criterion and the cluster it ran on. An epic closes when all its stories have. No story has closed.
+Issues #7 to #12 are the epics and #13 to #29 the stories. The owner decided, on 2026-11-05: a pull request links with `Part of #N`, and a story closes only after the owner approves, with a comment citing the proof for each criterion and the cluster it ran on. An epic closes when all its stories have. Eight of the 17 stories have closed: #13, #14, #17, #20 (2026-11-25 and 26), #21 and #22 (2026-11-27), #18 (2026-12-01) and #19 (2026-12-02). Epics #7 to #12 are all open on GitHub (read 2026-12-02): #8 has no open story left (its stories #17 to #20 are closed) and #9 has none (#21 and #22 are closed); an epic closes when the owner approves, so the coordinator decides those two.
 
 | Linked so far | Stories |
 |---|---|
