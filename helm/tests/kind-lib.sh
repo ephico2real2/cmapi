@@ -107,12 +107,19 @@ http_get() {
   printf '%s\n' "$out"
 }
 
-# api_answers <namespace> <commit>: /readyz is 200 on the API, and /api/v1/version through the front door names the commit.
+# api_answers <namespace> <commit>: /readyz is 200 on the API, and /api/v1/version through the front door names the commit. Tried
+# for up to 90 s: 2 s after the API rolled out, the front door answered an HTML error page instead (measured on kind, 2026-12-02).
+# Inferred cause: nginx re-resolves the headless Service only when its last answer expires, and it first resolved it before any
+# API pod was ready.
 api_answers() {
-  local ready version
-  ready=$(http_get "$1" cmapi-api 8080 /readyz | tail -1)
-  [ "$ready" = 200 ] || { echo "ERROR: $1: /readyz is $ready" >&2; exit 1; }
-  version=$(http_get "$1" cmapi-portal 8080 /api/v1/version | head -1)
-  case "$version" in *"\"commit\":\"$2\""*) ;; *) echo "ERROR: $1: /api/v1/version through the front door does not name $2: $version" >&2; exit 1;; esac
-  say "$1: /readyz 200; through the front door: $version"
+  local ready='' answer='' version='' _
+  for _ in $(seq 1 30); do
+    ready=$(http_get "$1" cmapi-api 8080 /readyz | tail -1)
+    answer=$(http_get "$1" cmapi-portal 8080 /api/v1/version)
+    version=$(printf '%s\n' "$answer" | head -1)
+    case "$ready $version" in "200 "*"\"commit\":\"$2\""*) say "$1: /readyz 200; through the front door: $version"; return 0;; esac
+    sleep 3
+  done
+  echo "ERROR: $1: /readyz $ready; /api/v1/version through the front door answered $(printf '%s\n' "$answer" | tail -1), not the commit $2: $(printf '%s' "$answer" | head -c 300)" >&2
+  exit 1
 }
