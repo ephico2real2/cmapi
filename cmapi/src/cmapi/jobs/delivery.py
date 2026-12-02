@@ -7,6 +7,8 @@ end of a PR. The jobs, one external effect each (Fable's design, section 2; the 
     apply         pr_open         apply mode: the branch's folder on the cluster, read     jobs/apply.py
     merge         pr_open,        the merge, pinned to a sha                               jobs/merge.py
                   applied, merge_failed
+    merge_recheck pr_open         a read of the PR, after a merge whose outcome no read    jobs/merge.py
+                                  confirmed in the merge job's attempts (#858)
     git_cleanup   a final state   close a PR, delete the branch with a lease               jobs/git_cleanup.py
     git_reconcile periodic        PRs and branches a crashed worker left                   jobs/git_reconcile.py
 """
@@ -29,6 +31,9 @@ from cmapi.core.ports import PrRef, PrStatus
 from cmapi.core.render.manifests import NamespaceSpec, folder, plan_hash
 
 APPLY_STARTED = "apply_started"
+# Before an apply, the merge job records this before its merge PUT (#858): from then on the host may have merged, so the request
+# is never failed or cancelled until a read of the PR says what happened.
+MERGE_STARTED = "merge_started"
 # The timeline's note when the PR's base, or the branch it merged into, is not the default branch (#818).
 PR_RETARGETED = "pr_retargeted"
 
@@ -125,6 +130,29 @@ def mark_apply_started(ctx: AppContext, request_id: str, head: str) -> bool:
         if row.status not in (S.PR_OPEN.value, S.SYNC_FAILED.value):
             return False
         repo.event(row, APPLY_STARTED, "cmapi-deliverer", f"applying {head[:8]} before the merge", {"head": head})
+    return True
+
+
+def merge_started(repo: RequestRepo, row: Any) -> str | None:
+    """The head of the last merge_started event: a merge was sent before any apply, so main may hold the change (#858)."""
+    heads = [(e.detail or {}).get("head") for e in repo.events(row.request_id) if e.event == MERGE_STARTED]
+    return heads[-1] if heads else None
+
+
+def mark_merge_started(ctx: AppContext, request_id: str, head: str) -> bool:
+    """merge_started, in its own transaction, under the request's row lock, before the merge PUT of a request in pr_open (#858).
+    A merge whose answer is lost leaves cmapi uncertain: the host may have merged, and only a read of the PR can tell. So the
+    mark is committed before the PUT, as apply_started is before the first write, and survives the attempt's rollback: a :cancel
+    that takes the same lock afterwards is refused, and the worker never fails the request when the attempts run out. A :cancel
+    that wins the lock first is seen here, and this returns False. One event per head: a retry of the same merge adds none.
+    The job's own session holds no lock on the row yet, so the two cannot deadlock."""
+    with ctx.db.session() as s:
+        repo = RequestRepo(s)
+        row = repo.get_for_update(request_id)
+        if row.status != S.PR_OPEN.value:
+            return False
+        if merge_started(repo, row) != head:
+            repo.event(row, MERGE_STARTED, "cmapi-bot", f"merging {head[:8]} into {ctx.git.default_branch}", {"head": head})
     return True
 
 
@@ -242,7 +270,8 @@ def merged_elsewhere(ctx: AppContext, sha: str, base: str | None) -> str | None:
     - the base is another branch: the reason, naming it;
     - the base is the default branch and the default branch does not hold sha: GitUnavailable, retried with the worker's
       backoff. The host merged into the default branch, so the read is behind it; past five attempts the worker's failure
-      handling ends the request."""
+      handling ends the job: merge_failed after an apply, and before one the request waits in pr_open for merge_recheck's
+      read (#858)."""
     default = ctx.git.default_branch
     if sha:
         head = ctx.git.branch_head(default)

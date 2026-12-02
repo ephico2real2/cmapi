@@ -36,6 +36,8 @@ from cmapi.core.observability import GIT_ORPHANS, REQUESTS_STALLED
 GIT_RECONCILE_EVERY = 900
 GRACE_SECONDS = 900
 FINAL = {s.value for s in TERMINAL} | {S.FAILED.value}
+# The jobs that move a request on from pr_open; with none pending and no open PR, it is stalled.
+PR_OPEN_JOBS = ("pr_checks", "apply", "merge", "merge_recheck")
 HANDS_OFF = (S.APPLIED.value, S.MERGE_FAILED.value, S.SYNC_FAILED.value, S.AWAITING_PRUNE.value)
 
 
@@ -132,7 +134,7 @@ def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
                     jobs.enqueue("open_pr", request_id=rid, cluster_id=cluster_id)
                     GIT_ORPHANS.labels("stalled", "requeued").inc()
                     actions.append(f"queued open_pr for {rid}")
-                if row.status == S.PR_OPEN.value and not open_prs and not any(jobs.pending(k, rid) for k in ("pr_checks", "apply", "merge")) \
+                if row.status == S.PR_OPEN.value and not open_prs and not any(jobs.pending(k, rid) for k in PR_OPEN_JOBS) \
                         and (now - row.updated_at.timestamp()) > ctx.delivery.sync_timeout_seconds:
                     stalled += 1
             op.set(reason="reconcile", removed=actions)

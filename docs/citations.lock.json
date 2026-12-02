@@ -732,16 +732,16 @@
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|215-215": [
   "        c.cfg.roles.require(who, \"requests:reject\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|240-240": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|241-241": [
   "        c.cfg.roles.require(who, \"requests:cancel\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|245-245": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|251-251": [
   "                  actor_is_operator=c.cfg.roles.is_operator(who, row.env))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|267-267": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|273-273": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|301-301": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|307-307": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|31-31": [

@@ -2,7 +2,9 @@
 runs them, and re-enqueues the recurring ones.
 
 - A job that raises is retried with backoff (5, 15, 45, 135, 405 s); after five attempts a
-  request-bound job marks its request failed and the job is done.
+  request-bound job marks its request failed and the job is done. Not when the cluster or main may
+  already hold the change: after apply_started it is sync_failed, after an apply merge_failed, and
+  after merge_started (#858) it stays pr_open and merge_recheck reads the PR after RECHECK_SECONDS.
 - Idempotent by construction: each delivery job has one external effect and finds its own earlier
   work (push_branch adopts its branch, open_pr its PR, merge a merge the host already made; #286),
   watch_sync is a pure read. A lease that expires because a worker died makes the job claimable again.
@@ -38,11 +40,15 @@ from cmapi.core.operations import STEP_JOB, job_gave_up
 from cmapi.core.observability import (JOB_FAILURES, JOBS_PENDING, OPEN_REQUEST_AGE, REQUESTS_IN_STATE, configure_logging, log,
                                       start_metrics)
 from cmapi.jobs import HANDLERS, RECURRING
+from cmapi.jobs.delivery import APPLY_STARTED, MERGE_STARTED, merge_started
 from cmapi.settings import Settings, settings
 
 LAST_LOOP = Gauge("cmapi_worker_last_loop_timestamp_seconds", "When the worker loop last ran")
 BACKOFF = (5, 15, 45, 135, 405)
 MAX_ATTEMPTS = 5
+# A merge sent before any apply whose outcome no read could confirm in MAX_ATTEMPTS (#858): the next read of the PR comes after
+# the longest step of the backoff, and the request waits in pr_open until one answers.
+RECHECK_SECONDS = BACKOFF[-1]
 LEASE_SECONDS = 300
 MAX_JOB_SECONDS = 1800   # past every timeout a job can add up: a handler still running is wedged, so stop renewing its lease
 GIT_SWEEP_SECONDS = 300  # Fable's git.sweepInterval
@@ -155,13 +161,20 @@ class Worker:
                     row = repo.get(request_id)
                     repo.event(row, "error", "worker", err[:300])
                     why = f"{kind} failed after {attempts} attempts: {err[:120]}"
-                    # Once an apply started, the cluster may be ahead of main: never failed, which would release the lock (F1).
-                    started = row.status == S.PR_OPEN.value and any(e.event == "apply_started" for e in repo.events(row.request_id))
-                    if row.status == S.APPROVED.value or (row.status == S.PR_OPEN.value and not started):
+                    # Once an apply started, the cluster may be ahead of main; once a merge was sent, main may hold the change
+                    # (#858). Either way never failed, which would release the lock and delete the branch (F1).
+                    marks = {e.event for e in repo.events(row.request_id)} & {APPLY_STARTED, MERGE_STARTED}
+                    if row.status == S.APPROVED.value or (row.status == S.PR_OPEN.value and not marks):
                         repo.move(row, E.PR_FAILED, "worker", why)
                         jobs.enqueue("git_cleanup", request_id=request_id, cluster_id=row.cluster_id)
-                    elif row.status == S.PR_OPEN.value:
+                    elif row.status == S.PR_OPEN.value and APPLY_STARTED in marks:
                         repo.move(row, E.SYNC_TIMEOUT, "worker", why)
+                    elif row.status == S.PR_OPEN.value:
+                        # The merge may have happened and no read could say: wait in pr_open, lock and branch kept, until a
+                        # read of the PR does (jobs/merge.py merge_recheck). Its own attempts spent, the next one is queued.
+                        repo.event(row, "merge_unconfirmed", "worker", f"{why}; the PR is read again in {RECHECK_SECONDS} s")
+                        jobs.enqueue("merge_recheck", request_id=request_id, cluster_id=row.cluster_id, delay=RECHECK_SECONDS,
+                                     payload={"head": merge_started(repo, row)})
                     elif row.status == S.APPLIED.value:
                         repo.move(row, E.MERGE_FAILED, "worker", why)          # the PR and the branch stay; :retry merges
                     elif row.status == S.MERGE_FAILED.value:

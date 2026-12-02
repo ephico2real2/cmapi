@@ -235,12 +235,18 @@ def cancel(request_id: RequestId, who: Identity = Depends(require("requests:canc
     """The requester, or an operator, withdraws a request before an apply starts. Its PR is closed and its branch deleted."""
     with c.db.session() as s:
         repo, jobs = RequestRepo(s), JobRepo(s)
-        # Locked first: the apply job writes apply_started under the same lock, so the two cannot interleave (#286).
+        # Locked first: the apply job writes apply_started, and the merge job merge_started (#858), under the same lock, so the
+        # two cannot interleave (#286). Both are committed before their job's first external write (jobs/delivery.py).
         row = repo.get_for_update(request_id)
         c.cfg.roles.require(who, "requests:cancel", row.env)
-        if row.status == S.PR_OPEN.value and any(e.event == "apply_started" for e in repo.events(request_id)):
+        marks = {e.event for e in repo.events(request_id)} if row.status == S.PR_OPEN.value else set()
+        if "apply_started" in marks:
             raise Problem.conflict("invalid-transition", f"{request_id}: an apply has started, so the cluster may be ahead of "
                                                          "main; it can no longer be cancelled", state=row.status)
+        if "merge_started" in marks:
+            # The host may have merged, and the cleanup a cancel queues would delete the branch while main holds the change.
+            raise Problem.conflict("invalid-transition", f"{request_id}: its merge was sent to the Git host, so main may hold "
+                                                         "the change; it can no longer be cancelled", state=row.status)
         repo.move(row, E.CANCEL, who.username, actor_is_requester=row.requester_username == who.username,
                   actor_is_operator=c.cfg.roles.is_operator(who, row.env))
         AuditRepo(s).record(who, "request.cancel", request_id, None)
