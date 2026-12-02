@@ -126,7 +126,10 @@ def test_a_serviceaccount_is_created_and_deleted_through_approval_and_git(sa_wor
     r = client.post(f"{BASE}/serviceaccounts?dryRun=true", json=SA, headers=auth(keys, "ola", **OLA))
     assert r.status_code == 200, r.text
     plan = r.json()
-    assert plan["changes"] == {FOLDER + "serviceaccounts.yaml": "added"}
+    # The token issuer's list on the Namespace (#24) names the folder's ServiceAccounts, so it changes in the same request.
+    assert plan["changes"] == {FOLDER + "serviceaccounts.yaml": "added", FOLDER + "namespace.yaml": "changed"}
+    ns_doc = yaml.safe_load(plan["files"][FOLDER + "namespace.yaml"])
+    assert ns_doc["metadata"]["annotations"]["cmapi.net/token-serviceaccounts"] == "payments-deployer"
     assert plan["approval"]["slots"][0]["group"] == "approver-platform"        # dev create: 1, approval in cmapi
     assert git.prs == {} or all(p["state"] == "merged" for p in git.prs.values())
 
@@ -145,7 +148,10 @@ def test_a_serviceaccount_is_created_and_deleted_through_approval_and_git(sa_wor
     # A removal keeps the namespace and its folder: a change, which dev's rules (change: 0) take without an approver.
     gone = deliver(client, ctx, keys, "DELETE", f"{BASE}/serviceaccounts/payments-deployer", approvers=(),
                    headers={"If-Match": etag(client, keys, f"{BASE}/serviceaccounts/payments-deployer")})
-    assert gone["action"] == "remove" and changed(gone) == {FOLDER + "serviceaccounts.yaml": "removed"}
+    assert gone["action"] == "remove" and changed(gone) == {FOLDER + "serviceaccounts.yaml": "removed",
+                                                             FOLDER + "namespace.yaml": "changed"}
+    live_ns = kube.objects[("Namespace", "", "payments-dev")]["metadata"]["annotations"]
+    assert live_ns["cmapi.net/token-serviceaccounts"] == ""
     assert ("ServiceAccount", "payments-dev", "payments-deployer") not in kube.objects
     assert FOLDER + "serviceaccounts.yaml" not in git.branches["main"]
 
@@ -185,7 +191,8 @@ def test_deleting_a_serviceaccount_takes_its_grants_with_it(sa_world):
     r = client.delete(f"{BASE}/serviceaccounts/payments-deployer?dryRun=true",
                       headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)})
     assert r.status_code == 200, r.text
-    assert r.json()["changes"] == {FOLDER + "serviceaccounts.yaml": "removed", FOLDER + "rolebindings.yaml": "removed"}
+    assert r.json()["changes"] == {FOLDER + "serviceaccounts.yaml": "removed", FOLDER + "rolebindings.yaml": "removed",
+                                   FOLDER + "namespace.yaml": "changed"}
 
 
 def test_a_namespace_change_keeps_the_serviceaccounts_and_grants_as_git_holds_them(sa_world):
