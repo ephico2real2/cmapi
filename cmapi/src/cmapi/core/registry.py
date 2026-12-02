@@ -42,7 +42,7 @@ import httpx
 import yaml
 
 from cmapi.core.capacity_ledger import CapacityLedger
-from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeClient, KubeError, WatchCache, list_items
+from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeClient, KubeError, WatchCache, json_object, list_items
 from cmapi.core.clients.nodes import NodeCache
 from cmapi.core.clients.policyreports import ReportCache
 from cmapi.core.clients.redact import order_forms, redact, secret_forms
@@ -458,7 +458,8 @@ class HubImportSource(ImportSource):
         cluster (#421)."""
         path = f"/api/v1/namespaces/{self.namespace}/secrets"
         r = self._request("GET", path, params={"labelSelector": "cmapi.net/secret-type=cluster"})
-        return [_secret(s) for s in list_items(KubeClient._object(r, path, sensitive=True), path, r.status_code)]
+        # The Secrets list holds every import token: its error names no text of the server's.
+        return [_secret(s) for s in list_items(json_object(r, path, None), path, r.status_code)]
 
     def patch_token(self, name: str, version: str, token: str, expires: str) -> None:
         path = f"/api/v1/namespaces/{self.namespace}/secrets/{name}"

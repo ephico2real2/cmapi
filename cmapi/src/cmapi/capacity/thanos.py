@@ -44,7 +44,7 @@ class ThanosQuerier:
         try:
             route = client.get(ROUTE_PATH)
         except (ClusterUnreachable, KubeError, BadResponse) as exc:
-            # KubeClient redacts its token from each of these before it is raised (#420).
+            # KubeClient redacts its token from the whole text of each of these before it is cut and raised (#420, #803).
             raise MetricsUnavailable(f"{cluster_id}: the thanos-querier Route could not be read: {str(exc)[:200]}") from exc
         spec = (route or {}).get("spec")
         host = spec.get("host") if isinstance(spec, dict) else None
