@@ -7,6 +7,7 @@ import {
 import { InnerScrollContainer, Table, Tbody, Td, Th, Thead, Tr } from "@patternfly/react-table";
 import { useId, useRef } from "react";
 import type { ReactElement, ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 const STATUS = { ok: "success", warn: "warning", bad: "danger", info: "info", fail: "danger", pass: "success" } as const;
 type Tone = keyof typeof STATUS;
@@ -289,6 +290,18 @@ export function Code({ label, text }: { label?: ReactNode; text: string }) {
       <CodeBlock><CodeBlockCode className="cp-pre-line">{text}</CodeBlockCode></CodeBlock>
     </div>
   );
+}
+
+/**
+ * Applies a state change and moves the focus to an element that it renders (by id), both before the click that asked for it
+ * returns (#668). A focus put off to the next frame (requestAnimationFrame) lands wherever the person is by then: on a busy
+ * page the next field already has the focus, and the typing goes into the field that the late focus picked.
+ * flushSync "will instruct React to update the DOM synchronously right after the code wrapped in flushSync executes"
+ * (https://react.dev/learn/manipulating-the-dom-with-refs). Call it from an event handler only, never in a render or an Effect.
+ */
+export function focusAfter(update: () => void, id: string): void {
+  flushSync(update);
+  document.getElementById(id)?.focus();
 }
 
 /** A field's helper text. Its `id` is what the field's aria-describedby names, so a screen reader reads it with the field. */

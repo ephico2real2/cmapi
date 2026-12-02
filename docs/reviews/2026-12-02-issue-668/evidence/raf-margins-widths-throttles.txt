@@ -1,0 +1,22 @@
+# Old build (main 5c5b7831), check 479-P9-P11 alone, one view per line, times in ms after the "+ Add annotation" click.
+# 820 and 1440 px at 4x CPU throttle (3 runs, light and dark each):
+820 raf+40 valueFocus+169 valueInput+185
+820 raf+41 valueFocus+178 valueInput+201
+820 raf+41 valueFocus+180 valueInput+198
+820 raf+39 valueFocus+169 valueInput+185
+820 raf+38 valueFocus+167 valueInput+175
+820 raf+39 valueFocus+170 valueInput+186
+1440 raf+42 valueFocus+159 valueInput+167
+1440 raf+41 valueFocus+175 valueInput+188
+1440 raf+41 valueFocus+161 valueInput+177
+1440 raf+42 valueFocus+166 valueInput+175
+1440 raf+41 valueFocus+170 valueInput+185
+1440 raf+39 valueFocus+171 valueInput+187
+# 390 px at 10x and 20x CPU throttle: the throttle slows the page's main thread, so the frame and the fills slow together
+# and the deferred focus stays well before the value field's window.
+10 raf+131 keyInput+280 valueFocus+467 valueInput+491
+10 raf+153 keyInput+291 valueFocus+473 valueInput+514
+10 raf+115 keyInput+255 valueFocus+439 valueInput+462
+10 raf+125 keyInput+261 valueFocus+473 valueInput+496
+20 raf+223 keyInput+659 valueFocus+1110 valueInput+1166
+20 raf+289 keyInput+815 valueFocus+1226 valueInput+1277

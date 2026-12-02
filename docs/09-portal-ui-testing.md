@@ -637,6 +637,50 @@ the mockup checks of portal check 6 leave it out and hold the page to the rest. 
 | After, the same head | `npm test` in `tests/portal/` | exit 0 in 25.1 s |
 | Mutant: "Why it needs approval" (Approvals) and the "Events" title (Workflow) dropped from the demo | `node tests/parity.test.mjs` | exit 1: both missing, in 69 states |
 
+## A focus put off to the next frame took the typing (#668)
+
+Measured on 2026-12-02 on this Mac (load average 9 to 31 from other work), Chromium 156.0.8078.4, against the built portal and
+the stand-ins. Stage: built-mocked. The logs, the timings and the stress harness (never committed) are in
+`docs/reviews/2026-12-02-issue-668/evidence/`.
+
+**What CI showed.** Check 479-P9-P11 waited 8 s for "1 of 50 · 36 of 65536 bytes" after filling annotation 1's key and value,
+and the text never came: main `160bd83` at 390 light (run 45548443361, 2026-11-25), PR #863 at 390 dark (run 46895525341,
+attempt 1, 2026-12-02). #552 had made the read wait; the text never became right, so the wait was not the fault.
+
+**The cause was in the product.** "+ Add" focused the new row's key one frame later: `requestAnimationFrame(() =>
+document.getElementById(…)?.focus())` in `addRow` of both tabs. Playwright's `fill` is two steps: it focuses the field, then
+sends the text to whatever has the focus (`keyboard.insertText`; playwright-core 1.64.1, `_fill` in `lib/coreBundle.js`). A
+frame that comes between those two steps of the value's fill moves the focus back to the key, and the URL goes into the key:
+the key reads `runbook.company.net/urlhttps://wiki.company.net/abc/runbook`, the value stays empty, and the summary says 0
+bytes for good. A person who types just after the click on a busy page meets the same. In 34 timed runs at 390 px and 4x CPU
+throttle, the frame came 41 to 73 ms after the click, and the value's focus-to-text window opened at 157 to 347 ms and lasted
+7 to 19 ms. A DevTools CPU throttle slows the page's main thread, so the frame and the fills slow together (at 20x the frame
+came at 223 to 289 ms and the window at 1110 ms or later); it never landed the frame in the window, and 0 of 90 throttled runs
+failed at the byte summary. That CI's frame was late enough is inferred, not measured: a CI log has no timeline.
+
+**The fix.** `focusAfter(update, id)` in `src/components/ui.tsx` applies the state change with `flushSync` and focuses the
+element at once, inside the click's handler, as react.dev shows for acting on a node that an update has just added: "This will
+instruct React to update the DOM synchronously right after the code wrapped in flushSync executes"
+(https://react.dev/learn/manipulating-the-dom-with-refs, read 2026-12-02). The five deferred focuses go through it: "+ Add" and
+the problem links in both tabs, and "Add missing metadata". The `requestAnimationFrame` left in `onCheck` waits for the section
+to open and moves no focus. The test's read was already web-first (Playwright: "using non-retrying assertions can lead to a
+flaky test", https://playwright.dev/docs/test-assertions, read 2026-12-02); the page itself was wrong.
+
+**The new check "668"** holds the page's frames back, clicks "+ Add annotation" and asserts that the key has the focus when the
+click returns. It then fills the value in the two steps of `fill`, runs the held frames between them, and asserts the focus,
+both fields and the summary. It runs on the New namespace and Namespaces tabs at 390 px.
+
+| Check | How | Before (main 5c5b7831) | After |
+|---|---|---|---|
+| 479-P9-P11, the check alone | 390 px light and dark, 4x CPU throttle (CDP `Emulation.setCPUThrottlingRate`); 50 runs, then 40 with a state dump | 0 of 90 failed at the byte summary; 1 of 90 failed at a later step, filed as #883 | 0 of 50 failed |
+| The new check 668 | `CHECK=668`, main's build with this branch's test | 5 of 5 fail: `the new row's key has the focus when the click returns`; with that assertion taken out, `each text is in its own field` fails with CI's state | 20 of 20 pass |
+| A focus at a fixed delay | the old build, the focus by `setTimeout` at 40 to 300 ms, 3 runs each | 18 of 18 pass: a fixed delay misses the 7 to 19 ms window, so only holding the frames proves the race | not run |
+| Mutants | the three `668:` entries, run one by one (`run-668-mutants.mjs.txt`; the harness stops before any mutant on main, #882) | | 3 of 3 killed by 668 |
+
+The full suites, one at a time: `npm test` in `cmapi-portal-ui/` exit 0 in 1075 s (the portal suite 157 checks, 479-P9-P11
+19.3 s of its 90 s limit, 668 2.0 s; direct 46 of 46; parity 103 states, 16,825 strings, none missing), and `npm test` in
+`tests/portal/` exit 0 in 23 s. Not run on CRC in this change.
+
 ## What testing found
 
 | Found by | Problem | Fix |
@@ -650,6 +694,7 @@ the mockup checks of portal check 6 leave it out and hold the page to the rest. 
 | Installed Chrome | `/favicon.ico` 404 reported as a console error; a dev server hid it | An inline icon |
 | Repeated runs under CPU throttle and API delay | Check 7 read the page in the gap before PatternFly's tab scroll buttons started their transitions (#347); the Quotas pager said the new sort over the old rows (#392) | The check waits for the tab bar at rest; the pager says the shown rows' sort and the table is `aria-busy` |
 | A probe of the pattern worker under a CPU throttle | The first pattern test of a page also timed the worker's start-up, so a cold start past 200 ms marked a plain pattern slow and its errors stopped showing (#508) | The limit starts when the worker starts the test; a separate start limit |
+| A timeline of focus, input and frame events, then the page's frames held back | "+ Add" focused the new key one frame later, so a late frame moved the focus under the next fill and the value went into the key (#668) | The state change is flushed and the focus moved inside the click (`focusAfter`); a check that holds the frames |
 | OB1 run 31 on CRC | A Card clips its overflow (`overflow: auto`), so the type-ahead lists inside cards showed only their first match (#535) | The lists are a Popper in document.body; a check of `elementFromPoint` on every option |
 | Independent review | 17 defects the suites had passed, including forms submitting what the mockup refuses and a footnote about a tick that did not exist | See `docs/reviews/2026-11-05-portal-ui.md` |
 
