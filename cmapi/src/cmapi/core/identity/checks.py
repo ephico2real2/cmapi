@@ -7,8 +7,8 @@
   recorded. identity.requireOnBehalfOf: true makes onBehalfOf mandatory for services again.
 - A user token without the employee_id claim is refused (identity-incomplete) when the instance
   requires it (identity.requireEmployeeId), unless the account holds an automation role
-  (identity.automationRoles, default [cmapi-onboarding]). An AI agent or a script signs in as the service
-  client cmapi-automation, with client credentials. An automation caller may also send onBehalfOf.
+  (identity.automationRoles, default [cmapi-automation], the bot role: #841). An AI agent or a script signs in as the
+  service client cmapi-automation, with client credentials. An automation caller may also send onBehalfOf.
 - Every request records whether it was automated (a service client or an automation account).
 - A request a service client sends records the owners of that client (identity.clientOwners, core/identity/owners.py; #789),
   whom the approval ledger refuses as approvers unless the rule has selfApproval: true. A step of an operation that a

@@ -35,7 +35,7 @@ SERVICE = person("svc-payments-ci", kind="service", client="svc-payments-ci", ro
                  sub="sub-svc-payments-ci")
 # bot-user files for ola as an automation account. Later the same account (the same sub) holds no automation role and is an
 # approver: the ledger still knows it as the submitter.
-BOT_FILING = person("bot-user", roles={"cmapi-onboarding", "cmapi-requester"}, client="cmapi-automation", employee_id=None)
+BOT_FILING = person("bot-user", roles={"cmapi-automation", "cmapi-requester"}, client="cmapi-automation", employee_id=None)
 BOT_DECIDING = person("bot-user", roles={"cmapi-approver"}, groups={LEADS}, client="cmapi-cli")
 AMY = person("amy", roles={"cmapi-approver"}, groups={LEADS})                 # an owner of svc-payments-ci by username
 KIM = person("kim", roles={"cmapi-approver"}, groups={LEADS, PAYMENTS})      # an owner of svc-payments-ci by group
@@ -107,7 +107,7 @@ def test_an_owner_cannot_decide_what_its_client_filed_with_a_token_that_names_no
     user, and `azp` is still the client that sends (Identity.from_claims). Before the fix the request held no clientOwners,
     and each owner's :approve answered 200 (the review of #809)."""
     unnamed = Identity.from_claims({"sub": "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11", "azp": SERVICE.client_id, "resource_access": {
-        stack.AUDIENCE: {"roles": ["cmapi-onboarding", "cmapi-requester"]}}}, stack.AUDIENCE)
+        stack.AUDIENCE: {"roles": ["cmapi-automation", "cmapi-requester"]}}}, stack.AUDIENCE)
     assert (unnamed.kind, unnamed.named) == ("user", False)
     out = as_(stack, unnamed).delete("/api/v1/clusters/OCP_LOCAL/namespaces/payments-dev")
     assert out.status_code == 202, out.text

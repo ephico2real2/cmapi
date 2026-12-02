@@ -23,7 +23,10 @@ class RealmModel:
         self.clients[-1]['clientId'] = 'cmapi-automation'
         self.writes = []
         self.bot = {'id': 'old-bot', 'username': 'bot-user', 'enabled': True, 'credentials': [{'type': 'password', 'value': 'old-password'}]}
-        self.role = False
+        # The audience client's roles and the automation service account's mappings on it: a realm imported before #841
+        # has cmapi-onboarding and no bot role (held=['cmapi-onboarding'] models the account the old import set up).
+        self.audience_roles = [{'id': 'onboard', 'name': 'cmapi-onboarding'}]
+        self.held = []
         self.sa = False
 
     def get(self, path, **kwargs):
@@ -36,13 +39,17 @@ class RealmModel:
                 return [copy.deepcopy(c) for c in self.clients if c['clientId'] == name]
             first = params.get('first', 0)
             return copy.deepcopy(self.clients[first:first + params.get('max', len(self.clients))])
+        if path == '/clients/audience/roles':
+            return copy.deepcopy(self.audience_roles)
         if path.endswith('/roles'):
-            return [{'id': 'onboard', 'name': 'cmapi-onboarding'}]
+            return []
         if path.endswith('/service-account-user'):
             assert self.sa, 'service account was requested before it was enabled'
             return {'id': 'sa'}
+        if path == '/users/sa/role-mappings/clients/audience':
+            return [copy.deepcopy(r) for r in self.audience_roles if r['name'] in self.held]
         if '/role-mappings/clients/' in path:
-            return [{'id': 'onboard', 'name': 'cmapi-onboarding'}] if self.role else []
+            return []
         if path == '/users':
             return [copy.deepcopy(self.bot)] if self.bot else []
         raise AssertionError(path)
@@ -55,8 +62,14 @@ class RealmModel:
             client.update(copy.deepcopy(data))
             if client['clientId'] == 'cmapi-automation' and client['serviceAccountsEnabled']:
                 self.sa = True  # ClientResource.updateClientServiceAccount / ClientManager.enableServiceAccount
-        elif method == 'POST' and '/role-mappings/clients/' in path:
-            self.role = True
+        elif method == 'POST' and path == '/clients/audience/roles':
+            assert data['name'] not in [r['name'] for r in self.audience_roles], 'the role was created twice'
+            self.audience_roles.append({'id': 'bot', **data})
+        elif method == 'POST' and path == '/users/sa/role-mappings/clients/audience':
+            assert all('id' in r for r in data), 'a role mapping names the role by its id'
+            self.held += [r['name'] for r in data]
+        elif method == 'DELETE' and path == '/users/sa/role-mappings/clients/audience':
+            self.held = [n for n in self.held if n not in [r['name'] for r in data]]
         elif method == 'DELETE' and path == '/users/old-bot':
             self.bot = None
         else:
@@ -85,12 +98,35 @@ class SyncSecurityTests(unittest.TestCase):
             count = len(realm.writes)
             rs.no_password_grant(realm)
             rs.service_roles(realm, 'audience')
-        self.assertTrue(realm.sa and realm.role)
+        self.assertTrue(realm.sa)
+        self.assertEqual(realm.held, ['cmapi-automation'])
         self.assertEqual(len(realm.writes), count)
         self.assertNotIn(SECRET, out.getvalue())
         self.assertEqual(realm.clients[0]['secret'], SECRET)
         self.assertEqual(realm.writes[0][0], 'PUT')
         self.assertEqual(realm.writes[0][2]['attributes'], {'keep': 'unchanged'})
+
+    def test_841_a_realm_imported_before_the_bot_role_gets_it_and_onboarding_goes_after(self):
+        """#841. The import runs --override=false, so the old realm has no bot role: the sync creates it, grants it to the
+        automation client's service account, and only then takes cmapi-onboarding back. Run twice, it writes nothing new."""
+        realm = RealmModel()
+        realm.held = ['cmapi-onboarding']
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rs.no_password_grant(realm)
+            rs.service_roles(realm, 'audience')
+            count = len(realm.writes)
+            rs.service_roles(realm, 'audience')
+        self.assertEqual(realm.held, ['cmapi-automation'])
+        self.assertEqual(len(realm.writes), count)
+        steps = [(m, p) for m, p, _ in realm.writes if 'audience' in p]
+        self.assertEqual(steps, [('POST', '/clients/audience/roles'), ('POST', '/users/sa/role-mappings/clients/audience'),
+                                 ('DELETE', '/users/sa/role-mappings/clients/audience')])
+        created = next(d for m, p, d in realm.writes if p == '/clients/audience/roles')
+        self.assertEqual(created['name'], 'cmapi-automation')
+        self.assertIn('bot role cmapi-automation on audience: created', out.getvalue())
+        self.assertIn('cmapi-automation: audience [cmapi-automation] granted, cmapi-onboarding taken back', out.getvalue())
+        self.assertIn('client svc-payments-ci absent: bot role skipped', out.getvalue())
 
     def test_C7_old_bot_is_retired_when_test_user_creation_is_off(self):
         realm = RealmModel()

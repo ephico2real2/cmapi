@@ -17,7 +17,11 @@ from typing import Any, Iterable, Literal, Mapping
 from cmapi.core.errors import Problem
 
 # instance.yaml `identity.automationRoles` when it names none: an account holding one of these is an automation account.
-DEFAULT_AUTOMATION_ROLES = ("cmapi-onboarding",)
+# cmapi-automation is the bot role, granted only to the service accounts of automation clients (#841). It is not
+# cmapi-onboarding, which people hold too: a role that marked its holder as automation took from a person the right to decide,
+# and the rule is that roles only add permissions. Keycloak keeps client roles apart from client IDs, so this role and the
+# client cmapi-automation do not clash (docs/reviews/2026-12-02-issue-841/README.md).
+DEFAULT_AUTOMATION_ROLES = ("cmapi-automation",)
 
 # The name of cmapi's own expire_check, the requester of the delete it opens after an expiry's grace (core/pipeline.py). No
 # token and no directory entry may carry it: a request's requester may cancel it by username (routers/requests.py), and the
@@ -106,6 +110,12 @@ def is_access_token(header: Mapping[str, Any], claims: Mapping[str, Any], *, leg
     header_type, claim_type = str(header.get("typ") or "").lower(), claims.get("typ")
     rfc9068 = header_type in ACCESS_TOKEN_TYPES and claim_type in (None, "Bearer")
     return rfc9068 or (legacy and header_type == "jwt" and claim_type == "Bearer")
+
+
+def automation_roles_of(identity: Mapping[str, Any]) -> tuple[str, ...]:
+    """instance.yaml `identity.automationRoles`, or DEFAULT_AUTOMATION_ROLES when the instance names none. The one reading of
+    the setting: each caller that copied the default once drifted from the constant when it changed (#841)."""
+    return tuple(identity.get("automationRoles", DEFAULT_AUTOMATION_ROLES))
 
 
 def is_automated(who: Identity, automation_roles: Iterable[str] = DEFAULT_AUTOMATION_ROLES) -> bool:

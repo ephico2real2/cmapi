@@ -29,7 +29,7 @@ from sqlalchemy.orm import Session
 
 from cmapi.core.db.models import PolicyRejectionRow
 from cmapi.core.errors import Problem
-from cmapi.core.identity.claims import Identity, is_automated
+from cmapi.core.identity.claims import Identity, automation_roles_of, is_automated
 from cmapi.core.observability import PLAN_REFUSALS, REJECTIONS_UNRECORDED, log
 from cmapi.core.pipeline import CMAPI_REFUSALS
 
@@ -131,7 +131,7 @@ def _store_refusal(c: Any, who: Identity, cluster_id: str, namespace: str, actio
         env = c.registry.get(cluster_id).environment
         if env is None:                       # a cluster with no clusters.yaml entry is refused before any check of the body
             return
-        automation = c.cfg.raw_instance["instance"].get("identity", {}).get("automationRoles", ["cmapi-onboarding"])
+        automation = automation_roles_of(c.cfg.raw_instance["instance"].get("identity", {}))
         with c.db.session() as s:
             RejectionRepo(s).record(stage="plan", outcome="refused", problem=exc.code, cluster_id=cluster_id, env=env,
                                     namespace=namespace, plugin=plugin, action=action, request_id=None,

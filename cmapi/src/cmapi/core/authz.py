@@ -31,9 +31,15 @@ _OPERATE = _REQUEST | {"requests:retry", "adoption:write", "reports:read", "oper
 # permissions a config file may use.
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
     "cmapi-viewer": frozenset(_VIEW),
-    # Create namespaces and follow their requests, nothing else: for onboarding by people or by an
-    # automation client (cmapi-automation, an AI agent). Cannot change or delete a namespace.
+    # Create namespaces and follow their requests, nothing else: for people who onboard. Cannot change or delete a
+    # namespace. An ordinary role: holding it never makes a person an automation account (#841).
     "cmapi-onboarding": frozenset(_ONBOARD),
+    # The bot role (#841): onboarding's permissions, for the service account of an automation client such as
+    # cmapi-automation (an AI agent or a script), never for a person. It is the default identity.automationRoles, so its
+    # holder needs no employee ID, may send onBehalfOf, and decides no request (#811). It lists the permissions rather
+    # than following cmapi-onboarding: a site that narrows onboarding for people in authz-roles.yaml does not narrow its
+    # bots by accident, and `inherits: [cmapi-onboarding]` there makes them follow when a site wants that.
+    "cmapi-automation": frozenset(_ONBOARD),
     "cmapi-requester": frozenset(_REQUEST),
     "cmapi-approver": frozenset(_VIEW | {"requests:approve", "requests:reject"}),
     "cmapi-operator": frozenset(_OPERATE),

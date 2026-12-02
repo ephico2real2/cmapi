@@ -27,8 +27,8 @@ from test_revert_initiator_807 import AMY, SVC_OPERATOR, failed_sync, open_inver
 from test_revert_inverse_policy import deleted
 
 SVC_CLIENT = "svc-payments-ci"
-# requests:retry, and a role of identity.automationRoles (default [cmapi-onboarding]): an automation account, no employee ID
-BOT = dict(roles=["cmapi-operator", "cmapi-onboarding"], employee_id=None, sub="sub-bot")
+# requests:retry, and a role of identity.automationRoles (the bot role cmapi-automation, #841): an automation account, no employee ID
+BOT = dict(roles=["cmapi-operator", "cmapi-automation"], employee_id=None, sub="sub-bot")
 
 
 def seats(ctx, rid: str) -> int:
