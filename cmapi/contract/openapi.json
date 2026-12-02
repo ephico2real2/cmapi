@@ -29198,6 +29198,15 @@
             "content": {
               "application/problem+json": {
                 "examples": {
+                  "identity-incomplete": {
+                    "value": {
+                      "code": "identity-incomplete",
+                      "detail": "The token has no employee_id claim",
+                      "status": 422,
+                      "title": "identity incomplete",
+                      "type": "https://cmapi.ephico2real.com/problems/identity-incomplete"
+                    }
+                  },
                   "validation-failed": {
                     "value": {
                       "code": "validation-failed",
@@ -29213,7 +29222,7 @@
                 }
               }
             },
-            "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+            "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `identity-incomplete`, `validation-failed`."
           },
           "429": {
             "content": {

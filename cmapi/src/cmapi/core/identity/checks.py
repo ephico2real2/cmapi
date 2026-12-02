@@ -15,6 +15,8 @@
   service client started records that client's owners too: the workflow client sends it, and delegation lowers no check.
 - The request that a :revert opens is for the original requester and submitted by the caller of :revert, with the owners of
   its service client (#807; revert_payload, with_initiator): the person who asks for a revert does not approve it alone.
+  The caller is checked at :revert as on its own request, except that it names no person: the request is for the original
+  requester, so requireOnBehalfOf is met (#816). The rules read the caller's automated and client (initiator_facts, #815).
 - Email-valued governed keys (cmapi.net/team-dl) must be an address in one of emailDomains from
   metadata-keys.yaml. Format only: DLs are never looked up.
 """
@@ -154,12 +156,13 @@ def check_team_dl(value: str | None, domains: Iterable[str]) -> None:
 def revert_payload(initiator: Requester) -> dict[str, Any]:
     """The open_revert job's payload (#807): who called :revert, and the owners of its service client as they are now.
 
-    `initiator` is the caller as its own requester, with its client's owners (Pipeline.with_client_owners). Only the stable
-    identifiers travel: the job builds no more than a submitter from them (with_initiator). `by` stays, the display name that
-    a job queued before #807 carries alone."""
+    `initiator` is the caller as its own requester, checked and with its client's owners (Pipeline.revert_initiator). Only the
+    stable identifiers travel, and `automated` as resolve_requester decided it, which the job cannot decide again: it has no
+    roles (#815). The job builds no more than a submitter (with_initiator) and the rules' facts (initiator_facts) from them.
+    `by` stays, the display name that a job queued before #807 carries alone."""
     who = initiator.caller
-    payload: dict[str, Any] = {"by": who.username, "initiator": {"sub": who.sub, "username": who.username,
-                                                                   "kind": who.kind, "clientId": who.client_id}}
+    payload: dict[str, Any] = {"by": who.username, "initiator": {"sub": who.sub, "username": who.username, "kind": who.kind,
+                                                                   "clientId": who.client_id, "automated": initiator.automated}}
     if initiator.client_owners is not None:
         payload["clientOwners"] = initiator.client_owners.record()
     return payload
@@ -183,3 +186,19 @@ def with_initiator(requester: Requester, payload: Mapping[str, Any]) -> Requeste
     caller = Identity(sub=initiator["sub"], username=initiator["username"], kind=initiator["kind"],
                       client_id=initiator["clientId"])
     return replace(requester, caller=caller, client_owners=snapshot)
+
+
+def initiator_facts(payload: Mapping[str, Any]) -> dict[str, Any] | None:
+    """What the approval rules read about the caller of :revert, as on its own revert (#815): its `automated` and its client.
+
+    The job decides the inverse twice with them (`starterApprovalFacts`, ApprovalRules.decide): as the worker sends it, and as
+    the caller's own request, so a rule that adds approvers for a person or for a named client seats them. A job queued by
+    #807's version names the caller without `automated`: a service client is automated, anyone else is decided as a person,
+    which never seats fewer approvers than the caller's own request. A job queued before #807 names no caller: None, and the
+    worker's facts alone decide, as they did."""
+    initiator = payload.get("initiator")
+    if not initiator:
+        return None
+    service = initiator["kind"] == "service"
+    return {"automated": bool(initiator.get("automated", service)),
+            "requesterClient": initiator["clientId"] if service else None}
