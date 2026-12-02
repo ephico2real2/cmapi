@@ -15,9 +15,18 @@ import { Callout, Code, KV, Small } from "../components/ui";
 import { doneOf, excerptOf, NOT_DONE, offersOf, problemText, stepOf } from "./actions";
 import type { ActionKey, Offer } from "./actions";
 
+/**
+ * The action picked, with the request as it was when the person picked it: the request is read again after the answer, and the
+ * dialog keeps describing the call that was confirmed.
+ */
+interface Picked {
+  action: ActionKey;
+  request: ChangeRequest;
+}
+
 /** The Workflow tab's card section: each action, offered as a button or not with the API's reason, as of the request now. */
 export function ActionsOnRequest({ request, me }: { request: ChangeRequest; me: Me }) {
-  const [picked, setPicked] = useState<ActionKey | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
   const offers = offersOf(request, me);
   return (
     <>
@@ -27,12 +36,12 @@ export function ActionsOnRequest({ request, me }: { request: ChangeRequest; me: 
         {offers.map((o) => (
           <ListItem key={o.key} icon={o.offered ? <Icon status="success"><CheckCircleIcon /></Icon> : <Icon><MinusCircleIcon /></Icon>}>
             {o.offered
-              ? <Button variant={o.key === "prune" ? "danger" : "secondary"} size="sm" aria-label={`${o.label} ${request.requestId}`} onClick={() => setPicked(o.key)}>{o.label}</Button>
+              ? <Button variant={o.key === "prune" ? "danger" : "secondary"} size="sm" aria-label={`${o.label} ${request.requestId}`} onClick={() => setPicked({ action: o.key, request })}>{o.label}</Button>
               : <b>{o.label}</b>} <Small>{o.why}</Small>
           </ListItem>
         ))}
       </List>
-      {picked && <ActionDialog action={picked} request={request} me={me} onClose={() => setPicked(null)} />}
+      {picked && <ActionDialog action={picked.action} request={picked.request} me={me} onClose={() => setPicked(null)} />}
     </>
   );
 }
@@ -40,7 +49,7 @@ export function ActionsOnRequest({ request, me }: { request: ChangeRequest; me: 
 /** The Requests tab's row menu (D5): only the actions the person may take now; none, and there is no menu. */
 export function RowActions({ request, me }: { request: ChangeRequest; me: Me }) {
   const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState<ActionKey | null>(null);
+  const [picked, setPicked] = useState<Picked | null>(null);
   const offered: Offer[] = offersOf(request, me).filter((o) => o.offered);
   if (!offered.length) return null;
   return (
@@ -58,11 +67,11 @@ export function RowActions({ request, me }: { request: ChangeRequest; me: Me }) 
       >
         <DropdownList>
           {offered.map((o) => (
-            <DropdownItem key={o.key} value={o.key} isDanger={o.key === "prune"} description={o.why} onClick={() => setPicked(o.key)}>{o.label}</DropdownItem>
+            <DropdownItem key={o.key} value={o.key} isDanger={o.key === "prune"} description={o.why} onClick={() => setPicked({ action: o.key, request })}>{o.label}</DropdownItem>
           ))}
         </DropdownList>
       </Dropdown>
-      {picked && <ActionDialog action={picked} request={request} me={me} onClose={() => setPicked(null)} />}
+      {picked && <ActionDialog action={picked.action} request={picked.request} me={me} onClose={() => setPicked(null)} />}
     </>
   );
 }
