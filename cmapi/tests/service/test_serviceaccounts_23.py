@@ -413,7 +413,7 @@ def test_an_edit_grant_and_the_anyuid_scc_are_audited_end_to_end(sa_world):
     assert r.status_code == 202, r.text
     assert r.json()["approval"]["slots"] == [{"group": "approver-platform", "count": 2,
                                               "reason": "dev create: 1 from approver-platform; SCC anyuid"}]
-    assert "threshold scc == \"anyuid\": +1 approver-platform" in r.json()["approval"]["reasons"]
+    assert "threshold scc == \"anyuid\" and action != \"remove\": +1 approver-platform" in r.json()["approval"]["reasons"]
     anyuid = approve_all(client, ctx, keys, r.json()["requestId"], ("amy", AMY), ("pat", PAT))
     assert anyuid["status"] == "synced", anyuid["events"]
 
@@ -477,3 +477,43 @@ def test_the_reader_may_get_each_role_a_grant_reads_and_no_more(path):
         plural = RESOURCES[kind][0].rsplit("/", 1)[1]
         assert {v for g, r, v in granted if (g, r) == ("rbac.authorization.k8s.io", plural)} == {"get"}, (kind, path)
     assert ("", "serviceaccounts", "list") in granted
+
+
+def test_a_revert_gives_a_grant_back_only_as_a_new_grant_would_be_given(sa_world):
+    """open_revert judged every revert as a namespace's update: in dev (change: 0) the revert of an anyuid removal would have
+    given anyuid back with no approver, and with no check of today's allowlist. It is the scc-grants plugin's now, with the
+    fact scc, so the anyuid rule seats approver-platform; and a grant the allowlist no longer admits is refused."""
+    from sqlalchemy import text
+
+    from cmapi.core.access import Allowlist
+    from cmapi.core.db.models import ChangeRequestRow
+    from test_revert_initiator_807 import AMY as OPERATOR, open_inverse, revert
+
+    client, ctx, git, kube, validator, keys = sa_world
+    with_sa(sa_world)
+    deliver(client, ctx, keys, "POST", f"{BASE}/serviceaccounts/payments-deployer/scc", {"scc": "anyuid"},
+            approvers=(("amy", AMY), ("pat", PAT)))
+    gone = deliver(client, ctx, keys, "DELETE", f"{BASE}/serviceaccounts/payments-deployer/scc/anyuid", approvers=(),
+                   headers={"If-Match": etag(client, keys)})["requestId"]
+    with ctx.db.session() as s:
+        s.execute(text("update change_requests set status='sync_failed' where request_id=:r"), {"r": gone})
+    revert(sa_world, gone, "opal", OPERATOR)
+    child = open_inverse(sa_world, gone)
+    with ctx.db.session() as s:
+        row = s.get(ChangeRequestRow, child)
+        assert (row.plugin, row.action, row.status) == ("scc-grants", "update", "pending_approval"), row.requirement
+        assert row.plan["facts"]["scc"] == "anyuid"
+        assert {slot["group"]: slot["count"] for slot in row.requirement["slots"]} == {"approver-platform": 1}
+
+    # The same revert once anyuid is off the dev allowlist: refused, and the request stays sync_failed.
+    with ctx.db.session() as s:
+        s.execute(text("update change_requests set status='cancelled' where request_id=:r"), {"r": child})
+        s.execute(text("update change_requests set status='sync_failed' where request_id=:r"), {"r": gone})
+    object.__setattr__(ctx.cfg.access, "environments", {"dev": Allowlist(sccs=("nonroot-v2",))})
+    revert(sa_world, gone, "opal", OPERATOR)
+    from cmapi.core.errors import Problem
+    with pytest.raises(Problem) as refused:            # the worker logs it and tries the job again; its transaction is undone
+        run_jobs(ctx, limit=10)
+    assert refused.value.errors == [{"code": "not_allowlisted", "field": "scc", "detail": "SCC anyuid is not on the dev allowlist"}]
+    with ctx.db.session() as s:
+        assert s.get(ChangeRequestRow, gone).status == "sync_failed"

@@ -39,15 +39,15 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | Permission | viewer | onboarding | automation | requester | approver | operator | admin | auditor | approval-relay | Routes today |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `clusters:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
-| `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 11 |
+| `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 16 |
 | `capacity:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
 | `requests:read` | yes | yes | yes | yes | yes | yes | yes | yes | yes | 6 |
 | `namespaces:create` | | yes | yes | yes | | yes | yes | | | 1 |
 | `requests:cancel` | | yes | yes | yes | | yes | yes | | | 1 |
 | `namespaces:write` | | | | yes | | yes | yes | | | 8 |
 | `quotas:write` | | | | yes | | yes | yes | | | 0 |
-| `serviceaccounts:write` | | | | yes | | yes | yes | | | 0 |
-| `grants:write` | | | | yes | | yes | yes | | | 0 |
+| `serviceaccounts:write` | | | | yes | | yes | yes | | | 4 |
+| `grants:write` | | | | yes | | yes | yes | | | 4 |
 | `requests:approve` | | | | | yes | | | | | 1 |
 | `requests:reject` | | | | | yes | | | | | 1 |
 | `requests:retry` | | | | | | yes | yes | | | 2 |
@@ -93,11 +93,13 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | None, no token: the HMAC signature of the Git host | `POST /api/v1/webhooks/git` (#783). No person calls it. The delivery's `X-Hub-Signature-256` must be the HMAC-SHA256 of its body with the secret that the host and the instance share, or the answer is 403 `webhook-signature-invalid`; with no secret configured the receiver is off, 404 `webhook-not-configured`. A bearer token is not read. It takes no rate-limit bucket: it has no caller. A delivery never changes a request; it moves the request's waiting PR check to now (`routers/webhooks.py`, `core/webhooks.py`) |
 | None, with a valid token | `GET /api/v1/me` |
 | `clusters:read` | `GET /api/v1/clusters`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins` |
-| `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers` |
+| `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata` |
 | `capacity:read` | `GET /api/v1/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`POST /api/v1/capacity:place` (its hold also needs `namespaces:create` in the environment, #21) |
 | `requests:read` | `GET /api/v1/policies/rejections`<br>`GET /api/v1/requests`<br>`GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events`<br>`GET /api/v1/requests/{request_id}/approval-status`<br>`GET /api/v1/admin/auto-approval` |
 | `namespaces:create` | `POST /api/v1/clusters/{cluster_id}/namespaces` |
 | `namespaces:write` | `GET /api/v1/clusters/{cluster_id}/adoption/candidates`<br>`GET /api/v1/clusters/{cluster_id}/adoption/skipped`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:extend`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:set`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:makePermanent` |
+| `serviceaccounts:write` | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts`<br>`DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`<br>`PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata` (story #23; checked again in the cluster's environment by the plan, `core/access_plan.py`) |
+| `grants:write` | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants`<br>`DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc`<br>`DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}` (story #23; a grant's subject is always the ServiceAccount of the path, and no route writes a user or a group) |
 | `requests:approve` | `POST /api/v1/requests/{request_id}:approve` |
 | `requests:reject` | `POST /api/v1/requests/{request_id}:reject` |
 | `requests:cancel` | `POST /api/v1/requests/{request_id}:cancel` |
@@ -178,6 +180,8 @@ A role can have a list of environments. The route checks the permission again wh
 | Route group | Where the environment comes from | Source |
 |---|---|---|
 | Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:359`, `:678`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1085`, #762) |
+| Create or remove a ServiceAccount, a grant or an SCC grant, or change a ServiceAccount's metadata (story #23) | The cluster's environment | `cmapi/src/cmapi/core/access_plan.py`, `_plan_access` |
+| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read` |
 | Read the namespaces of a cluster | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/router.py:196`, `:237` |
 | List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:795` |
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:124`, `:137`, `:151` |
@@ -408,7 +412,7 @@ A sample 403, taken from a run of the service suite's app on 2026-11-13. A calle
 
 | Part of the design | State |
 |---|---|
-| Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
+| Routes for quotas, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them. The ServiceAccount, grant and SCC grant routes are built (story #23) |
 | `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
 | The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:440-443`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
 | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |

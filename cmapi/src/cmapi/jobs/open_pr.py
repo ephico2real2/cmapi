@@ -66,6 +66,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     from cmapi.core.identity.checks import Requester, initiator_facts, with_initiator
     from cmapi.core.identity.claims import Identity
     from cmapi.core.pipeline import Plan, CapacityResult, created_day, metadata_of, namespace_doc, utc_today
+    from cmapi.core.access_plan import ACCESS_PLUGINS, restored_access_facts
 
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
@@ -111,14 +112,19 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     if policy.environment != row.env:
         raise Problem.conflict("invalid-transition", f"{row.cluster_id} is in {policy.environment} now, not {row.env} as when "
                                                      f"{row.request_id} was planned: plan the change again")
-    ctx.pipeline.check_plugin_offered("namespaces", row.env)
-    facts = {"plugin": "namespaces", "action": action, "environment": row.env, "namespace": row.namespace,
+    # A revert of a ServiceAccount request is that plugin's (story #23): offered there, and the grants it gives back judged as
+    # new ones, against today's allowlist and by the same facts (restored_access_facts). Every other revert is a namespace's.
+    plugin = row.plugin if row.plugin in ACCESS_PLUGINS else "namespaces"
+    ctx.pipeline.check_plugin_offered(plugin, row.env)
+    facts = {"plugin": plugin, "action": action, "environment": row.env, "namespace": row.namespace,
              "clusterId": row.cluster_id, "team": ctx.cfg.metadata.team_of(labels) or row.team,
              "clusterLabels": dict(policy.labels), "automated": True, "reason": "revert",
              "capacity": "fits", "capacityFresh": True, "warnings": []}
     # As sent, the worker's facts. The caller of :revert as on its own revert: its automated and its client (#815). The rules
     # decide both and the request satisfies both (ApprovalRules.decide), so a rule about a person who starts a change, or
     # about a named client, adds its approvers. Stored with the plan, so the decision that submit takes again is the same.
+    if plugin in ACCESS_PLUGINS:
+        facts.update(restored_access_facts(ctx.cfg.access, row.env, row.namespace, now_files, prev))
     starter = initiator_facts(job.payload or {})
     if starter is not None:
         facts["starterApprovalFacts"] = starter
@@ -155,7 +161,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     requester = Requester(person=person, caller=person, automated=True)
     # Submitted by whoever called :revert, with its client's owners as they were then (#807); a job from before has `by` only.
     requester = with_initiator(requester, job.payload or {})
-    plan = Plan(row.cluster_id, row.namespace, row.env, action, "namespaces", None, files, now_files, changes, requirement,
+    plan = Plan(row.cluster_id, row.namespace, row.env, action, plugin, None, files, now_files, changes, requirement,
                 cap, facts, requester, findings, base_sha, reason="revert", usage=usage, warnings=facts["warnings"],
                 beyond_tier=ctx.pipeline.beyond_view(facts, beyond), hold=hold)
     new = ctx.pipeline.submit(who, plan, repo, jobs, idempotency_key=None, body_fingerprint="revert:" + row.request_id,

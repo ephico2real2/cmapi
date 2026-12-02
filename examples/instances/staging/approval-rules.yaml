@@ -67,7 +67,7 @@ thresholds:
   add: 1
   group: approver-platform
   reason: Expiry beyond limits
-- when: scc == "anyuid"            # an SCC grant of anyuid (story #23; docs/05, "anyuid with platform approval")
+- when: scc == "anyuid" and action != "remove"   # anyuid given, by a grant or a revert (story #23; docs/05)
   add: 1
   group: approver-platform
   reason: SCC anyuid

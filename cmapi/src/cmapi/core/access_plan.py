@@ -27,6 +27,7 @@ from cmapi.core.render.manifests import diff_files, folder
 
 # The plugins of docs/02's module table, each its own name in plugins.yaml and in the approval rules' `plugin` fact.
 SERVICEACCOUNTS, SA_GRANTS, SCC_GRANTS, METADATA = "serviceaccounts", "sa-grants", "scc-grants", "metadata"
+ACCESS_PLUGINS = frozenset({SERVICEACCOUNTS, SA_GRANTS, SCC_GRANTS, METADATA})
 # docs/14: serviceaccounts:write for a ServiceAccount and its metadata, grants:write for a grant of a role or an SCC.
 SA_PERMISSION, GRANT_PERMISSION = "serviceaccounts:write", "grants:write"
 
@@ -332,5 +333,44 @@ def change_metadata(sa: str, labels: Mapping[str, str | None], annotations: Mapp
     return edit
 
 
-__all__ = ["GRANT_PERMISSION", "METADATA", "SA_GRANTS", "SA_PERMISSION", "SCC_GRANTS", "SERVICEACCOUNTS", "change_metadata", "create_grant", "create_scc_grant", "create_service_account",
-           "delete_grant", "delete_scc_grant", "delete_service_account", "managed_service_account", "plan_access"]
+def restored_access_facts(access: Any, env: str, ns: str, current: Mapping[str, str | None],
+                          restored: Mapping[str, str | None]) -> dict[str, Any]:
+    """The facts of a revert of a ServiceAccount request (jobs/open_pr.py, open_revert), which writes back the folder Git held
+    before it: the grants it gives again are judged as a new grant is, against today's allowlist of the environment (a role
+    or an SCC taken off the list since is refused, 422, and the request stays sync_failed), and the rules read the same facts
+    (clusterRoles, scc), so the shipped anyuid rule asks approver-platform again. "The revert is a new request through the
+    same approval rules" (docs/01, the state reverted)."""
+    before, after = AccessFolder.read(current, ns), AccessFolder.read(restored, ns)
+    held = {(b["metadata"]["name"], str(b.get("roleRef"))) for b in before.bindings}
+    added = [b for b in after.bindings if (b["metadata"]["name"], str(b.get("roleRef"))) not in held]
+    allowlist = access.allowlist(env)
+    roles, sccs, errors = [], [], []
+    for b in added:
+        ref = b.get("roleRef") or {}
+        name = str(ref.get("name") or "")
+        if ref.get("kind") == "ClusterRole" and name.startswith(SCC_ROLE_PREFIX):
+            sccs.append(name.removeprefix(SCC_ROLE_PREFIX))
+            if sccs[-1] not in allowlist.sccs:
+                errors.append({"code": "not_allowlisted", "field": "scc", "detail": f"SCC {sccs[-1]} is not on the {env} "
+                                                                                   "allowlist"})
+        elif ref.get("kind") == "ClusterRole":
+            roles.append(name)
+            if name not in allowlist.cluster_roles:
+                errors.append({"code": "not_allowlisted", "field": "name", "detail": f"ClusterRole {name} is not on the {env} "
+                                                                                    "allowlist"})
+    if len(set(sccs)) > 1:
+        # The rules read one SCC (`scc`, a text): a revert that gives back several would be judged on one of them only.
+        errors.append({"code": "several_sccs", "field": "scc", "detail": f"the revert gives back the SCCs {sorted(set(sccs))}: "
+                                                                        "ask for each grant again"})
+    if errors:
+        raise Problem.policy_violation("The revert gives back grants that cannot be judged as new ones", errors)
+    facts: dict[str, Any] = {"clusterRoles": sorted(set(roles))}
+    if sccs:
+        facts["scc"] = sccs[0]
+    return facts
+
+
+__all__ = ["ACCESS_PLUGINS", "GRANT_PERMISSION", "METADATA", "SA_GRANTS", "SA_PERMISSION", "SCC_GRANTS", "SERVICEACCOUNTS",
+           "change_metadata", "create_grant", "create_scc_grant", "create_service_account",
+           "delete_grant", "delete_scc_grant", "delete_service_account", "managed_service_account", "plan_access",
+           "restored_access_facts"]
