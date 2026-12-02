@@ -13,14 +13,16 @@
 - A request a service client sends records the owners of that client (identity.clientOwners, core/identity/owners.py; #789),
   whom the approval ledger refuses as approvers unless the rule has selfApproval: true. A step of an operation that a
   service client started records that client's owners too: the workflow client sends it, and delegation lowers no check.
+- The request that a :revert opens is for the original requester and submitted by the caller of :revert, with the owners of
+  its service client (#807; revert_payload, with_initiator): the person who asks for a revert does not approve it alone.
 - Email-valued governed keys (cmapi.net/team-dl) must be an address in one of emailDomains from
   metadata-keys.yaml. Format only: DLs are never looked up.
 """
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from typing import Iterable
+from dataclasses import dataclass, replace
+from typing import Any, Iterable, Mapping
 
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity, Person, is_reserved
@@ -123,3 +125,37 @@ def check_team_dl(value: str | None, domains: Iterable[str]) -> None:
         raise Problem.unprocessable("invalid-team-dl",
                                     f"{value} is not an address in {sorted(domains)}",
                                     emailDomains=sorted(domains))
+
+
+def revert_payload(initiator: Requester) -> dict[str, Any]:
+    """The open_revert job's payload (#807): who called :revert, and the owners of its service client as they are now.
+
+    `initiator` is the caller as its own requester, with its client's owners (Pipeline.with_client_owners). Only the stable
+    identifiers travel: the job builds no more than a submitter from them (with_initiator). `by` stays, the display name that
+    a job queued before #807 carries alone."""
+    who = initiator.caller
+    payload: dict[str, Any] = {"by": who.username, "initiator": {"sub": who.sub, "username": who.username,
+                                                                   "kind": who.kind, "clientId": who.client_id}}
+    if initiator.client_owners is not None:
+        payload["clientOwners"] = initiator.client_owners.record()
+    return payload
+
+
+def with_initiator(requester: Requester, payload: Mapping[str, Any]) -> Requester:
+    """The inverse request of a revert: for the original requester, submitted by whoever called :revert (#807).
+
+    The initiator is recorded as the submitter (submittedBy, submittedBySub, submittedByClient) and its client's owners as
+    clientOwners, so the approval ledger refuses them under selfApproval: false, as for a request that a tool files for a
+    person (docs/reviews/2026-12-01-issue-807). The original requester stays the requester. A requester who reverts their
+    own request is the requester only, as when they file one. A job queued before #807 has no `initiator` and keeps the
+    earlier reading: the original requester alone."""
+    initiator = payload.get("initiator")
+    if not initiator:
+        return requester
+    owners = payload.get("clientOwners")
+    snapshot = OwnerSnapshot.from_record(owners) if owners else None
+    if initiator["sub"] == requester.sub:
+        return replace(requester, client_owners=snapshot)      # the requester reverts their own: no second party
+    caller = Identity(sub=initiator["sub"], username=initiator["username"], kind=initiator["kind"],
+                      client_id=initiator["clientId"])
+    return replace(requester, caller=caller, client_owners=snapshot)

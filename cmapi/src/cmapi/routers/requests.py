@@ -12,6 +12,7 @@ from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, utcnow
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
+from cmapi.core.identity.checks import Requester, revert_payload
 from cmapi.core.identity.claims import Identity
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
@@ -287,7 +288,18 @@ def revert(request_id: RequestId, who: Identity = Depends(require("requests:retr
             # that is undone (#286, the arbitration's row 15). Until then, :retry.
             raise Problem.conflict("invalid-transition", f"{request_id} was never merged: there is nothing in Git to revert; "
                                                          ":retry applies it again", state=row.status)
+        # The caller is the submitter of the request the revert opens, and its service client's owners are taken now, as when
+        # a client files one (#807): under selfApproval: false neither may approve it. A client whose owners cannot be read is
+        # refused here (503), before anything is recorded.
+        initiator = c.pipeline.with_client_owners(Requester(who, who), warn=who.sub != row.requester_sub)
+        if jobs.enqueue("open_revert", request_id=request_id, cluster_id=row.cluster_id, payload=revert_payload(initiator)) is None:
+            # A revert is queued already (uq_jobs_pending), and its job names one submitter. The same caller asking again gets
+            # the answer of the first call. Anyone else is refused: a 200 would record a revert that this call did not queue,
+            # by a caller the new request does not hold.
+            queued = jobs.pending("open_revert", request_id)
+            if queued is None or ((queued.payload or {}).get("initiator") or {}).get("sub") != who.sub:
+                raise Problem.conflict("invalid-transition", f"A revert of {request_id} is already queued", state=row.status)
+            return request_view(repo, row)
         repo.event(row, "revert_requested", who.username, "")
         AuditRepo(s).record(who, "request.revert", request_id, None)
-        jobs.enqueue("open_revert", request_id=request_id, cluster_id=row.cluster_id, payload={"by": who.username})
         return request_view(repo, row)

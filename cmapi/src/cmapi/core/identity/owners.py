@@ -52,6 +52,11 @@ class OwnerSnapshot:
     def record(self) -> dict[str, Any]:
         return {"client": self.client, "subs": list(self.subs), "groups": list(self.groups)}
 
+    @classmethod
+    def from_record(cls, record: Mapping[str, Any]) -> "OwnerSnapshot":
+        """The snapshot that record() wrote: an open_revert job carries the one taken when :revert was called (#807)."""
+        return cls(record["client"], tuple(record["subs"]), tuple(record["groups"]))
+
 
 class OwnerUnknown(LookupError):
     """identity.clientOwners names a username that the directory does not know, or there is no directory to ask."""
