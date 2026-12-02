@@ -1,0 +1,20 @@
+// Runs the "668:" entries of tests/api/mutants.mjs one by one as the harness does (edit, vite build into dist/, the named
+// checks, restore), because the harness on main stops before its first mutant (#882). Run from cmapi-portal-ui/.
+import { execFileSync, spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const app = process.cwd(), vite = join(app, "node_modules/.bin/vite");
+const text = readFileSync(join(app, "tests/api/mutants.mjs"), "utf8");
+const MUTANTS = eval(text.slice(text.indexOf("const MUTANTS = ") + 16, text.indexOf("\n];\n") + 3)).filter(([what]) => what.startsWith("668:"));
+const run = (checks) => spawnSync(process.execPath, ["tests/api/portal.test.mjs"], { cwd: app, env: { ...process.env, CHECK: checks }, encoding: "utf8" });
+execFileSync(vite, ["build"], { cwd: app, stdio: "ignore" });
+console.log(`baseline: ${run("668").status === 0 ? "passes" : "FAILS"}`);
+for (const [what, file, from, to, , checks] of MUTANTS) {
+  const path = join(app, file), source = readFileSync(path, "utf8");
+  if (source.split(from).length !== 2) { console.log(`STALE ${what}`); continue; }
+  writeFileSync(path, source.replace(from, to));
+  try { execFileSync(vite, ["build"], { cwd: app, stdio: "ignore" }); } finally { writeFileSync(path, source); }
+  const r = run(checks);
+  console.log(`${r.status === 0 ? "SURVIVED" : "killed"} ${what}: ${(r.stderr.match(/AssertionError[^\n]*/) ?? [""])[0]}`);
+}
+execFileSync(vite, ["build"], { cwd: app, stdio: "ignore" });
