@@ -17,16 +17,22 @@ A credential a client sends (`sent_forms`) has one more spelling: form-encoded (
 query string, and as a proxy that echoes a request URL-encodes it. Each of its forms above is removed too.
 
 A text that ends in the start of a form (8 characters or more) loses that start too: a body cut by the server or a proxy.
+
+An HTTP field value has one more spelling (`redact_field_value`, #803): a quoted-pair, a backslash before any character of
+a quoted-string, which every recipient reads as that character (RFC 9110 §5.6.4).
 """
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+import re
+from collections.abc import Callable, Iterable
 from urllib.parse import quote_plus
 
 MASK = "***"                    # as the Git layer's redaction writes it (core/git/oplog.py)
 MIN_SECRET = 8                  # a shorter value is no credential, and replacing it would garble every message
 MIN_PREFIX = 8                  # the shortest trailing start of a form that is removed
+# A backslash and the character it quotes (RFC 9110 §5.6.4). The last backslash of a value that was cut quotes nothing.
+_QUOTED_PAIR = re.compile(r"\\(.?)", re.DOTALL)
 
 
 def order_forms(forms: Iterable[str]) -> tuple[str, ...]:
@@ -78,3 +84,21 @@ def redact(text: str, forms: tuple[str, ...]) -> str:
 def redact_cut(text: str, forms: tuple[str, ...], limit: int) -> str:
     """Redact, then cut to `limit` characters: the order docs/02 "Client rules" sets."""
     return redact(text, forms)[:limit]
+
+
+def redact_field_value(value: str, redact: Callable[[str], str]) -> str:
+    """An HTTP field value without the credential that `redact` removes, also when quoted-pairs spell it. Call it on the
+    whole value, then cut.
+
+    RFC 9110 §5.6.4: "Recipients that process the value of a quoted-string MUST handle a quoted-pair as if it were replaced
+    by the octet following the backslash", and a quoted-pair may hold any visible character. So `exa\\mple` is `example`
+    to every reader of the value, and no form of `secret_forms` matches it. The value is redacted as it was sent. If a
+    backslash is left, it is redacted again with each quoted-pair replaced by its character, and that spelling is returned
+    only when it held the credential: a value without one keeps the spelling the server sent."""
+    safe = redact(value)
+    if "\\" in safe:
+        plain = _QUOTED_PAIR.sub(r"\1", safe)
+        masked = redact(plain)
+        if masked != plain:
+            return masked
+    return safe

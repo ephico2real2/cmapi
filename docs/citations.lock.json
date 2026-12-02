@@ -1228,7 +1228,7 @@
   "        try:",
   "            route = client.get(ROUTE_PATH)",
   "        except (ClusterUnreachable, KubeError, BadResponse) as exc:",
-  "            # KubeClient redacts its token from each of these before it is raised (#420).",
+  "            # KubeClient redacts its token from the whole text of each of these before it is cut and raised (#420, #803).",
   "            raise MetricsUnavailable(f\"{cluster_id}: the thanos-querier Route could not be read: {str(exc)[:200]}\") from exc",
   "        spec = (route or {}).get(\"spec\")",
   "        host = spec.get(\"host\") if isinstance(spec, dict) else None",
@@ -1243,7 +1243,7 @@
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/thanos.py|46-52": [
   "        except (ClusterUnreachable, KubeError, BadResponse) as exc:",
-  "            # KubeClient redacts its token from each of these before it is raised (#420).",
+  "            # KubeClient redacts its token from the whole text of each of these before it is cut and raised (#420, #803).",
   "            raise MetricsUnavailable(f\"{cluster_id}: the thanos-querier Route could not be read: {str(exc)[:200]}\") from exc",
   "        spec = (route or {}).get(\"spec\")",
   "        host = spec.get(\"host\") if isinstance(spec, dict) else None",
@@ -1474,12 +1474,12 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/adoption.py|43-43": [
   "UNADOPTED_KINDS = (\"ServiceAccount\", \"RoleBinding\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|125-127": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|147-149": [
   "        self._monitoring: httpx.Client | None = None    # made on the first monitoring_get (#310)",
   "        self._monitoring_lock = threading.Lock()        # a plan's queries run in parallel: one client, made once",
   "        self._closed = False"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|140-145": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|162-167": [
   "    def close(self) -> None:",
   "        self._client.close()",
   "        with self._monitoring_lock:",
@@ -1487,26 +1487,26 @@
   "            if self._monitoring is not None:",
   "                self._monitoring.close()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|151-154": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|173-176": [
   "        server's tls-server-name, when the import names one, is left out of the trust. The cluster's trust mode holds",
   "        for its Route as for its API (docs/02, \"TLS: one mode per cluster\"): on OpenShift the reader's caData, its",
   "        ServiceAccount's ca.crt, holds the default ingress CA that signs the Route",
   "        (cluster-kube-controller-manager-operator, manageServiceAccountCABundle: \"include the ca bundle needed to"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|160-162": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|182-184": [
   "            require_https(url, \"The Thanos Querier URL\")",
   "        except ValueError as exc:",
   "            raise ClusterUnreachable(f\"{self.cluster_id}: {exc}\") from None"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|167-169": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|189-191": [
   "                verify = self._verify",
   "                if isinstance(self._trust, Trust) and self._trust.server_name and verify is not False:",
   "                    verify = replace(self._trust, server_name=None).verify()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|170-170": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|192-192": [
   "                self._monitoring = httpx.Client(verify=verify, headers={\"Authorization\": self._client.headers[\"Authorization\"]})"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|176-181": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|198-203": [
   "                for chunk in r.iter_bytes():",
   "                    body += chunk",
   "                    if len(body) > MONITORING_MAX_BYTES:",
@@ -1514,17 +1514,17 @@
   "                    if time.monotonic() > deadline:",
   "                        raise ClusterUnreachable(f\"{self.cluster_id}: the Thanos answer took over {timeout:g} seconds\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|185-187": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|207-209": [
   "        except (httpx.HTTPError, httpx.InvalidURL) as exc:",
   "            CLUSTER_CALLS.labels(self.cluster_id, \"error\").inc()",
   "            raise ClusterUnreachable(self.redact(f\"{self.cluster_id}: {type(exc).__name__}: {exc}\")) from exc"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|192-194": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|214-216": [
   "    def redact(self, text: str) -> str:",
   "        \"\"\"`text` without this client's token in any form; the whole text, before anything cuts it (#420).\"\"\"",
   "        return redact(text, self._forms)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|253-260": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|264-271": [
   "    def request_reader_token(self, duration: int) -> tuple[str, str]:",
   "        path = \"/api/v1/namespaces/cmapi-system/serviceaccounts/cmapi-reader/token\"",
   "        r = self._request(\"POST\", path, sensitive=True, json={\"apiVersion\": \"authentication.k8s.io/v1\", \"kind\": \"TokenRequest\",",
@@ -1534,12 +1534,12 @@
   "        body = self._object(r, path, sensitive=True)",
   "        return self._text(body, r, path, \"status\", \"token\"), self._text(body, r, path, \"status\", \"expirationTimestamp\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|262-264": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|273-275": [
   "    def whoami(self) -> str:",
   "        \"\"\"OpenShift's users/~ names the identity; on plain Kubernetes a SelfSubjectReview does.\"\"\"",
   "        path = \"/apis/user.openshift.io/v1/users/~\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|274-284": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|285-295": [
   "    def access_review(self, namespace: str, user: str, groups: list[str], attributes: Mapping[str, str]) -> bool | None:",
   "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
   "",
@@ -1552,7 +1552,7 @@
   "        is unknown, not missing; a yes stands. A refusal is KubeError, an answer without a boolean `status.allowed`",
   "        BadResponse.\"\"\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|274-298": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|285-309": [
   "    def access_review(self, namespace: str, user: str, groups: list[str], attributes: Mapping[str, str]) -> bool | None:",
   "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
   "",
@@ -1579,7 +1579,7 @@
   "            return None",
   "        return allowed"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|300-306": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|311-317": [
   "    def served(self, group_version: str) -> bool:",
   "        \"\"\"Whether the API server serves a group version, from discovery (GET /apis/<group>/<version>).",
   "",
@@ -1588,7 +1588,7 @@
   "        authorization runs before the 404 (measured on CRC, #302 design A).\"\"\"",
   "        r = self._request(\"GET\", f\"/apis/{group_version}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|417-417": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|428-428": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -1658,10 +1658,10 @@
   "QUERY_READ = ({\"verb\": \"get\", \"group\": \"monitoring.coreos.com\", \"resource\": \"prometheuses\", \"subresource\": \"api\", \"name\": \"k8s\"},",
   "              \"get on prometheuses/api k8s (RoleBinding cmapi-reader-metrics-api of Role cluster-monitoring-metrics-api)\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|640-640": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|641-641": [
   "            usage = self._usage_grants(client, st.policy) if self.usage_grants else []"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|646-652": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|647-653": [
   "                cache = WatchCache(client, admit=ledger.admit, dropped=ledger.dropped)",
   "                with self._lock:",
   "                    # Together, under the lock `quota_watch` reads them under: a read never pairs one cache with another's ledger.",
@@ -1675,10 +1675,10 @@
   "# ClusterRoleBinding of cluster-monitoring-view) is not cmapi's and must not hide a missing one of its own (#724).",
   "READER_GROUPS = [\"system:serviceaccounts\", \"system:serviceaccounts:cmapi-system\"]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|702-702": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|703-703": [
   "            client.list(\"Namespace\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|713-741": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|714-742": [
   "    def _usage_grants(client: KubeClient, policy: ClusterPolicy | None) -> list[str]:",
   "        \"\"\"The findings of the reader's own grants for the cluster's Thanos Querier, [] when it holds them (#724).",
   "",
@@ -1709,26 +1709,26 @@
   "            return [USAGE_UNCHECKED + str(exc)[:200]]",
   "        return missing"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|723-724": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|724-725": [
   "            if not client.served(\"monitoring.coreos.com/v1\"):",
   "                return [USAGE_NO_MONITORING]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|727-727": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|728-728": [
   "        reads = [QUERY_READ] if policy and policy.thanos_url else [ROUTE_READ, QUERY_READ]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|732-733": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|733-734": [
   "                if allowed is None:          # the authorizer failed to decide: not a missing grant",
   "                    return [USAGE_UNCHECKED + \"the API server reported an authorization evaluation error\"]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|735-735": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|736-736": [
   "                    missing.append(f\"{USAGE_FINDING}missing grant in {MONITORING_NAMESPACE}: {grant}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|736-738": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|737-739": [
   "        except KubeError as exc:",
   "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
   "            return [USAGE_UNCHECKED + cause]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|739-740": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|740-741": [
   "        except (ClusterUnreachable, BadResponse) as exc:",
   "            return [USAGE_UNCHECKED + str(exc)[:200]]"
  ],
@@ -1739,7 +1739,7 @@
   "USAGE_FIX = (\"Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until \"",
   "             \"then its usage is unavailable.\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|869-875": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|870-876": [
   "    def probe(self, cluster_id: str) -> dict[str, Any]:",
   "        \"\"\"Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock.\"\"\"",
   "        with self._refresh_lock:",
