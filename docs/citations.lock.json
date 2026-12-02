@@ -401,7 +401,7 @@
   "        return None",
   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|375-380": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|378-383": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
   "            op_id = f\"{self.plugin}_{fn.__name__}\"",
@@ -516,7 +516,10 @@
   "                                        \"A person calls as themselves; onBehalfOf is for service clients \"",
   "                                        \"and automation accounts\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|103-112": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|101-101": [
+  "            employee_id=claims.get(\"employee_id\"),"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|114-123": [
   "def is_access_token(header: Mapping[str, Any], claims: Mapping[str, Any], *, legacy: bool = False) -> bool:",
   "    \"\"\"Whether a verified token is an access token: never an ID token or a refresh token (docs/14, step 1).",
   "",
@@ -539,7 +542,7 @@
   "database with the request. Claims come from the cmapi-identity client scope (employee_id,",
   "middle_name) and the standard OIDC claims."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|67-72": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|77-82": [
   "    def record(self) -> dict[str, Any]:",
   "        \"\"\"What change_requests stores about the requester (database only, never Git).\"\"\"",
   "        return {\"sub\": self.sub, \"username\": self.username, \"email\": self.email,",
@@ -547,13 +550,14 @@
   "                \"familyName\": self.family_name, \"employeeId\": self.employee_id,",
   "                \"kind\": self.kind, \"clientId\": self.client_id}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|74-96": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|84-107": [
   "    @classmethod",
   "    def from_claims(cls, claims: Mapping[str, Any], audience: str) -> \"Identity\":",
   "        username = claims.get(\"preferred_username\", claims[\"sub\"])",
   "        service = username.startswith(\"service-account-\")",
-  "        if is_reserved(claims[\"sub\"], username.removeprefix(\"service-account-\")):",
-  "            raise Problem(401, \"unauthenticated\", f\"The identity {EXPIRY_NAME} is cmapi's own and no token may carry it\")",
+  "        reserved = reserved_name(claims[\"sub\"], username.removeprefix(\"service-account-\"))",
+  "        if reserved is not None:",
+  "            raise Problem(401, \"unauthenticated\", f\"The identity {reserved} is cmapi's own and no token may carry it\")",
   "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])",
   "        return cls(",
   "            sub=claims[\"sub\"],",
@@ -572,25 +576,22 @@
   "            named=bool(str(claims.get(\"preferred_username\") or \"\").strip()),",
   "        )"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|76-76": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|86-86": [
   "        username = claims.get(\"preferred_username\", claims[\"sub\"])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|80-80": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|91-91": [
   "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|82-82": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|93-93": [
   "            sub=claims[\"sub\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|86-86": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|97-97": [
   "            email=claims.get(\"email\"),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|87-89": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|98-100": [
   "            given_name=claims.get(\"given_name\"),",
   "            middle_name=claims.get(\"middle_name\"),",
   "            family_name=claims.get(\"family_name\"),"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|90-90": [
-  "            employee_id=claims.get(\"employee_id\"),"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/lifecycle.py|125-125": [
   "        raise Problem.forbidden(\"Only the requester or an operator can cancel\")"
@@ -598,10 +599,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1085-1085": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1110-1110": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|204-211": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|206-213": [
   "    def requester_for(self, who: Identity, on_behalf_of: str | None) -> Requester:",
   "        try:",
   "            requester = resolve_requester(who, on_behalf_of, self.directory, self.identity.get(\"requireEmployeeId\", True),",
@@ -611,28 +612,25 @@
   "            raise directory_unavailable(exc) from exc",
   "        return self.with_client_owners(requester, warn=bool(on_behalf_of))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|359-359": [
-  "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|387-387": [
+  "        direct = system if system is not None else self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|365-365": [
-  "        direct = self.requester_for(who, body.get(\"onBehalfOf\"))"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|379-379": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|401-401": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|678-678": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|703-703": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|795-795": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|820-820": [
   "        self.cfg.roles.require(who, ADOPT_PERMISSION, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|959-959": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|984-984": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|114-114": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|121-121": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|115-115": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|122-122": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|29-31": [
@@ -701,7 +699,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|237-237": [
   "        c.cfg.roles.require(who, \"objects:read\", st.policy.environment)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|62-62": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|63-63": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|48-60": [
@@ -1015,14 +1013,14 @@
   "            log.warning(\"jwks_key_skipped\", kid=str(kid)[:100], error=why, members=sorted(str(m)[:20] for m in k)[:20])",
   "        return keys"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|80-80": [
-  "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])"
- ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|90-90": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|101-101": [
   "            employee_id=claims.get(\"employee_id\"),"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|92-92": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|103-103": [
   "            groups=frozenset(claims.get(\"groups\", [])),"
+ ],
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|91-91": [
+  "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])"
  ],
  "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|222-223": [
   "                  swagger_ui_init_oauth={\"clientId\": \"cmapi-docs\", \"usePkceWithAuthorizationCodeGrant\": True,",
@@ -1232,7 +1230,7 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|467-467": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|67-72": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|77-82": [
   "    def record(self) -> dict[str, Any]:",
   "        \"\"\"What change_requests stores about the requester (database only, never Git).\"\"\"",
   "        return {\"sub\": self.sub, \"username\": self.username, \"email\": self.email,",
@@ -1285,7 +1283,7 @@
   "        seconds.append(math.inf if v == 0 else v)",
   "    return min(seconds)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|87-87": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|91-91": [
   "        measured = usage.cluster(st.cluster_id, idle_days=t.idle_days, ceiling=t.quota_tight_at, at=at)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/thanos.py|101-109": [
@@ -1433,7 +1431,7 @@
   "    if findings:",
   "        raise MetricsUnavailable(f\"{cluster_id}: {'; '.join(findings)}\"[:300])"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|168-176": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|217-225": [
   "NOT_CONFIGURED = \"No usage source is configured on this instance (capacity.yaml usage.source is none), so there is no 14-day usage.\"",
   "",
   "",
@@ -1444,7 +1442,7 @@
   "    def namespace(self, cluster_id: str, namespace: str) -> NamespaceUsage:",
   "        return NamespaceUsage(\"insufficient-data\", NOT_CONFIGURED, None)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|213-230": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|266-283": [
   "    @staticmethod",
   "    def _run(metrics: MetricsSource, cluster_id: str, queries: Mapping[str, str], at: datetime,",
   "             timeout: float) -> dict[str, list[dict[str, Any]]]:",
@@ -1464,7 +1462,7 @@
   "        finally:",
   "            pool.shutdown(wait=False, cancel_futures=True)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|232-254": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|285-307": [
   "    def namespace(self, cluster_id: str, namespace: str) -> NamespaceUsage:",
   "        # The cache's age is the monotonic clock's, so a step of the wall clock never stretches the 10 minutes; `clock` (the",
   "        # wall clock) gives only the instant every query is evaluated at.",
@@ -1489,13 +1487,13 @@
   "            self._cache[(cluster_id, namespace)] = (started, result)",
   "        return result"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|240-243": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|293-296": [
   "            if hit and started - hit[0] < self.cache_seconds:",
   "                if self.check_cached is not None:",
   "                    self.check_cached(cluster_id)",
   "                return hit[1]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|256-264": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|334-342": [
   "    def cluster(self, cluster_id: str, *, idle_days: int, ceiling: float, at: datetime) -> dict[str, NamespaceUsage]:",
   "        \"\"\"Every namespace that any figure names. MetricsUnavailable when a query fails: docs/03, \"A failed or warned query",
   "        gives that cluster's namespaces insufficient-data for the day\"; the sweep writes that.\"\"\"",
@@ -1506,7 +1504,7 @@
   "            answers.update(self._run(self.sweep_metrics, cluster_id, dict(queries[i:i + SWEEP_BATCH]), at, SWEEP_TIMEOUT_SECONDS))",
   "        return _assemble(answers, at)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|307-327": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|413-433": [
   "def usage_source_name(raw: Mapping[str, Any] | None) -> str:",
   "    \"\"\"capacity.yaml `usage.source`, one of SOURCES, `none` when unset. A value of another kind stops the start.\"\"\"",
   "    block = (raw or {}).get(\"usage\") or {}",
@@ -1529,11 +1527,11 @@
   "    live = ThanosQuerier(registry)",
   "    return PromUsage(live, sweep_metrics=ThanosQuerier(registry, SWEEP_TIMEOUT_SECONDS), check_cached=live.check_grants)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|323-324": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|429-430": [
   "    if usage_source_name(raw) == \"none\":",
   "        return NoUsage()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|340-369": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/usage.py|446-475": [
   "def plan_usage(u: NamespaceUsage, old_hard: Mapping[str, str], new_hard: Mapping[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:",
   "    \"\"\"The plan's \"Live usage \u00b7 last 14 days\" (mockups/portal/Main.dc.html, qc.usage) and its approval facts.",
   "",
@@ -1719,7 +1717,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/policyreports.py|38-38": [
   "POLICY_KINDS = (\"ValidatingPolicy\",)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|328-334": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|330-336": [
   "    def workload_counts(self, cluster_id: str, ns: str) -> tuple[int, int]:",
   "        \"\"\"Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0.\"\"\"",
   "        client = self.registry.cache(cluster_id).client",
@@ -1728,7 +1726,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|534-541": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|556-563": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1738,7 +1736,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|758-768": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|783-793": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

@@ -23,10 +23,12 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 | `operation_steps` | One step of a run, or one item of a fan-out step: its phase, its failed attempts, its outputs (a request it opened) and its last error (#26, `0013`) | The scheduler creates and starts each row (`advance`), and the job `operation_step` records what the step did (`run_step`, `core/operations.py`) | The same, and `GET /api/v1/operations/{operation_id}` |
 | `webhook_deliveries` | One delivery of the Git host's webhook, by its delivery ID, with what it did (#783) | `POST /api/v1/webhooks/git` (`core/webhooks.py`, `receive`), in the transaction that moves the request's waiting PR check to now; deleted after 7 days by the job `webhook_prune` | The same route, which finds a delivery ID it received before and does nothing again |
 | `capacity_snapshots` | One scope (the cluster, a zone or a node role) of one cluster's capacity at the end of one snapshot interval (#21; docs/02, "Stored capacity") | The worker job `capacity_snapshot` (`jobs/capacity_snapshot.py`, `capacity/snapshots.py`), every capacity.yaml `snapshotInterval`, and on `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`; it deletes the rows past 13 months | Placement (freshness, zones, the 14-day p95 of use), `GET /api/v1/clusters/{clusterId}/capacity` and `GET /api/v1/capacity` |
+| `recommendations` | One rightsizing recommendation for one namespace: the size it has, the size it should have, what that frees, the evidence and its state (#29; docs/03, "Recommendations and rightsizing"; migration `0016`) | After each complete usage sweep, in its transaction (`recommend_cluster`, `capacity/advice.py`); `:apply` and `:dismiss` (`plugins/capacity/router.py`) and the weekly rightsizing loop (`capacity/rightsizing.py`) move it; deleted after 13 months unless open | `GET .../namespaces/{ns}/analysis`, `GET .../analysis/namespaces`, `GET .../analysis/recommendations`, the weekly loop |
+| `capacity_reports` | One stored report of one kind and period: the weekly rebalance report or the 30-day placement backtest (#29, `0016`) | The worker jobs `capacity_weekly` and `placement_backtest` (`capacity/reports.py`, `ReportRepo.put`); deleted after 13 months | `GET /api/v1/capacity/reports` |
 
 ## Relations
 
-`change_requests` is the centre. Seven tables refer to it with a foreign key on `request_id`: `request_events`, `approvals`, `jobs` (optional), `approval_notifications`, `policy_rejections` (optional), `capacity_reservations` (optional) and `webhook_deliveries` (optional). The other tables, `capacity_snapshots` among them, have no foreign key.
+`change_requests` is the centre. Eight tables refer to it with a foreign key on `request_id`: `request_events`, `approvals`, `jobs` (optional), `approval_notifications`, `policy_rejections` (optional), `capacity_reservations` (optional), `webhook_deliveries` (optional) and `recommendations` (optional, the request that applied it). The other tables, `capacity_snapshots` among them, have no foreign key.
 
 ```text
 change_requests (request_id)
@@ -94,7 +96,7 @@ A changed server default is not compared. To add a column: change the model, wri
 
 ## What the database does not hold
 
-- The names and the employee ID of a requester are in `change_requests.requester` only. They are never written to Git (`cmapi/src/cmapi/core/identity/claims.py:67-72`).
+- The names and the employee ID of a requester are in `change_requests.requester` only. They are never written to Git (`cmapi/src/cmapi/core/identity/claims.py:77-82`).
 - No token, password or client secret is in any table. `jwks_keys` holds public keys.
 - The live state of a namespace is not stored. It comes from the watch cache of each cluster, in the memory of the process.
 - The capacity ledger (the committed CPU and memory of each cluster) has no table. The watch cache builds it in memory as it admits each quota (`cmapi/src/cmapi/core/capacity_ledger.py`, #302). Only the holds of open requests are stored (`capacity_reservations`, #62), since they must outlive a process and be seen by every API pod.
@@ -315,7 +317,7 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0015` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0015`. Tables: 17.
+Migration head: `0016`. Tables: 19.
 
 ### `admin_switches`
 
@@ -407,6 +409,23 @@ Migration head: `0015`. Tables: 17.
 |---|---|---|
 | `audit_events_pkey` | Primary key | `PRIMARY KEY (id)` |
 | `idx_audit_at` | Index | `btree (at)` |
+
+### `capacity_reports`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `kind` | varchar(20) | no |  |
+| `period_end` | date | no |  |
+| `period_start` | date | no |  |
+| `created_at` | timestamptz | no | `now()` |
+| `summary` | jsonb | no |  |
+| `body` | jsonb | no |  |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_report_kind` | Check | `CHECK (((kind)::text = ANY ((ARRAY['rebalance'::character varying, 'placement-backtest'::character varying])::text[])))` |
+| `ck_report_period` | Check | `CHECK ((period_start <= period_end))` |
+| `capacity_reports_pkey` | Primary key | `PRIMARY KEY (kind, period_end)` |
 
 ### `capacity_reservations`
 
@@ -682,6 +701,43 @@ Migration head: `0015`. Tables: 17.
 | `idx_rej_env_first` | Index | `btree (env, first_at, id)` |
 | `idx_rej_last` | Index | `btree (last_at)` |
 | `uq_rej_fingerprint_day` | Unique index | `btree (fingerprint, day)` |
+
+### `recommendations`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `recommendation_id` | uuid | no |  |
+| `cluster_id` | varchar(63) | no |  |
+| `namespace` | varchar(63) | no |  |
+| `environment` | varchar(20) | no |  |
+| `created_on` | date | no |  |
+| `state` | varchar(12) | no | `'open'::character varying` |
+| `direction` | varchar(10) | no |  |
+| `current_size` | jsonb | no |  |
+| `proposed_size` | jsonb | no |  |
+| `freed` | jsonb | no |  |
+| `evidence` | jsonb | no |  |
+| `workloads` | jsonb | yes |  |
+| `opted_in` | boolean | no |  |
+| `request_id` | varchar(40) | yes |  |
+| `state_at` | timestamptz | no | `now()` |
+| `state_by` | varchar(100) | yes |  |
+| `state_by_sub` | varchar(100) | yes |  |
+| `dismissed_reason` | text | yes |  |
+| `dismissed_until` | date | yes |  |
+| `notified_on` | date | yes |  |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_reco_applied` | Check | `CHECK ((((state)::text <> 'applied'::text) OR (request_id IS NOT NULL)))` |
+| `ck_reco_direction` | Check | `CHECK (((direction)::text = ANY ((ARRAY['decrease'::character varying, 'increase'::character varying, 'mixed'::character varying])::text[])))` |
+| `ck_reco_dismissed` | Check | `CHECK ((((state)::text <> 'dismissed'::text) OR ((dismissed_reason IS NOT NULL) AND (dismissed_until IS NOT NULL))))` |
+| `ck_reco_state` | Check | `CHECK (((state)::text = ANY ((ARRAY['open'::character varying, 'applied'::character varying, 'dismissed'::character varying, 'superseded'::character varying, 'expired'::character varying])::text[])))` |
+| `recommendations_request_id_fkey` | Foreign key | `FOREIGN KEY (request_id) REFERENCES change_requests(request_id)` |
+| `recommendations_pkey` | Primary key | `PRIMARY KEY (recommendation_id)` |
+| `idx_reco_cluster_state` | Index | `btree (cluster_id, state)` |
+| `idx_reco_namespace` | Index | `btree (cluster_id, namespace, created_on)` |
+| `uq_reco_open` | Unique index | `btree (cluster_id, namespace) WHERE ((state)::text = 'open'::text)` |
 
 ### `request_events`
 

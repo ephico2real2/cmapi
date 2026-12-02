@@ -42,8 +42,8 @@ RISK = [Verdict("cpu", "quota-tight", "risk", "tight")]
 def test_the_sizing_is_docs03s_p95_and_peak_times_the_headroom_then_the_buffer():
     """CPU requests: p95 0.3 × 1.10 = 0.33, up to 0.25 cores: 0.5. Memory requests: peak 1.5 GiB × 1.10 = 1.65 GiB, up to
     256 MiB: 1.75 GiB. Quota: the larger of those and the requests now (4 cores, 6 GiB) × 1.10, up to whole cores and GiB:
-    4.4 -> 5 cores is a raise, but the requests now (4) bind: max(0.5, 4) × 1.1 = 4.4 -> 5? The quota is 16 cores, so 5 is
-    a decrease of 69%, capped at 50%: 8 cores. Memory: max(1.75, 6) × 1.1 = 6.6 -> 7 GiB, of 32 GiB: capped at 16 GiB."""
+    5 cores and 7 GiB. Against a quota of 16 cores and 32 GiB both are decreases over 50%, so each is capped at half: 8 cores
+    and 16 GiB."""
     p = propose("rnd", RND, WASTE, usage(), {"cpu": 4.0, "memory": 6 * GiB}, {"cpu": 16.0, "memory": 32 * GiB}, "50",
                 quota_changed_recently=False)
     assert isinstance(p, Proposal), p
@@ -84,8 +84,8 @@ def test_a_risk_verdict_stops_every_decrease_and_a_recent_quota_change_stops_eve
 
 
 def test_an_increase_and_anything_in_uat_or_prod_is_advice_only():
-    """quota-tight: requests 7.8 of 8 cores. max(0.5, 7.8) × 1.1 = 8.58 -> 9 cores, a raise of 12.5%: under 20%, so kept;
-    with requests at 8 of 8 × 1.25 (prod's buffer) it is 10, a raise of 25%."""
+    """quota-tight on CPU, a risk: requests at 8 of 8 cores, × prod's buffer 1.25 = 10 cores, a raise of 25%. Memory may not
+    fall while a risk stands, so it stays. A raise always goes to the team: advice only. A decrease in uat is advice only too."""
     p = propose("prod", Sizing(1.30, 1.25), RISK, usage(), {"cpu": 8.0, "memory": 6 * GiB}, {"cpu": 8.0, "memory": 8 * GiB},
                 None, quota_changed_recently=False)
     assert isinstance(p, Proposal) and p.direction == "increase" and p.advice_only

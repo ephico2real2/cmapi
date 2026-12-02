@@ -431,6 +431,58 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola,
              json_body={**other, "placementId": "pl-20260101-00000000"})                                           # 422 not found
 
+    # ---- usage, analysis and rightsizing (#27, #29): payments-dev judged from a stand-in Thanos (usage_fake), its pods requesting
+    # half of its quota and using far less; its quota last changed 40 days ago, past docs/03's 30 quiet days. Then the
+    # capacity history, forecast and check over the snapshot above, and the stored backtest. The recommendation is applied and
+    # another one dismissed at the end of the walk, where the request it opens holds no namespace that a later step changes.
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from sqlalchemy import update
+    from cmapi.capacity.usage import PromUsage
+    from cmapi.core.db.models import ChangeRequestRow
+    from cmapi.core.db.repo import JobRepo
+    from usage_fake import GiB, Fake, FakeMetrics
+
+    def wasteful(ns: str) -> Fake:
+        """Pods requesting 4 cores and 6 GiB of the small tier's 8 and 16, and using 0.3 cores and 1.5 GiB at most."""
+        held_quota = kube.objects[("ResourceQuota", ns, f"{ns}-quota")]
+        held_quota["status"]["used"].update({"requests.cpu": "4", "requests.memory": "6Gi"})
+        with ctx.db.session() as s:
+            s.execute(update(ChangeRequestRow).where(ChangeRequestRow.namespace == ns)
+                      .values(merged_at=_dt.now(_tz.utc) - _td(days=40)))
+        return Fake(cpu=(0.3, 0.3, 0.3, 0.5, None), memory=(GiB, GiB, GiB, 1.5 * GiB, None),
+                    quota={"cpu": (0.5, 0.0, 0.6), "memory": (0.4, 0.0, 0.5)},
+                    pods={"cpu": (4.0, 8.0), "memory": (6 * GiB, 12 * GiB)})
+
+    before = ctx.usage
+    metrics = FakeMetrics({"payments-dev": wasteful("payments-dev")})
+    ctx.registry.cache("CRC")._list("Namespace")
+    ctx.registry.cache("CRC")._list("ResourceQuota")
+    ctx.usage = ctx.pipeline.usage = PromUsage(metrics)
+    swept = rec.call("capacity_run_sweep_now", "POST", "/api/v1/clusters/CRC/analysis/sweeps:run", opal)
+    assert swept.status_code == 202 and "usage_sweep" in run_jobs(ctx), swept.text
+    rec.call("capacity_namespace_usage", "GET", f"{base}/payments-dev/usage?window=14d", ola)
+    rec.call("capacity_namespace_analysis", "GET", f"{base}/payments-dev/analysis", ola)
+    rec.call("capacity_analysis_namespaces", "GET", "/api/v1/clusters/CRC/analysis/namespaces?kind=waste&limit=25", ola)
+    recos = rec.call("capacity_recommendations", "GET", "/api/v1/clusters/CRC/analysis/recommendations?state=open", ola)
+    assert recos.status_code == 200 and recos.json()["items"], recos.text
+    reco_path = f"{base}/payments-dev/recommendations/{recos.json()['items'][0]['id']}"
+    plan_reco = rec.call("capacity_apply_recommendation:dryRun", "POST", f"{reco_path}:apply?dryRun=true", ola,
+                         headers={"If-Match": f'"{etag_of("payments-dev")}"'})
+    assert plan_reco.status_code == 200, plan_reco.text
+    rec.call("capacity_dismiss_recommendation", "POST", f"{reco_path}:dismiss", ola,
+             json_body={"reason": "Month-end batch needs the headroom", "until": "2026-01-01"})                  # 422 past
+    ctx.usage = ctx.pipeline.usage = before
+    check = rec.call("capacity_capacity_check", "POST", "/api/v1/capacity:check", ola,
+                     json_body={"clusterId": "CRC", "tier": "medium"})
+    assert check.status_code == 200, check.text
+    rec.call("capacity_cluster_capacity_history", "GET", "/api/v1/clusters/CRC/capacity/history?scope=cluster&resolution=1h", ola)
+    rec.call("capacity_fleet_capacity_history", "GET", "/api/v1/capacity/history?groupBy=environment&resolution=1d", ola)
+    rec.call("capacity_capacity_forecast", "GET", "/api/v1/capacity/forecast?groupBy=environment", ola)
+    with ctx.db.session() as s:
+        JobRepo(s).enqueue("placement_backtest")
+    assert "placement_backtest" in run_jobs(ctx)
+    rec.call("capacity_capacity_reports", "GET", "/api/v1/capacity/reports?kind=placement-backtest&limit=1", opal)
+
     # ---- a conditional read's If-Match (#590): a tag that is not the answer's is 412, with the current etag
     rec.call("core_metadata_keys", "GET", "/api/v1/metadata-keys", ola, headers={"If-Match": '"stale"'})       # 412
     rec.call("capacity_capacity", "GET", "/api/v1/capacity", ola, headers={"If-Match": '"stale"'})            # 412
@@ -521,6 +573,29 @@ def test_each_operation_has_a_sample_from_a_run(world):
              headers={**delivery, "X-Hub-Signature-256": "sha256=" + "0" * 64})                              # 403 not the body's
     received = rec.call("core_git_webhook", "POST", "/api/v1/webhooks/git", None, content=run, headers=signed)
     assert received.status_code == 200 and received.json()["outcome"] == "ignored", received.text
+
+    # ---- the recommendation applied, the change it opens (#29), and another one dismissed: audit-dev judged the same way
+    ctx.usage = ctx.pipeline.usage = PromUsage(metrics)
+    metrics.namespaces["audit-dev"] = wasteful("audit-dev")
+    ctx.registry.cache("CRC")._list("ResourceQuota")
+    applied = rec.call("capacity_apply_recommendation", "POST", f"{reco_path}:apply", ola, key=True,
+                       headers={"If-Match": f'"{etag_of("payments-dev")}"'},
+                       json_body={"justification": "Agreed with the team"})
+    assert applied.status_code == 202, applied.text
+    rec.call("capacity_apply_recommendation", "POST", f"{reco_path}:apply", ola, key=True,
+             headers={"If-Match": f'"{etag_of("payments-dev")}"'})                                              # 409 not open
+    run_jobs(ctx)                                    # the applied change, delivered
+    resweep = client.post("/api/v1/clusters/CRC/analysis/sweeps:run",
+                          headers={"Authorization": f"Bearer {keys.token('opal', **OPAL)}"})
+    assert resweep.status_code == 202 and "usage_sweep" in run_jobs(ctx), resweep.text
+    other = client.get(f"{base}/audit-dev/analysis", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()
+    assert other["recommendation"] and other["recommendation"]["state"] == "open", other
+    dismissed = rec.call("capacity_dismiss_recommendation", "POST",
+                         f"{base}/audit-dev/recommendations/{other['recommendation']['id']}:dismiss", ola,
+                         json_body={"reason": "Month-end batch needs the headroom",
+                                    "until": (_dt.now(_tz.utc).date() + _td(days=30)).isoformat()})
+    assert dismissed.status_code == 200, dismissed.text
+    ctx.usage = ctx.pipeline.usage = before
 
     data = {"operations": dict(sorted(rec.operations.items())), "problems": dict(sorted(rec.problems.items())),
             "operationProblems": dict(sorted(rec.operation_problems.items()))}

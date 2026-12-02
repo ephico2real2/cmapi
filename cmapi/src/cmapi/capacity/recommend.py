@@ -118,8 +118,8 @@ def propose(env: str, sizing: Sizing, verdicts: list[Verdict], usage: NamespaceU
         basis = f.p95 if r == "cpu" else f.peak
         if basis is None or req is None or quota is None or quota <= 0:
             return Skipped(f"no {r} p95, peak, requests or quota to size from")
-        step = CPU_STEP if r == "cpu" else MEMORY_STEP
-        recommended[r] = ceil_to(basis * sizing.headroom_factor, step)
+        request_step = CPU_STEP if r == "cpu" else MEMORY_STEP
+        recommended[r] = ceil_to(basis * sizing.headroom_factor, request_step)
         target = max(recommended[r], req) * sizing.quota_buffer
         whole = max(1.0 if r == "cpu" else float(GIB), (step or {}).get(r) or 0.0)
         target = ceil_to(target, whole)

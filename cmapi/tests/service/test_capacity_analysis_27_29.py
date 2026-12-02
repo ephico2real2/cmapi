@@ -20,7 +20,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import update
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "core"))
+sys.path.append(str(Path(__file__).resolve().parents[1] / "core"))     # usage_fake; after tests/service, whose test_usage_verdicts_310 is the one meant
 
 from cmapi.capacity.snapshots import SnapshotRepo                         # noqa: E402
 from cmapi.capacity.usage import PromUsage                                # noqa: E402
@@ -29,7 +29,7 @@ from cmapi.core.db.models import (AnalysisSweepRow, CapacityReservationRow, Chan
                                   RecommendationRow)
 from cmapi.core.db.repo import JobRepo                                    # noqa: E402
 from test_flow import NS, OLA, OPAL, auth, run_jobs                       # noqa: E402
-from test_usage_verdicts_310 import ONE, synced_namespace                 # noqa: E402
+from test_usage_verdicts_310 import ONE, relist, synced_namespace         # noqa: E402
 from usage_fake import GiB, Fake, FakeMetrics                             # noqa: E402
 
 RECOS = "/api/v1/clusters/CRC/analysis/recommendations"
@@ -54,7 +54,7 @@ def judged(world, fake: Fake = WASTEFUL, *, analysis: AnalysisSettings | None = 
     synced_namespace(world)
     quota = kube.objects[("ResourceQuota", NAME, f"{NAME}-quota")]
     quota["status"]["used"].update({"requests.cpu": "4", "requests.memory": "6Gi"})
-    ctx.registry.cache("CRC")._list("ResourceQuota")
+    relist(ctx)
     with ctx.db.session() as s:
         s.execute(update(ChangeRequestRow).values(merged_at=datetime.now(timezone.utc) - timedelta(days=40)))
     metrics = FakeMetrics({NAME: fake})
@@ -103,16 +103,15 @@ def test_the_sweep_makes_a_traceable_recommendation_with_docs03s_sizing(world):
     assert a["state"] == "ok" and a["recommendation"]["id"] == reco["id"]
     assert a["headline"]["verdict"] == "requests-oversized" and len(a["verdicts"]) == 2
     assert "workloads" in a["notMeasured"]
-    # A second sweep with the same data keeps it; another proposal supersedes it.
+    # A second sweep with the same data keeps it. Once memory is quota-tight, a risk, no decrease is recommended: "newer data
+    # changed it", so it is superseded and none is open.
     sweep_now(world)
     assert open_reco(world)["id"] == reco["id"]
-    world[1].usage.metrics.namespaces[NAME] = Fake(cpu=(0.3, 0.3, 0.3, 0.5, None), memory=(GiB, GiB, GiB, 3 * GiB, None),
-                                                   quota=WASTEFUL.quota)
-    world[1].usage._cache.clear()
+    world[1].usage.metrics.namespaces[NAME] = Fake(cpu=WASTEFUL.cpu, memory=WASTEFUL.memory,
+                                                   quota={"cpu": (0.5, 0.0, 0.6), "memory": (0.4, 0.5, 0.5)})
     sweep_now(world)
     with world[1].db.session() as s:
-        states = sorted(r.state for r in s.query(RecommendationRow))
-    assert states == ["open", "superseded"]
+        assert [r.state for r in s.query(RecommendationRow)] == ["superseded"]
 
 
 def test_the_list_of_namespaces_is_worst_first_and_filters(world):
@@ -143,7 +142,7 @@ def test_apply_opens_an_ordinary_change_request_and_records_it(world):
     assert client.post(path, headers=headers(world)).status_code == 428, "If-Match, as a PATCH of the namespace"
     plan = client.post(path + "?dryRun=true", headers={**headers(world), "If-Match": f'"{etag}"'})
     assert plan.status_code == 200, plan.text
-    assert plan.json()["action"] == "update"
+    assert "clusters/CRC/namespaces/payments-dev/resourcequota-payments-dev-quota.yaml" in plan.json()["changes"]
     no_key = {k: v for k, v in headers(world, **{"If-Match": f'"{etag}"'}).items() if k != "Idempotency-Key"}
     assert client.post(path, headers=no_key).json()["code"] == "idempotency-key-required"
     key = str(uuid.uuid4())
@@ -153,7 +152,7 @@ def test_apply_opens_an_ordinary_change_request_and_records_it(world):
     with ctx.db.session() as s:
         row = s.get(ChangeRequestRow, request_id)
         assert reco["id"] in row.justification and "requests-oversized" in row.justification
-        assert row.plan["facts"]["quotaIncreasePct"]["requests.cpu"] < 0
+        assert row.plan["facts"]["quotaIncreasePct"] <= 0, "a decrease: no key rises"
     again = client.post(path, headers={**headers(world), "If-Match": f'"{etag}"', "Idempotency-Key": key})
     assert again.status_code == 202 and again.json()["requestId"] == request_id, "a retry with the key is a replay"
     other = client.post(path, headers={**headers(world), "If-Match": f'"{etag}"'})
@@ -342,6 +341,7 @@ def test_missing_usage_is_explicit_on_the_usage_and_analysis_reads(world):
 def test_with_no_usage_source_the_reads_say_so(world):
     client = world[0]
     synced_namespace(world)
+    relist(world[1])
     u = client.get(ONE + "/usage", headers=headers(world)).json()
     assert u["state"] == "insufficient-data" and u["reason"].startswith("No usage source is configured")
     assert client.get(ANALYSIS, headers=headers(world)).json()["state"] == "not-configured"
@@ -412,6 +412,9 @@ def test_the_forecast_needs_30_days_and_then_gives_the_days_to_each_target(world
 def test_the_capacity_check_is_the_plans_own_check_and_changes_nothing(world):
     client, ctx = world[0], world[1]
     synced_namespace(world)
+    relist(ctx)
+    with ctx.db.session() as s:
+        holds = s.query(CapacityReservationRow).count()          # the create's own hold, until its quota is observed
     r = client.post("/api/v1/capacity:check", json={"clusterId": "CRC", "tier": "medium"}, headers=headers(world))
     assert r.status_code == 200, r.text
     body = r.json()
@@ -421,7 +424,7 @@ def test_the_capacity_check_is_the_plans_own_check_and_changes_nothing(world):
                      headers=headers(world)).json()
     assert ns["asked"] == {"cpu": 8000, "memory": 16 * GiB}
     with ctx.db.session() as s:
-        assert s.query(CapacityReservationRow).count() == 0, "a check holds nothing"
+        assert s.query(CapacityReservationRow).count() == holds, "a check holds nothing"
     assert client.post("/api/v1/capacity:check", json={"clusterId": "CRC", "namespace": "nope"},
                        headers=headers(world)).json()["code"] == "object-not-found"
     assert client.post("/api/v1/capacity:check?dryRun=true", json={"clusterId": "CRC"},
@@ -463,6 +466,7 @@ def test_the_placement_backtest_finds_a_breach_and_reports_zero_without_one(worl
 def test_the_weekly_rebalance_report_names_the_cluster_above_target_and_its_candidates(world):
     client, ctx = world[0], world[1]
     synced_namespace(world)
+    relist(ctx)
     store(ctx, [snapshot(datetime.now(timezone.utc) - timedelta(minutes=5), 120.0)])    # 120 / 128 = 0.94, above 0.85
     assert weekly(world) == ["capacity_weekly"]
     report = client.get("/api/v1/capacity/reports?kind=rebalance", headers=headers(world, OPAL, "opal")).json()["items"][0]
