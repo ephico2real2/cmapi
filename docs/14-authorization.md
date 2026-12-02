@@ -181,7 +181,7 @@ A role can have a list of environments. The route checks the permission again wh
 |---|---|---|
 | Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:359`, `:677`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1083`, #762) |
 | Create or remove a ServiceAccount, a grant or an SCC grant, or change a ServiceAccount's metadata (story #23) | The cluster's environment | `cmapi/src/cmapi/core/access_plan.py`, `_plan_access` |
-| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read` |
+| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment; and only a namespace that cmapi manages (its folder is in Git), any other 404 `object-not-found`, since the reader lists every namespace's ServiceAccounts and RoleBindings (the review of #901) | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read`, `_service_accounts` |
 | Read the namespaces of a cluster | The cluster's environment | `cmapi/src/cmapi/plugins/namespaces/router.py:199`, `:240` |
 | List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:57`, `cmapi/src/cmapi/core/pipeline.py:794` |
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:124`, `:137`, `:151` |

@@ -133,6 +133,15 @@ the grants it gives back are judged as new ones (`restored_access_facts`): again
 request stays `sync_failed`), with the facts `clusterRoles` and `scc`. A revert that gives back more than one SCC is refused,
 since the rules read one SCC. The shipped anyuid rule reads `action != "remove"`: removing anyuid needs no platform approver.
 
+Extended by the review of #901 (finding 1): a **namespace** restore gives grants back too, since the revert of a namespace's
+delete writes the whole folder back, its ServiceAccounts and grants with it. So `open_revert` judges the grants of every
+restore, whatever the plugin (`restored_access_facts`): each one that the restore adds is judged as a new grant, against
+today's allowlist and by a **live re-read** of its role (`check_role`, `check_scc`, the same checks a grant takes), and a
+ServiceAccount whose labels or annotations it writes gives `keyClasses` and `sensitiveKeyChanged` as a change of them would
+(finding 3). The ruled choices: a plain grant given back by a namespace restore takes no extra seat beyond the rules' own
+(as an access revert does), and the two fail-closed refusals of a restore (several SCCs; a grant that today's checks refuse)
+stand.
+
 ### D8b. A removal is action `remove`, never `delete`
 
 The lifecycle reads `delete` as a namespace's delete: the whole folder goes and the namespace waits for a prune
@@ -140,11 +149,49 @@ The lifecycle reads `delete` as a namespace's delete: the whole folder goes and 
 `remove`: delivered as a change, its objects pruned in apply mode and read back absent (`plan_read.removed_objects`). The
 approval rules count it as a change (`action_kind`).
 
+### D8c. Reads only for a namespace cmapi manages
+
+The reader lists ServiceAccounts and RoleBindings in every namespace of the cluster. The ServiceAccount reads answer only for
+a namespace whose folder Git holds, as the writes do (`plan_access`); any other is 404 `object-not-found`
+(`plugins/serviceaccounts/router.py`, `_service_accounts`; the review's missed finding B). Without this, `objects:read` in the
+cluster's environment read the access of `kube-system`, the platform's namespaces and other tenants' through these routes.
+
 ### D8. The confirming read compares a ServiceAccount's labels and annotations
 
 `read_plan` compared only the Namespace's metadata (#751). A ServiceAccount's metadata is now a request's own (PATCH and PUT
 `.../metadata`), so its labels and annotations are compared the same way; a key that only the cluster writes, such as
 OpenShift's pull-secret annotation, is not in the plan and is not compared.
+
+## Review and ruling (#901, 2026-12-02)
+
+Reviewer 1 (Codex gpt-6.2-astra) and reviewer 2 (Fable, checking reviewer 1's code) reviewed the PR. Reviewer 1's report and
+patch are `review/reviewer-1-codex.md` and `review/reviewer-1-codex-fix.diff`; reviewer 2's final patch, applied byte for byte
+as commit `dfcbe928`, is `review/reviewer-2-final-fix.diff`. Reviewer 2's report reached the coordinator as its final message
+and is not a file of this folder. The coordinator accepted reviewer 2's rulings:
+
+| Finding | Ruling | As built |
+|---|---|---|
+| 1. A namespace restore gives grants back unjudged | Accepted | D8a: every restore's grants judged, with a live re-read |
+| 2. The inverse copies the whole previous folder | Rejected | A revert restores the folder as it was before the plan, as docs/01 defines it |
+| 3. An SA metadata revert takes the Namespace's key classes | Accepted | `restored_access_facts` gives the ServiceAccounts' `keyClasses` and `sensitiveKeyChanged` |
+| 4. A role name could carry a query or fragment into the URL | Accepted | The name is one path segment (`core/clients/kube.py`) |
+| 5. Recheck the role at delivery | Rejected, recorded as a residual | See "Residual" below |
+| 6. The admin exemption covers all RBAC resources | Accepted | Narrowed to roles and rolebindings: decision 16 as the owner meant it |
+| 7, missed A. A Role or ClusterRole could be applied | Accepted | `core/sync.py` refuses both kinds in apply; `test_apply_write_scope_756` passes again |
+| 8. A live-only binding of the generated name | Accepted | 409 `grant-exists` after a live list of the namespace's RoleBindings (the ruled extra list per grant create) |
+| 9a. An unchanged sibling stamped with the new request ID | Accepted | Written back as Git holds it |
+| 9b, 9c. Mixed-file rewrites, non-canonical file names | Rejected | The access files are the renderer's own; a hand-made layout is out of scope |
+| 10. Unmapped-cluster reads and replay environment re-checks | Rejected here | Filed as #923, for the helpers every plugin shares |
+| 11. Git and live bind different roles under one name | Accepted | Two rows (`_rows` keys on name and role) |
+| Missed B. Reads of namespaces cmapi does not manage | Accepted | D8c |
+| C | Filed as #924 | — |
+
+**Residual (finding 5).** The plan reads the role live and judges it; the RoleBinding is delivered later. A RoleBinding's
+`roleRef` cannot change once made (kubernetes/api release-1.31, `rbac/v1/types.go`, RoleBinding: "RoleRef can reference a
+Role in the current namespace or a ClusterRole in the global namespace. ... This field is immutable", read 2026-12-02), so the
+binding always names the role the plan judged; and widening that role after the plan needs `escalate` on it or holding the
+added permissions (Kubernetes RBAC, "Restrictions on role creation or update"), which is the cluster's own control, not
+cmapi's. A role widened between plan and delivery is not caught by cmapi; the admission policy of #899 is where it would be.
 
 ## Not built here
 

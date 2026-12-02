@@ -348,7 +348,9 @@ and their sources: `docs/reviews/2026-12-02-sa/README.md`):
 `approvals`; and the caller's write in `audit_events` (`serviceaccount.create`, `serviceaccount.delete`, `grant.create`,
 `grant.delete`, `scc-grant.create`, `scc-grant.delete`, `serviceaccount-metadata.patch`, `serviceaccount-metadata.update`,
 target `<cluster>/<namespace>/<serviceaccount>` and the grant). **It does not hold** the ServiceAccounts or the RoleBindings
-themselves, the allowlists (configuration), or any token: a read is live, from the cluster and from Git.
+themselves, the allowlists (configuration), or any token: a read is live, from the cluster and from Git, and only for a
+namespace that cmapi manages (its folder in Git); another namespace's ServiceAccounts are 404 through these routes, though the
+reader could list them (the review of #901).
 
 ## Diagram sources
 
