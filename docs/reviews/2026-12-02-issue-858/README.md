@@ -155,4 +155,24 @@ loop (`drive`). The merge PUT is intercepted at the HTTP client, as reviewer 2's
 | one `merge_started` per head | five attempts at one head write it once |
 | `RECHECK_SECONDS` | the longest backoff step |
 
-RESULTS
+| Run | Result |
+|---|---|
+| `test_merge_unconfirmed_858.py` before the fix: the production code of `fb823b4a` (`origin/main`) with this file | 7 failed, 5 passed |
+| the same on the fix (`ab53a574`) | 12 passed |
+| `test_merge_readback_834_836.py`, `test_pr_base_changed_818.py`, `test_flow.py`, `test_review_e_recovery.py`, `test_delivery_states_review.py` | 28, 13, 20, 23 and 10 passed |
+| `test_git_layer.py`, `test_review_288_f7.py`, `test_review_a_concurrency.py`, `test_review_i_crosscheck.py`, `test_third_pass_fixes.py`, `test_pr40_convergence.py`, `test_second_pass_converged.py`, `test_third_pass_converged.py`, `test_git_webhook_783.py`, `test_api_samples.py` | 89, 1, 13, 12, 31, 9, 17, 18, 20 and 3 passed |
+
+Before the fix, each failure was the defect or the missing mechanism: `failed` where `pr_open` was due, for (5, always) and
+(1, always) in argocd mode (#858); `failed` where the next read adopts the merge, for (5, once) in argocd mode; `:cancel`
+answered 200 (#861); no `merge_started` event; no `RECHECK_SECONDS`. The merge that never happened also ended `failed`
+before the fix, without the read: the test fails there on the missing `merge_recheck`, not on the outcome. The five that
+passed before are the ones whose behaviour this change keeps: the three apply-mode cases (`merge_failed`, then `:retry`
+adopts), a host down before any merge was sent (`failed`), and a cancel before the merge job runs (`cancelled`).
+
+The first version of this change re-checked with a new merge job; `test_merge_readback_834_836.py` measured it at 1 failed,
+27 passed (#838's bound, see "Options rejected"), and the read-only `merge_recheck` replaced it before the commit.
+
+Each file ran alone against PostgreSQL 16 on `127.0.0.1:55432`, on the Mac, with no cluster, the one-minute load under 16.
+Not tested: a real GitHub or Gitea host, kind, CRC, two workers racing a `:cancel` against a merge attempt in real time (the
+test cancels between attempts, where the rolled-back attempt leaves the request), and the full suite, which CI runs.
+docs/02 is a live document and is not edited here: its worker jobs table has no row for `merge_recheck` yet.
