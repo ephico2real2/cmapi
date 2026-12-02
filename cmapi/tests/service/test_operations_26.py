@@ -527,3 +527,21 @@ def test_cancel_during_step_suppresses_its_successor(world, monkeypatch):
         assert worker.result(timeout=10) == ["operation_step"]
     view = get(world, op_id)
     assert view["phase"] == "Stopped" and [row["step"] for row in view["steps"]] == ["list-folders"]
+
+
+def test_reconcile_reports_a_branch_whose_name_is_longer_than_a_step_rows_key(world):
+    """The review of #762: a fan-out item is part of the step row's key, 253 characters, and the item was the branch's name,
+    which is as long as whoever pushed it made it. The INSERT of the row failed ("value too long"), and the engine's pass
+    with it. The item of such a branch is its hash, and the row's inputs and outputs still name the branch."""
+    client, ctx, git, kube, validator, keys = world
+    branch = BRANCH_PREFIX + "CRC/" + "long/" * 60 + "req-20990101-0001"
+    assert len(branch) > 253
+    git.branches[branch] = dict(git.branches["main"])
+    git._sha(branch)
+    op_id = start(world, "reconcile", {}, who=("adam", ADMIN)).json()["operationId"]
+    drive(ctx)
+    view = get(world, op_id, who=("adam", ADMIN))
+    [row] = rows_of(view, "rebuild-requests")
+    assert row["phase"] == "Failed" and row["item"].startswith("branch:") and len(row["item"]) == 71, row
+    assert row["outputs"]["outcome"] == "layout" and row["outputs"]["branch"] == branch
+    assert view["phase"] == "Failed"

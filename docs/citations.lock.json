@@ -498,6 +498,9 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1014-1014": [
+  "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|197-199": [
   "        return resolve_requester(who, on_behalf_of, self.directory, self.identity.get(\"requireEmployeeId\", True),",
   "                                 self.identity.get(\"requireOnBehalfOf\", False),",
@@ -512,17 +515,14 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|310-310": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|614-614": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|609-609": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|731-731": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|726-726": [
   "        self.cfg.roles.require(who, ADOPT_PERMISSION, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|893-893": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|888-888": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|928-928": [
-  "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|114-114": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
@@ -1569,7 +1569,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|470-477": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|465-472": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1579,7 +1579,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|694-704": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|689-699": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

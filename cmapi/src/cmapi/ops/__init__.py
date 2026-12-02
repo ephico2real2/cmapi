@@ -10,6 +10,7 @@ rule 1): the plan, the approval rules and the pull request, as for a person's re
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Callable
 
 from sqlalchemy import select
@@ -247,7 +248,10 @@ def find_unrecorded(sc: StepContext) -> StepResult:
         for branch in sorted(names):
             if ids[branch] not in held:
                 pr = next((p for p in prs if p.branch == branch), None)
-                found.append({"item": branch, "clusterId": cid, "branch": branch, "requestId": ids[branch],
+                # The item is part of the step row's key, 253 characters (operation_steps.item), and a ref name is as long
+                # as its writer made it: a longer one is named by its hash, so the run still reports it (rebuild: layout).
+                item = branch if len(branch) <= 253 else "branch:" + hashlib.sha256(branch.encode()).hexdigest()
+                found.append({"item": item, "clusterId": cid, "branch": branch, "requestId": ids[branch],
                               "pr": pr.number if pr else None, "url": pr.url if pr else None})
     return StepResult.done(unrecorded=found, items=found, count=len(found))
 

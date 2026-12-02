@@ -61,8 +61,8 @@ def fingerprint(body: Mapping[str, Any]) -> str:
     return hashlib.sha256(json.dumps(body, sort_keys=True, default=str).encode()).hexdigest()
 
 
-# What next_id writes: req-YYYYMMDD-NNNN, the number growing past four digits on a day that needs it.
-REQUEST_ID = re.compile(r"req-([0-9]{8})-([0-9]{4,})")
+# What next_id writes: req-YYYYMMDD-NNNN, the number growing past four digits, up to the 40 characters request_id holds.
+REQUEST_ID = re.compile(r"req-([0-9]{8})-([0-9]{4,27})")
 
 
 class RequestRepo:

@@ -64,7 +64,10 @@ def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
                     continue
                 row = rows.get(rid)
                 open_prs = [p for p in prs if p.branch == branch]
-                if row is None and not _merged(ctx, head or next((p.head_sha for p in open_prs), None)):
+                # Each head the two lists gave: the branch's and each open PR's. They are read one after the other, so a
+                # push between them shows two heads, and one that main does not hold is still the only record of a change.
+                heads = {p.head_sha for p in open_prs} | ({head} if head is not None else set())
+                if row is None and not all(_merged(ctx, h) for h in heads):
                     # No row and not in main: after a database restore, the only record of an approved change that has not
                     # merged. docs/01 has the reconcile operation rebuild it from this branch and PR, so nothing here closes
                     # or deletes them (#796); the operation rebuilds the request or reports the branch.

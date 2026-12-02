@@ -4,7 +4,7 @@ docs/01: after a restore "a reconcile job rebuilds requests already in Git (pr_o
 bodies, which carry the request ID and plan hash". A rebuilt row is a request made from text in Git, and anyone who can push
 a branch named cmapi/<cluster>/<requestId> can write that text. Git's author and committer are what the client wrote
 (git-commit(1): "This name has no effect on authentication"), and the bot does not sign its commits, so GitHub's verification
-of them reads "unsigned". Nothing in Git proves who pushed the branch. So the rebuild does two things:
+of them reads "unsigned". Nothing in Git proves who pushed the branch. So the rebuild does three things:
 
 1. It shows that the head has exactly the shape of the bot's commit for this request (`verify`). That means one parent on
    main, the bot's name and email as author and committer with one date, and the trailers the bot writes: this request, this
@@ -16,6 +16,9 @@ of them reads "unsigned". Nothing in Git proves who pushed the branch. So the re
    pending_approval with no approval. Today's rules decide it again with at least one approver, no auto-approval and no
    self-approval (ApprovalRules, the fact `rebuilt`). Once approved it goes on as any request does: push_branch adopts the
    same branch and open_pr the same PR.
+3. It holds the files to what a request can write (Pipeline.check_rebuilt). The plan hash says that the trailer names
+   these files, and nothing about what they are, so they take the checks a request's body takes and must be the files the
+   renderer gives for the values they state. A branch that fails is reported with the outcome `refused`.
 
 The decision record and its sources: docs/reviews/2026-12-01-issue-762/README.md.
 """
@@ -29,6 +32,7 @@ from sqlalchemy.orm import Session
 
 from cmapi.core.db.models import ChangeRequestRow
 from cmapi.core.db.repo import REQUEST_ID, AuditRepo, JobRepo, RequestRepo, fingerprint
+from cmapi.core.errors import Problem
 from cmapi.core.git.base import CommitRecord, HostGitProvider, NotUtf8
 from cmapi.core.git.workspace import TRAILER_PLAN_HASH, TRAILER_REQUEST, request_branch
 from cmapi.core.identity.claims import Identity
@@ -89,6 +93,11 @@ def verify(git: HostGitProvider, record: CommitRecord, *, cluster_id: str, reque
     stated = _one(record, TRAILER_PLAN_HASH)
     if _one(record, TRAILER_REQUEST) != request_id or stated is None or _one(record, TRAILER_INSTANCE) != instance:
         raise foreign(f"its trailers do not name this request, one plan hash and the instance {instance} as the bot's do")
+    named = _one(record, TRAILER_REQUESTER)
+    if not named:
+        # The bot names one requester in every commit (jobs/delivery.py, commit_message). With none, or two, nobody would be
+        # kept from deciding the request as its requester (ApprovalLedger.named_requester).
+        raise foreign(f"its trailers do not name one requester ({TRAILER_REQUESTER}) as the bot's do")
     subject = _SUBJECT.fullmatch(record.subject)
     if subject is None or subject["rid"] != request_id:
         raise foreign(f"its subject {record.subject[:80]!r} is not the bot's for {request_id}")
@@ -139,8 +148,7 @@ def verify(git: HostGitProvider, record: CommitRecord, *, cluster_id: str, reque
     if now != prev:
         raise NotRebuilt("superseded", f"the folder on {git.default_branch} at {main[:8]} changed since the commit's parent: the "
                                        "request would end superseded. Ask for the change again", failed=False)
-    return Proven(ns, action, files, prev, parent, record.sha, stated, _one(record, TRAILER_REQUESTER),
-                  _one(record, TRAILER_APPROVAL))
+    return Proven(ns, action, files, prev, parent, record.sha, stated, named, _one(record, TRAILER_APPROVAL))
 
 
 def rebuild(ctx: Any, s: Session, *, starter: Identity, actor: Identity, cluster_id: str, branch: str, request_id: str,
@@ -166,8 +174,16 @@ def rebuild(ctx: Any, s: Session, *, starter: Identity, actor: Identity, cluster
     evidence = {"branch": branch, "head": proven.head, "base": proven.base,
                 "pr": {"number": pr.number, "url": pr.url} if pr is not None else None,
                 "requester": proven.named_requester, "approval": proven.approval, "operationId": operation_id}
-    plan = ctx.pipeline.plan_rebuild(starter, actor, cluster_id, proven.namespace, action=proven.action, files=proven.files,
-                                     prev=proven.prev, base_sha=proven.base, rebuilt=evidence, session=s)
+    try:
+        plan = ctx.pipeline.plan_rebuild(starter, actor, cluster_id, proven.namespace, action=proven.action,
+                                         request_id=request_id, files=proven.files, prev=proven.prev, base_sha=proven.base,
+                                         rebuilt=evidence, session=s)
+    except Problem as exc:
+        if exc.status >= 500:
+            raise                         # the cluster, the validator or Git did not answer: the step is tried again
+        # What a request for the same change would be refused for today: the same answer at each try, so it is reported.
+        raise NotRebuilt("refused", f"{request_id} is not rebuilt: {branch} is refused as a request for the same change would "
+                                    f"be ({exc.status} {exc.code}: {exc.detail})") from exc
     row = ctx.pipeline.submit(actor, plan, repo, JobRepo(s), idempotency_key=key, body_fingerprint=fingerprint({"operation": key}),
                               justification=f"Rebuilt from {branch} by operation {operation_id} after a database restore",
                               request_id=request_id)
