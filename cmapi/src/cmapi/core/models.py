@@ -731,6 +731,11 @@ class QuotaRow(Api):
                                           "none), so there is no 14-day usage."])
     verdict_day: date | None = Field(description="The UTC day of the sweep that made the verdict; null when none did. A missed "
                                                  "sweep leaves the previous day's verdict", examples=[None])
+    verdict_shadow_until: date | None = Field(
+        default=None, description="While the cluster's usage verdicts are in their shadow period (analysis.yaml `shadowDays`, 30 "
+                                  "days from its first sweep by default; docs/03) and the caller is not a platform lead "
+                                  "(`reports:read`), the day it ends: the verdict is then `insufficient-data` and "
+                                  "`verdictReason` says so. Null otherwise", examples=[None])
 
 
 class QuotaPage(Api):
@@ -1463,3 +1468,366 @@ class MetadataKeysView(Api):
 class PruneConfirm(RequestBody):
     namespace: str = Field(description="Namespace whose delete is awaiting a prune", examples=["payments-dev"])
     cluster_id: str | None = Field(default=None, description="Cluster, when the name is ambiguous", examples=["CRC"])
+
+
+# --------------------------------------------------------------------------- capacity history and forecast (#27)
+
+class HistoryResource(Api):
+    unit: Literal["millicores", "bytes"] = Field(description="The unit of the amounts", examples=["millicores"])
+    capacity: int | None = Field(description="The nodes' `status.capacity`, the bucket's mean", examples=[8000])
+    allocatable: int | None = Field(description="The counted nodes' allocatable, the bucket's mean", examples=[7500])
+    requested: int | None = Field(description="Live pods' requests (Thanos), the bucket's mean; null when not measured",
+                                  examples=[None])
+    limits: int | None = Field(description="Live pods' limits (Thanos), the bucket's mean; null when not measured",
+                               examples=[None])
+    quota_committed: int | None = Field(description="What cmapi's quotas committed, the bucket's mean (cluster scope only)",
+                                        examples=[8000])
+    used_avg: int | None = Field(description="Average use (Thanos), the bucket's mean; null when not measured", examples=[None])
+    used_peak: int | None = Field(description="Peak use (Thanos), the bucket's highest; null when not measured", examples=[None])
+    limit: int | None = Field(description="The size × overcommit that the commitment is measured against: clusters.yaml "
+                                          "simulatedCapacity when set, else the allocatable (cluster scope only)",
+                              examples=[15000])
+    commitment: float | None = Field(description="quotaCommitted ÷ limit (cluster scope only)", examples=[0.5333])
+
+
+class HistoryPoint(Api):
+    at: datetime = Field(description="The start of the bucket (for `interval`, the end of the snapshot's interval)",
+                         examples=["2026-11-26T17:00:00Z"])
+    complete: bool = Field(description="Every snapshot the bucket should hold is there and complete", examples=[True])
+    samples: int = Field(description="The complete snapshots in the bucket", examples=[2])
+    expected: int = Field(description="The snapshots the bucket holds at the snapshot interval", examples=[2])
+    detail: str | None = Field(description="Why the bucket is not complete: a snapshot's own reason, or the count it has",
+                               examples=[None])
+    cpu: HistoryResource | None = Field(description="CPU, in millicores; null when the bucket has no complete snapshot")
+    memory: HistoryResource | None = Field(description="Memory, in bytes; null when the bucket has no complete snapshot")
+    pods: dict[str, int | None] | None = Field(description="`allocatable` and `running`, the bucket's means",
+                                               examples=[{"allocatable": 250, "running": None}])
+    nodes: dict[str, int | None] | None = Field(description="`total`, `schedulable` and `notReady`, the bucket's highest",
+                                                examples=[{"total": 1, "schedulable": 1, "notReady": 0}])
+
+
+class ClusterCapacityHistory(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    env: str = Field(description="Its environment", examples=["dev"])
+    scope: str = Field(description="`cluster`, `zone:<name>` or `role:<worker|infra|master>`", examples=["cluster"])
+    resolution: Literal["interval", "1h", "1d"] = Field(description="The width of each point", examples=["1h"])
+    from_: datetime = Field(alias="from", description="The start of the span", examples=["2026-11-26T00:00:00Z"])
+    to: datetime = Field(description="The end of the span", examples=["2026-11-27T00:00:00Z"])
+    interval_seconds: int = Field(description="capacity.yaml `snapshotInterval` now, in seconds", examples=[1800])
+    points: list[HistoryPoint] = Field(description="The buckets that hold any stored snapshot, oldest first. A bucket with no "
+                                                   "snapshot is not listed: the gap between two points is the missing data")
+
+
+class FleetResource(Api):
+    unit: Literal["millicores", "bytes"] = Field(description="The unit of the amounts", examples=["millicores"])
+    allocatable: int | None = Field(description="The sum over the included clusters", examples=[15000])
+    requested: int | None = Field(description="The sum; null when any included cluster did not measure it", examples=[None])
+    quota_committed: int | None = Field(description="The sum of committed quota", examples=[8000])
+    used_avg: int | None = Field(description="The sum of average use; null when any included cluster did not measure it",
+                                 examples=[None])
+    limit: int | None = Field(description="The sum of each cluster's size × overcommit", examples=[30000])
+    coincident_peak_upper: int | None = Field(description="The sum of the clusters' peaks: an upper bound, since peaks on "
+                                                          "different clusters are rarely at the same time", examples=[None])
+    headroom: int | None = Field(description="The sum of each cluster's limit − committed, each floored at 0", examples=[22000])
+    commitment: float | None = Field(description="Summed committed ÷ summed limit, never an average of ratios",
+                                     examples=[0.2667])
+    utilisation: float | None = Field(description="Summed average use ÷ summed allocatable", examples=[None])
+
+
+class FleetPoint(Api):
+    at: datetime = Field(description="The start of the bucket", examples=["2026-11-26T17:00:00Z"])
+    matching: int = Field(description="The group's clusters", examples=[1])
+    included: int = Field(description="The clusters with a complete snapshot in the bucket", examples=[1])
+    coverage: float = Field(description="included ÷ matching", examples=[1.0])
+    excluded: list[str] = Field(description="The clusters left out of the bucket: no complete snapshot in it", examples=[[]])
+    cpu: FleetResource | None = Field(description="CPU, in millicores; null when no cluster is included")
+    memory: FleetResource | None = Field(description="Memory, in bytes; null when no cluster is included")
+
+
+class FleetGroupHistory(Api):
+    key: dict[str, str | None] = Field(description="The group's value of each `groupBy` key",
+                                       examples=[{"region": "us-central", "environment": "dev"}])
+    name: str = Field(description="The values joined, `—` for a cluster without one", examples=["us-central · dev"])
+    cluster_ids: list[str] = Field(description="The group's clusters", examples=[["CRC"]])
+    points: list[FleetPoint] = Field(description="One per bucket that any of its clusters has a snapshot in, oldest first")
+
+
+class FleetCapacityHistory(Api):
+    group_by: list[str] = Field(description="The keys of the groups", examples=[["region", "environment"]])
+    resolution: Literal["1h", "1d"] = Field(description="The width of each point", examples=["1d"])
+    from_: datetime = Field(alias="from", description="The start of the span", examples=["2026-11-20T00:00:00Z"])
+    to: datetime = Field(description="The end of the span", examples=["2026-11-27T00:00:00Z"])
+    hidden_clusters: int = Field(description="Clusters of environments where the caller lacks capacity:read, left out "
+                                             "unnamed", examples=[0])
+    groups: list[FleetGroupHistory] = Field(description="The groups, by name")
+
+
+class ForecastTarget(Api):
+    warn: float = Field(description="capacity.yaml `targets.<env>.commitment.warn`; the strictest of the group's "
+                                    "environments", examples=[0.85])
+    critical: float = Field(description="capacity.yaml `targets.<env>.commitment.critical`", examples=[0.95])
+
+
+class ForecastResource(Api):
+    commitment_now: float | None = Field(description="The trend's commitment today", examples=[0.61])
+    commitment_slope_per_day: float | None = Field(description="Its change per day", examples=[0.004])
+    request_ratio_now: float | None = Field(description="The trend of requested ÷ allocatable today; null when not measured",
+                                            examples=[None])
+    request_ratio_slope_per_day: float | None = Field(description="Its change per day", examples=[None])
+    days_to_warn: float | None = Field(description="Days until the trend reaches the warn target: 0 when it is there, null "
+                                                   "when it is not rising or there is too little history", examples=[60.0])
+    days_to_critical: float | None = Field(description="The same for the critical target", examples=[85.0])
+    target: ForecastTarget = Field(description="The targets")
+
+
+class ForecastGroup(Api):
+    key: dict[str, str | None] = Field(description="The group's value of each `groupBy` key", examples=[{"environment": "dev"}])
+    name: str = Field(description="The values joined", examples=["dev"])
+    cluster_ids: list[str] = Field(description="The group's clusters", examples=[["CRC"]])
+    state: Literal["ok", "insufficient-history"] = Field(
+        description="`insufficient-history` until 30 days of the last 90 have a complete snapshot of every cluster of the "
+                    "group (docs/02); the figures are then null", examples=["insufficient-history"])
+    history_days: int = Field(description="The days of the last 90 that count", examples=[3])
+    cpu: ForecastResource = Field(description="CPU")
+    memory: ForecastResource = Field(description="Memory")
+
+
+class CapacityForecast(Api):
+    as_of: date = Field(description="The day the trend is read for", examples=["2026-11-27"])
+    window_days: int = Field(description="The days of history the trend is fitted to", examples=[90])
+    min_history_days: int = Field(description="The days needed before a forecast is given", examples=[30])
+    group_by: list[str] = Field(description="The keys of the groups", examples=[["environment"]])
+    hidden_clusters: int = Field(description="Clusters left out because the caller lacks capacity:read there", examples=[0])
+    groups: list[ForecastGroup] = Field(description="The groups, by name")
+
+
+# --------------------------------------------------------------------------- usage and analysis (#27, #29)
+
+class UsageWindowFigures(Api):
+    now: int | None = Field(description="Usage now; null unless `state` is ok", examples=[350])
+    mean: int | None = Field(description="The mean over the window", examples=[300])
+    p95: int | None = Field(description="The 95th percentile over the window, of 5-minute samples", examples=[600])
+    peak: int | None = Field(description="The highest 5-minute sample of the window", examples=[900])
+    requested: int | None = Field(description="The live pods' requests now (Thanos)", examples=[2000])
+    limits: int | None = Field(description="The live pods' limits now (Thanos)", examples=[4000])
+    quota: int | None = Field(description="The binding hard of the unscoped ResourceQuotas, from the API's watch; null with "
+                                          "none", examples=[8000])
+    quota_used: int | None = Field(description="Their `status.used`, from the API's watch", examples=[2000])
+
+
+class NamespaceUsageWindow(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    environment: str = Field(description="The cluster's environment", examples=["dev"])
+    window: Literal["1d", "7d", "14d"] = Field(description="The window read", examples=["14d"])
+    state: Literal["ok", "insufficient-data", "unavailable"] = Field(
+        description="`ok`; `insufficient-data` (no usage source, or under 80% of the window's steps, or no sample); "
+                    "`unavailable` (Thanos did not answer in 10 seconds). The usage figures are null unless ok, never 0",
+        examples=["insufficient-data"])
+    reason: str | None = Field(description="Why the state is not ok, in a sentence", examples=[
+        "No usage source is configured on this instance (capacity.yaml usage.source is none), so there is no 14-day usage."])
+    coverage: float | None = Field(description="Steps with a running pod ÷ the window's five-minute steps", examples=[None])
+    evaluated_at: datetime | None = Field(description="The one instant every query was evaluated at", examples=[None])
+    cpu: UsageWindowFigures = Field(description="CPU, in millicores")
+    memory: UsageWindowFigures = Field(description="Memory, in bytes")
+
+
+class AnalysisVerdict(Api):
+    resource: Literal["cpu", "memory"] = Field(description="The resource", examples=["cpu"])
+    verdict: UsageVerdict = Field(description="The verdict (docs/03, \"Verdicts\")", examples=["requests-oversized"])
+    kind: Literal["ok", "info", "waste", "risk"] = Field(description="What it is", examples=["waste"])
+    reason: str = Field(description="Why, with the numbers and the threshold", examples=[
+        "Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%."])
+    evidence: dict[str, Any] = Field(description="The numbers behind it: window, coverage, p95, peak, mean, requested, quota, "
+                                                 "threshold, environment", examples=[{"window": "14d", "threshold": 0.2}])
+
+
+class VerdictHeadline(Api):
+    verdict: UsageVerdict = Field(description="Its worst risk, else its largest waste", examples=["requests-oversized"])
+    kind: Literal["ok", "info", "waste", "risk"] = Field(description="What it is", examples=["waste"])
+    resources: list[Literal["cpu", "memory"]] = Field(description="The resources it holds for", examples=[["cpu"]])
+    reason: str = Field(description="Why", examples=["Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days"])
+
+
+class RecommendationAmounts(Api):
+    quota: int | None = Field(description="The binding hard (millicores or bytes)", examples=[8000])
+    requested: int | None = Field(description="What the pods request (millicores or bytes)", examples=[4000])
+
+
+class ProposedAmounts(Api):
+    quota: int | None = Field(description="The quota to set (millicores or bytes)", examples=[4000])
+    requests: int | None = Field(description="The requests the workloads should aim for: CPU p95 or memory peak × the "
+                                             "headroom factor (millicores or bytes)", examples=[500])
+
+
+class RecommendationCurrent(Api):
+    cpu: RecommendationAmounts = Field(description="CPU, in millicores")
+    memory: RecommendationAmounts = Field(description="Memory, in bytes")
+    pods: str | None = Field(description="The pods hard, kept as it is", examples=["50"])
+
+
+class RecommendationProposed(Api):
+    tier: str | None = Field(description="The named tier the quota snapped to, within 10%; null for a custom quota",
+                             examples=[None])
+    quota: dict[str, str] = Field(description="The quota to set, as Kubernetes quantities",
+                                  examples=[{"requests.cpu": "4", "requests.memory": "8Gi", "pods": "50"}])
+    cpu: ProposedAmounts = Field(description="CPU, in millicores")
+    memory: ProposedAmounts = Field(description="Memory, in bytes")
+
+
+class FreedAmounts(Api):
+    quota: int | None = Field(description="Quota freed (negative: added)", examples=[4000])
+    nodes: int | None = Field(description="Requests that come back on the nodes once the workloads lower them", examples=[3500])
+
+
+class RecommendationFreed(Api):
+    cpu: FreedAmounts = Field(description="CPU, in millicores")
+    memory: FreedAmounts = Field(description="Memory, in bytes")
+
+
+class Recommendation(Api):
+    id: str = Field(description="The recommendation's ID", examples=["5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a"])
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    environment: str = Field(description="The cluster's environment", examples=["dev"])
+    created_on: date = Field(description="The day of the sweep that made it", examples=["2026-11-27"])
+    expires_on: date = Field(description="Not acted on by this day, it expires and is made again (docs/03)",
+                             examples=["2026-12-11"])
+    state: Literal["open", "applied", "dismissed", "superseded", "expired"] = Field(description="Its state", examples=["open"])
+    direction: Literal["decrease", "increase", "mixed"] = Field(description="What it does to the quota", examples=["decrease"])
+    advice_only: bool = Field(description="Never applied by the weekly loop: uat and prod, and every increase (docs/03)",
+                              examples=[False])
+    opted_in: bool = Field(description="The namespace carried cmapi.net/rightsizing: auto when it was made", examples=[False])
+    current: RecommendationCurrent = Field(description="The size it was made from")
+    proposed: RecommendationProposed = Field(description="The size it proposes")
+    freed: RecommendationFreed = Field(description="What it frees")
+    evidence: dict[str, Any] = Field(description="The verdicts, the window's figures, the factors and the guardrails that "
+                                                 "shaped it", examples=[{"window": "14d", "headroomFactor": 1.1}])
+    workloads: list[dict[str, Any]] | None = Field(description="The workloads holding the most request slack: null, not "
+                                                               "measured by this build", examples=[None])
+    request_id: str | None = Field(description="The change request that applied it", examples=[None])
+    state_at: datetime | None = Field(description="When it reached its state", examples=["2026-11-27T02:00:00Z"])
+    state_by: str | None = Field(description="Who moved it there: a username, or cmapi-rightsizing", examples=[None])
+    dismissed_reason: str | None = Field(description="Why it was dismissed", examples=[None])
+    dismissed_until: date | None = Field(description="Until when; after it, it comes back if the verdict still holds",
+                                         examples=[None])
+    notified_on: date | None = Field(description="The day the weekly loop last sent it to the team DL", examples=[None])
+
+
+AnalysisState = Literal["ok", "shadow", "not-swept", "not-configured", "live"]
+
+
+class NamespaceAnalysis(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    environment: str = Field(description="The cluster's environment", examples=["dev"])
+    team: str | None = Field(description="Its team label", examples=["payments"])
+    state: AnalysisState = Field(
+        description="`ok`: the latest sweep's verdicts; `live`: judged now from Thanos (`live=true`), not stored; `shadow`: "
+                    "the cluster's verdicts are in their shadow period and only platform leads see them; `not-swept`: no "
+                    "sweep has judged it yet; `not-configured`: the instance has no usage source", examples=["not-configured"])
+    reason: str | None = Field(description="Why there are no verdicts, when there are none", examples=[None])
+    day: date | None = Field(description="The UTC day of the sweep", examples=[None])
+    sweep_status: Literal["complete", "partial", "failed"] | None = Field(description="That sweep's status", examples=[None])
+    shadow_until: date | None = Field(description="The end of the cluster's shadow period, while it lasts", examples=[None])
+    headline: VerdictHeadline | None = Field(description="Its worst risk, else its largest waste")
+    verdicts: list[AnalysisVerdict] = Field(description="Every verdict, by resource")
+    recommendation: Recommendation | None = Field(description="The open recommendation, else the newest of any state")
+    not_measured: list[str] = Field(description="What docs/03 names that this build does not measure", examples=[["workloads"]])
+
+
+class AnalysisRow(Api):
+    name: str = Field(description="The namespace", examples=["payments-dev"])
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    team: str | None = Field(description="Its team label", examples=["payments"])
+    verdict: UsageVerdict = Field(description="The headline verdict", examples=["requests-oversized"])
+    kind: Literal["ok", "info", "waste", "risk"] = Field(description="What it is", examples=["waste"])
+    resources: list[Literal["cpu", "memory"]] = Field(description="The resources it holds for", examples=[["cpu"]])
+    reason: str = Field(description="Why", examples=["Pods request 4.00 cores of CPU and use 0.30 cores at p95"])
+    verdicts: list[UsageVerdict] = Field(description="Every verdict of the namespace", examples=[["requests-oversized"]])
+    recommendation_id: str | None = Field(description="Its open recommendation", examples=[None])
+    freed_cpu: int | None = Field(description="The CPU quota its open recommendation frees, in millicores", examples=[None])
+
+
+class AnalysisPage(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    state: Literal["ok", "shadow", "not-swept", "not-configured"] = Field(description="As `NamespaceAnalysis.state`",
+                                                                          examples=["not-configured"])
+    reason: str | None = Field(description="Why there are no rows, when there are none", examples=[None])
+    day: date | None = Field(description="The latest sweep's UTC day", examples=[None])
+    sweep_status: Literal["complete", "partial", "failed"] | None = Field(description="Its status", examples=[None])
+    shadow_until: date | None = Field(description="The end of the shadow period, while it lasts", examples=[None])
+    counts: dict[str, int] = Field(description="Rows per kind over the filters", examples=[{"risk": 0, "waste": 1, "info": 0,
+                                                                                            "ok": 2}])
+    items: list[AnalysisRow] = Field(description="One page, worst first: risk, waste, info, ok, then by name")
+    page: PageInfo = Field(description="Paging")
+
+
+class RecommendationList(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    shadow_until: date | None = Field(description="The end of the shadow period, while it lasts", examples=[None])
+    items: list[Recommendation] = Field(description="Largest freed CPU quota first (docs/03: \"the top 20 by freed "
+                                                    "capacity\")")
+
+
+class DismissBody(RequestBody):
+    reason: str = Field(min_length=1, max_length=500, description="Why the team does not apply it",
+                        examples=["Month-end batch needs the headroom"])
+    until: date = Field(description="Until when: after today and at most 180 days away. After it, the recommendation comes "
+                                    "back if the verdict still holds", examples=["2027-01-15"])
+
+
+class ApplyBody(RequestBody):
+    justification: str | None = Field(default=None, max_length=1000, description="Why, added before the evidence",
+                                      examples=["Agreed with the team"])
+
+
+class SweepRun(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    queued: bool = Field(description="True when a sweep was queued; false when one was already waiting", examples=[True])
+
+
+class CapacityCheckRequest(RequestBody):
+    cluster_id: str = Field(description="The cluster to check", examples=["CRC"])
+    namespace: str | None = Field(default=None, description="An existing namespace whose quota would change: only the "
+                                                            "increase over its quota counts, and its own hold does not",
+                                  examples=[None])
+    tier: str | None = Field(default=None, description="A tier of the cluster's environment (GET /tiers); `small` when "
+                                                       "neither tier nor quota is sent", examples=["medium"])
+    quota: dict[str, str] | None = Field(default=None, description="Custom quota values, with tier `custom`",
+                                         examples=[None])
+
+
+class CapacityCheck(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    environment: str = Field(description="Its environment", examples=["dev"])
+    namespace: str | None = Field(description="The namespace checked, when one was sent", examples=[None])
+    status: Literal["fits", "warn", "exceeded", "unknown"] = Field(
+        description="The plan's own check: `fits`; `warn` (at or above the environment's warn target: an approval reason); "
+                    "`exceeded` (a plan would be 422 capacity-exceeded); `unknown` (no size, or the committed quota is not "
+                    "known: auto-approval waits)", examples=["fits"])
+    fresh: bool = Field(description="The size and the committed quota are current", examples=[True])
+    binding_resource: Literal["cpu", "memory"] | None = Field(description="The resource with the higher commitment",
+                                                              examples=["memory"])
+    commitment: dict[str, float] | None = Field(description="(committed + held + asked) ÷ limit, per resource, after the "
+                                                            "change", examples=[{"cpu": 0.3, "memory": 0.4}])
+    reserved: dict[str, int] | None = Field(description="What open requests and placements hold: millicores and bytes",
+                                            examples=[{"cpu": 0, "memory": 0}])
+    asked: dict[str, int] = Field(description="The increase checked: millicores and bytes", examples=[{"cpu": 4000,
+                                                                                                    "memory": 8589934592}])
+    source: Literal["simulated", "allocatable"] | None = Field(description="The size's basis", examples=["allocatable"])
+    reason: str | None = Field(description="Why the status is unknown", examples=[None])
+
+
+class CapacityReport(Api):
+    period_start: date = Field(description="The first day of the period", examples=["2026-11-20"])
+    period_end: date = Field(description="The last day", examples=["2026-11-27"])
+    created_at: datetime = Field(description="When it was made", examples=["2026-11-27T02:00:00Z"])
+    summary: dict[str, Any] = Field(description="The headline figures", examples=[{"placements": 0, "breaches": 0}])
+    body: dict[str, Any] = Field(description="The rows: the clusters above target and the candidates (rebalance), or one row "
+                                             "per placement (placement-backtest)", examples=[{"placements": []}])
+
+
+class CapacityReports(Api):
+    kind: Literal["rebalance", "placement-backtest"] = Field(description="The kind", examples=["placement-backtest"])
+    items: list[CapacityReport] = Field(description="Newest first")

@@ -93,6 +93,13 @@ ACTIONS: dict[str, str] = {
                            "for 15 minutes and serves one create.",
     "placement-mismatch": "Send the create to the cluster that the placement chose, with the same environment and "
                           "team label (metadata-keys.yaml `teamKey`, `cmapi.net/team` by default), and no more CPU or memory than it holds, or place again for this target.",
+    "recommendation-not-found": "Use an ID from `GET /api/v1/clusters/{clusterId}/analysis/recommendations` or the namespace's "
+                                "analysis, on the same cluster and namespace. While the cluster is in its shadow period only "
+                                "platform leads see its recommendations.",
+    "recommendation-not-open": "Read the namespace's analysis again: the recommendation was applied, dismissed, superseded or "
+                               "expired. The open one, when there is one, is its `recommendation`.",
+    "recommendation-stale": "The namespace's quota changed since the recommendation was made, so it is superseded. The next "
+                            "daily sweep makes a new one if the verdict still holds.",
     "environment-not-served": "Send the request to the instance that serves the environment: `instanceUrl` is its API and "
                               "`portalUrl` its portal. Each is left out when this instance's directory does not name one.",
     "cluster-not-writable": "Choose a cluster that takes writes, or ask the platform team to add this cluster to `clusters.yaml`.",

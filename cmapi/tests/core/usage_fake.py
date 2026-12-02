@@ -23,6 +23,8 @@ class Fake:
     memory: tuple[float | None, ...] = (GiB, GiB, GiB, GiB, None)
     steps: float | None = 4032
     quota: dict[str, tuple[float | None, float | None, float | None]] = field(default_factory=dict)
+    # resource -> (requests, limits) of the live pods now: GET .../usage's instant queries (#27)
+    pods: dict[str, tuple[float | None, float | None]] = field(default_factory=dict)
 
 
 class FakeMetrics:
@@ -49,6 +51,9 @@ class FakeMetrics:
 
     @staticmethod
     def _values(q: str, f: Fake) -> list[tuple[dict[str, str], float | None]]:
+        if "kube_pod_container_resource_" in q:
+            idx = 0 if "kube_pod_container_resource_requests" in q else 1
+            return [({"resource": r}, v[idx]) for r, v in f.pods.items()]
         if "kube_pod_status_phase" in q:
             return [({}, f.steps)]
         if "kube_resourcequota" in q:

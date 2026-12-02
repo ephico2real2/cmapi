@@ -1,0 +1,180 @@
+"""The weekly rightsizing loop (#29; docs/03, "From recommendation to change", step 3), and applying one recommendation.
+
+    "The weekly rightsizing loop applies open rnd and qa decreases for namespaces whose team opted in with the governed label
+    cmapi.net/rightsizing: auto. For everyone else it sends the recommendation to the cmapi.net/team-dl contact." (docs/03)
+    "Automatic decreases require the outstanding product decision before activation" (story #29, third criterion)
+
+So the loop has a switch, analysis.yaml `rightsizing.autoApplyDecreases`, **false by default**, and the owner's decision turns
+it on. While it is false the loop opens no request: every open recommendation of the week goes to its team DL instead, the
+opted-in decreases too, and each says that its namespace opted in. When it is true, an open recommendation is applied by the
+loop only when all of these hold, else it goes to the team DL:
+
+- its cluster's environment is in analysis.yaml `rightsizing.environments` (rnd and qa by default; never uat or prod);
+- its namespace carries cmapi.net/rightsizing: auto now, in the cluster's watch;
+- it lowers quota and raises none, and is not advice-only (docs/03: "An increase always goes to the owning team, never
+  auto-applied"; "prod and uat recommendations are advice only");
+- it was made with no risk verdict (docs/03: "its guards are no risk verdict and at most 50%"; the 50% cap is applied when
+  the recommendation is made, capacity/recommend.py);
+- the cluster is past its shadow period, so teams can see the advice the request carries.
+
+Applied, it is an ordinary quota change request (Pipeline.plan_rightsizing), with the evidence in its justification; the
+approval rules decide it like any other. A rightsizing-decrease auto-approval policy is the owner's to add to
+approval-rules.yaml; none is shipped. Nothing here changes a cluster.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Any, Mapping
+
+from sqlalchemy.orm import Session
+
+from cmapi.capacity.advice import OPT_IN_LABEL, OPT_IN_VALUE, RecommendationRepo
+from cmapi.capacity.recommend import QUOTA_KEYS, RESOURCES, decrease_only
+from cmapi.capacity.sweep import VerdictRepo, shadow_until
+from cmapi.core.channels import notifier_for
+from cmapi.core.db.models import RecommendationRow
+from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, fingerprint
+from cmapi.core.errors import Problem
+from cmapi.core.observability import log
+from cmapi.core.pipeline import RIGHTSIZING_REQUESTER, folder_etag, namespace_doc
+from cmapi.core.render.manifests import objects_of, own_quota
+from cmapi.core.tiers import binding_hard, qty
+
+TEAM_DL = "cmapi.net/team-dl"
+NOTIFY_EVERY_DAYS = 7
+
+
+def body_of(r: RecommendationRow) -> dict[str, Any]:
+    """The namespace change that applies a recommendation: the named tier it snapped to, else the custom quota."""
+    prop = r.proposed_size or {}
+    if prop.get("tier"):
+        return {"tier": prop["tier"]}
+    return {"tier": "custom", "quota": dict(prop.get("quota") or {})}
+
+
+def justification(r: RecommendationRow) -> str:
+    """docs/03: "opens an ordinary quota PATCH through the pipeline, with the evidence (verdict, window, p95, peak,
+    thresholds) in the PR body"."""
+    ev = r.evidence or {}
+    verdicts = "; ".join(f"{v['resource']} {v['verdict']}: {v['reason']}" for v in ev.get("verdicts") or [])
+    figures = ", ".join(f"{res} p95 {f.get('p95')} peak {f.get('peak')}" for res, f in (ev.get("figures") or {}).items())
+    return (f"Rightsizing recommendation {r.recommendation_id} of {r.created_on.isoformat()} ({ev.get('window', '14d')} "
+            f"window, coverage {ev.get('coverage')}): {verdicts}. Figures: {figures}. Headroom factor "
+            f"{ev.get('headroomFactor')}, quota buffer {ev.get('quotaBuffer')}. Guardrails: "
+            f"{'; '.join(ev.get('guardrails') or []) or 'none applied'}.")[:2000]
+
+
+def git_quota(files: Mapping[str, str], ns: str) -> dict[str, Decimal] | None:
+    """The binding requests.cpu and requests.memory of the namespace's own ResourceQuota in Git, in cores and bytes."""
+    hard = ((own_quota(objects_of(files, "ResourceQuota"), ns) or {}).get("spec") or {}).get("hard")
+    if not hard:
+        return None
+    b = binding_hard(hard)
+    return {r: qty(b[QUOTA_KEYS[r]]) for r in RESOURCES if QUOTA_KEYS[r] in b}
+
+
+def stale_reason(r: RecommendationRow, files: Mapping[str, str]) -> str | None:
+    """Why the recommendation no longer fits what Git holds: the quota it was made from moved, or the namespace is gone."""
+    if namespace_doc(files) is None:
+        return f"{r.namespace} is no longer managed in Git"
+    now = git_quota(files, r.namespace)
+    made = (r.current_size or {}).get("quota") or {}
+    for res in RESOURCES:
+        was = made.get(QUOTA_KEYS[res])
+        if now is None or res not in now or was is None or abs(float(now[res]) - float(was)) > 1e-6:
+            return (f"the quota in Git is not the one the recommendation was made from: {QUOTA_KEYS[res]} "
+                    f"{'none' if now is None or res not in now else now[res]} now, {was} then")
+    return None
+
+
+def risk_free(r: RecommendationRow) -> bool:
+    return not any(v.get("kind") == "risk" for v in (r.evidence or {}).get("verdicts") or [])
+
+
+def facts_of(r: RecommendationRow) -> dict[str, Any]:
+    """What the approval rules can read of a rightsizing request, beside the plan's own facts (docs/03: "A
+    rightsizing-decrease auto-approval policy covers rnd and qa decreases only; its guards are no risk verdict and at most
+    50%")."""
+    return {"rightsizing": True, "rightsizingDirection": r.direction, "rightsizingRiskVerdict": not risk_free(r),
+            "recommendationId": str(r.recommendation_id)}
+
+
+def loop(ctx: Any, session: Session, today: date | None = None) -> dict[str, int]:
+    """One weekly run over the open recommendations of this instance's connected clusters. Returns its counts."""
+    today = today or datetime.now(timezone.utc).date()
+    counts = {"applied": 0, "superseded": 0, "notified": 0, "skipped": 0, "failed": 0}
+    first = VerdictRepo(session).first_days()
+    notifier = notifier_for(ctx)
+    repo = RecommendationRepo(session)
+    states = {st.cluster_id: st for st in ctx.registry.connected() if st.environment in ctx.cfg.allowed_environments}
+    for r in repo.open_of_states(["open"]):
+        st = states.get(r.cluster_id)
+        if st is None or st.cache is None:
+            counts["skipped"] += 1
+            continue
+        if shadow_until(first.get(r.cluster_id), ctx.analysis.shadow_days, today) is not None:
+            counts["skipped"] += 1                   # teams do not see it yet: nothing is sent, nothing is opened
+            continue
+        ns = st.cache.namespace(r.namespace)
+        labels = ((ns or {}).get("metadata") or {}).get("labels") or {}
+        annotations = ((ns or {}).get("metadata") or {}).get("annotations") or {}
+        opted = labels.get(OPT_IN_LABEL) == OPT_IN_VALUE
+        eligible = (ctx.analysis.auto_apply_decreases and opted
+                    and st.environment in ctx.analysis.rightsizing_environments
+                    and decrease_only(r.proposed_size, r.current_size)
+                    and not (r.proposed_size or {}).get("adviceOnly") and risk_free(r))
+        if eligible:
+            try:
+                with session.begin_nested():         # a refused apply leaves nothing of itself in the run's transaction
+                    counts[apply_by_loop(ctx, session, r)] += 1
+            except Problem as exc:
+                counts["failed"] += 1
+                log.warning("rightsizing_apply_refused", cluster_id=r.cluster_id, namespace=r.namespace,
+                            recommendation_id=str(r.recommendation_id), code=exc.code, detail=exc.detail)
+            continue
+        if r.notified_on is not None and today - r.notified_on < timedelta(days=NOTIFY_EVERY_DAYS):
+            continue
+        dl = annotations.get(TEAM_DL)
+        if notifier is not None and dl:
+            notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
+        r.notified_on = today
+        counts["notified"] += 1
+    return counts
+
+
+def notice(r: RecommendationRow, opted: bool, ctx: Any) -> str:
+    prop = r.proposed_size or {}
+    lines = [f"Namespace {r.namespace} on cluster {r.cluster_id} ({r.environment}) has a rightsizing recommendation "
+             f"({r.direction}) of {r.created_on.isoformat()}.",
+             f"Proposed quota: {prop.get('tier') or 'custom'} {dict(prop.get('quota') or {})}.",
+             justification(r)]
+    if opted and not ctx.analysis.auto_apply_decreases:
+        lines.append("The namespace opted in (cmapi.net/rightsizing: auto); automatic decreases are off on this instance "
+                     "until the owner turns them on, so apply it yourself if you agree.")
+    lines.append(f"Apply: POST /api/v1/clusters/{r.cluster_id}/namespaces/{r.namespace}/recommendations/"
+                 f"{r.recommendation_id}:apply. Dismiss with a reason and an end date: the same path with :dismiss.")
+    return "\n".join(lines)
+
+
+def apply_by_loop(ctx: Any, session: Session, r: RecommendationRow) -> str:
+    """Opens the decrease as cmapi's own request, in this transaction, and marks the recommendation applied: `applied`. A
+    recommendation whose quota moved in Git since it was made is superseded instead: `superseded`. A refused plan or submit
+    raises its Problem."""
+    files, _ = ctx.pipeline.read_folder(r.cluster_id, r.namespace)
+    why = stale_reason(r, files)
+    if why is not None:
+        log.info("rightsizing_superseded", cluster_id=r.cluster_id, namespace=r.namespace,
+                 recommendation_id=str(r.recommendation_id), detail=why)
+        RecommendationRepo(session).move(r, "superseded", by=RIGHTSIZING_REQUESTER.username)
+        return "superseded"
+    body = body_of(r)
+    plan = ctx.pipeline.plan_rightsizing(r.cluster_id, r.namespace, body, if_match=folder_etag(files), facts=facts_of(r))
+    row = ctx.pipeline.submit(RIGHTSIZING_REQUESTER, plan, RequestRepo(session), JobRepo(session), idempotency_key=None,
+                              body_fingerprint=fingerprint({**body, "recommendationId": str(r.recommendation_id)}),
+                              justification=justification(r))
+    r.request_id = row.request_id
+    RecommendationRepo(session).move(r, "applied", by=RIGHTSIZING_REQUESTER.username, by_sub=RIGHTSIZING_REQUESTER.sub)
+    AuditRepo(session).record(RIGHTSIZING_REQUESTER, "recommendation.apply", f"{r.cluster_id}/{r.namespace}",
+                              {"recommendationId": str(r.recommendation_id), "requestId": row.request_id})
+    return "applied"

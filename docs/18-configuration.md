@@ -47,7 +47,7 @@ cmapi targets **OpenShift 4.18 and later** on the hub and onboarded OpenShift cl
 | `clusters.yaml` | Yes | The process stops (`load_policies`, `core/registry.py`) |
 | `plugins.yaml` | No | Each built-in plugin is enabled (`core/plugins.py`) |
 | `integrations.yaml`, `capacity.yaml` | No | An empty mapping: each key takes the default of this document (`_yaml`, `core/context.py`) |
-| `analysis.yaml` | No | docs/03's thresholds of the usage verdicts (the section "`analysis.yaml`") |
+| `analysis.yaml` | No | docs/03's thresholds of the usage verdicts and sizing factors, the shadow period, the off-peak hour and the rightsizing loop (the section "`analysis.yaml`") |
 
 ## The three instances
 
@@ -1126,21 +1126,44 @@ the defaults apply. A key or value of another kind stops the start (`PlacementSe
 
 ## `analysis.yaml`
 
-Optional (#310). The thresholds of the usage verdicts, per served environment. Without the file, or for an environment it does
-not name, each threshold is docs/03's "Verdicts" table, and `dev` takes `rnd`'s column (`capacity/verdicts.py`). A key or an
+Optional (#310, #27, #29). The usage analysis of docs/03: the thresholds of the verdicts and the sizing factors of the
+recommendations per served environment, the shadow period, the off-peak hour of the daily sweep, and the rightsizing loop.
+Without the file, each value is the default below, and `dev` takes `rnd`'s column (`capacity/verdicts.py`). A key or an
 environment the instance does not serve, or a value out of range, stops the start, naming each one:
 
 ```yaml
 environments:
-  prod: {quotaOversizedBelow: 0.5, requestsOversizedBelow: 0.4, quotaTightAt: 0.85, idleDays: 14}
+  prod: {quotaOversizedBelow: 0.5, requestsOversizedBelow: 0.4, quotaTightAt: 0.85, idleDays: 14,
+         headroomFactor: 1.30, quotaBuffer: 1.25}
+shadowDays: 30
+offPeak:
+  hour: 2
+  timezone: UTC
+  regions: {us-central: America/Chicago}
+rightsizing:
+  environments: [rnd, qa]
+  autoApplyDecreases: false
 ```
 
-| Key | Range | rnd, dev | qa | uat | prod | Verdict |
+| Key | Range | rnd, dev | qa | uat | prod | Effect |
 |---|---|---|---|---|---|---|
 | `quotaOversizedBelow` | above 0, at most 1 | 0.30 | 0.40 | 0.50 | 0.50 | `quota-oversized` when requests ÷ quota (its hourly p95 over 14 days) is below it |
 | `requestsOversizedBelow` | above 0, at most 1 | 0.20 | 0.30 | 0.40 | 0.40 | `requests-oversized` when usage p95 ÷ requests is below it |
 | `quotaTightAt` | above 0, at most 1 | 0.95 | 0.90 | 0.90 | 0.85 | `quota-tight` when requests ÷ quota is at or above it in 10% of hours, or the quota was exhausted |
 | `idleDays` | 1 to 14 | 7 | 14 | 14 | 14 | `idle` when CPU p95 is under 0.05 cores and memory p95 under 128 MiB over this many days |
+| `headroomFactor` | 1 to 3 | 1.10 | 1.20 | 1.25 | 1.30 | A recommendation's requests: CPU p95, or memory peak, × this (docs/03, "Sizing") |
+| `quotaBuffer` | 1 to 3 | 1.10 | 1.15 | 1.15 | 1.25 | A recommendation's quota: the larger of its requests and the requests now, × this |
+
+| Key | Default | Meaning |
+|---|---|---|
+| `shadowDays` | `30` | 0 to 90. For this long after a cluster's first sweep, its verdicts and recommendations reach platform leads only (`reports:read` in its environment); anyone else sees `insufficient-data` with `verdictShadowUntil` on the Quotas rows and `state: shadow` on the analysis routes (docs/03, "Shadow period") |
+| `offPeak.hour` | `2` | 0 to 23. The local hour at which each cluster is swept, once a day (docs/03: "Off-peak in each cluster's region") |
+| `offPeak.timezone` | `UTC` | The IANA time zone of a cluster whose region `offPeak.regions` does not name. A name the image's time zone database does not hold stops the start |
+| `offPeak.regions` | none | A cluster's clusters.yaml label `region` to its IANA time zone |
+| `rightsizing.environments` | `[rnd, qa]`, those served | Where namespaces that opted in with `cmapi.net/rightsizing: auto` enter the weekly loop. `dev` may be named; `uat` and `prod` are refused (docs/03) |
+| `rightsizing.autoApplyDecreases` | `false` | The owner's product decision (#29). While false, the weekly loop opens no request and sends each open recommendation to its team DL. When true, it opens the opted-in decreases of `rightsizing.environments` as cmapi's own change requests (`cmapi-rightsizing`), which the approval rules decide |
+
+docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 
 ---
 

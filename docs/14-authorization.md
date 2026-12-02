@@ -40,20 +40,20 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 |---|---|---|---|---|---|---|---|---|---|---|
 | `clusters:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
 | `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 11 |
-| `capacity:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
+| `capacity:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 12 |
 | `requests:read` | yes | yes | yes | yes | yes | yes | yes | yes | yes | 6 |
 | `namespaces:create` | | yes | yes | yes | | yes | yes | | | 1 |
 | `requests:cancel` | | yes | yes | yes | | yes | yes | | | 1 |
 | `namespaces:write` | | | | yes | | yes | yes | | | 8 |
-| `quotas:write` | | | | yes | | yes | yes | | | 0 |
+| `quotas:write` | | | | yes | | yes | yes | | | 2 |
 | `serviceaccounts:write` | | | | yes | | yes | yes | | | 0 |
 | `grants:write` | | | | yes | | yes | yes | | | 0 |
 | `requests:approve` | | | | | yes | | | | | 1 |
 | `requests:reject` | | | | | yes | | | | | 1 |
 | `requests:retry` | | | | | | yes | yes | | | 2 |
 | `adoption:write` | | | | | | yes | yes | | | 0 |
-| `reports:read` | | | | | | yes | yes | | | 2 |
-| `operations:run` | | | | | | yes | yes | | | 7 |
+| `reports:read` | | | | | | yes | yes | | | 3 |
+| `operations:run` | | | | | | yes | yes | | | 8 |
 | `namespaces:protect` | | | | | | yes | yes | | | 0 |
 | `config:write` | | | | | | | yes | | | 0 |
 | `clusters:onboard` | | | | | | | yes | | | 0 |
@@ -94,16 +94,17 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | None, with a valid token | `GET /api/v1/me` |
 | `clusters:read` | `GET /api/v1/clusters`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins` |
 | `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers` |
-| `capacity:read` | `GET /api/v1/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`POST /api/v1/capacity:place` (its hold also needs `namespaces:create` in the environment, #21) |
+| `capacity:read` | `GET /api/v1/capacity`<br>`GET /api/v1/capacity/history`<br>`GET /api/v1/capacity/forecast`<br>`POST /api/v1/capacity:check`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity/history`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`<br>`GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations`<br>`POST /api/v1/capacity:place` (its hold also needs `namespaces:create` in the environment, #21) |
 | `requests:read` | `GET /api/v1/policies/rejections`<br>`GET /api/v1/requests`<br>`GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events`<br>`GET /api/v1/requests/{request_id}/approval-status`<br>`GET /api/v1/admin/auto-approval` |
 | `namespaces:create` | `POST /api/v1/clusters/{cluster_id}/namespaces` |
 | `namespaces:write` | `GET /api/v1/clusters/{cluster_id}/adoption/candidates`<br>`GET /api/v1/clusters/{cluster_id}/adoption/skipped`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:extend`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:set`<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:makePermanent` |
+| `quotas:write` | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` (the change it opens also needs `namespaces:write`, as a PATCH does)<br>`POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss` (#29) |
 | `requests:approve` | `POST /api/v1/requests/{request_id}:approve` |
 | `requests:reject` | `POST /api/v1/requests/{request_id}:reject` |
 | `requests:cancel` | `POST /api/v1/requests/{request_id}:cancel` |
 | `requests:retry` | `POST /api/v1/requests/{request_id}:retry`<br>`POST /api/v1/requests/{request_id}:revert` |
-| `operations:run` | `POST /api/v1/admin/prune:confirm`<br>`POST /api/v1/clusters/{id}:probe`<br>`POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`<br>`POST /api/v1/operations`<br>`GET /api/v1/operations`<br>`GET /api/v1/operations/{operation_id}`<br>`POST /api/v1/operations/{operation_id}:cancel` (each where the run acts; `reconcile` also needs `approvals:pause`, #26) |
-| `reports:read` | `GET /api/v1/admin/git-log`<br>`GET /api/v1/admin/kpi` |
+| `operations:run` | `POST /api/v1/admin/prune:confirm`<br>`POST /api/v1/clusters/{id}:probe`<br>`POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run`<br>`POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`<br>`POST /api/v1/operations`<br>`GET /api/v1/operations`<br>`GET /api/v1/operations/{operation_id}`<br>`POST /api/v1/operations/{operation_id}:cancel` (each where the run acts; `reconcile` also needs `approvals:pause`, #26) |
+| `reports:read` | `GET /api/v1/admin/git-log`<br>`GET /api/v1/admin/kpi`<br>`GET /api/v1/capacity/reports` (#29) |
 | `approvals:pause` | `POST /api/v1/admin/auto-approval:pause`<br>`POST /api/v1/admin/auto-approval:resume` |
 
 The test `test_declared_permission_is_the_enforced_one_and_every_route_answers` compares the declared permission of each route with the permission that the route enforces (`cmapi/tests/service/test_review_c_authz.py:46`).
@@ -189,6 +190,7 @@ A role can have a list of environments. The route checks the permission again wh
 | List policy results (#302) | Only the clusters of the environments where the caller has `objects:read`; of those, only the results on namespaces that cmapi manages, of the bundle's policies that are on the cluster. The rest is counted in `hidden`, with no name | `cmapi/src/cmapi/plugins/policies/router.py`, `results` |
 | Capacity (#302) | Only the clusters of the environments where the caller has `capacity:read`; the groups are summed from those clusters only, and the others are counted in `hiddenClusters`, with no name. No namespace is named. `env` in another environment answers 403 `environment-forbidden`; `clusterId` outside the scope answers 404 `cluster-not-found`, as an unknown cluster does | `cmapi/src/cmapi/plugins/capacity/router.py`, `capacity` |
 | A cluster's snapshot and placement (#21) | `GET /api/v1/clusters/{cluster_id}/capacity` and `.../capacity/snapshots:run` answer 404 `cluster-not-found` for a cluster outside the environments where the caller holds `capacity:read` (or `operations:run`), as for an unknown one. `POST /api/v1/capacity:place` ranks only the clusters of the environment asked, which needs `capacity:read` there (403 `environment-forbidden` otherwise); holding the first needs `namespaces:create` there too | `cmapi/src/cmapi/plugins/capacity/router.py`, `cluster_capacity`, `run_snapshot`, `place` |
+| Capacity over time and usage analysis (#27, #29) | The history, the forecast, the check, a namespace's usage and analysis, a cluster's analysis list and recommendations answer 404 `cluster-not-found` for a cluster outside the environments where the caller holds `capacity:read`; the fleet history and forecast leave such clusters out and count them in `hiddenClusters`, as `GET /api/v1/capacity` does. During a cluster's shadow period (analysis.yaml `shadowDays`, 30 days from its first sweep) only the holders of `reports:read` in its environment see its verdicts and recommendations: anyone else gets `state: shadow`, `verdictShadowUntil` on the Quotas rows, and 404 `recommendation-not-found` on `:apply` and `:dismiss`. `GET /api/v1/capacity/reports` returns the rows of the environments where the caller holds `reports:read` | `cmapi/src/cmapi/plugins/capacity/router.py`, `_shadow`, `_fleet_scope`, `capacity_reports` |
 | List refusals (#302) | Only the environments where the caller has `requests:read`, the audience of `GET /api/v1/requests`. A row names who asked by username only, never the email, the employee ID or the justification (the owner, 2026-11-17) | `cmapi/src/cmapi/plugins/policies/router.py`, `rejections` |
 
 The delete that the worker's daily `expire_check` opens after an expiry's grace (#263) has no caller and no token, so no role

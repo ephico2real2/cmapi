@@ -27,6 +27,10 @@ DEFAULT_AUTOMATION_ROLES = ("cmapi-automation",)
 # token and no directory entry may carry it: a request's requester may cancel it by username (routers/requests.py), and the
 # audit trail names the actor by username, so a person or client of that name would act as the worker and be recorded as it.
 EXPIRY_NAME = "cmapi-expire-check"
+# The requester of the rightsizing decreases that the opted-in weekly loop opens when analysis.yaml
+# rightsizing.autoApplyDecreases is true (#29, capacity/rightsizing.py): reserved for the same reasons.
+RIGHTSIZING_NAME = "cmapi-rightsizing"
+RESERVED_NAMES = (EXPIRY_NAME, RIGHTSIZING_NAME)
 
 _LABEL_VALUE = re.compile(r"^[a-z0-9]([-a-z0-9_.]{0,61}[a-z0-9])?$")
 
@@ -39,9 +43,15 @@ def label_value_of(username: str) -> str:
     return v
 
 
+def reserved_name(sub: str | None, username: str | None) -> str | None:
+    """The name of cmapi's own worker identity that the subject or the username is, in any case (Keycloak lower-cases
+    usernames); None when it is none of them."""
+    return next((n for n in RESERVED_NAMES if sub == n or (username or "").casefold() == n), None)
+
+
 def is_reserved(sub: str | None, username: str | None) -> bool:
-    """True for the subject or the username of cmapi's own worker identity, in any case (Keycloak lower-cases usernames)."""
-    return sub == EXPIRY_NAME or (username or "").casefold() == EXPIRY_NAME
+    """True for the subject or the username of one of cmapi's own worker identities."""
+    return reserved_name(sub, username) is not None
 
 
 @dataclass(frozen=True)
@@ -75,8 +85,9 @@ class Identity:
     def from_claims(cls, claims: Mapping[str, Any], audience: str) -> "Identity":
         username = claims.get("preferred_username", claims["sub"])
         service = username.startswith("service-account-")
-        if is_reserved(claims["sub"], username.removeprefix("service-account-")):
-            raise Problem(401, "unauthenticated", f"The identity {EXPIRY_NAME} is cmapi's own and no token may carry it")
+        reserved = reserved_name(claims["sub"], username.removeprefix("service-account-"))
+        if reserved is not None:
+            raise Problem(401, "unauthenticated", f"The identity {reserved} is cmapi's own and no token may carry it")
         roles = claims.get("resource_access", {}).get(audience, {}).get("roles", [])
         return cls(
             sub=claims["sub"],

@@ -213,7 +213,9 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
                      pipeline=None, directory=directory,  # type: ignore[arg-type]
                      lister=Lister(settings.cursor_key.encode() or b"unset-cursor-key",
                                    Sorts({"used": lambda r: r["used"], "severity": lambda r: severity(r["used"], r.get("verdict")),
-                                          "newest": lambda r: r.get("_created", 0.0)})),
+                                          "newest": lambda r: r.get("_created", 0.0),
+                                          # GET .../analysis/namespaces (#27): risk 3, waste 2, info 1, ok 0, high first
+                                          "worst": lambda r: r.get("_worst", 0)})),
                      delivery=DeliveryConfig.from_integrations(integrations), integrations=integrations,
                      capacity_cfg=capacity_cfg, capacity=capacity_settings, issuer=issuer, audience=audience, bundle=policy_bundle,
                      limiter=RateLimiter(limits=dict(cfg.rate_limits)), usage=usage, analysis=analysis,
