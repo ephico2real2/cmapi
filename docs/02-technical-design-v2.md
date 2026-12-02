@@ -2,6 +2,8 @@
 
 Nov 3, 2026 · @Ola
 
+**Rendered page:** [https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb](https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb). It is built from this file and its figures by `workbench/cmapi/docs0102/build-page.sh` (pandoc) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+
 The API is rebuilt in Python with FastAPI as a small core plus plugins; the consolidated design (Doc) is the business requirements baseline, and this doc is how we build it.
 
 **Read this first.** The overview, system architecture, deployment instances (nonprod, staging, prod), modularity and reuse, API documentation, request lifecycle and delivery plan now live in [cmapi — Design and Architecture](01-design-and-architecture.md). This doc stays the detailed reference for fields, schemas, queries and settings. Where the two differ, Design and Architecture wins.

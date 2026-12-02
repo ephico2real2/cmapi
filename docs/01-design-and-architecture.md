@@ -2,6 +2,8 @@
 
 Nov 3, 2026 · @Ola
 
+**Rendered page:** [https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq](https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq). It is built from this file and its figures by `workbench/cmapi/docs0102/build-page.sh` (pandoc) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+
 ## Summary
 
 cmapi is one API for asking for, changing and inspecting namespaces across every OpenShift cluster, through one instance per network zone: nonprod (rnd, dev), staging (qa, uat) and prod. Every write is approved in cmapi and then becomes a bot pull request to the cluster-configs repository, and each cluster's Argo CD applies it. cmapi never writes to a cluster directly.
