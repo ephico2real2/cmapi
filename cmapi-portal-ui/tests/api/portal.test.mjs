@@ -3086,6 +3086,7 @@ try {
     const items = page.getByRole("menuitem");
     await items.first().waitFor();
     assert.deepEqual((await items.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["Cancel your request"], "the requester's own pending request: Cancel only, with why");
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "requests-kebab-1440-light.png") });
     await items.first().click();
     await dialog(page).getByRole("heading", { name: `Cancel ${pendingReq.requestId}?` }).waitFor();
@@ -3096,10 +3097,12 @@ try {
     assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 0, "Keep sends nothing");
     await kebab(page, pendingReq.requestId).click();
     await page.getByRole("menuitem").first().click();
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "cancel-confirm-1440-light.png") });
     await dialog(page).getByRole("button", { name: "Cancel request" }).click();
     await alertIn(dialog(page), `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
     assert.match(await dialog(page).locator("pre, code").first().innerText(), /"status": "cancelled"/);
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "cancel-200-1440-light.png") });
     assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 1, "one :cancel");
     await closeOf(page).click();
@@ -3128,6 +3131,7 @@ try {
     assert.match(text, /Confirm prune only for a delete\./);
     assert.deepEqual(await actCard(page).getByRole("button").allInnerTexts(), ["Retry"], "only Retry is a button");
     await actCard(page).scrollIntoViewIfNeeded();
+    await settle(page);
     await actCard(page).screenshot({ path: join(actionShots, "workflow-actions-1440-light.png") });
     const route = `POST /api/v1/requests/${failedReq.requestId}:retry`;
     api.state.answers.push({ route, status: 409, body: problem409("change-pending", `req-20261202-0999 holds ${failedReq.namespace}`) });
@@ -3136,10 +3140,12 @@ try {
     await dialog(page).getByRole("heading", { name: `Retry ${failedReq.requestId}?` }).waitFor();
     assert.match(await dialog(page).innerText(), /Pushes the branch and opens the pull request again\./);
     assert.equal(actionPosts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 0, "D3: nothing is sent before the confirmation");
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "retry-confirm-1440-light.png") });
     await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
     await alertIn(dialog(page), "409 change-pending · not retried").waitFor();
     assert.match(await dialog(page).innerText(), new RegExp(`req-20261202-0999 holds ${failedReq.namespace}`));
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "retry-409-1440-light.png") });
     await closeOf(page).click();
     await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
@@ -3165,6 +3171,7 @@ try {
     assert.match(await dialog(page).innerText(), new RegExp(`restores clusters/CRC/namespaces/${syncFailedReq.namespace}/ as it was before the plan`));
     await dialog(page).getByRole("button", { name: "Revert request" }).click();
     await alertIn(dialog(page), `200 OK · ${syncFailedReq.requestId} · revert queued`).waitFor();
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "revert-200-1440-light.png") });
     assert.equal(actionPosts(`/api/v1/requests/${syncFailedReq.requestId}:revert`).length, 1);
     assert.deepEqual(errors, []);
@@ -3182,9 +3189,11 @@ try {
     assert.equal(await go.isDisabled(), true, "off for another name");
     await dialog(page).getByLabel(`Type ${pruneReq.namespace} to confirm`).fill(pruneReq.namespace);
     assert.equal(await go.isDisabled(), false);
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "prune-confirm-1440-light.png") });
     await go.click();
     await alertIn(dialog(page), `200 OK · ${pruneReq.requestId} · prune confirmed`).waitFor();
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "prune-200-1440-light.png") });
     assert.deepEqual(actionPosts("/api/v1/admin/prune:confirm").map((c) => c.body), [{ namespace: pruneReq.namespace, clusterId: pruneReq.clusterId }]);
     assert.deepEqual(errors, []);
@@ -3230,6 +3239,7 @@ try {
     const etag = api.state.etags.get(`${deleteTarget.clusterId}/${deleteTarget.name}`);
     assert.deepEqual(deletes(deleteTarget).map((c) => ({ query: c.query, ifMatch: c.ifMatch, key: c.key })), [{ query: { dryRun: "true" }, ifMatch: `"${etag}"`, key: null }], "the dry run only");
     assert.match(await dialog(page).innerText(), new RegExp(`clusters/CRC/namespaces/${deleteTarget.name}/: .*namespace\\.yaml`));
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "delete-confirm-1440-light.png") });
     const route = `DELETE /api/v1/clusters/${deleteTarget.clusterId}/namespaces/${deleteTarget.name}`;
     api.state.lose.add(route);
@@ -3238,6 +3248,7 @@ try {
     api.state.lose.clear();
     await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
     await alertIn(dialog(page), /^.*202 Accepted · req-/).waitFor();
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "delete-202-1440-light.png") });
     const sent = deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
     assert.ok(sent.length >= 2, `the lost delete and the second (${sent.length})`);
@@ -3278,6 +3289,7 @@ try {
     assert.equal(await table.count(), EVENT_LABELS.length);
     assert.deepEqual(await table.first().locator("td").allInnerTexts(), ["Waiting for approval", "plan_needs_approval", "state change", "The plan passed and the request needs approvals in cmapi. Nothing is in Git yet."]);
     await names.scrollIntoViewIfNeeded();
+    await settle(page);
     await page.screenshot({ path: join(actionShots, "event-names-1440-light.png"), fullPage: true });
     assert.deepEqual(errors, []);
     await context.close();
@@ -3300,6 +3312,7 @@ try {
     }
     await panel(page).getByText("GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from cmapi.approver (#846, #857).").waitFor();
     await cardOf(page, rebuilt.requestId).scrollIntoViewIfNeeded();
+    await settle(page);
     await cardOf(page, rebuilt.requestId).screenshot({ path: join(actionShots, "approvals-rebuilt-1440-light.png") });
     assert.deepEqual(errors, []);
     await context.close();
@@ -3960,9 +3973,13 @@ try {
         /^[A-Z]: \d+ namespaces?$/, /^\d+ cores · \d+Gi( · current)?$/, /^[a-z-]+ on [A-Z_]+$/, /^(dev|rnd) · tier [a-z]+ · ResourceQuota [a-z-]+-quota · read from the watch cache, current to the second$/,
         /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · ETag [0-9a-f]{16} · ResourceQuota and LimitRange for tier [a-z]+ live in the namespace folder in Git\.$/, /^Change quota · [a-z-]+$/, /^(dev|rnd) · [A-Z_]+$/,
         /^202 Accepted · req-\d{8}-\d{4} · pending_approval$/, /^quotas-nonprod-\d{4}-\d{2}-\d{2}\.csv · \d+ rows$/, /^GET \/api\/v1\/quotas:export streams every row matching the current filters, not only this page, in the current sort order\. Capped at 10,000 rows and recorded in the audit log\.$/,
-        /^Change in progress: req-\d{8}-\d+$/, /^[✓!✕]$/, /^\d+(\.\d+)? → \d+(\.\d+)?$/, /^[a-z]+ in \[rnd, dev\]$/, /^[0-9a-f]{16}$/, /^\d+ approvals? in cmapi from /, /^No namespace matches "[a-z]+"\.$/, /^matching "[a-z]+" ✕$/];
+        /^Change in progress: req-\d{8}-\d+$/, /^[✓!✕]$/, /^\d+(\.\d+)? → \d+(\.\d+)?$/, /^[a-z]+ in \[rnd, dev\]$/, /^[0-9a-f]{16}$/, /^\d+ approvals? in cmapi from /, /^No namespace matches "[a-z]+"\.$/, /^matching "[a-z]+" ✕$/,
+        // #150: quotaView()'s qdel: its foot, and the refusal of a namespace that a request holds.
+        /^DELETE \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · namespaces:write in (dev|rnd) · If-Match [0-9a-f]{16} · Idempotency-Key · the confirmation step shows its dry run \(\?dryRun=true\)$/,
+        /^The API answers 409 change-pending: "req-\d{8}-\d+ holds [a-z-]+"\. Wait for it to end, or cancel it\.$/];
       const LOGIC = ["requests.cpu", "requests.memory", "pods", "requests.cpu used of hard", "requests.memory used of hard", "pods used of hard", "Selected", "Manage", "All", "Name A–Z", "% used", "Needs attention", "Near limit ≥ 80%", "Open request", "Quota tight", "Oversized", "Idle", "set cpu and memory", "cpu (cores)", "memory (Gi)", "New quota vs 14-day peak", "Environment served", "If-Match matches the current ETag",
-        "Waiting for 1 approval in cmapi (approver-platform). The approvers are notified; nothing is written to Git until the count is met.", "0 namespaces", "Change in progress", "—", "25", "50", "100"];
+        "Waiting for 1 approval in cmapi (approver-platform). The approvers are notified; nothing is written to Git until the count is met.", "0 namespaces", "Change in progress", "—", "25", "50", "100",
+        "Opens a delete request. Nothing is removed until it is approved, merged, and an operator confirms the prune.", "Not offered: a request holds the namespace"];
       // The portal's own words, each in MOCKUP-CONTRACT.md.
       const ADDED = ["Searching…", "…", "tier-outdated", "Tier outdated", "Download", "Matching namespaces", "Planning…", "Approval", "Capacity on CRC", /^fits on fresh data · cpu \d+% · memory \d+% · binds on cpu$/,
         /^\d+ namespaces in scope · \d+ need attention$/,
