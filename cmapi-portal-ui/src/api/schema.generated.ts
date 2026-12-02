@@ -6857,18 +6857,18 @@ export interface operations {
                      *           "cpuThrottledPeriods": null,
                      *           "cpuThrottledSeconds": null,
                      *           "cpuUsageSeconds": null,
-                     *           "measuredAt": 1796233122.264019,
+                     *           "measuredAt": 1796156701.385838,
                      *           "memoryBytes": null,
                      *           "memoryLimitBytes": null
                      *         }
                      *       ],
                      *       "database": {
-                     *         "connections": 22,
+                     *         "connections": 9,
                      *         "connectionsMax": 100,
-                     *         "oldestTransactionSeconds": 0.229217,
+                     *         "oldestTransactionSeconds": 0,
                      *         "poolInUse": 0,
                      *         "poolSize": 5,
-                     *         "sizeBytes": 9559063,
+                     *         "sizeBytes": 10288151,
                      *         "walBytes": 83886080
                      *       },
                      *       "instance": "nonprod",
@@ -6880,7 +6880,7 @@ export interface operations {
                      *           "target": "under 10 min",
                      *           "targetStatus": "proposed",
                      *           "unit": "seconds",
-                     *           "value": 0.829576
+                     *           "value": 0.396099
                      *         },
                      *         {
                      *           "id": "lead-time-approved-p90",
