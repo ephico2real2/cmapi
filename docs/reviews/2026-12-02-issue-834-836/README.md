@@ -118,7 +118,7 @@ worker loop, 2 on FakeGit with the real worker loop, 3 on the GitHub adapter wit
 |---|---|
 | a reply lost on the last attempt, apply and argocd | four errors, then the host merges and the reply is lost: `synced` (apply) or `merged` (argocd), the merge read back ("adopted"), one merge, one PR |
 | a reply lost on the new PR that replaces a closed one | `synced` on PR 2, two PRs, one merge (reviewer 2's `f2_closed_after_apply_reply_lost`) |
-| the same after a merge into `release` | `synced` on PR 2 into `main`; the merge into `release` is not the one recorded (`f2_merged_elsewhere_reply_lost`) |
+| the same after a merge into `release` | `synced` on PR 2 into `main`, PR 2's merge recorded, `pr_retargeted` for the merge into `release` (`f2_merged_elsewhere_reply_lost`) |
 | the merge and its read back both fail | the retry reads PR 2, committed before its merge, and adopts it: `synced`, two PRs, one merge |
 | a hand merge into `main` racing `pr_checks`' merge check, `merge`'s merge check, and `merge`'s PUT; apply and argocd | the person's merge adopted after one job, never `superseded`; `synced` in apply mode (reviewer 2's `f7_*`) |
 | a hand merge into `release` racing the PUT, apply and argocd | never adopted (#818): `failed` with the reason on the PR before an apply; PR 2 into `main` and `synced` after one |
@@ -129,6 +129,7 @@ worker loop, 2 on FakeGit with the real worker loop, 3 on the GitHub adapter wit
 |---|---|
 | `test_merge_readback_834_836.py` before the fix: the production code of `722c0bdb` (#830's head) with this change's tests and test doubles | 16 failed, 2 passed (the two adapter cases already classified right) |
 | the same after the fix, and again on the head with `origin/main` (`be723fab`) merged in | 18 passed, 18 passed |
+| CI's service job on that head (run 46827887053) | 1 failed, 3925 passed: this file's merge-into-`release` test asserted that PR 2's merge sha differs from the merge into `release`; both merge commits had the same tree, parents, message and second, so the same sha. The assertion was wrong and is removed (#849); PR 2's merge being the one recorded stays asserted |
 | `test_pr_base_changed_818.py`, `test_flow.py` (FakeGit), `test_review_e_recovery.py`, `test_delivery_states_review.py` | 13, 20, 23 and 10 passed |
 | `test_git_layer.py` (StubGitHub, real Git) | 89 passed |
 | `test_pr_base_812.py`, `test_reconcile_applied_813.py`, `test_review_288_f4.py`, `test_second_pass.py`, `test_git_webhook_783.py` | 12, 14, 1, 29 and 20 passed |

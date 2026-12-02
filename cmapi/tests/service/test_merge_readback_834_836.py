@@ -115,13 +115,15 @@ def test_a_reply_lost_on_the_new_pr_of_a_pr_merged_into_another_base_ends_synced
     rid = to_applied(w)
     release(w)
     retarget(w, 1, "release")
-    into_release = hand_merge(w, rid)
+    hand_merge(w, rid)
     w.host.fail["merge"] = "after"
     drive(w.ctx)
     v = w.view(rid)
     assert v["status"] == "synced", notes(w, rid)
     assert v["pr"]["number"] == 2 and len(w.host.prs) == 2 and w.host.prs[2]["base"] == "main"
-    assert v["mergeSha"] and w.host.prs[2]["merge_sha"].startswith(v["mergeSha"]) and not into_release.startswith(v["mergeSha"])
+    # PR 2's merge is the one recorded. Its commit can equal the merge into release, byte for byte: same tree, same parents
+    # (release was at main's commit), same message, and the same second (measured in CI, run 46827887053).
+    assert v["mergeSha"] and w.host.prs[2]["merge_sha"].startswith(v["mergeSha"])
     assert w.ctx.git.contains(w.host.head("main"), w.host.prs[2]["merge_sha"]) and PLAN in main_files(w.bare, FOLDER)
     assert any(e == "pr_retargeted" and "release" in n for e, n in notes(w, rid))
 
