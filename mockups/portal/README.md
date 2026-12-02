@@ -96,4 +96,12 @@ Proposed for the owner's approval, mockup only and not built (#150, #840; marked
 - New nonprod scenarios: "Delete → prune confirm · dev" (apply delivery), "Sync failed → retry or revert" and "Rebuilt after a
   restore".
 
+Proposed for the owner's approval in the next round (#23, #24; marked `data-proposed="23"` and `"24"`):
+
+- **Service accounts** in the Quotas tab's namespace detail: the namespace's ServiceAccounts with their role and SCC grants,
+  each managed row's kebab menu (Add role grant, Add SCC grant, Issue token, Delete service account), Create service account,
+  the removal of a grant, each with its dry run and the API's answers (202, 409, 412, 422), offered by person and lock.
+- **Issue token** (#24): a bound, short-lived token, shown once with Copy, never stored; not offered where `sa-tokens` is off.
+- A nonprod scenario, "ServiceAccount · dev", that the created request opens.
+
 The header links to the instance's Swagger UI (`/docs`) and ReDoc (`/redoc`).
