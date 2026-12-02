@@ -13,7 +13,7 @@
 # the front door. Prints what it measured; exits non-zero on the first failure.
 set -euo pipefail
 IMAGE=${1:?cmapi image by digest}; PORTAL_IMAGE=${2:?cmapi-portal image by digest}; COMMIT=${3:?the commit the images were built from}
-# shellcheck source=kind-lib.sh
+# shellcheck source=SCRIPTDIR/../../helm/tests/kind-lib.sh
 . "$(dirname "$0")/../../helm/tests/kind-lib.sh"
 CERT_MANAGER_URL=https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml
 CERT_MANAGER_SHA=c04a51295adda2b1a775146751f973e787190778c7f35180861d9678876e5c74
