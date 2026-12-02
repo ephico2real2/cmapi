@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from cmapi.core.approvals import Requirement, Slot
-from cmapi.core.identity.claims import Person
+from cmapi.core.identity.claims import Identity, Person
 from cmapi.core.identity.directory import InMemoryDirectory
 from cmapi.core.identity.owners import ClientOwners
 from conftest import person
@@ -99,6 +99,56 @@ def test_an_owner_of_the_client_that_filed_it_cannot_decide_it(stack, owner, ver
     refused(as_(stack, owner), r.id, verb)
     assert r.state == stack.S.PENDING_APPROVAL and r.ledger.entries == []
     assert as_(stack, LEE).post(f"/api/v1/requests/{r.id}:approve", json={}).json()["status"] == "approved"
+
+
+@pytest.mark.parametrize("owner", [AMY, KIM], ids=["owner-by-username", "owner-by-group"])
+def test_an_owner_cannot_decide_what_its_client_filed_with_a_token_that_names_no_person(stack, owner):
+    """Keycloak's client-credentials token of a client without the `profile` scope has no preferred_username: it reads as kind
+    user, and `azp` is still the client that sends (Identity.from_claims). Before the fix the request held no clientOwners,
+    and each owner's :approve answered 200 (the review of #809)."""
+    unnamed = Identity.from_claims({"sub": "0b6f3a52-5f0e-4c2e-9d57-2f1f6f8f1c11", "azp": SERVICE.client_id, "resource_access": {
+        stack.AUDIENCE: {"roles": ["cmapi-onboarding", "cmapi-requester"]}}}, stack.AUDIENCE)
+    assert (unnamed.kind, unnamed.named) == ("user", False)
+    out = as_(stack, unnamed).delete("/api/v1/clusters/OCP_LOCAL/namespaces/payments-dev")
+    assert out.status_code == 202, out.text
+    r = stack.REQS[out.json()["requestId"]]
+    refused(as_(stack, owner), r.id, "approve")
+    assert r.state == stack.S.PENDING_APPROVAL and r.ledger.entries == []
+    assert r.requester["clientOwners"] == {"client": SERVICE.client_id, "subs": [AMY.sub], "groups": [PAYMENTS]}
+    assert as_(stack, LEE).post(f"/api/v1/requests/{r.id}:approve", json={}).json()["status"] == "approved"
+
+
+def test_a_named_person_s_request_takes_no_owners_from_the_client_it_signs_in_with(stack, monkeypatch):
+    """The owners are those of a client that sends for itself. A person who signs in through a client with an entry files
+    their own request, and the entry's owner decides it."""
+    monkeypatch.setattr(stack.CFG, "client_owners", ClientOwners({"cmapi-cli": ("amy",)}))
+    ola = person("ola", roles={"cmapi-requester"}, client="cmapi-cli", employee_id="1001")
+    out = as_(stack, ola).delete("/api/v1/clusters/OCP_LOCAL/namespaces/payments-dev")
+    assert out.status_code == 202, out.text
+    r = stack.REQS[out.json()["requestId"]]
+    assert "clientOwners" not in r.requester
+    assert as_(stack, AMY).post(f"/api/v1/requests/{r.id}:approve", json={}).json()["status"] == "approved"
+
+
+def test_a_directory_that_is_down_refuses_the_client_s_request_and_files_nothing(stack):
+    """The owners cannot be resolved, so nothing is filed without them: 503 idp-unavailable, as in the service
+    (Pipeline.with_client_owners)."""
+    stack.DIRECTORY.down = True
+    before = set(stack.REQS)
+    out = as_(stack, SERVICE).delete("/api/v1/clusters/OCP_LOCAL/namespaces/payments-dev")
+    assert (out.status_code, out.json().get("code"), out.json().get("retryAfter")) == (503, "idp-unavailable", 30), out.text
+    assert set(stack.REQS) == before
+
+
+def test_an_owner_that_the_directory_does_not_know_refuses_the_client_s_request(stack, monkeypatch, caplog):
+    """The entry is at fault, not the request: 500 internal-error, the cause in the log and not in the answer."""
+    monkeypatch.setattr(stack.CFG, "client_owners", ClientOwners({"svc-payments-ci": ("amy", "kjm")}))
+    before = set(stack.REQS)
+    with caplog.at_level("ERROR", logger="cmapi.local"):
+        out = as_(stack, SERVICE).delete("/api/v1/clusters/OCP_LOCAL/namespaces/payments-dev")
+    assert (out.status_code, out.json().get("code")) == (500, "internal-error"), out.text
+    assert "kjm" not in out.text and set(stack.REQS) == before
+    assert any("client_owner_unknown" in r.getMessage() and "kjm" in r.getMessage() for r in caplog.records)
 
 
 def test_the_views_keep_the_ledger_s_identifiers_out(stack):

@@ -34,7 +34,7 @@ from cmapi.core.docs import PROBLEMS
 from cmapi.core.errors import Problem
 from cmapi.core.etag import if_match_tags
 from cmapi.core.git.base import GitUnavailable, HostGitProvider, NotUtf8
-from cmapi.core.identity.checks import Requester, add_client_owners, public_record, resolve_requester
+from cmapi.core.identity.checks import Requester, add_client_owners, public_record, resolve_requester, sends_as_client
 from cmapi.core.identity.claims import EXPIRY_NAME, Identity, label_value_of
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.owners import OwnerUnknown
@@ -213,7 +213,7 @@ class Pipeline:
         and is logged once in each process (`client_without_owners`), as the start logs the clients it knows of
         (main.py, check_client_owners)."""
         caller = requester.caller
-        if caller.kind == "service" and not self.cfg.client_owners.configured(caller.client_id):
+        if sends_as_client(caller) and not self.cfg.client_owners.configured(caller.client_id):
             if warn and caller.client_id not in self._unowned_named:
                 self._unowned_named.add(caller.client_id)
                 log.warning("client_without_owners", client_ids=[caller.client_id], detail=UNOWNED_DETAIL)

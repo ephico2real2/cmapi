@@ -108,3 +108,21 @@ failure. The full suite is CI's. `scripts/doc-citations.py --check`: 0 problems.
   their own and sign the tokens with it, and replace Git and the cluster, as `test_local_dry_run_613.py` does.
 - On CRC or on kind: not run; the service's code paths changed only by extraction, and the service suite's files that cover
   them were run.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (no test run: its sandbox refused `sysctl`). Reviewer 2: Fable 5.2 (`r2-report.md`). The
+coordinator read every production hunk of `final.diff` (`sends_as_client` in `core/identity/checks.py`, used by
+`add_client_owners` and `Pipeline.with_client_owners`; `load_instance` takes `auth.acceptLegacyTokenType` as a YAML boolean only),
+applied it with `patch -p1 -F0` and found the eight files byte-identical to reviewer 2's tree (`cmp`).
+
+| Finding | Ruling |
+|---|---|
+| R1 High: a client's owners are lost when its token has no `preferred_username` | Accepted, narrowed to Medium, security. Measured on head: an owner's `:approve` and `:reject` of what such a client filed answered 200. It predates this PR in the service (the moved condition was `kind != "service"`); fixed here since the PR moves those lines. Needs a client without the `profile` scope, which docs/15 gives every cmapi client |
+| R1 Medium: a quoted `"false"` turns the legacy token form on | Accepted: both readers take `bool()`. `load_instance` refuses anything but a YAML boolean; every shipped `instance.yaml` has `auth` as a mapping |
+| R1: an explicit null `typ` claim passes | Rejected: the line is the same on main, RFC 9068 defines no payload `typ` claim; the docs wording is in #833 |
+| R1 Low: local 503 has no `Retry-After` | Filed in #833 with four more Low items |
+
+Reviewer 2's runs: service `test_review_832_unnamed_client.py` (new) head 5 failed, final 6 passed; core `test_local_ledger_809.py`
+head 2 failed of 20, final 20 passed; `test_render_listquery_config.py` head 4 failed, final 36 passed; `test_auth.py` 22,
+`test_review_r184_token_type.py` 29, `test_client_owners_789.py` 18 and core `test_approvals.py` 45 passed on head and final.

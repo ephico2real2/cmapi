@@ -117,15 +117,25 @@ def resolve_requester(caller: Identity, on_behalf_of: str | None,
     return Requester(person=person, caller=caller, automated=True)
 
 
+def sends_as_client(caller: Identity) -> bool:
+    """Whether what the caller sends is its client's own: a service client, or a token that names no person.
+
+    Keycloak writes preferred_username from the `profile` client scope. A client-credentials token of a client without
+    that scope reads as kind user (Identity.from_claims), and its signed `azp` is still the client that sends: its owners
+    count, as the owners of a service client do (#789, #809). A named person's token is never read this way."""
+    return caller.kind == "service" or not caller.named
+
+
 def add_client_owners(requester: Requester, owners: ClientOwners,
                       directory: DirectoryProvider | CachedDirectory | None) -> Requester:
     """The requester with the owners of the service client that sends it (identity.clientOwners, #789), resolved now, so
     that the request stores them (Requester.record) and the ledger refuses them (ApprovalLedger.for_request).
 
-    A person's request, and a client without an entry, are returned as they are. Raises DirectoryUnavailable and OwnerUnknown
-    as ClientOwners.resolve does; the caller answers them (Pipeline.with_client_owners, and the local reference app)."""
+    A named person's request, and a client without an entry, are returned as they are (sends_as_client). Raises
+    DirectoryUnavailable and OwnerUnknown as ClientOwners.resolve does; the caller answers them (Pipeline.with_client_owners,
+    and the local reference app)."""
     caller = requester.caller
-    if caller.kind != "service":
+    if not sends_as_client(caller):
         return requester
     snapshot = owners.resolve(caller.client_id, directory)
     return requester if snapshot is None else replace(requester, client_owners=snapshot)
