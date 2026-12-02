@@ -6,8 +6,13 @@
 
 Steps: read the PR first. Merged already (a person, or an earlier attempt that stopped after the host merged): adopted, after
 the post-merge check. Closed: before an apply the request is failed; after one, a new PR opens from the same branch, which
-the reproducible commit re-creates bit for bit if it is gone, and the request never becomes failed. Then the merge check on a
-fresh main, the merge, and the post-merge check: the folder at the merge sha must be the plan's.
+the reproducible commit re-creates bit for bit if it is gone, and the request never becomes failed. The new PR's number
+commits with this job and its merge is the next merge job (#834). Then the merge check on a fresh main, the merge, and the
+post-merge check: the folder at the merge sha must be the plan's.
+
+A merge made meanwhile is never a failure (#834, #836): when the merge check refuses, or the merge is refused or fails, the
+PR is read back first. The host may have merged and lost its reply, or a person may have merged the PR since the first read;
+a merge the default branch holds is then adopted as above, and the refusal or the error stands only for a PR not merged.
 
 The PR's base (#818): the merge names no base, so it lands on whatever base the PR has. An open PR whose base a person changed
 is never merged: before an apply the request is failed and the PR closed; after one it is merge_failed, the PR kept, and
@@ -27,14 +32,14 @@ from sqlalchemy.orm import Session
 from cmapi.core.context import AppContext
 from cmapi.core.db.models import JobRow
 from cmapi.core.db.repo import JobRepo, RequestRepo
-from cmapi.core.git.base import HeadMoved, NotMergeable, NotUtf8, PlatformRefused
+from cmapi.core.git.base import GitUnavailable, NotMergeable, NotUtf8, PlatformRefused
 from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.git.workspace import BranchRefused
 from cmapi.core.observability import GIT_ORPHANS, LEAD_TIME, MERGE_CONFLICTS
-from cmapi.core.ports import PrRef
+from cmapi.core.ports import PrRef, PrStatus
 from cmapi.core.render.manifests import folder
-from cmapi.jobs.delivery import (PR_RETARGETED, body_of, branch_request, end_merged_elsewhere, end_pr, merged_elsewhere, mode_of,
-                                 planned, pr_of, request_context, retargeted, title_of)
+from cmapi.jobs.delivery import (PR_RETARGETED, body_of, branch_request, end_merged_elsewhere, end_pr, merged_elsewhere,
+                                 merged_meanwhile, mode_of, planned, pr_of, request_context, retargeted, title_of)
 
 AFTER_APPLY = (S.APPLIED.value, S.MERGE_FAILED.value)
 
@@ -65,18 +70,9 @@ def _merge(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
     pinned = row.pr.get("applied_head") if after_apply else ((job.payload or {}).get("head") or row.pr["head"])
     pr = pr_of(row)
     state = ctx.git.pr_status(pr)
-    base, gone = state.base, "was closed"
-    if state.state == "merged":
-        elsewhere = merged_elsewhere(ctx, state.merge_sha or "", state.base)
-        if elsewhere is None:
-            return _merged(ctx, repo, jobs, row, job, state.merge_sha or "", adopted=True)
-        repo.event(row, PR_RETARGETED, "worker", elsewhere[:300], {"base": state.base, "merge_sha": state.merge_sha})
-        if not after_apply:
-            end_merged_elsewhere(ctx, repo, jobs, row, elsewhere, "worker")
-            jobs.done(job)
-            return
-        gone = f"was merged into {state.base or 'another branch'}"       # main never got it: as a closed PR, a new one opens
-    elif state.state == "open" and (why := retargeted(ctx, state)) is not None:
+    if state.state != "open":
+        return _finished(ctx, repo, jobs, row, job, state, pinned)
+    if (why := retargeted(ctx, state)) is not None:
         repo.event(row, PR_RETARGETED, "worker", why[:300], {"base": state.base})
         if after_apply:
             merge_failed(ctx, repo, jobs, row, f"{why}; set its base back to {ctx.git.default_branch}", {"base": state.base})
@@ -85,23 +81,12 @@ def _merge(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             end_pr(ctx, repo, jobs, row, why)
         jobs.done(job)
         return
-    if state.state != "open":
-        if not after_apply:
-            repo.move(row, E.PR_FAILED, "worker", "the PR was closed")
-            jobs.done(job)
-            jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)
-            return
-        try:
-            pr = _reopen(ctx, repo, jobs, row, pinned, gone)
-            base = ctx.git.default_branch           # open_pr opens the new PR into the default branch
-        except BranchRefused as exc:
-            GIT_ORPHANS.labels("foreign_branch", "refused").inc()
-            merge_failed(ctx, repo, jobs, row, f"the PR {gone} and it cannot open again: {exc}", {"branch": row.pr["branch"]})
-            jobs.done(job)
-            return
     check = ctx.git.merge_check(pinned, folder(row.cluster_id, row.namespace), row.plan.get("prev") or {}, row.plan["files"],
                                 whole_folder=row.action == "delete")
     if not check.ok:
+        # A person may have merged the PR since the read above: main then holds the plan, and the check refuses it (#836).
+        if (merged := merged_meanwhile(ctx, pr)) is not None:
+            return _finished(ctx, repo, jobs, row, job, merged, pinned)
         MERGE_CONFLICTS.labels("merge").inc()
         why = check.reason(ctx.git.default_branch)
         detail = {"caller": "merge", "main": check.main_sha, "head": pinned, "conflict_paths": list(check.conflicts)}
@@ -123,29 +108,67 @@ def _merge(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
     jobs.fence()
     try:
         sha = ctx.git.merge(pr, pinned)
-    except (HeadMoved, PlatformRefused) as exc:
-        why = f"the host refused the merge: {exc}"
-        if after_apply:
-            merge_failed(ctx, repo, jobs, row, why, {"http_status": getattr(exc, "status", None)})
+    except GitUnavailable as exc:
+        # The merge's answer alone never decides (#834, #836). A reply lost after the host merged, and a person's merge since
+        # the read above, both end here while the PR is merged; on the last attempt the worker would end the request. So the
+        # PR is read back first, and a merge the host reports is recorded as any merged PR is.
+        if (merged := merged_meanwhile(ctx, pr)) is not None:
+            return _finished(ctx, repo, jobs, row, job, merged, pinned)
+        if isinstance(exc, PlatformRefused):                # HeadMoved too
+            why = f"the host refused the merge: {exc}"
+            if after_apply:
+                merge_failed(ctx, repo, jobs, row, why, {"http_status": exc.status})
+            else:
+                repo.move(row, E.PR_FAILED, "worker", why[:240])
+                end_pr(ctx, repo, jobs, row, why)
+        elif isinstance(exc, NotMergeable) and not exc.transient:
+            if after_apply:
+                merge_failed(ctx, repo, jobs, row, f"the host will not merge it: {exc}")
+            else:
+                repo.move(row, E.PR_FAILED, "worker", f"the host will not merge it: {exc}"[:240])
+                end_pr(ctx, repo, jobs, row, str(exc))
         else:
-            repo.move(row, E.PR_FAILED, "worker", why[:240])
-            end_pr(ctx, repo, jobs, row, why)
-        jobs.done(job)
-        return
-    except NotMergeable as exc:
-        if exc.transient:
-            raise                               # the host is still computing: the worker's backoff, then merge_failed
-        if after_apply:
-            merge_failed(ctx, repo, jobs, row, f"the host will not merge it: {exc}")
-        else:
-            repo.move(row, E.PR_FAILED, "worker", f"the host will not merge it: {exc}"[:240])
-            end_pr(ctx, repo, jobs, row, str(exc))
+            raise                               # down, or still computing: the worker's backoff, then merge_failed
         jobs.done(job)
         return
     # The base read above was the default branch, but the merge pins only the head: a base changed since then took the merge.
     # So this returns None, or raises GitUnavailable, and the retry reads the PR again and finds where it merged (#818).
-    merged_elsewhere(ctx, sha, base)
+    merged_elsewhere(ctx, sha, state.base)
     _merged(ctx, repo, jobs, row, job, sha, adopted=False)
+
+
+def _finished(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow, state: PrStatus, pinned: str) -> None:
+    """The PR is merged or closed, as the host reports it now. A merge the default branch holds is adopted, after the
+    post-merge check. Before an apply, a merge into another base (#818) or a close fails the request. After one, a new PR
+    opens into the default branch from the same branch, and its merge is a job of its own."""
+    after_apply = row.status in AFTER_APPLY
+    gone = "was closed"
+    if state.state == "merged":
+        elsewhere = merged_elsewhere(ctx, state.merge_sha or "", state.base)
+        if elsewhere is None:
+            return _merged(ctx, repo, jobs, row, job, state.merge_sha or "", adopted=True)
+        repo.event(row, PR_RETARGETED, "worker", elsewhere[:300], {"base": state.base, "merge_sha": state.merge_sha})
+        if not after_apply:
+            end_merged_elsewhere(ctx, repo, jobs, row, elsewhere, "worker")
+            jobs.done(job)
+            return
+        gone = f"was merged into {state.base or 'another branch'}"       # main never got it: as a closed PR, a new one opens
+    if not after_apply:
+        repo.move(row, E.PR_FAILED, "worker", "the PR was closed")
+        jobs.done(job)
+        jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)
+        return
+    try:
+        _reopen(ctx, repo, jobs, row, pinned, gone)
+    except BranchRefused as exc:
+        GIT_ORPHANS.labels("foreign_branch", "refused").inc()
+        merge_failed(ctx, repo, jobs, row, f"the PR {gone} and it cannot open again: {exc}", {"branch": row.pr["branch"]})
+        jobs.done(job)
+        return
+    # The new PR's number commits with this job, before any merge of it (#834): an attempt that fails rolls back what it
+    # wrote, so a merge whose reply is lost would leave the row naming the old PR, and the retry would open yet another.
+    jobs.done(job)
+    jobs.enqueue("merge", request_id=row.request_id, cluster_id=row.cluster_id, payload={"head": pinned})
 
 
 def _reopen(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, pinned: str, gone: str = "was closed") -> PrRef:
@@ -156,6 +179,10 @@ def _reopen(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, pinned: str,
     if ctx.git.branch_head(branch) != pinned:
         ctx.git.recreate_branch(branch_request(ctx, row), row.pr.get("base") or "", pinned)
     new = ctx.git.open_pr(branch, pinned, title_of(row), body_of(row))
+    if new.number == row.pr["number"]:
+        # The host lists as open the PR it has just reported closed or merged. Each new PR gets a merge job of its own (#834),
+        # so taking this one would queue job after job with no backoff: this attempt fails instead, and the worker's five bound it.
+        raise GitUnavailable(f"the Git host lists #{new.number} as open and reports that it {gone}")
     repo.event(row, "pr_reopened", "cmapi-bot", f"#{row.pr['number']} {gone}; #{new.number} opened from the same branch",
                {"old": row.pr["number"], "new": new.number})
     row.pr = {**row.pr, "number": new.number, "url": new.url, "head": new.head_sha}
