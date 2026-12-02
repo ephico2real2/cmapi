@@ -129,6 +129,8 @@ approved and the copy whose commit names her, and `:approve` answers her 409 `al
 amos sees the 200 copies whose seat is open, and `:approve` answers him 403 `not-eligible` where amy holds the seat. It guards
 the rule, which the fix must not change. `scripts/doc-citations.py --check`: 0 problems.
 
+After merging main `2a38a855` (#847, the bot role `cmapi-automation`), run again on the merged head: `test_approver_me_bulk_851.py` 2 passed, service `test_approver_me_840.py` 10 passed, `test_person_decides_811.py` 6 passed, `test_client_owners_789.py` 18 passed, core `test_approver_me_840.py` 20 passed (`runs/merged-*.txt`).
+
 ## What was not tested
 
 - Not run on CRC or on a kind cluster: the change is in the list's reads, and the service suite runs the real routes on
