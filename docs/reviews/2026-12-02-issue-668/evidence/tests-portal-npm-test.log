@@ -1,0 +1,29 @@
+
+> test
+> node logic.test.mjs && node interactions.test.mjs && node standalone.test.mjs && node recommendation.test.mjs
+
+ok - every instance opens with scenarios that run start to end
+ok - the AI agent scenario has 13 steps, acts as bot-user, and ends refused with 403
+ok - only the nonprod instance offers the AI agent scenario
+ok - each instance's wrong-environment scenario returns 422 environment-not-served
+ok - quota paging visits every row once, in order, and comes back to the same pages
+ok - a letter jump opens at the first namespace with that letter
+ok - a namespace's lock shows the same approval count as its request (#148)
+ok - each KPI card has the name of a KPI of docs/17-kpis.md (#175)
+ok - #537 the numbered pages: every page up to 7, then the first, the last, the current page's neighbours and a gap
+ok - #537 each section opens and closes and shows its count; Results by policy starts closed
+ok - #537 Results by policy: 25 a page, the numbered pages, 25, 50 or 100 a page, and page 1 again after a new cluster or page size
+ok - the standalone runtime parses as ES2019
+ok - dist/portal.html is built from the current sources
+13 passed
+ok - workflow (111 steps so far)
+ok - quotas (149 steps so far)
+ok - new namespace (163 steps so far)
+ok - approvals (170 steps so far)
+ok - expiration (180 steps so far)
+ok - policies (189 steps so far)
+ok - hash, bar, play, reflow, offline
+ok - no console errors
+ok - standalone
+ok - a custom recommendation reaches the plan
+exit=0 seconds=23

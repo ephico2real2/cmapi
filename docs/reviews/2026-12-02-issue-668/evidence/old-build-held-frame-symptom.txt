@@ -1,0 +1,14 @@
+not ok - 668 + Add gives the new row's key the focus before the click returns: a late frame cannot move the focus under the typing (New namespace, Namespaces)
+AssertionError [ERR_ASSERTION]: New namespace: each text is in its own field
++ actual - expected
+
+  [
++   'runbook.company.net/urlhttps://wiki.company.net/abc/runbook',
++   ''
+-   'runbook.company.net/url',
+-   'https://wiki.company.net/abc/runbook'
+  ]
+
+    at file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/tmp668.test.mjs:4945:16
+    at async check (file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/tmp668.test.mjs:160:5)
+    at async file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/tmp668.test.mjs:4916:3 {
