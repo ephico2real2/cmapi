@@ -19,6 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import Depends, Header, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -28,7 +29,7 @@ from cmapi.core.errors import Problem
 from cmapi.core.models import Api
 from cmapi.core.argocd_webhook import Notification, Receipt as ArgoReceipt, Unauthorized, authenticate, parse, tokens
 from cmapi.core.argocd_webhook import receive as receive_argocd
-from cmapi.core.observability import ARGOCD_DELIVERIES, WEBHOOK_DELIVERIES, log
+from cmapi.core.observability import ARGOCD_DELIVERIES, RATE_LIMITED, WEBHOOK_DELIVERIES, log
 from cmapi.core.webhooks import RECEIVERS, Receipt, receive
 from cmapi.routers import ctx
 
@@ -177,10 +178,30 @@ class ArgoCdNotification(HostPayload):
                                       examples=["Healthy"])
 
 
-AUTHORIZATION = Header(default=None, alias="Authorization", examples=["Bearer 3q2+7w..."],
-                       description="`Bearer ` and the cluster's token from Secret cmapi-argocd-webhook, which the cluster's "
-                                   "argocd-notifications-secret holds. Required: without it, or with another value, the answer is "
-                                   "401 `webhook-token-invalid`.")
+CLUSTER_BEARER = HTTPBearer(scheme_name="ArgoClusterBearer", auto_error=False,
+                            description="The token of the sending cluster from cmapi-argocd-webhook")
+
+
+async def authenticated_cluster(c: AppContext = Depends(ctx),
+                                credential: HTTPAuthorizationCredentials | None = Depends(CLUSTER_BEARER)) -> str:
+    """Identify the sender and charge its cluster bucket before acquiring a notification body."""
+    known = await run_in_threadpool(tokens, c.settings.argocd_webhook_tokens_dir)
+    if not known:
+        ARGOCD_DELIVERIES.labels("off").inc()
+        raise Problem(404, "webhook-not-configured", "This instance has no token in Secret cmapi-argocd-webhook, so its Argo CD "
+                                                     "receiver is off; the worker polls each cluster instead")
+    try:
+        cluster_id = authenticate(known, f"Bearer {credential.credentials}" if credential else None)
+    except Unauthorized:
+        ARGOCD_DELIVERIES.labels("refused").inc()
+        log.warning("argocd_webhook_refused", code="webhook-token-invalid")
+        raise Problem(401, "webhook-token-invalid", "Authorization is missing, or its bearer token is not one cluster's token in "
+                                                    "Secret cmapi-argocd-webhook") from None
+    refusal = c.webhook_limiter.take("write", cluster_id)
+    if refusal is not None:
+        RATE_LIMITED.labels("write").inc()
+        raise refusal.problem()
+    return cluster_id
 
 
 @router.read("/argocd", method="POST", permission=None, response_model=ArgoCdReceipt,
@@ -188,7 +209,7 @@ AUTHORIZATION = Header(default=None, alias="Authorization", examples=["Bearer 3q
              returns="The notification is received: `outcome` says what it did. Each 2xx tells Argo CD that it arrived.",
              problems=["webhook-token-invalid", "webhook-not-configured", "validation-failed"], raw_body=ArgoCdNotification)
 async def argocd_webhook(request: Request, c: AppContext = Depends(ctx),
-                         authorization: str | None = AUTHORIZATION) -> ArgoCdReceipt:
+                         cluster_id: str = Depends(authenticated_cluster)) -> ArgoCdReceipt:
     """A cluster's Argo CD Notifications calls this when an Application syncs; no person calls it. It needs no person's token:
     the cluster's own bearer token, from Secret `cmapi-argocd-webhook` (one key per cluster ID), says that the cluster's Argo CD
     sent it, and is checked before the body is read. A missing or unknown token is 401 `webhook-token-invalid`, and so is a
@@ -200,18 +221,6 @@ async def argocd_webhook(request: Request, c: AppContext = Depends(ctx),
     polling stays the fallback. A notification is identified by the SHA-256 of its body: the same body again, as Argo CD's
     retry sends it, is answered 200 `duplicate` and does nothing. docs/13, "Argo CD Notifications", has the service, the
     trigger and the template."""
-    known = tokens(c.settings.argocd_webhook_tokens_dir)          # read once, at each notification: a rotation needs no restart
-    if not known:
-        ARGOCD_DELIVERIES.labels("off").inc()
-        raise Problem(404, "webhook-not-configured", "This instance has no token in Secret cmapi-argocd-webhook, so its Argo CD "
-                                                     "receiver is off; the worker polls each cluster instead")
-    try:
-        cluster_id = authenticate(known, authorization)
-    except Unauthorized:
-        ARGOCD_DELIVERIES.labels("refused").inc()
-        log.warning("argocd_webhook_refused", code="webhook-token-invalid")
-        raise Problem(401, "webhook-token-invalid", "Authorization is missing, or its bearer token is not one cluster's token in "
-                                                    "Secret cmapi-argocd-webhook") from None
     body = await request.body()
     try:
         n = parse(body)
@@ -234,5 +243,10 @@ async def argocd_webhook(request: Request, c: AppContext = Depends(ctx),
 
 
 def _receive_argocd(c: AppContext, n: Notification) -> ArgoReceipt:
+    policy = c.registry.policies.get(n.cluster_id)
+    mode = (policy.delivery if policy else None) or c.delivery.mode
+    template = c.delivery.argocd_root_application
+    if policy is None or mode == "apply" or (mode == "gitops" and c.delivery.signal == "flux"):
+        template = None
     with c.db.session() as s:
-        return receive_argocd(s, n, template=c.delivery.argocd_root_application)
+        return receive_argocd(s, n, template=template)

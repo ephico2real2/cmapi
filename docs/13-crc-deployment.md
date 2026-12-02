@@ -1004,16 +1004,18 @@ so a rotated token needs no restart; with no Secret the receiver answers 404 `we
 ```bash
 ( set -euo pipefail
   CLUSTER=CRC                     # the cluster ID, as GET /api/v1/clusters gives it
-  # 1. A random token, written into both Secrets from stdin: never printed, never an argument.
-  python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$TMPDIR/cmapi-argocd-token"
-  oc create secret generic cmapi-argocd-webhook -n cmapi --from-file="$CLUSTER=$TMPDIR/cmapi-argocd-token" \
-    --dry-run=client -o yaml | oc apply -f -
-  oc patch secret argocd-notifications-secret -n openshift-gitops --type merge -p \
-    "$(python3 -c 'import json,sys; print(json.dumps({"stringData": {"cmapi-token": open(sys.argv[1]).read()}}))' \
-       "$TMPDIR/cmapi-argocd-token")"
-  rm -f "$TMPDIR/cmapi-argocd-token"
+  # 1. Run in the CRC example context. Keep both token values out of process arguments.
+  umask 077
+  token_dir=$(mktemp -d)
+  trap 'rm -rf -- "$token_dir"' EXIT
+  python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$token_dir/token"
+  oc create secret generic cmapi-argocd-webhook -n cmapi --from-file="$CLUSTER=$token_dir/token" \
+    --dry-run=client -o json | oc apply --server-side --field-manager="cmapi-webhook-$CLUSTER" -f -
+  python3 -c 'import json,sys; json.dump({"stringData": {"cmapi-token": sys.stdin.read()}}, sys.stdout)' \
+    < "$token_dir/token" > "$token_dir/patch.json"
+  oc patch secret argocd-notifications-secret -n openshift-gitops --type merge --patch-file="$token_dir/patch.json"
   # 2. The service, the template and the trigger, in the same Argo CD's argocd-notifications-cm.
-  oc apply -n openshift-gitops -f - <<YAML
+  oc apply --server-side --field-manager=cmapi-notifications -n openshift-gitops -f - <<YAML
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: argocd-notifications-cm}
@@ -1043,8 +1045,7 @@ YAML
 )
 ```
 
-`oc apply` of the ConfigMap above replaces what the namespace's `argocd-notifications-cm` holds; on an Argo CD with other
-notifications, add the three keys with `oc patch` instead. The body must name the cluster whose token it sends: a token of one
+The `cmapi-notifications` field manager owns the three notification entries it applies. The body must name the cluster whose token it sends: a token of one
 cluster for another is 401 `webhook-token-invalid`. Argo CD retries a 5xx with the same body ("The webhook service will
 automatically retry the request if it fails due to network errors or if the server returns a 5xx status code", the same page),
 and cmapi acts on one body once: the answer to a retry is 200 `duplicate`.

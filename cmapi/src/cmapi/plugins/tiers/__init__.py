@@ -82,26 +82,29 @@ def tier(tier: TierName, environment: Environment = None, who: Identity = Depend
     return {"name": tier, "catalogHash": c.cfg.tiers.catalog_hash, "environments": resolved}
 
 
-def tier_rows(c: AppContext, who: Identity, tier: str, envs: list[str]) -> list[dict[str, Any]]:
+def tier_rows(c: AppContext, who: Identity, tier: str, envs: list[str], cluster_id: str | None = None) -> list[dict[str, Any]]:
     """The managed namespaces on `tier` in the caller's environments, from each connected cluster's watch cache, with the
     hash of their ResourceQuota against the catalog's: what tiers-rerender's select-outdated reads (ops/__init__.py)."""
     with c.db.session() as s:
         open_map = RequestRepo(s).open_namespaces()
     rows: list[dict[str, Any]] = []
     for st in c.registry.connected():
+        if cluster_id and st.cluster_id != cluster_id:
+            continue
         env = st.policy.environment if st.policy else None
         if env is None or env not in envs or not c.cfg.roles.allowed(who, "objects:read", env):
             continue
         cache = st.cache                    # once: the registry clears it when the cluster drops (#402)
-        if cache is None:
-            continue
+        if cache is None or cache.state["Namespace"].last_good is None:
+            raise Problem(503, "cluster-unreachable", f"The namespace inventory of {st.cluster_id} is loading",
+                          extra={"retryAfter": 30})
         quotas: dict[str, list[dict[str, Any]]] = {}
         for q in cache.all("ResourceQuota"):
             quotas.setdefault(q["metadata"].get("namespace", ""), []).append(q)
         try:
             current = c.cfg.tiers.resolve(env, tier).hash
         except TierError:
-            current = None                  # the environment no longer offers the tier: each namespace on it is outdated
+            current = None                  # no rerender target in this environment
         for ns in cache.all("Namespace"):
             m = ns["metadata"]
             labels = m.get("labels") or {}
@@ -109,9 +112,12 @@ def tier_rows(c: AppContext, who: Identity, tier: str, envs: list[str]) -> list[
                 continue
             rq = own_quota(quotas.get(m["name"], []), m["name"])
             rendered = ((rq or {}).get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
+            state = None
+            if rq is not None and current is not None and cache.state["ResourceQuota"].last_good is not None:
+                state = "current" if rendered == current else "outdated"
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": env, "team": c.cfg.metadata.team_of(labels),
                          "renderedHash": rendered, "currentHash": current,
-                         "state": "current" if current is not None and rendered == current else "outdated",
+                         "state": state,
                          "openRequest": open_map.get((st.cluster_id, m["name"]))})
     return rows
 
@@ -119,7 +125,7 @@ def tier_rows(c: AppContext, who: Identity, tier: str, envs: list[str]) -> list[
 @router.read("/tiers/{tier}/namespaces", summary="List the namespaces on one tier",
              returns="One page of managed namespaces on the tier, each with the hash it was rendered from and the catalog's.",
              permission="objects:read", response_model=TierNamespacePage,
-             problems=["tier-not-found", "environment-not-served", "invalid-cursor", "invalid-limit", "validation-failed"])
+             problems=["tier-not-found", "environment-not-served", "cluster-unreachable", "invalid-cursor", "invalid-limit", "validation-failed"])
 def tier_namespaces(tier: TierName, environment: Environment = None,
                     state: str | None = Query(default=None, examples=["outdated"],
                                               description="Only `current` or only `outdated` namespaces. Another value returns "
@@ -138,7 +144,7 @@ def tier_namespaces(tier: TierName, environment: Environment = None,
     _known(c, tier)
     if state is not None and state not in STATES:
         raise Problem.unprocessable("validation-failed", f"state is one of {list(STATES)}, not {state!r}")
-    rows = tier_rows(c, who, tier, envs)
+    rows = tier_rows(c, who, tier, envs, cluster_id)
     query = ListQuery(q=q, filters={"clusterId": cluster_id or "", "state": state or ""}, sort="name", limit=limit,
                       cursor=cursor, context={"tier": tier, "environment": environment or ""})
     page = c.lister.page(rows, query)

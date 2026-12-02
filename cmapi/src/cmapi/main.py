@@ -240,11 +240,20 @@ def api_app(cfg: InstanceConfig, issuer: str, lifespan: Any = None,
     public_url = cfg.raw_instance["instance"].get("publicUrl") or URL_VARIABLE
     problem_base = type_base(cfg.raw_instance["instance"])
 
+    schema_lock = threading.Lock()
+    expiration_hash = None
+
     def openapi() -> dict[str, Any]:
-        if app.openapi_schema is None:
-            app.openapi_schema = build_openapi(app, plugins, public_url, problem_base, cfg.metadata,
-                                               instance_facts(cfg, cluster_environments))
-        return app.openapi_schema
+        nonlocal expiration_hash
+        with schema_lock:
+            context = getattr(app.state, "ctx", None)
+            current = context.cfg if context else cfg
+            version = current.hashes.get("expiration.yaml")
+            if app.openapi_schema is None or version != expiration_hash:
+                app.openapi_schema = build_openapi(app, plugins, public_url, problem_base, current.metadata,
+                                                   instance_facts(current, cluster_environments))
+                expiration_hash = version
+            return app.openapi_schema
 
     app.openapi = openapi  # type: ignore[method-assign]
     return app, authed
@@ -476,15 +485,19 @@ def _add_docs(app: FastAPI, ctx: AppContext, docs_cfg: dict[str, Any], authed: A
         app.mount("/static/swagger", ConditionalStaticFiles(directory=str(swagger_dir)), name="swagger")
     if redoc_dir.exists():
         app.mount("/static/redoc", ConditionalStaticFiles(directory=str(redoc_dir)), name="redoc")
-    documents: dict[str, tuple[bytes, str]] = {}
+    documents: dict[str, tuple[dict, bytes, str]] = {}
+    document_lock = threading.Lock()
 
     def document(kind: str) -> tuple[bytes, str]:
         """The document's bytes and its strong ETag (RFC 9110, 8.8.3): a hash of exactly the bytes served."""
-        if kind not in documents:
+        with document_lock:
             spec = app.openapi()
-            body = (json.dumps(spec, separators=(",", ":")) if kind == "json" else yaml.safe_dump(spec, sort_keys=False)).encode()
-            documents[kind] = (body, etag_of(body))
-        return documents[kind]
+            previous = documents.get(kind)
+            if previous is None or previous[0] is not spec:
+                body = (json.dumps(spec, separators=(",", ":")) if kind == "json" else yaml.safe_dump(spec, sort_keys=False)).encode()
+                documents[kind] = (spec, body, etag_of(body))
+            _, body, etag = documents[kind]
+            return body, etag
 
     def serve(kind: str, media_type: str, request: Request) -> Response:
         body, etag = document(kind)

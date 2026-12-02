@@ -882,8 +882,8 @@ class PolicyHidden(Api):
 class PolicyBundleView(Api):
     expected: int = Field(description="The policies of the bundle for the cluster's environment", examples=[31])
     live: int = Field(description="Of those, the ones on the cluster", examples=[31])
-    current: int = Field(description="Of those, the ones whose `cmapi.net/policy-digest` is the render's", examples=[31])
-    ready: int = Field(description="Of those, the ones whose `status.conditionStatus.ready` is true", examples=[31])
+    current: int | None = Field(description="Live policies matching the rendered digest, or null when a render lacks a digest", examples=[31])
+    ready: int | None = Field(description="The number reporting ready, or null while any live policy lacks readiness", examples=[31])
     missing: list[str] = Field(description="Bundle policies that are not on the cluster (at most 20 names)", examples=[[]])
     differing: list[str] = Field(description="Bundle policies whose digest on the cluster is not the render's (at most 20)",
                                  examples=[[]])
@@ -1548,8 +1548,9 @@ class TierNamespaceRow(Api):
                                       examples=["5e1f2a9c0b3d"])
     current_hash: str | None = Field(description="The hash of the tier in its environment now. Null when the environment no "
                                                  "longer offers the tier", examples=["5e1f2a9c0b3d"])
-    state: Literal["current", "outdated"] = Field(description="`current` when the two hashes are equal; `outdated` otherwise, "
-                                                              "which the tiers-rerender operation renders again", examples=["current"])
+    state: Literal["current", "outdated"] | None = Field(
+        description="The observed quota compared with the offered tier. Null until the quota is listed or when there "
+                    "is no applicable quota or offered tier to compare.", examples=["current"])
     open_request: str | None = Field(description="The open request that holds the namespace", examples=[None])
 
 

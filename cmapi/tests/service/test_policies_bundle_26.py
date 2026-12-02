@@ -11,6 +11,8 @@ results on a namespace that cmapi does not manage.
 """
 from __future__ import annotations
 
+import pytest
+
 from test_flow import auth
 from test_policies_302 import BOT_RND, get, kyverno, ns_report, pick, put_ns, result, sync  # noqa: F401  (kyverno is a fixture)
 
@@ -100,3 +102,68 @@ def test_a_caller_without_objects_read_is_refused(kyverno):
     client, ctx, git, kube, validator, keys = kyverno
     r = client.get(BUNDLE, headers=auth(keys, "nobody", roles=[], groups=[]))
     assert r.status_code == 403 and r.json()["code"] == "forbidden"
+
+
+def test_report_readiness_requires_the_policy_inventory(kyverno):
+    client, ctx, git, kube, validator, keys = kyverno
+    reports = ctx.registry.clusters["CRC"].reports
+    reports.watch.state["ValidatingPolicy"].last_good = None
+    body = get(client, keys, BUNDLE)
+    assert body["clusters"][0]["counts"] is None
+    assert all(p["counts"] is None and p["failingTotal"] is None for p in body["policies"])
+
+
+def test_registry_replaces_a_report_cache_for_another_policy_set(kyverno):
+    client, ctx, git, kube, validator, keys = kyverno
+    reports = ctx.registry.clusters["CRC"].reports
+    reports.bundle.pop(pick(ctx, "max"))
+    assert get(client, keys, BUNDLE)["clusters"][0]["state"] == "loading"
+    ctx.registry.refresh()
+    new = ctx.registry.clusters["CRC"].reports
+    assert new is not reports and new.bundle.keys() == ctx.bundle.for_environment("dev").keys()
+
+
+def test_missing_policy_readiness_keeps_the_total_unknown(kyverno):
+    client, ctx, git, kube, validator, keys = kyverno
+    name = pick(ctx, "prefix")
+    kube.objects[("ValidatingPolicy", "", name)].pop("status")
+    sync(ctx)
+    view = get(client, keys, BUNDLE)
+    assert _policy(view, name)["clusters"][0]["ready"] is None
+    assert view["clusters"][0]["bundle"]["ready"] is None
+
+
+def test_absent_policy_api_is_a_known_empty_inventory(kyverno):
+    from cmapi.core.clients.policyreports import POLICIES_GROUP
+    client, ctx, git, kube, validator, keys = kyverno
+    kube.served_groups.remove(POLICIES_GROUP)
+    sync(ctx)
+    view = get(client, keys, BUNDLE)
+    assert view["clusters"][0]["state"] == "drift"
+    assert view["clusters"][0]["bundle"]["live"] == 0
+    assert all(p["clusters"][0]["live"] is False and p["counts"] is None for p in view["policies"])
+
+
+def test_policy_without_a_render_digest_has_unknown_current_total(kyverno, monkeypatch):
+    from dataclasses import replace
+    client, ctx, git, kube, validator, keys = kyverno
+    name = pick(ctx, "prefix")
+    monkeypatch.setattr(ctx.bundle, "policies", [replace(p, digest=None) if p.name == name else p for p in ctx.bundle.policies])
+    view = get(client, keys, BUNDLE)
+    assert _policy(view, name)["clusters"][0]["current"] is None
+    assert view["clusters"][0]["bundle"]["current"] is None
+
+
+def test_retired_report_cache_cannot_start_a_watch_after_probe(kyverno, monkeypatch):
+    client, ctx, git, kube, validator, keys = kyverno
+    from cmapi.core.clients.policyreports import ReportCache
+    cache = ReportCache(kube, ctx.bundle.for_environment("dev"))
+
+    def retire_while_probing():
+        cache.installed = cache.policies_served = True
+        cache.stop()
+
+    monkeypatch.setattr(cache, "probe", retire_while_probing)
+    monkeypatch.setattr(cache, "_ensure_watch", lambda: pytest.fail("retired cache started a watch"))
+    cache._loop()
+    assert cache.watch is None

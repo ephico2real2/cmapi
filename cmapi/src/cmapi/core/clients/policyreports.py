@@ -226,8 +226,11 @@ class ReportCache:
         while not self._stop.is_set():
             self.probe()
             if self.installed:
-                if self.watch is None or self.watch.kinds != self._kinds():
-                    self._ensure_watch().start()
+                with self._lock:
+                    if self._stop.is_set():
+                        return
+                    if self.watch is None or self.watch.kinds != self._kinds():
+                        self._ensure_watch().start()
             elif self.installed is False:
                 self._drop_watch()
             self._stop.wait(self.PROBE_SECONDS)
@@ -237,14 +240,17 @@ class ReportCache:
         self._thread.start()
 
     def stop(self) -> None:
-        self._stop.set()
-        if self.watch is not None:
-            self.watch.stop()
+        with self._lock:
+            self._stop.set()
+            watch = self.watch
+        if watch is not None:
+            watch.stop()
 
     # ---- reads
     def snapshot(self) -> Snapshot:
         with self._lock:
             installed, probe_error, watch = self.installed, self.probe_error, self.watch
+            policies_served = self.policies_served
         if not installed or watch is None:
             return Snapshot(installed, probe_error, False, [], False, None, [], None, 0)
         with watch._lock:
@@ -252,7 +258,7 @@ class ReportCache:
             forbidden = [k for k, st in states.items() if st.error_status == 403]
             listed = all(states[k].last_good is not None for k in REPORT_KINDS)
             reports = [v for k in REPORT_KINDS for v in states[k].items.values()]
-            policies = None
+            policies = {} if policies_served is False else None
             if "ValidatingPolicy" in states and states["ValidatingPolicy"].last_good is not None:
                 policies = {p.name: p for p in states["ValidatingPolicy"].items.values()}
         stale, as_of = watch.stale()

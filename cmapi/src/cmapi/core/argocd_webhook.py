@@ -79,20 +79,25 @@ def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
     if tokens_dir is None:
         return out
     try:
-        entries = sorted(tokens_dir.iterdir())
+        projection = tokens_dir / "..data"
+        generation = projection.resolve(strict=True) if projection.is_symlink() else tokens_dir
+        entries = sorted(generation.iterdir())
     except OSError:
         return out
     for path in entries:
         if not valid_cluster_id(path.name):
             continue
         try:
-            if not path.is_file() or path.stat().st_size > TOKEN_MAX_BYTES:
-                continue
-            token = path.read_bytes().strip()
+            with path.open("rb") as stream:
+                data = stream.read(TOKEN_MAX_BYTES + 1)
+            token = data.strip() if len(data) <= TOKEN_MAX_BYTES else b""
         except OSError:
-            continue
+            return {}   # an incomplete set cannot establish uniqueness
         if token:
             out[path.name] = token
+    current = projection.resolve() if projection.is_symlink() else tokens_dir
+    if generation != current:
+        return {}
     return out
 
 
@@ -160,6 +165,8 @@ def parse(body: bytes) -> Notification:
                for f, v in (("clusterId", cluster_id), ("application", application)) if not v]
     if missing:
         raise Problem(422, "validation-failed", "The notification does not name its cluster and Application", missing)
+    if payload["clusterId"] != cluster_id or payload["application"] != application:
+        raise Problem.unprocessable("validation-failed", "Invalid cluster or Application identifier")
     return Notification("sha256:" + hashlib.sha256(body).hexdigest(), cluster_id, application,
                         _text(payload.get("revision"), 64), _text(payload.get("phase"), 20),
                         _text(payload.get("syncStatus"), 20), _text(payload.get("healthStatus"), 20))
@@ -173,7 +180,7 @@ class Receipt:
     reason: str
 
 
-def receive(s: Session, n: Notification, *, template: str) -> Receipt:
+def receive(s: Session, n: Notification, *, template: str | None) -> Receipt:
     """Record the delivery once, then move the waiting read of each request that the notified Application delivers to now, in
     the caller's one transaction. The insert comes first and takes the delivery's key, as the Git webhook's does
     (core/webhooks.py, receive): a second delivery of the same body waits for the first transaction and finds the row.
@@ -187,6 +194,10 @@ def receive(s: Session, n: Notification, *, template: str) -> Receipt:
         first = s.get(WebhookDeliveryRow, (PROVIDER, n.delivery_id))
         return Receipt(n.delivery_id, "duplicate", (first.request_id,) if first and first.request_id else (),
                        "this notification was received before: nothing is done again")
+    if template is None:
+        reason = "this cluster does not use an Argo CD Application for delivery"
+        s.get(WebhookDeliveryRow, (PROVIDER, n.delivery_id)).reason = reason
+        return Receipt(n.delivery_id, "ignored", (), reason)
     # The row lock that :cancel and RequestRepo.move take, before the job's, as the Git webhook takes it (#783).
     rows = s.scalars(select(ChangeRequestRow).where(
         ChangeRequestRow.cluster_id == n.cluster_id, ChangeRequestRow.status.in_(list(WAITING)))

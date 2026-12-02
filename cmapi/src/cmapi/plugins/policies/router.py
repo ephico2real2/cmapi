@@ -184,8 +184,10 @@ def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str) 
     differing = [n for n in on if bundle[n].digest and live[n].digest != bundle[n].digest]
     want = ACTIONS.get(mode, [])
     actions_differ = [n for n in on if bundle[n].generated and list(live[n].actions) != want]
-    view = {"expected": len(bundle), "live": len(on), "current": len(on) - len(differing),
-            "ready": sum(1 for n in on if live[n].ready), "missing": missing[:NAMES_MAX], "differing": differing[:NAMES_MAX],
+    current = None if any(not bundle[n].digest for n in on) else len(on) - len(differing)
+    readiness = [live[n].ready for n in on]
+    view = {"expected": len(bundle), "live": len(on), "current": current,
+            "ready": None if None in readiness else readiness.count(True), "missing": missing[:NAMES_MAX], "differing": differing[:NAMES_MAX],
             "actionsDiffer": actions_differ[:NAMES_MAX], "actionsDifferTotal": len(actions_differ)}
     actions = sorted({a for n in on for a in live[n].actions})
     return view, actions, bool(missing or differing or actions_differ)
@@ -217,6 +219,9 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
     reports, cache = st.reports, st.cache
     if reports is None:
         return unknown("loading", "the report cache has not started")
+    bundle = c.bundle.for_environment(env) if c.bundle else {}
+    if reports.bundle.keys() != bundle.keys():
+        return unknown("loading", "the reports are being relisted for the changed bundle")
     snap = reports.snapshot()
     if snap.installed is None:
         return unknown("loading", snap.probe_error or "discovery has not answered yet")
@@ -231,12 +236,13 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
         # Which namespaces cmapi manages is not known yet: every result would read as unmanaged.
         return unknown("loading", "the namespaces are being listed")
 
-    bundle = c.bundle.for_environment(env) if c.bundle else {}
+    if snap.policies is None:
+        return unknown("loading", "the cluster policies have not been observed")
     managed, live = _managed(cache), snap.policies
     counts, hidden = _empty(), {"unmanaged": 0, "otherPolicies": 0, "stale": 0}
     # A policy of the bundle that runs on this cluster has known counts here, zero until a result says otherwise; one that
     # is not on the cluster has none, so the caller never reads a zero for it from this cluster.
-    per_policy: dict[str, dict[str, int]] = {n: _empty() for n in bundle if live is None or n in live}
+    per_policy: dict[str, dict[str, int]] = {n: _empty() for n in bundle if n in live}
     rows: list[dict[str, Any]] = []
     for rep in snap.reports:
         in_scope = rep.namespace is not None and rep.namespace in managed
@@ -245,7 +251,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
                 hidden["unmanaged"] += n
             elif policy not in bundle:
                 hidden["otherPolicies"] += n
-            elif live is not None and policy not in live:
+            elif policy not in live:
                 hidden["stale"] += n
             else:
                 counts[verdict] += n
@@ -255,7 +261,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
             continue
         api_version, kind, name = rep.resource
         for row in rep.rows:
-            if live is not None and row.policy not in live:
+            if row.policy not in live:
                 continue
             check = bundle[row.policy].check
             rows.append({"clusterId": st.cluster_id, "env": env, "mode": mode, "namespace": rep.namespace,
@@ -273,7 +279,8 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
     elif drift:
         # The totals, not the lengths of the name lists, which stop at NAMES_MAX.
         b = bundle_view or {}
-        view.update(state="drift", stateDetail=f"{b['expected'] - b['live']} missing, {b['live'] - b['current']} differ "
+        differing = sum(1 for n in bundle if n in live and bundle[n].digest and live[n].digest != bundle[n].digest)
+        view.update(state="drift", stateDetail=f"{b['expected'] - b['live']} missing, {differing} differ "
                                                f"from the render, {b['actionsDifferTotal']} without the actions "
                                                f"{', '.join(ACTIONS.get(mode, []))} of mode {mode}")
     if live is not None and c.bundle is not None:

@@ -578,7 +578,9 @@ def _example_of(schema: dict[str, Any], components: dict[str, Any], depth: int =
 def sample_request(method: str, path: str, op: dict[str, Any], components: dict[str, Any], base_url: str) -> dict[str, Any]:
     """The request a curl sample makes: method, url, headers and body, with each parameter at its documented example."""
     url, query, headers = path, [], []
-    if op.get("security"):
+    if op.get("security") == [{"ArgoClusterBearer": []}]:
+        headers.append(("Authorization", "Bearer $CMAPI_ARGOCD_TOKEN"))
+    elif op.get("security"):
         headers.append(("Authorization", "Bearer $TOKEN"))
     for p in op.get("parameters") or ():
         example = p["example"] if "example" in p else _example_of(p.get("schema") or {}, components)
@@ -623,6 +625,9 @@ def curl_sample(request: dict[str, Any]) -> str:
         target = shlex.quote(url)
     parts = ["curl", "-X", request["method"], target]
     for name, value in request["headers"]:
+        if (name, value) == ("Authorization", "Bearer $CMAPI_ARGOCD_TOKEN"):
+            parts += ["-H", '@"$CMAPI_ARGOCD_HEADER_FILE"']
+            continue
         header = f"{name}: {value}"
         parts += ["-H", f'"{header}"' if "$TOKEN" in value else shlex.quote(header)]
     if request["body"] is not None:
@@ -1023,7 +1028,7 @@ def _document_token_problems(spec: dict[str, Any]) -> None:
     The check is a dependency of the whole router (main.py, api_app), so the document's `security` says which operations."""
     for ops in spec["paths"].values():
         for op in ops.values():
-            if isinstance(op, dict) and op.get("security"):
+            if isinstance(op, dict) and op.get("security") and op["security"] != [{"ArgoClusterBearer": []}]:
                 add_problem(op, "unauthenticated")
                 add_problem(op, "idp-unavailable")
 

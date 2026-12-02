@@ -8276,12 +8276,19 @@
             "type": "integer"
           },
           "current": {
-            "description": "Of those, the ones whose `cmapi.net/policy-digest` is the render's",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Live policies matching the rendered digest, or null when a render lacks a digest",
             "examples": [
               31
             ],
-            "title": "Current",
-            "type": "integer"
+            "title": "Current"
           },
           "differing": {
             "description": "Bundle policies whose digest on the cluster is not the render's (at most 20)",
@@ -8322,12 +8329,19 @@
             "type": "array"
           },
           "ready": {
-            "description": "Of those, the ones whose `status.conditionStatus.ready` is true",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The number reporting ready, or null while any live policy lacks readiness",
             "examples": [
               31
             ],
-            "title": "Ready",
-            "type": "integer"
+            "title": "Ready"
           }
         },
         "required": [
@@ -10067,7 +10081,7 @@
             "type": "object"
           },
           "othersWithinSeconds": {
-            "description": "This call reloads the process that answered it. Every other API and worker process reads the same files and reloads within this many seconds",
+            "description": "The local watch interval. Projection delay and running jobs can delay convergence.",
             "examples": [
               30
             ],
@@ -11003,16 +11017,23 @@
             "title": "Renderedhash"
           },
           "state": {
-            "description": "`current` when the two hashes are equal; `outdated` otherwise, which the tiers-rerender operation renders again",
-            "enum": [
-              "current",
-              "outdated"
+            "anyOf": [
+              {
+                "enum": [
+                  "current",
+                  "outdated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
             ],
+            "description": "The observed quota compared with the offered tier. Null until the quota is listed or when there is no applicable quota or offered tier to compare.",
             "examples": [
               "current"
             ],
-            "title": "State",
-            "type": "string"
+            "title": "State"
           },
           "team": {
             "anyOf": [
@@ -11385,6 +11406,11 @@
       }
     },
     "securitySchemes": {
+      "ArgoClusterBearer": {
+        "description": "The token of the sending cluster from cmapi-argocd-webhook",
+        "scheme": "bearer",
+        "type": "http"
+      },
       "keycloak": {
         "flows": {
           "authorizationCode": {
@@ -13240,7 +13266,7 @@
     },
     "/api/v1/admin/reload": {
       "post": {
-        "description": "Reads the instance's config files again and puts the new rules in place in this process, with no restart. Every file\nis checked together, as the start checks them, and the running configuration is replaced only when all pass: otherwise\n422 `config-invalid` names each problem, and nothing changes.\n\nA reload replaces approval-rules.yaml, tiers.yaml, expiration.yaml, authz-roles.yaml and adoption.yaml, and renders the\nKyverno bundle again from them. A change to any other file (instance.yaml, metadata-keys.yaml, plugins.yaml,\nclusters.yaml, integrations.yaml, capacity.yaml, analysis.yaml, placement.yaml) needs a restart: 409\n`reload-needs-restart` names it, and nothing changes.\n\nThe API process that answers reloads now; each other API and worker process reads the same mounted files every 30\nseconds and reloads them the same way, so the instance converges without a call reaching each pod. A request that is\nbeing planned keeps the rules it started with.\n\n**Requires** `admin:reload`.",
+        "description": "Reads the instance's config files again and puts the new rules in place in this process, with no restart. Every file\nis checked together, as the start checks them, and the running configuration is replaced only when all pass: otherwise\n422 `config-invalid` names each problem, and nothing changes.\n\nA reload replaces approval-rules.yaml, tiers.yaml, expiration.yaml, authz-roles.yaml and adoption.yaml, and renders the\nKyverno bundle again from them. A change to any other file (instance.yaml, metadata-keys.yaml, plugins.yaml,\nclusters.yaml, integrations.yaml, capacity.yaml, analysis.yaml, placement.yaml) needs a restart: 409\n`reload-needs-restart` names it, and nothing changes.\n\nThe API process that answers reloads now. Other processes poll their mounted files at 30-second intervals,\nand workers check between jobs. A request that is\nbeing planned keeps the rules it started with.\n\n**Requires** `admin:reload`.",
         "operationId": "admin_reload",
         "responses": {
           "200": {
@@ -15072,7 +15098,7 @@
     },
     "/api/v1/clusters/{cluster_id}/adoption:scan": {
       "post": {
-        "description": "Plans the adoption of each candidate of the cluster (`GET .../adoption/candidates`), or of the names in `namespaces`,\nas `POST .../namespaces/{ns}:adopt` plans one: the live objects as they are, under tier `custom`, with each difference\nfrom the rules as a finding. At most 25 in one call, by name; `notScanned` names the rest.\n\n`dryRun=true` is the default, so a scan opens nothing unless asked (docs/02, \"Adoption plugin\"): 200 with each plan's\nhash, findings and approval. `dryRun=false` opens one ordinary adoption request for each candidate whose plan passes,\neach approved by a person as any adoption is (no auto-approval covers one), and answers 202. A plan that is refused is\nlisted with its problem, and the others go on. Each request records the caller, and the scan is audited.\n\nIt needs adoption:write in the cluster's environment, an admin operation (#252); one adoption alone is `:adopt`, which\nneeds namespaces:write. The Idempotency-Key of `dryRun=false` covers the whole scan: the same key again returns each\nrequest it opened, and opens none twice.\n\n**Requires** `adoption:write`.",
+        "description": "Plans the adoption of each candidate of the cluster (`GET .../adoption/candidates`), or of the names in `namespaces`,\nas `POST .../namespaces/{ns}:adopt` plans one: the live objects as they are, under tier `custom`, with each difference\nfrom the rules as a finding. At most 25 in one call, by name; `notScanned` names the rest.\n\n`dryRun=true` is the default, so a scan opens nothing unless asked (docs/02, \"Adoption plugin\"): 200 with each plan's\nhash, findings and approval. `dryRun=false` opens one ordinary adoption request for each candidate whose plan passes,\nunder the ordinary adoption approval rules, and answers 202. A plan that is refused is\nlisted with its problem, and the others go on. Each request records the caller, and the scan is audited.\n\nIt needs adoption:write in the cluster's environment, an admin operation (#252); one adoption alone is `:adopt`, which\nneeds namespaces:write. For 24 hours the caller can retry the same cluster, namespace list and justification with\nthe same key. The original selection and completed items are retained, including refusals.\n\n**Requires** `adoption:write`.",
         "operationId": "adoption_scan",
         "parameters": [
           {
@@ -15348,6 +15374,27 @@
               }
             },
             "description": "What the path names is not known.\n\nCodes: `cluster-not-found`."
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "idempotency-replay": {
+                    "value": {
+                      "code": "idempotency-replay",
+                      "detail": "Idempotency-Key was used for a different request",
+                      "status": 409,
+                      "title": "idempotency replay",
+                      "type": "https://cmapi.ephico2real.com/problems/idempotency-replay"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "It conflicts with the current state of the object, of an open request or of the Idempotency-Key.\n\nCodes: `idempotency-replay`."
           },
           "413": {
             "content": {
@@ -21307,7 +21354,7 @@
     },
     "/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt": {
       "post": {
-        "description": "Plans the adoption of a namespace that exists on the cluster and that cmapi does not manage, and submits it as a change\nrequest (plugin `adoption`, action `adopt`). The namespace must carry `cmapi.net/adopt: \"true\"`; any other is 409\n`namespace-not-adoptable`, whose `rule` says why.\n\ncmapi reads the live Namespace and each of its ResourceQuotas and LimitRanges, and writes them to the namespace's folder\nas they are: only what the API server sets is dropped, and each key under a skip prefix of adoption.yaml only when that\nchanges nothing on the cluster. It adds its own system keys and the tier `custom`; each ResourceQuota and LimitRange keeps\nits name, in its own file. Each difference from the instance's rules is a finding of the plan, never a change: a wrong or\nmissing key, a value beyond the custom bounds, a policy failure that the namespace already holds (`policy-ratcheted`).\n\n`labels` and `annotations` add keys that the namespace lacks (#739), so a team can supply the required metadata with the\nadoption: the candidates list and the plan's `adoption.missingKeys` name them. Each is checked as a change request checks\na key it adds: by its rule, and a key that cmapi fills in or that starts the name only with its one `value`. A key the\nnamespace already has is 422 `adoption-key-held`. Each key added is written to `namespace.yaml`, listed in `metadataDiff`\nand `adoption.supplied`, and a required one drops its `missing-required-key` finding. Leave both out to add nothing.\n\nThe request needs one approver of approver-platform, and one more when the plan has findings; no automatic approval covers\nit. After approval the bot opens the pull request. cmapi reads the objects again before it pushes the branch and in the pull\nrequest's check: a change since the plan fails the request (`adoption-plan-stale`), and the label removed cancels it.\n\n`dryRun=true` answers 200 with the plan, its files, findings and approval, and opens no request.\n\n**Requires** `namespaces:write`.",
+        "description": "Plans the adoption of a namespace that exists on the cluster and that cmapi does not manage, and submits it as a change\nrequest (plugin `adoption`, action `adopt`). The namespace must carry `cmapi.net/adopt: \"true\"`; any other is 409\n`namespace-not-adoptable`, whose `rule` says why.\n\ncmapi reads the live Namespace and each of its ResourceQuotas and LimitRanges, and writes them to the namespace's folder\nas they are: only what the API server sets is dropped, and each key under a skip prefix of adoption.yaml only when that\nchanges nothing on the cluster. It adds its own system keys and the tier `custom`; each ResourceQuota and LimitRange keeps\nits name, in its own file. Each difference from the instance's rules is a finding of the plan, never a change: a wrong or\nmissing key, a value beyond the custom bounds, a policy failure that the namespace already holds (`policy-ratcheted`).\n\n`labels` and `annotations` add keys that the namespace lacks (#739), so a team can supply the required metadata with the\nadoption: the candidates list and the plan's `adoption.missingKeys` name them. Each is checked as a change request checks\na key it adds: by its rule, and a key that cmapi fills in or that starts the name only with its one `value`. A key the\nnamespace already has is 422 `adoption-key-held`. Each key added is written to `namespace.yaml`, listed in `metadataDiff`\nand `adoption.supplied`, and a required one drops its `missing-required-key` finding. Leave both out to add nothing.\n\nThe request normally needs one approver of approver-platform, and one more when the plan has findings. Only an\nautomatic approval policy that explicitly matches adoption can approve it. After approval the bot opens the pull request. cmapi reads the objects again before it pushes the branch and in the pull\nrequest's check: a change since the plan fails the request (`adoption-plan-stale`), and the label removed cancels it.\n\n`dryRun=true` answers 200 with the plan, its files, findings and approval, and opens no request.\n\n**Requires** `namespaces:write`.",
         "operationId": "adoption_adopt",
         "parameters": [
           {
@@ -33512,6 +33559,16 @@
             "content": {
               "application/problem+json": {
                 "examples": {
+                  "cluster-unreachable": {
+                    "value": {
+                      "code": "cluster-unreachable",
+                      "detail": "CRC did not answer",
+                      "retryAfter": 30,
+                      "status": 503,
+                      "title": "cluster unreachable",
+                      "type": "https://cmapi.ephico2real.com/problems/cluster-unreachable"
+                    }
+                  },
                   "idp-unavailable": {
                     "value": {
                       "code": "idp-unavailable",
@@ -33528,7 +33585,7 @@
                 }
               }
             },
-            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `cluster-unreachable`, `idp-unavailable`.",
             "headers": {
               "Retry-After": {
                 "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
@@ -33603,29 +33660,6 @@
       "post": {
         "description": "A cluster's Argo CD Notifications calls this when an Application syncs; no person calls it. It needs no person's token:\nthe cluster's own bearer token, from Secret `cmapi-argocd-webhook` (one key per cluster ID), says that the cluster's Argo CD\nsent it, and is checked before the body is read. A missing or unknown token is 401 `webhook-token-invalid`, and so is a\nbody whose `clusterId` is not the token's cluster. With no token in the Secret, or none mounted, the receiver is off: 404\n`webhook-not-configured`.\n\nA notification never changes a request. It moves the waiting read of each merged request (and each one awaiting its\nprune) that the notified Application delivers to now, and the worker reads the cluster as it does on every poll, so\npolling stays the fallback. A notification is identified by the SHA-256 of its body: the same body again, as Argo CD's\nretry sends it, is answered 200 `duplicate` and does nothing. docs/13, \"Argo CD Notifications\", has the service, the\ntrigger and the template.",
         "operationId": "core_argocd_webhook",
-        "parameters": [
-          {
-            "description": "`Bearer ` and the cluster's token from Secret cmapi-argocd-webhook, which the cluster's argocd-notifications-secret holds. Required: without it, or with another value, the answer is 401 `webhook-token-invalid`.",
-            "in": "header",
-            "name": "Authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "`Bearer ` and the cluster's token from Secret cmapi-argocd-webhook, which the cluster's argocd-notifications-secret holds. Required: without it, or with another value, the answer is 401 `webhook-token-invalid`.",
-              "examples": [
-                "Bearer 3q2+7w..."
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -33768,18 +33802,56 @@
               }
             },
             "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "rate-limited": {
+                    "value": {
+                      "code": "rate-limited",
+                      "detail": "Too many write calls by this caller; try again in 2 s",
+                      "retryAfter": 2,
+                      "status": 429,
+                      "title": "rate limited",
+                      "type": "https://cmapi.ephico2real.com/problems/rate-limited"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.\n\nCodes: `rate-limited`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
           }
         },
+        "security": [
+          {
+            "ArgoClusterBearer": []
+          }
+        ],
         "summary": "Receive a notification of a cluster's Argo CD",
         "tags": [
           "core"
         ],
         "x-cmapi-plugin": "core",
+        "x-cmapi-rate-limit": "write",
         "x-codeSamples": [
           {
             "label": "curl",
             "lang": "Shell",
-            "source": "curl -X POST https://cmapi-nonprod.ephico2real.com/api/v1/webhooks/argocd -H 'Content-Type: application/json' -d '{\"application\": \"cluster-configs-crc\", \"clusterId\": \"CRC\", \"finishedAt\": \"2026-12-02T10:00:00Z\", \"healthStatus\": \"Healthy\", \"phase\": \"Succeeded\", \"revision\": \"0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\", \"syncStatus\": \"Synced\"}'"
+            "source": "curl -X POST https://cmapi-nonprod.ephico2real.com/api/v1/webhooks/argocd -H @\"$CMAPI_ARGOCD_HEADER_FILE\" -H 'Content-Type: application/json' -d '{\"application\": \"cluster-configs-crc\", \"clusterId\": \"CRC\", \"finishedAt\": \"2026-12-02T10:00:00Z\", \"healthStatus\": \"Healthy\", \"phase\": \"Succeeded\", \"revision\": \"0a1b2c3d4e5f60718293a4b5c6d7e8f901234567\", \"syncStatus\": \"Synced\"}'"
           }
         ],
         "x-plugin-version": "0.2.0"

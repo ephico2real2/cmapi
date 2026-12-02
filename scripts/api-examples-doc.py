@@ -64,6 +64,9 @@ def render() -> str:
                 permission = op.get("x-cmapi-permission")
                 out += [f"Permission: `{permission}`." if permission else
                         ("Permission: none. A valid token is necessary." if op.get("security") else "Permission: none, and no token."), ""]
+                if op.get("security") == [{"ArgoClusterBearer": []}]:
+                    out += ["Set `CMAPI_ARGOCD_HEADER_FILE` to a mode-0600 file containing the sending cluster’s "
+                            "`Authorization: Bearer <token>` header.", ""]
                 out += block("bash", op["x-codeSamples"][0]["source"])
                 media = op.get("requestBody", {}).get("content", {}).get("application/json", {})
                 for name in ("withExpiry", "mergePatch"):         # named bodies that the recorded request below does not show

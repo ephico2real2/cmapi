@@ -82,8 +82,8 @@ class ReloadView(Api):
     reloaded_files: list[str] = Field(description="The files a reload replaces; a change to any other needs a restart",
                                       examples=[["approval-rules.yaml", "tiers.yaml", "expiration.yaml", "authz-roles.yaml",
                                                  "adoption.yaml"]])
-    others_within_seconds: int = Field(description="This call reloads the process that answered it. Every other API and worker "
-                                                   "process reads the same files and reloads within this many seconds",
+    others_within_seconds: int = Field(description="The local watch interval. Projection delay and running jobs "
+                                                   "can delay convergence.",
                                        examples=[30])
 
 
@@ -171,8 +171,8 @@ def reload(who: Identity = Depends(require("admin:reload")), c: AppContext = Dep
     clusters.yaml, integrations.yaml, capacity.yaml, analysis.yaml, placement.yaml) needs a restart: 409
     `reload-needs-restart` names it, and nothing changes.
 
-    The API process that answers reloads now; each other API and worker process reads the same mounted files every 30
-    seconds and reloads them the same way, so the instance converges without a call reaching each pod. A request that is
+    The API process that answers reloads now. Other processes poll their mounted files at 30-second intervals,
+    and workers check between jobs. A request that is
     being planned keeps the rules it started with."""
     from cmapi.core.reload import RELOADED, WATCH_SECONDS, ReloadRefused
     try:

@@ -11,6 +11,7 @@ header.Value)"). Each cluster's token is a file of the mounted Secret cmapi-argo
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import json
 from datetime import timedelta
 
@@ -92,7 +93,7 @@ def test_a_notification_moves_the_waiting_read_once_and_a_retry_does_nothing(hoo
     first = post(client, body)
     assert first.status_code == 200, first.text
     assert first.json()["outcome"] == "queued" and first.json()["requestIds"] == [rid]
-    assert first.json()["deliveryId"].startswith("sha256:")
+    assert first.json()["deliveryId"] == "sha256:" + hashlib.sha256(body).hexdigest()
     [job] = watch_jobs(ctx, rid)
     assert job.run_after <= utcnow(), "the waiting read is due now"
     assert run_due(ctx) == ["watch_sync"], "the read ran, found nothing applied, and waits again"
@@ -113,12 +114,12 @@ def test_a_notification_moves_the_waiting_read_once_and_a_retry_does_nothing(hoo
     assert events(ctx, rid)[0].startswith(f"Argo CD notified {app_of(ctx)} Succeeded Synced Healthy at 0a1b2c3d")
 
 
-def test_another_application_or_cluster_moves_nothing(hooked):
+def test_another_application_or_cluster_moves_nothing(hooked, monkeypatch):
     client, ctx, git, kube, validator, keys = hooked
     rid = merged(client, ctx, keys)
-    if app_of(ctx) != app_of(ctx, "other-dev"):
-        r = post(client, note(ctx, app_of(ctx, "other-dev")))
-        assert r.json()["outcome"] == "ignored" and r.json()["requestIds"] == []
+    monkeypatch.setattr(ctx, "delivery", dataclasses.replace(ctx.delivery, argocd_root_application="ns-{namespace}"))
+    r = post(client, note(ctx, app_of(ctx, "other-dev")))
+    assert r.json()["outcome"] == "ignored" and r.json()["requestIds"] == []
     r = post(client, note(ctx, "cluster-configs-kind-cmapi-test", cluster="KIND_CMAPI_TEST"), token=KIND_TOKEN)
     assert r.status_code == 200 and r.json()["outcome"] == "ignored"
     [job] = watch_jobs(ctx, rid)
@@ -177,3 +178,105 @@ def test_with_no_secret_mounted_the_receiver_is_off(world, monkeypatch, tmp_path
     assert r.status_code == 404 and r.json()["code"] == "webhook-not-configured"
     monkeypatch.setattr(ctx.settings, "argocd_webhook_tokens_dir", tmp_path)
     assert post(client, b"{}").json()["code"] == "webhook-not-configured"
+
+
+def test_a_partial_token_directory_never_authenticates(tmp_path):
+    from cmapi.core.argocd_webhook import tokens
+    (tmp_path / "A").write_text("sample")
+    (tmp_path / "B").symlink_to(tmp_path / "missing")
+    assert tokens(tmp_path) == {}
+
+
+def test_cluster_bucket_is_checked_before_parsing(hooked):
+    from cmapi.core.ratelimit import Limit, RateLimiter
+    client, ctx, git, kube, validator, keys = hooked
+    ctx.webhook_limiter = RateLimiter(limits={"write": Limit(1, 1)}, clock=lambda: 0.0)
+    assert post(client, b"{}").status_code == 422
+    limited = post(client, b"{}")
+    assert limited.status_code == 429 and limited.headers["Retry-After"] == "60"
+    assert post(client, b"{}", token=KIND_TOKEN).status_code == 422
+
+
+def test_identifier_fields_are_matched_in_full():
+    from cmapi.core.argocd_webhook import parse
+    from cmapi.core.errors import Problem
+    for field, length in (("clusterId", 63), ("application", 253)):
+        payload = {"clusterId": "CRC", "application": "example", field: "a" * (length + 1)}
+        with pytest.raises(Problem) as invalid:
+            parse(json.dumps(payload).encode())
+        assert invalid.value.status == 422
+
+
+def test_apply_mode_is_outside_the_notification_scope(hooked, monkeypatch):
+    client, ctx, git, kube, validator, keys = hooked
+    rid = merged(client, ctx, keys)
+    monkeypatch.setattr(ctx, "delivery", dataclasses.replace(ctx.delivery, mode="apply"))
+    assert post(client, note(ctx, app_of(ctx))).json()["outcome"] == "ignored"
+    assert events(ctx, rid) == []
+
+
+def test_operation_declares_the_cluster_bearer(hooked):
+    client, *_ = hooked
+    spec = client.get("/openapi.json").json()
+    op = spec["paths"][URL]["post"]
+    assert op["security"] == [{"ArgoClusterBearer": []}]
+    scheme = spec["components"]["securitySchemes"]["ArgoClusterBearer"]
+    assert (scheme["type"], scheme["scheme"]) == ("http", "bearer")
+    assert "401" in op["responses"] and "429" in op["responses"]
+
+
+def test_refused_credential_does_not_acquire_the_body(hooked, monkeypatch):
+    from starlette.requests import Request
+    client, *_ = hooked
+    reads = []
+    original = Request.body
+
+    async def observe(request):
+        reads.append(request.url.path)
+        return await original(request)
+
+    monkeypatch.setattr(Request, "body", observe)
+    assert post(client, b"{}", token="unknown").status_code == 401
+    assert URL not in reads
+    assert post(client, b"{}").status_code == 422 and URL in reads
+
+
+def test_setup_keeps_secret_material_out_of_arguments_and_shared_temp_paths():
+    from pathlib import Path
+    guide = (Path(__file__).resolve().parents[3] / "docs/13-crc-deployment.md").read_text()
+    start = guide.index("CLUSTER=CRC", guide.index("CMAPI_ARGOCD_WEBHOOK_TOKENS_DIR"))
+    setup = guide[start:guide.index("# 2.", start)]
+    assert '--patch-file="$token_dir/patch.json"' in setup and "--type merge -p " not in setup
+    assert "umask 077" in setup and "mktemp -d" in setup and "trap " in setup
+    assert '--field-manager="cmapi-webhook-$CLUSTER"' in setup
+
+
+def test_authentication_compares_every_cluster_with_compare_digest(monkeypatch):
+    from cmapi.core import argocd_webhook
+    compared = []
+    compare = argocd_webhook.hmac.compare_digest
+
+    def observe(sent, known):
+        compared.append(known)
+        return compare(sent, known)
+
+    monkeypatch.setattr(argocd_webhook.hmac, "compare_digest", observe)
+    assert argocd_webhook.authenticate({"A": b"sample-a", "B": b"sample-b"}, "Bearer sample-a") == "A"
+    assert compared == [b"sample-a", b"sample-b"]
+
+
+def test_projected_secret_reads_new_keys_before_public_aliases(tmp_path):
+    from cmapi.core.argocd_webhook import tokens
+    for name in ("old", "new"):
+        directory = tmp_path / (".." + name)
+        directory.mkdir()
+        (directory / "A").write_bytes(name.encode())
+    (tmp_path / "..new" / "B").write_bytes(b"new")
+    data = tmp_path / "..data"
+    data.symlink_to("..old")
+    (tmp_path / "A").symlink_to("..data/A")
+    assert tokens(tmp_path) == {"A": b"old"}
+    pending = tmp_path / "..next"
+    pending.symlink_to("..new")
+    pending.replace(data)
+    assert tokens(tmp_path) == {"A": b"new", "B": b"new"}

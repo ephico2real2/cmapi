@@ -14,27 +14,31 @@ admin operations of #252.
 from __future__ import annotations
 
 import hashlib
+from contextlib import ExitStack
 from dataclasses import replace
 from typing import Annotated, Any
 
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse
+from sqlalchemy import delete, func, text
+from sqlalchemy.dialects.postgresql import insert
 
 from cmapi import __version__
 from cmapi.core.adoption import ADOPT_PERMISSION, Standing, standing
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
 from cmapi.core.context import AppContext
-from cmapi.core.db.repo import AuditRepo
+from cmapi.core.db.models import AdoptionScanRow
+from cmapi.core.db.repo import IDEMPOTENCY_HOURS, AuditRepo, RequestRepo, fingerprint
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.git.base import GitUnavailable, IncompleteList
 from cmapi.core.identity.claims import Identity
 from cmapi.core.models import AdoptBody, AdoptionList, AdoptionScanBody, AdoptionScanView, ChangeRequest, PlanView
-from cmapi.core.pipeline import not_adoptable
 from cmapi.core.rejections import refusals
 from cmapi.core.sync import application_name
-from cmapi.plugins.namespaces.router import WRITE_PROBLEMS, _idem, _replay, _submit
-from cmapi.routers import ClusterId, DryRun, NamespaceName, ctx, idempotency_key, require
+from cmapi.core.tiers import TierError
+from cmapi.plugins.namespaces.router import WRITE_PROBLEMS, _idem, _record_submission, _replay, _submit
+from cmapi.routers import ClusterId, DryRun, NamespaceName, ctx, idempotency_key, require, team_request
 
 router = DocumentedRouter("adoption", prefix="/api/v1/clusters/{cluster_id}", version=__version__,
                           group="Namespaces and metadata",
@@ -52,13 +56,18 @@ def _own_application(c: AppContext, cluster_id: str, ns: str) -> str:
     return application_name(c.delivery.argocd_root_application, cluster_id, ns)
 
 
-def _standings(c: AppContext, who: Identity, cluster_id: str, permission: str = ADOPT_PERMISSION) -> list[Standing]:
-    """Where each namespace of the cluster stands (D1), read now from the cluster, with the folders of Git."""
+def _authorized_environment(c: AppContext, who: Identity, cluster_id: str, permission: str) -> str:
     env = c.registry.get(cluster_id).environment
     if env is None:
         # No clusters.yaml entry, so no environment: RoleGrant.covers(None) would admit a grant limited to any environment.
         raise Problem.forbidden(f"{cluster_id} has no clusters.yaml entry, so no environment", code="environment-forbidden")
     c.cfg.roles.require(who, permission, env)
+    return env
+
+
+def _standings(c: AppContext, who: Identity, cluster_id: str, permission: str = ADOPT_PERMISSION) -> list[Standing]:
+    """Where each namespace of the cluster stands (D1), read now from the cluster, with the folders of Git."""
+    env = _authorized_environment(c, who, cluster_id, permission)
     client = c.registry.cache(cluster_id).client
     try:
         namespaces = client.list("Namespace")["items"]
@@ -141,8 +150,8 @@ def adopt(cluster_id: ClusterId, ns: NamespaceName, body: AdoptBody | None = Non
     namespace already has is 422 `adoption-key-held`. Each key added is written to `namespace.yaml`, listed in `metadataDiff`
     and `adoption.supplied`, and a required one drops its `missing-required-key` finding. Leave both out to add nothing.
 
-    The request needs one approver of approver-platform, and one more when the plan has findings; no automatic approval covers
-    it. After approval the bot opens the pull request. cmapi reads the objects again before it pushes the branch and in the pull
+    The request normally needs one approver of approver-platform, and one more when the plan has findings. Only an
+    automatic approval policy that explicitly matches adoption can approve it. After approval the bot opens the pull request. cmapi reads the objects again before it pushes the branch and in the pull
     request's check: a change since the plan fails the request (`adoption-plan-stale`), and the label removed cancels it.
 
     `dryRun=true` answers 200 with the plan, its files, findings and approval, and opens no request."""
@@ -185,11 +194,31 @@ def _scan_key(key: str, ns: str) -> str:
     return hashlib.sha256(f"adoption-scan\n{key}\n{ns}".encode()).hexdigest()
 
 
+def _scan_selection(c: AppContext, who: Identity, key: str, payload: dict, candidates: list[str] | None) -> AdoptionScanRow | None:
+    digest = fingerprint(payload)
+    with c.db.session() as session:
+        session.execute(delete(AdoptionScanRow).where(
+            AdoptionScanRow.created_at < func.now() - text(f"interval '{IDEMPOTENCY_HOURS} hours'")))
+        if candidates is not None:
+            inserted = session.scalar(insert(AdoptionScanRow).values(
+                caller=who.sub, key=key, fingerprint=digest, candidates=candidates
+            ).on_conflict_do_nothing().returning(AdoptionScanRow.key))
+            if inserted is not None:
+                AuditRepo(session).record(who, "adoption.scan.started", payload["cluster"],
+                                          {"candidates": len(candidates), "selected": candidates[:SCAN_MAX]})
+        selection = session.get(AdoptionScanRow, (who.sub, key))
+        if selection is None:
+            return None
+        if selection.fingerprint != digest:
+            raise Problem.conflict("idempotency-replay", "This key already identifies a different adoption scan")
+        return selection
+
+
 @router.write("/adoption:scan", summary="Scan a cluster's adoption candidates", permission=SCAN_PERMISSION,
               response_model=AdoptionScanView, dry_run_model=AdoptionScanView,
               returns="The adoption requests that the scan opened, one for each candidate whose plan passed, with each refusal.",
               problems=["cluster-not-found", "cluster-unreachable", "environment-forbidden", "git-unavailable",
-                        "idempotency-key-required", "validation-failed"])
+                        "idempotency-key-required", "idempotency-replay", "validation-failed"])
 def scan(cluster_id: ClusterId, body: AdoptionScanBody | None = None, dry_run: ScanDryRun = True,
          key: str | None = Depends(idempotency_key), who: Identity = Depends(require(SCAN_PERMISSION)),
          c: AppContext = Depends(ctx)):
@@ -199,26 +228,31 @@ def scan(cluster_id: ClusterId, body: AdoptionScanBody | None = None, dry_run: S
 
     `dryRun=true` is the default, so a scan opens nothing unless asked (docs/02, "Adoption plugin"): 200 with each plan's
     hash, findings and approval. `dryRun=false` opens one ordinary adoption request for each candidate whose plan passes,
-    each approved by a person as any adoption is (no auto-approval covers one), and answers 202. A plan that is refused is
+    under the ordinary adoption approval rules, and answers 202. A plan that is refused is
     listed with its problem, and the others go on. Each request records the caller, and the scan is audited.
 
     It needs adoption:write in the cluster's environment, an admin operation (#252); one adoption alone is `:adopt`, which
-    needs namespaces:write. The Idempotency-Key of `dryRun=false` covers the whole scan: the same key again returns each
-    request it opened, and opens none twice."""
+    needs namespaces:write. For 24 hours the caller can retry the same cluster, namespace list and justification with
+    the same key. The original selection and completed items are retained, including refusals."""
     key = _idem(key, dry_run)
     names = body.namespaces if body and body.namespaces is not None else None
     justification = body.justification if body else None
-    standings = {s.name: s for s in _standings(c, who, cluster_id, SCAN_PERMISSION)}
-    candidates = sorted(n for n, s in standings.items() if s.state == "candidate") if names is None else sorted(set(names))
+    _authorized_environment(c, who, cluster_id, SCAN_PERMISSION)
+    payload = {"cluster": cluster_id, "namespaces": names, "justification": justification}
+    selection = _scan_selection(c, who, key, payload, None) if key else None
+    if selection is None:
+        if names is None:
+            standings = _standings(c, who, cluster_id, SCAN_PERMISSION)
+            candidates = sorted(s.name for s in standings if s.state == "candidate")
+        else:
+            candidates = sorted(set(names))
+        if key:
+            selection = _scan_selection(c, who, key, payload, candidates)
+            assert selection is not None
+    if selection is not None:
+        candidates = selection.candidates
     planned, rest = candidates[:SCAN_MAX], candidates[SCAN_MAX:]
-    items = []
-    for ns in planned:
-        where = standings.get(ns)
-        if where is None or where.state != "candidate":
-            items.append(_refused(ns, not_adoptable(ns, where) if where else
-                                  Problem(404, "object-not-found", f"{ns} is not a namespace of {cluster_id}")))
-            continue
-        items.append(_scan_one(c, who, cluster_id, ns, dry_run, key, justification))
+    items = [_scan_one(c, who, cluster_id, ns, selection, justification) for ns in planned]
     with c.db.session() as s:
         AuditRepo(s).record(who, "adoption.scan", cluster_id, {"dryRun": dry_run, "candidates": len(candidates),
                                                                "requested": [i["requestId"] for i in items if i["requestId"]]})
@@ -232,24 +266,67 @@ def _refused(ns: str, p: Problem) -> dict[str, Any]:
             "approval": None, "problem": {"code": p.code, "detail": p.detail}}
 
 
-def _scan_one(c: AppContext, who: Identity, cluster_id: str, ns: str, dry_run: bool, key: str | None,
+def _saved_item(session, row: AdoptionScanRow, ns: str) -> dict | None:
+    item = row.items.get(ns)
+    if item and item["requestId"]:
+        return {**item, "status": RequestRepo(session).get(item["requestId"]).status}
+    return item
+
+
+def _locked_scan(session, selection: AdoptionScanRow) -> AdoptionScanRow:
+    row = session.get(AdoptionScanRow, (selection.caller, selection.key), with_for_update=True)
+    if row is None or row.created_at != selection.created_at:
+        raise Problem.conflict("idempotency-replay", "The adoption scan key expired during this request")
+    return row
+
+
+def _scan_one(c: AppContext, who: Identity, cluster_id: str, ns: str, selection: AdoptionScanRow | None,
               justification: str | None) -> dict[str, Any]:
-    raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "action": "adopt", "justification": justification}
-    ns_key = _scan_key(key, ns) if key else None
+    raw = {"namespace": ns, "clusterId": cluster_id, "action": "adopt", "justification": justification}
+    item = None
+    if selection is not None:
+        with c.db.session() as session:
+            saved = _saved_item(session, selection, ns)
+        if saved:
+            return saved
     try:
-        replay = _replay(c, who, ns_key, raw)
+        # A request submitted before migration 0016 only has its original derived key.
+        replay = _replay(c, who, _scan_key(selection.key, ns), raw) if selection else None
         if replay:
-            return {"namespace": ns, "outcome": "requested", "requestId": replay["requestId"], "status": replay["status"],
+            item = {"namespace": ns, "outcome": "requested", "requestId": replay["requestId"], "status": replay["status"],
                     "planHash": None, "findings": None, "approval": None, "problem": None}
-        with refusals(c, who, cluster_id, ns, "adopt", dry_run=dry_run, plugin="adoption"):
-            plan = c.pipeline.plan_adoption(who, cluster_id, ns, own_application=_own_application(c, cluster_id, ns),
-                                            labels=None, annotations=None)
-        view = plan.view()
-        summary = {"planHash": view["planHash"], "findings": len(view["findings"]), "approval": view["approval"]}
-        if dry_run:
-            return {"namespace": ns, "outcome": "planned", "requestId": None, "status": None, "problem": None, **summary}
-        request = _submit(c, who, plan, ns_key, raw, justification)
-        return {"namespace": ns, "outcome": "requested", "requestId": request["requestId"], "status": request["status"],
-                "problem": None, **summary}
+        else:
+            with refusals(c, who, cluster_id, ns, "adopt", dry_run=selection is None, plugin="adoption"):
+                try:
+                    plan = c.pipeline.plan_adoption(who, cluster_id, ns, own_application=_own_application(c, cluster_id, ns),
+                                                    labels=None, annotations=None, permission=SCAN_PERMISSION)
+                except TierError as exc:
+                    raise Problem.policy_violation(exc.detail, [{"code": exc.code, **exc.data}]) from exc
+            view = plan.view()
+            item = {"namespace": ns, "outcome": "planned", "requestId": None, "status": None, "problem": None,
+                    "planHash": view["planHash"], "findings": len(view["findings"]), "approval": view["approval"]}
+            if selection is None:
+                return item
+            # Planning takes no parent lock. Commit a child and its recorded answer together.
+            # Include the parent generation so a fresh scan after key expiry cannot replay its predecessor.
+            child_key = _scan_key(f"{selection.created_at.isoformat()}:{selection.key}", ns)
+            with ExitStack() as accounting, c.db.session() as session:
+                row = _locked_scan(session, selection)
+                saved = _saved_item(session, row, ns)
+                if saved:
+                    return saved
+                accounting.enter_context(team_request(c, who, plan.facts.get("team")))
+                request = _record_submission(session, c, who, plan, child_key, raw, justification)
+                item.update(outcome="requested", requestId=request["requestId"], status=request["status"])
+                row.items = {**row.items, ns: item}
+            return item
     except Problem as exc:
-        return _refused(ns, exc)
+        item = _refused(ns, exc)
+    if selection is not None:
+        with c.db.session() as session:
+            row = _locked_scan(session, selection)
+            saved = _saved_item(session, row, ns)
+            if saved:
+                return saved
+            row.items = {**row.items, ns: item}
+    return item

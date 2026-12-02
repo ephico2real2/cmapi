@@ -166,7 +166,7 @@ export function PoliciesTab({ config, params, setParams }: TabProps) {
               cells={(c) => {
                 const [bundle, bundleTone] = bundleOf(c), [word, tone] = STATE[c.state](c);
                 return [c.clusterId, c.env, modeOf(c), bundleTone ? <Pill tone={bundleTone}>{bundle}</Pill> : bundle,
-                  c.bundle ? `${c.bundle.ready} / ${c.bundle.expected}` : "—", count(c.counts?.pass), count(c.counts?.fail),
+                  c.bundle ? `${count(c.bundle.ready)} / ${c.bundle.expected}` : "—", count(c.counts?.pass), count(c.counts?.fail),
                   count(c.counts?.warn), count(c.counts?.error), <Pill tone={tone}>{word}</Pill>];
               }}
             />

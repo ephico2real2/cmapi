@@ -538,7 +538,7 @@ class ClusterRegistry:
                  client_factory: Callable[..., KubeClient] = KubeClient, start_caches: bool = True,
                  reports_factory: Callable[[ClusterState, KubeClient], ReportCache | None] | None = None,
                  nodes_factory: Callable[[ClusterState, KubeClient], NodeCache | None] | None = None,
-                 usage_grants: bool = False):
+                 usage_grants: bool = False, reports_changed: Callable[[ClusterState], bool] | None = None):
         self.policies = dict(policies)
         self.source, self.relist_seconds = source, relist_seconds
         # CMAPI_TRUSTED_CA_FILE's value for the trusted mode (None reads the variable at each check), and the environments
@@ -547,6 +547,7 @@ class ClusterRegistry:
         self.client_factory, self.start_caches = client_factory, start_caches
         # None, or None from the factory: no report cache for that cluster (engine none, or its environment's mode off).
         self.reports_factory = reports_factory
+        self.reports_changed = reports_changed
         # None, or None from the factory: no node cache for that cluster, so its allocatable is not known.
         self.nodes_factory = nodes_factory
         # True when the instance reads usage from each cluster's Thanos Querier (capacity.yaml usage.source thanos, #724):
@@ -661,6 +662,16 @@ class ClusterRegistry:
                         st.nodes.start()
                 self._fingerprints[cluster_id] = fp
                 adopted = True
+            elif self.reports_changed and self.reports_factory and self.reports_changed(st):
+                # A rules reload can add/remove generated policy names. Reduced reports
+                # discarded rows outside the old bundle, so relist with a fresh watch.
+                replacement = self.reports_factory(st, st.client)
+                if replacement is not None and st.reports is not None:
+                    if self.start_caches:
+                        replacement.start()
+                    previous = st.reports
+                    st.reports = replacement
+                    previous.stop()
             # Cache setup can still fail after the probe. Publish only the completed check.
             return self._set(st, "connected", usage, version, secret, trust, probed=True, usage=usage)
         except Exception as exc:                           # the remote check ran, even if cache setup then failed

@@ -29,13 +29,19 @@ cmapi_config_reload_failed{file} to 1 for each file named, until a reload succee
 from __future__ import annotations
 
 import hashlib
+import json
 import threading
+from contextlib import contextmanager
+from tempfile import TemporaryDirectory
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Iterator
+
+import yaml
 
 from cmapi.core.configfile import ConfigError
-from cmapi.core.observability import CONFIG_RELOAD_FAILED, log
+from cmapi.core.policygen import PolicyGenError
+from cmapi.core.observability import CONFIG_INFO, CONFIG_RELOAD_FAILED, log
 
 if TYPE_CHECKING:
     from cmapi.core.context import AppContext
@@ -61,10 +67,48 @@ def file_hashes(config_dir: Path, metadata_keys: Path) -> dict[str, str | None]:
     return out
 
 
+def publish_config_hash(hashes: dict[str, str | None]) -> None:
+    digest = hashlib.sha256(json.dumps(hashes, sort_keys=True).encode()).hexdigest()
+    CONFIG_INFO.clear()
+    CONFIG_INFO.labels(digest).set(1)
+
+
+class CollectionChanged(ConfigError):
+    """The reader crossed a filesystem update and should try again on its next pass."""
+
+
+@contextmanager
+def config_snapshot(config_dir: Path, metadata_keys: Path) -> Iterator[tuple[Path, dict[str, str | None]]]:
+    """Hash and load the same private copy. Pin Kubernetes' projected directory during collection."""
+    projected = config_dir / "..data"
+    source = projected.resolve() if projected.is_symlink() else config_dir
+    with TemporaryDirectory(prefix="cmapi-config-") as tmp:
+        directory = Path(tmp)
+        hashes: dict[str, str | None] = {}
+        for name in (*RELOADED, *RESTART):
+            path = metadata_keys if name == "metadata-keys.yaml" else config_dir / name
+            if path.parent == config_dir:
+                path = source / path.name
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                hashes[name] = None
+                continue
+            except OSError as exc:
+                raise ConfigError([f"{name}: cannot read configuration ({type(exc).__name__})"]) from None
+            hashes[name] = hashlib.sha256(data).hexdigest()[:16]
+            (directory / name).write_bytes(data)
+        current = projected.resolve() if projected.is_symlink() else config_dir
+        if current != source or hashes != file_hashes(config_dir, metadata_keys):
+            raise CollectionChanged(["config: files changed while being collected, retry the reload"])
+        yield directory, hashes
+
+
 class ReloadRefused(Exception):
     """The files cannot be reloaded: `problems` (not valid) or `restart` (a file that needs a restart changed)."""
 
-    def __init__(self, *, problems: list[str] | None = None, restart: list[str] | None = None):
+    def __init__(self, *, problems: list[str] | None = None, restart: list[str] | None = None, retry: bool = False):
+        self.retry = retry
         self.problems, self.restart = problems or [], restart or []
         super().__init__("; ".join(self.problems) or f"restart needed for {', '.join(self.restart)}")
 
@@ -90,8 +134,7 @@ class Reloader:
     last refused set of hashes, so a watch logs a refusal once and not every WATCH_SECONDS."""
 
     def __init__(self, ctx: "AppContext", running: dict[str, str | None]):
-        """`running`: the files' hashes read before the running configuration was loaded from them. Read before, so a file
-        that changes while it loads differs from them, and the next watch reloads it, never the reverse."""
+        """Content hashes of the same snapshot that supplied the running adapters and rules."""
         self.ctx = ctx
         self.lock = threading.Lock()
         self.running = running
@@ -108,19 +151,32 @@ class Reloader:
             if not changed:
                 self._cleared()
                 return ReloadResult("unchanged", [], now)
-            restart = [n for n in changed if n in RESTART]
             try:
-                if restart:
-                    raise ReloadRefused(restart=restart)
-                from cmapi.core.context import replace_rules     # the context module imports this one
+                from cmapi.core.context import build_rules
                 try:
-                    replace_rules(self.ctx)
+                    with config_snapshot(s.config_dir, s.metadata_keys_path) as (directory, now):
+                        changed = sorted(n for n in now if now[n] != self.running.get(n))
+                        restart = [n for n in changed if n in RESTART]
+                        if restart:
+                            raise ReloadRefused(restart=restart)
+                        if not changed:
+                            self._cleared()
+                            return ReloadResult("unchanged", [], now)
+                        rules = build_rules(self.ctx, directory)
                 except ConfigError as exc:
-                    raise ReloadRefused(problems=list(exc.problems)) from None
+                    raise ReloadRefused(problems=list(exc.problems), retry=isinstance(exc, CollectionChanged)) from None
+                except FileNotFoundError as exc:
+                    raise ReloadRefused(problems=[f"{Path(exc.filename).name}: required file missing"]) from None
+                except PolicyGenError as exc:
+                    raise ReloadRefused(problems=[f"config: {exc}"]) from None
+                except (ValueError, TypeError, KeyError, AttributeError, yaml.YAMLError) as exc:
+                    raise ReloadRefused(problems=[f"config: invalid configuration ({type(exc).__name__})"]) from None
             except ReloadRefused as exc:
                 self._refused_with(now, exc, trigger)
                 raise
+            self.ctx.rules = rules
             self.running = now
+            publish_config_hash(now)
             self._cleared()
             log.info("config_reloaded", trigger=trigger, changed=changed, hashes={n: now[n] for n in changed})
             return ReloadResult("reloaded", changed, now)
@@ -129,7 +185,7 @@ class Reloader:
         """The watch's pass: reload when the files changed since the last load or refusal. A refusal is logged by reload."""
         s = self.ctx.settings
         now = file_hashes(s.config_dir, s.metadata_keys_path)
-        if now == self.running or now == self._refused:
+        if now == self._refused or (now == self.running and not self._failed_files):
             return
         try:
             self.reload(trigger="watch")
@@ -145,7 +201,7 @@ class Reloader:
         self._failed_files = files
         if hashes != self._refused:
             log.warning("config_reload_refused", trigger=trigger, restart=exc.restart, problems=exc.problems[:20])
-        self._refused = hashes
+        self._refused = None if exc.retry else hashes
 
     def _cleared(self) -> None:
         for f in self._failed_files:

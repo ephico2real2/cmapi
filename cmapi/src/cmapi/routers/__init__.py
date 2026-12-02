@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from copy import copy
 from typing import Annotated, Any, Callable, Iterator
 
 from fastapi import Depends, Header, Path, Query, Request
@@ -34,7 +35,8 @@ Cursor = Annotated[str | None, Query(examples=["eyJrIjpbInBheW1lbnRzLWRldiIsIkNS
 
 
 def ctx(request: Request) -> AppContext:
-    return request.app.state.ctx
+    """Pin the published Rules reference for this request. Adapters and process-wide buckets stay shared."""
+    return copy(request.app.state.ctx)
 
 
 def caller(request: Request) -> Identity:
@@ -48,8 +50,7 @@ def caller(request: Request) -> Identity:
 def require(permission: str, env_from: Callable[..., str | None] | None = None) -> Callable[..., Identity]:
     """A dependency that checks one permission (the route's x-cmapi-permission)."""
 
-    def dep(request: Request, who: Identity = Depends(caller)) -> Identity:
-        c: AppContext = request.app.state.ctx
+    def dep(who: Identity = Depends(caller), c: AppContext = Depends(ctx)) -> Identity:
         try:
             c.cfg.roles.require(who, permission)
         except Problem:

@@ -208,8 +208,8 @@ export interface paths {
          *     clusters.yaml, integrations.yaml, capacity.yaml, analysis.yaml, placement.yaml) needs a restart: 409
          *     `reload-needs-restart` names it, and nothing changes.
          *
-         *     The API process that answers reloads now; each other API and worker process reads the same mounted files every 30
-         *     seconds and reloads them the same way, so the instance converges without a call reaching each pod. A request that is
+         *     The API process that answers reloads now. Other processes poll their mounted files at 30-second intervals,
+         *     and workers check between jobs. A request that is
          *     being planned keeps the rules it started with.
          *
          *     **Requires** `admin:reload`.
@@ -374,12 +374,12 @@ export interface paths {
          *
          *     `dryRun=true` is the default, so a scan opens nothing unless asked (docs/02, "Adoption plugin"): 200 with each plan's
          *     hash, findings and approval. `dryRun=false` opens one ordinary adoption request for each candidate whose plan passes,
-         *     each approved by a person as any adoption is (no auto-approval covers one), and answers 202. A plan that is refused is
+         *     under the ordinary adoption approval rules, and answers 202. A plan that is refused is
          *     listed with its problem, and the others go on. Each request records the caller, and the scan is audited.
          *
          *     It needs adoption:write in the cluster's environment, an admin operation (#252); one adoption alone is `:adopt`, which
-         *     needs namespaces:write. The Idempotency-Key of `dryRun=false` covers the whole scan: the same key again returns each
-         *     request it opened, and opens none twice.
+         *     needs namespaces:write. For 24 hours the caller can retry the same cluster, namespace list and justification with
+         *     the same key. The original selection and completed items are retained, including refusals.
          *
          *     **Requires** `adoption:write`.
          */
@@ -667,8 +667,8 @@ export interface paths {
          *     namespace already has is 422 `adoption-key-held`. Each key added is written to `namespace.yaml`, listed in `metadataDiff`
          *     and `adoption.supplied`, and a required one drops its `missing-required-key` finding. Leave both out to add nothing.
          *
-         *     The request needs one approver of approver-platform, and one more when the plan has findings; no automatic approval covers
-         *     it. After approval the bot opens the pull request. cmapi reads the objects again before it pushes the branch and in the pull
+         *     The request normally needs one approver of approver-platform, and one more when the plan has findings. Only an
+         *     automatic approval policy that explicitly matches adoption can approve it. After approval the bot opens the pull request. cmapi reads the objects again before it pushes the branch and in the pull
          *     request's check: a change since the plan fails the request (`adoption-plan-stale`), and the label removed cancels it.
          *
          *     `dryRun=true` answers 200 with the plan, its files, findings and approval, and opens no request.
@@ -5336,10 +5336,10 @@ export interface components {
             actionsDifferTotal: number;
             /**
              * Current
-             * @description Of those, the ones whose `cmapi.net/policy-digest` is the render's
+             * @description Live policies matching the rendered digest, or null when a render lacks a digest
              * @example 31
              */
-            current: number;
+            current: number | null;
             /**
              * Differing
              * @description Bundle policies whose digest on the cluster is not the render's (at most 20)
@@ -5366,10 +5366,10 @@ export interface components {
             missing: string[];
             /**
              * Ready
-             * @description Of those, the ones whose `status.conditionStatus.ready` is true
+             * @description The number reporting ready, or null while any live policy lacks readiness
              * @example 31
              */
-            ready: number;
+            ready: number | null;
         };
         /** PolicyCheck */
         PolicyCheck: {
@@ -6241,7 +6241,7 @@ export interface components {
             };
             /**
              * Otherswithinseconds
-             * @description This call reloads the process that answered it. Every other API and worker process reads the same files and reloads within this many seconds
+             * @description The local watch interval. Projection delay and running jobs can delay convergence.
              * @example 30
              */
             othersWithinSeconds: number;
@@ -6714,11 +6714,10 @@ export interface components {
             renderedHash: string | null;
             /**
              * State
-             * @description `current` when the two hashes are equal; `outdated` otherwise, which the tiers-rerender operation renders again
+             * @description The observed quota compared with the offered tier. Null until the quota is listed or when there is no applicable quota or offered tier to compare.
              * @example current
-             * @enum {string}
              */
-            state: "current" | "outdated";
+            state: ("current" | "outdated") | null;
             /**
              * Team
              * @description Team, from the label that metadata-keys.yaml names in `teamKey`
@@ -9375,6 +9374,19 @@ export interface operations {
              *     Codes: `cluster-not-found`.
              */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description It conflicts with the current state of the object, of an open request or of the Idempotency-Key.
+             *
+             *     Codes: `idempotency-replay`.
+             */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -20012,7 +20024,7 @@ export interface operations {
             /**
              * @description A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.
              *
-             *     Codes: `idp-unavailable`.
+             *     Codes: `cluster-unreachable`, `idp-unavailable`.
              */
             503: {
                 headers: {
@@ -20056,10 +20068,7 @@ export interface operations {
     core_argocd_webhook: {
         parameters: {
             query?: never;
-            header?: {
-                /** @description `Bearer ` and the cluster's token from Secret cmapi-argocd-webhook, which the cluster's argocd-notifications-secret holds. Required: without it, or with another value, the answer is 401 `webhook-token-invalid`. */
-                Authorization?: string | null;
-            };
+            header?: never;
             path?: never;
             cookie?: never;
         };
@@ -20161,6 +20170,21 @@ export interface operations {
              */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /**
+             * @description Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.
+             *
+             *     Codes: `rate-limited`.
+             */
+            429: {
+                headers: {
+                    /** @description The seconds to wait before the next call: the same number as `retryAfter`. */
+                    "Retry-After": number;
                     [name: string]: unknown;
                 };
                 content: {

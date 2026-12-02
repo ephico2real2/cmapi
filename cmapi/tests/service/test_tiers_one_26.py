@@ -60,3 +60,30 @@ def test_the_namespaces_are_scoped_to_the_callers_environments(world):
     created(world, "orders-dev")
     r = get(world, "/api/v1/tiers/small/namespaces", who=("bot", BOT_RND))
     assert r.status_code == 200 and r.json()["items"] == []
+
+
+def test_no_applicable_quota_has_no_rerender_state(world):
+    client, ctx, git, kube, validator, keys = world
+    created(world, "orders-dev")
+    kube.objects.pop(("ResourceQuota", "orders-dev", "orders-dev-quota"))
+    cache = ctx.registry.cache("CRC")
+    cache._list("Namespace")
+    cache._list("ResourceQuota")
+    url = "/api/v1/tiers/small/namespaces"
+    [row] = get(world, url).json()["items"]
+    assert row["renderedHash"] is None and row["state"] is None
+    assert get(world, url + "?state=outdated").json()["items"] == []
+    cache.state["Namespace"].last_good = None
+    assert get(world, url).status_code == 503
+
+
+def test_rerender_waits_for_the_first_quota_list(world):
+    from types import SimpleNamespace
+    import pytest
+    from cmapi.ops import select_outdated
+
+    _, ctx, *_ = world
+    ctx.registry.cache("CRC").state["ResourceQuota"].last_good = None
+    step = SimpleNamespace(ctx=ctx, parameters={"tier": "small", "environments": ["dev"]})
+    with pytest.raises(RuntimeError, match="CRC has not listed"):
+        select_outdated(step)

@@ -115,3 +115,88 @@ def test_only_admin_reload_may_reload(own):
     client, ctx, git, kube, validator, keys, d = own
     r = reload(client, keys, who=("ola", OLA))
     assert r.status_code == 403 and "admin:reload" in r.json()["detail"]
+
+
+def test_a_reload_during_authorization_pins_the_request(own, monkeypatch):
+    client, ctx, git, kube, validator, keys, d = own
+    old = small_description(client, keys)
+    edit(d / "tiers.yaml", lambda t: t["tiers"]["small"].update(description="New generation"))
+    require = ctx.cfg.roles.require
+
+    def check_then_reload(*args, **kwargs):
+        require(*args, **kwargs)
+        ctx.reloader.watch_once()
+
+    monkeypatch.setattr(ctx.cfg.roles, "require", check_then_reload)
+    assert small_description(client, keys) == old
+    assert small_description(client, keys) == "New generation"
+
+
+def test_files_switch_after_restart_check(own, monkeypatch):
+    from cmapi.core import context
+    client, ctx, git, kube, validator, keys, d = own
+    edit(d / "tiers.yaml", lambda t: t["tiers"]["small"].update(description="New tier"))
+    load = context.load_instance
+    name = ctx.cfg.name
+
+    def switch(directory, metadata_keys):
+        edit(d / "instance.yaml", lambda x: x["instance"].update(name="next-generation"))
+        return load(directory, metadata_keys)
+
+    monkeypatch.setattr(context, "load_instance", switch)
+    assert reload(client, keys).status_code == 200
+    assert ctx.cfg.name == name
+    assert reload(client, keys).status_code == 409
+
+
+def test_missing_required_file_is_an_invalid_reload(own):
+    client, ctx, git, kube, validator, keys, d = own
+    running = ctx.cfg
+    (d / "authz-roles.yaml").unlink()
+    response = reload(client, keys)
+    assert response.status_code == 422 and response.json()["code"] == "config-invalid"
+    assert ctx.cfg is running
+
+
+def test_metric_identifies_the_entire_file_set(own):
+    client, ctx, git, kube, validator, keys, d = own
+
+    def label():
+        from cmapi.core.observability import CONFIG_INFO
+        [sample] = CONFIG_INFO.collect()[0].samples
+        return sample.labels["hash"]
+
+    (d / "adoption.yaml").write_text("{}\n")
+    ctx.reloader.watch_once()
+    original = label()
+    edit(d / "tiers.yaml", lambda t: t["tiers"]["small"].update(description="New generation"))
+    ctx.reloader.watch_once()
+    import hashlib
+    import json
+    assert label() == hashlib.sha256(json.dumps(ctx.reloader.running, sort_keys=True).encode()).hexdigest()
+    assert label() != original
+
+
+def test_watch_clears_failure_on_exact_rollback(own):
+    client, ctx, git, kube, validator, keys, d = own
+    path = d / "approval-rules.yaml"
+    previous = path.read_bytes()
+    path.write_text("invalid: [")
+    ctx.reloader.watch_once()
+    assert failed("approval-rules.yaml") == 1
+    path.write_bytes(previous)
+    ctx.reloader.watch_once()
+    assert failed("approval-rules.yaml") == 0
+
+
+@pytest.mark.parametrize("kind", ["json", "yaml"])
+def test_expiration_reload_updates_the_served_contract(own, kind):
+    client, ctx, git, kube, validator, keys, d = own
+    url = f"/openapi.{kind}"
+    previous = client.get(url)
+    edit(d / "expiration.yaml", lambda doc: doc["environments"]["dev"].update(maxLifetimeDays=45))
+    assert reload(client, keys).status_code == 200
+    fresh = client.get(url, headers={"If-None-Match": previous.headers["etag"]})
+    assert fresh.status_code == 200 and fresh.headers["etag"] != previous.headers["etag"]
+    schema = yaml.safe_load(fresh.content)["components"]["schemas"]["NamespaceCreate"]
+    assert schema["properties"]["expiresAt"]["x-cmapi-expiration"]["environments"]["dev"]["maxLifetimeDays"] == 45

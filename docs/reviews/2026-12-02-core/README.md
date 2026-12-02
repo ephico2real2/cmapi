@@ -124,3 +124,13 @@ the read of the cluster's objects that ends a request in `watch_sync`, and the l
 clusters.yaml is a restart file of the reload above, since the registry and its watches are made at the start. That is a design
 of its own, not a route; building a route that opens a pull request and leaves the rest would be the stub that RULES.md forbids.
 #761 stays open with this analysis; cluster-onboard keeps refusing at propose-registry with its number.
+
+## Review and ruling (2026-12-02, houston mayday)
+
+Reviewer 1: Codex gpt-6.2-astra (`review/reviewer-1-codex.md`). Reviewer 2: a second, independent Codex gpt-6.2-astra session, in
+place of Fable while Claude tokens are short (the owner's houston mayday), which checked each line of reviewer 1's patch and wrote
+the final one (`review/reviewer-2-codex.md`, `review/reviewer-2-final-fix.diff`). The coordinator accepts reviewer 2's rulings:
+two High on reload kept (one configuration generation per request, published by one reference swap; the restart check and the
+loader read the same bytes), the docs/13 token kept out of process arguments, the webhook's token inventory complete or refused,
+the adoption scan's retry replays its first selection, and reviewer 2's R2-01 (the OpenAPI document follows a reload) and R2-02.
+A Fable review stays owed (label `review:fable`).
