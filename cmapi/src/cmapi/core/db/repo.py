@@ -92,6 +92,14 @@ class RequestRepo:
         return list(self.s.scalars(select(RequestEventRow).where(RequestEventRow.request_id == request_id)
                                    .order_by(RequestEventRow.id)))
 
+    def delivery_mark(self, request_id: str, event: str) -> RequestEventRow | None:
+        """The request's last `event`, when it was written for the PR that is open now: after the last pr_opened. A :retry from
+        failed opens a new PR for the same request, and a mark of the earlier PR (merge_started, #858) says nothing of it."""
+        last = self.s.scalar(select(RequestEventRow).where(RequestEventRow.request_id == request_id,
+                                                           RequestEventRow.event.in_((E.PR_OPENED.value, event)))
+                             .order_by(RequestEventRow.id.desc()).limit(1))
+        return last if last is not None and last.event == event else None
+
     def approvals(self, request_id: str) -> list[ApprovalRow]:
         """The approvals of the request, oldest first. A rejection's row is not one: it fills no slot (#780)."""
         return list(self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id == request_id,

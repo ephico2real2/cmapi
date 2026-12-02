@@ -2,7 +2,8 @@
 (ctx, session, job); RECURRING names the kinds that re-enqueue themselves with their period.
 
 Delivery (#286) is a chain of jobs with one external effect each (jobs/delivery.py): push_branch, open_pr, pr_checks, apply
-(apply mode), merge, then watch_sync or prune as before, and git_cleanup at the end. git_reconcile runs every 15 minutes.
+(apply mode), merge, then watch_sync or prune as before, and git_cleanup at the end. merge_recheck reads the PR of a merge
+whose outcome no read could confirm in the merge job's attempts (#858). git_reconcile runs every 15 minutes.
 expire_check runs daily: the expiry notices, grace and the delete request after grace (#263). capacity_snapshot runs every
 capacity.yaml snapshotInterval: each cluster's capacity snapshot (#21). operation_step runs one step of an operation on the
 built-in engine (#26, core/operations.py). webhook_prune runs daily: the Git webhook's delivery IDs past their retention
@@ -16,7 +17,7 @@ from cmapi.jobs.channel_notify import channel_notify
 from cmapi.jobs.expire_check import EXPIRE_CHECK_EVERY, expire_check
 from cmapi.jobs.git_cleanup import git_cleanup
 from cmapi.jobs.git_reconcile import GIT_RECONCILE_EVERY, git_reconcile
-from cmapi.jobs.merge import merge
+from cmapi.jobs.merge import merge, merge_recheck
 from cmapi.jobs.open_pr import open_pr, open_revert
 from cmapi.jobs.pr_checks import pr_checks
 from cmapi.jobs.push_branch import push_branch
@@ -35,6 +36,7 @@ HANDLERS = {
     "apply": apply,
     "token_renew": token_renew,
     "merge": merge,
+    "merge_recheck": merge_recheck,         # the read that ends a merge's doubt (#858, jobs/merge.py)
     "watch_sync": watch_sync,
     "prune": prune,
     "git_cleanup": git_cleanup,

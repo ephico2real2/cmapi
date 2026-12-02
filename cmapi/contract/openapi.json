@@ -27775,7 +27775,7 @@
     },
     "/api/v1/requests/{request_id}:cancel": {
       "post": {
-        "description": "The requester, or an operator, withdraws a request before an apply starts. Its PR is closed and its branch deleted.\n\n**Requires** `requests:cancel`.",
+        "description": "The requester, or an operator, withdraws a request before its apply starts and before its merge is sent to the Git host;\nafter either, 409 `invalid-transition`. The worker then closes its PR and deletes its branch.\n\n**Requires** `requests:cancel`.",
         "operationId": "requests_cancel",
         "parameters": [
           {
@@ -27888,7 +27888,7 @@
                 }
               }
             },
-            "description": "The request, now cancelled; its pull request is closed."
+            "description": "The request, now cancelled; the worker then closes its pull request and deletes its branch."
           },
           "400": {
             "content": {

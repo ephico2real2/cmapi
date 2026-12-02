@@ -364,7 +364,7 @@
   "        if problems:",
   "            raise ValueError(\"; \".join(sorted(set(problems))))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|285-308": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|293-316": [
   "    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:",
   "        \"\"\"The ledger of each request whose requirement has a slot, by request ID: every ledger the service builds, one or",
   "        many, is built here (#851). Two statements whatever the number of rows, one for the names that rebuilt requests'",
@@ -758,19 +758,19 @@
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|216-216": [
   "        c.cfg.roles.require(who, \"requests:reject\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|241-241": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|243-243": [
   "        c.cfg.roles.require(who, \"requests:cancel\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|246-246": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|254-254": [
   "                  actor_is_operator=c.cfg.roles.is_operator(who, row.env))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|268-268": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|276-276": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|29-29": [
   "    envs = c.cfg.roles.environments(who, \"requests:read\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|302-302": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|310-310": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|67-75": [
@@ -1175,13 +1175,13 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|20-20": [
   "OPEN_STATES = (\"pending_approval\", \"approved\", \"pr_open\", \"applied\", \"merge_failed\", \"merged\", \"awaiting_prune\", \"sync_failed\")"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|139-139": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|147-147": [
   "    def by_idempotency(self, caller_sub: str, key: str) -> ChangeRequestRow | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|204-204": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|212-212": [
   "    def insert(self, row: ChangeRequestRow, first_event: E, by: str, note: str = \"\") -> ChangeRequestRow:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|232-237": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|240-245": [
   "    def event(self, row: ChangeRequestRow, event: str, by: str, note: str = \"\", detail: Mapping[str, Any] | None = None) -> None:",
   "        self.s.add(RequestEventRow(request_id=row.request_id, event=event, status=row.status, by=by, note=note,",
   "                                   detail=dict(detail) if detail else None))",
@@ -1189,47 +1189,47 @@
   "",
   "    def move(self, row: ChangeRequestRow, event: E, by: str, note: str = \"\", **kw: Any) -> S:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|237-237": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|245-245": [
   "    def move(self, row: ChangeRequestRow, event: E, by: str, note: str = \"\", **kw: Any) -> S:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|285-285": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|293-293": [
   "    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|303-304": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|311-312": [
   "            for a in self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id.in_(list(ledgers)),",
   "                                                              ApprovalRow.decision == \"approve\").order_by(ApprovalRow.id)):"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|310-310": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|318-318": [
   "    def record_approval(self, row: ChangeRequestRow, who: Identity, comment: str, relayed_by: str | None,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|321-321": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|329-329": [
   "    def record_rejection(self, row: ChangeRequestRow, who: Identity, comment: str, decided_for: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|346-346": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|354-354": [
   "    def claim(self, worker_id: str, lease_seconds: int = 300) -> JobRow | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|359-359": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|367-367": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|418-418": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|426-426": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|422-422": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|430-430": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|430-430": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|438-438": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|434-434": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|442-442": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|440-440": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|448-448": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|454-454": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|462-462": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|459-459": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|467-467": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|67-72": [
