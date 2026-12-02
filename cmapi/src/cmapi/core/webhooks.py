@@ -168,9 +168,10 @@ def head_branch(d: Delivery, repository: str) -> tuple[str | None, str]:
 
 
 def receive(s: Session, d: Delivery, repository: str) -> Receipt:
-    """Record the delivery once, then move the request's waiting PR check or merge recheck to now, in the caller's one transaction. The insert
-    comes first and takes the delivery's key: a second delivery with the same ID, even one sent at the same moment, waits for
-    the first transaction and then finds the row (PostgreSQL's INSERT ... ON CONFLICT DO NOTHING), so it moves nothing."""
+    """Record the delivery once, then move the request's waiting PR check or merge recheck to now, in the caller's one
+    transaction. The insert comes first and takes the delivery's key: a second delivery with the same ID, even one sent at the
+    same moment, waits for the first transaction and then finds the row (PostgreSQL's INSERT ... ON CONFLICT DO NOTHING), so
+    it moves nothing."""
     inserted = s.scalar(insert(WebhookDeliveryRow).values(
         provider=d.provider, delivery_id=d.delivery_id, event=d.event, outcome="ignored", reason="")
         .on_conflict_do_nothing(index_elements=["provider", "delivery_id"]).returning(WebhookDeliveryRow.delivery_id))
@@ -201,7 +202,8 @@ def receive(s: Session, d: Delivery, repository: str) -> Receipt:
                     task, verb = "PR check and merge recheck", "run"
                 reason = f"{d.event} {d.action}: the {task} of {request_id} {verb} now"
                 repo = RequestRepo(s)
-                repo.event(repo.get(request_id), "git_webhook", BY, f"{d.event} {d.action} from the Git host: the {task} {verb} now",
+                repo.event(repo.get(request_id), "git_webhook", BY,
+                           f"{d.event} {d.action} from the Git host: the {task} {verb} now",
                            {"delivery": d.delivery_id, "event": d.event, "action": d.action})
             else:
                 reason = (f"no PR check or merge recheck of {request_id} is waiting: "

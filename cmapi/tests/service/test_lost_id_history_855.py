@@ -126,8 +126,9 @@ class Pulls:
     """GET /repos/o/r/pulls as GitHub serves it: every PR (state=all), newest first by created_at, `per_page` to a page and a
     Link header while a page follows. Records the query of each request."""
 
-    def __init__(self, prs: list[dict], *, prefix: str = "/repos/o/r", size: str = "per_page"):
+    def __init__(self, prs: list[dict], *, prefix: str = "/repos/o/r", size: str = "per_page", counted: bool | None = None):
         self.prs, self.prefix, self.size = prs, prefix, size
+        self.counted = size == "limit" if counted is None else counted       # Gitea counts the whole list; GitHub does not
         self.queries: list[dict[str, str]] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
@@ -136,6 +137,8 @@ class Pulls:
         self.queries.append(query)
         page, size = int(query["page"]), int(query[self.size])
         headers = {"Link": f'<{request.url.copy_set_param("page", str(page + 1))}>; rel="next"'} if page * size < len(self.prs) else {}
+        if self.counted:        # "ctx.SetTotalCountHeader(maxResults)" (routers/api/v1/repo/pull.go, release/v1.25)
+            headers["X-Total-Count"] = str(len(self.prs))
         return httpx.Response(200, json=self.prs[(page - 1) * size:page * size], headers=headers)
 
 
@@ -265,7 +268,9 @@ def test_a_pr_from_another_repository_names_no_id(provider, entry):
 
 
 @pytest.mark.parametrize("entry", [{}, None, {"name": "cmapi/test", "commit": {}},
-                                   {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}}])
+                                   {"name": "unrelated", "commit": None}, {"name": "cmapi/test", "commit": {"id": None}},
+                                   {"name": 7, "commit": {"id": "a" * 40}}, {"name": "", "commit": {"id": "a" * 40}},
+                                   {"name": "cmapi/test", "commit": {"id": ""}}])
 def test_gitea_rejects_a_malformed_branch_entry(entry):
     adapter = gitea(lambda request: httpx.Response(200, json=[entry]))
     with pytest.raises(GitUnavailable):
@@ -303,14 +308,137 @@ def test_a_submit_reports_502_for_a_gitea_branch_without_a_commit(world, monkeyp
     assert response.status_code == 502 and response.json()["code"] == "git-unavailable"
 
 
-def test_gitea_refuses_request_numbering_if_the_second_scan_also_shifts():
-    prs = [gitea_pr(f"cmapi/{n}", SINCE, index=n) for n in range(1, 105)]
+# --------------------------------------------------------------------------- #868: the list moves while its pages are read
+
+
+def history(total: int = 130) -> list[dict]:
+    """`total` PRs as Gitea lists them, newest first and a second apart: PR n is from cmapi/n, and a higher n is newer. With
+    one time for all of them, heads_created_since could not see an entry given out of order."""
+    return [gitea_pr(f"cmapi/{n}", SINCE + timedelta(seconds=n), index=n) for n in range(total, 0, -1)]
+
+
+def moving(prs: list[dict], changes: dict[int, str]) -> tuple[Pulls, callable]:
+    """Gitea's list, changed between its answers: just before answer k (1 is the first), changes[k] creates a PR, newer than
+    all ("create"), or deletes the newest ("delete"), which moves every other entry up one place. An undisturbed read of
+    three pages asks for 1, 2, 1, 3, 2: each page after the first, then the page before it again."""
     host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
 
-    def moving_list(request):
-        if request.url.params["page"] == "2":
-            del prs[49]
+    def transport(request):
+        change = changes.get(len(host.queries) + 1)
+        if change == "create":
+            n = max(p["number"] for p in prs) + 1
+            prs.insert(0, gitea_pr(f"cmapi/{n}", SINCE + timedelta(seconds=n), index=n))
+        elif change == "delete":
+            del prs[0]
         return host(request)
 
-    with pytest.raises(GitUnavailable, match="changed repeatedly"):
-        gitea(moving_list).pr_branches("cmapi/", SINCE)
+    return host, transport
+
+
+BETWEEN = {2: "before page 2", 3: "before the second read of page 1", 4: "before page 3", 5: "before the second read of page 2"}
+
+
+@pytest.mark.parametrize("change", ["delete", "create"])
+@pytest.mark.parametrize("answer", BETWEEN, ids=BETWEEN.values())
+def test_gitea_counts_every_pr_when_one_is_deleted_or_created_between_two_page_reads(answer, change):
+    """Each interleaving of one change with the five reads of three pages. A deletion moves the first entry of the next page
+    into the page already read; a creation moves the last entry of a page into the next. Neither loses a PR that was there
+    throughout, and neither refuses the numbering: cmapi opens PRs itself while a submit numbers."""
+    transport = moving(history(), {answer: change})[1]
+    found = gitea(transport).pr_branches("cmapi/", SINCE)
+    assert {f"cmapi/{n}" for n in range(1, 130)} <= found <= {f"cmapi/{n}" for n in range(1, 132)}, sorted(found)
+
+
+def test_gitea_counts_every_pr_when_one_is_deleted_before_each_later_page():
+    """Two shifts in one read, which the PR's first version refused at the second ("changed repeatedly"). Each entry that
+    moved up is read from the second read of the page it moved into, and nothing is read a third time."""
+    prs = history()
+    host, transport = moving(prs, {2: "delete", 4: "delete"})
+    found = gitea(transport).pr_branches("cmapi/", SINCE)
+    assert found == {f"cmapi/{n}" for n in range(1, 131)}, "every PR still there, and the two read before they were deleted"
+    assert [q["page"] for q in host.queries] == ["1", "2", "1", "3", "2"]
+
+
+def test_gitea_reads_a_pair_of_pages_again_when_a_deletion_is_undone_by_a_creation():
+    """A deletion before page 3 moves PR 30 up into page 2; a creation before page 2's second read moves it back down. Both
+    pages look untouched and PR 30 is on neither. Only the host's count shows it (129, then 130), so the pair is read again."""
+    prs = history()
+    host, transport = moving(prs, {4: "delete", 5: "create"})
+    found = gitea(transport).pr_branches("cmapi/", SINCE)
+    assert {f"cmapi/{n}" for n in range(1, 130)} <= found, sorted({f"cmapi/{n}" for n in range(1, 130)} - found)
+    assert [q["page"] for q in host.queries] == ["1", "2", "1", "3", "2", "3", "2"]
+
+
+def test_gitea_refuses_the_numbering_when_the_list_changes_at_every_read_of_a_pair():
+    prs = history()
+    host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+
+    def churning(request):
+        if len(host.queries) >= 2 and request.url.params["page"] == "1":       # between page 2 and page 1's second read
+            del prs[0]
+        return host(request)
+
+    with pytest.raises(GitUnavailable, match="changed between each of 3 reads of pages 1 and 2"):
+        gitea(churning).pr_branches("cmapi/", SINCE)
+    assert [q["page"] for q in host.queries] == ["1", "2", "1", "2", "1", "2", "1"]
+
+
+def test_gitea_refuses_a_pr_that_comes_back_among_those_already_read():
+    """The count is taken before the page is read ("countSession ... Count", then "findSession ... Find", PullRequests,
+    models/issues/pull_list.go), so it can miss a change that the page shows: here it stays 130 throughout. A deletion before
+    page 2 and a creation before page 1's second read hide PR 80 from both; by page 2's second read it is that page's first
+    entry, above PRs already counted. Counted there it would be out of order, and passed over it would be lost."""
+    prs = history()
+    host, transport = moving(prs, {2: "delete", 3: "create"})
+
+    def stale_count(request):
+        response = transport(request)
+        response.headers["X-Total-Count"] = "130"
+        return response
+
+    with pytest.raises(GitUnavailable, match="PR 80 came into page 2 among PRs already read"):
+        gitea(stale_count).pr_branches("cmapi/", SINCE)
+
+
+def test_gitea_refuses_a_second_page_from_a_host_that_sends_no_count():
+    """Without the count, a deletion undone by a creation between two reads loses a PR with no sign (16 of the 3,549 pairs of
+    changes simulated in the review of PR #904). One page that is not full needs none: nothing is joined."""
+    host = Pulls(history(), prefix="/api/v1/repos/o/r", size="limit", counted=False)
+    with pytest.raises(GitUnavailable, match="no X-Total-Count"):
+        gitea(host).pr_branches("cmapi/", SINCE)
+    one_page = Pulls(history(49), prefix="/api/v1/repos/o/r", size="limit", counted=False)
+    assert len(gitea(one_page).pr_branches("cmapi/", SINCE)) == 49 and len(one_page.queries) == 1
+
+
+def test_gitea_reads_the_page_after_a_full_one_whose_link_was_counted_before_a_new_pr():
+    """Gitea counts the list, then reads the page ("countSession.Count", then "findSession.Find", PullRequests,
+    models/issues/pull_list.go), and builds the Link header from that count ("ctx.SetLinkHeader(int(maxResults),
+    listOptions.PageSize)", routers/api/v1/repo/pull.go; both release/v1.25). A PR created between the two moves PR 1, the
+    last of a full page 1, onto a page 2 that the header does not name."""
+    prs = history(50)
+    host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+
+    def created_between_count_and_page(request):
+        response = host(request)
+        if len(host.queries) == 1:
+            prs.insert(0, gitea_pr("cmapi/51", SINCE + timedelta(seconds=51), index=51))
+            assert "Link" not in response.headers and response.headers["X-Total-Count"] == "50"
+            return httpx.Response(200, json=prs[:50], headers={"X-Total-Count": "50"})
+        return response
+
+    found = gitea(created_between_count_and_page).pr_branches("cmapi/", SINCE)
+    assert {f"cmapi/{n}" for n in range(1, 51)} <= found, "PR 1, moved past the page the Link named, is still counted"
+    assert [q["page"] for q in host.queries] == ["1", "2", "1"]
+
+
+def test_gitea_refuses_a_page_that_kept_none_of_its_prs():
+    prs = history()
+    host = Pulls(prs, prefix="/api/v1/repos/o/r", size="limit")
+
+    def replaced(request):
+        if len(host.queries) == 2:                                              # page 1's second read: 60 newer PRs
+            prs[:0] = [gitea_pr(f"cmapi/{n}", SINCE + timedelta(seconds=n), index=n) for n in range(190, 130, -1)]
+        return host(request)
+
+    with pytest.raises(GitUnavailable, match="page 1 holds none of the PRs it held one read earlier"):
+        gitea(replaced).pr_branches("cmapi/", SINCE)
