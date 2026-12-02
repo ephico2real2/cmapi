@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Proves the page against the mockup (mockups/portal/dist/portal.html): every string the mockup shows is on the page,
-// at every view and after every step of the same walk. Then axe and layout checks on each tab.
+// at every view and after every step of the same walk. Then axe and layout checks on each tab. What each state compares is
+// in tests/parity-read.mjs; a region of the mockup marked data-proposed is mockup only, not built, and is left out (#879).
 // PatternFly replaces the look, so screenshots go to test-output/ for people to read and are never diffed.
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -9,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { distPage, serve, TABS } from "../../tests/portal/views.mjs";
+import { compareState } from "./parity-read.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
 const out = join(app, "test-output");
@@ -31,107 +33,11 @@ const mock = await open(pathToFileURL(distPage).href, "nav.tabs");
 const real = await open(`http://127.0.0.1:${server.port}/index.html`, "[role=tablist]");
 
 const settle = (page) => page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 20)));
-const squeeze = (text) => text.replace(/\s+/g, "");
-const mockStrings = (page) => page.evaluate(() => {
-  const walker = document.createTreeWalker(document.querySelector("#dc-root"), NodeFilter.SHOW_TEXT);
-  const found = new Set();
-  // aria-hidden marks decoration (the brand mark and the avatar's letter), not content.
-  while (walker.nextNode()) {
-    const node = walker.currentNode;
-    if (node.nodeValue.trim() && !node.parentElement.closest("[aria-hidden=true]")) found.add(node.nodeValue.trim());
-  }
-  document.querySelectorAll("#dc-root input, #dc-root textarea").forEach((el) => { if (el.value) found.add(el.value); });
-  return [...found];
-});
-// The page is #root and each open list that one of its comboboxes controls: PatternFly's Popper puts the list in
-// document.body, outside #root, so that no card clips it (#535). The same lookup runs inside each page.evaluate below.
-const pageText = (page) => page.evaluate(() => {
-  const root = document.getElementById("root");
-  const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
-  const values = [...root.querySelectorAll("input, textarea")].map((el) => el.value);
-  return [root, ...lists].map((el) => el.textContent).join("") + values.join(" ");
-});
-
-// Words PatternFly itself adds for screen readers, and the names blank table headings carry for them.
-const LIBRARY_TEXT = /^((Info|Success|Warning|Danger|Custom) alert:|Action|Used of hard)$/;
-
-// Everything the two pages show as data, in a form that does not depend on layout. Runs in the page.
-function readPage({ rootSelector, mock }) {
-  const squeezeText = (text) => text.replace(/\s+/g, "");
-  const root = document.querySelector(rootSelector);
-  const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
-  const all = (selector) => [root, ...lists].flatMap((el) => [...el.querySelectorAll(selector)]);
-  const hidden = mock ? "[aria-hidden=true]" : ".pf-v6-screen-reader, .pf-v6-u-screen-reader";
-  const textOf = (el) => {
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let text = "";
-    while (walker.nextNode()) if (!walker.currentNode.parentElement.closest(hidden) && walker.currentNode.parentElement.localName !== "option") text += walker.currentNode.nodeValue;
-    return squeezeText(text);
-  };
-  const values = all("input, textarea, select").map((el) => el.value);
-  const tables = all("table").map((table) => [...table.querySelectorAll("tbody tr")].map((row) => [...row.children].map(textOf)));
-  const TONES = mock
-    ? [["ok", "success"], ["warn", "warning"], ["bad", "danger"], ["info", "info"]]
-    : [["pf-m-success", "success"], ["pf-m-warning", "warning"], ["pf-m-danger", "danger"], ["pf-m-info", "info"]];
-  const pills = all(mock ? ".pill" : ".pf-v6-c-label").map((el) => `${(TONES.find(([cls]) => el.classList.contains(cls)) ?? [null, "none"])[1]}:${textOf(el)}`);
-  const pressed = all(mock ? ".segbtn[aria-pressed=true], .chip[aria-pressed=true], .scn[aria-pressed=true]" : ".pf-v6-c-toggle-group__button.pf-m-selected").map(textOf);
-  const disabled = all("button:disabled, button[aria-disabled=true]").map(textOf);
-  const meters = all(mock ? "[role=meter]" : "[role=progressbar]").map((el) => el.getAttribute("aria-valuenow"));
-  return { text: [root, ...lists].map(textOf).join("") + squeezeText(values.join("")), tables, pills, pressed, disabled, meters };
-}
-
-const counts = (items) => {
-  const found = new Map();
-  for (const item of items) found.set(item, (found.get(item) ?? 0) + 1);
-  return found;
-};
-// What a has more of than b.
-const excess = (a, b) => {
-  const have = counts(b);
-  return [...counts(a)].filter(([item, n]) => n > (have.get(item) ?? 0)).map(([item, n]) => `${item} (${n} against ${have.get(item) ?? 0})`);
-};
-const sorted = (items) => [...items].sort();
-
 const results = [];
 async function compare(name) {
   await settle(mock.page);
   await settle(real.page);
-  const text = squeeze(await pageText(real.page));
-  const strings = await mockStrings(mock.page);
-  const missing = strings.filter((s) => !text.includes(squeeze(s)));
-  // The reverse: anything the page says that the mockup does not is invented, unless it is PatternFly's own.
-  const mockText = squeeze(await mock.page.evaluate(() => {
-    const root = document.querySelector("#dc-root");
-    return root.textContent + [...root.querySelectorAll("input, textarea")].map((el) => el.value).join(" ");
-  }));
-  const added = (await real.page.evaluate(() => {
-    const root = document.getElementById("root");
-    const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
-    const found = new Set();
-    for (const el of [root, ...lists]) {
-      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) found.add(walker.currentNode.nodeValue.trim());
-    }
-    return [...found];
-  })).filter((s) => !mockText.includes(squeeze(s)) && !LIBRARY_TEXT.test(s));
-
-  // includes() cannot see a short string, a count or a value in the wrong column. These can.
-  const m = await mock.page.evaluate(readPage, { rootSelector: "#dc-root", mock: true });
-  const r = await real.page.evaluate(readPage, { rootSelector: "#root", mock: false });
-  const diffs = [];
-  const characters = [...excess([...m.text], [...r.text]), ...excess([...r.text], [...m.text])];
-  if (characters.length) diffs.push(`characters differ: ${characters.join(", ")}`);
-  m.tables.forEach((table, t) => {
-    if (JSON.stringify(table) !== JSON.stringify(r.tables[t])) diffs.push(`table ${t} differs: ${JSON.stringify(table).slice(0, 200)} against ${JSON.stringify(r.tables[t] ?? null).slice(0, 200)}`);
-  });
-  if (m.tables.length !== r.tables.length) diffs.push(`${m.tables.length} tables against ${r.tables.length}`);
-  const pills = excess(m.pills, r.pills);
-  if (pills.length) diffs.push(`pills: ${pills.join(", ")}`);
-  if (JSON.stringify(sorted(m.pressed)) !== JSON.stringify(sorted(r.pressed))) diffs.push(`selected: ${sorted(m.pressed)} against ${sorted(r.pressed)}`);
-  if (JSON.stringify(sorted(m.disabled)) !== JSON.stringify(sorted(r.disabled))) diffs.push(`disabled: ${sorted(m.disabled)} against ${sorted(r.disabled)}`);
-  const meters = excess(m.meters, r.meters);
-  if (meters.length) diffs.push(`meters: ${meters.join(", ")}`);
-  results.push({ name, strings: strings.length, missing, added, diffs });
+  results.push({ name, ...await compareState(mock.page, real.page) });
 }
 
 const both = async (action) => {
