@@ -134,9 +134,10 @@ def mark_apply_started(ctx: AppContext, request_id: str, head: str) -> bool:
 
 
 def merge_started(repo: RequestRepo, row: Any) -> str | None:
-    """The head of the last merge_started event: a merge was sent before any apply, so main may hold the change (#858)."""
-    heads = [(e.detail or {}).get("head") for e in repo.events(row.request_id) if e.event == MERGE_STARTED]
-    return heads[-1] if heads else None
+    """The head of the merge_started event of the PR that is open now: its merge was sent before any apply, so main may hold
+    the change (#858). None after a :retry from failed until the new PR's merge is sent (RequestRepo.delivery_mark)."""
+    mark = repo.delivery_mark(row.request_id, MERGE_STARTED)
+    return (mark.detail or {}).get("head") if mark is not None else None
 
 
 def mark_merge_started(ctx: AppContext, request_id: str, head: str) -> bool:

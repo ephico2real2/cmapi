@@ -27,8 +27,9 @@ becomes merge_failed (worker.py). From merge_failed only :retry runs this job ag
 Before an apply, merge_started is committed before the merge PUT (#858). A merge whose answer is lost, with every read of the
 PR failing after it, leaves cmapi not knowing whether main holds the change; so from merge_started on the request is never
 cancelled, and when the five attempts run out it stays pr_open, its lock, PR and branch kept, and merge_recheck reads the PR
-after RECHECK_SECONDS (worker.py). Only that read ends the request: a merge is adopted, a closed PR or one still open (nothing
-merged) fails it. docs/reviews/2026-12-02-issue-858/README.md."""
+after RECHECK_SECONDS (worker.py). Only that read ends the request: a merge is adopted, and a closed PR fails it. A PR still
+open is closed and read once more, so the request fails only on a read made after the PR could no longer merge.
+docs/reviews/2026-12-02-issue-858/README.md."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -67,21 +68,36 @@ def merge_recheck(ctx: AppContext, s: Session, job: JobRow) -> None:
     no read of the PR to say whether the host merged. This job makes no merge: it reads the PR. A read that fails raises, and
     the worker's backoff retries it; out of attempts, the worker queues the next merge_recheck, so the request waits in pr_open,
     its lock and branch kept, for as long as the host cannot be read. Merged or closed: as the merge job ends it (_finished).
-    Open: the merge did not happen, and the request fails as a merge job out of attempts with nothing sent always did."""
+
+    Open: nothing merged so far, which is not yet "nothing will": a merge the host still runs ("Merge already in progress",
+    #838), or a person's, can land after this read. So the PR is closed first, and a read made after the close decides:
+    merged, the merge won and is adopted as above; closed, the request fails. Only that read counts, never the close's own
+    answer: GitHub's REST docs do not say what a close of a merged PR answers, and Gitea refuses it with 412, which the
+    adapter does not raise (docs/reviews/2026-12-02-issue-858/README.md)."""
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
     if row.status != S.PR_OPEN.value or not row.pr:
         jobs.done(job)
         return
     pinned = (job.payload or {}).get("head") or row.pr["head"]
+    pr = pr_of(row)
     with request_context(ctx, row, job):
-        state = ctx.git.pr_status(pr_of(row))
-        if state.state != "open":
-            return _finished(ctx, repo, jobs, row, job, state, pinned)
-        why = "the merge job ran out of attempts, and the PR read since is open: nothing merged"
-        repo.move(row, E.PR_FAILED, "worker", why)
-        end_pr(ctx, repo, jobs, row, why)
-        jobs.done(job)
+        state = ctx.git.pr_status(pr)
+        if state.state == "open":
+            why = "the merge job ran out of attempts, and the PR read since is open: nothing merged"
+            jobs.fence()
+            ctx.git.close(pr, f"cmapi: the merge of {row.request_id} was not confirmed, and this PR is still open: cmapi closes "
+                              "it. If the Git host merged it first, the merge stands and cmapi records it.")
+            state = ctx.git.pr_status(pr)
+            if state.state == "open":
+                raise GitUnavailable(f"the Git host reports #{pr.number} open after closing it")
+            if state.state == "closed":
+                repo.move(row, E.PR_FAILED, "worker", why)
+                repo.event(row, "pr_closed", "worker", f"#{pr.number}: {why}"[:300], {"number": pr.number})
+                jobs.done(job)
+                jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)
+                return
+        return _finished(ctx, repo, jobs, row, job, state, pinned)
 
 
 def merge_failed(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, why: str, detail: dict | None = None) -> None:

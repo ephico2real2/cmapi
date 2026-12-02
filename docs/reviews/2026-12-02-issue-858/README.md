@@ -96,10 +96,6 @@ docs/01 asks for while `main` may hold a change. So:
 4. **`:cancel` is refused after `merge_started`** (#861), with 409 `invalid-transition`, as after `apply_started`.
 5. **After an apply nothing changes**: `merge_failed`, which docs/01 already documents with the lock, the PR and the branch
    kept, and `:retry` adopts the merge (`test_7_2_c`, and the apply-mode tests below).
-3. **`:cancel` is refused after `merge_started`** (#861), with 409 `invalid-transition`, as after `apply_started`.
-4. **After an apply nothing changes**: `merge_failed`, which docs/01 already documents with the lock, the PR and the branch
-   kept, and `:retry` adopts the merge (`test_7_2_c`, and the apply-mode tests below).
-
 `RECHECK_SECONDS` is the worker's longest backoff step, 405 seconds: the outage has outlasted the whole ladder, and the ladder
 is already capped there ("Timeouts, retries, and backoff with jitter").
 
@@ -176,3 +172,92 @@ Each file ran alone against PostgreSQL 16 on `127.0.0.1:55432`, on the Mac, with
 Not tested: a real GitHub or Gitea host, kind, CRC, two workers racing a `:cancel` against a merge attempt in real time (the
 test cancels between attempts, where the rolled-back attempt leaves the request), and the full suite, which CI runs.
 docs/02 is a live document and is not edited here: its worker jobs table has no row for `merge_recheck` yet.
+
+## Review of PR #863 (2026-12-02)
+
+Reviewer 1 (Codex, gpt-6.2-astra) found four paths and left partial, untested code. Reviewer 2 (Fable) ran each path as a
+test on the PR head, ruled on it, and finished the code. Three are fixed here; one predates the change and is filed.
+
+**1. A merge that lands after `merge_recheck` read the PR open (fixed).** The head read the PR, and on "open" moved the
+request to `failed` and then closed the PR. A merge that landed between the read and the close left `main` holding the change
+under a failed request, which is #858 again. Two merges can land there: the host's own, still running (GitHub's "Merge
+already in progress", which #838 waits for), and a person's. In the textbook's terms, "open" says that the host has not
+decided yet, not that it decided Abort. So `merge_recheck` now closes the PR first and reads it again: merged, the merge
+won and is adopted; closed, the request fails; still open, the attempt fails and is retried. No PUT is added.
+
+The close's own answer decides nothing, because neither host promises one:
+
+- GitHub REST API, version 2022-11-28, "Update a pull request",
+  https://docs.github.com/en/rest/pulls/pulls?apiVersion=2022-11-28#update-a-pull-request (read 2026-12-02): `state` is
+  "State of this Pull Request. Either open or closed.", and the answers listed are 200 "OK", 403 "Forbidden" and 422
+  "Validation failed, or the endpoint has been spammed." The page has no sentence on a close of a pull request that is merged
+  already. "Merge a pull request" on the same page: 405 "Method Not Allowed if merge cannot be performed". GitHub's "Closing
+  a pull request" page (read 2026-12-02) does not say whether a closed pull request can be merged either.
+- Gitea, `routers/api/v1/repo/pull.go` on `main` at `6775931e` (read 2026-12-02),
+  https://github.com/go-gitea/gitea/blob/6775931eb49ef533ac767ab10bf914d0119e4908/routers/api/v1/repo/pull.go:
+  `EditPullRequest` answers a state change of a merged pull request with 412, "cannot change state of this pull request, it
+  was already merged", and `MergePullRequest` answers `pull_service.ErrIsClosed` with 404. cmapi's Gitea adapter does not
+  raise on the close's status (`core/git/gitea.py`, `close`), so the 412 was never seen.
+
+So only the pull request's state, read after the close, is evidence. Not measured: what GitHub answers when a merge still
+in progress meets a close; the read after the close is what the request ends on in either case.
+
+**2. Another job's failure started the read under a merge job with attempts left (fixed).** `Worker._record_failure` took
+any request-bound job out of attempts as the merge job's end. A `channel_notify` of the same request that failed five times
+after `merge_started` queued `merge_recheck` while the merge job was still backing off; the recheck found the PR open and
+closed it, and the request failed on a healthy host. Now only `merge` and `merge_recheck` (`MERGE_JOBS`) record
+`merge_unconfirmed` and queue the read. Another job's failure after `merge_started` writes its `error` event and nothing
+else: the merge job, or the read after it, is still queued and ends the request.
+
+**3. `merge_started` outlived its pull request (fixed).** The mark was read from the request's whole history. A request
+that failed after `merge_started` and was retried has a new PR, whose merge was never sent; the old mark refused its
+`:cancel` (409), and sent a failure of its checks to `merge_recheck`. `RequestRepo.delivery_mark` now returns the mark only
+when it is later than the last `pr_opened`, and `merge_started`, the worker and `:cancel` read it there. The new PR's merge
+writes its own mark before its PUT, as the first did.
+
+**4. A sixth PUT after a worker dies on its fifth attempt (filed, not fixed here).** `JobRepo.claim` adds 1 to `attempts`
+at each claim, and the worker compares it with `MAX_ATTEMPTS` only in `_record_failure`, after the handler ran. Both date
+from the first commits of the service (`fd36e661`, `5655d4a4`, 2026-11-05), apply to every job kind, and are in no line this
+change edits. A worker that dies after its fifth merge PUT and before it records the failure leaves the job to be claimed a
+sixth time. Reviewer 2's report holds the probe and a proposed fix, for an issue of its own.
+
+The `:cancel` contract said "before an apply starts"; it now names the merge too, and `contract/openapi.json` and the
+portal's `schema.generated.ts` are written again.
+
+| Test (`cmapi/tests/service/test_merge_recheck_review_863.py`) | What it shows |
+|---|---|
+| a merge that lands after the recheck read the PR open | adopted, `merged`, the lock held, no `pr_failed`, no sixth PUT. On the head: `failed` |
+| a PR still open at the recheck | the calls are GET, PATCH (the close), GET; then `failed`, as before |
+| a host that still reports the PR open after the close | the attempt fails and is retried; `pr_open`, the lock held |
+| another job out of attempts while the merge job has attempts | no `merge_unconfirmed`, no `merge_recheck`; the merge job then merges with its second PUT |
+| after a `:retry`, a cancel before the new PR's merge | 200, `cancelled`. On the head: 409 |
+| after a `:retry`, a host down before any merge of the new PR | `failed`, no second `merge_unconfirmed`. On the head: `pr_open` with a `merge_recheck` |
+| after a `:retry`, the new PR's merge | a second `merge_started`, then a cancel is refused, and the merge is recorded |
+
+On the PR head (`884cf60d`) with this file: 6 failed, 1 passed (the last row, whose behaviour is kept). On the fix: 7 passed.
+Each file ran alone against PostgreSQL 16 on `127.0.0.1:55432`, on the Mac, with no cluster.
+
+## The coordinator's ruling
+
+The coordinator (Opus 5.5) read reviewer 2's production changes line by line: `jobs/merge.py`, `jobs/delivery.py`,
+`core/db/repo.py`, `routers/requests.py` and `worker.py`.
+
+**Accepted:**
+- **Close first in `merge_recheck`.** It closes the PR, then decides on a read made after the close. It does what `end_pr` does
+  (fence, close, `pr_closed`, `git_cleanup`), and only the order changes.
+- **`delivery_mark`.** Only the mark of the PR that is open now counts.
+- **`MERGE_JOBS`.** In the worker, that branch is reached only when a merge was sent.
+
+**Rejected:** reviewer 1's attempt-six guard, which predates this PR and is untested. It is filed.
+
+**Applied:** with `patch -p1 -F0`. All 13 files are byte-equal (`cmp`) to reviewer 2's tree.
+
+**Filed from reviewer 2's list (pre-existing):** see the issues linked on #858.
+
+**Who wrote what.**
+
+| Role | Who |
+|---|---|
+| Author | Opus 5.5 |
+| Reviewer 1 | Codex gpt-6.2-astra, xhigh (partial) |
+| Reviewer 2 | Fable 5.2: the close-first read, `delivery_mark`, `MERGE_JOBS` and 7 tests |
