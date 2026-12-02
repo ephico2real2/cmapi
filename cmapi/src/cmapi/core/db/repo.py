@@ -261,19 +261,10 @@ class RequestRepo:
         return t.after
 
     def ledger(self, row: ChangeRequestRow) -> ApprovalLedger | None:
-        req = requirement_from_json(row.requirement)
-        if req is None or not req.slots:
+        ledger = ApprovalLedger.for_request(requirement_from_json(row.requirement), row.requester_sub, row.requester,
+                                            named_requester=((row.plan or {}).get("rebuilt") or {}).get("requester"))
+        if ledger is None:
             return None
-        # Who filed it for someone else is a second identity on the request, and the owners of the service client that
-        # filed it are a third (#789, stored when it was filed): under a no-self-approval rule none of them may decide it.
-        # An operation's step holds two snapshots, its sender's and its starter's client's, and the ledger refuses both.
-        record = row.requester or {}
-        owners = [] if req.self_approval else [record[k] for k in ("clientOwners", "starterClientOwners") if record.get(k)]
-        ledger = ApprovalLedger(req, requester_sub=row.requester_sub,
-                                operation_starter_sub=None if req.self_approval else record.get("submittedBySub"),
-                                client_owner_subs=frozenset(sub for o in owners for sub in o.get("subs", ())),
-                                client_owner_groups=frozenset(group for o in owners for group in o.get("groups", ())),
-                                named_requester=((row.plan or {}).get("rebuilt") or {}).get("requester"))
         for a in self.approvals(row.request_id):
             ledger.entries.append({"sub": a.approver_sub, "username": a.username, "groups": frozenset(a.groups),
                                    "comment": a.comment, "relayedBy": a.relayed_by, "at": a.at})

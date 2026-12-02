@@ -588,6 +588,7 @@ docker rm -f cmapi-keycloak
 | --- | --- |
 | `401 Invalid token: Invalid issuer` | You reached Keycloak through a host other than `localhost:8080`, so the issuer differs. Start Keycloak with `--hostname http://<host>:8080` and set `auth.issuer` in `config/instance.yaml` to match |
 | `401 ... Signature has expired` | Tokens last 5 minutes; get a new one |
+| `401 Token is not an access token` | You sent the `id_token` or the `refresh_token` of the token answer; send its `access_token`. As in the service (docs/14, step 1), only an access token signs in. Keycloak 26.0.7 writes the header `typ: JWT` on every token, so `config/instance.yaml` sets `auth.acceptLegacyTokenType: true`: the header `JWT` passes with the claim `typ: Bearer` only |
 | Keycloak never says `Listening on` | Check `logs/keycloak.log`. Usually the wrong Java (`java -version` must say 21) or too little memory (raise `-Xmx768m`) |
 | Port 8080 or 8000 in use | `./run.sh stop`, or find it with `lsof -i :8080` |
 | k3s: no Ready node | Check `logs/k3s.log`. k3s needs root and cgroups; in a container it needs `--privileged`. Use kind or `existing` otherwise |
@@ -606,7 +607,8 @@ docker rm -f cmapi-keycloak
 
 | Piece | Here | In production |
 | --- | --- | --- |
-| Tokens, claims, roles, groups | Real Keycloak 26, verified against the realm's JWKS | Same, with LDAP federation |
+| Tokens, claims, roles, groups | Real Keycloak 26, verified against the realm's JWKS; only an access token signs in, in its older form (`auth.acceptLegacyTokenType`) | Same, with LDAP federation; the header `typ: at+jwt` (RFC 9068) |
+| Who may decide a request | The service's ledger (`ApprovalLedger.for_request`): only a person, and under a rule without `selfApproval: true` neither the requester, the submitter of an `onBehalfOf` request nor an owner of the client that filed it (`identity.clientOwners`). The local `rnd` and `dev` rules have `selfApproval: true` | Same |
 | Who may call what | `config/authz-roles.yaml`: Keycloak roles to permissions | Same |
 | Directory and onBehalfOf | Real Keycloak admin API, as `cmapi-directory` | Same |
 | Rendering, tiers, metadata, approvals, lifecycle, expiry, paging | The reference modules in `examples/src/cmapi` | Same modules |

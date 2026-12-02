@@ -4,6 +4,9 @@ The requester's identity is never taken from a request body: username and email 
 Namespace (cmapi.net/requested-by-user, cmapi.net/requested-by); names and employee ID stay in the
 database with the request. Claims come from the cmapi-identity client scope (employee_id,
 middle_name) and the standard OIDC claims.
+
+is_access_token says whether a verified token is an access token at all: core/auth.py and the local reference app
+(examples/local/app.py) both refuse one that is not (#809).
 """
 from __future__ import annotations
 
@@ -87,6 +90,22 @@ class Identity:
             # token has only `sub` (the service account's user ID) and `azp`: it reads as kind user, and names nobody.
             named=bool(str(claims.get("preferred_username") or "").strip()),
         )
+
+
+# RFC 9068, section 4: the resource server "MUST verify that the "typ" header value is "at+jwt" or "application/at+jwt"".
+ACCESS_TOKEN_TYPES = frozenset({"at+jwt", "application/at+jwt"})
+
+
+def is_access_token(header: Mapping[str, Any], claims: Mapping[str, Any], *, legacy: bool = False) -> bool:
+    """Whether a verified token is an access token: never an ID token or a refresh token (docs/14, step 1).
+
+    header is the token's JOSE header, under the signature already verified. RFC 9068 form: the header `typ` is `at+jwt` or
+    `application/at+jwt`, and Keycloak's own claim `typ`, when present, is `Bearer`. legacy (instance.yaml
+    `auth.acceptLegacyTokenType`) also takes a Keycloak that writes the header `JWT` on every token and says what the token is
+    only in that claim: the header `JWT` with the claim `Bearer`, both, and never a token without the claim."""
+    header_type, claim_type = str(header.get("typ") or "").lower(), claims.get("typ")
+    rfc9068 = header_type in ACCESS_TOKEN_TYPES and claim_type in (None, "Bearer")
+    return rfc9068 or (legacy and header_type == "jwt" and claim_type == "Bearer")
 
 
 def is_automated(who: Identity, automation_roles: Iterable[str] = DEFAULT_AUTOMATION_ROLES) -> bool:

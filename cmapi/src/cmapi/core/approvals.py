@@ -345,6 +345,27 @@ class ApprovalLedger:
     named_requester: str | None = None
     entries: list[dict[str, Any]] = field(default_factory=list)
 
+    @classmethod
+    def for_request(cls, requirement: Requirement | None, requester_sub: str, record: Mapping[str, Any] | None, *,
+                    named_requester: str | None = None) -> "ApprovalLedger | None":
+        """The ledger of one request, with no approval yet: None when its requirement has no slot.
+
+        record is the request's stored requester record (Requester.record). Who filed it for someone else (`submittedBySub`)
+        is a second identity on the request, and the owners of the service client that filed it are a third (#789, stored
+        when it was filed): under a no-self-approval rule none of them may decide it. An operation's step holds two owner
+        snapshots, its sender's and its starter's client's, and the ledger refuses both. The service (RequestRepo.ledger) and
+        the local reference app (examples/local/app.py) both build their ledgers here, so the two hold the same rule (#809)."""
+        if requirement is None or not requirement.slots:
+            return None
+        record = record or {}
+        owners = [] if requirement.self_approval else \
+            [record[k] for k in ("clientOwners", "starterClientOwners") if record.get(k)]
+        return cls(requirement, requester_sub=requester_sub,
+                   operation_starter_sub=None if requirement.self_approval else record.get("submittedBySub"),
+                   client_owner_subs=frozenset(sub for o in owners for sub in o.get("subs", ())),
+                   client_owner_groups=frozenset(group for o in owners for group in o.get("groups", ())),
+                   named_requester=named_requester)
+
     def _seats(self) -> list[str]:
         return [s.group for s in self.requirement.slots for _ in range(s.count)]
 

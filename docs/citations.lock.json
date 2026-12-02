@@ -1,14 +1,23 @@
 {
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|396-399": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|361-367": [
+  "        owners = [] if requirement.self_approval else \\",
+  "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
+  "        return cls(requirement, requester_sub=requester_sub,",
+  "                   operation_starter_sub=None if requirement.self_approval else record.get(\"submittedBySub\"),",
+  "                   client_owner_subs=frozenset(sub for o in owners for sub in o.get(\"subs\", ())),",
+  "                   client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())),",
+  "                   named_requester=named_requester)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|417-420": [
   "        if relay is not None:",
   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
   "            if not ok:",
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|399-399": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|420-420": [
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|419-456": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-477": [
   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
   "                  automated: bool | None = None) -> int:",
   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
@@ -48,12 +57,12 @@
   "        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.",
   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|442-444": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|463-465": [
   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
   "                or person.sub == self.operation_starter_sub:",
   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|445-447": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|466-468": [
   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
@@ -63,7 +72,7 @@
   "        raise Problem(503, \"idp-unavailable\", \"Keycloak signing keys are unreachable and this key is not cached\",",
   "                      extra={\"retryAfter\": 30})"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|179-215": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|175-208": [
   "    def authenticate(self, bearer: str) -> Identity:",
   "        try:",
   "            header = jwt.get_unverified_header(bearer)",
@@ -94,71 +103,60 @@
   "            AUTH_FAILURES.labels(\"signature\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Invalid token\") from exc",
   "        # An ID token or a refresh token is never a bearer credential here. The header is under the signature that was just verified.",
-  "        header_type, claim_type = str(header.get(\"typ\") or \"\").lower(), claims.get(\"typ\")",
-  "        rfc9068 = header_type in ACCESS_TOKEN_TYPES and claim_type in (None, \"Bearer\")",
-  "        legacy = self.legacy_token_type and header_type == \"jwt\" and claim_type == \"Bearer\"",
-  "        if not (rfc9068 or legacy):",
+  "        if not is_access_token(header, claims, legacy=self.legacy_token_type):",
   "            AUTH_FAILURES.labels(\"token-type\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Token is not an access token\")",
   "        return Identity.from_claims(claims, self.audience)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|180-184": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|176-180": [
   "        try:",
   "            header = jwt.get_unverified_header(bearer)",
   "        except jwt.PyJWTError as exc:",
   "            AUTH_FAILURES.labels(\"malformed\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Invalid token\") from exc"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|185-187": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|181-183": [
   "        if header.get(\"alg\") != \"RS256\" or not header.get(\"kid\"):",
   "            AUTH_FAILURES.labels(\"algorithm\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Invalid token: unsupported algorithm\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|188-192": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|184-188": [
   "        try:",
   "            key = self.jwks.key(header[\"kid\"])",
   "        except jwt.PyJWTError as exc:",
   "            AUTH_FAILURES.labels(\"signature\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Invalid token: unknown signing key\") from exc"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|194-195": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|190-191": [
   "            claims = jwt.decode(bearer, key.key, algorithms=[\"RS256\"], audience=self.audience, issuer=self.issuer,",
   "                                leeway=self.leeway, options={\"require\": [\"exp\", \"iat\", \"iss\", \"aud\", \"sub\"]})"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|196-198": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|192-194": [
   "        except jwt.ExpiredSignatureError as exc:",
   "            AUTH_FAILURES.labels(\"expired\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Token expired\") from exc"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|199-201": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|195-197": [
   "        except jwt.InvalidAudienceError as exc:",
   "            AUTH_FAILURES.labels(\"audience\").inc()",
   "            raise Problem(401, \"unauthenticated\", f\"Token is not for audience {self.audience}\") from exc"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|202-204": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|198-200": [
   "        except jwt.InvalidIssuerError as exc:",
   "            AUTH_FAILURES.labels(\"issuer\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Token issuer is not trusted\") from exc"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|205-207": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|201-203": [
   "        except jwt.PyJWTError as exc:",
   "            AUTH_FAILURES.labels(\"signature\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Invalid token\") from exc"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|209-214": [
-  "        header_type, claim_type = str(header.get(\"typ\") or \"\").lower(), claims.get(\"typ\")",
-  "        rfc9068 = header_type in ACCESS_TOKEN_TYPES and claim_type in (None, \"Bearer\")",
-  "        legacy = self.legacy_token_type and header_type == \"jwt\" and claim_type == \"Bearer\"",
-  "        if not (rfc9068 or legacy):",
-  "            AUTH_FAILURES.labels(\"token-type\").inc()",
-  "            raise Problem(401, \"unauthenticated\", \"Token is not an access token\")"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|230-232": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|223-225": [
   "        if not token:",
   "            AUTH_FAILURES.labels(\"missing\").inc()",
   "            raise Problem(401, \"unauthenticated\", \"Bearer token required\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|240-241": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/auth.py|233-234": [
   "def unauthenticated_headers(problem: Problem) -> Mapping[str, str]:",
   "    return {\"WWW-Authenticate\": 'Bearer error=\"invalid_token\"'} if problem.status == 401 else {}"
  ],
@@ -334,18 +332,6 @@
   "any namespace name (outside the reserved ones) in the environments that role covers; approval rules decide what needs approval,",
   "and approving groups (Keycloak groups) decide who may approve."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|267-276": [
-  "        # Who filed it for someone else is a second identity on the request, and the owners of the service client that",
-  "        # filed it are a third (#789, stored when it was filed): under a no-self-approval rule none of them may decide it.",
-  "        # An operation's step holds two snapshots, its sender's and its starter's client's, and the ledger refuses both.",
-  "        record = row.requester or {}",
-  "        owners = [] if req.self_approval else [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
-  "        ledger = ApprovalLedger(req, requester_sub=row.requester_sub,",
-  "                                operation_starter_sub=None if req.self_approval else record.get(\"submittedBySub\"),",
-  "                                client_owner_subs=frozenset(sub for o in owners for sub in o.get(\"subs\", ())),",
-  "                                client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())),",
-  "                                named_requester=((row.plan or {}).get(\"rebuilt\") or {}).get(\"requester\"))"
- ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|37-45": [
   "    return {\"rule\": r.rule, \"slots\": [asdict(s) for s in r.slots], \"selfApproval\": r.self_approval,",
   "            \"timeoutHours\": r.timeout_hours, \"reasons\": list(r.reasons), \"auto\": r.auto,",
@@ -483,7 +469,7 @@
   "database with the request. Claims come from the cmapi-identity client scope (employee_id,",
   "middle_name) and the standard OIDC claims."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|60-65": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|63-68": [
   "    def record(self) -> dict[str, Any]:",
   "        \"\"\"What change_requests stores about the requester (database only, never Git).\"\"\"",
   "        return {\"sub\": self.sub, \"username\": self.username, \"email\": self.email,",
@@ -491,7 +477,7 @@
   "                \"familyName\": self.family_name, \"employeeId\": self.employee_id,",
   "                \"kind\": self.kind, \"clientId\": self.client_id}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|67-89": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|70-92": [
   "    @classmethod",
   "    def from_claims(cls, claims: Mapping[str, Any], audience: str) -> \"Identity\":",
   "        username = claims.get(\"preferred_username\", claims[\"sub\"])",
@@ -516,25 +502,37 @@
   "            named=bool(str(claims.get(\"preferred_username\") or \"\").strip()),",
   "        )"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|69-69": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|72-72": [
   "        username = claims.get(\"preferred_username\", claims[\"sub\"])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|73-73": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|76-76": [
   "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|75-75": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|78-78": [
   "            sub=claims[\"sub\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|79-79": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|82-82": [
   "            email=claims.get(\"email\"),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|80-82": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|83-85": [
   "            given_name=claims.get(\"given_name\"),",
   "            middle_name=claims.get(\"middle_name\"),",
   "            family_name=claims.get(\"family_name\"),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|83-83": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|86-86": [
   "            employee_id=claims.get(\"employee_id\"),"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|99-108": [
+  "def is_access_token(header: Mapping[str, Any], claims: Mapping[str, Any], *, legacy: bool = False) -> bool:",
+  "    \"\"\"Whether a verified token is an access token: never an ID token or a refresh token (docs/14, step 1).",
+  "",
+  "    header is the token's JOSE header, under the signature already verified. RFC 9068 form: the header `typ` is `at+jwt` or",
+  "    `application/at+jwt`, and Keycloak's own claim `typ`, when present, is `Bearer`. legacy (instance.yaml",
+  "    `auth.acceptLegacyTokenType`) also takes a Keycloak that writes the header `JWT` on every token and says what the token is",
+  "    only in that claim: the header `JWT` with the claim `Bearer`, both, and never a token without the claim.\"\"\"",
+  "    header_type, claim_type = str(header.get(\"typ\") or \"\").lower(), claims.get(\"typ\")",
+  "    rfc9068 = header_type in ACCESS_TOKEN_TYPES and claim_type in (None, \"Bearer\")",
+  "    return rfc9068 or (legacy and header_type == \"jwt\" and claim_type == \"Bearer\")"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/lifecycle.py|125-125": [
   "        raise Problem.forbidden(\"Only the requester or an operator can cancel\")"
@@ -542,7 +540,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1062-1062": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1059-1059": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|199-206": [
@@ -555,22 +553,22 @@
   "            raise directory_unavailable(exc) from exc",
   "        return self.with_client_owners(requester, warn=bool(on_behalf_of))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|338-338": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|335-335": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|344-344": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|341-341": [
   "        direct = self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|358-358": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|355-355": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|657-657": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|654-654": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|774-774": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|771-771": [
   "        self.cfg.roles.require(who, ADOPT_PERMISSION, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|936-936": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|933-933": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|114-114": [
@@ -897,19 +895,19 @@
   "fresh pod after a restart can still verify during an outage. A token whose kid matches no cached",
   "key while Keycloak is down is 503 idp-unavailable, never 401."
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|175-175": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|171-171": [
   "    def __init__(self, issuer: str, audience: str, jwks: Jwks, leeway: int = 30, legacy_token_type: bool = False):"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|194-195": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|190-191": [
   "            claims = jwt.decode(bearer, key.key, algorithms=[\"RS256\"], audience=self.audience, issuer=self.issuer,",
   "                                leeway=self.leeway, options={\"require\": [\"exp\", \"iat\", \"iss\", \"aud\", \"sub\"]})"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|199-201": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|195-197": [
   "        except jwt.InvalidAudienceError as exc:",
   "            AUTH_FAILURES.labels(\"audience\").inc()",
   "            raise Problem(401, \"unauthenticated\", f\"Token is not for audience {self.audience}\") from exc"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|218-223": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/auth.py|211-216": [
   "def oauth2_scheme(issuer: str) -> OAuth2AuthorizationCodeBearer:",
   "    \"\"\"Reads Authorization: Bearer and drives Swagger UI's Authorize button (PKCE through cmapi-docs).\"\"\"",
   "    return OAuth2AuthorizationCodeBearer(",
@@ -941,13 +939,13 @@
   "            log.warning(\"jwks_key_skipped\", kid=str(kid)[:100], error=why, members=sorted(str(m)[:20] for m in k)[:20])",
   "        return keys"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|73-73": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|76-76": [
   "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|83-83": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|86-86": [
   "            employee_id=claims.get(\"employee_id\"),"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|85-85": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|88-88": [
   "            groups=frozenset(claims.get(\"groups\", [])),"
  ],
  "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|222-223": [
@@ -1121,46 +1119,46 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|263-263": [
   "    def ledger(self, row: ChangeRequestRow) -> ApprovalLedger | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|282-282": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|273-273": [
   "    def record_approval(self, row: ChangeRequestRow, who: Identity, comment: str, relayed_by: str | None,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|293-293": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|284-284": [
   "    def record_rejection(self, row: ChangeRequestRow, who: Identity, comment: str, decided_for: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|305-305": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|296-296": [
   "    def enqueue(self, kind: str, *, request_id: str | None = None, cluster_id: str = \"\", delay: float = 0,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|318-318": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|309-309": [
   "    def claim(self, worker_id: str, lease_seconds: int = 300) -> JobRow | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|331-331": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|322-322": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|390-390": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|381-381": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|394-394": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|385-385": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|402-402": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|393-393": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|406-406": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|397-397": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|412-412": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|403-403": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|426-426": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|417-417": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|431-431": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|422-422": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|90-90": [
   "    def approvals(self, request_id: str) -> list[ApprovalRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|60-65": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|63-68": [
   "    def record(self) -> dict[str, Any]:",
   "        \"\"\"What change_requests stores about the requester (database only, never Git).\"\"\"",
   "        return {\"sub\": self.sub, \"username\": self.username, \"email\": self.email,",
@@ -1629,7 +1627,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/policyreports.py|38-38": [
   "POLICY_KINDS = (\"ValidatingPolicy\",)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|307-313": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|304-310": [
   "    def workload_counts(self, cluster_id: str, ns: str) -> tuple[int, int]:",
   "        \"\"\"Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0.\"\"\"",
   "        client = self.registry.cache(cluster_id).client",
@@ -1638,7 +1636,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|513-520": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|510-517": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1648,7 +1646,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|737-747": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|734-744": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

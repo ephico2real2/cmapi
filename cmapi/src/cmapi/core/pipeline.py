@@ -34,7 +34,7 @@ from cmapi.core.docs import PROBLEMS
 from cmapi.core.errors import Problem
 from cmapi.core.etag import if_match_tags
 from cmapi.core.git.base import GitUnavailable, HostGitProvider, NotUtf8
-from cmapi.core.identity.checks import Requester, public_record, resolve_requester
+from cmapi.core.identity.checks import Requester, add_client_owners, public_record, resolve_requester, sends_as_client
 from cmapi.core.identity.claims import EXPIRY_NAME, Identity, label_value_of
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.owners import OwnerUnknown
@@ -223,15 +223,13 @@ class Pipeline:
         and is logged once in each process (`client_without_owners`), as the start logs the clients it knows of
         (main.py, check_client_owners)."""
         caller = requester.caller
-        if caller.kind != "service":
-            return requester
-        if not self.cfg.client_owners.configured(caller.client_id):
+        if sends_as_client(caller) and not self.cfg.client_owners.configured(caller.client_id):
             if warn and caller.client_id not in self._unowned_named:
                 self._unowned_named.add(caller.client_id)
                 log.warning("client_without_owners", client_ids=[caller.client_id], detail=UNOWNED_DETAIL)
             return requester
         try:
-            owners = self.cfg.client_owners.resolve(caller.client_id, self.directory)
+            return add_client_owners(requester, self.cfg.client_owners, self.directory)
         except DirectoryUnavailable as exc:
             raise directory_unavailable(exc) from exc
         except OwnerUnknown as exc:
@@ -239,7 +237,6 @@ class Pipeline:
             # which carries the answer's request ID (OWASP Secure Coding Practices: "Access controls should fail securely").
             log.error("client_owner_unknown", client_id=exc.client_id, username=exc.username, directory=exc.directory)
             raise Problem(500, "internal-error", PROBLEMS["internal-error"][1]) from exc
-        return replace(requester, client_owners=owners)
 
     def environment_of(self, cluster_id: str) -> str:
         st = self.registry.get(cluster_id)
