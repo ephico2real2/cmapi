@@ -17,7 +17,7 @@ from prometheus_client import REGISTRY
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from sqlalchemy import text
 
-from cmapi.core.component_samples import components, highest, pod_name, view
+from cmapi.core.component_samples import absent_components, components, highest, pod_name, view
 from cmapi.core.kpi_catalog import CATALOG, WINDOW_DAYS, row as kpi_row
 from cmapi.core.naming import reserved
 from cmapi.core.observability import log
@@ -228,8 +228,9 @@ def database_kpis(session: Any, platform_group: str, since: datetime, until: dat
         return int(one(f"SELECT count(*) FROM change_requests WHERE {where}") or 0)
 
     def ratio(numerator: str, denominator: str) -> tuple[float | None, int]:
+        # Each part is counted as it is written: a change failure need not be one of the window's merges.
         bottom = count(denominator)
-        return ((count(f"({denominator}) AND ({numerator})") / bottom) if bottom else None), bottom
+        return ((count(numerator) / bottom) if bottom else None), bottom
 
     def percentile(p: float, expression: str, where: str) -> tuple[float | None, int]:
         n = count(where)
@@ -244,25 +245,28 @@ def database_kpis(session: Any, platform_group: str, since: datetime, until: dat
                   "AND a.counted_for IS NULL)")
     without_platform = ("NOT EXISTS (SELECT 1 FROM approvals a WHERE a.request_id = change_requests.request_id "
                         "AND a.counted_for = :platform)")
+    matched = f"(({AUTO}) OR requirement->>'autoFallback' IS NOT NULL) AND {within('created_at')}"
+    # A failure counts at its merge, as before, or when it finished if it never merged: `failed` is always before a merge, and
+    # so is a `sync_failed` of an apply before the merge (core/lifecycle.py, #286). docs/17: "go wrong after approval".
+    failed = f"status IN ('failed', 'sync_failed', 'reverted') AND {within('coalesce(merged_at, finished_at)')}"
     values = {
         "lead-time-auto-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND {AUTO}"),
                                "database: submit to synced, requests that a policy approved, synced in the window"),
-        "lead-time-approved-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND NOT coalesce({AUTO}, false)"),
+        "lead-time-approved-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND requirement->>'auto' IS NULL"),
                                    "database: submit to synced, requests that people approved, synced in the window"),
         "approval-turnaround-p50": (*percentile(0.5, SUBMIT_TO_DECIDED, decided_by_people),
                                     "database: submit to people's approval, approved in the window"),
         "approval-turnaround-p90": (*percentile(0.9, SUBMIT_TO_DECIDED, decided_by_people),
                                     "database: submit to people's approval, approved in the window"),
-        "auto-approval-rate": (*ratio(AUTO, f"(({AUTO}) OR requirement->>'autoFallback' IS NOT NULL) AND {within('created_at')}"),
+        "auto-approval-rate": (*ratio(f"({AUTO}) AND {within('created_at')}", matched),
                                "database: requests that a policy approved over requests that matched a policy, submitted "
                                "in the window"),
-        "self-service-rate": (*ratio(without_platform, f"{synced} AND {slot_known}"),
+        "self-service-rate": (*ratio(f"{synced} AND {slot_known} AND {without_platform}", f"{synced} AND {slot_known}"),
                               f"database: synced requests with no approval that counted for {platform_group}, over synced "
                               "requests, synced in the window"),
-        "change-failure-rate": (*ratio("status IN ('failed', 'sync_failed', 'reverted')",
-                                       f"merged_at IS NOT NULL AND {within('merged_at')}"),
-                                "database: failed, sync_failed or reverted requests over merged requests, merged in the "
-                                "window"),
+        "change-failure-rate": (*ratio(failed, f"merged_at IS NOT NULL AND {within('merged_at')}"),
+                                "database: failed, sync_failed or reverted requests over merges in the window, counting "
+                                "pre-merge failures when they finished"),
     }
     return [kpi_row(kpi_id, value, source, samples=n) for kpi_id, (value, n, source) in values.items()]
 
@@ -302,7 +306,8 @@ def kpi_report(ctx: Any, now: datetime | None = None) -> dict[str, Any]:
         log.warning("kpi_database_unavailable", error=str(exc)[:200])
         rows.clear()
         unread = "the database did not answer"
-        comps, absent = [_own_now()], []
+        comps = [_own_now()]
+        absent = absent_components(comps, unread)
     coverage, counted = managed_coverage(ctx.registry, ctx.pipeline.reserved)
     rows["managed-coverage"] = kpi_row(
         "managed-coverage", coverage, "watch caches: managed namespaces over managed and unmanaged ones (cmapi_namespaces)",

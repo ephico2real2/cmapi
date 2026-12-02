@@ -2635,7 +2635,7 @@ export interface components {
         CreatedNamespace: {
             /**
              * Approval
-             * @description `auto:<policy>` when a policy approved it, else `people`
+             * @description `auto:<policy>` when a policy approved it, `none-required` when its rule asks for no approval, else `people`
              * @example auto:baseline-dev
              */
             approval: string;
@@ -4289,7 +4289,7 @@ export interface components {
         NamespacesReport: {
             /**
              * Byapproval
-             * @description The same, per approval: each policy, and `people`
+             * @description The same, per approval: each policy, `none-required`, and `people`
              * @example {
              *       "auto:baseline-dev": 9,
              *       "people": 3
@@ -7572,7 +7572,7 @@ export interface operations {
                      *           "name": "Change failure rate",
                      *           "result": "on-target",
                      *           "samples": 1,
-                     *           "source": "database: failed, sync_failed or reverted requests over merged requests, merged in the window",
+                     *           "source": "database: failed, sync_failed or reverted requests over merges in the window, counting pre-merge failures when they finished",
                      *           "target": "under 5%",
                      *           "targetStatus": "proposed",
                      *           "threshold": {

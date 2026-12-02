@@ -33,8 +33,8 @@ def test_the_cpu_rate_and_throttled_share_are_taken_between_the_last_two_samples
 
 
 def test_a_reset_counter_gives_no_rate_and_a_stopped_process_is_not_shown(world):
-    """A container restart starts a new cgroup, so usage goes down: no rate from that pair, as Prometheus's rate() adjusts for a
-    reset. A process with no sample in 90 seconds is gone: it is not shown, and its component is absent."""
+    """A container restart starts a new cgroup, so usage goes down: no rate from that pair (rate() would adjust for the reset;
+    two samples cannot). A process with no sample in 90 seconds is gone: it is not shown, and its component is absent."""
     client, ctx, git, kube, validator, keys = world
     with ctx.db.session() as s:
         record(s, "worker", "cmapi-worker-1", figures(500.0, 9000, 90), T0)
@@ -85,3 +85,33 @@ def test_the_sampler_writes_this_process_and_a_database_error_does_not_stop_it(w
         def session(self):
             raise RuntimeError("database away")
     Sampler(Broken(), "api", lambda: figures(1.0, 1, 0), pod="x").sample()       # logged, not raised
+
+
+def test_a_reset_invalidates_all_cpu_deltas_from_that_cgroup(world):
+    """A container that restarts soon after it started: its usage is lower than before, and its periods are already higher.
+    The pair spans two cgroups, so neither the CPU rate nor the throttled share is a figure of one of them."""
+    _, ctx, *_ = world
+    with ctx.db.session() as s:
+        record(s, "worker", "a", figures(100, 1000, 5), T0)
+        record(s, "worker", "a", figures(1, 1100, 8), T0 + timedelta(seconds=30))
+        [worker], _ = components(s, T0 + timedelta(seconds=31))
+    assert worker["cpuCores"] is None and worker["cpuThrottledRatio"] is None
+
+
+def test_a_process_may_not_sample_less_often_than_a_reader_expects():
+    """A reader takes a process with no sample in STALE_SECONDS, three samples, as stopped. A process set to sample less often
+    than SAMPLE_SECONDS would be shown as absent between its samples, so the setting refuses it."""
+    from pydantic import ValidationError
+    from cmapi.core.component_samples import SAMPLE_SECONDS, STALE_SECONDS
+    from cmapi.settings import Settings
+
+    def refused(seconds: float) -> bool:
+        try:
+            Settings(component_sample_seconds=seconds)
+        except ValidationError as exc:                                # other settings may be missing here: only this one is read
+            return any(e["loc"] == ("component_sample_seconds",) for e in exc.errors())
+        return False
+
+    assert STALE_SECONDS == 3 * SAMPLE_SECONDS
+    assert not refused(0) and not refused(5) and not refused(SAMPLE_SECONDS)
+    assert refused(SAMPLE_SECONDS + 1) and refused(120)

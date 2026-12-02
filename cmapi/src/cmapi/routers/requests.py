@@ -81,8 +81,8 @@ def list_requests(
     with c.db.session() as s:
         repo = RequestRepo(s)
         envs, wanted, ledgers = _visible_envs(c, who), status, None
-        if decided_since is not None:
-            decided = repo.decisions_since(since)
+        filters = dict(cluster_id=cluster_id, requested_by=requested_by, open_=None if state is None else state == "open")
+        found = None if decided_since is None else repo.decisions_since(since, status=status, envs=envs, **filters)   # newest decision first
         if approver == "me":
             # :approve's checks of the caller alone (decider_refusal) decide whole environments before anything is read, and
             # the query keeps only the pending requests there, so the 5000-row window holds candidates only (#851).
@@ -92,8 +92,8 @@ def list_requests(
             if status and status != S.PENDING_APPROVAL.value:
                 envs = set()                # only a pending request can be approved, so another status lists none
             wanted = S.PENDING_APPROVAL.value
-        rows = repo.list(status=wanted, cluster_id=cluster_id, requested_by=requested_by, envs=envs,
-                         open_=None if state is None else state == "open", request_ids=None if decided is None else decided)
+        rows = repo.list(status=wanted, envs=envs, **filters) if found is None else [r for r, _ in found]
+        decided = None if found is None else {r.request_id: at for r, at in found}
         if q:
             t = q.lower()
             rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]

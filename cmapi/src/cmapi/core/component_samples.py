@@ -8,8 +8,9 @@ Each api and worker process writes its own row of component_samples every SAMPLE
 loop): the new sample, and the one before it. A rate is the change of a cumulative cgroup counter between the two samples,
 divided by the seconds between them, as Prometheus's rate() is "the per-second average rate of increase of the time series in
 the range vector" (https://prometheus.io/docs/prometheus/latest/querying/functions/, read 2026-12-02). A counter that went
-down was reset (a container restart starts a new cgroup); like rate(), which says "Breaks in monotonicity (such as counter
-resets due to target restarts) are automatically adjusted for", the pair gives no rate then, and the next pair does.
+down was reset (a container restart starts a new cgroup). rate() adjusts for a reset and extrapolates over its range; with
+two samples cmapi has nothing to adjust with, so a pair with a counter that went down gives no rate at all (its counters
+are of two cgroups), and the next pair does.
 
 A row older than STALE_SECONDS is a process that stopped: it is not shown. A row older than PRUNE_AFTER is deleted by the
 next writer, so a pod that is gone leaves no row behind.
@@ -52,6 +53,9 @@ def record(session: Any, component: str, pod: str, figures: Mapping[str, Any], a
     session.execute(delete(ComponentSampleRow).where(ComponentSampleRow.sampled_at < at - PRUNE_AFTER))
 
 
+CPU_COUNTERS = ("cpuUsageSeconds", "cpuPeriods", "cpuThrottledPeriods", "cpuThrottledSeconds")   # cumulative, of cpu.stat
+
+
 def _delta(now: Mapping[str, Any], before: Mapping[str, Any] | None, key: str) -> float | None:
     """The increase of a cumulative figure between two samples; None when either lacks it or it went down (a reset)."""
     if before is None or now.get(key) is None or before.get(key) is None:
@@ -63,10 +67,13 @@ def _delta(now: Mapping[str, Any], before: Mapping[str, Any] | None, key: str) -
 def view(component: str, pod: str, figures: Mapping[str, Any], at: datetime, previous: Mapping[str, Any] | None,
          previous_at: datetime | None) -> dict[str, Any]:
     """One component of the answer: the figures of the newest sample, and the CPU rate and throttled share since the one
-    before it. Each rate is None when there is no earlier sample, the seconds between are 0, or a counter was reset."""
+    before it. Both rates are None when there is no earlier sample, the seconds between are not above 0, or any CPU counter
+    went down: the container restarted between the two, so no counter of the pair measures one cgroup."""
     seconds = (at - previous_at).total_seconds() if previous is not None and previous_at is not None else None
     cores = throttled = None
-    if seconds and seconds > 0:
+    reset = previous is not None and any(figures.get(k) is not None and previous.get(k) is not None
+                                         and figures[k] < previous[k] for k in CPU_COUNTERS)
+    if seconds and seconds > 0 and not reset:
         used = _delta(figures, previous, "cpuUsageSeconds")
         cores = used / seconds if used is not None else None
         periods = _delta(figures, previous, "cpuPeriods")
@@ -95,11 +102,16 @@ def components(session: Any, now: datetime, own: tuple[str, str, Mapping[str, An
         out.append(view(own[0], own[1], own[2], now, None, None))
     out.sort(key=lambda v: (COMPONENTS.index(v["component"]) if v["component"] in COMPONENTS else len(COMPONENTS),
                             v["component"], v["pod"]))
-    seen = {v["component"] for v in out}
-    absent = [{"component": c, "reason": NOT_DEPLOYED.get(c) or f"no {c} process has sampled itself in the last "
-                                                                f"{STALE_SECONDS} seconds"}
-              for c in COMPONENTS if c not in seen]
-    return out, absent
+    return out, absent_components(out)
+
+
+def absent_components(present: Iterable[Mapping[str, Any]], unread: str | None = None) -> list[dict[str, str]]:
+    """Each component of COMPONENTS that no process of `present` reports, with why. `unread` is why the samples could not be
+    read at all: then no process is known to have stopped."""
+    seen = {v["component"] for v in present}
+    return [{"component": c, "reason": NOT_DEPLOYED.get(c) or unread or f"no {c} process has sampled itself in the last "
+                                                                          f"{STALE_SECONDS} seconds"}
+            for c in COMPONENTS if c not in seen]
 
 
 def highest(values: Iterable[float | None]) -> float | None:

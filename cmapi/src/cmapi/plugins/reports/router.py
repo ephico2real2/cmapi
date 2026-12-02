@@ -61,7 +61,8 @@ class CreatedNamespace(Api):
     team: str | None = Field(description="The team the request named", examples=["payments"])
     tier: str | None = Field(description="The tier it was created with", examples=["small"])
     requested_by: str = Field(description="The username that asked", examples=["ola"])
-    approval: str = Field(description="`auto:<policy>` when a policy approved it, else `people`", examples=["auto:baseline-dev"])
+    approval: str = Field(description="`auto:<policy>` when a policy approved it, `none-required` when its rule asks for no "
+                                      "approval, else `people`", examples=["auto:baseline-dev"])
     submitted_at: datetime = Field(description="When the request was submitted", examples=["2026-11-05T10:00:00Z"])
     created_at: datetime = Field(description="When the request reached `synced`: the namespace exists from then",
                                  examples=["2026-11-05T10:04:12Z"])
@@ -77,7 +78,7 @@ class NamespacesReport(Api):
     by_environment: dict[str, int] = Field(description="The same, per environment", examples=[{"dev": 9, "rnd": 3}])
     by_team: dict[str, int] = Field(description="The same, per team; `\"\"` for a request with no team",
                                     examples=[{"payments": 7, "ledger": 5}])
-    by_approval: dict[str, int] = Field(description="The same, per approval: each policy, and `people`",
+    by_approval: dict[str, int] = Field(description="The same, per approval: each policy, `none-required`, and `people`",
                                         examples=[{"auto:baseline-dev": 9, "people": 3}])
     items: list[CreatedNamespace] = Field(description="One page of the namespaces, newest first")
     page: PageInfo = Field(description="Paging")
@@ -228,9 +229,11 @@ def unmanaged(cluster_id: str | None = ClusterFilter, who: Identity = Depends(re
     design's D1, with adoption.yaml's exclusions and the folders of Git), read from the cluster's watch cache rather than a
     list call per cluster. A cluster whose namespaces are not listed is reported with `measured` false and why, never as a
     cluster with no namespace."""
-    if cluster_id is not None:
-        c.registry.get(cluster_id)                           # 404 cluster-not-found
-    rows = unmanaged_namespaces(c, _envs(c, who))
+    envs = _envs(c, who)
+    # A cluster outside the caller's environments answers as an unknown one does, as the capacity routes do (docs/14).
+    if cluster_id is not None and c.registry.get(cluster_id).environment not in envs:        # get: 404 cluster-not-found
+        raise Problem(404, "cluster-not-found", f"Unknown cluster {cluster_id}")
+    rows = unmanaged_namespaces(c, envs)
     return {"clusters": [r for r in rows if cluster_id is None or r["clusterId"] == cluster_id]}
 
 
@@ -274,7 +277,7 @@ def kpi_export(month: str | None = Query(default=None, examples=["2026-11"],
     wanted: date | None = None
     if month is not None:
         m = MONTH.fullmatch(month)
-        if m is None:
+        if m is None or int(m[1]) == 0:                      # date() has no year 0
             raise Problem.unprocessable("validation-failed", f"month is YYYY-MM, not {month!r}")
         wanted = date(int(m[1]), int(m[2]), 1)
     with c.db.session() as s:

@@ -169,4 +169,68 @@ def test_the_approval_turnaround_is_the_wait_for_people_not_for_a_retry(world):
         s.execute(text("UPDATE change_requests SET approved_at = created_at + interval '25 hours' WHERE request_id = :r"),
                   {"r": human["requestId"]})
     k = kpis(client, keys)
-    assert k["approval-turnaround-p50"]["value"] == pytest.approx(3600, abs=1), "the retry's time is not approval turnaround"
+    for key in ("approval-turnaround-p50", "approval-turnaround-p90"):
+        assert k[key]["value"] == pytest.approx(3600, abs=1), "the retry's time is not approval turnaround"
+
+
+def test_no_approval_required_is_neither_people_nor_an_approval_policy(world):
+    client, ctx, _, _, _, keys = world
+    req = create(client, keys, "payments-dev")
+    run_jobs(ctx)
+    with ctx.db.session() as s:
+        s.execute(text("""UPDATE change_requests SET requirement=jsonb_set(requirement, '{auto}', '"none-required"')
+                          WHERE request_id=:r"""), {"r": req["requestId"]})
+    rows = kpis(client, keys)
+    for name in ("lead-time-auto-p90", "lead-time-approved-p90"):
+        assert rows[name]["samples"] == 0 and rows[name]["value"] is None
+    report = client.get("/api/v1/reports/namespaces", headers=auth(keys, "opal", **OPAL)).json()
+    assert report["byApproval"] == {"none-required": 1}
+
+
+def test_database_outage_accounts_for_all_components(world, monkeypatch):
+    _, ctx, *_ = world
+    def offline():
+        raise RuntimeError("offline")
+    monkeypatch.setattr(ctx.db, "session", offline)
+    body = kpi_mod.kpi_report(ctx)
+    assert [c["component"] for c in body["components"]] == ["api"]
+    absent = {item["component"]: item["reason"] for item in body["absentComponents"]}
+    assert set(absent) == {"worker", "capacity"}, "each component with no process in `components` is listed (docs/17)"
+    assert absent["worker"] == "the database did not answer" and "not a process of this build" in absent["capacity"]
+
+
+def test_failure_before_merge_counts_against_the_windows_merges(world):
+    """docs/17: "Requests in failed, sync_failed or reverted, divided by requests with merged_at". `failed` is always before a
+    merge (core/lifecycle.py: approved or pr_open, pr_failed), so a rate of the merged requests alone never counts one."""
+    client, ctx, _, _, _, keys = world
+    create(client, keys, "payments-dev")
+    run_jobs(ctx)
+    failed = create(client, keys, "orders-dev")
+    with ctx.db.session() as s:
+        # A minute ago, not now(): the window ends at the API's clock, and the database's may be ahead of it.
+        s.execute(text("""UPDATE change_requests SET status='failed', finished_at=now() - interval '1 minute'
+                          WHERE request_id=:rid"""), {"rid": failed["requestId"]})
+        assert s.execute(text("SELECT merged_at FROM change_requests WHERE request_id=:rid"),
+                         {"rid": failed["requestId"]}).scalar() is None
+    k = kpis(client, keys)["change-failure-rate"]
+    assert (k["samples"], k["value"]) == (1, 1.0), "one merge in the window, and one request that failed before any merge"
+
+
+def test_approval_window_uses_decision_time_including_only_the_lower_boundary(world):
+    from datetime import datetime, timedelta, timezone
+    client, ctx, _, _, _, keys = world
+    until = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    since = until - timedelta(days=30)
+    req = create(client, keys, "ledger-dev", tier="large")
+    assert client.post(f"/api/v1/requests/{req['requestId']}:approve", json={},
+                       headers=auth(keys, "amy", **AMY)).status_code == 200
+    with ctx.db.session() as s:
+        for at, expected in ((since, 1), (until, 0), (since - timedelta(seconds=1), 0)):
+            s.execute(text("UPDATE change_requests SET created_at=:submitted WHERE request_id=:rid"),
+                      {"submitted": at - timedelta(hours=1), "rid": req["requestId"]})
+            s.execute(text("UPDATE request_events SET at=:at WHERE request_id=:rid AND event='approved'"),
+                      {"at": at, "rid": req["requestId"]})
+            rows = kpi_mod.database_kpis(s, ctx.cfg.approvals.defaults["group"], since, until)
+            for row in rows:
+                if row["id"].startswith("approval-turnaround"):
+                    assert row["samples"] == expected and row["value"] == (3600 if expected else None)

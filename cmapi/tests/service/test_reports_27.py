@@ -92,7 +92,7 @@ def test_a_report_lists_only_the_environments_of_the_callers_permission(test_con
     for f in test_config.iterdir():
         (config / f.name).write_text(f.read_text())
     (config / "authz-roles.yaml").write_text((config / "authz-roles.yaml").read_text().replace(
-        "roles:\n", "roles:\n  cmapi-reports-rnd:\n    permissions: [reports:read]\n    environments: [rnd]\n", 1))
+        "roles:\n", "roles:\n  cmapi-reports-rnd:\n    permissions: [reports:read, requests:read]\n    environments: [rnd]\n", 1))
     with build_world(config, keys, monkeypatch) as (client, ctx, git, kube, validator, keys):
         create(client, keys, "payments-dev")
         run_jobs(ctx)
@@ -100,6 +100,19 @@ def test_a_report_lists_only_the_environments_of_the_callers_permission(test_con
         assert get(client, keys, "/api/v1/reports/namespaces", "rina", rnd_only).json()["total"] == 0
         assert get(client, keys, "/api/v1/reports/namespaces").json()["total"] == 1
         assert get(client, keys, "/api/v1/reports/unmanaged-namespaces", "rina", rnd_only).json()["clusters"] == []
+
+        visible = get(client, keys, "/api/v1/requests?decidedSince=7d", "rina", rnd_only)
+        assert visible.status_code == 200 and visible.json()["page"]["total"] == 0
+        # The export and the dashboard are the instance's (docs/14): one environment's reader reads them.
+        for path in ("/api/v1/reports/kpis", "/api/v1/admin/kpi"):
+            response = get(client, keys, path, "rina", rnd_only)
+            assert response.status_code == 200, response.text
+        # A cluster outside the caller's environments answers as an unknown one, as the capacity routes do (docs/14).
+        hidden = get(client, keys, "/api/v1/reports/unmanaged-namespaces?clusterId=CRC", "rina", rnd_only)
+        unknown = get(client, keys, "/api/v1/reports/unmanaged-namespaces?clusterId=NOPE", "rina", rnd_only)
+        assert hidden.status_code == unknown.status_code == 404
+        assert hidden.json()["code"] == unknown.json()["code"] == "cluster-not-found"
+        assert hidden.json()["detail"].replace("CRC", "NOPE") == unknown.json()["detail"]
 
 
 # ------------------------------------------------------------------------------------------------- quota efficiency
@@ -250,6 +263,7 @@ def test_the_monthly_export_agrees_with_the_stored_records_and_is_written_once(w
     assert served == again
     assert body["items"][0]["scope"] == "instance" and body["items"][-1]["scope"] == "team"
     assert get(client, keys, "/api/v1/reports/kpis?month=1999-01").json()["code"] == "object-not-found"
+    assert get(client, keys, "/api/v1/reports/kpis?month=0000-01").status_code == 422
     assert get(client, keys, "/api/v1/reports/kpis?month=2026-13").json()["code"] == "validation-failed"
 
 
@@ -272,3 +286,43 @@ def run_jobs_of(ctx, kind: str) -> int:
         if not due:
             JobRepo(s).enqueue(kind, delay=0, payload={"every": 86400})
     return run_jobs(ctx).count(kind)
+
+
+def test_large_export_can_be_stored_and_replayed(world):
+    from cmapi.core.kpi_export import store
+    _, ctx, *_ = world
+    rows = [dict(month=date(2026, 1, 1), kpi_id="self-service-rate", scope="team",
+                 scope_value=str(i), value=None, unit="ratio", samples=0) for i in range(10000)]
+    with ctx.db.session() as s:
+        assert store(s, rows) == len(rows)
+        assert store(s, rows) == 0
+
+
+def test_retry_merged_this_month_has_cluster_and_team_export_rows(world):
+    client, ctx, _, _, _, keys = world
+    req = create(client, keys, "payments-dev")
+    run_jobs(ctx)
+    month = date(2026, 11, 1)
+    since, _ = month_bounds(month)
+    with ctx.db.session() as s:
+        # A failed request was retried and merged. The old finished_at stays until sync.
+        s.execute(text("""UPDATE change_requests SET status='merged', created_at=:old,
+                          finished_at=:old, merged_at=:merged WHERE request_id=:rid"""),
+                  {"old": since - timedelta(days=2), "merged": since + timedelta(days=1), "rid": req["requestId"]})
+        rows = compute(s, month, ctx.cfg.approvals.defaults["group"], {"CRC": "dev"}, ["dev"])
+    assert {(r["scope"], r["scope_value"]) for r in rows
+            if r["kpi_id"] == "change-failure-rate" and r["samples"] == 1} == {
+                ("instance", ""), ("cluster", "CRC"), ("team", "payments")}
+
+
+def test_two_namespaces_with_multiple_verdicts_contribute_two_values_to_the_median(world):
+    from cmapi.core.reports import quota_efficiency
+    _, ctx, *_ = world
+    day = date(2026, 11, 20)
+    seed_sweep(ctx, day, {"a-dev": {"cpu": (0, 10)}, "b-dev": {"cpu": (8, 10)}})
+    with ctx.db.session() as s:
+        s.add(NamespaceVerdictRow(cluster_id="CRC", namespace="a-dev", day=day, resource="cpu",
+                                  verdict="idle", kind="waste", evidence={"environment": "dev", "peak": 0, "quota": 10}))
+        s.flush()
+        eff = quota_efficiency(s, {"CRC": "dev"}, ["dev"])
+        assert len(eff.rows) == 2 and eff.measured == [0, 0.8] and eff.median == pytest.approx(0.4)

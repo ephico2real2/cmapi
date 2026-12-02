@@ -108,12 +108,10 @@ class RequestRepo:
                                                              ApprovalRow.decision == "approve")
                                    .order_by(ApprovalRow.id)))
 
-    def list(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
-             requested_by: str | None = None, envs: Iterable[str] | None = None, open_: bool | None = None,
-             request_ids: Iterable[str] | None = None, limit: int = 5000) -> list[ChangeRequestRow]:
-        q = select(ChangeRequestRow)
-        if request_ids is not None:
-            q = q.where(ChangeRequestRow.request_id.in_(list(request_ids)))
+    def _filtered(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
+                  requested_by: str | None = None, envs: Iterable[str] | None = None, open_: bool | None = None):
+        """The requests that the filters keep, without the plan: it holds every rendered file, loaded only for a page's rows."""
+        q = select(ChangeRequestRow).options(defer(ChangeRequestRow.plan))
         if open_ is not None:           # open: a state that still holds the namespace's lock (OPEN_STATES); closed: every other state
             q = q.where(ChangeRequestRow.status.in_(OPEN_STATES) if open_ else ChangeRequestRow.status.not_in(OPEN_STATES))
         if status:
@@ -126,17 +124,19 @@ class RequestRepo:
             q = q.where(ChangeRequestRow.requester_username == requested_by)
         if envs is not None:
             q = q.where(ChangeRequestRow.env.in_(list(envs)))
-        # the plan holds every rendered file: load it only for the rows a page actually shows
-        return list(self.s.scalars(q.options(defer(ChangeRequestRow.plan)).order_by(ChangeRequestRow.created_at.desc()).limit(limit)))
+        return q
 
-    def decisions_since(self, since: datetime) -> dict[str, datetime]:
-        """Each request whose approval decision was made at or after `since`, with its time: people's approval (the `approved`
-        event, written once when :approve meets the count), a policy's at the submit (`plan_auto_approved`), or a rejection.
-        A :retry that moves a failed request to approved again writes `retry`, not a decision (#304)."""
-        q = (select(RequestEventRow.request_id, func.min(RequestEventRow.at))
-             .where(RequestEventRow.event.in_(DECISION_EVENTS), RequestEventRow.at >= since)
-             .group_by(RequestEventRow.request_id))
-        return dict(self.s.execute(q).all())
+    def list(self, *, limit: int = 5000, **filters: Any) -> list[ChangeRequestRow]:
+        return list(self.s.scalars(self._filtered(**filters).order_by(ChangeRequestRow.created_at.desc()).limit(limit)))
+
+    def decisions_since(self, since: datetime, *, limit: int = 5000, **filters: Any) -> list[tuple[ChangeRequestRow, datetime]]:
+        """The requests of the filters whose approval was decided at or after `since`, each with that time, the newest decision
+        first: people's approval (the `approved` event), a policy's at the submit (`plan_auto_approved`) or a rejection; a
+        :retry writes `retry`, not a decision (#304). The filters and the order come before `limit`, in one statement."""
+        at = func.min(RequestEventRow.at)
+        q = (self._filtered(**filters).add_columns(at).join(RequestEventRow, RequestEventRow.request_id == ChangeRequestRow.request_id)
+             .where(RequestEventRow.event.in_(DECISION_EVENTS), RequestEventRow.at >= since).group_by(ChangeRequestRow.request_id))
+        return [(row, decided) for row, decided in self.s.execute(q.order_by(at.desc(), ChangeRequestRow.request_id).limit(limit))]
 
     def open_for(self, cluster_id: str, namespace: str) -> ChangeRequestRow | None:
         return self.s.scalars(select(ChangeRequestRow).where(ChangeRequestRow.cluster_id == cluster_id,

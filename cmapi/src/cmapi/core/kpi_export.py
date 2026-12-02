@@ -14,6 +14,7 @@ turn of the month exports it on its next run.
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
+from statistics import median
 from typing import Any, Iterable
 
 from sqlalchemy import func, or_, select
@@ -24,6 +25,10 @@ from cmapi.core.kpi import database_kpis
 from cmapi.core.kpi_catalog import BY_ID
 from cmapi.core.reports import quota_efficiency
 
+# The rows of one INSERT. A statement takes at most 65,535 parameters ("query parameters | 65,535",
+# https://www.postgresql.org/docs/16/limits.html, read 2026-12-02) and a row has seven, so a month with many teams is written
+# in several statements of the job's one transaction.
+BATCH = 1000
 EXPORTED = ("lead-time-auto-p90", "lead-time-approved-p90", "approval-turnaround-p50", "approval-turnaround-p90",
             "auto-approval-rate", "self-service-rate", "change-failure-rate", "quota-efficiency")
 
@@ -41,9 +46,12 @@ def last_complete_month(now: datetime) -> date:
 
 
 def scopes(session: Any, since: datetime, until: datetime) -> tuple[list[str], list[str]]:
-    """The clusters and teams that a request of the month names: submitted before its end and not finished before its start."""
+    """The clusters and teams that a request of the month names: submitted before its end and not finished before its start,
+    or merged in it. A request that failed before the month and was retried keeps that `finished_at` until it ends again, so
+    its merge of the month would count for the instance and for no cluster or team."""
     alive = (ChangeRequestRow.created_at < until) & or_(ChangeRequestRow.finished_at.is_(None),
-                                                        ChangeRequestRow.finished_at >= since)
+                                                        ChangeRequestRow.finished_at >= since,
+                                                        (ChangeRequestRow.merged_at >= since) & (ChangeRequestRow.merged_at < until))
     clusters = sorted(session.scalars(select(ChangeRequestRow.cluster_id).where(alive).distinct()))
     teams = sorted(t for t in session.scalars(select(ChangeRequestRow.team).where(alive, ChangeRequestRow.team.is_not(None))
                                               .distinct()) if t)
@@ -73,10 +81,14 @@ def compute(session: Any, month: date, platform_group: str, environment_of: dict
     unit = BY_ID["quota-efficiency"].unit
     out.append({"month": month, "kpi_id": "quota-efficiency", "scope": "instance", "scope_value": "",
                 "value": efficiency.median, "unit": unit, "samples": len(efficiency.measured)})
-    for cid in sorted({r["clusterId"] for r in efficiency.rows}):
-        per = quota_efficiency(session, environment_of, served, cluster_id=cid, **within)
+    by_cluster: dict[str, list[float]] = {}                # from the rows read once: a cluster with no measured namespace is null
+    for row in efficiency.rows:
+        values = by_cluster.setdefault(row["clusterId"], [])
+        if row["efficiency"] is not None:
+            values.append(row["efficiency"])
+    for cid, values in sorted(by_cluster.items()):
         out.append({"month": month, "kpi_id": "quota-efficiency", "scope": "cluster", "scope_value": cid,
-                    "value": per.median, "unit": unit, "samples": len(per.measured)})
+                    "value": median(values) if values else None, "unit": unit, "samples": len(values)})
     return out
 
 
@@ -86,8 +98,11 @@ def exported(session: Any, month: date) -> bool:
 
 def store(session: Any, rows: list[dict[str, Any]]) -> int:
     """Inserts the rows; a row that an earlier run wrote stays as it is. Returns how many were written."""
-    if not rows:
-        return 0
-    result = session.execute(insert(KpiExportRow).values(rows).on_conflict_do_nothing(
-        index_elements=[KpiExportRow.month, KpiExportRow.kpi_id, KpiExportRow.scope, KpiExportRow.scope_value]))
-    return result.rowcount or 0
+    written = 0
+    for start in range(0, len(rows), BATCH):
+        # RETURNING counts the rows written: "Only rows that were successfully inserted or updated will be returned"
+        # (https://www.postgresql.org/docs/16/sql-insert.html, read 2026-12-02). An INSERT's rowcount is -1 here.
+        stmt = insert(KpiExportRow).values(rows[start:start + BATCH]).on_conflict_do_nothing(
+            index_elements=[KpiExportRow.month, KpiExportRow.kpi_id, KpiExportRow.scope, KpiExportRow.scope_value])
+        written += len(session.execute(stmt.returning(KpiExportRow.kpi_id)).all())
+    return written

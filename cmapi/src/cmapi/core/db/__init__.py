@@ -84,7 +84,7 @@ class Database:
             return str(exc)
 
 
-REQUIRED_REVISION = "0015"    # the Git webhook records its deliveries in 0015's webhook_deliveries (#783); 0014: decisions (#780)
+REQUIRED_REVISION = "0016"    # GET /admin/kpi and kpi_export use 0016's component_samples and kpi_exports (#147, #27); 0015: #783
 
 
 FUTURE_REVISION = re.compile(r"([0-9]{4})(?:_[a-z0-9_]+)?")   # the repository's convention: four digits, counting up

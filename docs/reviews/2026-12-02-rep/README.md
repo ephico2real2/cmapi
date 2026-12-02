@@ -39,7 +39,10 @@ DORA measures "over a period of time" (<https://dora.dev/guides/dora-metrics/>, 
 counts in the window when its measure ends there: a lead time when it is synced, an approval turnaround when people approve
 it, a change failure when it is merged (DORA's change fail rate is "The ratio of deployments that require immediate
 intervention following a deployment", so the denominator is the deployments, merges here, of the window), the auto-approval
-rate when it is submitted. The monthly export uses the same function over a calendar month.
+rate when it is submitted. The review kept docs/17's numerator, "Requests in `failed`, `sync_failed` or `reverted`": a request
+that failed before any merge (`failed` always is, `core/lifecycle.py`; so is a `sync_failed` of an apply before the merge)
+counts when it finished, so the rate is not a share of the merges. The monthly export uses the same function over a
+calendar month.
 
 **D4. The approval turnaround is the time to people's decision, the request's `approved` event (#889).** `approved_at` moves on
 a `:retry` of a failed request: `(failed, retry) -> approved` (`core/lifecycle.py`) and `RequestRepo.move` sets `approved_at`
@@ -72,8 +75,9 @@ and worker process writes its figures every 30 s to `component_samples`, keeping
 "`ON CONFLICT DO UPDATE` guarantees an atomic `INSERT` or `UPDATE` outcome", <https://www.postgresql.org/docs/16/sql-insert.html>,
 read 2026-12-02). The rate follows Prometheus's `rate()`: "the per-second average rate of increase of the time series", and
 "Breaks in monotonicity (such as counter resets due to target restarts) are automatically adjusted for"
-(<https://prometheus.io/docs/prometheus/latest/querying/functions/>, read 2026-12-02): a counter that went down gives no rate
-from that pair. The table also gives #147's other components: the API reads the worker's row. Rejected: reading Prometheus
+(<https://prometheus.io/docs/prometheus/latest/querying/functions/>, read 2026-12-02). `rate()` adjusts the increase; with two
+samples cmapi cannot, so when any CPU counter went down the pair gives no rate and no throttled share: its counters are of
+two cgroups (the review). The table also gives #147's other components: the API reads the worker's row. Rejected: reading Prometheus
 from the API (docs/01 keeps the page and /metrics on one collector, and the API has no Prometheus client); a per-process memory
 of samples (it shows the answering process only). `cmapi-capacity` is not a process of this build (its jobs run in the
 worker), so it is listed in `absentComponents` with that reason.
@@ -104,3 +108,47 @@ makes (docs/17 `drift-events`).
 
 `0016_component_samples_and_kpi_exports.py` adds two tables and changes no other. Its downgrade drops them; the job writes the
 last complete month again after an upgrade.
+
+## Review and ruling
+
+Reviewer 1: Codex (gpt-6.2-astra), on head `822c208a`: `review/reviewer-1-codex.md`, with its fix `review/reviewer-1-codex-fix.diff`.
+It reports that it could not run the tests (`sysctl -n vm.loadavg` was refused in its sandbox), so its before and after results
+are predictions. Reviewer 2: Fable, which checked each of reviewer 1's findings and fix lines against this record and the code,
+ran the tests, and wrote the final patch, `review/reviewer-2-fable-fix.diff` (against `822c208a`), with the generated files
+written again by the repository's scripts. Reviewer 2's report went to the coordinator as its final message; it is not a file
+of this folder. The coordinator accepted reviewer 2's rulings in full, and the builder applied the patch as it is
+(`patch -p1 -F0`; each file then equal to reviewer 2's copy, byte for byte).
+
+The rulings on reviewer 1's sixteen findings, numbered in the order of its table:
+
+| # | Finding | Ruling | What landed |
+|---|---|---|---|
+| 1 | High: readiness accepts schema 0015 while the routes and the job need 0016 | Accepted | `REQUIRED_REVISION = "0016"` (`core/db/__init__.py`); it moves with the renumber to 0017 after #910 |
+| 2 | High: a cluster that moves environment relabels its earlier verdicts for a reader of the new environment | Rejected | Nothing |
+| 3 | The unmanaged report's `clusterId` of a cluster outside the caller's environments answers 200 and an empty list | Accepted | 404 `cluster-not-found`, as for an unknown cluster |
+| 4 | `decidedSince` can lose a long-pending request decided today behind the 5,000 newest submissions | Accepted | `RequestRepo.decisions_since` joins the requests and their decisions in one statement, filters and orders by the decision before the cap |
+| 5 | Two sample writes of one pod can commit out of order | Rejected | Nothing |
+| 6 | A slow writer vanishes after 90 s, and another pod prunes its row | Changed | `CMAPI_COMPONENT_SAMPLE_SECONDS` takes at most 30 (`settings.py`, docs/18), so no process samples less often than a reader expects |
+| 7a | A restart between two samples can give a throttled share across two cgroups | Accepted | Any CPU counter that went down voids every rate of the pair (`component_samples.view`); D7 amended |
+| 7b | Absent throttling fields become zeros when periods are present | Rejected | Nothing |
+| 8a | A database outage loses the absent worker and capacity entries | Accepted | `absent_components` names them, with why, when the samples cannot be read |
+| 8b | The tab says "healthy" and "all healthy" when no threshold was measured | Rejected: the owner's call; the words are the approved mockup's | Nothing |
+| 9 | A `none-required` change counts as people's approval and as a namespace that people approved | Accepted | Neither lead-time KPI counts it; the creation report keeps `none-required` as its approval |
+| 10 | The change failure rate dropped a failure that never reached a merge | Accepted | docs/17's numerator kept: a pre-merge failure counts when it finished; docs/17's cell and D3 amended |
+| 11 | A status change between the queries can make a value disagree with its count | Changed | The export reads the quota rows once and computes each cluster's median from them; no snapshot transaction |
+| 12 | One INSERT of a large export can pass PostgreSQL's 65,535 parameters | Accepted | `store` writes in batches of 1,000 and counts the rows written with `RETURNING` |
+| 13 | Two creation records with the same cluster, name and time can be skipped by the cursor | Rejected | Nothing |
+| 14 | `month=0000-01` raises an unhandled error | Accepted | 422 `validation-failed` |
+| 15 | "Recently decided" is not read again after a decision on the open tab | Backlog | Nothing in this PR |
+| 16 | A request that failed last month and merged after a retry this month has no cluster or team row | Accepted | `kpi_export.scopes` takes the requests merged in the month too |
+
+The severity of each accepted or changed finding is reviewer 2's final one, in its report. Reviewer 2 also reported what
+reviewer 1 missed (its M1 to M5); the parts of them in this PR are in its patch, among them docs/17's approval-turnaround cell
+(the `approved` event, #889) and the tests
+`test_approval_window_uses_decision_time_including_only_the_lower_boundary`,
+`test_two_namespaces_with_multiple_verdicts_contribute_two_values_to_the_median`,
+`test_a_process_may_not_sample_less_often_than_a_reader_expects` and the others that its patch adds.
+
+**Open for the owner (no code changed).** The Prometheus metric `cmapi_change_lead_time_seconds` labels a `none-required`
+request `approval="auto"`, while the database KPIs now count it in neither lead-time KPI (finding 9). The two disagree for
+those requests until the owner says which population a `none-required` change belongs to.

@@ -60,7 +60,7 @@ def created_namespaces(session: Any, since: datetime, until: datetime, envs: Ite
     for rid, cid, ns, env, team, tier, by, requirement, created, finished in session.execute(q):
         auto = (requirement or {}).get("auto")
         out.append({"requestId": rid, "clusterId": cid, "namespace": ns, "environment": env, "team": team, "tier": tier,
-                    "requestedBy": by, "approval": auto if isinstance(auto, str) and auto.startswith("auto:") else "people",
+                    "requestedBy": by, "approval": auto or "people",        # auto:<policy> or none-required (core/approvals.py)
                     "submittedAt": created, "createdAt": finished,
                     "leadTimeSeconds": (finished - created).total_seconds()})
     return out
