@@ -101,10 +101,22 @@ def test_this_requests_current_commit_is_adopted_with_no_write():
 
 
 def test_this_requests_stale_attempt_is_replaced():
-    host = Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: an-older-plan\n", dict(PLAN), open_pr=False)
+    """Its trailers name this request and this plan, and its folder is not the plan's files: an attempt cut short."""
+    host = Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: hash\n", {REL: "kind: Namespace\n# cut short\n"},
+                open_pr=False)
     pushed = provider(host).push_request_branch(req())
     assert pushed.result == "replaced"
     assert writes(host)[:2] == [("DELETE", f"/branches/{BRANCH}"), ("POST", "/branches")]
+
+
+@pytest.mark.parametrize("open_pr", [True, False])
+def test_a_head_that_names_this_request_with_another_plan_is_refused_and_left_alone(open_pr):
+    """#797: a request's plan hash never changes, so this is not its attempt. It is a lost request's, whose ID was given
+    again after a database restore, and the only record of that change: never replaced, nor its PR taken up."""
+    host = Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: an-older-plan\n", dict(PLAN), open_pr)
+    with pytest.raises(BranchRefused):
+        provider(host).push_request_branch(req())
+    assert writes(host) == [] and host.branch == HEAD
 
 
 def test_the_branch_of_a_merged_request_is_still_deleted():
@@ -125,3 +137,23 @@ def test_the_message_trailers_parse_only_from_the_last_paragraph():
     trailers, parents = provider(host)._commit(HEAD)
     assert trailers == {"Cmapi-Request-Id": ["other"]} and parents == [MAIN]
     assert json.dumps(trailers)
+
+
+@pytest.mark.parametrize("body", [b"{}", b"not json"])
+def test_a_200_that_is_not_the_branch_list_is_git_unavailable_never_an_empty_list(body):
+    """#797: a submit numbers past the branches, and an object read as a list has no entries."""
+    from cmapi.core.git.base import GitUnavailable
+
+    g = provider(lambda request: httpx.Response(200, content=body))
+    with pytest.raises(GitUnavailable):
+        g.list_branches("cmapi/")
+
+
+def test_an_attempt_of_another_plan_under_this_request_id_is_told_from_this_requests():
+    """#797: what git_cleanup and git_reconcile ask before they close or delete on the strength of a request ID."""
+    g = provider(Host("create\n\nCmapi-Request-Id: req-1\nCmapi-Plan-Hash: an-older-plan\n", dict(PLAN), open_pr=False))
+    assert g.attempt_of(HEAD) == ("req-1", "an-older-plan")
+    assert g.of_another_plan(HEAD, "req-1", "hash")
+    assert not g.of_another_plan(HEAD, "req-1", "an-older-plan") and not g.of_another_plan(HEAD, "req-2", "hash")
+    person = provider(Host("a person's change\n", dict(PLAN), open_pr=False))
+    assert person.attempt_of(HEAD) is None and not person.of_another_plan(HEAD, "req-1", "hash")

@@ -400,6 +400,14 @@ class GitWorkspace:
         requests, _, hashes = out.partition("\0")
         return {TRAILER_REQUEST: [v for v in requests.split("\x1f") if v], TRAILER_PLAN_HASH: [v for v in hashes.split("\x1f") if v]}
 
+    def _own_attempt(self, sha: str, req: BranchRequest) -> bool:
+        """Whether a head that is not adopted is this request's own earlier attempt, which may be overwritten: its trailers name
+        this request and this plan. A request's plan hash is set when it is recorded and never changes (jobs/delivery.py,
+        rendered), so a head that names the request with another plan hash is not its attempt. It is a lost request's, whose ID
+        was given again after a database restore, and the only record of that change (#797)."""
+        t = self.trailers(sha)
+        return t[TRAILER_REQUEST] == [req.request_id] and t[TRAILER_PLAN_HASH] == [req.plan_hash]
+
     def commit_time(self, sha: str) -> int:
         with self._lock:
             self._need(sha)
@@ -548,12 +556,12 @@ class GitWorkspace:
                     with Op("commit", head_sha=existing, adopted=True, plan_hash=req.plan_hash):
                         pass
                     return PushResult(existing, self._out("rev-parse", f"{existing}^", git_dir=True), "adopted")
-                if self.trailers(existing)[TRAILER_REQUEST] != [req.request_id]:
+                if not self._own_attempt(existing, req):
                     with Op("push", head_sha=existing, result="foreign") as op:
                         op.outcome = "refused"
                         op.set(reason=f"the head is not cmapi's for this request: {why}")
                     raise BranchRefused(f"branch {branch} exists at {existing[:8]} and its head is not cmapi's commit for "
-                                        f"{req.request_id}: it is not adopted or overwritten")
+                                        f"{req.request_id} and plan {req.plan_hash[:12]}: it is not adopted or overwritten")
                 head = self._build(req, folder, main)       # this request's own stale attempt: replaced, with a lease on it
                 self._push(self.worktree_path(req.cluster_id, req.request_id), branch, head, existing, "replaced")
                 return PushResult(head, main, "replaced")
@@ -569,12 +577,12 @@ class GitWorkspace:
         branch = request_branch(req.cluster_id, req.request_id)
         with self._lock:
             current = self.fetch_branch(branch)
-            if current is not None and current != expected and self.trailers(current)[TRAILER_REQUEST] != [req.request_id]:
+            if current is not None and current != expected and not self._own_attempt(current, req):
                 with Op("push", head_sha=current, result="foreign") as op:
                     op.outcome = "refused"
                     op.set(reason="re-create: the head is not cmapi's for this request")
-                raise BranchRefused(f"branch {branch} is at {current[:8]}, which is not cmapi's commit for {req.request_id}: "
-                                    "it is not overwritten")
+                raise BranchRefused(f"branch {branch} is at {current[:8]}, which is not cmapi's commit for {req.request_id} and "
+                                    f"plan {req.plan_hash[:12]}: it is not overwritten")
             self._need(base)
             head = self._build(req, folder, base)
             if head != expected:

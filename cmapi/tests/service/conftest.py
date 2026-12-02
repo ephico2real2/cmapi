@@ -212,7 +212,8 @@ class FakeGit(HostGitProvider):
 
     def push_request_branch(self, req):
         """The Git layer's contract (#286), in memory: the branch from main with the plan's files. A branch that exists is
-        adopted when it is this request's with these files, replaced when it is this request's stale attempt, refused otherwise."""
+        adopted when it is this request's with these files, replaced when it is this request's stale attempt of this plan,
+        refused otherwise (#797)."""
         from cmapi.core.git.base import PushResult
         from cmapi.core.git.workspace import BranchRefused, request_branch
 
@@ -229,7 +230,7 @@ class FakeGit(HostGitProvider):
             owner = self.owners.get(branch)
             if owner == (req.request_id, req.plan_hash) and self.branches[branch] == want:
                 return PushResult(self.heads[branch], self.based_on_sha.get(branch, base), "adopted")
-            if not owner or owner[0] != req.request_id:
+            if owner != (req.request_id, req.plan_hash):
                 raise BranchRefused(f"branch {branch} exists and its head is not cmapi's commit for {req.request_id}")
         self.branches[branch] = want
         self.based_on[branch] = dict(self.branches["main"])
@@ -273,6 +274,11 @@ class FakeGit(HostGitProvider):
         branch = next((b for b, h in self.heads.items() if h == sha and b in self.branches), None)
         return (self.owners.get(branch) or (None,))[0]
 
+    def attempt_of(self, sha):
+        branch = next((b for b, h in self.heads.items() if h == sha and b in self.branches), None)
+        owner = self.owners.get(branch)
+        return tuple(owner) if owner else None
+
     def pr_status(self, pr):
         self._check()
         p = self.prs[pr.number]
@@ -289,6 +295,10 @@ class FakeGit(HostGitProvider):
         """The merge lands on the PR's base as it is now: the hosts' merge endpoints name no base (#818, #827 item 3)."""
         self._check()
         p = self.prs[pr.number]
+        if p["state"] != "open":
+            # GitHub: 405 "if merge cannot be performed"; Gitea: 405 "The PR is already merged" (#839).
+            from cmapi.core.git.base import NotMergeable
+            raise NotMergeable(f"merge PR {pr.number}: the pull request is {p['state']}")
         assert self.heads[pr.branch] == expected_head, "head moved"
         required = self.statuses.get(expected_head, {})
         assert all(required.get(c) == "success" for c in ("ci/kubeconform", "ci/kyverno", "cmapi/check")), "protection refused the merge"

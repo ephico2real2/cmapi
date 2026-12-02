@@ -358,6 +358,18 @@ class HostGitProvider:
         """The Cmapi-Request-Id trailer of a commit: whose branch head this is. None: not cmapi's, or not known."""
         return None
 
+    def attempt_of(self, sha: str) -> tuple[str, str] | None:
+        """(Cmapi-Request-Id, Cmapi-Plan-Hash) of a commit whose trailers state each once: the attempt it is. None: not
+        cmapi's, or not known."""
+        return None
+
+    def of_another_plan(self, sha: str, request_id: str, plan_hash: str) -> bool:
+        """Whether a commit is an attempt under this request ID with another plan hash. A request's plan hash never changes, so
+        that commit is a lost request's, whose ID was given again after a database restore, and the only record of that
+        change (#797; GitWorkspace._own_attempt). push_branch refuses it, and no cleanup closes its PR or deletes it."""
+        attempt = self.attempt_of(sha)
+        return attempt is not None and attempt[0] == request_id and attempt[1] != plan_hash
+
     def branch_time(self, sha: str) -> int:
         """The commit time of a branch head, for git_reconcile's grace period."""
         raise NotImplementedError

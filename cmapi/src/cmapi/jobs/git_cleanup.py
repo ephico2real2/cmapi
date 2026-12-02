@@ -1,5 +1,6 @@
 """git_cleanup: a request reached a final state, or merged. Close its PR if one is still open, and delete its branch on the
-host with a lease, only when the branch is at a head that is cmapi's for this request (#286; Fable's design 5.2, 3.2). A
+host with a lease, only when the branch is at a head that is cmapi's for this request and plan (#286; Fable's design 5.2, 3.2;
+#797). A
 missing PR or branch is success. Never in applied, merge_failed, sync_failed or awaiting_prune, where the PR and the branch are
 what an operator or :retry needs (F1). The worktree on this pod goes too; the sweeper removes it on the other pods."""
 from __future__ import annotations
@@ -35,7 +36,9 @@ def git_cleanup(ctx: AppContext, s: Session, job: JobRow) -> None:
         head = ctx.git.branch_head(branch)
         if head is not None:
             ours = {(row.pr or {}).get("head"), (row.pr or {}).get("applied_head")} - {None}
-            if head in ours or ctx.git.request_of(head) == row.request_id:
+            # A head that names this request with another plan hash is a lost request's, which push_branch refused (#797).
+            if head in ours or (ctx.git.request_of(head) == row.request_id
+                                and not ctx.git.of_another_plan(head, row.request_id, row.plan_hash)):
                 jobs.fence()
                 if ctx.git.delete_branch(branch, head):
                     repo.event(row, "branch_deleted", "worker", f"{branch} at {head[:8]}", {"head": head})

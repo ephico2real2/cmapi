@@ -78,7 +78,7 @@ Option (a) of the brief, with a check after the merge.
      `main` counts, because `main` holds it.
    - The base is another branch: before an apply the request is `failed`, with the reason as a comment on the merged PR
      (`end_merged_elsewhere`); a merged PR cannot be closed. After an apply it is handled as a PR closed unmerged (Fable 1.3):
-     a new PR from the same branch into the default branch, merged by the same job. After an `apply_started` that has not
+     a new PR from the same branch into the default branch, merged by the next merge job (by the same job before #834). After an `apply_started` that has not
      reached `applied`, it is `sync_failed`, as any refusal there.
    - The base is the default branch and the default branch does not hold the merge: `GitUnavailable`, retried with the
      worker's backoff. The host reports a merge into the default branch, so the read is behind it. After five attempts the

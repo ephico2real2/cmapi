@@ -358,9 +358,18 @@ def test_7_2_g_this_requests_stale_branch_is_replaced_with_a_lease_and_a_foreign
         req = branch_request(w.ctx, RequestRepo(s).get(rid))
     ws = w.ctx.git.workspace
     assert ws.push_branch(req).result == "adopted", "main moving on does not make the branch stale: the merge check decides"
-    # This request's own earlier attempt, for another plan: its trailers name the request, so it is replaced with a lease.
+    # A head that names this request with another plan: a request's plan hash never changes, so it is not this request's
+    # attempt but a lost request's whose ID was given again after a restore (#797). Refused, and left exactly as it is.
+    lost = person_commit(w.bare, {"README.md": "a lost request\n"},
+                         f"a lost request\n\nCmapi-Request-Id: {rid}\nCmapi-Plan-Hash: an-older-plan", tmp_path)
+    git("--git-dir", str(w.bare), "update-ref", f"refs/heads/{branch}", lost, cwd=w.bare, home=tmp_path)
+    git("--git-dir", str(w.bare), "update-ref", "refs/heads/main", f"{lost}~1", cwd=w.bare, home=tmp_path)
+    with pytest.raises(BranchRefused):
+        ws.push_branch(req)
+    assert w.host.head(branch) == lost
+    # This request's own earlier attempt, of this plan, that the adoption test refuses: replaced with a lease.
     stale = person_commit(w.bare, {"README.md": "an earlier attempt\n"},
-                          f"an earlier attempt\n\nCmapi-Request-Id: {rid}\nCmapi-Plan-Hash: an-older-plan", tmp_path)
+                          f"an earlier attempt\n\nCmapi-Request-Id: {rid}\nCmapi-Plan-Hash: {req.plan_hash}", tmp_path)
     git("--git-dir", str(w.bare), "update-ref", f"refs/heads/{branch}", stale, cwd=w.bare, home=tmp_path)
     git("--git-dir", str(w.bare), "update-ref", "refs/heads/main", f"{stale}~1", cwd=w.bare, home=tmp_path)
     replaced = ws.push_branch(req)
