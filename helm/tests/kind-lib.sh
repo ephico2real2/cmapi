@@ -42,8 +42,10 @@ kind_up() {
   clusters=$(kind get clusters)
   case $'\n'"$clusters"$'\n' in *$'\n'"$NAME"$'\n'*) echo "ERROR: kind cluster $NAME already exists; this run neither uses nor deletes a cluster it did not create" >&2; exit 1;; esac
   say "kind create cluster $NAME ($NODE_IMAGE)"
-  created=true
+  # Owned only once it is made: a create that fails because another run took the name in between must not delete that run's
+  # cluster on the way out. kind removes what a failed create of its own left (no --retain).
   kind create cluster --name "$NAME" --image "$NODE_IMAGE" --kubeconfig "$KC" --wait 120s >/dev/null
+  created=true
   [ "$(k config current-context)" = "kind-$NAME" ] || { echo "ERROR: the kubeconfig's context is not kind-$NAME" >&2; exit 1; }
   say "CloudNativePG operator 1.30.1"
   fetch "$CNPG_URL" "$CNPG_SHA" "$T/cnpg.yaml"
@@ -107,8 +109,8 @@ http_get() {
   printf '%s\n' "$out"
 }
 
-# api_answers <namespace> <commit>: /readyz is 200 on the API, and /api/v1/version through the front door names the commit. Tried
-# for up to 90 s: 2 s after the API rolled out, the front door answered an HTML error page instead (measured on kind, 2026-12-02).
+# api_answers <namespace> <commit>: /readyz is 200 on the API, and /api/v1/version through the front door is 200 and names the commit. Tried
+# 30 times, 3 s apart (90 s and the time of the calls): 2 s after the API rolled out, the front door answered an HTML error page instead (measured on kind, 2026-12-02).
 # Inferred cause: nginx re-resolves the headless Service only when its last answer expires, and it first resolved it before any
 # API pod was ready.
 api_answers() {
@@ -117,7 +119,7 @@ api_answers() {
     ready=$(http_get "$1" cmapi-api 8080 /readyz | tail -1)
     answer=$(http_get "$1" cmapi-portal 8080 /api/v1/version)
     version=$(printf '%s\n' "$answer" | head -1)
-    case "$ready $version" in "200 "*"\"commit\":\"$2\""*) say "$1: /readyz 200; through the front door: $version"; return 0;; esac
+    case "$ready $(printf '%s\n' "$answer" | tail -1) $version" in "200 200 "*"\"commit\":\"$2\""*) say "$1: /readyz 200; through the front door: $version"; return 0;; esac
     sleep 3
   done
   echo "ERROR: $1: /readyz $ready; /api/v1/version through the front door answered $(printf '%s\n' "$answer" | tail -1), not the commit $2: $(printf '%s' "$answer" | head -c 300)" >&2

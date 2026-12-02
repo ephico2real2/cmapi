@@ -36,9 +36,13 @@ Once per hub, as a cluster administrator:
    OpenShift from OperatorHub instead.
 2. The plugin, in the operator's namespace: "The plugin must be installed in the same namespace as the CloudNativePG operator"
    and "The version must be 1.30 or newer" ([installation.mdx at v0.16.0](https://github.com/cloudnative-pg/plugin-barman-cloud/blob/v0.16.0/web/docs/installation.mdx)).
-   `kubectl apply --server-side -f https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml`
-   (SHA-256 `aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155`), then
-   `kubectl -n cnpg-system rollout status deploy/barman-cloud`.
+   Download it, check it, and apply the file that was checked, never the URL (`deploy/tests/restore-test.sh` does the same):
+   ```sh
+   curl -fsSLo barman.yaml https://github.com/cloudnative-pg/plugin-barman-cloud/releases/download/v0.16.0/manifest.yaml
+   echo "aee614683892dd4b44ff9f7afaca55254f1c28de17abbaa0552bf2e1228f7155  barman.yaml" | shasum -a 256 -c - &&
+     kubectl apply --server-side -f barman.yaml &&
+     kubectl -n cnpg-system rollout status deploy/barman-cloud
+   ```
 
 For each instance:
 
@@ -55,32 +59,47 @@ For each instance:
 When the database is lost or wrong: its volumes are gone, the Cluster cannot start, or a bad change has to be undone to a point
 in time. Time it from the first step; the measured run is below.
 
-1. **Stop writes.** `kubectl -n <ns> scale deploy/cmapi-api deploy/cmapi-worker --replicas=0`. The front door stays; the API's paths
-   fail through it until step 6. Note the time, for a point-in-time target.
+1. **Stop writes.** Note the replicas of each first, for step 6 (`kubectl -n <ns> get deploy cmapi-api cmapi-worker`): they differ
+   (prod runs 3 of the api and 2 of the worker). Then `kubectl -n <ns> scale deploy/cmapi-api deploy/cmapi-worker --replicas=0`.
+   The front door stays; the API's paths fail through it until step 6. Note the time, for a point-in-time target.
 2. **Note the source.** The ObjectStore the backups are in (`cmapi-db-backup`) and the server name they were archived under: the
    Cluster's name, `cmapi-db`, unless `database.backup.serverName` said otherwise.
    `kubectl -n <ns> get backups -o custom-columns=NAME:.metadata.name,PHASE:.status.phase,ID:.status.backupId,STOPPED:.status.stoppedAt`
    must list one `completed`.
-3. **Remove the old Cluster**, if it still exists. `helm uninstall cmapi-database` does not do it: the chart keeps the Cluster and
-   the ObjectStore on an uninstall (`helm.sh/resource-policy: keep`). `kubectl -n <ns> delete cluster cmapi-db` removes the
-   Cluster, its volumes and its app Secret. The ObjectStore stays: it is the way back.
+   Note also what the release was installed with: `helm get values cmapi-database -n <ns>` lists every value given beyond the
+   chart's own. Step 4 must give all of them again, the ones set outside the two values files too (an `endpointURL`, an
+   `endpointCA`): the ObjectStore is kept, and step 4 writes it again from the values it is given.
+3. **Remove the old Cluster**, if it still exists. This step cannot be undone: from here to step 5 the archive is the only copy,
+   so do it only when step 2 found its backup. Where Argo CD or another tool applies this instance from Git, pause it for the
+   database first: it would create the Cluster again, empty, the moment it is deleted. `helm uninstall cmapi-database` does not
+   remove the Cluster: the chart keeps it and the ObjectStore on an uninstall (`helm.sh/resource-policy: keep`).
+   `kubectl -n <ns> delete cluster cmapi-db` removes the Cluster, its volumes and its app Secret. The ObjectStore stays: it is
+   the way back.
 4. **Install the database chart with recovery on**, with the instance's values and a new archive server name:
    ```sh
    helm upgrade --install cmapi-database helm/cmapi-database --namespace <ns> -f helm/values/<site>.yaml -f helm/values/<instance>.yaml \
      --set database.recovery.enabled=true --set database.recovery.objectStore=cmapi-db-backup \
      --set database.recovery.sourceServerName=cmapi-db --set database.backup.serverName=cmapi-db-r1
    ```
+   with whatever else step 2 found the release was installed with.
    The new server name is required: "CloudNativePG includes a safety check to prevent a cluster from overwriting existing data in
    a shared storage bucket. If a conflict is detected, the cluster remains in the `Setting up primary` state" (recovery.md). The
    chart refuses to render a restore that would archive under the server name it restores from. Each later restore takes the next
    name (`cmapi-db-r2`, ...) and restores from the last one.
    For a point in time, add `--set database.recovery.recoveryTarget.targetTime=<RFC 3339 time>`, before the bad change; without
-   it the restore replays every archived WAL segment.
+   it the restore replays every archived WAL segment. To start from one base backup and not the newest, add
+   `--set-string database.recovery.recoveryTarget.backupID=<the ID of step 2>` ("the operator uses that backup as the base for
+   the recovery", recovery.md); the test does, so that its second row can only come from the WAL archive.
 5. **Wait for it**: `kubectl -n <ns> get cluster cmapi-db -w` until `Cluster in healthy state`, then the `ContinuousArchiving`
-   condition `True` again (now under the new server name), and a new base backup `completed`.
-6. **Start the api and the worker** on the new app Secret: `kubectl -n <ns> scale deploy/cmapi-api deploy/cmapi-worker --replicas=<the profile's>`,
-   or `kubectl -n <ns> rollout restart` if they were not stopped. Their migrate containers run first and find the schema at
-   head. Check `/readyz` and `/api/v1/version` through the front door.
+   condition `True` again (now under the new server name), and a new base backup `completed`. Then **keep step 4's settings**:
+   write the four of them (and a `recoveryTarget`, if one was given) into the instance's values, in Git where the instance is
+   applied from Git, before the tool paused in step 3 runs again. Every later `helm upgrade` of `cmapi-database` must carry them:
+   one given the values files alone would set the archive's server name back to `cmapi-db`, the archive this Cluster was
+   restored from.
+6. **Start the api and the worker** on the new app Secret, each with the replicas noted in step 1:
+   `kubectl -n <ns> scale deploy/cmapi-api --replicas=<the api's>` and `kubectl -n <ns> scale deploy/cmapi-worker --replicas=<the worker's>`,
+   or `kubectl -n <ns> rollout restart deploy/cmapi-api deploy/cmapi-worker` if they were not stopped. Their migrate containers
+   run first and find the schema at head. Check `/readyz` and `/api/v1/version` through the front door.
 7. **Rebuild what Git holds and the database lost.** Run the `reconcile` operation (docs/02, "reconcile"): it pauses
    auto-approval and rebuilds each request whose bot branch is in Git, in `pending_approval`, for people to approve again.
    With the CLI ([cmapi-sdk/README.md](../cmapi-sdk/README.md)): `echo '{"template": "reconcile"}' | cmapi operations-start --body -`.

@@ -506,6 +506,11 @@ jobs:
     # version is the contract's (#28; cmapi-sdk/README.md). tests/service/test_sdk_cli_28.py proves what it does; this job keeps
     # the wheel of each run, which a release attaches (cmapi/contract/README.md, "Release a version").
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        # Named, so a step is run with pipefail: with no shell named it is `bash -e`, and `cmapi commands | wc -l` passes
+        # when cmapi fails (GitHub's workflow syntax, defaults.run.shell).
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -536,6 +541,10 @@ jobs:
     # instances, then a database backed up, destroyed and restored (deploy/tests/restore-test.sh). The images are from GHCR by
     # digest, the newest main commit that has both: a pull request builds none.
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        # Named, for pipefail: the image lookup below is a pipe into tee (see the sdk job).
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -544,11 +553,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
-        with:
-          version: v3.19.0
       - name: Tools
         run: |
+          # Helm by its published checksum, as the tools below: azure/setup-helm downloads the archive and verifies nothing.
+          # PyYAML from cmapi's hashed lock, the pyyaml entry alone.
+          curl -fsSL --retry 5 -o helm.tar.gz https://get.helm.sh/helm-v3.19.0-linux-amd64.tar.gz
+          echo "a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496  helm.tar.gz" | sha256sum -c -
+          tar xzf helm.tar.gz linux-amd64/helm && sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
           curl -fsSL --retry 5 -o kubeconform.tar.gz https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
           echo "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  kubeconform.tar.gz" | sha256sum -c -
           tar xzf kubeconform.tar.gz kubeconform && sudo mv kubeconform /usr/local/bin/
@@ -561,14 +572,18 @@ jobs:
           curl -fsSL --retry 5 -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
           echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c -
           chmod +x kind && sudo mv kind /usr/local/bin/
-          python -m pip install pyyaml==6.0.2
+          awk '/^pyyaml==/ { on=1 } on { print; if ($0 !~ /\\$/) exit }' cmapi/requirements.txt >"$RUNNER_TEMP/pyyaml.txt"
+          grep -q '^pyyaml==' "$RUNNER_TEMP/pyyaml.txt"
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r "$RUNNER_TEMP/pyyaml.txt"
           helm version --short
       - name: Shellcheck
         run: shellcheck -x helm/tests/*.sh deploy/tests/restore-test.sh
       - name: helm/values/kind.yaml and crc.yaml are the plain manifests' values
         run: python helm/tests/plain-values.py --check
       - name: The charts render the plain manifests, and their own cases
-        run: python helm/tests/compare-plain.py
+        run: |
+          python helm/tests/negative-controls.py
+          python helm/tests/compare-plain.py
       - name: kubeconform on every site and profile
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json

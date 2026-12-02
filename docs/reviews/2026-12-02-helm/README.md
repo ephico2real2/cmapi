@@ -152,3 +152,31 @@ of `CMAPI_LOG_LEVEL` and `config.json` replaced the api, the worker and the fron
   an HTML error page for `/api/v1/version`. The kind tests now try that check for up to 90 s (`helm/tests/kind-lib.sh`,
   `api_answers`). The cause I infer is that nginx re-resolves the headless Service only when its last answer expires. This is not
   measured.
+
+## Review and the coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex gpt-6.2-astra (`review/reviewer-1-codex.md`; its sandbox refused `sysctl`, so it ran nothing). Reviewer 2: Fable,
+which checked each line of reviewer 1's code and wrote the final patch (`review/reviewer-2-final-fix.diff`). Two reviewers:
+supply-chain, image and deployment code. The coordinator accepts reviewer 2's rulings:
+
+| # | Finding | Ruling | Final severity |
+|---|---|---|---|
+| 1 | `generate.py` deleted any existing `--out` | Fixed: `--out` is replaced only when empty or an earlier generation, as `deploy/render.sh` does; build beside and rename | Medium |
+| 2 | Charts accepted a digest from any repository | Fixed for the three app charts (render.sh's rule); a new database-image rule rejected as new policy | Medium |
+| 3 | Restore could reuse its source server name through another ObjectStore | Fixed; `objectStore.serverName` refused (plugin v0.16.0 usage.md: it "must always be left empty") | Low |
+| 4 | Runbook | Rewritten: verified plugin download, per-Deployment replica counts, `helm get values`, Argo CD paused, a point-of-no-return sentence | Medium |
+| 5 | CLI token over http, echoed, in the client repr; 3xx exit 0 | Fixed: https required except loopback (RFC 6750 §5.3), token redacted, `repr=False`, non-2xx exits 1 (304 kept as success) | Medium, security |
+| 6 | Parity test let drift pass | Fixed: duplicate objects, label values, `keep` placement, every environment folder | Medium |
+| 7 | Drill did not pin WAL as the row's source | Narrowed: the restore names its base backup (`recoveryTarget.backupID`) | Low |
+| 8 | Test credentials in process arguments | Fixed: `--from-file` from a 0700 temp dir; URI parsed without printing it | Low, security |
+| 9 | `created=true` before `kind create` | Fixed | Low |
+| 10 | Weak evidence checks in the kind scripts | Mostly rejected; five small checks kept | Low |
+| 11 | `pin-prerequisites.py` | Rejected: it resolves tags at run time and pins nothing; filed for the Low batch | Low |
+| 12 | Helm archive unverified, PyYAML unhashed in CI | Fixed: the release's sha256 checked; PyYAML from the hashed lock; guarded in `ci-guard.py` | Low, security |
+| 13 | CI pipes mask failures | `defaults.run.shell: bash` (pipefail) accepted; the rest rejected | Low |
+
+Reviewer 2 also found that reviewer 1's CLI fix broke the documented 304, that the restore's settings were never persisted, and
+that the database-image and per-repository rules had no tests. All are fixed. New: `helm/tests/negative-controls.py` (14 cases;
+12 fail on the PR's earlier head), run by CI's `charts` job. Left for the Low batch: https://github.com/ephico2real2/cmapi/issues/912.
+
+Not run anywhere but CI: the kind and restore scripts after these changes; local helm is v4.3.1, CI pins v3.19.0.

@@ -30,13 +30,18 @@ replicas=$(k -n cmapi-staging get deploy -o jsonpath='{range .items[*]}{.metadat
 case "$replicas" in *"cmapi-api=2"*"cmapi-portal=2"*"cmapi-worker=2"*) ;; *) echo "ERROR: the staging profile's replicas are not ready: $replicas" >&2; exit 1;; esac
 [ "$(k -n cmapi-staging get cluster cmapi-db -o jsonpath='{.status.readyInstances}')" = 2 ] || { echo "ERROR: staging's database does not run two instances" >&2; exit 1; }
 for ns in cmapi cmapi-staging; do
-  uri_host=$(k -n "$ns" get secret cmapi-db-app -o jsonpath='{.data.uri}' | base64 -d | sed -E 's|^[a-z]+://[^@]*@([^:/]+).*|\1|')
+  # Only the host leaves the pipe: the URI holds the database password, and nothing here prints it, whatever its form.
+  uri_host=$(k -n "$ns" get secret cmapi-db-app -o jsonpath='{.data.uri}' | base64 -d |
+    python3 -c 'import sys, urllib.parse; print(urllib.parse.urlsplit(sys.stdin.read().strip()).hostname or "")')
   # A bare cmapi-db-rw resolves in the pod's own namespace, which is the instance's too.
-  case "$uri_host" in cmapi-db-rw|cmapi-db-rw."$ns"|cmapi-db-rw."$ns".*) ;; *) echo "ERROR: $ns's api reaches $uri_host, not its own namespace's server" >&2; exit 1;; esac
-  say "$ns: the api's database is $uri_host, at migration head $(psql_db "$ns" 'select version_num from alembic_version')"
+  case "$uri_host" in cmapi-db-rw|cmapi-db-rw."$ns"|cmapi-db-rw."$ns".*) ;; *) echo "ERROR: $ns's api reaches '$uri_host', not its own namespace's server" >&2; exit 1;; esac
+  # Assigned first: a query that fails inside say's own argument would only print an empty head.
+  revision=$(psql_db "$ns" 'select version_num from alembic_version')
+  [ -n "$revision" ] || { echo "ERROR: $ns: alembic_version holds no migration head" >&2; exit 1; }
+  say "$ns: the api's database is $uri_host, at migration head $revision"
 done
 a=$(k -n cmapi get secret cmapi-keys -o jsonpath='{.data.cursorKey}'); b=$(k -n cmapi-staging get secret cmapi-keys -o jsonpath='{.data.cursorKey}')
-[ "$a" != "$b" ] || { echo "ERROR: the two instances share a cursor key" >&2; exit 1; }
+[ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ] || { echo "ERROR: the two instances share a cursor key, or one has none" >&2; exit 1; }
 say "each instance has its own keys (cmapi-keys differ)"
 
 say "a changed value restarts what reads it, through helm upgrade alone"
@@ -60,5 +65,6 @@ say "replaced: $before; the new pods read CMAPI_LOG_LEVEL=DEBUG and serve the ne
 say "helm uninstall of the database chart leaves the database"
 h uninstall cmapi-database --namespace cmapi-staging >/dev/null
 k -n cmapi-staging get cluster cmapi-db -o name >/dev/null || { echo "ERROR: helm uninstall deleted the database" >&2; exit 1; }
+db_ready cmapi-staging 120
 say "cmapi-staging: release cmapi-database uninstalled; Cluster cmapi-db kept ($(k -n cmapi-staging get cluster cmapi-db -o jsonpath='{.status.phase}'))"
 if [ "${CMAPI_KIND_WITHOUT_NETPOL:-false}" = true ]; then say "done; NetworkPolicy NOT PROVED (deleted for podman kind's DNS failure)"; else say "done, with the NetworkPolicies installed"; fi

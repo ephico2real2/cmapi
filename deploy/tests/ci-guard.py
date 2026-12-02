@@ -233,4 +233,14 @@ for path, runtime_user, paths, more, wrote in (
     escaped = [d for d in landed if not any(d == p or d.startswith(p + "/") for p in checked)]
     check(bool(landed) and not escaped,
           f"{path}: every COPY of the final stage lands, by a literal path, under a path the check reads ({checked}); outside it: {escaped}")
+# The charts and sdk jobs (#28, the review of PR #902): a pipe fails when its first command fails, and every tool is verified.
+for name in ("charts", "sdk"):
+    shell = ((ci["jobs"][name].get("defaults") or {}).get("run") or {}).get("shell")
+    check(shell == "bash", f"{name}: the shell is named, so each step runs with pipefail (with none named it is bash -e): {shell}")
+cruns = "\n".join(s.get("run", "") for s in ci["jobs"]["charts"]["steps"])
+cdownloads = [out for out, _ in re.findall(r"curl -fsSL --retry \d+ -o (\S+) (\S+)", cruns)]
+unverified = [out for out in cdownloads if not re.search(r'echo "[0-9a-f]{64}  ' + re.escape(out) + r'" \| sha256sum -c -', cruns)]
+check("helm.tar.gz" in cdownloads and not unverified, f"charts: helm and each other download is verified by SHA-256: {cdownloads}, not {unverified}")
+unhashed = [line.strip() for line in cruns.splitlines() if "pip install" in line and "--require-hashes" not in line]
+check(not unhashed, f"charts: pip installs by hash only: {unhashed}")
 print("ci cases failed:", len(fails)); sys.exit(1 if fails else 0)

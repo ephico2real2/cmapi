@@ -25,7 +25,8 @@ cert-manager and the Barman Cloud Plugin v0.16.0 in the operator's namespace.
 | `values/kind.yaml`, `values/crc.yaml` | A site: the instance's configuration files, environment and trust, the front door's hosts and `config.json`, and on CRC the Routes, the monitoring objects and the injected trust | Generated from `deploy/manifests/environments/<site>/` by `python helm/tests/plain-values.py --write`; CI fails when they differ |
 | `values/nonprod.yaml`, `staging.yaml`, `prod.yaml` | An instance's profile: replicas, disruption budgets, database size and instances, backups to its own bucket | Written by hand; `compare-plain.py` renders and lints each over a site |
 
-The images are passed at install, by digest only: a tag fails the render, as it fails `deploy/render.sh`.
+The images are passed at install, by digest only, each from its own GHCR repository or CRC's internal registry: a tag fails the
+render, and so does a digest of any other repository, as both fail `deploy/render.sh`.
 
 ## Install an instance
 
@@ -55,6 +56,7 @@ database is never removed by an uninstall. Restoring it is [docs/22-backup-and-r
 |---|---|---|
 | `tests/plain-values.py --check` | The site values are the plain manifests' | CI job `charts` |
 | `tests/compare-plain.py` | `helm template` equals `deploy/render.sh` for kind and CRC; a changed configuration value moves each checksum; a tag is refused; a restore cannot archive under the server name it restores from; each profile renders and passes `helm lint --strict` | CI job `charts` |
+| `tests/negative-controls.py` | The tests above can fail: an object declared twice, a database that an uninstall would delete, a missing Helm label, a folder of an environment left out, a kind cluster deleted by a run that did not create it, a front door that answers an error | CI job `charts`; needs no helm and no cluster |
 | `tests/render-all.sh` and kubeconform | Every object of every site and profile against the Kubernetes 1.35 schemas and the CRD catalog | CI job `charts` |
 | `tests/kind-charts.sh` | On kind, two instances side by side (the kind site in `cmapi`, the staging profile in `cmapi-staging`), each with its own database and Secrets: ready, `/readyz` 200, the version through the front door; a `helm upgrade` of a value restarts the pods that read it; `helm uninstall` keeps the database | CI job `charts`; on this Mac with `KIND_EXPERIMENTAL_PROVIDER=podman CMAPI_KIND_WITHOUT_NETPOL=true` |
 | `../deploy/tests/restore-test.sh` | A database backed up, destroyed and restored, with the instance answering on it after | CI job `charts`; on this Mac as above |

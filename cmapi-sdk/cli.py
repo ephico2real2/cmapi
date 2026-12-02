@@ -7,6 +7,8 @@
 Each command calls the SDK's generated function for its operation, so the CLI and the SDK send the same request. The token
 is a Keycloak access token for the instance's audience (docs/15); CMAPI_URL and CMAPI_TOKEN stand in for --url and --token,
 so a token need not be on a command line. TLS is always verified: --ca-file adds a CA, nothing turns verification off.
+A token is sent over https only, or to this machine itself (a port-forward): RFC 6750, section 5.3, "Clients MUST always use
+TLS (https) or equivalent transport security when making requests with bearer tokens". The token is never printed.
 A write that takes an Idempotency-Key gets a new one when none is given, printed on stderr, so the same call can be sent
 again safely (docs/04, "Rules for each call"). The answer goes to stdout; a problem (RFC 9457) to stderr, with exit 1.
 """
@@ -14,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import importlib
+import ipaddress
 import json
 import os
 import ssl
@@ -21,6 +24,9 @@ import sys
 import typing
 import uuid
 from importlib import resources
+from urllib.parse import urlsplit
+
+import httpx2
 
 from .client import AuthenticatedClient, Client
 
@@ -97,6 +103,9 @@ def _read_body(source: str) -> typing.Any:
 def _client(args: argparse.Namespace) -> Client | AuthenticatedClient:
     if not args.url:
         raise SystemExit("cmapi: --url or CMAPI_URL is required")
+    address = urlsplit(args.url)
+    if args.token and address.scheme != "https" and not _loopback(address.hostname or ""):
+        raise SystemExit("cmapi: the token is sent over https only (or to this machine): use an https --url")
     verify: bool | ssl.SSLContext = True
     if args.ca_file:
         verify = ssl.create_default_context()
@@ -108,9 +117,17 @@ def _client(args: argparse.Namespace) -> Client | AuthenticatedClient:
     return Client(**common)
 
 
-def _timeout(seconds: float) -> typing.Any:
-    import httpx2
+def _loopback(host: str) -> bool:
+    """This machine itself, where plain http exposes the token to no network: localhost or a loopback address."""
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
+
+def _timeout(seconds: float) -> typing.Any:
     return httpx2.Timeout(seconds)
 
 
@@ -127,26 +144,41 @@ def call(entry: dict, args: argparse.Namespace) -> int:
             kwargs[param["python"]] = value
     if entry["body"] is not None and args.body is not None:
         kwargs["body"] = _body_model(function).from_dict(_read_body(args.body))
-    with _client(args) as client:
-        response = function(client=client, **kwargs)
+
+    def redact(value: str) -> str:
+        """A server or a proxy that echoes the request must not put the token on the terminal or in a job's log."""
+        return value.replace(args.token, "[redacted]") if args.token else value
+
+    try:
+        with _client(args) as client:
+            response = function(client=client, **kwargs)
+    except httpx2.HTTPError as exc:
+        print(redact(f"cmapi: no answer from {args.url}: {type(exc).__name__}: {exc}"), file=sys.stderr)
+        return EXIT_PROBLEM
     if args.include:
         print(f"HTTP {int(response.status_code)}", file=sys.stderr)
         for name, value in response.headers.items():
-            print(f"{name}: {value}", file=sys.stderr)
+            print(redact(f"{name}: {value}"), file=sys.stderr)
     text = response.content.decode("utf-8", errors="replace")
     try:
         text = json.dumps(json.loads(text), indent=2, ensure_ascii=False)
     except ValueError:
         pass
-    ok = 200 <= int(response.status_code) < 400
+    # 304 is the answer to If-None-Match (the contract's own). Any other 3xx is a redirect the call did not follow: not done.
+    status = int(response.status_code)
+    ok = 200 <= status < 300 or status == 304
     if text:
-        print(text, file=sys.stdout if ok else sys.stderr)
+        print(redact(text), file=sys.stdout if ok else sys.stderr)
     return 0 if ok else EXIT_PROBLEM
 
 
 def main(argv: list[str] | None = None) -> int:
     table = _load("commands.json")
-    args = parser(table).parse_args(argv)
+    top = parser(table)
+    args, unknown = top.parse_known_args(argv)
+    if unknown:
+        # argparse's own message repeats the arguments, and a --token after the command would be one of them.
+        top.error("unexpected arguments after the command (--url, --token and the other global options go before it)")
     if args.command == "commands":
         width = max(len(e["command"]) for e in table)
         for entry in table:

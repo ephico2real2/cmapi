@@ -33,10 +33,11 @@ for i in 1 2 3 4 5 6; do k apply --server-side -f "$T/barman.yaml" >/dev/null 2>
 k -n cnpg-system rollout status deploy/barman-cloud --timeout=300s >/dev/null
 say "plugin ready: $(k -n cnpg-system get deploy barman-cloud -o jsonpath='{.spec.template.spec.containers[0].image}')"
 
-# The keys are made here and go only into the two Secrets; nothing prints them.
-ACCESS=$(openssl rand -hex 12); SECRET=$(openssl rand -hex 24)
+# The keys are made here and go only into the two Secrets, from files in $T (mktemp's 0700), as docs/22 has a site write its own:
+# never on a command line, and nothing prints them.
+openssl rand -hex 12 | tr -d '\n' >"$T/access"; openssl rand -hex 24 | tr -d '\n' >"$T/secret"
 k create namespace "$STORE_NS" >/dev/null
-k -n "$STORE_NS" create secret generic rustfs --from-literal=RUSTFS_ACCESS_KEY="$ACCESS" --from-literal=RUSTFS_SECRET_KEY="$SECRET" >/dev/null
+k -n "$STORE_NS" create secret generic rustfs --from-file=RUSTFS_ACCESS_KEY="$T/access" --from-file=RUSTFS_SECRET_KEY="$T/secret" >/dev/null
 k apply -f - >/dev/null <<YAML
 apiVersion: apps/v1
 kind: Deployment
@@ -70,7 +71,8 @@ say "RustFS up at rustfs.$STORE_NS.svc:9000"
 
 # The backup's credentials, in the instance's namespace, where the plugin reads them (helm/values/<instance>.yaml names the Secret).
 k create namespace cmapi >/dev/null
-k -n cmapi create secret generic cmapi-backup-s3 --from-literal=ACCESS_KEY_ID="$ACCESS" --from-literal=ACCESS_SECRET_KEY="$SECRET" >/dev/null
+k -n cmapi create secret generic cmapi-backup-s3 --from-file=ACCESS_KEY_ID="$T/access" --from-file=ACCESS_SECRET_KEY="$T/secret" >/dev/null
+rm -f "$T/access" "$T/secret"
 cat >"$T/backup.yaml" <<YAML
 database:
   backup:
@@ -105,7 +107,9 @@ spec:
 YAML
 for _ in $(seq 1 120); do phase=$(k -n cmapi get backup cmapi-db-restore-test -o jsonpath='{.status.phase}' 2>/dev/null || true); case "$phase" in completed|failed) break;; esac; sleep 5; done
 [ "$phase" = completed ] || { k -n cmapi get backup cmapi-db-restore-test -o yaml | tail -30 >&2; echo "ERROR: the base backup is '$phase'" >&2; exit 1; }
-say "base backup completed: $(k -n cmapi get backup cmapi-db-restore-test -o jsonpath='{.status.backupId} from {.status.beginWal} to {.status.endWal}')"
+BACKUP_ID=$(k -n cmapi get backup cmapi-db-restore-test -o jsonpath='{.status.backupId}')
+[ -n "$BACKUP_ID" ] || { echo "ERROR: the completed base backup has no backupId" >&2; exit 1; }
+say "base backup completed: $BACKUP_ID $(k -n cmapi get backup cmapi-db-restore-test -o jsonpath='from {.status.beginWal} to {.status.endWal}')"
 psql_db cmapi "insert into restore_probe (label) values ('after the base backup, in the WAL alone')" >/dev/null
 SEGMENT=$(psql_db cmapi 'select pg_walfile_name(pg_switch_wal())')
 for _ in $(seq 1 60); do
@@ -119,17 +123,23 @@ say "destroy: the database, its volumes and its app Secret"
 h uninstall cmapi-database --namespace cmapi >/dev/null
 k -n cmapi delete cluster cmapi-db --wait=true --timeout=300s >/dev/null
 k -n cmapi wait --for=delete pvc -l cnpg.io/cluster=cmapi-db --timeout=300s >/dev/null 2>&1 || true
-left="$(k -n cmapi get pvc -l cnpg.io/cluster=cmapi-db -o name) $(k -n cmapi get secret cmapi-db-app --ignore-not-found -o name)"
-[ -z "${left// /}" ] || { echo "ERROR: the database left $left" >&2; exit 1; }
+# Two assignments: in one string, a kubectl that failed first would read as "nothing left".
+pvcs=$(k -n cmapi get pvc -l cnpg.io/cluster=cmapi-db -o name)
+app_secret=$(k -n cmapi get secret cmapi-db-app --ignore-not-found -o name)
+[ -z "$pvcs$app_secret" ] || { echo "ERROR: the database left $pvcs $app_secret" >&2; exit 1; }
 k -n cmapi get objectstore cmapi-db-backup -o name >/dev/null || { echo "ERROR: the ObjectStore went with the release; it is the way back" >&2; exit 1; }
 gone=$(http_get cmapi cmapi-api 8080 /readyz | tail -1)
 [ "$gone" != 200 ] || { echo "ERROR: /readyz is still 200 with no database" >&2; exit 1; }
 say "Cluster, volumes and cmapi-db-app gone, ObjectStore kept; /readyz is now $gone"
 
-say "restore: the database chart with recovery on, archiving under a new server name (docs/22-backup-and-restore.md)"
+# The base backup is named: with none, the restore starts from the newest in the archive, and a scheduled backup taken after the
+# second row (the daily one) would hold that row itself. From this one, only the WAL archive can bring it back. No target: the
+# replay still runs to the end of the archive, as docs/22's step 4 does (recovery.md: "the operator uses that backup as the base").
+say "restore: the database chart with recovery on, from base backup $BACKUP_ID, archiving under a new server name (docs/22-backup-and-restore.md)"
 t_restore=$(date +%s)
 h install cmapi-database "$ROOT/helm/cmapi-database" --namespace cmapi -f "$ROOT/helm/values/kind.yaml" -f "$T/backup.yaml" \
   --set database.recovery.enabled=true --set database.recovery.objectStore=cmapi-db-backup --set database.recovery.sourceServerName=cmapi-db \
+  --set-string "database.recovery.recoveryTarget.backupID=$BACKUP_ID" \
   --set database.backup.serverName=cmapi-db-r1 --set database.backup.immediate=true >/dev/null
 db_ready cmapi 900
 rows=$(psql_db cmapi "select string_agg(label, ' | ' order by at) from restore_probe")

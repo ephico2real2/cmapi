@@ -1,6 +1,9 @@
 {{- $db := .Values.database }}
 {{- if $db.backup.enabled }}
 {{- $store := $db.backup.objectStore }}
+{{- if $store.serverName }}
+{{- fail "database.backup.objectStore.serverName must be empty (plugin-barman-cloud usage.md: it \"must always be left empty\"): the server name is database.backup.serverName, the plugin's own parameter" }}
+{{- end }}
 {{- if not $store.destinationPath }}
 {{- fail "database.backup.objectStore.destinationPath is required: the ObjectStore's spec.configuration (destinationPath, endpointURL, s3Credentials ...)" }}
 {{- end }}

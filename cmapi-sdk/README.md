@@ -23,6 +23,9 @@ CLI calls a running cmapi.
 
 ## Generate and install
 
+`--out` is replaced whole, and only when it is empty or an earlier generation: `generate.py` refuses any other folder, so a
+mistyped path deletes nothing.
+
 ```sh
 python3.12 -m venv .venv-sdk
 cmapi/locked-pip.sh .venv-sdk/bin/python

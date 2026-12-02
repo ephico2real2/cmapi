@@ -3,13 +3,13 @@
 {{- if $db.recovery.enabled }}
 {{- $_ := required "database.recovery.sourceServerName is required: the server name the backup was archived under" $db.recovery.sourceServerName }}
 {{- $_ := required "database.recovery.objectStore is required: the name of the ObjectStore that holds the backup" $db.recovery.objectStore }}
-{{- if and $db.backup.enabled (eq $archive $db.recovery.sourceServerName) (eq (printf "%s-backup" $db.name) $db.recovery.objectStore) }}
+{{- if and $db.backup.enabled (eq $archive $db.recovery.sourceServerName) }}
 {{- fail (printf "database.backup.serverName must differ from database.recovery.sourceServerName (%s): a restored Cluster archives under a new server name, or CloudNativePG stops it with \"Expected empty archive\"" $archive) }}
 {{- end }}
 {{- end }}
 # PostgreSQL for one instance (components/database-cnpg/cluster.yaml). The operator (CloudNativePG 1.30) is a prerequisite.
 # Prune=false,Delete=false for Argo CD and resource-policy keep for Helm: no Git change, no Application deletion and no helm
-# uninstall removes the database. Deleting it is a person's act (docs/22-restore.md).
+# uninstall removes the database. Deleting it is a person's act (docs/22-backup-and-restore.md).
 apiVersion: postgresql.cnpg.io/v1
 kind: Cluster
 metadata:

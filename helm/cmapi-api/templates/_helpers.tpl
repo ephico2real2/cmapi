@@ -6,11 +6,12 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
-{{/* The cmapi image, by digest only: a deployment is by digest (deploy/render.sh), so a tag fails the render. */}}
+{{/* The cmapi image, by the rule of deploy/render.sh (check_image): by digest only, from its GHCR repository or CRC's internal
+registry. A tag, or a digest of any other repository, fails the render. */}}
 {{- define "cmapi.image" -}}
 {{- $image := required "images.cmapi is required: ghcr.io/ephico2real2/cmapi@sha256:<64 hex>" .Values.images.cmapi -}}
-{{- if not (regexMatch "^[^@\\s]+@sha256:[0-9a-f]{64}$" $image) -}}
-{{- fail (printf "images.cmapi %q is not <repository>@sha256:<64 hex>: a deployment is by digest only" $image) -}}
+{{- if not (regexMatch "^(ghcr\\.io/ephico2real2|image-registry\\.openshift-image-registry\\.svc:5000/cmapi)/cmapi@sha256:[0-9a-f]{64}$" $image) -}}
+{{- fail (printf "images.cmapi %q is not ghcr.io/ephico2real2/cmapi@sha256:<64 hex> or the internal registry's: a deployment is by digest only" $image) -}}
 {{- end -}}
 {{- $image -}}
 {{- end }}

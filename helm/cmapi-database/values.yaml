@@ -17,7 +17,7 @@ database:
     max_connections: "60"
     shared_buffers: 64MB
 
-  # The WAL archive and a scheduled base backup through the Barman Cloud Plugin (docs/22-restore.md). Needs the plugin v0.16.0 in
+  # The WAL archive and a scheduled base backup through the Barman Cloud Plugin (docs/22-backup-and-restore.md). Needs the plugin v0.16.0 in
   # the operator's namespace, and cert-manager for it.
   backup:
     enabled: false
@@ -30,10 +30,10 @@ database:
     schedule: "0 0 2 * * *"
     # Take the first base backup at once, so the archive is restorable from the start.
     immediate: true
-    # The server name this Cluster archives under. Empty: database.name. A restored Cluster needs a new one (docs/22-restore.md).
+    # The server name this Cluster archives under. Empty: database.name. A restored Cluster needs a new one (docs/22-backup-and-restore.md).
     serverName: ""
 
-  # Bootstrap from a backup instead of an empty database (docs/22-restore.md).
+  # Bootstrap from a backup instead of an empty database (docs/22-backup-and-restore.md).
   recovery:
     enabled: false
     # The ObjectStore that holds the backup, and the server name it was archived under.
