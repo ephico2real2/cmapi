@@ -106,10 +106,10 @@ would call for one batched read of the approvals of every pending row; no instan
 
 | File | Before the fix | After the fix |
 |---|---|---|
-| `cmapi/tests/service/test_approver_me_840.py` | 6 failed, 1 passed (main `be723fab`) | AFTER_SERVICE |
-| `cmapi/tests/core/test_approver_me_840.py` | 20 failed: `can_approve` did not exist, and the local list showed `ola` her own request | AFTER_CORE |
+| `cmapi/tests/service/test_approver_me_840.py` | 6 failed, 1 passed (main `be723fab`); its seventh test, `test_what_the_list_reads`, was added after and failed on main for vic (3 listed, 6 reads) | 8 passed |
+| `cmapi/tests/core/test_approver_me_840.py` | 20 failed: `can_approve` did not exist, and the local list showed `ola` her own request | 20 passed |
 
-The files re-run after the fix, one at a time: RERUNS.
+The files re-run after the fix, one at a time, on macOS with PostgreSQL 16 on `127.0.0.1:55432` (the service) and the reference venv (the core), 2026-12-02: `test_person_decides_811.py` 6 passed, `test_client_owners_789.py` 18 passed, `test_review_c_authz.py` 13 passed, `test_api_standard.py` 177 passed, `test_portal_map.py` 6 passed, `test_reject_decision_779_780.py` 8 passed, `test_decisions_story_18.py` 3 passed, `test_flow.py` 20 passed, `test_api_docs.py` 26 passed, `test_api_samples.py` 3 passed; core `test_approvals.py` 45 passed and `test_local_person_decides_811.py` 4 passed. The outputs are in `build-840a/runs/`. The query's new description changes `cmapi/contract/openapi.json` (written by `test_api_docs.py` with `CMAPI_WRITE_CONTRACT=1`) and the portal's `src/api/schema.generated.ts` (`node scripts/api-types.mjs`; `--check` passes).
 
 ## What was not tested
 
@@ -117,3 +117,6 @@ The files re-run after the fix, one at a time: RERUNS.
   routes on PostgreSQL 16.
 - The portal was not clicked through: no portal code changed, since the tab renders what the API lists.
 - No list with thousands of pending requests was timed.
+- The portal suites were not run. The portal's API stand-in (`cmapi-portal-ui/tests/api/standin.mjs:1064-1068`) still filters
+  `approver=me` by group alone, and portal tests 10 and R4 show a requester their own row to prove the 409 refusal on screen.
+  Filed as #845 (sev:low, Backlog, part of #840's portal work).
