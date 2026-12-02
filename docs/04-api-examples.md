@@ -48,7 +48,7 @@ The CI job `api-contract` fails when the part below is not what `scripts/api-exa
 - Tiers: `GET /tiers/{tier}` and `/tiers/{tier}/namespaces`. Only `GET /tiers` is built.
 - Capacity: `/capacity:check`, `/capacity:place`, `/capacity/forecast`, `/capacity/history`, `/clusters/{id}/capacity`, its history and `snapshots:run`. Only `GET /capacity` is built.
 - Policies: `GET /policies`. Only `GET /policies/results` and `GET /policies/rejections` are built.
-- Reports (`/reports/*`), operations (`/operations`, `/operations/{id}`, `:cancel`), `/changesets`, the webhooks (`/webhooks/git`, `/webhooks/argocd`) and `POST /admin/reload`.
+- Reports: `/reports/showback` (Backlog in docs/01 and docs/02). The other reports are built (story #27). `/changesets`, the Argo CD webhook (`/webhooks/argocd`) and `POST /admin/reload`. The operations and the Git webhook are built (#26, #783).
 
 The routes `/healthz`, `/readyz`, `/problems`, `/problems/{code}`, `/openapi.json`, `/openapi.yaml`, `/docs`, `/docs/oauth2-redirect`, `/docs/redoc-start.js`, `/docs/swagger.css`, `/redoc` and `/docs/changelog`, and the files under `/static/swagger` and `/static/redoc`, are built and have no example, because they are not in the OpenAPI document (`include_in_schema=False` in `cmapi/main.py` and `routers/health.py`; the static files are mounts). `docs/08-code-status.md`, section 4, lists the same gaps and may lag the code.
 

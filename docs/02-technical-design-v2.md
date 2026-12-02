@@ -204,7 +204,7 @@ Reads return the live object now; writes return a ChangeRequest at once (202) an
 | identity-read | GET /users, /users/{name}, /users/{name}/bindings; GET /groups, /groups/{name}, /groups/{name}/bindings | Read live |
 | capacity | GET /capacity, /capacity/history, /namespaces/{ns}/usage, /namespaces/{ns}/analysis, /analysis/namespaces; POST /capacity/snapshots:run, /analysis/sweeps:run (gateway to cmapi-capacity); POST /capacity:check and /api/v1/capacity:place stay in the API | Read Thanos |
 | sync | GET /sync (ArgoCD Application), GET /namespaces/{ns}/drift (Git vs live); the policies plugin adds GET /api/v1/policies, /policies/results and /policies/rejections from Kyverno policy reports | Read live + Git |
-| reports | GET /api/v1/reports/namespaces?createdSince=30d, /api/v1/reports/quota-efficiency | Database + capacity schema |
+| reports | GET /api/v1/reports/namespaces?createdSince=30d, /api/v1/reports/quota-efficiency, /api/v1/reports/unmanaged-namespaces, /api/v1/reports/kpis?month= (the monthly KPI export). Built (story #27, `reports:read`): docs/reviews/2026-12-02-rep/README.md | Database + capacity schema + watch caches |
 
 The adoption plugin adds GET /adoption/candidates, GET /adoption/skipped, POST /namespaces/{ns}:adopt and POST /adoption:scan under the cluster path, and GET /api/v1/reports/unmanaged-namespaces; details are in Adoption plugin.
 
@@ -1837,7 +1837,7 @@ Server-set fields (uid, resourceVersion, generation, creationTimestamp, managedF
 - **GET /adoption/skipped.** Labelled but skipped, with the rule that matched.
 - **POST /namespaces/{ns}:adopt.** Adopt one namespace; supports ?dryRun=true.
 - **POST /adoption:scan.** Plan every candidate on the cluster; dryRun=true by default, so a scan never opens PRs unless asked. Not built (#252).
-- **GET /api/v1/reports/unmanaged-namespaces.** Per cluster: managed, candidates, recognised, unlabelled unmanaged, excluded. Unlabelled namespaces are reported, never adopted. Not built (#252).
+- **GET /api/v1/reports/unmanaged-namespaces.** Per cluster: managed, candidates, recognised, unlabelled unmanaged, excluded. Unlabelled namespaces are reported, never adopted. Built (story #27) in the reports plugin, as the module catalog places it, with `reports:read`; each namespace stands as `GET .../adoption/candidates` decides, read from the watch cache.
 
 The three built routes need `namespaces:write` in the cluster's environment (self-service, #739); `adoption:write` stays for #252's admin operations. The candidates list names, for each candidate, the declared keys it lacks (`missingKeys`), with the one value of a key that cmapi fills in or that starts the name. `:adopt` takes optional `labels` and `annotations` for keys the live namespace lacks: each is checked as a change of an existing namespace checks a key it adds (#732), a key the namespace has is 422 `adoption-key-held` (the adoption keeps each key as it is), each key is written to `namespace.yaml` and listed in `metadataDiff` and `adoption.supplied`, and a required one drops its `missing-required-key` finding. Leaving both out is the adoption as before. Later, `GET .../namespaces/{ns}` names what Git still lacks in `git.missingKeys`, and a PATCH adds it. `:adopt` answers 409 `namespace-not-adoptable` for a namespace that is not a candidate, with `rule` (`not-labelled`, `managed`, `tracked-elsewhere`, `excluded`, `terminating`). Its plan carries `adoption`: the objects read with their uid and resourceVersion, the keys under a skip prefix with their field managers, the counts of what stays unmanaged, and the snapshot's hash. The findings are warnings with the codes of the design (D6, D17), and `policy-ratcheted` for each Kyverno failure that the snapshot holds. The request is plugin `adoption`, action `adopt`; the approval floor of `core/approvals.py` gives it one approver of `defaults.group` when no rule gives one, and no auto-approval policy covers it unless its `match.plugin` is `adoption`.
 
@@ -2121,7 +2121,7 @@ Adoption adds cmapi\_namespaces{cluster\_id, state} (state = managed, candidate,
 
 The KPI review of 2026-11-13 removed two entries of the earlier table here. **Rebuild recovery** (cluster bootstrap to Synced and Healthy, under 1 h) is removed by the owner's decision: "i don't think we should be measuring rebuilding a cluster in under 1 hour. this is not our place." Validation reject rate was "tracked, not targeted": it stays a panel of the Change flow dashboard and is not a KPI.
 
-The Change flow dashboard carries the delivery KPIs. `GET /api/v1/admin/kpi` serves the ones that the database gives, and a monthly report from the database covers the rest by cluster and team.
+The Change flow dashboard carries the delivery KPIs. `GET /api/v1/admin/kpi` serves every KPI over the last 30 days, computed where the database or the watch caches give it and null with its reason where they do not (#147, #311), and a monthly report from the database covers the rest by cluster and team: the worker job `kpi_export` and `GET /api/v1/reports/kpis` (story #27).
 
 ## Missing pieces needed for success
 
@@ -2301,7 +2301,7 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | plugins/rbac\_read, identity\_read | Read-only RBAC, users and groups | clients | 1 | Specified |
 | plugins/adoption | Adoption requests for labelled namespaces | tiers.match, metadata, render | 5 | Specified |
 | plugins/sync | POST /webhooks/argocd (per-cluster token) and sync status | SyncSignal | 2 | Specified |
-| plugins/reports | Unmanaged namespaces, creations, drift | clients, db | 5 | Specified |
+| plugins/reports | Unmanaged namespaces, creations, quota efficiency, the monthly KPI export; drift is not built | clients, db | 5 | Built (story #27) |
 | plugins/capacity | Gateway to cmapi-capacity: capacity, :place, usage, analysis | CapacityBackend | 3 | Specified |
 
 The limitranges plugin is gone: the LimitRange now comes from the tier catalog, and its read sits under quotas.
@@ -2390,7 +2390,7 @@ refused at 11 or 12 while the PR is not merged, or 5 attempts: merge_failed, PR 
 | policy\_report\_sweep | Every 5 minutes | cmapi\_policy\_results and the Policies tab cache | 5 |
 | token\_renew | Every minute | Renew bounded baseline imports at the configured point in the issued lifetime | 1 |
 | reconcile | After a restore, or on demand | Rebuilds open requests from bot PRs; auto-approval starts paused | 5. Built (#26, #762) as the reconcile operation. It pauses auto-approval and lists the bot branches and PRs whose requests the database lacks. It rebuilds each one whose head is the bot's commit for the request, with files that hash to its plan hash, under its own ID and in pending\_approval: the approval was lost with the database, so people approve it again, with no auto-approval or self-approval. Any other branch is reported, not rebuilt. Approved, the request takes up the same branch and PR (`core/rebuild.py`; docs/reviews/2026-12-01-issue-762). A new request's ID is one past the highest number of the day that the database or a bot branch in Git holds, so after a restore it never repeats the ID of a lost request whose branch is still in Git; a host that cannot list the branches refuses the submit with 502 git-unavailable. A lost request that has no branch is not covered yet (#855). In apply mode a create or a change is rebuilt only when a live read finds the cluster as main holds it: a request lost after its apply, its change on the cluster and not in main, is reported as `cluster-ahead`, so no rejection can leave the cluster ahead of Git; a person merges its PR by the break-glass path, or puts the cluster back and runs reconcile again (#813; docs/reviews/2026-12-01-issue-813) |
-| kpi\_export | Monthly | KPI rows for the 30-day KPIs | 5 |
+| kpi\_export | Monthly | KPI rows for the 30-day KPIs | 5. Built (story #27): runs daily and writes the last complete calendar month once, for the instance, each cluster and each team, to `kpi_exports`; `GET /api/v1/reports/kpis` serves it (`core/kpi_export.py`) |
 | outbox\_publish | Continuous, when an EventPublisher is on | Drains the outbox | Backlog |
 | operations | POST /operations | tiers-rerender, adoption-sweep, cluster-onboard, rebuild-verify, bulk-migrate through OperationsEngine | 5. Built (#26): the job `operation_step` runs one step of the built-in engine; tiers-rerender, rebuild-verify, reconcile and cluster-onboard. adoption-sweep and bulk-migrate are not built |
 

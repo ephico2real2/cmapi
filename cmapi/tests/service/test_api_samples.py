@@ -431,6 +431,22 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola,
              json_body={**other, "placementId": "pl-20260101-00000000"})                                           # 422 not found
 
+    # ---- the reports of story #27: the namespaces made above, a usage sweep's quota efficiency, the namespaces that cmapi does not
+    # manage, the monthly KPI export (last month's, which the run has no request in: each value null), and the requests decided
+    # in the last week (#304)
+    from datetime import datetime, timezone
+    from test_reports_27 import run_jobs_of, seed_sweep
+    rec.call("reports_namespaces", "GET", "/api/v1/reports/namespaces?createdSince=30d&limit=2", opal)
+    seed_sweep(ctx, datetime.now(timezone.utc).date(), {"payments-dev": {"cpu": (0.6, 2.0), "memory": (2**30, 4 * 2**30)},
+                                                        "notes-dev": {"cpu": (None, None), "memory": (None, None)}})
+    rec.call("reports_quota_efficiency_report", "GET", "/api/v1/reports/quota-efficiency", opal)
+    kube.add_unmanaged_namespace("legacy-app")
+    ctx.registry.cache("CRC")._list("Namespace")
+    rec.call("reports_unmanaged", "GET", "/api/v1/reports/unmanaged-namespaces", opal)
+    assert run_jobs_of(ctx, "kpi_export") == 1
+    rec.call("reports_kpi_export", "GET", "/api/v1/reports/kpis", opal)
+    rec.call("requests_list_requests:decidedSince", "GET", "/api/v1/requests?decidedSince=7d&limit=2", opal)
+
     # ---- a conditional read's If-Match (#590): a tag that is not the answer's is 412, with the current etag
     rec.call("core_metadata_keys", "GET", "/api/v1/metadata-keys", ola, headers={"If-Match": '"stale"'})       # 412
     rec.call("capacity_capacity", "GET", "/api/v1/capacity", ola, headers={"If-Match": '"stale"'})            # 412

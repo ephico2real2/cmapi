@@ -52,7 +52,7 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | `requests:reject` | | | | | yes | | | | | 1 |
 | `requests:retry` | | | | | | yes | yes | | | 2 |
 | `adoption:write` | | | | | | yes | yes | | | 0 |
-| `reports:read` | | | | | | yes | yes | | | 2 |
+| `reports:read` | | | | | | yes | yes | | | 6 |
 | `operations:run` | | | | | | yes | yes | | | 7 |
 | `namespaces:protect` | | | | | | yes | yes | | | 0 |
 | `config:write` | | | | | | | yes | | | 0 |
@@ -103,7 +103,7 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | `requests:cancel` | `POST /api/v1/requests/{request_id}:cancel` |
 | `requests:retry` | `POST /api/v1/requests/{request_id}:retry`<br>`POST /api/v1/requests/{request_id}:revert` |
 | `operations:run` | `POST /api/v1/admin/prune:confirm`<br>`POST /api/v1/clusters/{id}:probe`<br>`POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`<br>`POST /api/v1/operations`<br>`GET /api/v1/operations`<br>`GET /api/v1/operations/{operation_id}`<br>`POST /api/v1/operations/{operation_id}:cancel` (each where the run acts; `reconcile` also needs `approvals:pause`, #26) |
-| `reports:read` | `GET /api/v1/admin/git-log`<br>`GET /api/v1/admin/kpi` |
+| `reports:read` | `GET /api/v1/admin/git-log`<br>`GET /api/v1/admin/kpi`<br>`GET /api/v1/reports/namespaces`<br>`GET /api/v1/reports/quota-efficiency`<br>`GET /api/v1/reports/unmanaged-namespaces`<br>`GET /api/v1/reports/kpis` (story #27: the first three reports list the rows of the environments where the caller holds `reports:read`; the KPI export, like `admin/kpi`, is the instance's) |
 | `approvals:pause` | `POST /api/v1/admin/auto-approval:pause`<br>`POST /api/v1/admin/auto-approval:resume` |
 
 The test `test_declared_permission_is_the_enforced_one_and_every_route_answers` compares the declared permission of each route with the permission that the route enforces (`cmapi/tests/service/test_review_c_authz.py:46`).

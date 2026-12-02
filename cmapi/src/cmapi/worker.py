@@ -34,7 +34,8 @@ from cmapi.core.db.models import JobRow
 from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow
 from cmapi.core.db.repo import JobRepo, LeaseLost, RequestRepo, oldest_open_ages, utcnow
 from cmapi.core.git.oplog import git_context
-from cmapi.core.kpi import register_collectors
+from cmapi.core.component_samples import Sampler
+from cmapi.core.kpi import cgroup_figures, register_collectors
 from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.operations import STEP_JOB, job_gave_up
 from cmapi.core.observability import (JOB_FAILURES, JOBS_PENDING, OPEN_REQUEST_AGE, REQUESTS_IN_STATE, configure_logging, log,
@@ -242,7 +243,13 @@ def run(s: Settings | None = None) -> None:
     signal.signal(signal.SIGTERM, worker.stop)
     signal.signal(signal.SIGINT, worker.stop)
     log.info("worker_start", instance=ctx.cfg.name, delivery=ctx.delivery.mode, clusters=ctx.registry.status_map())
+    # The worker's own cgroup figures for GET /api/v1/admin/kpi (#147): a thread, so a long job does not delay a sample.
+    sampler = Sampler(ctx.db, "worker", cgroup_figures, s.component_sample_seconds) if s.component_sample_seconds > 0 else None
+    if sampler is not None:
+        sampler.start()
     worker.loop()
+    if sampler is not None:
+        sampler.stop()
     ctx.shutdown()
 
 

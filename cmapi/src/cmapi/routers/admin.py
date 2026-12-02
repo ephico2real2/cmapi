@@ -1,6 +1,7 @@
 """Admin routes: prune confirmation, the auto-approval kill switch, integrations, the plugins, the Git log, KPIs."""
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from fastapi import Depends, Request
@@ -69,27 +70,64 @@ class PluginList(Api):
     items: list[PluginRow] = Field(description="The core parts, then each built-in plugin, enabled or not")
 
 
+class KpiThreshold(Api):
+    comparison: str = Field(description="How the value meets the target: `below`, `atMost`, `above` or `atLeast` the value",
+                            examples=["below"])
+    value: float = Field(description="The target's figure, in the KPI's unit", examples=[0.05])
+
+
 class KpiRow(Api):
     id: str = Field(description="The stable ID of the KPI, as docs/17-kpis.md names it", examples=["change-failure-rate"])
     name: str = Field(description="The name that the portal shows", examples=["Change failure rate"])
-    value: float | None = Field(description="The measured value. Null means not measured, never zero", examples=[0.021])
-    unit: str = Field(description="`seconds` or `ratio` (0 to 1)", examples=["ratio"])
+    group: str = Field(description="docs/17's group: `Delivery`, `Reliability and state`, `Capacity` or `System`",
+                       examples=["Delivery"])
+    value: float | None = Field(description="The measured value. Null means not measured, never zero; `unavailableReason` "
+                                            "says why", examples=[0.021])
+    unit: str = Field(description="`seconds`, `ratio` (0 to 1) or `count`", examples=["ratio"])
     target: str = Field(description="The target, as text", examples=["under 5%"])
     target_status: str = Field(description="`proposed` until the owner agrees the target, then `agreed`", examples=["proposed"])
+    threshold: KpiThreshold | None = Field(description="The target as a comparison and a figure. Null for a KPI that is "
+                                                       "tracked, with no target")
+    result: str = Field(description="The value against the target: `on-target`, `off-target`, `tracked` (no target) or "
+                                    "`not-measured`", examples=["on-target"])
+    window: str = Field(description="What the value covers: `30d` (the 30 days before the call, `window` of the answer), `7d`, "
+                                    "`now`, `latest-sweep` (each cluster's latest usage sweep), `last-sample` (each process's "
+                                    "last two samples) or `month`", examples=["30d"])
+    samples: int | None = Field(description="How many records the value was computed from: the requests, namespaces, clusters "
+                                            "or processes. Null for a KPI that cmapi does not compute", examples=[48])
     source: str = Field(description="Where the value comes from, and its formula in words",
                         examples=["database: failed, sync_failed or reverted requests over merged requests"])
+    unavailable_reason: str | None = Field(description="Why the value is null: nothing in the window, or what cmapi would "
+                                                       "need to compute it. Null when there is a value",
+                                           examples=[None])
 
 
 class KpiComponent(Api):
-    component: str = Field(description="`api`, `worker` or `capacity`: the process that answered", examples=["api"])
-    measured_at: float = Field(description="When the figures were read, in seconds since 1970", examples=[1794580977.07])
+    component: str = Field(description="`api`, `worker` or `capacity`", examples=["api"])
+    pod: str = Field(description="The process's pod: the container's host name", examples=["cmapi-api-7d9f8b6c5-x2k4q"])
+    measured_at: float = Field(description="When the newest sample was read, in seconds since 1970", examples=[1794580977.07])
+    interval_seconds: float | None = Field(description="The seconds between the process's last two samples, which the rates "
+                                                       "cover. Null with no earlier sample", examples=[30.0])
     memory_bytes: int | None = Field(description="cgroup `memory.current`. Null outside a cgroup v2 container", examples=[183500800])
     memory_limit_bytes: int | None = Field(description="cgroup `memory.max`. Null when the container has no limit", examples=[536870912])
+    memory_ratio: float | None = Field(description="Memory used over its limit, 0 to 1. Null without both", examples=[0.34])
     cpu_usage_seconds: float | None = Field(description="cgroup `cpu.stat` `usage_usec`, in seconds, since the container started", examples=[412.6])
     cpu_limit_cores: float | None = Field(description="cgroup `cpu.max` as cores. Null when the container has no limit", examples=[0.5])
-    cpu_periods: int | None = Field(description="cgroup `cpu.stat` `nr_periods`", examples=[90210])
-    cpu_throttled_periods: int | None = Field(description="cgroup `cpu.stat` `nr_throttled`: the saturation signal", examples=[12])
+    cpu_cores: float | None = Field(description="CPU in use: the change of `usage_usec` between the last two samples over the "
+                                                "seconds between them. Null with no earlier sample or after a reset",
+                                    examples=[0.21])
+    cpu_ratio: float | None = Field(description="`cpuCores` over `cpuLimitCores`, 0 to 1", examples=[0.42])
+    cpu_periods: int | None = Field(description="cgroup `cpu.stat` `nr_periods`, since the container started", examples=[90210])
+    cpu_throttled_periods: int | None = Field(description="cgroup `cpu.stat` `nr_throttled`, since the container started",
+                                              examples=[12])
     cpu_throttled_seconds: float | None = Field(description="cgroup `cpu.stat` `throttled_usec`, in seconds", examples=[0.8])
+    cpu_throttled_ratio: float | None = Field(description="Throttled periods over periods between the last two samples: the "
+                                                          "saturation signal", examples=[0.004])
+
+
+class KpiAbsentComponent(Api):
+    component: str = Field(description="`api`, `worker` or `capacity`", examples=["capacity"])
+    reason: str = Field(description="Why no process of it reports", examples=["no worker process has sampled itself in the last 90 seconds"])
 
 
 class KpiDatabase(Api):
@@ -102,13 +140,23 @@ class KpiDatabase(Api):
     oldest_transaction_seconds: float | None = Field(description="The age of the oldest open transaction", examples=[0.0])
 
 
+class KpiWindow(Api):
+    since: datetime = Field(description="The start of the window, included", examples=["2026-11-02T10:00:00Z"])
+    until: datetime = Field(description="The end of the window, the time of the call", examples=["2026-12-02T10:00:00Z"])
+    days: int = Field(description="Its length in days", examples=[30])
+
+
 class KpiView(Api):
     instance: str = Field(description="Instance", examples=["nonprod"])
+    window: KpiWindow = Field(description="The window of each KPI whose `window` is `30d`")
     thresholds: dict[str, float] = Field(description="The limit of each watch rule, as a percent or as hours",
                                          examples=[{"memoryPercent": 80, "cpuPercent": 80}])
-    components: list[KpiComponent] = Field(description="The process that answered, with its own cgroup figures")
+    components: list[KpiComponent] = Field(description="Each process of the instance that sampled itself in the last 90 "
+                                                       "seconds, by component then pod, with its cgroup figures and rates")
+    absent_components: list[KpiAbsentComponent] = Field(description="Each component with no process in `components`, and why")
     database: KpiDatabase = Field(description="Pool, connections and size. A null value means not measured")
-    kpis: list[KpiRow] = Field(description="Each KPI that cmapi computes from its database: the KPIs of docs/17-kpis.md with the status live")
+    kpis: list[KpiRow] = Field(description="One row for each KPI of docs/17-kpis.md, in its order: measured, or null with "
+                                           "`unavailableReason`")
     unavailable: str = Field(description="How to read a null value", examples=["a null value means not measured, never zero"])
 
 
@@ -224,10 +272,14 @@ def git_log(who: Identity = Depends(require("reports:read")), c: AppContext = De
 
 
 @router.read("/kpi", summary="Get system KPIs",
-             returns="Each component's memory and CPU against its limit, the database figures and the KPI rows; a "
-                     "figure not measured reads unavailable.",
+             returns="Each component's memory and CPU against its limit with its CPU rate, the database figures, and one "
+                     "row for each KPI of docs/17 with its result against the target; a figure not measured is null.",
              permission="reports:read", response_model=KpiView)
 def kpi(who: Identity = Depends(require("reports:read")), c: AppContext = Depends(ctx)) -> dict:
-    """The KPIs tab's data: each component's cgroup memory and CPU against its limit, the database figures,
-    and the KPI rows cmapi computes from its own tables. A figure that cannot be measured reads unavailable, never 0."""
+    """The KPIs tab's data (#147, #311). `components`: each api and worker process that sampled its own cgroup in the last 90
+    seconds, with its memory and CPU against its limits, and its CPU rate and throttled share between its last two samples, 30
+    seconds apart; `absentComponents` names a component that none reports, and why. `database`: the pool, connections and
+    size. `kpis`: one row for each KPI of docs/17-kpis.md, with its value over its `window` (the delivery KPIs over the 30
+    days of `window`), the number of records behind it, and the value against the target (`result`). A KPI that cmapi does
+    not compute, or that has nothing to measure, has a null value and `unavailableReason`, never 0."""
     return kpi_report(c)

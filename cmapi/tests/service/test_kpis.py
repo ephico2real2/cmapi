@@ -36,20 +36,27 @@ def create(client, keys, name: str, tier: str = "small") -> dict:
     return r.json()
 
 
-def test_each_live_kpi_of_docs_17_is_in_the_response_and_no_other(world):
+def test_each_kpi_of_docs_17_is_in_the_response_and_only_the_live_ones_are_computed(world):
+    """#147: each KPI card of the tab has a field. A KPI that docs/17 marks live is computed; any other is null with its reason."""
     client, ctx, git, kube, validator, keys = world
-    live = {kpi_id for kpi_id, status in documented().items() if status == "live"}
+    documented_ids = documented()
     served = kpis(client, keys)
-    assert live - set(served) == set(), "docs/17 marks these KPIs live, and the API does not serve them"
-    assert set(served) - live == set(), "the API serves these KPIs, and docs/17 does not mark them live"
-    for row in served.values():
-        assert row["unit"] in ("seconds", "ratio") and row["target"] and row["targetStatus"] == "proposed" and row["source"]
+    assert list(served) == list(documented_ids), "the API's KPIs are not docs/17's, in docs/17's order"
+    for kpi_id, row in served.items():
+        assert row["unit"] in ("seconds", "ratio", "count") and row["target"] and row["targetStatus"] == "proposed"
         assert row["name"] in DOC.read_text(), f"docs/17 does not have the name {row['name']}"
+        computed = row["source"] != "not computed by cmapi"
+        assert computed == (documented_ids[kpi_id] == "live"), f"{kpi_id}: docs/17 says {documented_ids[kpi_id]}"
+        if not computed:
+            assert row["value"] is None and row["result"] == "not-measured" and row["unavailableReason"]
 
 
 def test_no_request_means_not_measured_never_zero(world):
     client, ctx, git, kube, validator, keys = world
-    assert {row["value"] for row in kpis(client, keys).values()} == {None}
+    rows = kpis(client, keys)
+    for kpi_id in kpi_mod.DELIVERY:
+        assert rows[kpi_id]["value"] is None and rows[kpi_id]["samples"] == 0, kpi_id
+        assert rows[kpi_id]["result"] == "not-measured" and rows[kpi_id]["unavailableReason"], kpi_id
 
 
 def test_the_formulas_of_the_live_kpis(world):
@@ -66,6 +73,9 @@ def test_the_formulas_of_the_live_kpis(world):
         s.execute(text("UPDATE change_requests SET created_at = finished_at - interval '5 minutes' WHERE request_id = :r"), {"r": auto["requestId"]})
         s.execute(text("UPDATE change_requests SET created_at = finished_at - interval '10 hours', approved_at = finished_at - interval '6 hours' "
                        "WHERE request_id = :r"), {"r": human["requestId"]})
+        # People's decision is the `approved` event (#889): 4 hours after the submit.
+        s.execute(text("UPDATE request_events SET at = (SELECT finished_at - interval '6 hours' FROM change_requests WHERE request_id = :r) "
+                       "WHERE request_id = :r AND event = 'approved'"), {"r": human["requestId"]})
         statuses = dict(s.execute(text("SELECT request_id, status FROM change_requests")).all())
     assert set(statuses.values()) == {"synced"}, statuses
     k = kpis(client, keys)
@@ -74,13 +84,15 @@ def test_the_formulas_of_the_live_kpis(world):
     assert k["approval-turnaround-p50"]["value"] == pytest.approx(14400, abs=1) and k["approval-turnaround-p90"]["value"] == pytest.approx(14400, abs=1)
     assert k["auto-approval-rate"]["value"] == 1.0                    # one request matched a policy, and the policy approved it
     assert k["change-failure-rate"]["value"] == 0.0                   # two merged, none failed
+    assert k["change-failure-rate"]["result"] == "on-target" and k["lead-time-approved-p90"]["result"] == "on-target"
+    assert k["lead-time-auto-p90"]["samples"] == 1 and k["auto-approval-rate"]["result"] == "tracked"
     with ctx.db.session() as s:
         s.execute(text("UPDATE change_requests SET status = 'sync_failed' WHERE request_id = :r"), {"r": human["requestId"]})
         # A request that matched a policy and that a guard stopped: it counts below the line of the auto-approval rate only.
         s.execute(text("UPDATE change_requests SET requirement = requirement || '{\"auto\": null, \"autoFallback\": \"daily-team-cap\"}'::jsonb "
                        "WHERE request_id = :r"), {"r": human["requestId"]})
     k = kpis(client, keys)
-    assert k["change-failure-rate"]["value"] == 0.5
+    assert k["change-failure-rate"]["value"] == 0.5 and k["change-failure-rate"]["result"] == "off-target"
     assert k["auto-approval-rate"]["value"] == 0.5
     assert k["lead-time-approved-p90"]["value"] is None, "a request that is not synced has no lead time"
 
@@ -110,6 +122,51 @@ def test_the_database_figures_are_numbers_and_the_report_needs_its_permission(wo
         assert value is None or isinstance(value, (int, float)), f"database.{name} is {value!r}"
     assert isinstance(body["database"]["sizeBytes"], int) and body["database"]["connectionsMax"] > 0
     assert len(body["components"]) == 1 and body["components"][0]["component"] == "api"
+    assert body["components"][0]["cpuCores"] is None, "one read gives no rate"
+    assert [a["component"] for a in body["absentComponents"]] == ["worker", "capacity"]
     refused = client.get("/api/v1/admin/kpi", headers=auth(keys, "vi", **VIEWER))
     assert refused.status_code == 403 and refused.json()["code"] == "forbidden"
     assert client.get("/api/v1/admin/kpi").status_code == 401
+
+
+def test_the_kpis_cover_the_last_30_days(world):
+    """#311: "30 days · {instance}". A request synced 31 days ago is outside each delivery KPI; one synced now is inside."""
+    client, ctx, git, kube, validator, keys = world
+    old = create(client, keys, "payments-dev")
+    run_jobs(ctx)
+    new = create(client, keys, "ledger-dev")
+    run_jobs(ctx)
+    with ctx.db.session() as s:
+        s.execute(text("UPDATE change_requests SET created_at = now() - interval '31 days 5 minutes', "
+                       "finished_at = now() - interval '31 days', merged_at = now() - interval '31 days', status = 'sync_failed' "
+                       "WHERE request_id = :r"), {"r": old["requestId"]})
+        s.execute(text("UPDATE change_requests SET created_at = finished_at - interval '2 minutes' WHERE request_id = :r"),
+                  {"r": new["requestId"]})
+    body = client.get("/api/v1/admin/kpi", headers=auth(keys, "opal", **OPAL)).json()
+    assert body["window"]["days"] == 30
+    k = {row["id"]: row for row in body["kpis"]}
+    assert k["lead-time-auto-p90"]["samples"] == 1 and k["lead-time-auto-p90"]["value"] == pytest.approx(120, abs=1)
+    assert k["change-failure-rate"]["samples"] == 1 and k["change-failure-rate"]["value"] == 0.0, \
+        "the failure merged 31 days ago is outside the window"
+    assert k["auto-approval-rate"]["samples"] == 1
+
+
+def test_the_approval_turnaround_is_the_wait_for_people_not_for_a_retry(world):
+    """#889: a :retry of a failed request moves approved_at; the turnaround is the time to people's decision."""
+    client, ctx, git, kube, validator, keys = world
+    human = create(client, keys, "ledger-dev", tier="large")
+    assert client.post(f"/api/v1/requests/{human['requestId']}:approve", json={}, headers=auth(keys, "amy", **AMY)).status_code == 200
+    with ctx.db.session() as s:
+        s.execute(text("UPDATE change_requests SET created_at = created_at - interval '1 hour' WHERE request_id = :r"),
+                  {"r": human["requestId"]})
+        s.execute(text("UPDATE request_events SET at = (SELECT created_at + interval '1 hour' FROM change_requests WHERE request_id = :r) "
+                       "WHERE request_id = :r AND event = 'approved'"), {"r": human["requestId"]})
+        # The pull request failed; a day later an operator retries it.
+        s.execute(text("UPDATE change_requests SET status = 'failed' WHERE request_id = :r"), {"r": human["requestId"]})
+        s.execute(text("DELETE FROM jobs WHERE request_id = :r"), {"r": human["requestId"]})
+    assert client.post(f"/api/v1/requests/{human['requestId']}:retry", json={}, headers=auth(keys, "opal", **OPAL)).status_code == 200
+    with ctx.db.session() as s:
+        s.execute(text("UPDATE change_requests SET approved_at = created_at + interval '25 hours' WHERE request_id = :r"),
+                  {"r": human["requestId"]})
+    k = kpis(client, keys)
+    assert k["approval-turnaround-p50"]["value"] == pytest.approx(3600, abs=1), "the retry's time is not approval turnaround"

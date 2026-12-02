@@ -12,8 +12,8 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, ForeignKey, Index, Integer, Numeric, String, Text,
-                        Uuid, func, text)
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, Numeric, String,
+                        Text, Uuid, func, text)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
@@ -412,3 +412,37 @@ class WebhookDeliveryRow(Base):
     outcome: Mapped[str] = mapped_column(String(10), nullable=False)
     request_id: Mapped[str | None] = mapped_column(String(40), ForeignKey("change_requests.request_id"))
     reason: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
+class ComponentSampleRow(Base):
+    """The last two cgroup samples of one process, a component's pod (migration 0016; #147, #311). Each api and worker process
+    writes its own row every core/component_samples.py SAMPLE_SECONDS, moving the sample before it to `previous_*`, so the CPU
+    rate is the change of the cumulative `usage_usec` between the two (docs/01: "rate(usage) / limit is utilisation")."""
+    __tablename__ = "component_samples"
+    __table_args__ = (CheckConstraint("(previous_at IS NULL) = (previous IS NULL)", name="ck_sample_previous"),)
+    component: Mapped[str] = mapped_column(String(20), primary_key=True)
+    pod: Mapped[str] = mapped_column(String(253), primary_key=True)
+    sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    figures: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)       # core/kpi.py cgroup_figures()
+    previous_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    previous: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+
+
+class KpiExportRow(Base):
+    """One KPI of one calendar month (UTC) for one scope: the instance (scope_value ''), a cluster or a team (migration 0016;
+    docs/02, "Worker jobs", kpi_export). Written once by the worker job kpi_export; `samples` is how many records gave the
+    value. A value that could not be measured is NULL, never 0."""
+    __tablename__ = "kpi_exports"
+    __table_args__ = (
+        CheckConstraint("scope IN ('instance', 'cluster', 'team')", name="ck_kpi_export_scope"),
+        CheckConstraint("(scope = 'instance') = (scope_value = '')", name="ck_kpi_export_scope_value"),
+        CheckConstraint("samples >= 0", name="ck_kpi_export_samples"),
+    )
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    kpi_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(10), primary_key=True)
+    scope_value: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(10), nullable=False)
+    samples: Mapped[int] = mapped_column(Integer, nullable=False)
+    exported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

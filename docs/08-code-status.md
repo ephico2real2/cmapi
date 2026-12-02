@@ -47,7 +47,8 @@ This page summarises what the code tree holds today.
 | PostgreSQL store: change requests (one open request per namespace by a partial unique index), events, approvals (one per person per request), a `SKIP LOCKED` jobs queue with leases and a fencing generation, audit, JWKS cache, admin switches | `core/db/`, migrations `0001` to `0004` | Built; migrations run as an initContainer on every pod, serialised by an advisory lock |
 | The write pipeline: authorize, idempotency (key plus body fingerprint), lock, plan, decide; If-Match on changes | `core/pipeline.py`, `plugins/namespaces/router.py` | Built and tested |
 | Requests: list (paged), get, events, approval-status, `:approve`, `:reject`, `:cancel`, `:retry`, `:revert`; decisions serialised by a row lock | `routers/requests.py` | Built and tested |
-| Admin: `prune:confirm`, the auto-approval kill switch, integrations, the plugins, Git log, KPIs | `routers/admin.py`, `core/kpi.py` | Built; KPIs read the database and the pod's cgroup |
+| Admin: `prune:confirm`, the auto-approval kill switch, integrations, the plugins, Git log, KPIs | `routers/admin.py`, `core/kpi.py`, `core/kpi_catalog.py`, `core/component_samples.py` | Built; every KPI of docs/17 over 30 days with its result against the target, 11 of them computed from the database and the watch caches, and each api and worker process's cgroup with a CPU rate between two samples (#147, #311) |
+| Reports: `GET /api/v1/reports/namespaces`, `/reports/quota-efficiency`, `/reports/unmanaged-namespaces`, `/reports/kpis`, and the worker job `kpi_export` | `plugins/reports/router.py`, `core/reports.py`, `core/kpi_export.py`, `jobs/kpi_export.py` | Built (story #27); the decisions are docs/reviews/2026-12-02-rep/README.md |
 | Caller and clusters: `GET /me`, `GET /clusters`, `GET /metadata-keys`, and `POST /clusters/{id}:probe` (permission `operations:run`), which runs the relist checks again on one cluster's last import and returns its diagnostics. It changes no Secret and no cluster resource (#396, #397) | `routers/me.py:22-91` | Built and tested. `docs/04` has a recorded sample of `:probe` from CRC |
 | Tiers, directory, quotas (list, suggest, CSV export) | `plugins/tiers`, `plugins/directory`, `plugins/quotas` | Built |
 | Expiration: `GET /expirations` (paged, filtered by state, env, cluster, team and text), and `:set` and `:makePermanent` beside `:extend`, each with a dry run (#318) | `plugins/expiration/router.py`, `plugins/namespaces/router.py` | Built and tested with fakes (`tests/service/test_expirations.py`). `noticesSent` counts the notices that the worker's `expire_check` records (#263). Every day is the UTC day: the list, the planner and the check share `utc_today()` (`plugins/expiration/rules.py`, #321) |
@@ -149,7 +150,7 @@ against the symlinked reference modules; section 2 is what replaces each stand-i
 
 ## 4. Not built yet
 
-**Service:** config hot reload; `core/kpi.py` beyond the system figures and the seven database KPIs of `database_kpis` (`cmapi/src/cmapi/core/kpi.py:188-228`, `lead-time-auto-p90` to `change-failure-rate`); the metadata
+**Service:** config hot reload; the ten KPIs of docs/17 that are not `live` (each has a row with a null value and its reason, `core/kpi_catalog.py` `NOT_COMPUTED`); showback (Backlog); the metadata
 plugin; `/admin/reload`, `/tiers/{tier}`, the Argo CD webhook (#767; the Git webhook is built, #783); OpenTelemetry (none in the code);
 the overcommit override's backtest, the placement metrics' dashboards and the weekly rebalance report (#21).
 
@@ -158,12 +159,12 @@ directory provider; Argo CD mode proven against a real Argo CD (none has run).
 
 **Endpoints not yet wired:** `GET .../namespaces/{ns}/expiration`; `/tiers/{tier}`,
 `/tiers/{tier}/namespaces`; quota writes other than the namespace PATCH; metadata; service accounts,
-grants, SCC grants, SA tokens; cluster import endpoint; `GET /api/v1/clusters/{clusterId}/capacity/history` and the fleet history and forecast; the adoption scan and
-the unmanaged-namespaces report (the adoption of one namespace is built: `cmapi/src/cmapi/plugins/adoption/router.py`, story #26);
-reports, operations; admin reload.
+grants, SCC grants, SA tokens; cluster import endpoint; `GET /api/v1/clusters/{clusterId}/capacity/history` and the fleet history and forecast; the adoption scan
+(the adoption of one namespace is built: `cmapi/src/cmapi/plugins/adoption/router.py`, story #26); the drift report and showback;
+operations; admin reload.
 
 **Worker jobs:** `reservation_expiry` (an expired hold stops counting at once, and the next hold on its cluster marks it released, #62), `policy_report_sweep`, `import_clusters` (the
-registry relists instead), `reconcile`, `kpi_export`, `outbox_publish`, `operations`.
+registry relists instead), `reconcile`, `outbox_publish`, `operations`.
 
 **cmapi-capacity:** the separate service, its remote mode and its gateway forwarding. Its snapshot job runs in the worker
 (embedded mode, #21), and so does the usage sweep (#310).

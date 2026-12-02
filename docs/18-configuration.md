@@ -1182,6 +1182,7 @@ environments:
 | `CMAPI_LOG_LEVEL` | `INFO` | The log level of the api and the worker. `cmapi-migrate` does not read it: it logs at `INFO`, so its result event is always written (docs/12, section 4) |
 | `CMAPI_BIND_PORT`, `CMAPI_METRICS_PORT` | `8080`, `9090` | The ports of the API and of the metrics |
 | `CMAPI_WORKER_POLL_SECONDS` | `2.0` | How often the worker looks for a due job |
+| `CMAPI_COMPONENT_SAMPLE_SECONDS` | `30` | How often each API and worker process writes its own cgroup figures to `component_samples`, which `GET /api/v1/admin/kpi` reads for every component and its CPU rate (#147, #311). `0` turns the sampling off: the KPIs tab then shows the answering process only, with no rate |
 | `CMAPI_WORKER_ID` | The host name | The name of the worker in a lease |
 | `CMAPI_VALIDATOR_CONCURRENCY`, `CMAPI_VALIDATOR_QUEUE`, `CMAPI_VALIDATOR_WAIT_SECONDS` | `1`, `4`, `15` | The slots of the policy check in each process: how many plans run kubeconform and Kyverno at once, how many wait, and for how long, before 503 `validator-busy` with `Retry-After` (#708). A value out of range stops the start. See "The validator's slots" |
 | `CMAPI_KYVERNO_VERSION` | None | When set and a served environment runs Kyverno, the `kyverno` binary must be exactly this version (the whole `Version:` line of `kyverno version`, #395, #412), or cmapi does not start (`core/validate/__init__.py`). `GET /api/v1/admin/integrations` reports it as `policy.kyvernoVersion` (`core/policy.py`, `view`). The image sets it from `KYVERNO_VERSION` in `cmapi/Containerfile` (#390) |

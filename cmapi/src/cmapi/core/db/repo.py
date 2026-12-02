@@ -68,6 +68,8 @@ REBUILT_REQUESTER = ChangeRequestRow.plan[("rebuilt", "requester")].astext
 
 # What next_id writes: req-YYYYMMDD-NNNN, the number growing past four digits, up to the 40 characters request_id holds.
 REQUEST_ID = re.compile(r"req-([0-9]{8})-([0-9]{4,27})")
+# The events that decide a request's approval (core/lifecycle.py): people's, a policy's at the submit, and a rejection.
+DECISION_EVENTS = (E.APPROVED.value, E.PLAN_AUTO_APPROVED.value, E.REJECTED.value)
 
 
 class RequestRepo:
@@ -108,8 +110,10 @@ class RequestRepo:
 
     def list(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
              requested_by: str | None = None, envs: Iterable[str] | None = None, open_: bool | None = None,
-             limit: int = 5000) -> list[ChangeRequestRow]:
+             request_ids: Iterable[str] | None = None, limit: int = 5000) -> list[ChangeRequestRow]:
         q = select(ChangeRequestRow)
+        if request_ids is not None:
+            q = q.where(ChangeRequestRow.request_id.in_(list(request_ids)))
         if open_ is not None:           # open: a state that still holds the namespace's lock (OPEN_STATES); closed: every other state
             q = q.where(ChangeRequestRow.status.in_(OPEN_STATES) if open_ else ChangeRequestRow.status.not_in(OPEN_STATES))
         if status:
@@ -124,6 +128,15 @@ class RequestRepo:
             q = q.where(ChangeRequestRow.env.in_(list(envs)))
         # the plan holds every rendered file: load it only for the rows a page actually shows
         return list(self.s.scalars(q.options(defer(ChangeRequestRow.plan)).order_by(ChangeRequestRow.created_at.desc()).limit(limit)))
+
+    def decisions_since(self, since: datetime) -> dict[str, datetime]:
+        """Each request whose approval decision was made at or after `since`, with its time: people's approval (the `approved`
+        event, written once when :approve meets the count), a policy's at the submit (`plan_auto_approved`), or a rejection.
+        A :retry that moves a failed request to approved again writes `retry`, not a decision (#304)."""
+        q = (select(RequestEventRow.request_id, func.min(RequestEventRow.at))
+             .where(RequestEventRow.event.in_(DECISION_EVENTS), RequestEventRow.at >= since)
+             .group_by(RequestEventRow.request_id))
+        return dict(self.s.execute(q).all())
 
     def open_for(self, cluster_id: str, namespace: str) -> ChangeRequestRow | None:
         return self.s.scalars(select(ChangeRequestRow).where(ChangeRequestRow.cluster_id == cluster_id,

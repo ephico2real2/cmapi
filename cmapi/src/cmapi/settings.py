@@ -71,6 +71,10 @@ class Settings(BaseSettings):
     bind_port: int = 8080
     metrics_port: int = 9090
     worker_poll_seconds: float = 2.0
+    # How often each api and worker process writes its own cgroup sample for GET /api/v1/admin/kpi (#147, #311;
+    # core/component_samples.py). 0 turns the sampler off: the KPIs tab then shows the answering process only, with no rate.
+    component_sample_seconds: float = Field(default=30.0, ge=0, description="Seconds between this process's cgroup samples; "
+                                            "0 turns them off")
     worker_id: str = Field(default="", description="Pod name; defaults to the hostname")
 
     # The validator's slots (#708; core/validate, ValidatorSlots): one kyverno apply peaked at 151 to 158 MiB RSS and used

@@ -206,7 +206,7 @@ by step, heads `src/portal/AdoptView.tsx`. Its calls are `GET .../adoption/candi
 |---|---|
 | The list is `GET /api/v1/requests?status=pending_approval&approver=me` | docs/diagrams/portal-architecture/README.md, row 23 |
 | No "Live usage" table and no "How approvers were told" | The API has neither |
-| No "Recently decided" card | The API has no filter for it (#304) |
+| "Recently decided" is `GET /api/v1/requests?decidedSince=7d&limit=10`: each row is the request's ID, then "{namespace} {action} · {auto: policy, approved by …, or rejected by …} · {where it is now}", "you" for the person; "No request was decided in the last 7 days." when there is none | Built by #304: the mockup's card, from the API's decisions (the `approved`, `plan_auto_approved` or `rejected` event) of the last week, newest first. The mockup shortens the ID ("req-…81bd"); the page shows it whole, as the other tabs do |
 | "Your eligibility" shows the person's roles that grant `requests:approve`, and whether they opened the request | Group membership is decided by the API: `approver=me` lists only what the person's groups can approve |
 | Approve stays on for the person's own request, and the API's refusal shows ("Refused: self-approval") | The API decides who may approve (docs/14). The page does not compute a permission |
 | A decision stays on its card, with the mockup's callout, until the tab is left | The mockup's behaviour. The list is read again when the tab opens next |
@@ -247,17 +247,18 @@ and `verdictDay` from the latest daily sweep, the facets `quota-tight`, `oversiz
 
 ### Where the portal's KPIs tab differs from the mockup
 
-`GET /api/v1/admin/kpi` gives the figures of the process that answered, the database and the live KPIs of
-`docs/17-kpis.md`. #147 and #311 list what it does not give yet.
+`GET /api/v1/admin/kpi` gives each api and worker process that sampled itself, with its CPU rate between its last two samples,
+the database, and every KPI of `docs/17-kpis.md` over the last 30 days with its result against the target. #147 and #311 built
+them; what is left is listed here.
 
 | Difference | Why |
 |---|---|
-| One component card, the process that answered (`cmapi-api`), not three | `components` has one entry (#147) |
-| CPU, Event-loop lag p99, Volume, Volume trend and Last backup read "unavailable" | The API gives CPU time since the start, not a rate, and no lag, volume or backup (#311). "unavailable" is the mockup's word for a figure that nothing reports |
-| A component's line is its CPU time since the container started, its CPU limit and when it was measured, not replicas, restarts and OOM kills | The API has no replica, restart or OOM figure (#311) |
-| Throttling is the share of periods since the container started | `cpuThrottledPeriods` and `cpuPeriods` count from the start (#311) |
-| The KPI cards are the API's live KPIs, in its order, with "target proposed" (or "agreed") for the status | `KpiRow` has no result against the target, and the page does not parse the target text (#311) |
-| No "30 days ·" in the heading, and the lede says the KPIs come from cmapi's database | The KPIs have no window (#311) |
+| One component card for each process that reports (`cmapi-api`, `cmapi-worker`, one per pod), and a `cmapi-capacity` card whose figures read "unavailable", with the API's reason (its jobs run in the worker) | `components` and `absentComponents` (#147). cmapi-capacity is not a process of this build |
+| A component's line is its pod, the seconds the rates cover ("rates over the last 30 s", or "one sample, no rate yet") and when it was measured, not replicas, restarts and OOM kills | The API has no replica, restart or OOM figure: docs/17 moved restarts and OOM kills to the alert `CmapiPodRestarting` |
+| Event-loop lag p99, Volume, Volume trend and Last backup read "unavailable" | No code measures them (docs/17: the event loop is an alert, and the volume and the backup come from outside cmapi). "unavailable" is the mockup's word for a figure that nothing reports |
+| The KPI cards are every KPI of docs/17, in its order, the p50 and p90 of the approval turnaround on two cards. The pill is the API's `result` in the mockup's words; a KPI not measured reads "unavailable" with the pill "tracked", as the mockup's "Backup freshness" does, and the API's reason under it ("Unavailable: …") | `kpis` has one row for each KPI, measured or not (#147), and the result against the target (#311). The reason says what would measure it |
+| "Target: … (proposed)" | docs/17: no target is agreed yet; `targetStatus` says so |
+| The lede names each component's memory, CPU and throttling, not the event loop, and "the service KPIs over the last 30 days", not "from the recording rules" | cmapi computes the KPIs from its database and the watch caches; no event loop is measured |
 | The database's size is one figure, "Size", with the WAL; "Pools" is the answering process's pool | `sizeBytes` is the whole database, and the pool is the process's own |
 | The database footnote says the figures are measured when the page asks | The API reads them on each call; no worker measures them every 30 s |
 | No Dashboards card | No PersesDashboard ships in `deploy/` yet, and docs/17 says the dashboards are not proven on a cluster |

@@ -40,7 +40,8 @@ from cmapi.core.docs import PROBLEMS, URL_VARIABLE, InstanceFacts, api_routes, b
 from cmapi.core.errors import Problem, type_base
 from cmapi.core.etag import etag_of, not_modified
 from cmapi.core.http_settings import too_large
-from cmapi.core.kpi import register_collectors
+from cmapi.core.component_samples import Sampler
+from cmapi.core.kpi import cgroup_figures, register_collectors
 from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import configure_logging, instrument, log, start_metrics
@@ -269,7 +270,13 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                  commit=os.environ.get("CMAPI_GIT_COMMIT", "unknown"), clusters=ctx.registry.status_map(),
                  plugins=list(ctx.cfg.plugins.enabled), plugins_file=ctx.cfg.plugins.configured)
         check_client_owners(ctx)
+        sampler = Sampler(ctx.db, s.component, cgroup_figures, s.component_sample_seconds) \
+            if s.component_sample_seconds > 0 else None
+        if sampler is not None:
+            sampler.start()
         yield
+        if sampler is not None:
+            sampler.stop()
         ctx.shutdown()
 
     docs_cfg = (ctx.cfg.raw_instance["instance"].get("docs") or {})
