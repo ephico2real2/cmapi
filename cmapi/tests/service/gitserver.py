@@ -259,6 +259,11 @@ def sshd(root: Path) -> Iterator[dict[str, object]]:
 
 # --------------------------------------------------------------------------- a stub of GitHub's PR API over a real bare repository
 
+def _now() -> str:
+    """A time as GitHub's REST API writes one, "YYYY-MM-DDTHH:MM:SSZ" (ISO 8601, UTC, to the second)."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _actions_page(request, key, items):
     import httpx
 
@@ -291,7 +296,11 @@ class StubGitHub:
     PATCH /pulls/{n} changes an open PR's base ("base: The name of the branch you want your changes pulled into", REST docs,
     Update a pull request, fetched 2026-12-01), and the merge lands on the PR's base at that moment, since PUT .../merge names
     none (#818, #827 item 3). merge_hook runs before the base is read, so it can be a person who changes the base between
-    cmapi's read of the PR and its merge."""
+    cmapi's read of the PR and its merge.
+
+    GET /pulls lists by state, "Either open, closed, or all to filter by state. Default: open", sorted by created_at, newest
+    first by default ("Default: desc when sort is created or sort is not specified"), in pages with a Link header (REST docs,
+    List pull requests, fetched 2026-12-02). Each PR's created_at is the time the stub opened it; a test may set it (#855)."""
 
     WORKFLOW = {"ci/kubeconform": "success", "ci/kyverno": "success"}
 
@@ -307,7 +316,8 @@ class StubGitHub:
         self.comments: list[tuple[int, str]] = []
         self.requests: list[tuple[str, str]] = []
         self.merge_hook = None
-        # A named call fails: "once", "always", or "after" (it does the work, then answers 502). Keys: pr_open, merge, pr_state.
+        # A named call fails: "once", "always", or "after" (it does the work, then answers 502). Keys: pr_open, merge, pr_state,
+        # pr_list (GET /pulls) and matching_refs.
         self.fail: dict[str, str] = {}
         self.opened = 0
         self.one_pr_per_head = False
@@ -339,7 +349,7 @@ class StubGitHub:
         """An open PR from ref into base that a person opened, not the adapter: it is not counted in self.opened."""
         n = next(self._numbers)
         self.prs[n] = {"ref": ref, "base": base, "state": "open", "merged": False, "sha": self.head(ref), "title": "a person's",
-                       "body": body}
+                       "body": body, "created_at": _now()}
         return n
 
     def finish(self, sha: str, name: str, conclusion: str) -> None:
@@ -352,7 +362,7 @@ class StubGitHub:
         head = self.head(p["ref"]) or p["sha"]
         return {"number": n, "html_url": f"https://github.test/{self.repo[7:]}/pull/{n}", "state": p["state"], "merged": p["merged"],
                 "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head, "repo": {"full_name": self.repo[7:]}},
-                "base": {"ref": p.get("base", "main")}, "body": p.get("body")}
+                "base": {"ref": p.get("base", "main")}, "body": p.get("body"), "created_at": p["created_at"]}
 
     def _failing(self, name: str):
         import httpx
@@ -379,10 +389,21 @@ class StubGitHub:
         if "check-runs" in path or "check-suites" in path:
             raise AssertionError("the adapter must never call the Checks API (BUG-69)")
         if path == "/pulls" and request.method == "GET":
-            want, base = request.url.params.get("head"), request.url.params.get("base")
-            return httpx.Response(200, json=[self._pr(n) for n, p in self.prs.items()
-                                             if p["state"] == "open" and (want is None or f"{self.owner}:{p['ref']}" == want)
-                                             and (base is None or p.get("base", "main") == base)])
+            if (failed := self._failing("pr_list")) is not None:
+                return failed
+            params = request.url.params
+            want, base, state = params.get("head"), params.get("base"), params.get("state", "open")
+            assert params.get("sort", "created") == "created", "the stub sorts by created_at alone"
+            found = [self._pr(n) for n, p in self.prs.items()
+                     if state in ("all", p["state"]) and (want is None or f"{self.owner}:{p['ref']}" == want)
+                     and (base is None or p.get("base", "main") == base)]
+            # Newest first by default; the PR number breaks a tie of created_at, which GitHub gives to the second.
+            found.sort(key=lambda pr: (pr["created_at"], pr["number"]), reverse=params.get("direction", "desc") == "desc")
+            page, size = int(params.get("page", 1)), min(100, int(params.get("per_page", 30)))
+            headers = {}
+            if page * size < len(found):
+                headers["Link"] = f'<{request.url.copy_set_param("page", str(page + 1))}>; rel="next"'
+            return httpx.Response(200, json=found[(page - 1) * size:page * size], headers=headers)
         if path == "/pulls" and request.method == "POST":
             if (failed := self._failing("pr_open")) is not None:
                 return failed
@@ -394,7 +415,7 @@ class StubGitHub:
             n = next(self._numbers)
             self.opened += 1
             self.prs[n] = {"ref": body["head"], "base": body["base"], "state": "open", "merged": False, "sha": self.head(body["head"]),
-                           "title": body["title"], "body": body.get("body")}
+                           "title": body["title"], "body": body.get("body"), "created_at": _now()}
             if self.workflow is not None:          # on: pull_request (opened)
                 self.run_workflow(n, self.prs[n]["sha"], self.workflow)
             if self.fail.get("pr_open") == "after":

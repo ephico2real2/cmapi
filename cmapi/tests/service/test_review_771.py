@@ -39,7 +39,8 @@ def test_team_expiry_delete_counts_prior_auto_approvals():
     pipe = Pipeline.__new__(Pipeline)
     pipe.cfg = SimpleNamespace(name="nonprod", allowed_environments={"dev"}, approvals=rules)
     pipe.auto_paused = lambda session: False
-    pipe.git = Mock(list_branches=Mock(return_value={}))        # the submit numbers past the bot branches (#797)
+    # The submit numbers past the bot branches (#797) and the day's PRs (#855).
+    pipe.git = Mock(list_branches=Mock(return_value={}), pr_branches=Mock(return_value=set()))
     plan = Plan("CRC", "ns", "dev", "delete", "namespaces", None, {}, {}, {}, rules.decide(facts),
                 CapacityResult("fits", True, None, {}), facts, Mock(), [], "head", reason="expired")
     assert plan.requirement.auto == "auto:expired-namespace"

@@ -185,6 +185,31 @@ def is_commit_id(ref: str, lengths: tuple[int, ...] = (40,)) -> bool:
     return len(ref) in lengths and all(c in "0123456789abcdef" for c in ref)
 
 
+def heads_created_since(prs: Iterable[Any], prefix: str, since: datetime, operation: str) -> set[str]:
+    """The head branch under prefix of each PR of a host's list, newest first by created_at, down to the first PR created before
+    since: the iteration stops there, so a lazy list asks for no page past it (#855). The stop is sound only on a list that is
+    newest first, so a PR newer than the one before it is GitUnavailable, as is an entry that is not a PR with a head branch and
+    a time: a submit numbers past what this returns, and a short list read as complete could give a lost request's ID again."""
+    heads: set[str] = set()
+    newest: datetime | None = None
+    for entry in prs:
+        try:
+            created = datetime.fromisoformat(entry["created_at"])
+            ref = entry["head"]["ref"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GitUnavailable(f"{operation}: an entry of the list is not a PR ({type(exc).__name__})") from None
+        if not isinstance(ref, str) or created.tzinfo is None:
+            raise GitUnavailable(f"{operation}: an entry of the list is not a PR (a head branch and a time with its zone)")
+        if newest is not None and created > newest:
+            raise GitUnavailable(f"{operation}: the list is not newest first ({created.isoformat()} after {newest.isoformat()})")
+        if created < since:
+            break
+        newest = created
+        if ref.startswith(prefix):
+            heads.add(ref)
+    return heads
+
+
 def credential_values(token: str | None, basic_auth: tuple[str, str] | None) -> tuple[str, ...]:
     """Each value of the bot's credential that a host could echo: the token, and with Basic auth the password and the header's
     value as httpx sends it, base64 of user:password in UTF-8 (RFC 7617)."""
@@ -352,6 +377,13 @@ class HostGitProvider:
 
     def list_branches(self, prefix: str) -> dict[str, str]:
         """{branch: sha} of the host's branches under prefix, for git_reconcile."""
+        raise NotImplementedError
+
+    def pr_branches(self, prefix: str, since: datetime) -> set[str]:
+        """The head branch under prefix of each PR, open, closed or merged, that the host created at or after since: one page of
+        the host's PR list, newest first, on a day of up to a page of PRs (heads_created_since). A merged request's branch is
+        deleted after the merge, and its PR is then what names its ID besides main's merge commit (Pipeline.ids_in_git, #855).
+        GitUnavailable when the host cannot give the list."""
         raise NotImplementedError
 
     def request_of(self, sha: str) -> str | None:
