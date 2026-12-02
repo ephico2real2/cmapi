@@ -150,6 +150,28 @@ def test_each_instance_config_loads(instance):
     assert cfg.tiers.environments() == sorted(INSTANCES[instance])
 
 
+def with_legacy_token_type(tmp_path, value):
+    for f in (EX / "instances" / "nonprod").iterdir():
+        (tmp_path / f.name).write_text(f.read_text())
+    doc = yaml.safe_load((tmp_path / "instance.yaml").read_text())
+    doc["instance"]["auth"]["acceptLegacyTokenType"] = value
+    (tmp_path / "instance.yaml").write_text(yaml.safe_dump(doc))
+    return load_instance(tmp_path, EX / "cluster-configs/policies/metadata-keys.yaml")
+
+
+@pytest.mark.parametrize("value", ["false", "no", 0, None], ids=["quoted-false", "quoted-no", "zero", "null"])
+def test_the_legacy_token_setting_is_a_yaml_boolean_or_the_start_stops(tmp_path, value):
+    """Its readers take bool() of the value (core/context.py, examples/local/app.py), so before the check the quoted
+    "false" loaded and turned the legacy token form on (the review of #809). Only true and false start."""
+    with pytest.raises(ConfigError, match=r"auth\.acceptLegacyTokenType must be true or false"):
+        with_legacy_token_type(tmp_path, value)
+
+
+@pytest.mark.parametrize("value", [True, False])
+def test_the_legacy_token_setting_loads_as_a_boolean(tmp_path, value):
+    assert with_legacy_token_type(tmp_path, value).raw_instance["instance"]["auth"]["acceptLegacyTokenType"] is value
+
+
 def test_cross_file_check_catches_unknown_tier(tmp_path):
     src = EX / "instances" / "nonprod"
     for f in src.iterdir():

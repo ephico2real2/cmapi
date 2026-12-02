@@ -172,6 +172,14 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
     problems.extend(tls_problems)
     max_request_body_bytes, http_problems = parse_http(me.get("http"))
     problems.extend(http_problems)
+    # Its readers take bool() of it (core/context.py, examples/local/app.py), and bool("false") is True: a quoted value would
+    # turn the legacy token form on. So the start takes a YAML boolean only (the review of #809).
+    auth = me.get("auth", {})
+    if not isinstance(auth, Mapping):
+        problems.append("instance.yaml: auth must be a mapping")
+    elif not isinstance(auth.get("acceptLegacyTokenType", False), bool):
+        problems.append(f"instance.yaml: auth.acceptLegacyTokenType must be true or false, unquoted, "
+                        f"not {auth['acceptLegacyTokenType']!r}")
     http = me.get("http")
     rate_limits, rate_problems = parse_rate_limits(http.get("rateLimits") if isinstance(http, Mapping) else None)
     problems.extend(rate_problems)
