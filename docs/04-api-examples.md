@@ -2311,7 +2311,7 @@ The answer was 200 (`application/json`, `etag: "20a376b5c9bd8b7ba9521ec1d01be3fd
 `body.notMeasured` has 4 items in the run. The first is shown.
 `body.targets` has 2 items in the run. The first is shown.
 
-### Forecast when each group of clusters reaches its commitment targets
+### Get the capacity forecast by group
 
 `GET /api/v1/capacity/forecast`
 

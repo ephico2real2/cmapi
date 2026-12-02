@@ -224,7 +224,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Forecast when each group of clusters reaches its commitment targets
+         * Get the capacity forecast by group
          * @description docs/02: "Days until each group's commitment crosses its target, from a 90-day trend", and "fits a linear trend to 90
          *     days of capacity_snapshots for quota committed and requested ... It returns insufficient-history until 30 days of
          *     snapshots exist." Each group's daily commitment (summed committed ÷ summed limit) over the last 90 days is fitted by

@@ -127,16 +127,18 @@ def differences(a: Any, b: Any, path: str = "") -> list[str]:
 
 REQUEST_ID = re.compile(r"req-\d{8}-\d{4}")
 OPERATION_ID = re.compile(r"op-\d{8}-[0-9a-f]{8}")
+RECOMMENDATION_ID = re.compile(r"(?<=/recommendations/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def fixed(sample: dict[str, Any]) -> dict[str, Any]:
     """What a sample must keep exactly from one run to the next (#183): the method, the path, the status, the media type and,
     for a problem, its type, title, status and code, and for a create's dry run its metadata: each final value with its source,
     the same at each run (#479, R9). A request ID in the path has the date and a counter, and an operation ID the date and a
-    random part (#26), so each is made neutral.
+    random part (#26), and a recommendation ID is a random UUID (#29), so each is made neutral.
     The other values differ at each run (IDs, times, etags, cursors) and are held by their shape only."""
     request, response = sample["request"], sample["response"]
-    out = {"method": request["method"], "path": OPERATION_ID.sub("op-<id>", REQUEST_ID.sub("req-<id>", request["path"])),
+    path = RECOMMENDATION_ID.sub("<id>", OPERATION_ID.sub("op-<id>", REQUEST_ID.sub("req-<id>", request["path"])))
+    out = {"method": request["method"], "path": path,
            "status": response["status"], "contentType": response["contentType"]}
     if request["method"] == "POST" and request["path"].endswith("/namespaces?dryRun=true") and response["status"] == 200:
         out["metadata"] = response["body"]["metadata"]

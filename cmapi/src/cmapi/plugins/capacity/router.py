@@ -547,7 +547,7 @@ def _fleet_resource(resource: str, f: dict[str, Any] | None) -> dict[str, Any] |
     return history.api_resource(resource, f)
 
 
-@router.read("/capacity/forecast", summary="Forecast when each group of clusters reaches its commitment targets",
+@router.read("/capacity/forecast", summary="Get the capacity forecast by group",
              returns="Per group and resource: the 90-day trend of its commitment and the days until it reaches its targets.",
              permission="capacity:read", response_model=CapacityForecast,
              problems=["validation-failed", "environment-not-served", "environment-forbidden", "cluster-not-found"])

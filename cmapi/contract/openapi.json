@@ -15849,7 +15849,7 @@
             "keycloak": []
           }
         ],
-        "summary": "Forecast when each group of clusters reaches its commitment targets",
+        "summary": "Get the capacity forecast by group",
         "tags": [
           "capacity"
         ],
