@@ -145,3 +145,122 @@ def test_the_api_process_lists_the_bot_branches_through_rest(tmp_path):
     host.fail["matching_refs"] = "once"
     with pytest.raises(GitUnavailable):
         gh.list_branches("cmapi/")
+
+
+# --------------------------------------------------------------------------- the review: what cleanup does after the refusal
+
+
+def run_job(w, kind: str, request_id: str | None = None) -> None:
+    """One run of git_reconcile, with no grace period, or of git_cleanup for a request, as the worker runs it."""
+    import importlib
+
+    from cmapi.core.db.repo import JobRepo
+
+    handler = importlib.import_module(f"cmapi.jobs.{kind}")
+    grace = getattr(handler, "GRACE_SECONDS", None)
+    if grace is not None:
+        handler.GRACE_SECONDS = -1
+    try:
+        with w.ctx.db.session() as s:
+            getattr(handler, kind)(w.ctx, s, JobRepo(s).enqueue(kind, request_id=request_id, cluster_id="CRC" if request_id else None))
+    finally:
+        if grace is not None:
+            handler.GRACE_SECONDS = grace
+
+
+@pytest.mark.parametrize("kind", ["git_reconcile", "git_cleanup"])
+def test_the_lost_branch_that_push_branch_refused_is_still_there_after_cleanup(layer, kind):  # noqa: F811
+    """The second line again, one step later. The request that was given the lost request's ID fails at push_branch, so its
+    row is final, has no PR, and names the ID that the lost branch's trailer names. git_reconcile closed the lost PR and
+    deleted the lost branch as that row's leftovers on its next pass, and git_cleanup deleted the branch: "cmapi's for this
+    request" was the request ID alone. It is the request ID and the plan hash, as in push_branch."""
+    w = layer
+    lost = in_pr_open(w)
+    branch, head, pr = lost["pr"]["branch"], lost["pr"]["head"], lost["pr"]["number"]
+    restore_without(w, lost["rid"])
+    bare = ["--git-dir", str(w.bare)]
+    git(*bare, "update-ref", "-d", f"refs/heads/{branch}", cwd=w.bare, home=w.tmp)
+    rid = w.create({**NS, "labels": {**NS["labels"], "cmapi.net/cost-center": "cc-5520"}})
+    assert rid == lost["rid"]
+    git(*bare, "update-ref", f"refs/heads/{branch}", head, cwd=w.bare, home=w.tmp)
+    drive(w.ctx, limit=8)
+    assert w.view(rid)["status"] == "failed" and pr_of(w, rid) is None
+
+    run_job(w, kind, rid if kind == "git_cleanup" else None)
+    assert w.host.head(branch) == head, "the lost request's branch is deleted"
+    assert w.host.prs[pr]["state"] == "open", "the lost request's PR is closed"
+
+
+@pytest.mark.parametrize("status, recorded_pr", [(S.SYNCED.value, None), (S.PR_OPEN.value, {"number": 99, "head": "b" * 40})])
+def test_git_reconcile_leaves_the_lost_branch_whose_id_a_request_on_another_cluster_holds(layer, status, recorded_pr):  # noqa: F811
+    """The same late push, with the next submit for another cluster: its branch is cmapi/<other>/<id>, so push_branch never
+    meets the lost branch and never refuses. git_reconcile finds a row by the request ID alone: it closed the lost PR as a
+    duplicate of the row's PR, and once the row was final it closed the PR and deleted the branch."""
+    w = layer
+    lost = in_pr_open(w)
+    branch, head, pr = lost["pr"]["branch"], lost["pr"]["head"], lost["pr"]["number"]
+    with w.ctx.db.session() as s:
+        # The row that holds the ID now is another request's: another cluster, so another plan, and its own PR or none.
+        taken = s.get(ChangeRequestRow, lost["rid"])
+        taken.cluster_id, taken.plan_hash, taken.pr, taken.status = "OTHER", "a" * 64, recorded_pr, status
+
+    run_job(w, "git_reconcile")
+    assert w.host.prs[pr]["state"] == "open", "the lost request's PR is closed"
+    assert w.host.head(branch) == head, "the lost request's branch is deleted"
+
+
+def test_git_cleanup_still_deletes_the_branch_of_this_requests_own_attempt(layer):  # noqa: F811
+    """Control: a request that failed after its branch was pushed, with no PR recorded. The head's trailers name this request
+    and this plan, so the branch is still deleted."""
+    w = layer
+    lost = in_pr_open(w)
+    with w.ctx.db.session() as s:
+        row = s.get(ChangeRequestRow, lost["rid"])
+        row.pr, row.status = None, S.FAILED.value
+    run_job(w, "git_cleanup", lost["rid"])
+    assert w.host.head(lost["pr"]["branch"]) is None
+
+
+# --------------------------------------------------------------------------- the review: a 200 that is not the list
+
+
+@pytest.mark.parametrize("body", [b"{}", b'{"message": "Moved"}', b"[{}]", b'["refs/heads/cmapi/CRC/req-1"]', b"not json"])
+def test_a_200_that_is_not_the_list_of_references_is_git_unavailable_never_an_empty_list(body):
+    """An object read as a list has no entries, and a submit would number from "no branches"."""
+    gh = GitHubProvider(API, "o/r", TOKEN)
+    gh._client.close()
+    with httpx.Client(base_url=API, transport=httpx.MockTransport(lambda request: httpx.Response(200, content=body))) as gh._client:
+        with pytest.raises(GitUnavailable):
+            gh.list_branches("cmapi/")
+
+
+def test_a_submit_is_refused_when_the_branch_list_is_a_200_that_is_not_a_list(layer, monkeypatch):  # noqa: F811
+    w = layer
+    rest = GitHubProvider(API, "o/r", TOKEN)                    # as the API process: no Git layer, so the REST list
+    rest._client.close()
+    with httpx.Client(base_url=API, transport=httpx.MockTransport(lambda request: httpx.Response(200, json={}))) as rest._client:
+        monkeypatch.setattr(w.ctx.git, "list_branches", rest.list_branches)
+        r = w.client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(w.keys, "ola", **OLA))
+    assert r.status_code == 502 and r.json()["code"] == "git-unavailable", r.text
+    with w.ctx.db.session() as s:
+        assert s.execute(text("select count(*) from change_requests")).scalar() == 0
+
+
+# --------------------------------------------------------------------------- the review: controls that pass before and after
+
+
+def test_no_request_id_is_given_past_the_27_digits(fresh_db):
+    with fresh_db.session() as s:
+        with pytest.raises(RuntimeError, match="no request ID is left"):
+            RequestRepo(s).next_id(DAY, in_git=["req-20991231-" + "9" * 27])
+
+
+def test_the_worker_counts_a_branch_of_an_unregistered_cluster_and_of_the_older_layout(layer):  # noqa: F811
+    """Through ls-remote, whose `*` also matches a `/`: cmapi/<cluster>/<namespace>/<requestId>, the layout before #286."""
+    from cmapi.core.db.repo import utcnow
+
+    w = layer
+    day = utcnow().strftime("%Y%m%d")
+    git("--git-dir", str(w.bare), "update-ref", f"refs/heads/cmapi/unregistered/old-namespace/req-{day}-0042", "refs/heads/main",
+        cwd=w.bare, home=w.tmp)
+    assert number(w.create()) == 43

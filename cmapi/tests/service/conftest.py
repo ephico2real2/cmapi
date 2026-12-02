@@ -274,6 +274,11 @@ class FakeGit(HostGitProvider):
         branch = next((b for b, h in self.heads.items() if h == sha and b in self.branches), None)
         return (self.owners.get(branch) or (None,))[0]
 
+    def attempt_of(self, sha):
+        branch = next((b for b, h in self.heads.items() if h == sha and b in self.branches), None)
+        owner = self.owners.get(branch)
+        return tuple(owner) if owner else None
+
     def pr_status(self, pr):
         self._check()
         p = self.prs[pr.number]

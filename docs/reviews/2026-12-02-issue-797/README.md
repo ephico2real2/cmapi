@@ -123,3 +123,21 @@ with the change (`after.txt`):
 
 Not tested: the real GitHub API (the stub answers as the documentation describes), a real Gitea, and the restore of a real
 PostgreSQL backup (a restore is simulated by deleting the rows, as in #762's tests). Not run on CRC or kind.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (3 High, 2 Medium; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`). The coordinator read every production hunk of `final.diff` (`attempt_of` and `of_another_plan` on the
+providers; `git_cleanup` and `git_reconcile` keep a lost request's branch and PRs; a branch list that is not a list is 502),
+applied it with `patch -p1 -F0` and found the eight files byte-identical to reviewer 2's tree (`cmp`).
+
+| R1 finding | Ruling |
+|---|---|
+| High: a late push after the branch list is read; reserve a ref per ID | Window narrowed to Low (only a worker already past its fence at the restore; each Git command is capped at 120 s). Reservation refs rejected as over-build: a permanent branch per request fires GitHub's `create` event and CI on every submit, and makes the API write to Git |
+| High: cleanup destroys the lost branch after `BranchRefused` | Accepted as Medium, narrowed: this PR's gap (measured on head: both jobs deleted it). Fixed, and the cross-cluster case reviewer 1 missed too |
+| Medium: a malformed 200 read as an empty list | Accepted (measured on head: 202 and request 0001); moved into the providers |
+| High: Gitea deletes a moved head; Medium: a Gitea PR outlives its branch | Predate this PR; filed in #856 |
+
+Filed: #855 (Medium: the ID of a lost request with no branch is given again; its merged commit still names it) and #856 (Low items).
+Reviewer 2's runs: `test_next_id_797.py` head 6, final 19 passed (13 new tests fail on head's source); `test_gitea_review.py` head
+9, final 12; `test_reconcile_rebuild_762.py` 24, `test_git_layer.py` 89, `test_second_pass.py` 29, `test_flow.py` 20.

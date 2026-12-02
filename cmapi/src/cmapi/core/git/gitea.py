@@ -179,6 +179,11 @@ class GiteaProvider(HostGitProvider):
                 trailers.setdefault(key.strip(), []).append(value.strip())
         return trailers, [p["sha"] for p in body.get("parents") or []]
 
+    def attempt_of(self, sha: str) -> tuple[str, str] | None:
+        trailers, _ = self._commit(sha)
+        ids, hashes = trailers.get(TRAILER_REQUEST, []), trailers.get(TRAILER_PLAN_HASH, [])
+        return (ids[0], hashes[0]) if len(ids) == 1 and len(hashes) == 1 else None
+
 
     def recreate_branch(self, req: BranchRequest, base: str, expected: str) -> str:
         raise GitUnavailable("the Gitea stand-in is not on the Git layer: a closed PR's branch is not re-created")
@@ -212,7 +217,15 @@ class GiteaProvider(HostGitProvider):
             response = self._call(operation, "GET", path, params={**filters, "limit": 50, "page": page})
             if response.status_code != 200:
                 raise GitUnavailable(f"{operation}: GET {path} page {page}: HTTP {response.status_code}")
-            yield from response.json()
+            # A 200 whose body is not the list: an object read as a list has no entries, and "no branches" is an answer a
+            # submit numbers from (#797).
+            try:
+                entries = response.json()
+            except ValueError as exc:
+                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not JSON") from exc
+            if not isinstance(entries, list):
+                raise GitUnavailable(f"{operation}: GET {path} page {page}: the body is not a list")
+            yield from entries
             if "next" not in response.links:
                 return
 
