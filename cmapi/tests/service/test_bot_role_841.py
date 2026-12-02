@@ -134,3 +134,115 @@ def test_an_instance_that_set_automation_roles_keeps_its_value(world):
     rid = pending(client, keys)
     r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, KIM[0], **KIM[1]))
     assert (r.status_code, r.json().get("code")) == (403, "person-required"), r.text
+
+
+def test_a_refusal_records_automation_by_the_default_role(world):
+    """The third reader of the setting, the refusal's audit row (core/rejections.py, _store_refusal), with no key in the
+    instance: the bot role makes the caller automated there too, and cmapi-onboarding does not."""
+    from sqlalchemy import select
+    from cmapi.core.db.models import PolicyRejectionRow
+
+    client, ctx, git, kube, validator, keys = world
+    ctx.cfg.raw_instance["instance"].setdefault("identity", {}).pop("automationRoles", None)
+    for who, namespace in ((KIM, "kube-person"), (BOT, "kube-bot")):
+        r = file(client, keys, who, namespace)
+        assert (r.status_code, r.json().get("code")) == (422, "reserved-namespace"), r.text
+    with ctx.db.session() as s:
+        rows = s.execute(select(PolicyRejectionRow.username, PolicyRejectionRow.automated)
+                         .where(PolicyRejectionRow.namespace.in_(["kube-person", "kube-bot"]))).all()
+    assert dict(rows) == {KIM[0]: False, BOT[0]: True}
+
+
+def test_a_service_account_token_from_before_the_sync_is_still_a_bot(world):
+    """The upgrade's order (docs/18, "Upgrading to the bot role"): the new API may serve a realm that the sync has not
+    reached, or a token signed before it. The automation client's service account then holds cmapi-onboarding and no bot
+    role. It is a service client by its name, so it files as automation, and with an approver's role and group it still
+    decides nothing (#811). So the two clients' service accounts need no wait for a token's lifetime."""
+    client, ctx, git, kube, validator, keys = world
+    before_sync = (SERVICE_ACCOUNT[0], {**SERVICE_ACCOUNT[1], "roles": ["cmapi-onboarding"]})
+    r = file(client, keys, before_sync, "bot-before-sync")
+    assert r.status_code == 202 and r.json()["requester"]["automated"] is True, r.text
+    rid = pending(client, keys)
+    approver = (SERVICE_ACCOUNT[0], {**SERVICE_ACCOUNT[1], "roles": ["cmapi-onboarding", "cmapi-approver"], "groups": [PLATFORM]})
+    r = client.post(f"/api/v1/requests/{rid}:approve", json={}, headers=auth(keys, approver[0], **approver[1]))
+    assert (r.status_code, r.json().get("code")) == (403, "person-required"), r.text
+
+
+def upgrade_note() -> str:
+    """docs/18, "Upgrading to the bot role": what an operator runs is tested as the document has it."""
+    from pathlib import Path
+
+    guide = Path(__file__).resolve().parents[3] / "docs/18-configuration.md"
+    return guide.read_text().split("### Upgrading to the bot role", 1)[1].split("\n### ", 1)[0]
+
+
+def test_the_upgrade_note_waits_for_the_realm_token_lifetime():
+    """A bot's token from before its grant has no bot role, and the new API reads it as a person's until it expires. So
+    the note has the operator wait for a token's lifetime, and names the number that the realm files set. Before the fix
+    the note named no wait."""
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[3]
+    lifespans = {re.search(r"accessTokenLifespan: (\d+)", (root / path).read_text()).group(1)
+                 for path in ("deploy/helm/cmapi/templates/keycloak-realm.yaml",
+                              "deploy/manifests/environments/crc/realm/10-realm-import.yaml")}
+    assert len(lifespans) == 1, lifespans
+    note = " ".join(upgrade_note().split())
+    assert f"`accessTokenLifespan`, {lifespans.pop()} seconds in cmapi's realm" in note
+    assert "wait for the lifetime of an access token, and only then roll out the new API" in note
+
+
+def test_the_upgrade_inventory_reads_each_page_and_stops_on_an_error():
+    """The note's shell block, run as it is written against a stub curl. Keycloak answers 100 holders at most for a call
+    (Constants.DEFAULT_MAX_RESULTS, 26.6.4), so a bot past the first page was missed, and a 403 printed nothing and
+    ended 0. Before the fix: one call for each role, no `first`, and `curl -s` with no check of the answer."""
+    import shutil
+    import subprocess
+    from textwrap import dedent
+
+    if not shutil.which("jq"):
+        pytest.skip("the note's block needs jq")
+    block = dedent(upgrade_note().split("```bash\n", 1)[1].split("```", 1)[0])
+    # The last argument is the URL. Each page holds one entry; a page past the last is empty. No network, no credential.
+    stub = dedent("""
+        KC=https://keycloak.invalid CLIENT_UUID=aud ADMIN_TOKEN=stub
+        curl() {
+          case "${!#}" in
+            */users\\?first=0\\&*) echo '[{"username":"first"}]' ;;
+            */users\\?first=1\\&*) echo '[{"username":"second"}]' ;;
+            */cmapi-onboarding/groups\\?first=0\\&*) echo '[{"path":"/cmapi/app-cmapi-rbac-onboarding"}]' ;;
+            *) echo '[]' ;;
+          esac
+        }
+        """)
+    ok = subprocess.run(["bash", "-c", stub + block], capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stderr
+    assert ok.stdout.splitlines() == ["cmapi-onboarding\tusers\tfirst", "cmapi-onboarding\tusers\tsecond",
+                                      "cmapi-onboarding\tgroups\t/cmapi/app-cmapi-rbac-onboarding",
+                                      "cmapi-automation\tusers\tfirst", "cmapi-automation\tusers\tsecond"]
+    for label, broken in (("curl fails", "curl() { return 22; }\n"),
+                          ("the answer is not a list", "curl() { echo '{\"error\":\"HTTP 403 Forbidden\"}'; }\n")):
+        r = subprocess.run(["bash", "-c", stub + broken + block], capture_output=True, text=True)
+        assert r.returncode != 0 and r.stdout == "", (label, r.stdout, r.stderr)
+
+
+def test_the_upgrade_inventory_leaves_out_the_inverse_of_a_revert(world):
+    """The note's SQL, run as it is written. The worker writes the inverse request of a revert as automated, for the
+    person who called :revert (jobs/open_pr.py, open_revert): kind user, no submittedByClient. Before the fix the query
+    listed that person as an account that a role had made automation."""
+    client, ctx, git, kube, validator, keys = world
+    query = upgrade_note().split("```sql\n", 1)[1].split("```", 1)[0]
+    # A table of the same name for this one statement: a person's revert, a bot's own filing, a bot's filing for a person,
+    # a service client's filing and a person's own.
+    rows = """
+        WITH change_requests(reason, requester, created_at) AS (VALUES
+            ('revert', '{"automated":true,"requester":{"kind":"user","username":"ola"},"submittedBy":"opal"}'::jsonb, now()),
+            (NULL, '{"automated":true,"requester":{"kind":"user","username":"bot-user"}}'::jsonb, now()),
+            (NULL, '{"automated":true,"requester":{"kind":"user","username":"jane"},"submittedBy":"bot-user"}'::jsonb, now()),
+            (NULL, '{"automated":true,"requester":{"kind":"user","username":"jane"},"submittedBy":"svc-payments-ci","submittedByClient":"svc-payments-ci"}'::jsonb, now()),
+            (NULL, '{"automated":false,"requester":{"kind":"user","username":"kim"}}'::jsonb, now()))
+    """
+    with ctx.db.session() as s:
+        found = s.connection().exec_driver_sql(rows + query).all()
+    assert [(caller, requests) for caller, requests, _ in found] == [("bot-user", 2)]

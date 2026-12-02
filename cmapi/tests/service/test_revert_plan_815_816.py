@@ -88,6 +88,7 @@ def test_an_automation_account_is_decided_as_automated(world):
     client, ctx, git, kube, validator, keys = world
     rid = failed_sync(world)
     add_seats(ctx, "not automated")
+    ctx.pipeline.identity.pop("automationRoles", None)
     revert(world, rid, "bot", BOT)
     assert queued(ctx, rid)[0]["initiator"]["automated"] is True
     assert seats(ctx, open_inverse(world, rid)) == 1

@@ -66,7 +66,9 @@ code compares a role with a client ID. A site that also defines a client role `c
 **The permissions: listed, not composed.** `ROLE_PERMISSIONS["cmapi-automation"]` is `frozenset(_ONBOARD)`, the same set as
 `cmapi-onboarding`, not an `inherits` of it. Built-in roles in `authz.py` are flat sets; an `inherits` of onboarding would let a
 site that narrows onboarding for people in `authz-roles.yaml` (say, `environments: [rnd]`) narrow its bots by accident. A site
-that wants the bots to follow writes `cmapi-automation: {inherits: [cmapi-onboarding]}`. In Keycloak the role is not a
+that wants the bots to follow gives `cmapi-automation` its own entry: `inherits: [cmapi-onboarding]` copies onboarding's
+permissions and never its `environments` (`RolePolicy`, `core/authz.py`), which the entry repeats (reviewer 2's correction:
+the first text said that `inherits` alone made the bots follow). In Keycloak the role is not a
 composite of `cmapi-onboarding` either: "When a composite role is mapped to a user, the user gains the roles associated with
 the composite role", so every bot token would carry a person's role too, and the guide recommends "that composite roles are not
 overused". A core test holds the two sets equal.
@@ -134,3 +136,21 @@ are in `workbench/cmapi/build-841/runs/`.
 - The portal mockup's AI-agent scenario (`mockups/portal/Main.dc.html`, `mockups/cmapi-flow.html` and the generated
   `cmapi-portal-ui/src/model/logic.generated.js`) still shows `bot-user` with `cmapi-onboarding` and a password: filed as a Low
   defect, #843.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (no test run: its sandbox refused `sysctl`). Reviewer 2: Fable 5.2 (`r2-report.md`). The
+coordinator read every production hunk of `final.diff` (`automation_roles_of` refuses a value that is not a list of role names,
+and `load_instance` turns that into a refused start; the `authz.py` comment corrected; the local app reads the setting through the
+one reader), applied it with `patch -p1 -F0` and found the fourteen files byte-identical to reviewer 2's tree (`cmp`).
+
+| Finding | Ruling |
+|---|---|
+| R1: a named bot's unexpired token still carries the old role after the migration (High) | Narrowed to a rollout order in docs/18 (grant, wait one token lifetime, 300 s plus 30 s leeway, then roll out the API). No code guard can tell that token from a person the owner decided may decide; a service-account token is refused by #811 whatever it holds; no shipped bot holds an approver role |
+| R1: malformed `identity.automationRoles` (High) | Accepted as Medium: the text `cmapi-automation` was read as one role per letter |
+| R1: an existing composite role; a group holding the bot role | Rejected as code; one sentence in docs/18 |
+| R1: the Keycloak inventory in docs/18; the SQL listing a person who called `:revert` | Accepted, rewritten |
+| R2: `inherits: [cmapi-onboarding]` does not carry environments | Fixed in the comment, docs/14, docs/18 and this record |
+| R2: docs/13 gave the wrong upgrade order | Fixed: API first, then the realm sync (the chart's post-upgrade order) |
+| R2: on existing realms the sync newly grants `svc-payments-ci` `namespaces:create` | Recorded here and in the PR body |
+| Low items | Filed as #854 |

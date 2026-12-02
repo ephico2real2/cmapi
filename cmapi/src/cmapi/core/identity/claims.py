@@ -114,8 +114,17 @@ def is_access_token(header: Mapping[str, Any], claims: Mapping[str, Any], *, leg
 
 def automation_roles_of(identity: Mapping[str, Any]) -> tuple[str, ...]:
     """instance.yaml `identity.automationRoles`, or DEFAULT_AUTOMATION_ROLES when the instance names none. The one reading of
-    the setting: each caller that copied the default once drifted from the constant when it changed (#841)."""
-    return tuple(identity.get("automationRoles", DEFAULT_AUTOMATION_ROLES))
+    the setting: each caller that copied the default once drifted from the constant when it changed (#841).
+
+    ValueError for a value that is not a list of role names, which load_instance turns into a refused start: read as it
+    came, the text `cmapi-automation` gives one role for each of its letters, so no bot holds one and each is read as a
+    person. An empty list is a choice: only service clients are automation then."""
+    if "automationRoles" not in identity:
+        return DEFAULT_AUTOMATION_ROLES
+    roles = identity["automationRoles"]
+    if not isinstance(roles, list) or not all(isinstance(role, str) and role.strip() for role in roles):
+        raise ValueError(f"identity.automationRoles: {roles!r} is not a list of role names")
+    return tuple(roles)
 
 
 def is_automated(who: Identity, automation_roles: Iterable[str] = DEFAULT_AUTOMATION_ROLES) -> bool:

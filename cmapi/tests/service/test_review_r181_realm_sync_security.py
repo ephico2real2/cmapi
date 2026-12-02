@@ -128,6 +128,29 @@ class SyncSecurityTests(unittest.TestCase):
         self.assertIn('cmapi-automation: audience [cmapi-automation] granted, cmapi-onboarding taken back', out.getvalue())
         self.assertIn('client svc-payments-ci absent: bot role skipped', out.getvalue())
 
+    def test_841_a_sync_that_stops_after_the_grant_leaves_both_roles_and_the_next_run_finishes(self):
+        """#841. The sync ends at the first call that Keycloak refuses (Realm.call). Stopped between the grant and the
+        take-back, the account holds both roles, so it never holds less than before, and the next run only takes back."""
+        class StopsAtTheTakeBack(RealmModel):
+            stop = True
+
+            def call(self, method, path, **kwargs):
+                if self.stop and method == 'DELETE' and path == '/users/sa/role-mappings/clients/audience':
+                    raise SystemExit('DELETE: 503')
+                super().call(method, path, **kwargs)
+
+        realm = StopsAtTheTakeBack()
+        realm.clients[0]['serviceAccountsEnabled'] = realm.sa = True       # as no_password_grant leaves the client
+        realm.held = ['cmapi-onboarding']
+        with contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                rs.bot_role(realm, 'audience')
+            self.assertEqual(realm.held, ['cmapi-onboarding', 'cmapi-automation'])
+            realm.stop, realm.writes = False, []
+            rs.bot_role(realm, 'audience')
+        self.assertEqual(realm.held, ['cmapi-automation'])
+        self.assertEqual([(m, p) for m, p, _ in realm.writes], [('DELETE', '/users/sa/role-mappings/clients/audience')])
+
     def test_C7_old_bot_is_retired_when_test_user_creation_is_off(self):
         realm = RealmModel()
         env = {'CMAPI_REALM_ISSUER': 'https://issuer.example/realms/cmapi', 'CMAPI_REALM_ADMIN_CLIENT_SECRET': SECRET,

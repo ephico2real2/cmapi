@@ -251,6 +251,19 @@ def test_the_greater_permission_supersedes():
     assert is_automated(person("bot-user", roles={"cmapi-automation"}))
 
 
+def test_an_onboarding_entry_does_not_reach_the_bot_role():
+    """#841. Before it, an authz-roles.yaml entry for cmapi-onboarding was also the bots'. Now the bot role has its own
+    built-in grant, in every environment, and `inherits` copies permissions and never environments (RolePolicy). So a site
+    that narrowed onboarding gives cmapi-automation its own entry, as docs/18, "Upgrading to the bot role", says."""
+    bot = person("bot-user", roles={"cmapi-automation"}, employee_id=None)
+    narrowed = {"cmapi-onboarding": {"environments": ["dev"]}}
+    assert RolePolicy({"roles": narrowed}, ["dev", "prod"]).allowed(bot, "namespaces:create", "prod")
+    inherits = RolePolicy({"roles": {**narrowed, "cmapi-automation": {"inherits": ["cmapi-onboarding"]}}}, ["dev", "prod"])
+    assert inherits.allowed(bot, "namespaces:create", "prod")
+    own = RolePolicy({"roles": {**narrowed, "cmapi-automation": {"environments": ["dev"]}}}, ["dev", "prod"])
+    assert own.allowed(bot, "namespaces:create", "dev") and not own.allowed(bot, "namespaces:create", "prod")
+
+
 def test_onboarding_is_a_persons_role(directory):
     """#841. Before the fix the default automation role was cmapi-onboarding: kim, a person who onboards, filed without an
     employee ID and could name another person."""
@@ -267,6 +280,7 @@ def test_onboarding_is_a_persons_role(directory):
 
 def test_automation_roles_of_reads_the_instance_or_the_default():
     from cmapi.core.identity.claims import automation_roles_of    # here, so the other tests run against code without it
+    assert automation_roles_of({"automationRoles": []}) == ()
     assert automation_roles_of({}) == ("cmapi-automation",)
     assert automation_roles_of({"automationRoles": ["cmapi-onboarding"]}) == ("cmapi-onboarding",)   # an instance's own value
 
