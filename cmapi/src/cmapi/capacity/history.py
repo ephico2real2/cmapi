@@ -178,7 +178,7 @@ def days_to(now_value: float, slope: float, target: float) -> float | None:
 def forecast(daily: Sequence[dict[str, Any]], today: date, targets: Mapping[str, float]) -> dict[str, Any]:
     """A group's forecast from its daily points (group_series at 1d over the last 90 days). Only the days where every member
     had a complete snapshot count (`coverage` 1)."""
-    usable = [p for p in daily if p["coverage"] == 1.0 and p["included"] > 0]
+    usable = [p for p in daily if p["included"] == p["matching"] and p["included"] > 0]
     out: dict[str, Any] = {"historyDays": len(usable), "state": "ok"}
     if len(usable) < MIN_HISTORY_DAYS:
         out["state"] = "insufficient-history"

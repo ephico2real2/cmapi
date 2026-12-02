@@ -28,7 +28,7 @@ from cmapi.capacity.verdicts import AnalysisSettings                      # noqa
 from cmapi.core.db.models import (AnalysisSweepRow, CapacityReservationRow, ChangeRequestRow, JobRow,   # noqa: E402
                                   RecommendationRow)
 from cmapi.core.db.repo import JobRepo                                    # noqa: E402
-from test_flow import NS, OLA, OPAL, auth, run_jobs                       # noqa: E402
+from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs                  # noqa: E402
 from test_usage_verdicts_310 import ONE, relist, synced_namespace         # noqa: E402
 from usage_fake import GiB, Fake, FakeMetrics                             # noqa: E402
 
@@ -258,6 +258,15 @@ def test_with_the_switch_on_only_an_opted_in_decrease_of_a_rightsizing_environme
         row = s.get(ChangeRequestRow, applied[0]["requestId"])
         assert (row.reason, row.requester_username, row.requester_kind) == ("rightsizing", "cmapi-rightsizing", "service")
         assert row.plan["facts"]["rightsizing"] is True and row.plan["facts"]["rightsizingRiskVerdict"] is False
+        # dev's rule asks no approver for a change, and no rightsizing policy is shipped: a person decides cmapi's decrease
+        # (docs/03: "Rightsizing decreases may auto-approve: Yes, by policy"). Nothing is delivered before that.
+        assert row.status == "pending_approval"
+    run_jobs(world[1])
+    with world[1].db.session() as s:
+        assert s.get(ChangeRequestRow, applied[0]["requestId"]).status == "pending_approval"
+    approved = world[0].post(f"/api/v1/requests/{applied[0]['requestId']}:approve", json={},
+                             headers=headers(world, AMY, "amy"))
+    assert approved.status_code == 200, approved.text
     run_jobs(world[1])
     with world[1].db.session() as s:
         assert s.get(ChangeRequestRow, applied[0]["requestId"]).status == "synced"
@@ -475,3 +484,274 @@ def test_the_weekly_rebalance_report_names_the_cluster_above_target_and_its_cand
     assert (cluster["clusterId"], cluster["above"], cluster["target"]) == ("CRC", ["cpu"], 0.85)
     assert cluster["candidates"][0]["namespace"] == NAME and cluster["candidates"][0]["cpu"] == 8000
     assert cluster["candidates"][0]["to"] is None and "no cluster" in cluster["candidates"][0]["why"]
+
+
+# --------------------------------------------------------------------------- the review of PR #910
+
+def apply_headers(world, **extra) -> dict:
+    return headers(world, **{"If-Match": world[0].get(ONE, headers=headers(world)).json()["etag"], **extra})
+
+
+def change(world, reco_id: str, **values) -> None:
+    with world[1].db.session() as s:
+        row = s.get(RecommendationRow, uuid.UUID(reco_id))
+        for name, value in values.items():
+            setattr(row, name, value(getattr(row, name)) if callable(value) else value)
+
+
+def test_live_analysis_is_hidden_from_teams_before_the_first_sweep_too(world):
+    """The shadow period starts with the cluster's first stored sweep. Before it, a verdict judged live would reach a team
+    before any platform lead saw one."""
+    judged(world, analysis=AnalysisSettings({"shadowDays": 30}, {"rnd", "dev"}))
+    a = world[0].get(ANALYSIS + "?live=true", headers=headers(world)).json()
+    until = (datetime.now(timezone.utc).date() + timedelta(days=30)).isoformat()
+    assert (a["state"], a["shadowUntil"], a["verdicts"], a["headline"]) == ("shadow", until, [], None)
+    assert world[0].get(ANALYSIS + "?live=true", headers=headers(world, OPAL, "opal")).json()["state"] == "live"
+
+
+@pytest.mark.parametrize("header, status", [(None, 428), ('"0123456789abcdef"', 412)])
+def test_a_stale_recommendation_is_superseded_only_after_the_precondition(world, header, status):
+    """RFC 9110 section 13.1.1: If-Match is evaluated "prior to performing the method", and superseding is a change."""
+    judged(world)
+    sweep_now(world)
+    reco = open_reco(world)
+    change(world, reco["id"], current_size=lambda c: {**c, "quota": {**c["quota"], "requests.cpu": 12}})
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply",
+                      headers=headers(world, **({"If-Match": header} if header else {})))
+    assert r.status_code == status, r.text
+    assert open_reco(world)["id"] == reco["id"], "still open"
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
+    assert r.status_code == 409 and r.json()["code"] == "recommendation-stale"
+    assert world[0].get(RECOS, headers=headers(world)).json()["items"] == []
+
+
+def test_apply_asks_namespaces_write_before_it_supersedes_a_stale_recommendation(world, monkeypatch):
+    judged(world)
+    sweep_now(world)
+    reco = open_reco(world)
+    h = apply_headers(world)
+    change(world, reco["id"], current_size=lambda c: {**c, "quota": {**c["quota"], "requests.cpu": 12}})
+    roles = world[1].cfg.roles
+    allowed = roles.allowed
+    monkeypatch.setattr(roles, "allowed", lambda who, permission, env=None:
+                        permission != "namespaces:write" and allowed(who, permission, env))
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=h)
+    assert r.status_code == 403, r.text
+    assert open_reco(world)["id"] == reco["id"], "still open"
+
+
+def test_a_recommendation_past_its_14_days_is_not_applied_when_no_sweep_expired_it(world):
+    """docs/03: "expired (not acted on within 14 days and recomputed)". Only a complete sweep moves the state, so :apply and
+    the weekly loop ask the date too."""
+    judged(world)
+    sweep_now(world)
+    reco = open_reco(world)
+    change(world, reco["id"], created_on=lambda day: day - timedelta(days=14))
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
+    assert r.status_code == 409 and r.json()["code"] == "recommendation-not-open", r.text
+    weekly(world)
+    with world[1].db.session() as s:
+        row = s.get(RecommendationRow, uuid.UUID(reco["id"]))
+        assert (row.state, row.notified_on, row.request_id) == ("expired", None, None)
+
+
+def test_a_recommendation_whose_tier_changed_in_the_catalog_is_stale(world):
+    """A named tier is applied with the catalog's values now. One that no longer renders the proposed quota is not the
+    change the guardrails were checked on: 409, superseded, and the next sweep makes it again."""
+    judged(world)
+    sweep_now(world)
+    reco = open_reco(world)
+    change(world, reco["id"], proposed_size=lambda p: {**p, "tier": "medium"})     # medium renders 16 cores, not the 5 proposed
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
+    assert r.status_code == 409 and r.json()["code"] == "recommendation-stale", r.text
+    assert "tier medium no longer has the proposed" in r.json()["detail"]
+    assert world[0].get(RECOS + "?state=superseded", headers=headers(world)).json()["items"][0]["id"] == reco["id"]
+
+
+def test_a_recommendation_of_the_clusters_former_environment_is_not_acted_on_and_is_made_again(world):
+    """clusters.yaml can move a cluster to another environment. The stored advice was sized by the former one's rules, and
+    the permission asked is the environment's now."""
+    judged(world)
+    sweep_now(world)
+    reco = open_reco(world)
+    change(world, reco["id"], environment="prod")
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
+    assert r.status_code == 404 and r.json()["code"] == "recommendation-not-found", r.text
+    until = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
+    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:dismiss", json={"reason": "x", "until": until},
+                      headers=headers(world))
+    assert r.status_code == 404, r.text
+    weekly(world)
+    with world[1].db.session() as s:
+        assert s.get(RecommendationRow, uuid.UUID(reco["id"])).notified_on is None, "the loop leaves it"
+    sweep_now(world)
+    again = open_reco(world)
+    assert again["id"] != reco["id"] and again["environment"] == "dev"
+
+
+def dismiss_elsewhere(ctx, reco_id: str) -> None:
+    """A person's :dismiss, committed in its own transaction while a job's transaction is under way."""
+    from cmapi.capacity.advice import RecommendationRepo
+    with ctx.db.session() as s:
+        row = RecommendationRepo(s).lock(uuid.UUID(reco_id))
+        row.dismissed_reason, row.dismissed_until = "batch month", datetime.now(timezone.utc).date() + timedelta(days=30)
+        RecommendationRepo(s).move(row, "dismissed", by="ola", by_sub="ola")
+
+
+def test_a_dismissal_during_the_sweep_stands(world, monkeypatch):
+    """The sweep reads the open recommendations and moves them later in the job's transaction. A :dismiss committed in
+    between was overwritten with `superseded`, and the namespace got a new recommendation the next day."""
+    from cmapi.capacity import advice
+
+    judged(world)
+    sweep_now(world)
+    reco = open_reco(world)
+
+    def propose_after_a_dismissal(*args, **kwargs):
+        dismiss_elsewhere(world[1], reco["id"])
+        return advice.Skipped("no waste or risk verdict")
+
+    monkeypatch.setattr(advice, "propose", propose_after_a_dismissal)
+    sweep_now(world)
+    with world[1].db.session() as s:
+        row = s.get(RecommendationRow, uuid.UUID(reco["id"]))
+        assert (row.state, row.state_by, row.dismissed_reason) == ("dismissed", "ola", "batch month")
+
+
+def test_a_dismissal_during_the_weekly_loop_stands_and_no_request_is_opened(world, monkeypatch):
+    from cmapi.capacity import rightsizing
+
+    on = AnalysisSettings({"shadowDays": 0, "rightsizing": {"environments": ["dev"], "autoApplyDecreases": True}},
+                          {"rnd", "dev"})
+    judged(world, analysis=on)
+    opted_in(world)
+    sweep_now(world)
+    reco = open_reco(world)
+
+    def risk_free_after_a_dismissal(r):
+        dismiss_elsewhere(world[1], reco["id"])
+        return True
+
+    monkeypatch.setattr(rightsizing, "risk_free", risk_free_after_a_dismissal)
+    weekly(world)
+    with world[1].db.session() as s:
+        row = s.get(RecommendationRow, uuid.UUID(reco["id"]))
+        assert (row.state, row.request_id) == ("dismissed", None)
+        assert s.query(ChangeRequestRow).filter(ChangeRequestRow.reason == "rightsizing").count() == 0
+
+
+def test_a_notice_the_relay_refuses_does_not_stop_the_weekly_loop(world, monkeypatch):
+    """One refused address raised out of the loop: its transaction was undone, the job was retried, and no later
+    recommendation was ever told or applied."""
+    import smtplib
+    from types import SimpleNamespace
+    from cmapi.capacity import rightsizing
+
+    judged(world)
+    sweep_now(world)
+    sent = []
+
+    def send(to, subject, body):
+        sent.append(to)
+        raise smtplib.SMTPRecipientsRefused({to[0]: (550, b"no such user")})
+
+    monkeypatch.setattr(rightsizing, "notifier_for", lambda ctx: SimpleNamespace(send=send))
+    with world[1].db.session() as s:
+        counts = rightsizing.loop(world[1], s)
+    assert sent == [[NS["annotations"]["cmapi.net/team-dl"]]]
+    assert (counts["failed"], counts["notified"]) == (1, 0)
+    assert open_reco(world)["notifiedOn"] is None, "not stamped: the next run tries again"
+
+
+def test_one_sweep_of_a_cluster_at_a_time(world):
+    """The recurring job and a sweeps:run job are two jobs, so two workers can run them together. The second waits for the
+    first's lock before it reads which clusters are due."""
+    from types import SimpleNamespace
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+    from cmapi.capacity.sweep import VerdictRepo
+    from cmapi.jobs.usage_sweep import usage_sweep
+
+    ctx = world[1]
+    judged(world)
+    with ctx.db.session() as first:
+        VerdictRepo(first).lock_cluster("CRC")
+        with pytest.raises(OperationalError, match="lock timeout"):
+            with ctx.db.session() as second:
+                second.execute(text("SET LOCAL lock_timeout = '200ms'"))
+                usage_sweep(ctx, second, SimpleNamespace(payload={"clusterId": "CRC"}))
+    with ctx.db.session() as s:
+        assert s.query(AnalysisSweepRow).count() == 0
+
+
+def test_a_placement_with_no_snapshot_since_is_not_reported_as_no_breach(world):
+    """Missing is not zero: with nothing measured after a placement, the target (zero breaches) is not known to be met."""
+    client, ctx = world[0], world[1]
+    placed = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2)
+    store(ctx, [snapshot(placed - timedelta(minutes=10), 40.0)])
+    with ctx.db.session() as s:
+        s.add(CapacityReservationRow(placement_id="pl-20261202-0001", cluster_id="CRC", env="dev", team="payments",
+                                     cpu=Decimal("8"), memory=16 * GiB, pods=50, created_at=placed,
+                                     expires_at=placed + timedelta(minutes=15)))
+    with ctx.db.session() as s:
+        JobRepo(s).enqueue("placement_backtest")
+    assert run_jobs(ctx) == ["placement_backtest"]
+    report = client.get("/api/v1/capacity/reports?kind=placement-backtest", headers=headers(world, OPAL, "opal")).json()["items"][0]
+    assert (report["summary"]["breaches"], report["summary"]["unknown"], report["summary"]["met"]) == (0, 1, None)
+    row = report["body"]["placements"][0]
+    assert (row["breached"], row["observations"]) == (None, 0)
+
+
+def test_the_replay_counts_no_hold_that_had_lapsed(world):
+    """A lapsed hold is marked released only when the next check reclaims it. Between its expiry and that, the live check
+    did not count it (ReservationRepo._active), so the replay of that moment does not either."""
+    from cmapi.capacity.backtest import _held_at
+
+    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=1)
+    with world[1].db.session() as s:
+        s.add(CapacityReservationRow(placement_id="pl-20261201-0009", cluster_id="CRC", env="dev", team="payments",
+                                     cpu=Decimal("8"), memory=16 * GiB, pods=50, created_at=at - timedelta(hours=2),
+                                     expires_at=at - timedelta(minutes=1), released_at=at + timedelta(minutes=5),
+                                     released_why="expired"))
+        s.add(CapacityReservationRow(placement_id="pl-20261201-0010", cluster_id="CRC", env="dev", team="payments",
+                                     cpu=Decimal("2"), memory=4 * GiB, pods=10, created_at=at - timedelta(minutes=5),
+                                     expires_at=at + timedelta(minutes=10), released_at=at + timedelta(minutes=20),
+                                     released_why="expired"))
+    with world[1].db.session() as s:
+        assert _held_at(s, "CRC", at, "pl-another") == {"cpu": Decimal("2"), "memory": Decimal(4 * GiB)}
+
+
+def test_a_report_reader_gets_no_cluster_or_count_of_another_environment(world, monkeypatch):
+    """GET /api/v1/capacity/reports cut the rows above target to the reader's environments, and gave every skipped
+    cluster's ID and the whole fleet's counts beside them."""
+    from cmapi.capacity import rebalance
+    from cmapi.capacity.reports import ReportRepo
+
+    client, ctx = world[0], world[1]
+    today = datetime.now(timezone.utc).date()
+    over = [{"environment": "rnd", "clusterId": "RND-1", "candidates": [{"namespace": "a", "to": None}]}]
+    skipped = [{"environment": "rnd", "clusterId": "RND-2", "reason": "no complete snapshot"}]
+    with ctx.db.session() as s:
+        ReportRepo(s).put("rebalance", today - timedelta(days=7), today, {
+            "summary": rebalance.summary_of(4, over, skipped), "clusters": over, "skipped": skipped,
+            "measuredByEnvironment": {"rnd": 4}})
+    roles = ctx.cfg.roles
+    allowed = roles.allowed
+    monkeypatch.setattr(roles, "allowed", lambda who, permission, env=None: env != "rnd" and allowed(who, permission, env))
+    r = client.get("/api/v1/capacity/reports?kind=rebalance", headers=headers(world, OPAL, "opal"))
+    assert r.status_code == 200, r.text
+    report = r.json()["items"][0]
+    assert "RND" not in r.text
+    assert report["body"]["clusters"] == [] and report["body"]["skipped"] == []
+    assert report["summary"] == {"clusters": 0, "aboveTarget": 0, "skipped": 0, "candidates": 0, "withDestination": 0,
+                                 "hiddenRows": 2}
+
+
+def test_the_weekly_report_names_a_skipped_clusters_environment(world):
+    """What the scoping reads: a skipped cluster carries its environment, and the measured clusters are counted by it."""
+    weekly(world)                                                 # CRC has no snapshot: skipped
+    with world[1].db.session() as s:
+        from cmapi.capacity.reports import ReportRepo
+        body = ReportRepo(s).latest("rebalance")[0].body
+    assert [(c["clusterId"], c["environment"]) for c in body["skipped"]] == [("CRC", "dev")]
+    assert body["measuredByEnvironment"] == {}

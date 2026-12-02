@@ -31,22 +31,29 @@ from cmapi.capacity.sweep import ClusterSweep, quota_now
 from cmapi.capacity.verdicts import AnalysisSettings
 from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow, RecommendationRow
 from cmapi.core.registry import ClusterState
+from cmapi.core.render.manifests import objects_of
 from cmapi.core.tiers import TierError, qty
 
 OPT_IN_LABEL = "cmapi.net/rightsizing"      # docs/02, metadata-keys.yaml: "Opt-in to automatic rnd and qa decreases"
 OPT_IN_VALUE = "auto"
 RETENTION_DAYS = 395                        # kept 13 months, as the verdicts
-QUOTA_TIER_CHANGES = frozenset({"up", "down", "to-custom", "from-custom"})
+
+
+def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Each ResourceQuota of a folder's files with its hard values as numbers, so 8 and 8000m are the same quota."""
+    return {q["metadata"]["name"]: {k: qty(str(v)) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()}
+            for q in objects_of(files or {}, "ResourceQuota")}
 
 
 def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
-    """Whether a merged request changed the namespace's quota: a create sets its first one; a change moved the tier or a
-    sizable value (the facts of core/tiers.py, QuotaChange.facts)."""
+    """Whether a merged request changed the namespace's quota: a create sets its first one; any other request did when the
+    ResourceQuotas it wrote are not the ones Git held before it (the plan's `files` and `prev`). The plan's facts cannot
+    say it: quotaIncreasePct is one number, the largest change of any key (core/tiers.py, QuotaChange.facts), which is 0
+    for a decrease that leaves one key as it was."""
     if action in ("create", "adopt"):
         return True
-    facts = (plan or {}).get("facts") or {}
-    pct = facts.get("quotaIncreasePct") or {}
-    return facts.get("tierChange") in QUOTA_TIER_CHANGES or any(v for v in pct.values() if isinstance(v, (int, float)))
+    plan = plan or {}
+    return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
 
 
 def _pods_hard(cache: Any) -> dict[str, str]:
@@ -92,8 +99,20 @@ class RecommendationRepo:
                                    .order_by(RecommendationRow.created_on.desc(), RecommendationRow.state_at.desc())))
         return next((r for r in rows if r.state == "open"), rows[0] if rows else None)
 
+    def close(self, row: RecommendationRow, state: str, *, now: datetime | None = None) -> bool:
+        """Moves an open recommendation to `state` for the sweep or the weekly loop, under the row's lock and read again:
+        False, and nothing moved, when it is no longer open. Both read their rows without a lock and act later in a long
+        transaction, and a person's :apply or :dismiss in between must stand."""
+        self.s.refresh(row, with_for_update=True)
+        if row.state != "open":
+            return False
+        self.move(row, state, now=now)
+        return True
+
     def open_of_states(self, states: Iterable[str]) -> list[RecommendationRow]:
-        return list(self.s.scalars(select(RecommendationRow).where(RecommendationRow.state.in_(list(states)))))
+        """In the order the sweep takes its rows' locks (cluster, then namespace), so the two never wait on each other."""
+        return list(self.s.scalars(select(RecommendationRow).where(RecommendationRow.state.in_(list(states)))
+                                   .order_by(RecommendationRow.cluster_id, RecommendationRow.namespace)))
 
     def move(self, row: RecommendationRow, state: str, *, by: str | None = None, by_sub: str | None = None,
              now: datetime | None = None) -> None:
@@ -141,8 +160,7 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
     opened = {r.namespace: r for r in repo.of_cluster(sweep.cluster_id, ["open"])}
     for ns, row in list(opened.items()):
         if row.created_on <= day - timedelta(days=EXPIRES_AFTER_DAYS):
-            repo.move(row, "expired", now=now)
-            counts["expired"] += 1
+            counts["expired"] += repo.close(row, "expired", now=now)
             del opened[ns]
     session.flush()
     held = repo.open_requests(sweep.cluster_id)
@@ -158,37 +176,39 @@ def recommend_cluster(session: Session, sweep: ClusterSweep, st: ClusterState, a
         if usage is None:
             continue
 
-        def snap(e: str, hard: Mapping[str, str], req: Mapping[str, float | None] = requests) -> str | None:
-            """A named tier within 10% that is not below what the pods request now (docs/03: "never below current
-            requests")."""
+        def snap(e: str, hard: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
+            """A named tier within 10%, with the quota it renders: propose checks docs/03's guardrails on those values."""
             name = tiers.match(e, hard, TIER_TOLERANCE)
-            if name is None:
-                return None
-            quota = tiers.quota_for(e, name)
-            fits = all(float(qty(quota.get(QUOTA_KEYS[r], "0"))) >= float(req.get(r) or 0) for r in RESOURCES)
-            return name if fits else None
+            return (name, tiers.quota_for(e, name)) if name is not None else None
 
         p = propose(env, sizing, verdicts, usage, requests, quotas, pods.get(ns), snap=snap,
                     quota_changed_recently=ns in changed, minimum=minimum, step=step)
+        if isinstance(p, Proposal) and p.proposed["tier"] is None:
+            # A custom quota that the catalog would refuse (no pods value to keep, or past the custom maximum) could never
+            # be applied, so it is not recommended. The pods value is the namespace's own, approved before.
+            try:
+                tiers.quota_for(env, "custom", p.proposed["quota"], approved={"pods": pods[ns]} if ns in pods else None)
+            except TierError as exc:
+                p = Skipped(f"the catalog refuses the custom quota: {exc}")
         old = opened.get(ns)
         if isinstance(p, Skipped) or ns in dismissed:
             if old is not None:
-                repo.move(old, "superseded", now=now)
-                counts["superseded"] += 1
+                counts["superseded"] += repo.close(old, "superseded", now=now)
             continue
-        if old is not None and same_proposal(old.proposed_size, p.proposed):
+        # A recommendation made when the cluster was in another environment was sized by that one's rules: it is made again.
+        if old is not None and old.environment == env and same_proposal(old.proposed_size, p.proposed):
             counts["kept"] += 1
             continue
         if old is not None:
-            repo.move(old, "superseded", now=now)
+            if not repo.close(old, "superseded", now=now):
+                continue                            # a person applied or dismissed it meanwhile: theirs stands
             counts["superseded"] += 1
             session.flush()                         # the unique open index admits the new row only once the old one moved
         session.add(_row(sweep, ns, p, ns in opted, now))
         counts["created"] += 1
     for ns, row in opened.items():
         if ns not in sweep.verdicts and row.state == "open":
-            repo.move(row, "superseded", now=now)
-            counts["superseded"] += 1
+            counts["superseded"] += repo.close(row, "superseded", now=now)
     session.flush()
     return counts
 

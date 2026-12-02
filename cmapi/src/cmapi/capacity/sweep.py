@@ -15,11 +15,12 @@ never the sum"), scoped quotas left out ("It is reported separately and left out
 """
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Iterable, Mapping
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from cmapi.capacity.thanos import MetricsUnavailable
@@ -105,6 +106,14 @@ def sweep_cluster(st: ClusterState, usage: UsageSource, analysis: AnalysisSettin
 class VerdictRepo:
     def __init__(self, session: Session):
         self.s = session
+
+    def lock_cluster(self, cluster_id: str) -> None:
+        """One sweep of a cluster at a time, until this transaction ends. The recurring job and a `sweeps:run` job are two
+        jobs, so two workers can run them together: both would replace the day's verdicts and remake the recommendations.
+        The second waits here, and then reads what the first stored. An advisory lock of its own name, as
+        ReservationRepo.lock_cluster takes for the capacity check."""
+        digest = hashlib.sha256(f"cmapi-usage-sweep:{cluster_id}".encode()).digest()
+        self.s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int.from_bytes(digest[:8], "big", signed=True)})
 
     def store(self, sweep: ClusterSweep) -> None:
         """The day's sweep of one cluster, replacing any earlier sweep of the same day (a rerun)."""

@@ -1,5 +1,5 @@
 {
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|329-349": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|337-357": [
   "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
   "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
   "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
@@ -22,7 +22,7 @@
   "                                 f\"no preferred_username claim), and cannot {verb} it\", code=\"person-required\")",
   "    return None"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|384-390": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|392-398": [
   "        owners = [] if requirement.self_approval else \\",
   "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
   "        return cls(requirement, requester_sub=requester_sub,",
@@ -31,16 +31,16 @@
   "                   client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())),",
   "                   named_requester=named_requester)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-443": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|448-451": [
   "        if relay is not None:",
   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
   "            if not ok:",
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|443-443": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|451-451": [
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|463-474": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|471-482": [
   "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
   "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
   "",
@@ -54,7 +54,7 @@
   "            return False",
   "        return True"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|476-502": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|484-510": [
   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
   "                  automated: bool | None = None) -> int:",
   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
@@ -83,12 +83,12 @@
   "        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.",
   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|488-490": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|496-498": [
   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
   "                or person.sub == self.operation_starter_sub:",
   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|491-493": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|499-501": [
   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
@@ -1283,7 +1283,7 @@
   "        seconds.append(math.inf if v == 0 else v)",
   "    return min(seconds)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|91-91": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|92-92": [
   "        measured = usage.cluster(st.cluster_id, idle_days=t.idle_days, ceiling=t.quota_tight_at, at=at)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/thanos.py|101-109": [

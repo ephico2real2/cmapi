@@ -30,8 +30,8 @@ from fastapi.responses import JSONResponse
 from cmapi import __version__
 from cmapi.capacity import history
 from cmapi.capacity.advice import RecommendationRepo, freed_cores, recommendation_view
-from cmapi.capacity.reports import ReportRepo
-from cmapi.capacity.rightsizing import body_of, justification as justification_of, stale_reason
+from cmapi.capacity.reports import ReportRepo, scoped
+from cmapi.capacity.rightsizing import body_of, expired, justification as justification_of, stale_reason
 from cmapi.capacity.snapshots import Latest, SnapshotRepo
 from cmapi.capacity.sweep import LEAD_PERMISSION, VerdictRepo, quota_now, shadow_reason, shadow_until
 from cmapi.capacity.usage import NOT_CONFIGURED
@@ -51,7 +51,7 @@ from cmapi.core.models import (AnalysisPage, ApplyBody, CapacityCheck, CapacityC
                                FleetCapacityHistory, NamespaceAnalysis, NamespaceUsageWindow, PlacementRequest,
                                PlacementResult, PlanView, Recommendation, RecommendationList, SnapshotRun, SweepRun)
 from cmapi.core.naming import is_label
-from cmapi.core.pipeline import require_if_match
+from cmapi.core.pipeline import check_if_match, folder_etag, namespace_doc, require_if_match
 from cmapi.core.rejections import record_warned, refusals
 from cmapi.core.views import request_view
 from cmapi.plugins.capacity import placement as placing
@@ -718,7 +718,12 @@ def namespace_analysis(cluster_id: ClusterId, ns: NamespaceName,
         sweep = repo.latest_sweep(cluster_id)
         stored = repo.of_day(cluster_id, sweep.day, ns).get(ns, []) if sweep is not None else []
         obj = _namespace_known(c, st, ns, stored=bool(stored))
-        until, hidden = _shadow(c, who, st, repo.first_days().get(cluster_id))
+        first = repo.first_days().get(cluster_id)
+        if live and first is None:
+            # No sweep is stored yet, so the shadow period has not begun: a verdict judged live today would reach a team
+            # before any platform lead saw one. The period starts with the first sweep, which cannot be before today.
+            first = datetime.now(timezone.utc).date()
+        until, hidden = _shadow(c, who, st, first)
         reco = RecommendationRepo(s).latest(cluster_id, ns)
         reco_view = recommendation_view(reco) if reco is not None else None
     team = c.cfg.metadata.team_of(((obj or {}).get("metadata") or {}).get("labels"))
@@ -865,7 +870,9 @@ def _recommendation(c: AppContext, who: Identity, s: Any, st: ClusterState, ns: 
     repo = RecommendationRepo(s)
     row = repo.lock(key) if lock else repo.get(key)
     _, hidden = _shadow(c, who, st, VerdictRepo(s).first_days().get(st.cluster_id))
-    if row is None or row.cluster_id != st.cluster_id or row.namespace != ns or hidden:
+    # One made when the cluster was in another environment is not this caller's to act on: the permission checked is the
+    # cluster's environment now, and the advice was sized by the other's rules. The next sweep makes it again.
+    if row is None or row.cluster_id != st.cluster_id or row.namespace != ns or row.environment != st.environment or hidden:
         raise Problem(404, "recommendation-not-found", f"No recommendation {rid} for {ns} on {st.cluster_id}")
     return row
 
@@ -896,6 +903,8 @@ def apply_recommendation(cluster_id: ClusterId, ns: NamespaceName, rid: Recommen
     moved since it was made is 409 `recommendation-stale` and is superseded. During the cluster's shadow period only
     platform leads (`reports:read`) see a recommendation, so for anyone else it is 404 `recommendation-not-found`."""
     st = _scoped_cluster(c, who, cluster_id, "quotas:write")
+    # The change needs namespaces:write, which the plan checks; asked here too, before a stale recommendation is superseded.
+    c.cfg.roles.require(who, "namespaces:write", st.environment or "")
     key = None if dry_run else _apply_key(key)
     with c.db.session() as s:
         row = _recommendation(c, who, s, st, ns, rid, lock=False)
@@ -905,10 +914,17 @@ def apply_recommendation(cluster_id: ClusterId, ns: NamespaceName, rid: Recommen
             return replay
         if row.state != "open":
             raise Problem.conflict("recommendation-not-open", f"Recommendation {rid} is {row.state}, not open")
+        if expired(row, datetime.now(timezone.utc).date()):
+            raise Problem.conflict("recommendation-not-open", f"Recommendation {rid} is past its 14 days and no sweep has "
+                                                              "remade it; it expires with the cluster's next sweep")
         raw = _apply_raw(row, ns, cluster_id, body)
         reason = justification_of(row)
     files, _ = c.pipeline.read_folder(cluster_id, ns)
-    why = stale_reason(row, files)
+    if namespace_doc(files) is not None:
+        # The precondition before anything is changed (RFC 9110 section 13.1.1), and superseding below is a change. After
+        # the resource is found, as the plan orders it: a namespace that Git no longer holds is stale, whatever was sent.
+        check_if_match(etag, folder_etag(files), "change")
+    why = stale_reason(row, files, c.cfg.tiers, st.environment or "")
     if why is not None:
         if not dry_run:
             with c.db.session() as s:
@@ -1011,17 +1027,12 @@ def capacity_reports(kind: Annotated[Literal["rebalance", "placement-backtest"],
     where") and the placement backtest (docs/02: "A backtest job replays 30 days of snapshots ... The target is zero overcommit
     breaches"), as the worker stored them (capacity_weekly, placement_backtest). Each row of a report names its environment;
     only the rows of the environments where the caller holds reports:read are returned, and `summary.hiddenRows` counts the
-    others. The summary's other figures are the whole report's."""
+    others. The summary's other figures count the rows returned."""
     envs = {e for e in c.cfg.allowed_environments if c.cfg.roles.allowed(who, "reports:read", e)}
-    rows_key = "clusters" if kind == "rebalance" else "placements"
     with c.db.session() as s:
-        stored = ReportRepo(s).latest(kind, limit)
         items = []
-        for r in stored:
-            body = dict(r.body)
-            rows = body.get(rows_key) or []
-            kept = [x for x in rows if x.get("environment") in envs]
-            body[rows_key] = kept
+        for r in ReportRepo(s).latest(kind, limit):
+            body, summary = scoped(r, envs)
             items.append({"periodStart": r.period_start, "periodEnd": r.period_end, "createdAt": r.created_at,
-                          "summary": {**r.summary, "hiddenRows": len(rows) - len(kept)}, "body": body})
+                          "summary": summary, "body": body})
     return {"kind": kind, "items": items}

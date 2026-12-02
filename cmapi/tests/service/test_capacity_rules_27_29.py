@@ -104,9 +104,61 @@ def test_no_recommendation_without_waste_or_risk_or_without_enough_data():
 
 
 def test_the_quota_snaps_to_a_named_tier_only_through_the_snap_function():
+    small = {"requests.cpu": "8", "requests.memory": "16Gi", "pods": "50"}
     p = propose("rnd", RND, WASTE, usage(), {"cpu": 4.0, "memory": 6 * GiB}, {"cpu": 16.0, "memory": 32 * GiB}, "50",
-                quota_changed_recently=False, snap=lambda env, hard: "medium")
-    assert isinstance(p, Proposal) and p.proposed["tier"] == "medium"
+                quota_changed_recently=False, snap=lambda env, hard: ("small", small))
+    assert isinstance(p, Proposal) and p.proposed["tier"] == "small" and p.proposed["quota"] == small
+
+
+def test_a_tier_is_snapped_to_only_when_its_own_values_keep_the_guardrails():
+    """The review's case (PR #910): half of 33 cores is 16.5, up to 17. A 16-core tier is within 10% of 17, and applying a
+    tier applies its values: 33 to 16 is a decrease of more than docs/03's 50% a step. So the quota stays custom, at 17.
+    One that keeps the guardrails is taken, and the recommendation then says the tier's values, the ones it applies."""
+    medium = {"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"}
+    args = ("rnd", RND, WASTE, usage(), {"cpu": 4.0, "memory": GiB})
+    over = propose(*args, {"cpu": 33.0, "memory": 64 * GiB}, "100", quota_changed_recently=False,
+                   snap=lambda env, hard: ("medium", medium))
+    assert over.proposed["tier"] is None and over.proposed["quota"]["requests.cpu"] == "17"
+    within = propose(*args, {"cpu": 30.0, "memory": 64 * GiB}, "100", quota_changed_recently=False,
+                     snap=lambda env, hard: ("medium", medium))
+    assert within.proposed["tier"] == "medium" and within.proposed["quota"] == medium
+    assert within.proposed["quotaAmounts"] == {"requests.cpu": 16.0, "requests.memory": 32.0 * GiB}
+    assert within.freed["cpu"]["quota"] == 14.0
+    # A tier with another pods value would change the pods quota that a recommendation keeps: custom.
+    pods = propose(*args, {"cpu": 30.0, "memory": 64 * GiB}, "90", quota_changed_recently=False,
+                   snap=lambda env, hard: ("medium", medium))
+    assert pods.proposed["tier"] is None and pods.proposed["quota"]["pods"] == "90"
+    # Below what the pods request now: custom, at the requests.
+    busy = propose("rnd", RND, WASTE, usage(), {"cpu": 16.5, "memory": GiB}, {"cpu": 30.0, "memory": 64 * GiB}, "100",
+                   quota_changed_recently=False, snap=lambda env, hard: ("medium", medium))
+    assert busy.proposed["tier"] is None and busy.proposed["quotaAmounts"]["requests.cpu"] >= 16.5
+
+
+def test_a_resource_with_insufficient_data_holds_the_whole_recommendation():
+    """Missing is not zero (docs/03): CPU is judged waste while Thanos has no quota history of memory, so memory's risk
+    verdict (quota-tight) could not be made, and "a namespace with any risk verdict gets no decrease"."""
+    unknown = Verdict("memory", "insufficient-data", "info", "Thanos has no kube_resourcequota history of requests.memory")
+    p = propose("rnd", RND, WASTE + [unknown], usage(), {"cpu": 4.0, "memory": GiB}, {"cpu": 16.0, "memory": 64 * GiB}, "100",
+                quota_changed_recently=False)
+    assert isinstance(p, Skipped) and "insufficient data" in p.reason
+
+
+def test_the_quiet_period_reads_the_quota_a_merged_request_wrote():
+    """docs/03: "A namespace whose quota changed in the last 30 days gets nothing". quotaIncreasePct is one number (the
+    largest change of any key), so reading it as a mapping stopped the sweep on any custom-to-custom change, and a decrease
+    that leaves one key as it was has 0."""
+    from cmapi.capacity.advice import quota_changed
+
+    def files(cpu: str, memory: str = "16Gi") -> dict[str, str]:
+        return {"resourcequota.yaml": "apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: q}\n"
+                                      f"spec: {{hard: {{requests.cpu: '{cpu}', requests.memory: {memory}}}}}\n"}
+
+    grown = {"facts": {"tierChange": "custom", "quotaIncreasePct": 25.0}, "prev": files("8"), "files": files("10")}
+    lowered = {"facts": {"tierChange": "custom", "quotaIncreasePct": 0.0}, "prev": files("8"), "files": files("4")}
+    labels = {"facts": {"tierChange": "custom", "quotaIncreasePct": 0.0}, "prev": files("8"), "files": files("8000m")}
+    assert quota_changed(grown, "update") and quota_changed(lowered, "update")
+    assert not quota_changed(labels, "update")
+    assert quota_changed({}, "create")
 
 
 def test_decrease_only_and_same_proposal():
@@ -221,3 +273,118 @@ def test_the_forecast_fits_a_line_and_says_insufficient_history_before_30_days()
     short = history.forecast(pts[:10], AT.date(), {"warn": 0.85, "critical": 0.95})
     assert short["state"] == "insufficient-history" and short["cpu"]["daysToWarn"] is None
     assert history.days_to(0.9, 0.0, 0.85) == 0.0 and history.days_to(0.5, -0.01, 0.85) is None
+
+
+# --------------------------------------------------------------------------- the review of PR #910
+
+def test_a_forecast_day_counts_only_when_every_member_was_included():
+    """`coverage` is rounded for display (4 places), so 24,999 of 25,000 clusters reads 1.0; the counts decide."""
+    pts = [{"at": AT + timedelta(days=i), "coverage": 1.0, "included": 24999, "matching": 25000,
+            "cpu": {"commitment": .5}, "memory": {"commitment": .5}} for i in range(30)]
+    assert history.forecast(pts, AT.date(), {"warn": .85, "critical": .95})["state"] == "insufficient-history"
+
+
+def test_a_stored_report_is_cut_to_the_readers_environments_with_its_summary():
+    """GET /api/v1/capacity/reports: a reader of qa gets no cluster ID, reason or count of prod's (PR #910 review)."""
+    from types import SimpleNamespace
+    from cmapi.capacity.reports import scoped
+
+    over = [{"environment": env, "clusterId": cid, "candidates": [{"namespace": "a", "to": to}]}
+            for env, cid, to in (("qa", "Q1", "Q2"), ("prod", "P1", None))]
+    skipped = [{"environment": "prod", "clusterId": "P9", "reason": "no complete snapshot"},
+               {"environment": "qa", "clusterId": "Q9", "reason": "no complete snapshot"}]
+    stored = SimpleNamespace(kind="rebalance", body={"clusters": over, "skipped": skipped, "basis": "commitment",
+                                                     "measuredByEnvironment": {"qa": 3, "prod": 4}})
+    body, summary = scoped(stored, {"qa"})
+    assert body == {"clusters": over[:1], "skipped": skipped[1:], "basis": "commitment"}
+    assert summary == {"clusters": 3, "aboveTarget": 1, "skipped": 1, "candidates": 1, "withDestination": 1, "hiddenRows": 2}
+    assert stored.body["clusters"] == over, "the stored row is not changed"
+
+    rows = [{"environment": env, "breaches": hits, "breached": bool(hits), "observations": 1, "betterScored": None}
+            for env, hits in (("qa", []), ("prod", [{"resource": "cpu"}, {"resource": "memory"}]))]
+    body, summary = scoped(SimpleNamespace(kind="placement-backtest", body={"placements": rows}), {"qa"})
+    assert body["placements"] == rows[:1]
+    assert (summary["placements"], summary["breaches"], summary["breachRows"], summary["met"], summary["hiddenRows"]) == \
+        (1, 0, 0, True, 1)
+    _, whole = scoped(SimpleNamespace(kind="placement-backtest", body={"placements": rows}), {"qa", "prod"})
+    assert (whole["placements"], whole["breaches"], whole["breachRows"], whole["met"]) == (2, 1, 2, False)
+
+
+def test_a_placement_with_no_snapshot_since_is_unknown_and_the_target_is_not_met_by_silence():
+    from cmapi.capacity.backtest import summary_of
+
+    seen = {"breaches": [], "breached": False, "observations": 4, "betterScored": None}
+    unseen = {"breaches": [], "breached": None, "observations": 0, "betterScored": None}
+    assert summary_of([seen])["met"] is True and summary_of([])["met"] is True
+    assert (summary_of([seen, unseen])["met"], summary_of([seen, unseen])["unknown"]) == (None, 1)
+    assert summary_of([unseen, {**seen, "breached": True, "breaches": [{"resource": "cpu"}]}])["met"] is False
+
+
+def test_a_tie_in_the_replayed_ranking_is_not_a_better_scored_cluster(monkeypatch):
+    """`rank` orders equal scores by name, so the first of a tie is not better than the cluster that was chosen."""
+    from types import SimpleNamespace
+    from cmapi.capacity import backtest
+    from cmapi.core.placement import PlacementSettings
+
+    placed = backtest.Placed("pl-1", "B", "dev", "payments", Decimal(1), Decimal(GiB), 1, AT)
+    monkeypatch.setattr(backtest, "placements", lambda session, since: [placed])
+    monkeypatch.setattr(backtest, "breaches", lambda *a: ([], 1))
+    scores = {"A": 70, "B": 70}
+    monkeypatch.setattr(backtest, "rank", lambda *a, **kw: (
+        sorted((SimpleNamespace(cluster_id=c, score=n) for c, n in scores.items()), key=lambda x: (-x.score, x.cluster_id)), []))
+    settings = SimpleNamespace(stale_after_seconds=3600)
+    tied = backtest.replay(None, [], settings, PlacementSettings(None), AT)["placements"][0]
+    assert (tied["replayedFirst"], tied["betterScored"]) == ("A", None)
+    scores["A"] = 71
+    assert backtest.replay(None, [], settings, PlacementSettings(None), AT)["placements"][0]["betterScored"] == "A"
+
+
+def _reco(**proposed: Any) -> Any:
+    from types import SimpleNamespace
+    return SimpleNamespace(namespace="payments-dev", environment="dev",
+                           current_size={"quota": {"requests.cpu": 8.0, "requests.memory": 16.0 * GiB, "pods": "50"}},
+                           proposed_size={"tier": None, "quota": {"requests.cpu": "5", "requests.memory": "8Gi", "pods": "50"},
+                                          **proposed})
+
+
+def _folder(pods: str | None = "50", **more: str) -> dict[str, str]:
+    hard = {"requests.cpu": "8", "requests.memory": "16Gi", **({"pods": pods} if pods else {}), **more}
+    return {"clusters/CRC/payments-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata: {name: payments-dev}\n",
+            "clusters/CRC/payments-dev/resourcequota.yaml": "apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: payments-dev-quota}\n"
+                                  "spec:\n  hard:\n" + "".join(f"    {k}: '{v}'\n" for k, v in hard.items())}
+
+
+class _Tiers:
+    """tiers.yaml's medium as the catalog renders it now."""
+    def __init__(self, cpu: str = "16"):
+        self.medium = {"requests.cpu": cpu, "requests.memory": "32Gi", "pods": "100", "persistentvolumeclaims": "30"}
+
+    def quota_for(self, env: str, tier: str) -> dict[str, str]:
+        return dict(self.medium)
+
+
+def test_a_recommendation_is_stale_when_the_pods_quota_or_its_tier_moved():
+    """D11: "The recommendation records the quota it was made from; when Git's quota has moved since, :apply is 409". The
+    pods value is part of that quota, and the custom change would write the old one back. A named tier is applied with the
+    catalog's values now, so a tier that tiers.yaml changed since the sweep is not the one the guardrails were checked on."""
+    from cmapi.capacity.rightsizing import stale_reason
+
+    assert stale_reason(_reco(), _folder(), _Tiers(), "dev") is None
+    assert "pods 60 now, 50 then" in stale_reason(_reco(), _folder(pods="60"), _Tiers(), "dev")
+    assert "pods None now" in stale_reason(_reco(), _folder(pods=None), _Tiers(), "dev")
+    snapped = _reco(tier="medium", quota={"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"})
+    snapped.current_size["quota"]["pods"] = "100"
+    assert stale_reason(snapped, _folder(pods="100"), _Tiers(), "dev") is None
+    assert "tier medium no longer has the proposed requests.cpu" in stale_reason(snapped, _folder(pods="100"), _Tiers("12"),
+                                                                                 "dev")
+
+
+def test_the_weekly_loop_sees_a_quota_key_that_its_change_would_raise_or_stop_bounding():
+    """docs/03: "An increase always goes to the owning team, never auto-applied". A named tier brings its other values."""
+    from cmapi.capacity.rightsizing import raised_bounds
+
+    now = _folder(persistentvolumeclaims="20", **{"requests.storage": "100Gi"})
+    lower = _folder(persistentvolumeclaims="20", **{"requests.storage": "50Gi"})
+    assert raised_bounds(now, lower, "payments-dev") == []
+    assert raised_bounds(now, _folder(persistentvolumeclaims="30"), "payments-dev") == ["persistentvolumeclaims",
+                                                                                         "requests.storage"]

@@ -42,6 +42,7 @@ from typing import Any, Mapping
 
 from cmapi.capacity.usage import NamespaceUsage
 from cmapi.capacity.verdicts import Sizing, Verdict
+from cmapi.core.tiers import qty
 
 CPU_STEP = 0.25                         # docs/03: "rounded up to 0.25 cores"
 MEMORY_STEP = 256 * 2**20               # docs/03: "rounded up to 256 MiB"
@@ -98,12 +99,17 @@ def propose(env: str, sizing: Sizing, verdicts: list[Verdict], usage: NamespaceU
     """The recommendation of one namespace, or why there is none.
 
     `requests` and `quotas`: the ResourceQuota's used and hard now (cores, bytes). `pods_hard`: its pods hard, kept as it is.
-    `snap(env, hard) -> tier | None`: TierCatalog.match with TIER_TOLERANCE, or None to keep custom values. `minimum` and
-    `step`: the custom tier's bounds of the environment (tiers.yaml `custom.min` and `step`, cores and bytes), which a custom
-    quota must meet, so the change a recommendation opens is one the catalog accepts."""
+    `snap(env, hard) -> (tier, its quota) | None`: TierCatalog.match with TIER_TOLERANCE and that tier's quota as the
+    catalog renders it, or None to keep custom values. `minimum` and `step`: the custom tier's bounds of the environment
+    (tiers.yaml `custom.min` and `step`, cores and bytes), which a custom quota must meet, so the change a recommendation
+    opens is one the catalog accepts."""
     kinds = {v.kind for v in verdicts}
     if usage.state != "ok":
         return Skipped(f"usage is {usage.state}: {usage.reason}")
+    if any(v.verdict == "insufficient-data" for v in verdicts):
+        # Missing is not zero (docs/03): a resource that could not be judged may hold a risk, and "a namespace with any risk
+        # verdict gets no decrease". So the whole namespace waits for a sweep that judges both resources.
+        return Skipped("a resource has insufficient data, so no risk verdict could be ruled out")
     if not kinds & {"waste", "risk"}:
         return Skipped("no waste or risk verdict")
     if quota_changed_recently:
@@ -145,7 +151,18 @@ def propose(env: str, sizing: Sizing, verdicts: list[Verdict], usage: NamespaceU
     hard = {QUOTA_KEYS[r]: _quantity(r, quota_new[r]) for r in RESOURCES}
     if pods_hard is not None:
         hard["pods"] = pods_hard
-    tier = snap(env, hard) if snap is not None else None
+    tier = None
+    snapped = snap(env, hard) if snap is not None else None
+    if snapped is not None:
+        # A named tier is applied with its own values, not the ones above: up to 10% away from them. So the guardrails are
+        # checked again on the tier's values, and the recommendation then says those. Else it stays custom.
+        name, tier_hard = snapped
+        tier_new = {r: float(qty(tier_hard[QUOTA_KEYS[r]])) for r in RESOURCES}
+        same_pods = pods_hard is not None and "pods" in tier_hard and qty(tier_hard["pods"]) == qty(pods_hard)
+        if same_pods and all(_within_guardrails(quotas[r], tier_new[r], requests[r], risk) for r in RESOURCES) \
+                and any(tier_new[r] != quotas[r] for r in RESOURCES):
+            tier, quota_new = name, tier_new
+            hard = {k: str(tier_hard[k]) for k in hard}
     ups = [r for r in RESOURCES if quota_new[r] > quotas[r]]
     downs = [r for r in RESOURCES if quota_new[r] < quotas[r]]
     direction = "mixed" if ups and downs else "increase" if ups else "decrease"
@@ -166,6 +183,14 @@ def propose(env: str, sizing: Sizing, verdicts: list[Verdict], usage: NamespaceU
                 "guardrails": applied}
     advice_only = env in ADVICE_ONLY or bool(ups)
     return Proposal(direction, current, proposed, freed, evidence, advice_only, applied)
+
+
+def _within_guardrails(now: float, new: float, requested: float, risk: bool) -> bool:
+    """docs/03's guardrails on one resource's quota going from `now` to `new`: never below the requests now, a decrease of at
+    most 50%, no decrease while a risk verdict stands, and no change under 20%."""
+    if new < requested or new < now * (1 - MAX_DECREASE) or (risk and new < now):
+        return False
+    return new == now or abs(new - now) >= now * CHURN
 
 
 def same_proposal(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:

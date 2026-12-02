@@ -27,7 +27,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Iterable
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from cmapi.core.capacity import RESOURCES, CapacitySettings
@@ -70,10 +70,13 @@ def _size(st: ClusterState | None, row: CapacitySnapshotRow) -> dict[str, Decima
 
 
 def breaches(session: Session, placed: Placed, st: ClusterState | None, settings: CapacitySettings,
-             until: datetime) -> list[dict[str, Any]]:
-    """Each complete snapshot of the chosen cluster, from the placement on, whose committed quota passed its limit."""
+             until: datetime) -> tuple[list[dict[str, Any]], int]:
+    """Each complete snapshot of the chosen cluster, from the placement on, whose committed quota passed its limit; and how
+    many snapshots could be compared at all (a size, and a committed quota for both resources). With none, the placement was
+    not observed: that is unknown, never "no breach" (docs/03: missing is not zero)."""
     env = settings.for_cluster(placed.environment, st.policy.placement if st and st.policy else None)
     out = []
+    observed = 0
     rows = session.scalars(select(CapacitySnapshotRow).where(
         CapacitySnapshotRow.cluster_id == placed.cluster_id, CapacitySnapshotRow.scope == "cluster",
         CapacitySnapshotRow.complete.is_(True), CapacitySnapshotRow.taken_at >= placed.at,
@@ -82,13 +85,15 @@ def breaches(session: Session, placed: Placed, st: ClusterState | None, settings
         size = _size(st, row)
         if size is None:
             continue
+        if all((getattr(row, r) or {}).get("quotaCommitted") is not None for r in RESOURCES):
+            observed += 1
         for r in RESOURCES:
             committed = (getattr(row, r) or {}).get("quotaCommitted")
             limit = size[r] * env.overcommit[r]
             if committed is not None and Decimal(str(committed)) > limit:
                 out.append({"takenAt": row.taken_at.isoformat(), "resource": r, "committed": float(committed),
                             "limit": float(limit)})
-    return out
+    return out, observed
 
 
 def _as_of(session: Session, cluster_id: str, at: datetime) -> dict[str, CapacitySnapshotRow]:
@@ -104,12 +109,15 @@ def _as_of(session: Session, cluster_id: str, at: datetime) -> dict[str, Capacit
 
 
 def _held_at(session: Session, cluster_id: str, at: datetime, exclude: str) -> dict[str, Decimal]:
-    """What the holds active at `at` added on the cluster, the replayed placement's own left out."""
+    """What the holds active at `at` added on the cluster, the replayed placement's own left out. Active as the live check
+    counts it (ReservationRepo._active): not released and not past its expiry. A lapsed hold is only marked released when
+    the next check reclaims it, so its expiry is asked too; an expiry is only ever moved later, so a hold whose expiry is
+    before `at` now was not active then."""
     rows = session.scalars(select(CapacityReservationRow).where(
         CapacityReservationRow.cluster_id == cluster_id, CapacityReservationRow.created_at <= at,
         or_(CapacityReservationRow.placement_id.is_(None), CapacityReservationRow.placement_id != exclude),
-        or_(and_(CapacityReservationRow.released_at.is_(None), CapacityReservationRow.expires_at > at),
-            CapacityReservationRow.released_at > at)))
+        CapacityReservationRow.expires_at > at,
+        or_(CapacityReservationRow.released_at.is_(None), CapacityReservationRow.released_at > at)))
     out = {r: Decimal(0) for r in RESOURCES}
     for h in rows:
         out["cpu"] += Decimal(h.cpu)
@@ -152,24 +160,36 @@ def replay(session: Session, states: Iterable[ClusterState], settings: CapacityS
     rows = []
     for placed in placements(session, since):
         st = by_id.get(placed.cluster_id)
-        found = breaches(session, placed, st, settings, now)
+        found, observed = breaches(session, placed, st, settings, now)
         peers = [candidate_then(session, peer, placed, settings) for peer in by_id.values()
                  if peer.environment == placed.environment]
         ask = Ask(placed.environment, placed.team, placed.cpu, placed.memory, placed.pods)
         ranked, excluded = rank(ask, peers, _without_team(placement), now=placed.at,
                                 stale_after=settings.stale_after_seconds)
         first = ranked[0].cluster_id if ranked else None
+        # Better-scored: a strictly higher score than the chosen cluster's. `rank` breaks a tie by name, which is no reason.
+        chosen = next((x.score for x in ranked if x.cluster_id == placed.cluster_id), None)
+        better = first if ranked and first != placed.cluster_id and (chosen is None or ranked[0].score > chosen) else None
         rows.append({"placementId": placed.placement_id, "clusterId": placed.cluster_id, "environment": placed.environment,
-                     "team": placed.team, "placedAt": placed.at.isoformat(),
-                     "breaches": found, "breached": bool(found),
-                     "replayedFirst": first, "betterScored": first if first and first != placed.cluster_id else None,
+                     "team": placed.team, "placedAt": placed.at.isoformat(), "breaches": found, "observations": observed,
+                     "breached": True if found else False if observed else None,
+                     "replayedFirst": first, "betterScored": better,
                      "chosenExcluded": next((x.reason for x in excluded if x.cluster_id == placed.cluster_id), None)})
-    breached = sum(1 for r in rows if r["breached"])
-    summary = {"windowDays": WINDOW_DAYS, "placements": len(rows), "breaches": breached,
-               "breachRows": sum(len(r["breaches"]) for r in rows),
-               "betterScored": sum(1 for r in rows if r["betterScored"]), "target": 0, "met": breached == 0}
-    return {"from": since.date().isoformat(), "to": now.date().isoformat(), "summary": summary, "placements": rows,
+    return {"from": since.date().isoformat(), "to": now.date().isoformat(), "summary": summary_of(rows), "placements": rows,
             "notReplayed": ["usageHeadroom", "teamAffinity", "maxNamespaces"]}
+
+
+def summary_of(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The headline figures of the given placements' rows: the whole report's when the job stores it, and the caller's
+    environments' when GET /api/v1/capacity/reports returns it. `unknown`: placements with no snapshot to compare since they
+    were made. The target, zero breaches, is met only when every placement was observed and none breached; with a breach it
+    is missed; else it is not known yet (`met` null)."""
+    breached = sum(1 for r in rows if r["breached"])
+    unknown = sum(1 for r in rows if r["breached"] is None)
+    return {"windowDays": WINDOW_DAYS, "placements": len(rows), "breaches": breached, "unknown": unknown,
+            "breachRows": sum(len(r["breaches"]) for r in rows),
+            "betterScored": sum(1 for r in rows if r["betterScored"]), "target": 0,
+            "met": False if breached else None if unknown else True}
 
 
 def _without_team(settings: PlacementSettings) -> PlacementSettings:

@@ -213,7 +213,7 @@ they are kept. While any finding stands, `ThanosQuerier.query` refuses before it
   `PromUsage` asks `ThanosQuerier.check_grants` first (`:293-296`, `cmapi/src/cmapi/capacity/thanos.py:56-64`). A dropped
   cluster, with no finding, still serves its cache.
 - **The daily usage sweep** reads the same source, every namespace of a cluster at one instant, in batches of eight, with a
-  120-second timeout per query (`cmapi/src/cmapi/capacity/usage.py:334-342`, `cmapi/src/cmapi/capacity/sweep.py:91`).
+  120-second timeout per query (`cmapi/src/cmapi/capacity/usage.py:334-342`, `cmapi/src/cmapi/capacity/sweep.py:92`).
 - **cluster-onboard's preflight** (#763) makes one instant query through the same `ThanosQuerier`: Prometheus's gauge
   `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in `openshift-monitoring`
   (`cmapi/src/cmapi/capacity/retention.py:29`). The shortest replica counts, 0 is no time limit, and under 15 days, or no

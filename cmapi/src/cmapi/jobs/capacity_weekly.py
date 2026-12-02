@@ -34,6 +34,7 @@ def capacity_weekly(ctx: AppContext, s: Session, job: JobRow) -> None:
         ReportRepo(rs).prune(now.date())
     log.info("rebalance_report", **found["summary"])
     if ctx.usage.configured:
+        JobRepo(s).fence()
         with ctx.db.session() as ls:
             counts = loop(ctx, ls, now.date())
         log.info("rightsizing_loop", auto_apply=ctx.analysis.auto_apply_decreases, **counts)

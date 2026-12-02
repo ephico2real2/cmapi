@@ -121,8 +121,10 @@ docs/02 names the route ("POST /capacity:check and /api/v1/capacity:place stay i
 when the increase is within quota headroom; warn when it leaves under 20% headroom ...; exceeds returns 422
 capacity-exceeded"). The 422 is what a *plan* answers. A check asked on its own is a read with a body: it answers 200 with
 `status` fits, warn, exceeded or unknown, so a caller can ask "would this fit?" without treating "no" as an error. It runs
-`SimulatedCapacity.check`, the plan's own code, so the two cannot disagree; it holds nothing. It is a POST because the size is
-a body (a tier or custom values), like `:place`; it has no dry run (400 `dry-run-not-supported`), being a read.
+`SimulatedCapacity.check`, the plan's own arithmetic, and holds nothing. It is advisory: with `namespace`, it sizes the
+increase from the quota in the cluster's watch, while a plan's dry run sizes it from the quota in Git, so the two can differ
+while the cluster lags behind Git (sync lag). The dry run of the change is the answer a request gets. It is a POST because
+the size is a body (a tier or custom values), like `:place`; it has no dry run (400 `dry-run-not-supported`), being a read.
 
 ## D6. The usage read
 
@@ -143,7 +145,8 @@ questions ("Can teams opt in to automatic rnd and qa decreases with cmapi.net/ri
   open recommendation goes to its team DL (`cmapi.net/team-dl`; email when integrations.yaml has SMTP, else recorded as
   `notifiedOn` and shown on the routes), and an opted-in one says that its namespace opted in.
 - `rightsizing.environments`, default rnd and qa where the instance serves them (story #29: "Only opted-in rnd/qa
-  namespaces"); dev may be named; uat and prod are refused at the start (docs/03: "Rightsizing decreases may auto-approve ...
+  namespaces"); dev may be named, since docs/03 gives dev the rnd column ("dev ... uses the rnd column until its own
+  thresholds are agreed"); uat and prod are refused at the start (docs/03: "Rightsizing decreases may auto-approve ...
   uat No, prod No").
 - With the switch on, the loop applies an open recommendation only when: its environment is listed, its namespace carries
   `cmapi.net/rightsizing: auto` now, it lowers quota and raises none, it is not advice-only, it was made with no risk verdict
@@ -152,8 +155,10 @@ questions ("Can teams opt in to automatic rnd and qa decreases with cmapi.net/ri
   `cmapi-rightsizing`, as `plan_expiry_delete` does with `cmapi-expire-check`: no token stands behind it, so no role is
   checked. The name is reserved like the expiry's (`core/identity/claims.py`, `RESERVED_NAMES`): a token that carries it is
   401. The approval rules decide the request with the facts `rightsizing`, `rightsizingDirection` and
-  `rightsizingRiskVerdict` beside the plan's own; no auto-approval policy for rightsizing decreases is shipped in
-  approval-rules.yaml: that policy is part of the owner's decision.
+  `rightsizingRiskVerdict` beside the plan's own, which threshold expressions may read. A rightsizing decrease always needs
+  an approver: where the environment's rule needs none (rnd: `change: 0`), one approver is added, unless an auto-approval
+  policy that names `reason: rightsizing` approves it (`core/approvals.py`); a broader policy does not match it. No such
+  policy is shipped in approval-rules.yaml: that policy is part of the owner's decision.
 
 ## D8. The weekly rebalance report
 
@@ -176,9 +181,12 @@ zero overcommit breaches."
 - A breach is a complete snapshot of the chosen cluster, at or after the placement, whose committed quota is above the
   cluster's size × overcommit, the Capacity tab's arithmetic.
 - The better-scored check runs `core/placement.py`'s own `rank` on each cluster of the environment as its newest complete
-  snapshot before the placement showed it, with the holds active at that instant. Two inputs of the live ranking were never
-  stored, the 14-day usage p95 and the team's namespaces, so the replay scores every cluster without usage headroom and team
-  affinity, and the report names them in `notReplayed`. Today's weights and overcommit are used.
+  snapshot before the placement showed it, with the holds active at that instant. Two inputs of the live ranking are not
+  replayed: the 14-day usage p95, which the live ranking derives from the stored snapshots and the replay does not derive
+  again as of each placement, and the team's namespaces, which were not stored. So the replay scores every cluster without
+  usage headroom and team affinity, and the report names them in `notReplayed`. Today's weights and overcommit are used.
+  A placement with no snapshot to compare since it was made is `breached: null`, and the target is then not known (`met`
+  null), never met by default. A cluster that ranks first only by the tie-break of names is not "better scored".
 - The daily job stores the report and sets `cmapi_placement_backtest_breaches` (docs/02, "Metrics").
 
 ## D10. Storage
@@ -218,3 +226,32 @@ and docs/02's `clusterSelector` as `key=value` terms, comma-separated, over the 
   `persistNamespaceDaily`: not in this stream's brief.
 - The cmapi-capacity service and its remote mode (docs/02): the embedded mode runs everything.
 - The portal: the brief names no screen.
+
+## Review and ruling
+
+Reviewer 1: Codex (gpt-6.2-astra), on an export of head `8d47e144`; its report is `review/reviewer-1-codex.md`. Reviewer 2:
+Fable, who checked each finding and each line of reviewer 1's fix against the design and the code, ran the tests, and wrote
+the final patch `review/reviewer-2-fable-fix.diff` (against `8d47e144`). The coordinator accepted reviewer 2's rulings in
+full. The implementer (Opus 5.5) applied the patch unchanged (`patch -p1 -F0`; every file but the generated ones equals
+reviewer 2's tree byte for byte) and regenerated the generated files with the repository's scripts.
+
+The rulings, by reviewer 1's finding, as reviewer 2's patch carries them (reviewer 2's text report went to the coordinator):
+
+| Finding (reviewer 1) | Ruling | What the final patch does |
+|---|---|---|
+| H1 dev accepted in `rightsizing.environments` | Rejected | docs/03 gives dev the rnd column; dev may be named, uat and prod never (D7) |
+| H2 a rightsizing decrease can need no approver (rnd `change: 0`) or match a broad policy | Changed | One approver is added unless a policy naming `reason: rightsizing` approves it; a broader policy does not match (`core/approvals.py`); test in `tests/core/test_approvals.py` |
+| H3 `:apply` superseded stale advice before the namespace-write check and the If-Match | Changed | `namespaces:write` and If-Match are checked on the folder read before anything changes |
+| H4 the stored reports leaked other environments' skipped clusters and totals | Changed | `capacity/reports.py`, `scoped`: every list cut to the reader's environments, the summary counted again from what is left |
+| H5 `live=true` before the first sweep reached teams before any lead review | Changed | With no sweep stored, the shadow period is taken to start today |
+| H6 advice made when the cluster was in another environment | Changed | A recommendation acts only in the environment it was made in (`:apply`, `:dismiss`, the loop); the sweep makes it again |
+| H7 the 30-day quiet rule read `quotaIncreasePct` as a mapping | Changed | A merged request changed the quota when its ResourceQuotas differ from Git's before it (the plan's `files` and `prev`) |
+| H8 a tier snap could break the guardrails | Changed | The guardrails are checked again on the tier's own values; a custom quota the catalog refuses is not recommended; a changed tier is stale; the loop refuses a change that raises or removes another bound |
+| M1 the rightsizing facts were unknown to threshold expressions | Accepted | `core/expression.py` knows them |
+| M2 decisions on insufficient evidence; expired advice still applicable | Changed | A namespace with insufficient data on any resource gets no recommendation; `:apply` and the loop refuse advice past its 14 days |
+| M3 two identical concurrent applies | Rejected | |
+| M4 `capacity:check` sizes from the watch, a plan from Git | Rejected | D5 now says the check is advisory |
+| M5 a second sweep on one local date | Rejected | |
+| M6 overlapping sweeps and loops; one SMTP failure undoes a run | Changed | One sweep of a cluster at a time (an advisory lock); rows moved only under their lock and when still open; the job fenced; a refused email logged and retried next run |
+| M7 a backtest with no observation reported "met"; lapsed holds; ties | Changed | `observations`, `breached: null`, `met: null` when unknown; a hold is active only before its expiry; a tie is not "better scored" |
+| M8 rounded coverage let a forecast count a day with a cluster missing | Accepted | Integer counts decide (`included == matching`) |

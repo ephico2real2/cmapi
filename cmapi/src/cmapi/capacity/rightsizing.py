@@ -23,6 +23,7 @@ approval-rules.yaml; none is shipped. Nothing here changes a cluster.
 """
 from __future__ import annotations
 
+import smtplib
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Mapping
@@ -30,7 +31,7 @@ from typing import Any, Mapping
 from sqlalchemy.orm import Session
 
 from cmapi.capacity.advice import OPT_IN_LABEL, OPT_IN_VALUE, RecommendationRepo
-from cmapi.capacity.recommend import QUOTA_KEYS, RESOURCES, decrease_only
+from cmapi.capacity.recommend import EXPIRES_AFTER_DAYS, QUOTA_KEYS, RESOURCES, decrease_only
 from cmapi.capacity.sweep import VerdictRepo, shadow_until
 from cmapi.core.channels import notifier_for
 from cmapi.core.db.models import RecommendationRow
@@ -39,7 +40,7 @@ from cmapi.core.errors import Problem
 from cmapi.core.observability import log
 from cmapi.core.pipeline import RIGHTSIZING_REQUESTER, folder_etag, namespace_doc
 from cmapi.core.render.manifests import objects_of, own_quota
-from cmapi.core.tiers import binding_hard, qty
+from cmapi.core.tiers import TierError, binding_hard, qty
 
 TEAM_DL = "cmapi.net/team-dl"
 NOTIFY_EVERY_DAYS = 7
@@ -74,8 +75,16 @@ def git_quota(files: Mapping[str, str], ns: str) -> dict[str, Decimal] | None:
     return {r: qty(b[QUOTA_KEYS[r]]) for r in RESOURCES if QUOTA_KEYS[r] in b}
 
 
-def stale_reason(r: RecommendationRow, files: Mapping[str, str]) -> str | None:
-    """Why the recommendation no longer fits what Git holds: the quota it was made from moved, or the namespace is gone."""
+def expired(r: RecommendationRow, today: date) -> bool:
+    """docs/03: "expired (not acted on within 14 days and recomputed)". The sweep moves the state, and only a complete one
+    does; so :apply and the weekly loop ask this too, and advice past its day is not applied while sweeps fail or stop."""
+    return r.created_on + timedelta(days=EXPIRES_AFTER_DAYS) <= today
+
+
+def stale_reason(r: RecommendationRow, files: Mapping[str, str], tiers: Any, env: str) -> str | None:
+    """Why the recommendation no longer fits: the quota in Git that it was made from moved (requests.cpu, requests.memory or
+    the pods it keeps), the namespace is gone, or the named tier it snapped to no longer renders the proposed values
+    (tiers.yaml changed since the sweep, so the change would not be the one the guardrails were checked on)."""
     if namespace_doc(files) is None:
         return f"{r.namespace} is no longer managed in Git"
     now = git_quota(files, r.namespace)
@@ -85,7 +94,31 @@ def stale_reason(r: RecommendationRow, files: Mapping[str, str]) -> str | None:
         if now is None or res not in now or was is None or abs(float(now[res]) - float(was)) > 1e-6:
             return (f"the quota in Git is not the one the recommendation was made from: {QUOTA_KEYS[res]} "
                     f"{'none' if now is None or res not in now else now[res]} now, {was} then")
+    hard = ((own_quota(objects_of(files, "ResourceQuota"), r.namespace) or {}).get("spec") or {}).get("hard") or {}
+    pods_now, pods_then = hard.get("pods"), made.get("pods")
+    if (pods_now is None) != (pods_then is None) or (pods_now is not None and qty(str(pods_now)) != qty(str(pods_then))):
+        return f"the quota in Git is not the one the recommendation was made from: pods {pods_now} now, {pods_then} then"
+    prop = r.proposed_size or {}
+    if prop.get("tier"):
+        try:
+            rendered = tiers.quota_for(env, prop["tier"])
+        except TierError as exc:
+            return f"tier {prop['tier']} can no longer be applied in {env}: {exc}"
+        moved = sorted(k for k, v in (prop.get("quota") or {}).items() if k not in rendered or qty(rendered[k]) != qty(str(v)))
+        if moved:
+            return f"tier {prop['tier']} no longer has the proposed {', '.join(moved)}: tiers.yaml changed since the sweep"
     return None
+
+
+def raised_bounds(prev: Mapping[str, str | None], files: Mapping[str, str | None], ns: str) -> list[str]:
+    """The ResourceQuota keys that a planned change raises or stops bounding. A named tier brings its other values with it
+    (persistentvolumeclaims, requests.storage), and the weekly loop opens decreases only (docs/03: "An increase always goes
+    to the owning team, never auto-applied")."""
+    def hard(folder: Mapping[str, str | None]) -> dict[str, Decimal]:
+        quota = own_quota(objects_of(folder, "ResourceQuota"), ns) or {}
+        return {k: qty(str(v)) for k, v in binding_hard((quota.get("spec") or {}).get("hard") or {}).items()}
+    before, after = hard(prev), hard(files)
+    return sorted(k for k, v in before.items() if k not in after or after[k] > v)
 
 
 def risk_free(r: RecommendationRow) -> bool:
@@ -110,7 +143,13 @@ def loop(ctx: Any, session: Session, today: date | None = None) -> dict[str, int
     states = {st.cluster_id: st for st in ctx.registry.connected() if st.environment in ctx.cfg.allowed_environments}
     for r in repo.open_of_states(["open"]):
         st = states.get(r.cluster_id)
-        if st is None or st.cache is None:
+        # Skipped too: a recommendation made when its cluster was in another environment, sized by that one's rules; the
+        # cluster's next sweep makes it again.
+        if st is None or st.cache is None or r.environment != st.environment:
+            counts["skipped"] += 1
+            continue
+        if expired(r, today):
+            repo.close(r, "expired")
             counts["skipped"] += 1
             continue
         if shadow_until(first.get(r.cluster_id), ctx.analysis.shadow_days, today) is not None:
@@ -137,7 +176,15 @@ def loop(ctx: Any, session: Session, today: date | None = None) -> dict[str, int
             continue
         dl = annotations.get(TEAM_DL)
         if notifier is not None and dl:
-            notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
+            try:
+                notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
+            except (smtplib.SMTPException, OSError) as exc:
+                # One address that the relay refuses must not undo the run: its transaction holds the other notices'
+                # stamps and the requests opened. Not stamped, so the next run tries this one again.
+                counts["failed"] += 1
+                log.warning("rightsizing_notice_failed", cluster_id=r.cluster_id, namespace=r.namespace,
+                            recommendation_id=str(r.recommendation_id), error=str(exc)[:200])
+                continue
         r.notified_on = today
         counts["notified"] += 1
     return counts
@@ -159,10 +206,13 @@ def notice(r: RecommendationRow, opted: bool, ctx: Any) -> str:
 
 def apply_by_loop(ctx: Any, session: Session, r: RecommendationRow) -> str:
     """Opens the decrease as cmapi's own request, in this transaction, and marks the recommendation applied: `applied`. A
-    recommendation whose quota moved in Git since it was made is superseded instead: `superseded`. A refused plan or submit
-    raises its Problem."""
+    recommendation whose quota moved in Git since it was made is superseded instead: `superseded`. One that a person applied
+    or dismissed since the run read it is left as they put it: `skipped`. A refused plan or submit raises its Problem."""
+    session.refresh(r, with_for_update=True)             # the row's lock, and its state now (RecommendationRepo.close)
+    if r.state != "open":
+        return "skipped"
     files, _ = ctx.pipeline.read_folder(r.cluster_id, r.namespace)
-    why = stale_reason(r, files)
+    why = stale_reason(r, files, ctx.cfg.tiers, r.environment)
     if why is not None:
         log.info("rightsizing_superseded", cluster_id=r.cluster_id, namespace=r.namespace,
                  recommendation_id=str(r.recommendation_id), detail=why)
@@ -170,6 +220,10 @@ def apply_by_loop(ctx: Any, session: Session, r: RecommendationRow) -> str:
         return "superseded"
     body = body_of(r)
     plan = ctx.pipeline.plan_rightsizing(r.cluster_id, r.namespace, body, if_match=folder_etag(files), facts=facts_of(r))
+    raised = raised_bounds(plan.prev, plan.files, r.namespace)
+    if raised:
+        raise Problem.conflict("recommendation-stale", f"The change would raise or remove the quota's {', '.join(raised)}; "
+                                                       "the weekly loop opens decreases only")
     row = ctx.pipeline.submit(RIGHTSIZING_REQUESTER, plan, RequestRepo(session), JobRepo(session), idempotency_key=None,
                               body_fingerprint=fingerprint({**body, "recommendationId": str(r.recommendation_id)}),
                               justification=justification(r))

@@ -59,7 +59,8 @@ def report(session: Session, states: Iterable[ClusterState], settings: CapacityS
         limit = _limit(st, row, settings) if row is not None else None
         committed = {r: (getattr(row, r) or {}).get("quotaCommitted") for r in RESOURCES} if row is not None else {}
         if row is None or limit is None or any(committed.get(r) is None for r in RESOURCES):
-            skipped.append({"clusterId": st.cluster_id, "reason": "no complete snapshot with a size and committed quota"})
+            skipped.append({"clusterId": st.cluster_id, "environment": st.environment,
+                            "reason": "no complete snapshot with a size and committed quota"})
             continue
         es = settings.env(st.environment or "")
         used = {r: (getattr(row, r) or {}).get("usedAvg") for r in RESOURCES}
@@ -75,12 +76,20 @@ def report(session: Session, states: Iterable[ClusterState], settings: CapacityS
         if not hot:
             continue
         over.append(_cluster(cid, v, ratio, hot, view))
-    summary = {"clusters": len(view), "aboveTarget": len(over), "skipped": len(skipped),
-               "candidates": sum(len(c["candidates"]) for c in over),
-               "withDestination": sum(1 for c in over for m in c["candidates"] if m["to"])}
+    measured: dict[str, int] = {}
+    for v in view.values():
+        measured[v["st"].environment] = measured.get(v["st"].environment, 0) + 1
     return {"from": (now - timedelta(days=PERIOD_DAYS)).date().isoformat(), "to": now.date().isoformat(),
-            "summary": summary, "clusters": over, "skipped": skipped,
-            "basis": "commitment against capacity.yaml targets.commitment.warn"}
+            "summary": summary_of(len(view), over, skipped), "clusters": over, "skipped": skipped,
+            "measuredByEnvironment": measured, "basis": "commitment against capacity.yaml targets.commitment.warn"}
+
+
+def summary_of(measured: int, over: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> dict[str, Any]:
+    """The headline figures of the given rows: the whole report's when the job stores it, and the caller's environments' when
+    GET /api/v1/capacity/reports returns it (capacity/reports.py, scoped)."""
+    return {"clusters": measured, "aboveTarget": len(over), "skipped": len(skipped),
+            "candidates": sum(len(c["candidates"]) for c in over),
+            "withDestination": sum(1 for c in over for m in c["candidates"] if m["to"])}
 
 
 def _cluster(cid: str, v: dict[str, Any], ratio: dict[str, Decimal], hot: list[str],

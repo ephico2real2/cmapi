@@ -34,8 +34,10 @@ def usage_sweep(ctx: AppContext, s: Session, job: JobRow) -> None:
     if ctx.usage.configured:
         served = [st for st in ctx.registry.connected() if st.environment in ctx.cfg.allowed_environments
                   and (only is None or st.cluster_id == only)]
+        for st in sorted(served, key=lambda st: st.cluster_id):      # one order, so two jobs never wait on each other
+            VerdictRepo(s).lock_cluster(st.cluster_id)
         if recurring:
-            last = VerdictRepo(s).last_evaluated()
+            last = VerdictRepo(s).last_evaluated()                   # read under the locks: a sweep that just ended counts
             served = [st for st in served if due(st, ctx.analysis, last.get(st.cluster_id), now)]
         after = partial(_recommend, ctx)
         for sweep in run_sweep(served, ctx.usage, ctx.analysis, s, after=after):

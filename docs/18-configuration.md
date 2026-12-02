@@ -1161,7 +1161,7 @@ rightsizing:
 | `offPeak.timezone` | `UTC` | The IANA time zone of a cluster whose region `offPeak.regions` does not name. A name the image's time zone database does not hold stops the start |
 | `offPeak.regions` | none | A cluster's clusters.yaml label `region` to its IANA time zone |
 | `rightsizing.environments` | `[rnd, qa]`, those served | Where namespaces that opted in with `cmapi.net/rightsizing: auto` enter the weekly loop. `dev` may be named; `uat` and `prod` are refused (docs/03) |
-| `rightsizing.autoApplyDecreases` | `false` | The owner's product decision (#29). While false, the weekly loop opens no request and sends each open recommendation to its team DL. When true, it opens the opted-in decreases of `rightsizing.environments` as cmapi's own change requests (`cmapi-rightsizing`), which the approval rules decide |
+| `rightsizing.autoApplyDecreases` | `false` | The owner's product decision (#29). While false, the weekly loop opens no request and sends each open recommendation to its team DL. When true, it opens the opted-in decreases of `rightsizing.environments` as cmapi's own change requests (`cmapi-rightsizing`), which the approval rules decide. Such a request is never left with no decision: where the rules ask no approver for a change (rnd's `change: 0`), one approver of the environment's group decides it, unless an auto-approval policy whose `match.reason` is `rightsizing` approves it (docs/03: "Yes, by policy"; none is shipped). A policy that does not name the reason never covers it |
 
 docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 
