@@ -1,0 +1,10 @@
+portal-ui	Test	2026-12-02T13:50:56.3478005Z not ok - 479-P9-P11 Additional labels and annotations: closed and empty by default; two key/value tables checked as typed; closing keeps the rows, which go in the same maps
+portal-ui	Test	2026-12-02T13:50:56.3489071Z 390 dark: locator.waitFor: Timeout 8000ms exceeded.
+portal-ui	Test	2026-12-02T13:50:56.3490110Z   - waiting for getByRole('tabpanel').getByText('1 of 50 · 36 of 65536 bytes') to be visible
+portal-ui	Test	2026-12-02T13:50:56.3490673Z     at /home/runner/work/cmapi/cmapi/cmapi-portal-ui/tests/api/portal.test.mjs:1419:66
+portal-ui	Test	2026-12-02T13:50:56.3492410Z   [cause]: locator.waitFor: Timeout 8000ms exceeded.
+portal-ui	Test	2026-12-02T13:50:56.3493309Z     - waiting for getByRole('tabpanel').getByText('1 of 50 · 36 of 65536 bytes') to be visible
+portal-ui	Test	2026-12-02T13:50:56.3494013Z       at /home/runner/work/cmapi/cmapi/cmapi-portal-ui/tests/api/portal.test.mjs:1419:66
+portal-ui	Test	2026-12-02T13:50:56.3496763Z       "  - waiting for getByRole('tabpanel').getByText('1 of 50 · 36 of 65536 bytes') to be visible"
+portal-ui	Test	2026-12-02T13:50:56.3497315Z     name: 'TimeoutError'
+portal-ui	Test	2026-12-02T13:50:56.3900594Z ##[error]Process completed with exit code 1.
