@@ -37,7 +37,7 @@ Do this only before version 1.0, or for a new major version. Add the line that o
 
 ## Release a version
 
-Copy `openapi.json` to `released/<version>.json`. Then run `python contract/changelog.py` and commit both files. The job fails when `changelog.json` is not current.
+Copy `openapi.json` to `released/<version>.json`. Then run `python contract/changelog.py` and commit both files. The job fails when `changelog.json` is not current. Attach the SDK of that version to the release: the `cmapi-sdk` artifact of CI's `sdk` job on the release commit, the wheel `cmapi_sdk-<version>-py3-none-any.whl` that `cmapi-sdk/generate.py` builds from this document (`../cmapi-sdk/README.md`).
 
 ## The lint
 
