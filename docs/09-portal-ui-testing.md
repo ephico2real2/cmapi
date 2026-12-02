@@ -637,6 +637,32 @@ the mockup checks of portal check 6 leave it out and hold the page to the rest. 
 | After, the same head | `npm test` in `tests/portal/` | exit 0 in 25.1 s |
 | Mutant: "Why it needs approval" (Approvals) and the "Events" title (Workflow) dropped from the demo | `node tests/parity.test.mjs` | exit 1: both missing, in 69 states |
 
+## The actions of #150 and the event labels of #840
+
+The approved round, built in the portal on the API and in the demo build (`docs/reviews/2026-12-02-portal/`). Stage
+built-mocked: the built portal against the stand-in issuer and the stand-in API, which answers `:cancel`, `:retry`, `:revert`,
+`prune:confirm` and the namespace `DELETE` (with its dry run) by the service's rules and words (`tests/api/standin.mjs`). Not run
+against the real service or on CRC. Measured on macOS, Chromium 156, 2026-12-02.
+
+| What | How | Result |
+|---|---|---|
+| The offers, the reasons and the service's words, with no browser | `node tests/api/actions.test.mjs` | 7 checks; before this change, `ERR_MODULE_NOT_FOUND` |
+| Requests kebab, Cancel's confirmation and 200; Workflow actions, Retry's 409 and 200; Revert; Confirm prune with the typed name; Delete namespace refused three ways, then its dry run and one DELETE kept across a lost answer | portal checks 150-R, 150-W, 150-V, 150-P, 150-D | all ok |
+| Event labels and the Event names table; the rebuilt card and the approver=me sentence | portal checks 840-E, 840-B | all ok |
+| The menu, the dialogs and the cards at 390, 820 and 1440 px in both themes, with axe | portal check 150-7 (one check for each width, about 40 s each) | no sideways scroll, no serious or critical finding |
+| The whole portal suite and the demo, after main was merged (`e5c76869`) | `npm test` in `cmapi-portal-ui/` | exit 0 in 1,437 s; portal 168 checks; parity as below (`docs/reviews/2026-12-02-portal/evidence/after-npm-test.txt`) |
+| The mockup's own suite | `npm test` in `tests/portal/` | exit 0 in 33 s |
+| Before: the new checks on main (b9d8f8c2) with the label table copied in | `CHECK=150-R`, `150-W`, `150-D`, `840-E`, `840-B` | each fails: no kebab, no actions card, no Delete card, the events by their names, no rebuilt card (`evidence/before-portal.txt`) |
+| The demo against the mockup, the walk extended through the person switch, Cancel asked, confirmed and refused, Retry and Revert as the operator, Confirm prune before and after the name, and Delete namespace | `node tests/parity.test.mjs` | 136 states, 25,168 strings, none missing, none that differ, none added |
+
+Mutants: one for each guard, 15 in all (the offers' permission, cancel marks, requester-or-operator, states, never merged, the
+cluster's delivery; the typed name, Keep, the kebab's filter; the protected namespace, the delete's key, dry run and If-Match; the
+label and the step's label): 15 killed (`evidence/mutants.txt`). They ran with a local copy of the driver that skips its check of
+every mutant's text, because nine older mutants make `npm run test:mutants` stop before it builds, on main too (#917).
+
+Found by these runs and fixed before the pull request: the Requests row's menu, gone once its request offered nothing, unmounted
+the dialog that showed the answer of the Cancel that emptied it.
+
 ## A focus put off to the next frame took the typing (#668)
 
 Measured on 2026-12-02 on this Mac (load average 9 to 31 from other work), Chromium 156.0.8078.4, against the built portal and

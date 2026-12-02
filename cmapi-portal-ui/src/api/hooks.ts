@@ -869,7 +869,7 @@ export function useDeletePlan(target: PlannedDelete | null): Outcome<Plan> & { r
     queryFn: async ({ signal }) => {
       const { clusterId, ns, etag } = target!;
       const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
-        params: { path: { cluster_id: clusterId, ns }, query: { dryRun: true }, header: { "If-Match": ifMatchOf(etag) } }, signal
+        params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal
       });
       if (!data) throw problemOf(response, error);
       if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
@@ -892,7 +892,7 @@ export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target
     mutationFn: async ({ target, key }: { target: PlannedDelete; key: string }) => {
       const { clusterId, ns, etag } = target;
       const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
-        params: { path: { cluster_id: clusterId, ns }, header: { "Idempotency-Key": key, "If-Match": ifMatchOf(etag) } }
+        params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }
       });
       if (!data) throw problemOf(response, error);
       return data as ChangeRequest;

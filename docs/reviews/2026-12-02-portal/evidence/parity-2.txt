@@ -1,0 +1,5 @@
+content parity: 136 states, 25168 strings compared, 0 states with a missing string
+structure: 0 states differ
+added by the page: 0
+ok - layout at 1440, 820, 390 and axe on every tab
+ok - parity, layout, accessibility, console

@@ -362,7 +362,7 @@ const MUTANTS = [
   ["sign-out stays in the browser", "src/portal/PortalApp.tsx", `void auth.signoutRedirect();`, ``, "portal"],
   ["the sample logic is in the portal's build", "src/main.tsx", `import.meta.env.MODE === "demo"`, `import.meta.env.MODE !== "demo"`, "bundle"],
   ["a bad config.json is accepted", "src/portal/config.ts", `if (url.protocol !== "https:" && !local)`, `if (false)`, "bundle"],
-  ["a missing issuer is accepted", "src/portal/config.ts", "if (typeof value !== \"string\" || !value) throw new ConfigError(`config.json has no ${name}.`);", `if (typeof value !== "string" || !value) return "https://sso.example.test";`, "bundle"]
+  ["a missing issuer is accepted", "src/portal/config.ts", "if (typeof value !== \"string\" || !value) throw new ConfigError(`config.json has no ${name}.`);", `if (typeof value !== "string" || !value) return "https://sso.example.test";`, "bundle"],
   // #150 and #840: each guard of the actions on a request and a namespace, and the event labels.
   ["an action is offered without its permission", "src/portal/actions.ts", `if (!grantsIn(me.access, permission, r.env)) return no(`, `if (false) return no(`, "actions", "150-O"],
   ["Cancel ignores an apply or merge that started", "src/portal/actions.ts", `const mark = key === "cancel" && r.status === "pr_open" ? cancelMark(r.events) : null;`, `const mark = null;`, "actions", "150-C"],
@@ -372,9 +372,11 @@ const MUTANTS = [
   ["Confirm prune is offered on an Argo CD cluster", "src/portal/actions.ts", `if (delivery.mode !== "apply") return no(`, `if (false) return no(`, "actions", "150-P"],
   ["Confirm prune is on before the name is typed", "src/portal/RequestActions.tsx", `const locked = step.typeToConfirm !== null && typed !== step.typeToConfirm;`, `const locked = false;`, "portal", "150-P"],
   ["Keep sends the action", "src/portal/RequestActions.tsx", `<Button variant="link" onClick={onClose}>{step.keepLabel}</Button>`, `<Button variant="link" onClick={confirm}>{step.keepLabel}</Button>`, "portal", "150-R"],
-  ["the kebab lists actions that are not offered", "src/portal/RequestActions.tsx", `offersOf(request, me, delivery).filter((o) => o.offered);`, `offersOf(request, me, delivery).filter(() => true);`, "portal", "150-R"],
+  ["the kebab lists actions that are not offered", "src/portal/RequestActions.tsx", `offersOf(request, me).filter((o) => o.offered);`, `offersOf(request, me).filter(() => true);`, "portal", "150-R"],
   ["a protected namespace is offered a delete", "src/portal/DeleteNamespace.tsx", `if (view.protected) {`, `if (false) {`, "portal", "150-D Delete namespace: not offered"],
   ["a new Idempotency-Key for each delete", "src/portal/DeleteNamespace.tsx", `if (key.current?.of !== of) key.current =`, `key.current =`, "portal", "150-D Delete namespace: the dry run"],
+  ["the delete's dry run deletes", "src/api/hooks.ts", `header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal`, `header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: false } }, signal`, "portal", "150-D Delete namespace: the dry run"],
+  ["no If-Match on the delete", "src/api/hooks.ts", `header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }`, `header: { "Idempotency-Key": key } }`, "portal", "150-D Delete namespace: the dry run"],
   ["an event shows its name, not its label", "src/portal/eventView.ts", `return known ? { label: known.label,`, `return known ? { label: name,`, "portal", "840-E"],
 ];
 
