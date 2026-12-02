@@ -1,0 +1,177 @@
+--- a/cmapi-portal-ui/src/portal/NamespacesTab.tsx
++++ b/cmapi-portal-ui/src/portal/NamespacesTab.tsx
+@@ -226,7 +226,6 @@
+   const [blocked, setBlocked] = useState(false);
+   const [attempted, setAttempted] = useState(false);
+   const [done, setDone] = useState<ChangeRequest | null>(null);
+-  const [problems, setProblems] = useState<{ text: string; focus: string }[]>([]);
+   // The refusal of the last Submit, until the change or the namespace moves on: a 5xx or a lost answer is sent again as is.
+   const [notSent, setNotSent] = useState<{ status: number; code: string; detail: string } | null>(null);
+   const plan = usePatchPlan(planned?.draft != null ? planned.change : null);
+@@ -306,7 +305,7 @@
+   // A refusal's items on the fields they name (errorsByField), the others in the status list.
+   const mapped = refusal ? errorsByField(refusal.errors, form) : null;
+   const shownError = (r: KeyRow): string | null => errors[r.id] ?? (r.field ? mapped?.byField[r.field.id] : undefined) ?? null;
+-  const inputId = (r: KeyRow) => r.field?.id ?? `nsx-${r.kind}-${r.key.replace(/[^A-Za-z0-9]/g, "_")}`;
++  const inputId = (r: KeyRow) => r.field?.id ?? `nsx-${r.kind}-${r.key.replace(/[^A-Za-z0-9]/g, (ch) => `_${ch.charCodeAt(0)}_`)}`;
+   const lines = changeLines(rows, draft, added, form.otherKeys);
+   const diffLines: (ChangeLine & { source: string })[] = planOk?.metadataDiff
+     ? (["label", "annotation"] as const).flatMap((kind) => Object.entries(planOk.metadataDiff![kind === "label" ? "labels" : "annotations"]).map(([key, c]) => ({
+@@ -342,7 +341,11 @@
+   /** The problems that stop Check before anything is sent, each with the id of the control that it names. */
+   const problemsOf = (found: DraftCheck): { text: string; focus: string }[] => {
+     const out: { text: string; focus: string }[] = [];
+-    for (const r of rows) if (found.rows[r.id]) out.push({ text: `${r.title}: ${found.rows[r.id]}`, focus: inputId(r) });
++    for (const r of rows) {
++      if (!found.rows[r.id]) continue;
++      const focus = r.field && inMissing.has(r.id) ? `nsm-${r.field.id}` : inputId(r);
++      out.push({ text: `${r.title}: ${found.rows[r.id]}`, focus });
++    }
+     for (const kind of ["label", "annotation"] as const) {
+       const check = found.extras[kind];
+       added[kind].forEach((r, i) => {
+@@ -355,15 +358,16 @@
+     if (!why.trim()) out.push({ text: "Justification: say why this change is needed.", focus: "nsx-why" });
+     return out;
+   };
++  const problems = blocked && result ? problemsOf(result) : [];
+   const focusOn = (id: string) => focusAfter(() => { if (id.startsWith("ns-x")) setAddOpen(true); }, id);
+ 
+   /** Step 4: the form's own checks, then the dry run of exactly this change on the ETag it was made against. */
+   const onCheck = async () => {
+     setAttempted(true);
+-    if (conflicts.length) { setBlocked(true); setProblems([]); return; }
++    if (conflicts.length) { setBlocked(true); return; }
+     const found = result ?? await checkDraft(form, ns, rows, draft, added, git);
+     const list = problemsOf(found);
+-    setProblems(list);
++    if (!result) setChecked({ inputs, result: found });
+     if (list.length) {
+       if (list.some((p) => p.focus.startsWith("ns-x"))) setAddOpen(true);
+       setBlocked(true);
+--- a/cmapi-portal-ui/src/portal/NewNamespaceTab.tsx
++++ b/cmapi-portal-ui/src/portal/NewNamespaceTab.tsx
+@@ -301,6 +301,7 @@
+   const placing = usePlace();
+   const plan = usePlan(planned?.cluster ?? "", planned?.body ?? null);
+   const formRef = useRef<HTMLFormElement>(null);
++  const refusalFocusOrigin = useRef<Element | null>(null);
+   const summaryRef = useRef<HTMLDivElement>(null);
+ 
+   const form: MetaForm | null = rules.state === "ok" ? rules.data.form : null;
+@@ -415,7 +416,11 @@
+   useEffect(() => {
+     if (!refusalKey) return;
+     if (Object.keys(refusedAt).length) setExtraOpen(true);  // a refused row shows in the open section
+-    summaryRef.current?.focus();                         // the summary of a refusal takes the focus (WCAG 2.2, 3.3.1)
++    // Announce the refusal unless the user has moved to another control while awaiting the answer.
++    if (document.activeElement === refusalFocusOrigin.current) {
++      summaryRef.current?.focus();
++    }
++    refusalFocusOrigin.current = null;
+     if (mapped?.unknownKey) rules.reload();              // a key that the form does not show: the rules changed
+   }, [refusalKey]);
+ 
+@@ -461,6 +466,7 @@
+ 
+   /** Check (dry run): the form's own checks first, then the browser's (required, the address); then the dry run. */
+   const onCheck = async () => {
++    refusalFocusOrigin.current = document.activeElement;
+     setAttempted(true);
+     const found = await checkNow();
+     if (!found) return;
+@@ -492,6 +498,7 @@
+   const onSubmit = (e: FormEvent) => {
+     e.preventDefault();
+     if (!canSubmit || !planned) return;
++    refusalFocusOrigin.current = document.activeElement;
+     const request = JSON.stringify(planned);
+     setSubmitted(JSON.stringify(planned.body));
+     setMoved(null);
+--- a/cmapi-portal-ui/tests/api/portal.test.mjs
++++ b/cmapi-portal-ui/tests/api/portal.test.mjs
+@@ -1628,6 +1628,34 @@
+       assert.equal(await page.getByLabel("Expires (optional)").getAttribute("aria-invalid"), "true");
+       assert.deepEqual(errors, []);
+     } finally { await context.close(); }
++  });
++
++  await check("506-focus a late refusal preserves the field chosen while Check was pending", async () => {
++    const { context, page } = await fresh({ metadataKeys: KEYS_479 });
++    expectedStatus = [422];
++    const held = Promise.withResolvers();
++    try {
++      await newTab(page);
++      await fill479(page);
++      await extraToggle(page).click();
++      await page.getByRole("button", { name: "+ Add annotation" }).click();
++      await page.getByLabel("Key of additional annotation 1").fill("runbook");
++      await extraToggle(page).click();
++      api.state.answers.push(refusedWith([{ code: "reserved_key", key: "runbook" }]));
++      api.state.hold = { match: (c) => c.method === "POST" && c.query.dryRun === "true", until: held.promise };
++      await checkButton(page).click();
++      await page.getByText("Checking with cmapi…", { exact: true }).waitFor();
++      const why = page.getByLabel("Justification", { exact: true });
++      await why.focus();
++      held.resolve();
++      // The refusal Effect reopens the section. Read focus after its update has committed.
++      await page.getByLabel("Key of additional annotation 1").waitFor();
++      assert.equal(await why.evaluate((el) => el === document.activeElement), true);
++    } finally {
++      api.state.hold = null;
++      held.resolve();
++      await context.close();
++    }
+   });
+ 
+   await check("506-11 a region picked in one environment does not hide the clusters of another", async () => {
+@@ -5619,6 +5647,49 @@
+     await context.close();
+   });
+ 
++  await check("739-focus a validation link returns to the field in Missing metadata", async () => {
++    const { context, page } = await nsFresh({ namespaces: [adoptedRecord()] });
++    try {
++      await openMissing(page);
++      const lob = panel(page).getByLabel("Line of business (required)", { exact: true });
++      await lob.fill("invalid label");
++      await nsCheck(page).click();
++      await page.locator("#nsx-status").getByRole("button", { name: /^Line of business:/ }).click();
++      assert.equal(await lob.evaluate((el) => el === document.activeElement), true);
++    } finally { await context.close(); }
++  });
++
++  await check("484-focus a removed row loses its problem link", async () => {
++    const { context, page } = await nsFresh();
++    try {
++      await openNamespace(page);
++      await panel(page).getByRole("button", { name: /^Add labels and annotations/ }).click();
++      await panel(page).getByRole("button", { name: "+ Add label" }).click();
++      await nsCheck(page).click();
++      const link = page.locator("#nsx-status").getByRole("button", { name: /^New label 1:/ });
++      await link.waitFor();
++      await page.getByRole("button", { name: "Remove additional label 1" }).click();
++      await page.locator("#nsx-status").getByRole("button", { name: /^Justification:/ }).waitFor();
++      assert.equal(await link.count(), 0);
++    } finally { await context.close(); }
++  });
++
++  await check("484-focus punctuation in an existing key identifies the correct editable row", async () => {
++    const keys = ["team.company.net/on-call", "team.company.net/on_call"];
++    const record = namespaceRecord({ name: "abc-payments-dev", prefix: "abc", team: "payments",
++      extraLabels: Object.fromEntries(keys.map((key) => [key, "primary"])) });
++    const { context, page } = await nsFresh({ namespaces: [record] });
++    try {
++      await openNamespace(page);
++      for (const key of keys) await page.getByLabel(`Value of label ${key}`, { exact: true }).fill("invalid label");
++      await nsCheck(page).click();
++      for (const key of keys) {
++        await page.locator("#nsx-status").getByRole("button", { name: `${key}:`, exact: false }).click();
++        assert.equal(await page.getByLabel(`Value of label ${key}`, { exact: true }).evaluate((el) => el === document.activeElement), true);
++      }
++    } finally { await context.close(); }
++  });
++
+   await check("739-N Add missing metadata: an adopted namespace offers the same fields as a change, its derived and prefix keys with their one value", async () => {
+     const { context, page, errors } = await fresh({ user: "requester", clusters: NS_CLUSTERS, metadataKeys: KEYS_479, namespaces: [adoptedRecord(), ...namespacesOfMockup()] });
+     await openMissing(page);

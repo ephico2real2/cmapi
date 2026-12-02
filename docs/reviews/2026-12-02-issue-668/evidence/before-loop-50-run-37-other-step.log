@@ -1,0 +1,23 @@
+not ok - 479-P9-P11 Additional labels and annotations: closed and empty by default; two key/value tables checked as typed; closing keeps the rows, which go in the same maps
+390 light: locator.waitFor: Timeout 8000ms exceeded.
+Call log:
+  - waiting for getByRole('tabpanel').getByText('The check did not run. Fix these:') to be visible
+
+    at /Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:1443:72
+    ... 3 lines matching cause stack trace ...
+    at async file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:1385:3 {
+  [cause]: locator.waitFor: Timeout 8000ms exceeded.
+  Call log:
+    - waiting for getByRole('tabpanel').getByText('The check did not run. Fix these:') to be visible
+  
+      at /Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:1443:72
+      at async atEachView (/Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:1220:11)
+      at async file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:1386:5
+      at async check (/Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:152:5)
+      at async file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-668/cmapi-portal-ui/tests/api/portal.test.mjs:1385:3 {
+    log: [
+      "  - waiting for getByRole('tabpanel').getByText('The check did not run. Fix these:') to be visible"
+    ],
+    name: 'TimeoutError'
+  }
+}
