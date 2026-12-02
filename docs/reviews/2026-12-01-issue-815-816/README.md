@@ -116,3 +116,15 @@ Also run after the fix, one file at a time: `test_revert_initiator_807.py` 9 pas
 `test_revert_hardening.py` 4, and the other files that call `:revert` (the PR body lists them with their counts).
 
 Not tested: a real Keycloak, Argo CD or Git host (the service suite's fakes), and CRC.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (two Low items, no fix; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`): no High, Medium or security defect; no source change. Its `final.diff` adds to `test_revert_plan_815_816.py`
+three cases and one assertion: a person's restore is not auto-approved with nobody (the worst case of #815, which no test held),
+a #807-era job keeps a rule about its named client, and the 422 writes no event or audit row. The coordinator applied it with
+`patch -p1 -F0` and found the file byte-identical to reviewer 2's (`cmp`). Reviewer 2 also probed `ApprovalRules.decide` over
+264,000 rule files and payloads: 0 cases need less than either side. Filed: #831 (the beyond-tier summary, Low, pre-existing);
+two items added to #823 (the caller's `employee_id` is not kept; the README's "never the requester" has one exception).
+Reviewer 2's runs: `test_revert_plan_815_816.py` 16 passed (head 13), `test_revert_initiator_807.py` 9,
+`test_revert_inverse_policy.py` 10, `test_revert_hardening.py` 4, `test_client_owners_789.py` 18.

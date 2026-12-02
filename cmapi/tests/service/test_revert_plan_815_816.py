@@ -17,13 +17,14 @@ the original requester, whom the reverted request names, so `requireOnBehalfOf` 
 from __future__ import annotations
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from cmapi.core.db.models import ChangeRequestRow, JobRow
 from cmapi.core.expression import Expression
 from test_client_owners_789 import SVC_USER
 from test_flow import auth
-from test_revert_initiator_807 import AMY, SVC_OPERATOR, failed_sync, open_inverse, revert
+from test_revert_initiator_807 import AMY, SVC_OPERATOR, failed_sync, open_inverse, recorded, revert
+from test_revert_inverse_policy import deleted
 
 SVC_CLIENT = "svc-payments-ci"
 # requests:retry, and a role of identity.automationRoles (default [cmapi-onboarding]): an automation account, no employee ID
@@ -119,6 +120,42 @@ def test_a_job_queued_by_807_reads_automated_from_the_callers_kind(world, kind, 
     assert seats(ctx, open_inverse(world, rid)) == expected
 
 
+def test_a_job_queued_by_807_keeps_a_rule_about_its_named_client(world):
+    """#807's payload names the client, so a rule about that client seats its approvers for such a job too. The case above
+    cannot tell: under `not automated` a client gets 1 seat whether the job reads the client or drops it (the review's Low)."""
+    client, ctx, git, kube, validator, keys = world
+    rid = failed_sync(world)
+    add_seats(ctx, f'requesterClient == "{SVC_CLIENT}"')
+    revert(world, rid, "amy", AMY)
+    as_queued_before(ctx, rid, {"by": SVC_USER, "initiator": {"sub": "sub-svc-payments-ci", "username": SVC_USER,
+                                                              "kind": "service", "clientId": SVC_CLIENT}})
+    child = open_inverse(world, rid)
+    assert seats(ctx, child) == 3
+    with ctx.db.session() as s:
+        assert s.get(ChangeRequestRow, child).plan["facts"]["starterApprovalFacts"] == {"automated": True,
+                                                                                        "requesterClient": SVC_CLIENT}
+
+
+@pytest.mark.parametrize("name,caller,auto,expected", [("amy", AMY, None, 2),
+                                                       (SVC_USER, SVC_OPERATOR, "auto:baseline-rnd-namespace", 0)],
+                         ids=["a-person", "a-client"])
+def test_a_rule_about_a_person_keeps_a_restore_from_auto_approval(world, name, caller, auto, expected):
+    """#815 at its worst: the revert of a delete is a create, which baseline-rnd-namespace approves with nobody
+    (approval-rules.yaml). A rule that adds an approver for a person keeps that person's own create from the policy, so it
+    keeps the restore that the person asks for from it too: dev create 1, plus 1. A client's restore is still auto-approved."""
+    client, ctx, git, kube, validator, keys = world
+    gone = deleted(world)
+    ctx.cfg.approvals.thresholds.append((Expression("not automated"), {"group": "approver-platform", "add": 1}))
+    with ctx.db.session() as s:
+        s.execute(text("update change_requests set status='sync_failed' where request_id=:r"), {"r": gone})
+    revert(world, gone, name, caller)
+    child = open_inverse(world, gone)
+    with ctx.db.session() as s:
+        row = s.get(ChangeRequestRow, child)
+        assert (row.action, row.requirement["auto"]) == ("create", auto), row.requirement
+    assert seats(ctx, child) == expected
+
+
 # ---- #816: the identity checks run at :revert, on the caller
 
 @pytest.mark.parametrize("name,caller", [("amy", AMY), (SVC_USER, SVC_OPERATOR), ("bot", BOT)],
@@ -152,6 +189,7 @@ def test_a_person_without_an_employee_id_cannot_revert(world):
     r = client.post(f"/api/v1/requests/{rid}:revert", headers=auth(keys, "amy", **{**AMY, "employee_id": None}))
     assert r.status_code == 422 and r.json()["code"] == "identity-incomplete", r.text
     assert queued(ctx, rid) == []
+    assert recorded(ctx, rid) == ([], [])              # no revert_requested event and no audit row either
     with ctx.db.session() as s:
         assert s.get(ChangeRequestRow, rid).status == "sync_failed"
 
