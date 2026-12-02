@@ -203,8 +203,10 @@ class AccessCache:
         for w in stopped:
             w.stop()
         if start:
-            for w in new.values():
-                w.start()
+            # Each watch that has no thread yet: also one that `sync` made in the caller's thread before the loop came here.
+            for w in list(self.watches.values()):
+                if not w._threads:
+                    w.start()
 
     def sync(self) -> None:
         """Discovery and one list of each kind, in the caller's thread: what the tests use, as ReportCache.sync."""

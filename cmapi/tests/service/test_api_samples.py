@@ -509,6 +509,30 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
              json_body={"template": "tier-rerender", "parameters": {}})                                  # 422 unknown template
 
+    # ---- the live reads of story #15: one cluster and its health, the RBAC, the users and groups, the sync and a drift
+    from test_live_reads_15 import OCP, seed
+    seed(kube, "crc")
+    c15 = "/api/v1/clusters/CRC"
+    rec.call("core_get_cluster", "GET", c15, ola)
+    rec.call("core_cluster_health", "GET", f"{c15}/health", ola)
+    rec.call("identity_read_get_user", "GET", f"{c15}/users/pdoe", ola)                    # 503 read-unavailable: not OpenShift
+    kube.served_groups |= OCP
+    ctx.registry.access("CRC", ()).sync()
+    rec.call("rbac_read_list_roles", "GET", f"{c15}/namespaces/payments-dev/roles", ola)
+    rec.call("rbac_read_list_rolebindings", "GET", f"{c15}/namespaces/payments-dev/rolebindings", ola)
+    rec.call("rbac_read_list_clusterroles", "GET", f"{c15}/clusterroles?q=admin", ola)
+    rec.call("rbac_read_list_clusterrolebindings", "GET", f"{c15}/clusterrolebindings", ola)
+    rec.call("rbac_read_list_sccs", "GET", f"{c15}/sccs", ola)
+    rec.call("identity_read_list_users", "GET", f"{c15}/users", ola)
+    rec.call("identity_read_get_user", "GET", f"{c15}/users/pdoe", ola)
+    rec.call("identity_read_user_bindings", "GET", f"{c15}/users/pdoe/bindings", ola)
+    rec.call("identity_read_list_groups", "GET", f"{c15}/groups", ola)
+    rec.call("identity_read_get_group", "GET", f"{c15}/groups/payments-admins", ola)
+    rec.call("identity_read_get_group", "GET", f"{c15}/groups/nobody", ola)                  # 404 object-not-found
+    rec.call("identity_read_group_bindings", "GET", f"{c15}/groups/payments-admins/bindings", ola)
+    rec.call("sync_cluster_sync", "GET", f"{c15}/sync", ola)
+    rec.call("sync_namespace_drift", "GET", f"{base}/payments-dev/drift", ola)
+
     # ---- the Git host's webhook (#783): off with no secret, a signature that is not the body's, and a delivery that is received
     run = json.dumps({"action": "completed", "repository": {"full_name": git.repository},
                       "workflow_run": {"event": "pull_request", "head_branch": "cmapi/CRC/req-20261201-0001",
