@@ -403,6 +403,8 @@ class StubGitHub:
             return httpx.Response(201, json=self._pr(n))
         m = _re.fullmatch(r"/pulls/(\d+)", path)
         if m and request.method == "GET":
+            if (failed := self._failing("pr_state")) is not None:
+                return failed
             return httpx.Response(200, json=self._pr(int(m[1])))
         if m and request.method == "PATCH":
             pr = self.prs[int(m[1])]
@@ -419,6 +421,10 @@ class StubGitHub:
                 return failed
             n = int(m[1])
             pr = self.prs[n]
+            if pr["state"] != "open":
+                # A PR merged or closed already "cannot be performed": 405 (REST docs, Merge a pull request, read 2026-12-02).
+                # The docs give no message for it, so cmapi reads the PR back and never decides from this text (#836, #839).
+                return httpx.Response(405, json={"message": "stub: the pull request is not open"})
             head = self.head(pr["ref"])
             if body.get("sha") != head:
                 return httpx.Response(409, json={"message": "Head branch was modified. Review and try the merge again."})

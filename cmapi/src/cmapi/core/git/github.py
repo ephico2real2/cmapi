@@ -359,7 +359,9 @@ class GitHubProvider(HostGitProvider):
     def merge(self, pr: PrRef, expected_head: str) -> str:
         """PUT .../merge with sha: GitHub merges only if the head is that sha. 409 is HeadMoved, 405 NotMergeable. The branch is
         not deleted here: git_cleanup deletes it with a lease. The body names no base, so the merge lands on the PR's base at that
-        moment: the merge job reads the base first and checks after that the default branch holds the merge (#818)."""
+        moment: the merge job reads the base first and checks after that the default branch holds the merge (#818). A PR merged
+        already "cannot be performed" (405, REST docs) and a reply lost after the merge is GitUnavailable: neither says nothing
+        merged, so the merge job reads the PR back before either counts (#834, #836)."""
         r = self._call("merge", "PUT", f"{self._repo()}/pulls/{pr.number}/merge", ok=(200,), log_fields={"pinned_sha": expected_head,
                        "pr_number": pr.number, "merge_method": "merge"},
                        json={"sha": expected_head, "merge_method": "merge", "commit_title": f"Merge {pr.branch}"})
@@ -370,7 +372,10 @@ class GitHubProvider(HostGitProvider):
             raise HeadMoved(f"merge PR {pr.number}: the head is not {expected_head[:8]}: {message}", 409, message)
         if r.status_code == 405:
             said = r.text[:300].lower()            # the decision reads the host's own words; only the message is redacted
-            raise NotMergeable(f"merge PR {pr.number}: {message}", transient="pending" in said or "expected" in said)
+            # "Merge already in progress": an earlier attempt's merge still running, as after a lost reply. Not in GitHub's
+            # docs; reported by Trunk (docs.trunk.io, "GitHub API failures", read 2026-12-02). Waited for, not refused (#838).
+            raise NotMergeable(f"merge PR {pr.number}: {message}",
+                               transient=any(words in said for words in ("pending", "expected", "in progress")))
         raise PlatformRefused(f"merge PR {pr.number}: {r.status_code} {message}", r.status_code, message)
 
     def comment(self, pr: PrRef, text: str) -> None:

@@ -255,6 +255,16 @@ def merged_elsewhere(ctx: AppContext, sha: str, base: str | None) -> str | None:
     return f"the PR was merged into {base or 'a branch the Git host did not name'}, not into {default}"
 
 
+def merged_meanwhile(ctx: AppContext, pr: PrRef) -> PrStatus | None:
+    """The PR read back from the host after a step refused it or failed, and its status when it is merged; else None, and the
+    step's own outcome stands (#834, #836). Neither a refusal nor an error of the merge says that nothing merged: GitHub
+    answers 405 "if merge cannot be performed" (REST docs, Merge a pull request) for a PR merged already, Gitea 405 "The PR
+    is already merged", and a reply lost after the merge is an error. Only the PR's own state says it. A read that fails
+    raises, so the job retries, and its next attempt reads the PR first."""
+    state = ctx.git.pr_status(pr)
+    return state if state.state == "merged" else None
+
+
 def end_merged_elsewhere(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row: Any, why: str, by: str) -> None:
     """Before any apply, a PR merged into another branch (#818): it can no longer merge into the default branch, so the request
     is failed, as for a PR closed unmerged, and may be retried. The reason goes on the PR, and the branch to git_cleanup."""
