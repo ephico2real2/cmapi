@@ -149,18 +149,17 @@ against the symlinked reference modules; section 2 is what replaces each stand-i
 
 ## 4. Not built yet
 
-**Service:** config hot reload; `core/kpi.py` beyond the system figures and the seven database KPIs of `database_kpis` (`cmapi/src/cmapi/core/kpi.py:188-228`, `lead-time-auto-p90` to `change-failure-rate`); the metadata
-plugin; `/admin/reload`, `/tiers/{tier}`, the Argo CD webhook (#767; the Git webhook is built, #783); OpenTelemetry (none in the code);
+**Service:** a hot reload of instance.yaml, metadata-keys.yaml, plugins.yaml, clusters.yaml and the other files that need a restart (the rules files reload: `POST /admin/reload` and the watch of `core/reload.py`, #26); `core/kpi.py` beyond the system figures and the seven database KPIs of `database_kpis` (`cmapi/src/cmapi/core/kpi.py:188-228`, `lead-time-auto-p90` to `change-failure-rate`); the metadata
+plugin; the `syncSignal: notify` of #767 (the Argo CD webhook's receiver is built, #26, and the Git webhook's, #783); `POST /admin/clusters:propose` (#761); OpenTelemetry (none in the code);
 the overcommit override's backtest, the placement metrics' dashboards and the weekly rebalance report (#21).
 
 **Adapters:** OpenShift reader beyond the kinds the namespaces plugin needs; policy report reader; LDAP
 directory provider; Argo CD mode proven against a real Argo CD (none has run).
 
-**Endpoints not yet wired:** `GET .../namespaces/{ns}/expiration`; `/tiers/{tier}`,
-`/tiers/{tier}/namespaces`; quota writes other than the namespace PATCH; metadata; service accounts,
-grants, SCC grants, SA tokens; cluster import endpoint; `GET /api/v1/clusters/{clusterId}/capacity/history` and the fleet history and forecast; the adoption scan and
-the unmanaged-namespaces report (the adoption of one namespace is built: `cmapi/src/cmapi/plugins/adoption/router.py`, story #26);
-reports, operations; admin reload.
+**Endpoints not yet wired:** `GET .../namespaces/{ns}/expiration`; quota writes other than the namespace PATCH; metadata; service accounts,
+grants, SCC grants, SA tokens; cluster import endpoint; `GET /api/v1/clusters/{clusterId}/capacity/history` and the fleet history and forecast; the unmanaged-namespaces report
+(the adoption of one namespace and the scan of a cluster are built: `cmapi/src/cmapi/plugins/adoption/router.py`, story #26);
+reports; `POST /admin/clusters:propose` (#761).
 
 **Worker jobs:** `reservation_expiry` (an expired hold stops counting at once, and the next hold on its cluster marks it released, #62), `policy_report_sweep`, `import_clusters` (the
 registry relists instead), `reconcile`, `kpi_export`, `outbox_publish`, `operations`.

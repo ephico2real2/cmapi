@@ -43,9 +43,12 @@ class Recorder:
         """One call. The token never goes into a sample: the Authorization header is recorded as `Bearer $TOKEN`. `content` is a
         body sent as these bytes, for a call whose headers sign the exact bytes (the Git webhook, #783); it is recorded as JSON."""
         sent = dict(headers or {})
+        if "Authorization" in sent:
+            # A credential the call sends itself (the Argo CD webhook's bearer token): recorded as a placeholder, never its value.
+            sent["Authorization"] = "Bearer $TOKEN"
         if key:
             sent["Idempotency-Key"] = str(uuid.uuid4())
-        real = dict(sent)
+        real = {**sent, **({"Authorization": headers["Authorization"]} if headers and "Authorization" in headers else {})}
         if who is not None:
             real["Authorization"] = f"Bearer {self.keys.token(who[0], **who[1])}"
             sent = {"Authorization": "Bearer $TOKEN", **sent}
@@ -186,7 +189,7 @@ def test_a_changed_status_media_type_method_or_code_fails_the_comparison():
     assert compare(committed, again) == []
 
 
-def test_each_operation_has_a_sample_from_a_run(world):
+def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
     client, ctx, git, kube, validator, keys = world
     people = [Person(username="ola", email="ola@ephico2real.com", sub="sub-ola", given_name="Ola", family_name="Adeyemi", employee_id="1001"),
               Person(username="amy", email="amy@ephico2real.com", sub="sub-amy", given_name="Amy", family_name="Lee", employee_id="1002")]
@@ -403,6 +406,14 @@ def test_each_operation_has_a_sample_from_a_run(world):
     assert found.status_code == 200 and found.json()["items"], found.text
     refused = rec.call("policies_rejections", "GET", "/api/v1/policies/rejections?since=7d", ola)
     assert refused.status_code == 200 and refused.json()["items"], refused.text
+    bundle = rec.call("policies_bundle", "GET", "/api/v1/policies?clusterId=CRC", ola)
+    assert bundle.status_code == 200 and any(p["failing"] for p in bundle.json()["policies"]), bundle.text
+
+    # ---- one tier and the namespaces on it (docs/02, "Tiers")
+    rec.call("tiers_tier", "GET", "/api/v1/tiers/small?environment=dev", ola)
+    rec.call("tiers_tier", "GET", "/api/v1/tiers/xlarge", ola)                                               # 404 tier-not-found
+    on_tier = rec.call("tiers_tier_namespaces", "GET", "/api/v1/tiers/small/namespaces?limit=25", ola)
+    assert on_tier.status_code == 200 and on_tier.json()["items"], on_tier.text
 
     # ---- capacity (#302): the managed quotas of the namespaces above against CRC's simulated size, with the allocatable of
     # one node as measured on CRC beside it
@@ -495,6 +506,21 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("adoption_adopt", "POST", f"{adopt_url}?dryRun=true", ola,
              json_body={"labels": {"company.net/lob": "other"}})                                         # 422 adoption-key-held
 
+    # ---- the scan of a cluster (#252's admin operation): a dry run by default, then one request for each candidate
+    kube.objects[("Namespace", "", "xyz-rnd")] = {"apiVersion": "v1", "kind": "Namespace", "metadata": {
+        "name": "xyz-rnd", "uid": "uid-xyz", "resourceVersion": "7", "labels": {"cmapi.net/adopt": "true"}}, "status": {"phase": "Active"}}
+    scanned = rec.call("adoption_scan:dryRun", "POST", "/api/v1/clusters/CRC/adoption:scan", opal,
+                       json_body={"namespaces": ["xyz-rnd"]})
+    assert scanned.status_code == 200 and scanned.json()["items"][0]["outcome"] == "planned", scanned.text
+    requested = rec.call("adoption_scan", "POST", "/api/v1/clusters/CRC/adoption:scan?dryRun=false", opal, key=True,
+                         json_body={"namespaces": ["xyz-rnd"], "justification": "Bring the platform's namespaces under cmapi"})
+    assert requested.status_code == 202 and requested.json()["items"][0]["outcome"] == "requested", requested.text
+    rec.call("adoption_scan", "POST", "/api/v1/clusters/CRC/adoption:scan?dryRun=false", opal, json_body={})  # 400 no key
+
+    # ---- the reload of the rules: the files are the running ones; a requester may not reload
+    rec.call("admin_reload", "POST", "/api/v1/admin/reload", admin, json_body={})
+    rec.call("admin_reload", "POST", "/api/v1/admin/reload", ola, json_body={})                                # 403
+
     # ---- operations (story #26, criterion 3): a tiers-rerender started, listed, read and cancelled on the built-in engine
     started = rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
                        json_body={"template": "tiers-rerender", "parameters": {"tier": "small", "environments": ["dev"]}})
@@ -521,6 +547,22 @@ def test_each_operation_has_a_sample_from_a_run(world):
              headers={**delivery, "X-Hub-Signature-256": "sha256=" + "0" * 64})                              # 403 not the body's
     received = rec.call("core_git_webhook", "POST", "/api/v1/webhooks/git", None, content=run, headers=signed)
     assert received.status_code == 200 and received.json()["outcome"] == "ignored", received.text
+
+    # ---- Argo CD Notifications' webhook: off with no token mounted, a token that is not the cluster's, and a notification
+    synced = json.dumps({"clusterId": "CRC", "application": "cluster-configs-crc", "revision": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                         "phase": "Succeeded", "finishedAt": "2026-12-02T10:00:00Z", "syncStatus": "Synced",
+                         "healthStatus": "Healthy"}).encode()
+    json_type = {"Content-Type": "application/json"}
+    rec.call("core_argocd_webhook", "POST", "/api/v1/webhooks/argocd", None, content=synced, headers=json_type)   # 404 off
+    tokens = tmp_path / "argocd-webhook"
+    tokens.mkdir()
+    (tokens / "CRC").write_text("sample-argocd-token")
+    ctx.settings.argocd_webhook_tokens_dir = tokens
+    rec.call("core_argocd_webhook", "POST", "/api/v1/webhooks/argocd", None, content=synced,
+             headers={**json_type, "Authorization": "Bearer not-the-token"})                               # 401
+    notified = rec.call("core_argocd_webhook", "POST", "/api/v1/webhooks/argocd", None, content=synced,
+                        headers={**json_type, "Authorization": "Bearer sample-argocd-token"})
+    assert notified.status_code == 200 and notified.json()["outcome"] in ("ignored", "queued"), notified.text
 
     data = {"operations": dict(sorted(rec.operations.items())), "problems": dict(sorted(rec.problems.items())),
             "operationProblems": dict(sorted(rec.operation_problems.items()))}

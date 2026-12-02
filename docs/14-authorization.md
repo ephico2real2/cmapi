@@ -39,7 +39,7 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | Permission | viewer | onboarding | automation | requester | approver | operator | admin | auditor | approval-relay | Routes today |
 |---|---|---|---|---|---|---|---|---|---|---|
 | `clusters:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
-| `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 11 |
+| `objects:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 14 |
 | `capacity:read` | yes | yes | yes | yes | yes | yes | yes | yes | | 3 |
 | `requests:read` | yes | yes | yes | yes | yes | yes | yes | yes | yes | 6 |
 | `namespaces:create` | | yes | yes | yes | | yes | yes | | | 1 |
@@ -51,13 +51,13 @@ A role is a client role on the client of the instance: `cmapi-nonprod`, `cmapi-s
 | `requests:approve` | | | | | yes | | | | | 1 |
 | `requests:reject` | | | | | yes | | | | | 1 |
 | `requests:retry` | | | | | | yes | yes | | | 2 |
-| `adoption:write` | | | | | | yes | yes | | | 0 |
+| `adoption:write` | | | | | | yes | yes | | | 1 |
 | `reports:read` | | | | | | yes | yes | | | 2 |
 | `operations:run` | | | | | | yes | yes | | | 7 |
 | `namespaces:protect` | | | | | | yes | yes | | | 0 |
 | `config:write` | | | | | | | yes | | | 0 |
 | `clusters:onboard` | | | | | | | yes | | | 0 |
-| `admin:reload` | | | | | | | yes | | | 0 |
+| `admin:reload` | | | | | | | yes | | | 1 |
 | `approvals:pause` | | | | | | | yes | | | 2 |
 | `events:read` | | | | | | | | yes | | 0 |
 | `audit:export` | | | | | | | | yes | | 0 |
@@ -91,9 +91,10 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 |---|---|
 | None, and no token | `GET /api/v1/version` |
 | None, no token: the HMAC signature of the Git host | `POST /api/v1/webhooks/git` (#783). No person calls it. The delivery's `X-Hub-Signature-256` must be the HMAC-SHA256 of its body with the secret that the host and the instance share, or the answer is 403 `webhook-signature-invalid`; with no secret configured the receiver is off, 404 `webhook-not-configured`. A bearer token is not read. It takes no rate-limit bucket: it has no caller. A delivery never changes a request; it moves the request's waiting PR check to now (`routers/webhooks.py`, `core/webhooks.py`) |
+| None, no token: the per-cluster bearer token of Argo CD Notifications | `POST /api/v1/webhooks/argocd` (#26). No person calls it. Each cluster's Argo CD sends `Authorization: Bearer` with its own token, a key of Secret `cmapi-argocd-webhook` named by the cluster ID; the token is checked before the body is read, and a body that names another cluster is refused. A missing or unknown token is 401 `webhook-token-invalid` with `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750, section 3.1); with no token mounted the receiver is off, 404 `webhook-not-configured`. A notification never changes a request; it moves the waiting read of each merged request that the Application delivers to now (`routers/webhooks.py`, `core/argocd_webhook.py`) |
 | None, with a valid token | `GET /api/v1/me` |
 | `clusters:read` | `GET /api/v1/clusters`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins` |
-| `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers` |
+| `objects:read` | `GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`GET /api/v1/directory/users`<br>`GET /api/v1/directory/users/{username}`<br>`GET /api/v1/expirations`<br>`GET /api/v1/metadata-keys`<br>`GET /api/v1/policies`<br>`GET /api/v1/policies/results`<br>`GET /api/v1/quotas`<br>`GET /api/v1/quotas:export`<br>`GET /api/v1/quotas:suggest`<br>`GET /api/v1/tiers`<br>`GET /api/v1/tiers/{tier}`<br>`GET /api/v1/tiers/{tier}/namespaces` |
 | `capacity:read` | `GET /api/v1/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`POST /api/v1/capacity:place` (its hold also needs `namespaces:create` in the environment, #21) |
 | `requests:read` | `GET /api/v1/policies/rejections`<br>`GET /api/v1/requests`<br>`GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events`<br>`GET /api/v1/requests/{request_id}/approval-status`<br>`GET /api/v1/admin/auto-approval` |
 | `namespaces:create` | `POST /api/v1/clusters/{cluster_id}/namespaces` |
@@ -104,6 +105,8 @@ Each route declares one permission. The OpenAPI document shows it as `x-cmapi-pe
 | `requests:retry` | `POST /api/v1/requests/{request_id}:retry`<br>`POST /api/v1/requests/{request_id}:revert` |
 | `operations:run` | `POST /api/v1/admin/prune:confirm`<br>`POST /api/v1/clusters/{id}:probe`<br>`POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`<br>`POST /api/v1/operations`<br>`GET /api/v1/operations`<br>`GET /api/v1/operations/{operation_id}`<br>`POST /api/v1/operations/{operation_id}:cancel` (each where the run acts; `reconcile` also needs `approvals:pause`, #26) |
 | `reports:read` | `GET /api/v1/admin/git-log`<br>`GET /api/v1/admin/kpi` |
+| `adoption:write` | `POST /api/v1/clusters/{cluster_id}/adoption:scan`, in the cluster's environment: the scan of a whole cluster, #252's admin operation (#26). One adoption stays self-service under `namespaces:write` |
+| `admin:reload` | `POST /api/v1/admin/reload` (#26): the rules files reload in the process that answers, and the watch of each other process follows (`core/reload.py`) |
 | `approvals:pause` | `POST /api/v1/admin/auto-approval:pause`<br>`POST /api/v1/admin/auto-approval:resume` |
 
 The test `test_declared_permission_is_the_enforced_one_and_every_route_answers` compares the declared permission of each route with the permission that the route enforces (`cmapi/tests/service/test_review_c_authz.py:46`).
@@ -408,8 +411,8 @@ A sample 403, taken from a run of the service suite's app on 2026-11-13. A calle
 
 | Part of the design | State |
 |---|---|
-| Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
-| `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
+| Routes for quotas, service accounts, grants, configuration, cluster onboarding, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them. `clusters:onboard` waits for `POST /api/v1/admin/clusters:propose` (#761) |
+| `adoption:write`: the unmanaged-namespaces report and the bulk operations of #252 | Not built. The scan of a cluster is built (#26) and needs `adoption:write` (`SCAN_PERMISSION`). The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
 | The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:440-443`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
 | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |
 
