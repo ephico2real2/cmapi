@@ -151,3 +151,21 @@ run again on that head.
 
 - CI on GitHub runs the same `npm test`; its result is on the pull request, not here.
 - The installed Chrome (`PW_CHANNEL=chrome`) was not run.
+
+## Review and the coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex gpt-6.2-astra xhigh (`review/reviewer-1-codex.md`). Reviewer 2: Fable, checking reviewer 1's code
+(`review/reviewer-2-fable.md`). Two reviewers: the PR is over 50 lines and changes the parity guard (test infrastructure).
+Opus 5.5 wrote the PR; Codex and Fable are the two other model families on it.
+
+| Finding | Ruling |
+|---|---|
+| 1. `tests/proposed.mjs` silently removes built markup (`<main><p data-proposed=150><x-y/></p>built</main>` returns `<main>`; a marker name inside a quoted value; a capitalised marker) | **Accepted**, in reviewer 2's smaller form: an offset reader that keeps the source's bytes and throws with the line on a self-closed or mismatched tag inside a marked element. Same 330,763 bytes and 14 markers as head on the real mockup |
+| 2. A marked control adds data to the mockup side (`aria-controls` list; a selected marked option) | **Refuted** (reviewer 2): both cases already fail loudly on head ("characters differ"), the list is not inside the marked element so it is built text by the contract, and dc-lite never renders it outside `#dc-root`. `tests/parity-read.mjs` stays as head |
+| 3. The mockup offers Cancel after `merge_started` (`offerOf` read no delivery mark; `8e0d5b9b`'s claim was not true of the code) | **Accepted**: `cancelMark` and `cancelConflict` follow `:cancel` and `delivery_mark`; the confirmation's example 409 stays head's, so no approved state changes |
+| Reviewer 2: a marker on `<sc-if>`/`<sc-for>`/`helmet` splits the two readers | **Accepted** (in lines this PR adds): the reader refuses it with its line |
+
+New in the PR: `cmapi-portal-ui/tests/proposed.test.mjs` (a step of `npm test`), and the #858 Cancel case in
+`tests/portal/logic.test.mjs`. Reviewer 2's runs: the reader test, `parity-proposed.test.mjs` (7 ok, 14 markers),
+`extract-model.mjs --check`, `build-portal.mjs --check`, `tests/portal` `npm test` (33 ok); each fails before where stated in
+`review/reviewer-2-fable.md`. The full `cmapi-portal-ui` suite runs in CI.

@@ -49,6 +49,16 @@ try {
   assert.equal(same.strings, 4, "the four built strings are still compared");
   console.log("ok - a data-proposed region is left out of the comparison");
 
+  // A marked row and a marked cell leave the rest of their table compared cell by cell, and a word that also stands outside
+  // the marked cell is still asked of the page. The page's side is read whole: a marker on it hides nothing.
+  const rows = await pageOf(`<div id="dc-root"><table><tbody><tr><td>Shared</td><td data-proposed="150">Shared</td></tr><tr data-proposed="150"><td>Later</td></tr></tbody></table></div>`);
+  const kept = await compareState(rows, await pageOf(`<div id="root"><table><tbody><tr><td data-proposed="150">Shared</td></tr></tbody></table></div>`));
+  assert.deepEqual([kept.missing, kept.added, kept.diffs], [[], [], []], "one built cell on each side");
+  const other = await compareState(rows, await pageOf(`<div id="root"><table><tbody><tr><td>Other</td></tr></tbody></table></div>`));
+  assert.deepEqual(other.missing, ["Shared"], "the built cell's word is asked of the page");
+  assert.match(other.diffs.join(" "), /table 0 differs/, "and its cell is compared");
+  console.log("ok - a marked row and a marked cell are left out, and the built cell beside them is compared");
+
   // The guard stays on for everything built: a built string the page drops fails, as before.
   const dropped = await pageOf(PAGE.replace("<p>Synced</p>", ""));
   const lost = await compareState(mock, dropped);

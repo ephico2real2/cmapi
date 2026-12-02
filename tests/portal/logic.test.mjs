@@ -309,6 +309,34 @@ test("#150 the Workflow card says why each action is not offered", () => {
   assert.equal(c.renderVals().wf.acts.has, false, "no request stored yet");
 });
 
+test("#858 Cancel follows the open PR's delivery marks in Workflow and Requests", () => {
+  const c = make("nonprod", "requests");
+  const scn = "rnd-create", id = "req-20261103-81bd";
+  const steps = c.data(scn).steps;
+  const i = steps.findIndex((step) => step.title === "CI and the cmapi check pass");
+  const apply = steps[i].apply;
+  const marks = [];
+  steps[i].apply = (s) => {
+    apply(s);
+    for (const type of marks) s.events.push({ type, actor: "worker", t: 1000, msg: type });
+  };
+  c.openScn(scn, i, id);
+  const check = (allowed, why) => {
+    const view = c.renderVals();
+    const cancel = view.wf.acts.offers.find((offer) => offer.key === "cancel");
+    assert.equal(cancel.offered, allowed);
+    assert.match(cancel.why, why);
+    assert.equal(view.requests.find((r) => r.id === id).acts.some((a) => a.label === "Cancel"), allowed);
+  };
+  check(true, /your request/);
+  marks.push("merge_started", "merge_unconfirmed");
+  check(false, /its merge was sent to the Git host, so main may hold the change/);
+  marks.push("pr_opened");
+  check(true, /your request/);
+  marks.push("apply_started");
+  check(false, /an apply has started/);
+});
+
 test("#150 cancel: a built-in confirmation, then 200 cancelled; the mockup switch shows the API's 409 instead", () => {
   const c = make("nonprod", "requests");
   const row = () => c.renderVals().requests.find((r) => r.id === "req-20261103-81bd");

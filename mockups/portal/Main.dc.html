@@ -2167,13 +2167,25 @@ var ACT_DEFS = {
   prune: { label: "Confirm prune", perm: "operations:run", states: ["awaiting_prune"] }
 };
 var ACT_KEYS = ["cancel", "retry", "revert", "prune"];
+// The event that ends a pr_open request's cancel, or null (routers/requests.py, :cancel): any apply_started, or a merge_started
+// of the pull request that is open now, which is one written after the last pr_opened (#858).
+function cancelMark(events) {
+  var types = events.map(function (e) { return e.type; });
+  if (types.indexOf("apply_started") >= 0) return "apply_started";
+  return types.lastIndexOf("merge_started") > types.lastIndexOf("pr_opened") ? "merge_started" : null;
+}
+// The detail of the API's 409 for each.
+function cancelConflict(id, mark) {
+  return id + (mark === "apply_started" ? ": an apply has started, so the cluster may be ahead of main" : ": its merge was sent to the Git host, so main may hold the change") + "; it can no longer be cancelled";
+}
 // Whether a person is offered an action on a request, and why not, in the API's words. The checks run in the API's order: the
-// route's permission, then (cancel) the requester or an operator, then the state.
-// r: { id, status, env, requester, cluster, ns, kind, merged, pr }
+// route's permission, then (cancel) the apply or merge that has started, then the requester or an operator, then the state.
+// r: { id, status, env, requester, cluster, ns, kind, merged, pr, cancelMark }
 function offerOf(key, r, p) {
   var d = ACT_DEFS[key];
   if (key === "prune" && r.kind !== "delete") return { ok: false, why: "only for a delete." };
   if (!can(p, d.perm)) return { ok: false, why: "needs " + d.perm + " in " + r.env + ". The API answers " + forbidden(p, d.perm) + "." };
+  if (key === "cancel" && r.status === "pr_open" && r.cancelMark) return { ok: false, why: "409 invalid-transition: \"" + cancelConflict(r.id, r.cancelMark) + "\"." };
   if (key === "cancel" && r.requester !== p.name && !can(p, "namespaces:protect")) return { ok: false, why: "only the requester (" + r.requester + ") or an operator. The API answers 403 forbidden: \"Only the requester or an operator can cancel\"." };
   if (d.states.indexOf(r.status) < 0) return { ok: false, why: {
     cancel: "only before an apply or a merge starts: pending_approval, approved or pr_open. This request is " + r.status + ".",
@@ -2786,7 +2798,7 @@ class Component extends DCLogic {
         body: excerpt({ requestId: r.id, status: "cancelled", events: [{ event: "cancel", status: "cancelled", by: p.name }] }) };
       no = { tone: "bad", title: "409 invalid-transition · not cancelled", text: "The request moved on before the call, and its new state does not allow a cancel. Read the request again.",
         body: moved ? problemText(409, "invalid-transition", "cancel is not allowed in state " + moved, { state: moved })
-          : problemText(409, "invalid-transition", r.id + ": an apply has started, so the cluster may be ahead of main; it can no longer be cancelled", { state: "pr_open" }) };
+          : problemText(409, "invalid-transition", cancelConflict(r.id, "apply_started"), { state: "pr_open" }) };
     } else if (key === "retry") {
       var what = r.status === "failed" ? "Pushes the branch and opens the pull request again. It takes the namespace's lock and its capacity hold again: 409 change-pending if another request holds the namespace now, 422 capacity-exceeded if the cluster can no longer take it."
         : r.status === "merge_failed" ? "Merges again, pinned to the head that was applied. It never rolls back."
@@ -2882,7 +2894,7 @@ class Component extends DCLogic {
     // #150: the actions on the request as it stands at the step in view. A request that was never stored has none.
     var acts = { has: false, caption: "", offers: [], panel: this.actPanel({ id: "" }, "none", PEOPLE.ola) };
     if (r && r.requester && /^req-/.test(r.id)) {
-      var A = this.actionsFor({ id: r.id, status: r.status, env: r.env, requester: r.requester, cluster: r.cluster, ns: r.ns, kind: r.kind, merged: !!r.merged, pr: r.pr }, "workflow:" + st.scn + ":" + i);
+      var A = this.actionsFor({ id: r.id, status: r.status, env: r.env, requester: r.requester, cluster: r.cluster, ns: r.ns, kind: r.kind, merged: !!r.merged, pr: r.pr, cancelMark: cancelMark(s.events) }, "workflow:" + st.scn + ":" + i);
       var who = (PEOPLE[st.who] || PEOPLE.ola).name;
       acts = { has: true, caption: "At this step the request is " + (st.cancelled[r.id] ? "cancelled" : r.status) + ". What " + who + " is offered, and why the rest is not:", offers: A.offers, panel: A.panel };
     }
@@ -3298,7 +3310,13 @@ class Component extends DCLogic {
     var rAll = REQUESTS[st.inst].map(function (x, n) { x._n = n; return x; });
     var rPage = listQuery(rAll, { filter: function (x) { return (st.filter === "all" || (st.filter === "open" ? x.open : !x.open)) && (!rText || (x.id + " " + x.ns + " " + x.cluster).toLowerCase().indexOf(rText) >= 0); },
       key: function (x) { return [-(Number(x.when.slice(0, 2)) * 60 + Number(x.when.slice(3))), x.id]; }, hash: rHash, limit: 25, cursor: st.rcursor, name: function (x) { return x.id; } });
-    var reqOf = function (x) { return { id: x.id, status: x.status, env: x.env, requester: x.requester, cluster: x.cluster, ns: x.ns, kind: x.kind, merged: !!x.merged, pr: x.pr }; };
+    // A row names its scenario and step, so its events are that scenario's up to that step, as the Workflow tab shows them.
+    var markOf = function (x) {
+      var d = self.data(x.scn), s = clone(d.init), at = stepIndex(x.scn, x.at);
+      for (var j = 0; j <= at; j++) d.steps[j].apply(s);
+      return cancelMark(s.events);
+    };
+    var reqOf = function (x) { return { id: x.id, status: x.status, env: x.env, requester: x.requester, cluster: x.cluster, ns: x.ns, kind: x.kind, merged: !!x.merged, pr: x.pr, cancelMark: x.status === "pr_open" ? markOf(x) : null }; };
     var requests = rPage.items.map(function (x) {
       var at = stepIndex(x.scn, x.at), total = self.data(x.scn).steps.length, gone = !!st.cancelled[x.id];
       // #150: only the actions this person may take now; an operation's row has none (it is cancelled as an operation).
