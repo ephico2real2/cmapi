@@ -1,0 +1,7 @@
+ok - a data-proposed region is left out of the comparison
+ok - a built string the page drops still fails
+ok - a built table cell beside a proposed button is still compared
+ok - a built region still marked proposed fails, so the marker is removed when it is built
+ok - the text readers of the mockup leave out exactly the marked elements
+ok - 14 data-proposed markers in Main.dc.html, each naming an issue that MOCKUP-CONTRACT.md lists
+exit 0
