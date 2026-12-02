@@ -264,7 +264,7 @@ The figure is steps 8 and 9 as they are since #286. The nine steps:
 <img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in #751's pull request (PR #752); merged, in use on CRC. One request after the merge, in `gitops` mode, and the read every mode ends with.*
+*Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
 ```text
 merge (gitops, argocd, every delete) --> main holds the plan's folder --> the deliverer applies main
@@ -934,4 +934,4 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 
 The gitops delivery figure (#751) is `docs/diagrams/gitops-delivery/source.html`, written by hand from the diagram-kit template. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/gitops-delivery/source.html docs/diagrams/gitops-delivery gitops-read`, which writes the light PNG only when its checks pass. The picture, its text twin and the page change together.
 
-The Git delivery figures (#286) are `docs/diagrams/git-delivery/source.html`. `docs/diagrams/tools/draft-git-delivery.py` writes that page and then runs the kit's renderer, set with `DIAGRAM_RENDER`. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/git-delivery/source.html docs/diagrams/git-delivery architecture,states,apply-sequence`: diagram-kit at main `548d42f`, whose `pyproject.toml` says 0.2.6 (the installed package's metadata says 0.2.5). It writes the light PNGs only when its checks pass. The picture, its text twin and the page change together.
+The Git delivery figures (#286) are `docs/diagrams/git-delivery/source.html`. It is edited by hand with diagram-kit's `/visual`, as the gitops figure is; the draft script that wrote it until 2026-12-01 is removed, because two sources of one figure drift (#869). To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/git-delivery/source.html docs/diagrams/git-delivery architecture,states,apply-sequence`: diagram-kit at main `548d42f`, whose `pyproject.toml` says 0.2.6 (the installed package's metadata says 0.2.5). It writes the light PNGs only when its checks pass. The picture, its text twin and the page change together.
