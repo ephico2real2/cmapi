@@ -440,11 +440,12 @@ def delete_namespace(cluster_id: str, ns: str, who: Identity = Depends(caller)):
 
 @app.get("/api/v1/requests")
 def list_requests(status: str | None = None, approver: str | None = None, who: Identity = Depends(caller)):
-    rows = [r.view() for r in REQS.values() if status is None or (r.state and r.state.value == status)]
-    if approver == "me":            # what the caller can still decide: nothing for a service or an automation account (#811)
-        rows = [x for x in rows if x["approval"] and x["approval"]["remaining"] and not is_automated(who, automation_roles())
-                and who.named and any(f"/cmapi/cmapi-{s['group']}" in who.groups for s in x["approval"]["remaining"])]
-    return {"items": sorted(rows, key=lambda x: x["requestId"], reverse=True)}
+    reqs = [r for r in REQS.values() if status is None or (r.state and r.state.value == status)]
+    if approver == "me":            # what :approve would take from the caller now, asked with its own checks (#840)
+        automated = is_automated(who, automation_roles())
+        reqs = [r for r in reqs if r.state == S.PENDING_APPROVAL and r.ledger is not None
+                and r.ledger.can_approve(who, permitted=CFG.roles.allowed(who, "requests:approve", r.env), automated=automated)]
+    return {"items": sorted((r.view() for r in reqs), key=lambda x: x["requestId"], reverse=True)}
 
 
 def find(rid: str) -> Req:

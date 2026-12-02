@@ -75,10 +75,11 @@ The owner's decision, on 2026-11-05:
 | Documentation | Sonnet 5.5, overseen by the coordinator | Reads the as-built code and drafts the docs, the API documentation and the agile issue updates (stories, epics, the proof for each acceptance criterion). Drafts only; never posts or merges |
 | Coordinator | The main session | Writes the briefs, re-checks every verdict, arbitrates, records decisions, merges. Applies reviewer 2's resulting fixes narrowly. Authors no application code. Oversees Sonnet: checks each draft claim against commits, file:line, tests and run records, then posts it |
 
-The owner, 2026-11-05: "Let us stop using fable for now", then "Use opus 5.5 high". So Fable is paused until the owner says
-otherwise, and Opus 5.5 at `high` writes the code. Every pull request says who wrote what (which model wrote which commits or
-files). The agent that codes a step does not review it. With Fable paused, Codex is the only outside model family, so the pull
-request says the step had one. A second Opus agent reviewing is not independent in the same way.
+The owner, 2026-11-05: "Let us stop using fable for now", then "Use opus 5.5 high". The owner, 2026-11-30, made Fable
+available again, for complex work and as reviewer 2 on security, write-path and delivery pull requests. Opus 5.5 at `high`
+writes the code. Every pull request says who wrote what (which model wrote which commits or files). The agent that codes a step
+does not review it. Codex is reviewer 1; on a security, write-path or delivery change Fable is reviewer 2, otherwise a separate
+Opus 5.5 agent, which is not independent of the author's model family in the same way, and the pull request says so.
 
 The owner, 2026-11-05: "each reviwer must produce the full code snippet", and "reviewer 2 will review reviewer 1 code snippet and
 update rooted in the design logic and code so that Coordinator can surgically apply the resultant code fix", and "reviewer 2 also
