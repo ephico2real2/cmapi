@@ -285,7 +285,8 @@ class StubGitHub:
     Each PR has a base (#812): GET /pulls filters by `head` and by `base` ("Filter pulls by base branch name", REST docs, List
     pull requests, fetched 2026-12-01), and seed_pr() opens one as a person would, into any base. POST refuses a second open PR
     for the same head and base with 422. Whether GitHub also refuses one for the same head into another base is not documented;
-    one_pr_per_head=True makes the stub refuse it, so a test can run both answers."""
+    one_pr_per_head=True makes the stub refuse it, so a test can run both answers. Every PR's head is this repository's
+    (head.repo.full_name): a fork is not modelled here, test_pr_base_812 answers one with a stub transport."""
 
     WORKFLOW = {"ci/kubeconform": "success", "ci/kyverno": "success"}
 
@@ -345,8 +346,8 @@ class StubGitHub:
         p = self.prs[n]
         head = self.head(p["ref"]) or p["sha"]
         return {"number": n, "html_url": f"https://github.test/{self.repo[7:]}/pull/{n}", "state": p["state"], "merged": p["merged"],
-                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head}, "base": {"ref": p.get("base", "main")},
-                "body": p.get("body")}
+                "merge_commit_sha": p.get("merge_sha"), "head": {"ref": p["ref"], "sha": head, "repo": {"full_name": self.repo[7:]}},
+                "base": {"ref": p.get("base", "main")}, "body": p.get("body")}
 
     def _failing(self, name: str):
         import httpx

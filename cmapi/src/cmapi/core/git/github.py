@@ -232,14 +232,16 @@ class GitHubProvider(HostGitProvider):
         message, sha and merge_method), so a PR into another base would merge there while the merge check and the sync read
         the default branch. A PR from the branch into another base is not the request's: the query asks for the default
         branch ("base: Filter pulls by base branch name", REST docs, List pull requests, fetched 2026-12-01), and each answer
-        is checked again, so a host that ignores the filter still never hands one back."""
+        is checked again, so a host that ignores the filter still never hands one back. The head filter names an owner, not a
+        repository ("user:ref-name or organization:ref-name"), and an organization can fork a repository into itself, so each
+        answer must also come from this repository (_is_branch_pr)."""
         owner = self.repository.split("/")[0]
         r = self._call("pr_find", "GET", f"{self._repo()}/pulls", ok=(200,),
                        params={"state": "open", "head": f"{owner}:{branch}", "base": self.default_branch})
         if r.status_code != 200:
             text = self.host_text(r)
             raise PlatformRefused(f"find the PR of {branch}: {r.status_code} {text[:200]}", r.status_code, text)
-        prs = [p for p in r.json() if (p.get("base") or {}).get("ref") == self.default_branch]
+        prs = [p for p in r.json() if self._is_branch_pr(p, branch)]
         if len(prs) > 1:
             raise PlatformRefused(f"{len(prs)} open PRs from {branch}: one is expected")
         return self._pr_ref(prs[0]) if prs else None

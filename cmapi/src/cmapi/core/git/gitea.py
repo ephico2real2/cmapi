@@ -253,13 +253,14 @@ class GiteaProvider(HostGitProvider):
                      branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
-        """The open PR from branch into the default branch, on any page (#812). Gitea keeps one open PR per head and base
-        (CreatePullRequest's GetUnmergedPullRequest compares both, routers/api/v1/repo/pull.go, release/v1.25, fetched
-        2026-12-01), so a person's PR from the branch into another base can exist beside it, and is never taken up. base_branch
-        is the 1.25 filter ("Filter by target base branch of the pull request"); each answer is checked again for a host
-        that ignores it."""
+        """The open PR from branch into the default branch, on any page (#812). Gitea keeps one open PR per head repository,
+        head branch and base (CreatePullRequest's GetUnmergedPullRequest compares all three, routers/api/v1/repo/pull.go,
+        release/v1.25, fetched 2026-12-01), so a person's PR from the branch into another base, or from a fork's branch of the
+        same name, can exist beside it, and is never taken up. base_branch is the 1.25 filter ("Filter by target base branch
+        of the pull request"); each answer is checked again for a host that ignores it. The list has no head filter, so the
+        source repository is checked too (_is_branch_pr)."""
         for p in self._list_pages("find_pr", "pulls", state="open", base_branch=self.default_branch):
-            if p["head"]["ref"] == branch and (p.get("base") or {}).get("ref") == self.default_branch:
+            if self._is_branch_pr(p, branch):
                 return self._pr_ref(p)
         return None
 
