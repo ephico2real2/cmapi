@@ -185,6 +185,43 @@ def is_commit_id(ref: str, lengths: tuple[int, ...] = (40,)) -> bool:
     return len(ref) in lengths and all(c in "0123456789abcdef" for c in ref)
 
 
+def heads_created_since(prs: Iterable[Any], prefix: str, since: datetime, operation: str, *, repository: str,
+                        branch_field: str = "ref") -> set[str]:
+    """The head branch under prefix of each PR from a branch of `repository` in a host's list, newest first by created_at, down
+    to the first PR created before since: the iteration stops there, so a lazy list asks for no page past it (#855). The stop is
+    sound only on a list that is newest first, so a PR newer than the one before it is GitUnavailable, as is an entry that is
+    not a PR with a head branch, a head repository (or null) and a time: a submit numbers past what this returns, and a short
+    list read as complete could give a lost request's ID again.
+
+    `branch_field` is the field of a PR's head that keeps the branch's name once the branch is deleted, which is when this list
+    is the ID's only record: "ref" on GitHub, "label" on Gitea (GiteaProvider.pr_branches).
+
+    A fork's PR is in the base repository's list under the branch name its author chose, so it names no ID of this repository
+    and is not counted: anyone who may open a PR could otherwise move the day's number, or name one past the 27 digits a
+    request ID holds and stop every submit of the day (RequestRepo.next_id). head.repo is the fork, and null once the fork is
+    deleted; names are compared without case, as _is_branch_pr compares them (#812)."""
+    heads: set[str] = set()
+    previous: datetime | None = None
+    for entry in prs:
+        try:
+            created = datetime.fromisoformat(entry["created_at"])
+            head = entry["head"]
+            branch, source = head[branch_field], head["repo"]
+            origin = None if source is None else source["full_name"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise GitUnavailable(f"{operation}: an entry of the list is not a PR ({type(exc).__name__})") from None
+        if not isinstance(branch, str) or created.tzinfo is None or not (origin is None or isinstance(origin, str)):
+            raise GitUnavailable(f"{operation}: an entry of the list is not a PR (a head branch, its repository and a time with its zone)")
+        if previous is not None and created > previous:
+            raise GitUnavailable(f"{operation}: the list is not newest first ({created.isoformat()} after {previous.isoformat()})")
+        if created < since:
+            break
+        previous = created
+        if origin is not None and origin.lower() == repository.lower() and branch.startswith(prefix):
+            heads.add(branch)
+    return heads
+
+
 def credential_values(token: str | None, basic_auth: tuple[str, str] | None) -> tuple[str, ...]:
     """Each value of the bot's credential that a host could echo: the token, and with Basic auth the password and the header's
     value as httpx sends it, base64 of user:password in UTF-8 (RFC 7617)."""
@@ -352,6 +389,14 @@ class HostGitProvider:
 
     def list_branches(self, prefix: str) -> dict[str, str]:
         """{branch: sha} of the host's branches under prefix, for git_reconcile."""
+        raise NotImplementedError
+
+    def pr_branches(self, prefix: str, since: datetime) -> set[str]:
+        """The head branch under prefix of each PR from a branch of this repository, open, closed or merged, that the host created
+        at or after since; a fork's PR is not counted. The host's list is read newest first and stops at the first older PR
+        (heads_created_since), so a day of less than a page of PRs costs one call. A merged request's branch is deleted after
+        the merge, and its PR is then what names its ID besides main's merge commit (Pipeline.ids_in_git, #855). GitUnavailable
+        when the host cannot give the list."""
         raise NotImplementedError
 
     def request_of(self, sha: str) -> str | None:

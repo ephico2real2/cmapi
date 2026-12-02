@@ -267,6 +267,11 @@ class FakeGit(HostGitProvider):
     def list_branches(self, prefix):
         return {b: self.heads[b] for b in self.branches if b.startswith(prefix)}
 
+    def pr_branches(self, prefix, since):
+        """Every PR's head branch, open or closed: each PR of this in-memory host was opened during the test (#855). Like
+        list_branches, it answers while `down`, so a test that takes the host down keeps the outcome it had before #855."""
+        return {p["branch"] for p in self.prs.values() if p["branch"].startswith(prefix)}
+
     def branch_time(self, sha):
         return 0
 

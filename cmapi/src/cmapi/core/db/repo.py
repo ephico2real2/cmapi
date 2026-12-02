@@ -179,10 +179,10 @@ class RequestRepo:
     def next_id(self, today: datetime | None = None, *, in_git: Iterable[str] = ()) -> str:
         """req-YYYYMMDD-NNNN: one past the day's highest number that the database or Git holds, under the day's advisory lock.
 
-        `in_git` is each request ID that a bot branch names (Pipeline.ids_in_git). After a database restore, Git can hold
-        requests the database lost, and their IDs must not be given again: the new request would take up the lost one's
-        branch and PR, and the reconcile operation would no longer find it (#797). Numbers are compared by value: as text,
-        "req-...-9999" sorts after "req-...-10000" (#814 item 1). The decision and its sources:
+        `in_git` is each ID that a bot branch or the day's PR from one names (Pipeline.ids_in_git). After a restore, Git can hold
+        requests the database lost, whose IDs must not be given again: a new request would take up a lost one's branch and PR,
+        the reconcile would not find it (#797), and a merged one's commit on main would name another's row (#855). Numbers are
+        compared by value: as text, "req-...-9999" sorts after "req-...-10000" (#814 item 1). The decision and its sources:
         docs/reviews/2026-12-02-issue-797/README.md."""
         day = (today or utcnow()).strftime("%Y%m%d")
         self.s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int(day)})
