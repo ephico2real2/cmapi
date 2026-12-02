@@ -179,6 +179,10 @@ def _reopen(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, pinned: str,
     if ctx.git.branch_head(branch) != pinned:
         ctx.git.recreate_branch(branch_request(ctx, row), row.pr.get("base") or "", pinned)
     new = ctx.git.open_pr(branch, pinned, title_of(row), body_of(row))
+    if new.number == row.pr["number"]:
+        # The host lists as open the PR it has just reported closed or merged. Each new PR gets a merge job of its own (#834),
+        # so taking this one would queue job after job with no backoff: this attempt fails instead, and the worker's five bound it.
+        raise GitUnavailable(f"the Git host lists #{new.number} as open and reports that it {gone}")
     repo.event(row, "pr_reopened", "cmapi-bot", f"#{row.pr['number']} {gone}; #{new.number} opened from the same branch",
                {"old": row.pr["number"], "new": new.number})
     row.pr = {**row.pr, "number": new.number, "url": new.url, "head": new.head_sha}

@@ -282,3 +282,91 @@ def test_a_405_for_a_merge_already_in_progress_is_transient(message, transient):
     with pytest.raises(NotMergeable) as refused:
         gh.merge(PrRef(number=1, url="u", branch="cmapi/CRC/r1", head_sha="a" * 40), "a" * 40)
     assert refused.value.transient is transient
+
+
+# --------------------------------------------------------------------------- the review of #844 (reviewer 2)
+
+@pytest.mark.parametrize("body", [b'{"sha":', b"{}", b'{"sha": null, "merged": true}', b"[]", b"<html>merged</html>"])
+def test_a_200_without_the_merges_sha_is_a_lost_reply_not_a_crash(body):
+    """200 is "if merge was successful" (REST docs, Merge a pull request). A 200 whose body does not name the merge says the
+    host merged and cmapi cannot read which commit: GitUnavailable, the error the merge job reads the PR back for, never a
+    JSONDecodeError or a KeyError, which no read back follows."""
+    gh = GitHubProvider(API, REPO, TOKEN)
+    merged = httpx.MockTransport(lambda request: httpx.Response(200, content=body))
+    gh._client = httpx.Client(base_url=API, transport=merged, headers=gh._client.headers)
+    with pytest.raises(GitUnavailable) as lost:
+        gh.merge(PrRef(number=1, url="u", branch="cmapi/CRC/r1", head_sha="a" * 40), "a" * 40)
+    assert type(lost.value) is GitUnavailable, "not a refusal: the job retries it, after the read back"
+
+
+@pytest.mark.parametrize("mode", ["apply", "argocd"])
+def test_a_200_that_cannot_be_read_on_the_last_attempt_is_read_back_and_the_merge_adopted(layer, monkeypatch, mode):
+    """Four attempts fail before the host merges anything; the fifth merges and answers 200 with a body cut short. The worker
+    would end the request on that attempt, as for a reply lost (#834), so the merge job must read the PR back for it too."""
+    w = layer
+    if mode == "argocd":
+        argocd(w)
+    rid = w.create()
+    drive(w.ctx, limit=3 if mode == "argocd" else 4)
+    real, puts = w.ctx.git._client.request, []
+
+    def request(method, path, **kwargs):
+        if method == "PUT" and path.endswith("/merge"):
+            puts.append(path)
+            if len(puts) < 5:
+                return httpx.Response(502, json={"message": "stub: busy"})
+            assert real(method, path, **kwargs).status_code == 200, "the host merged"
+            return httpx.Response(200, content=b'{"sha":')
+        return real(method, path, **kwargs)
+
+    monkeypatch.setattr(w.ctx.git._client, "request", request)
+    drive(w.ctx, limit=6)
+    v = w.view(rid)
+    assert len(puts) == 5 and len(w.host.merges) == 1, "five attempts, one merge"
+    assert v["status"] == ("synced" if mode == "apply" else "merged"), notes(w, rid)
+    assert v["mergeSha"] and w.host.merges[0].startswith(v["mergeSha"]) and "adopted" in merge_verified(w, rid)
+
+
+@pytest.mark.parametrize("mode, final", [("apply", "merge_failed"), ("argocd", "failed")])
+def test_a_merge_in_progress_that_never_ends_stops_after_five_attempts(layer, monkeypatch, mode, final):
+    """#838's bound, through the worker: "Merge already in progress" is waited for with the worker's backoff, which gives one
+    merge job five attempts and no sixth PUT. The PR read back is open each time, so nothing is adopted."""
+    w = layer
+    if mode == "argocd":
+        argocd(w)
+    rid = w.create()
+    drive(w.ctx, limit=3 if mode == "argocd" else 4)
+    real, puts = w.ctx.git._client.request, []
+
+    def in_progress(method, path, **kwargs):
+        if method == "PUT" and path.endswith("/merge"):
+            puts.append(path)
+            return httpx.Response(405, json={"message": "Merge already in progress"})
+        return real(method, path, **kwargs)
+
+    monkeypatch.setattr(w.ctx.git._client, "request", in_progress)
+    assert drive(w.ctx, limit=8).count("merge") == 5
+    assert len(puts) == 5 and not w.host.merges
+    assert w.view(rid)["status"] == final, notes(w, rid)
+
+
+def test_a_host_that_lists_the_closed_pr_as_open_does_not_queue_merge_jobs_without_end(layer, monkeypatch):
+    """The new PR that replaces a closed one gets a merge job of its own, with its own five attempts (#834). If the host's
+    list of open PRs still holds the PR that its own read reports closed, open_pr hands that PR back: taking it would end the
+    job, queue the next, and that one would do the same, with no backoff and one pr_reopened event each time. The attempt
+    fails instead, so the worker's five attempts bound it, and :retry opens the new PR once the list is right."""
+    w = layer
+    rid = to_applied(w)
+    w.host.prs[1]["state"] = "closed"
+    branch = f"cmapi/CRC/{rid}"
+    real, stale = w.ctx.git.find_pr, PrRef(number=1, url="u", branch=branch, head_sha=w.host.head(branch))
+    monkeypatch.setattr(w.ctx.git, "find_pr", lambda b: stale)
+    assert drive(w.ctx, limit=12) == ["merge"] * 5, "one job, five attempts"
+    v = w.view(rid)
+    assert v["status"] == "merge_failed" and v["pr"]["number"] == 1, notes(w, rid)
+    assert "pr_reopened" not in [e for e, _ in notes(w, rid)] and len(w.host.prs) == 1
+    monkeypatch.setattr(w.ctx.git, "find_pr", real)
+    assert w.retry(rid).status_code == 200
+    drive(w.ctx)
+    v = w.view(rid)
+    assert v["status"] == "synced" and v["pr"]["number"] == 2 and len(w.host.merges) == 1, notes(w, rid)

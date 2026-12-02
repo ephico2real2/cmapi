@@ -143,3 +143,23 @@ through the host's 405 and a close of the merged PR, without the reason on the P
 Each file ran alone against PostgreSQL 16 on `127.0.0.1:55432`, on the Mac, with no cluster, the one-minute load under 16. The
 regression files ran on the fix before `origin/main` was merged in; `origin/main` changed none of the files this change touches.
 Not tested: a real GitHub or Gitea host, kind, CRC, and the full suite, which CI runs.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (3 High, 3 Medium; no test run, its sandbox refused `sysctl`). Reviewer 2: Fable 5.2
+(`r2-report.md`). The coordinator read both production hunks of `final.diff` (`GitHubProvider.merge`: a 200 without a readable
+`sha` is `GitUnavailable`, so the read-back covers it; `_reopen` refuses the PR it was asked to replace, which ends a job chain
+measured at 30 merge jobs in 30 worker turns), applied it with `patch -p1 -F0` and found the three files byte-identical to
+reviewer 2's tree (`cmp`). None of reviewer 1's code is taken.
+
+| R1 finding | Ruling |
+|---|---|
+| F1 (High): a bad 200 on the fifth attempt | Accepted, narrowed to Low, fixed in the adapter (also `{"sha": null}`) |
+| F2 (High): a PR merged into `release` credited once it reaches main | Rejected: it is #835, decided; this PR made the rule consistent (before it, two of four placements already adopted) |
+| F3 (High): retries exhaust with the PUT sent and the PR unreadable | Premise true, predates this PR (`worker.py:161`): filed as #858 (Medium), a state-machine decision |
+| F4-F6 (Medium) | Low: filed in #859 with four more items |
+
+Two sentences of this record say more than the code does: "never counted as a failure" holds only while a read-back succeeds
+within the worker's five attempts (#858), and "raises anything" means the exceptions the job catches. Reviewer 2's runs:
+`test_merge_readback_834_836.py` head 18, final 28 passed (8 new fail on head's code); `test_pr_base_changed_818.py` 13,
+`test_flow.py` 20, `test_review_e_recovery.py` 23, `test_delivery_states_review.py` 10, `test_git_layer.py` 89 on head and final.

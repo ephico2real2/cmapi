@@ -366,7 +366,15 @@ class GitHubProvider(HostGitProvider):
                        "pr_number": pr.number, "merge_method": "merge"},
                        json={"sha": expected_head, "merge_method": "merge", "commit_title": f"Merge {pr.branch}"})
         if r.status_code == 200:
-            return r.json()["sha"]
+            try:
+                sha = r.json()["sha"]
+            except (ValueError, KeyError, TypeError):   # not JSON, no sha, or not an object
+                sha = None
+            if not isinstance(sha, str) or not sha:
+                # 200 is "if merge was successful" (REST docs), and this body does not name the merge: the same as a reply
+                # lost after the merge, so the merge job reads the PR back for it (#834). The body is not quoted.
+                raise GitUnavailable(f"merge PR {pr.number}: the host answered 200 without the merge's sha")
+            return sha
         message = self.host_text(r)
         if r.status_code == 409:
             raise HeadMoved(f"merge PR {pr.number}: the head is not {expected_head[:8]}: {message}", 409, message)
