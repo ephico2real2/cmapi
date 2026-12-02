@@ -5,25 +5,12 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
 <style>
 :root {
-  --ground: #f5f6f8; --surface: #ffffff; --ink: #18212c; --muted: #58636f; --rule: #d7dce3;
+  --ground: #ffffff; --surface: #ffffff; --ink: #18212c; --muted: #58636f; --rule: #d7dce3;
   --host: #a55a0b; --host-wash: #fbf1e4; --remote: #0e6f68; --remote-wash: #e3f3f1;
+  --new: #3949ab; --new-wash: #e8eaf8;
   --gap: #b3261e; --gap-wash: #fbe9e7; --none: #5f6a77; --none-wash: #eef0f3;
   --font-body: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    color-scheme: dark;
-    --ground: #0e131a; --surface: #151c25; --ink: #e5e9ef; --muted: #9aa5b3; --rule: #2a3440;
-    --host: #f0a53c; --host-wash: #2a2014; --remote: #3fcfc0; --remote-wash: #122a28;
-    --gap: #f2857c; --gap-wash: #2d1614; --none: #9aa5b3; --none-wash: #1b232d;
-  }
-}
-:root[data-theme="dark"] {
-  color-scheme: dark;
-  --ground: #0e131a; --surface: #151c25; --ink: #e5e9ef; --muted: #9aa5b3; --rule: #2a3440;
-  --host: #f0a53c; --host-wash: #2a2014; --remote: #3fcfc0; --remote-wash: #122a28;
-  --gap: #f2857c; --gap-wash: #2d1614; --none: #9aa5b3; --none-wash: #1b232d;
 }
 * { box-sizing: border-box; }
 body { background: var(--ground); color: var(--ink); font-family: var(--font-body); font-size: 15px; line-height: 1.55; margin: 0; }
@@ -60,7 +47,7 @@ a { color: var(--remote); }
 
 <div class="page">
   <header>
-    <div class="eyebrow">cmapi · authorization · 2026-11-13</div>
+    <div class="eyebrow">cmapi · authorization · as built on main, 2026-12-02</div>
     <h1>How cmapi decides a request</h1>
     <p class="lede">A request passes five checks in the order of the code. Each check that refuses ends the request with one problem code. <code>docs/14-authorization.md</code> gives the source of each step as <code>file:line</code>.</p>
     <p class="muted">Read from <code>cmapi/src/cmapi/core/auth.py</code>, <code>core/authz.py</code>, <code>core/approvals.py</code> and <code>routers/</code>, and measured with the service suite.</p>
@@ -69,7 +56,7 @@ a { color: var(--remote); }
     <h2>The authorization decision</h2>
     <figure>
       <div class="fig-scroll">
-        <svg viewBox="0 0 1100 740" role="img" aria-label="cmapi decides a request in five ordered steps: the token (401 unauthenticated, or 503 idp-unavailable when the keys are unreachable), the claims, the permission (403 forbidden), the environment limit (403 environment-forbidden) and, for an approval or a rejection only, who can decide (403 person-required, 409 self-approval, 409 already-approved, 403 not-eligible). Only then does the route run.">
+        <svg viewBox="0 0 1100 832" role="img" aria-label="cmapi decides a request in five ordered steps: the token (401 unauthenticated, or 503 idp-unavailable when the keys are unreachable), the claims, the permission (403 forbidden), the environment limit (403 environment-forbidden) and, for an approval or a rejection only, who can decide (403 person-required, 409 self-approval, 409 already-approved, 403 not-eligible). Only then does the route run. Highlighted, built 2026-12-01 to 12-02: roles only add up, the bot role cmapi-automation, a decision is a person's (person-required), the submitter and client owners are refused, and approver=me lists only what :approve accepts.">
           <defs><marker id="ahz" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
           <g font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="currentColor">
 <g font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600"><rect x="20" y="14" width="250" height="30" rx="6" fill="var(--none-wash)" stroke="var(--none)"/><text x="145" y="34" text-anchor="middle" fill="var(--none)">CALLER</text><rect x="330" y="14" width="400" height="30" rx="6" fill="var(--remote-wash)" stroke="var(--remote)"/><text x="530" y="34" text-anchor="middle" fill="var(--remote)">CMAPI-API  ·  in this order</text><rect x="790" y="14" width="290" height="30" rx="6" fill="var(--gap-wash)" stroke="var(--gap)"/><text x="935" y="34" text-anchor="middle" fill="var(--gap)">REFUSAL  ·  RFC 9457 problem</text></g>
@@ -77,6 +64,18 @@ a { color: var(--remote); }
 <text x="34" y="95" font-weight="600">A request</text>
 <text x="34" y="113">Authorization: Bearer &lt;access token&gt;</text>
 <text x="34" y="130" fill="var(--muted)">from Keycloak, realm cmapi</text>
+<rect x="20" y="250" width="290" height="84" rx="7" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="32" y="270" font-weight="600" fill="var(--new)">Roles only add up (#841, #847)</text>
+<text x="32" y="288" font-size="11.5" fill="var(--muted)">permissions are the union of every role the</text>
+<text x="32" y="304" font-size="11.5" fill="var(--muted)">caller holds: the greater supersedes, a lesser</text>
+<text x="32" y="320" font-size="11.5" fill="var(--muted)">role never takes a permission away (step 3)</text>
+<rect x="20" y="386" width="290" height="124" rx="7" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="32" y="406" font-weight="600" fill="var(--new)">Bot role cmapi-automation (#841)</text>
+<text x="32" y="424" font-size="11.5" fill="var(--muted)">the default identity.automationRoles; only</text>
+<text x="32" y="440" font-size="11.5" fill="var(--muted)">bot service accounts hold it; it grants what</text>
+<text x="32" y="456" font-size="11.5" fill="var(--muted)">onboarding grants and decides no request</text>
+<text x="32" y="472" font-size="11.5" fill="var(--muted)">(step 5). People keep cmapi-onboarding as an</text>
+<text x="32" y="488" font-size="11.5" fill="var(--muted)">ordinary create-only role; a group still decides</text>
 <polyline points="270,112 326,112" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahz)"/>
 <rect x="330" y="74" width="400" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="344" y="95" font-weight="600">1  The token</text>
@@ -120,30 +119,41 @@ a { color: var(--remote); }
 <text x="746" y="417" font-size="11" fill="var(--muted)" text-anchor="middle">no</text>
 <polyline points="530,462 530,486" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahz)"/>
 <text x="540" y="479" font-size="11" fill="var(--muted)" text-anchor="start">yes</text>
-<rect x="330" y="490" width="400" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<rect x="330" y="490" width="400" height="124" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="344" y="511" font-weight="600">5  Approve and reject only</text>
-<text x="344" y="529">a person, not the requester, once, in a needed group</text>
+<text x="344" y="529">a person with their own token, once, in a needed group</text>
 <text x="344" y="546" fill="var(--muted)">core/approvals.py · ApprovalLedger._eligible</text>
-<rect x="790" y="490" width="290" height="76" rx="8" fill="var(--gap-wash)" stroke="var(--gap)" stroke-width="1.2"/>
+<rect x="342" y="554" width="376" height="54" rx="5" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="352" y="569" font-size="11.5">the submitter is refused, a :revert caller too (#807)</text>
+<text x="352" y="584" font-size="11.5">a client owner (identity.clientOwners) is refused (#789)</text>
+<text x="352" y="599" font-size="11.5">approver=me lists only what :approve accepts (#840)</text>
+<rect x="790" y="490" width="290" height="124" rx="8" fill="var(--gap-wash)" stroke="var(--gap)" stroke-width="1.2"/>
 <text x="804" y="511" font-weight="600">403 person-required · 403 not-eligible</text>
 <text x="804" y="529">409 self-approval · 409 already-approved</text>
-<text x="804" y="546" fill="var(--muted)">a service, or in no group still needed</text>
-<polyline points="730,528 786,528" fill="none" stroke="var(--gap)" stroke-width="1.2" marker-end="url(#ahz)"/>
-<text x="746" y="521" font-size="11" fill="var(--muted)" text-anchor="middle">no</text>
-<polyline points="530,566 530,590" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahz)"/>
-<text x="540" y="583" font-size="11" fill="var(--muted)" text-anchor="start">yes</text>
-<rect x="330" y="594" width="400" height="58" rx="8" fill="var(--remote-wash)" stroke="var(--remote)" stroke-width="1.2"/>
-<text x="344" y="615" font-weight="600">The route runs</text>
-<text x="344" y="633">200, 202 with a ChangeRequest, or the route&#x27;s own problem</text>
+<text x="804" y="546" fill="var(--muted)">not-eligible: no group still needed</text>
+<rect x="802" y="554" width="266" height="54" rx="5" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="812" y="569" font-size="11.5">person-required: a service, a bot-role holder,</text>
+<text x="812" y="584" font-size="11.5">or a token that names no person (#811, #841);</text>
+<text x="812" y="599" font-size="11.5">whatever roles and groups it holds</text>
+<polyline points="730,552 786,552" fill="none" stroke="var(--gap)" stroke-width="1.2" marker-end="url(#ahz)"/>
+<text x="746" y="545" font-size="11" fill="var(--muted)" text-anchor="middle">no</text>
+<polyline points="530,614 530,638" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahz)"/>
+<text x="540" y="631" font-size="11" fill="var(--muted)" text-anchor="start">yes</text>
+<rect x="330" y="642" width="400" height="58" rx="8" fill="var(--remote-wash)" stroke="var(--remote)" stroke-width="1.2"/>
+<text x="344" y="663" font-weight="600">The route runs</text>
+<text x="344" y="681">200, 202 with a ChangeRequest, or the route&#x27;s own problem</text>
 <rect x="790" y="178" width="290" height="76" rx="8" fill="var(--gap-wash)" stroke="var(--gap)" stroke-width="1.2"/>
 <text x="804" y="199" font-weight="600">503 idp-unavailable</text>
 <text x="804" y="217">step 1: signing keys unreachable and</text>
 <text x="804" y="234" fill="var(--muted)">this key is not cached · never a 401</text>
 <polyline points="730,132 766,132 766,216 786,216" fill="none" stroke="var(--gap)" stroke-width="1.2" marker-end="url(#ahz)"/>
 <text x="772" y="167" font-size="11" fill="var(--muted)" text-anchor="start">keys unreachable</text>
-<text x="20" y="686">Each box is built code with tests in the service suite. Plain arrow = the check passed. Red arrow = the check refused.</text>
-<text x="20" y="705">Step 5 runs only on POST /requests/{request_id}:approve and :reject. Keycloak decides who holds a role or a group; cmapi only reads the token.</text>
-<text x="20" y="724" fill="var(--host)" font-weight="600">Measured in the service suite on 2026-11-13; step 5 on :reject and person-required on 2026-12-01 (#779, #811). Not yet measured with a token of the realm on CRC.</text>
+<rect x="20" y="779" width="22" height="14" rx="3" fill="var(--new-wash)" stroke="var(--new)" stroke-width="2"/>
+<text x="50" y="790" font-size="11.5" font-weight="600" fill="var(--new)">Highlighted: built 2026-12-01 to 12-02 (PRs #826, #847, #801, #810, #846). Solid: built.</text>
+<text x="20" y="728">Each box is built code with tests in the service suite. Plain arrow = the check passed. Red arrow = the check refused.</text>
+<text x="20" y="747">Step 5 runs only on POST /requests/{request_id}:approve and :reject. Keycloak decides who holds a role or a group; cmapi only reads the token.</text>
+<text x="20" y="766" fill="var(--host)" font-weight="600">Measured in the service suite on 2026-11-13; step 5 on :reject and person-required on 2026-12-01 (#779, #811). Not yet measured with a token of the realm on CRC.</text>
+<text x="20" y="816" fill="var(--host)" font-weight="600">The 2026-12-01 to 12-02 additions (highlighted) are measured in the service suite alone.</text>
           </g>
         </svg>
       </div>

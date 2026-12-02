@@ -113,13 +113,10 @@ The test `test_declared_permission_is_the_enforced_one_and_every_route_answers` 
 The steps below are in the order of the code. The first step that refuses ends the request.
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/authorization-decision/authorization-decision.light.png">
-  <img alt="cmapi decides a request in five ordered steps: the token, the claims, the permission, the environment limit and, for an approval or a rejection only, who can decide: a person, not a service. Each step that refuses ends the request with one problem code." src="diagrams/authorization-decision/authorization-decision.light.png">
-</picture>
+<img src="diagrams/authorization-decision/authorization-decision.light.png" alt="cmapi decides a request in five ordered steps: the token, the claims, the permission (the union of every role the caller holds, so the greater permission supersedes), the environment limit and, for an approval or a rejection only, who can decide: a person with their own token, never a service, a holder of the bot role cmapi-automation, a token that names no person, the submitter, a client owner or the requester. Each step that refuses ends the request with one problem code.">
 <!-- markdownlint-enable MD033 -->
 
-*The order is the order of the code. Steps 1 to 4 run for each route that needs a permission. Step 5 runs for an approval or a rejection only.*
+*The order is the order of the code. Steps 1 to 4 run for each route that needs a permission. Step 5 runs for an approval or a rejection only. Highlighted in the figure: what was built on 2026-12-01 and 12-02 (#811, #841, #789, #807, #840).*
 
 ```text
 request with a bearer token
