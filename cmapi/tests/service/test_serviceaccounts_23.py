@@ -87,7 +87,10 @@ def deliver(client, ctx, keys, method: str, path: str, body=None, *, approvers=(
     h = {**auth(keys, "ola", **OLA), **(headers or {})}
     r = client.request(method, path, json=body, headers=h)
     assert r.status_code == 202, r.text
-    assert r.json()["status"] == "pending_approval", r.json()["approval"]
+    if approvers:
+        assert r.json()["status"] == "pending_approval", r.json()["approval"]
+    else:
+        assert r.json()["status"] == "approved", r.json()["approval"]
     view = approve_all(client, ctx, keys, r.json()["requestId"], *approvers)
     assert view["status"] == "synced", [(e["event"], e.get("note"), e.get("detail")) for e in view["events"]]
     return view
@@ -104,6 +107,11 @@ def sa_world(world):
 def with_sa(sa_world):
     client, ctx, git, kube, validator, keys = sa_world
     return deliver(client, ctx, keys, "POST", f"{BASE}/serviceaccounts", SA)
+
+
+def changed(view: dict) -> dict:
+    """The files a request changes: its `files` also names each file of the folder that it keeps, as `unchanged`."""
+    return {p: state for p, state in view["files"].items() if state != "unchanged"}
 
 
 def binding(kube, name: str) -> dict | None:
@@ -134,9 +142,10 @@ def test_a_serviceaccount_is_created_and_deleted_through_approval_and_git(sa_wor
     # The delete needs If-Match, approval, and goes through Git as the create did.
     r = client.delete(f"{BASE}/serviceaccounts/payments-deployer", headers=auth(keys, "ola", **OLA))
     assert r.status_code == 428, r.text
-    gone = deliver(client, ctx, keys, "DELETE", f"{BASE}/serviceaccounts/payments-deployer",
+    # A removal keeps the namespace and its folder: a change, which dev's rules (change: 0) take without an approver.
+    gone = deliver(client, ctx, keys, "DELETE", f"{BASE}/serviceaccounts/payments-deployer", approvers=(),
                    headers={"If-Match": etag(client, keys, f"{BASE}/serviceaccounts/payments-deployer")})
-    assert gone["action"] == "delete" and gone["files"] == {FOLDER + "serviceaccounts.yaml": "removed"}
+    assert gone["action"] == "remove" and changed(gone) == {FOLDER + "serviceaccounts.yaml": "removed"}
     assert ("ServiceAccount", "payments-dev", "payments-deployer") not in kube.objects
     assert FOLDER + "serviceaccounts.yaml" not in git.branches["main"]
 
@@ -147,9 +156,9 @@ def test_role_and_clusterrole_grants_go_through_approval_and_git(sa_world):
     role(kube, "deployer", [{"apiGroups": ["apps"], "resources": ["deployments"], "verbs": ["get", "patch"]}])
     grants = f"{BASE}/serviceaccounts/payments-deployer/grants"
     edit = deliver(client, ctx, keys, "POST", grants, {"kind": "ClusterRole", "name": "edit", "justification": "deploys"})
-    assert edit["plugin"] == "sa-grants" and edit["files"] == {FOLDER + "rolebindings.yaml": "added"}
+    assert edit["plugin"] == "sa-grants" and changed(edit) == {FOLDER + "rolebindings.yaml": "added"}
     local = deliver(client, ctx, keys, "POST", grants, {"kind": "Role", "name": "deployer"})
-    assert local["files"] == {FOLDER + "rolebindings.yaml": "changed"}
+    assert changed(local) == {FOLDER + "rolebindings.yaml": "changed"}
     assert binding(kube, "payments-deployer-edit")["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io",
                                                                    "kind": "ClusterRole", "name": "edit"}
     assert binding(kube, "payments-deployer-role-deployer")["roleRef"]["kind"] == "Role"
@@ -162,9 +171,9 @@ def test_role_and_clusterrole_grants_go_through_approval_and_git(sa_world):
     r = client.post(grants, json={"kind": "ClusterRole", "name": "edit"}, headers=auth(keys, "ola", **OLA))
     assert r.status_code == 409 and r.json()["code"] == "grant-exists" and r.json()["grant"] == "payments-deployer-edit"
 
-    removed = deliver(client, ctx, keys, "DELETE", f"{grants}/payments-deployer-edit",
+    removed = deliver(client, ctx, keys, "DELETE", f"{grants}/payments-deployer-edit", approvers=(),
                       headers={"If-Match": listed["etag"].join('""')})
-    assert removed["action"] == "delete" and binding(kube, "payments-deployer-edit") is None
+    assert removed["action"] == "remove" and binding(kube, "payments-deployer-edit") is None
     assert binding(kube, "payments-deployer-role-deployer") is not None
 
 

@@ -276,7 +276,8 @@ class ChangeRequest(ClusterScoped):
     namespace: str = Field(description="Target namespace", examples=["payments-dev"])
     env: str = Field(description="Environment", examples=["dev"])
     plugin: str = Field(description="Plugin that planned it", examples=["namespaces"])
-    action: str = Field(description="create, update, patch (a merge patch of a ServiceAccount's metadata), delete or adopt",
+    action: str = Field(description="create, update, delete (a namespace), adopt, patch (a merge patch of a ServiceAccount's "
+                                    "metadata) or remove (a ServiceAccount or a grant leaves the namespace's folder)",
                         examples=["create"])
     reason: str | None = Field(description="Why the request was opened, when a plugin sets one", examples=["expiration:extend"])
     justification: str | None = Field(default=None, description="The requester's justification", examples=["Payments dev namespace"])

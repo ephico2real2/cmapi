@@ -59,6 +59,11 @@ READ_PROBLEMS = ["cluster-not-found", "environment-forbidden", "object-not-found
 # Every write: the shared ones of a namespace write, the namespace or ServiceAccount of the path, the files it renders.
 ACCESS_WRITE = [*WRITE_PROBLEMS, "object-not-found", "no-change", "policy-violation", "validator-unavailable", "validator-busy"]
 PRECONDITION = ["precondition-required", "precondition-failed"]
+# The action of a request that takes a ServiceAccount or a grant out of the folder. Not "delete": in the lifecycle a delete is a
+# namespace's, whose whole folder goes and whose namespace waits for a prune (jobs/pr_checks.py, merge.py, watch_sync.py). This
+# one keeps the folder and the namespace, so it is delivered as a change: applied, the removed objects pruned, and read back
+# absent (plan_read.removed_objects). The approval rules count it as a change (approvals.action_kind).
+REMOVE = "remove"
 
 
 # ---------------------------------------------------------------------------------------------------- reads
@@ -270,7 +275,7 @@ def delete_serviceaccount(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceA
     names it is kept, and the plan says so (`binding-kept`). Only a ServiceAccount that cmapi manages is deleted here. Needs
     If-Match with the namespace's ETag. `dryRun=true` answers 200 with the plan."""
     raw = _raw(None, cluster_id, ns, "serviceaccounts:delete", serviceAccount=sa)
-    return _write(c, who, cluster_id, ns, raw, edits.delete_service_account(sa), plugin=SERVICEACCOUNTS, action="delete",
+    return _write(c, who, cluster_id, ns, raw, edits.delete_service_account(sa), plugin=SERVICEACCOUNTS, action=REMOVE,
                   permission=SA_PERMISSION, key=key, dry_run=dry_run, audit="serviceaccount.delete",
                   target=f"{cluster_id}/{ns}/{sa}", etag=etag, precondition="delete")
 
@@ -306,7 +311,7 @@ def delete_grant(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountNam
     """Opens a request that removes a grant that cmapi wrote for the ServiceAccount (`managed` in `GET .../grants`). Needs
     If-Match with the namespace's ETag. `dryRun=true` answers 200 with the plan."""
     raw = _raw(None, cluster_id, ns, "grants:delete", serviceAccount=sa, grant=grant)
-    return _write(c, who, cluster_id, ns, raw, edits.delete_grant(sa, grant), plugin=SA_GRANTS, action="delete",
+    return _write(c, who, cluster_id, ns, raw, edits.delete_grant(sa, grant), plugin=SA_GRANTS, action=REMOVE,
                   permission=GRANT_PERMISSION, key=key, dry_run=dry_run, audit="grant.delete",
                   target=f"{cluster_id}/{ns}/{sa}/{grant}", etag=etag, precondition="delete")
 
@@ -337,7 +342,7 @@ def delete_scc_grant(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccoun
     """Opens a request that removes an SCC grant that cmapi wrote for the ServiceAccount. Needs If-Match with the namespace's
     ETag. `dryRun=true` answers 200 with the plan."""
     raw = _raw(None, cluster_id, ns, "scc:delete", serviceAccount=sa, scc=scc)
-    return _write(c, who, cluster_id, ns, raw, edits.delete_scc_grant(sa, scc), plugin=SCC_GRANTS, action="delete",
+    return _write(c, who, cluster_id, ns, raw, edits.delete_scc_grant(sa, scc), plugin=SCC_GRANTS, action=REMOVE,
                   permission=GRANT_PERMISSION, key=key, dry_run=dry_run, audit="scc-grant.delete",
                   target=f"{cluster_id}/{ns}/{sa}/scc/{scc}", etag=etag, precondition="delete")
 
