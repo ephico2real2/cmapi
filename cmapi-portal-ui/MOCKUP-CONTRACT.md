@@ -4,7 +4,7 @@ The contract between `mockups/portal/Main.dc.html` and this app. The mockup does
 `$target`, hex colours in markup, no section types), so `/mockup-to-page-react` requires this inventory.
 
 **The mockup file is the source.** Copy, labels and fields come from it. `npm run model` extracts its logic class,
-and `tests/parity.test.mjs` fails if a string it shows is missing here.
+and `tests/parity.test.mjs` fails if a string it shows is missing here, except in a region marked `data-proposed` (below).
 
 ## Two builds from one source
 
@@ -381,12 +381,12 @@ Consequences in the demo build:
 
 | Tab | State in the model | Datasets, and the API behind each | Actions |
 |---|---|---|---|
-| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing` | `wf`: `GET /api/v1/requests/{id}/events` | Scenario, step, Back, Next, Reset, Play |
+| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing`, `act`, `evNamesOpen`, `who` (proposed, #150, #840) | `wf`: `GET /api/v1/requests/{id}/events`; `evNames`: the event labels (proposed) | Scenario, step, Back, Next, Reset, Play; Cancel, Retry, Revert, Confirm prune (proposed) |
 | New namespace | `env`, `tier`, `team`, `region`, `name`, `nsExp`, `dry` | `place`: `POST /api/v1/capacity:place?dryRun=true`, and without dryRun at Submit (#303); `appr`: `POST ...?dryRun=true`; `GET /api/v1/tiers`; the regions: `GET /api/v1/clusters`; the labels and annotations: `GET /api/v1/metadata-keys` | Dry run, Submit |
-| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent` | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}` and `GET .../namespaces/{ns}/quota`; the change: `PATCH .../namespaces/{ns}` or `PATCH .../namespaces/{ns}/quota` | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection |
+| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted` (proposed) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}` and `GET .../namespaces/{ns}/quota`; the change: `PATCH .../namespaces/{ns}` or `PATCH .../namespaces/{ns}/quota`; `qdel`: `DELETE .../namespaces/{ns}` (proposed) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace (proposed) |
 | Expiration | `xstate`, `xenv`, `xq`, `xcursor`, `xsel`, `xact`, `xuntil`, `xsent` | `exp`: `GET /api/v1/expirations`; the detail: `GET .../namespaces/{ns}/expiration`; the change: `POST .../expiration:extend`, `:set`, `:makePermanent` | Extend, set a date, make permanent |
-| Requests | `filter`, `rq`, `rcursor` | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`) | Open at current step, replay |
-| Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests` | Approve, reject with a reason, open |
+| Requests | `filter`, `rq`, `rcursor`, `cancelled` (proposed) | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`); `reqAct`: the confirmation of an action (proposed) | Open at current step, replay; Cancel, Retry, Revert, Confirm prune (proposed) |
+| Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests?status=pending_approval&approver=me` | Approve, reject with a reason, open |
 | Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
 | Capacity | none | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21) | None |
 | KPIs | none | `sys`, `db`, `kpis`, `dashboards`: `GET /api/v1/admin/kpi` | None |
@@ -404,6 +404,61 @@ Consequences in the demo build:
 | The selected type-ahead suggestion shows a check mark | `MenuItem` draws it with `isSelected`, which also gives the option its `aria-selected` |
 | The brand mark and avatar letter are gone | Both are decorative (`aria-hidden`) in the mockup |
 | Light theme only, with no switch | As the mockup specifies |
+
+## Proposed in the mockup, not built: the actions of #150 and the API changes of #840
+
+**Mockup only, not built.** These rows are in `mockups/portal/Main.dc.html`, approved by the owner on 2026-12-02 (the
+decision is on #150 and #840). The portal has none of them yet: no hook, no component and no test. Each is marked "proposed"
+on the mockup's page, and each region that holds them carries `data-proposed` with its issue (#879).
+
+### The `data-proposed` rule (#879)
+
+A mockup round is approved before the portal is built, so the mockup is ahead of the page until the portal pull request
+lands. The rule that keeps the parity checks on everything built meanwhile:
+
+- An element of `Main.dc.html` that the portal does not build carries `data-proposed="<issue>"`, the issue's number alone.
+  It marks the smallest element that holds the unbuilt part: a button, a card, a line under a label. Text the page already
+  shows stays outside it. A wrapper that exists only to carry the marker has class `proposal` (`display: contents`), so the
+  mockup looks the same.
+- `tests/parity.test.mjs` (through `tests/parity-read.mjs`) and the mockup checks of `tests/api/portal.test.mjs` (through
+  `tests/proposed.mjs`) leave out such an element and all inside it. They hold the page to everything else as before.
+- Each issue that a marker names is listed in the table below. `tests/parity-proposed.test.mjs` fails on a marker with no
+  issue number, or with an issue the table does not list.
+- **The pull request that builds a region removes its marker**, and its issue's row when no marker names it any more. A
+  region that the page builds while still marked fails the parity test: its text reads as added by the page.
+
+| Issue | What is marked `data-proposed` in `Main.dc.html` |
+|---|---|
+| #150 | The "Signed in as" switch and its sentence in the instance bar; the Workflow card's "Actions on this request"; the action buttons of a Requests row, the Requests confirmation step and its foot; the Quotas "Delete namespace" card |
+| #840 | Each event's label, and the words around its name on the line under it ("event ", or a mockup step's note); the "Event names" card; the Approvals card of a rebuilt request (#762); the Approvals foot and empty-state line of `approver=me` (#846, #857) |
+
+What the mockup's logic adds for these regions still runs in the demo build (`src/model/logic.generated.js`): the three new
+nonprod scenarios, their requests and events, the Approvals list that `approver=me` gives ola, and the person `who` (always
+ola in the demo, with no switch). The demo's components show what they already showed, with one change: the Workflow tab's
+Argo CD card takes its title from the logic (`wf.argo.head`), so a cluster in `apply` delivery reads "Delivery · <cluster> ·
+apply" as the mockup does. The parity test proves that the rest matches.
+
+| Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
+|---|---|---|---|---|---|
+| Cancel | A Requests row; the Workflow tab's "Actions on this request" | `POST /api/v1/requests/{request_id}:cancel` | `requests:cancel`, and the requester or an operator (`namespaces:protect`) | `pending_approval`, `approved`, or `pr_open` before an `apply_started` or `merge_started` event | 403 "Only the requester or an operator can cancel"; 409 `invalid-transition` "cancel is not allowed in state merged", "…an apply has started, so the cluster may be ahead of main; it can no longer be cancelled", or "…its merge was sent to the Git host, so main may hold the change; it can no longer be cancelled" (#858) |
+| Retry | The same two places | `POST /api/v1/requests/{request_id}:retry` | `requests:retry` (operator, admin) | `failed`, `merge_failed`, `sync_failed` | 409 `change-pending` "req-… holds <ns>" (from `failed`); 409 `invalid-transition`; 422 `capacity-exceeded` (named in the step, not shown) |
+| Revert | The same two places | `POST /api/v1/requests/{request_id}:revert` | `requests:retry` | `sync_failed` with a merge (not an adoption) | 409 `invalid-transition` "A revert of req-… is already queued", or "…was never merged: there is nothing in Git to revert; :retry applies it again" |
+| Confirm prune | The same two places, on a delete | `POST /api/v1/admin/prune:confirm` with `namespace` and `clusterId` | `operations:run` | `awaiting_prune`, on a cluster in `apply` delivery. In `argocd` delivery the prune is confirmed in Argo CD, so it is not offered | 409 `nothing-to-prune` "No delete of <ns> is awaiting a prune" |
+| Delete namespace | The Quotas tab's namespace detail, a card under Change quota | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}` with `If-Match` and `Idempotency-Key`; the confirmation shows its `?dryRun=true` plan | `namespaces:write` | No open request holds the namespace and it is not protected | 403 missing `namespaces:write`; 422 `namespace-protected` "Protected namespaces cannot be deleted"; 409 `change-pending` "req-… holds <ns>" |
+| Event labels | The Workflow tab's Events list, and its "Event names" table | `GET /api/v1/requests/{request_id}/events` (`event`) | `requests:read` | Always: each event shows its label, and its name under it | None |
+| A rebuilt request (#762) | An Approvals card, "Rebuilt after a database restore: its first approval was lost", with what Git still holds; the "Rebuilt after a restore" Workflow scenario | `GET /api/v1/requests/{request_id}` (`reason: rebuild`, the `rebuilt` event's note) and `:approve` | `requests:read`; `requests:approve` to decide | A `pending_approval` request whose events hold `rebuilt` | `:approve`'s refusals: 409 `self-approval` for the person the commit names and for the operation's starter |
+| Approvals listed by `approver=me` (#829 item 3, #846, #857) | The Approvals tab; its foot names what waits and is not yours | `GET /api/v1/requests?status=pending_approval&approver=me` | `requests:read` | The tab lists only what `:approve` would accept from the caller | The empty card says why each pending request is not listed (403 missing `requests:approve`, 409 `self-approval`, 403 `not-eligible`) |
+
+Each action's confirmation step is built into the page (no `window.confirm`). Cancel, Retry and Revert confirm with the action's
+verb and a "Keep" or "Not now" choice; Confirm prune and Delete namespace use the danger style, and Confirm prune stays off until
+the namespace's name is typed. After the call the page shows the API's answer: 200 (202 for the delete) with an excerpt of its
+body, or the problem. In the mockup a button marked "Mockup only" switches between the two answers.
+
+New state in the model: `who` (a mockup-only "Signed in as" switch: ola, platform-operator, vic; the portal reads `GET /api/v1/me`),
+`act` (the action whose confirmation is open: `where`, `id`, `key`, `typed`, `done`, `refused`), `cancelled` and `deleted` (what a
+confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (51 names, each with its label, meaning and kind),
+`PEOPLE`, `ROLE_PERMS`, `DELIVERY`, `DELETE_RULE` and `ACT_DEFS`. `tests/portal/logic.test.mjs` reads `cmapi/src` and fails when the
+API writes an event name with no label.
 
 ## Run it
 

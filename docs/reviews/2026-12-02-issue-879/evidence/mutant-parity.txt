@@ -1,0 +1,55 @@
+[plugin builtin:vite-reporter] 
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rolldownOptions.output.codeSplitting to improve chunking: https://rolldown.rs/reference/OutputOptions.codeSplitting
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+content parity: 116 states, 19318 strings compared, 69 states with a missing string
+  missing: Events
+  missing: Why it needs approval
+structure: 69 states differ
+  nonprod Workflow: characters differ: s (133 against 132), t (181 against 180), e (274 against 273), n (144 against 143), v (26 against 25), E (7 against 6)
+  nonprod Approvals: characters differ: a (244 against 238), p (174 against 168), i (151 against 148), l (131 against 128), s (172 against 169), t (227 against 224), e (369 against 363), r (248 against 245), n (164 against 161), o (208 against 205), d (107 against 104), v (46 against 43), W (4 against 1), y (32 against 29), h (62 against 59)
+  staging Workflow: characters differ: s (130 against 129), t (167 against 166), e (235 against 234), n (120 against 119), E (3 against 2), v (23 against 22)
+  prod Workflow: characters differ: s (128 against 127), t (165 against 164), e (242 against 241), n (118 against 117), E (3 against 2), v (25 against 24)
+  prod Approvals: characters differ: a (143 against 141), p (101 against 99), i (84 against 83), l (67 against 66), s (101 against 100), t (112 against 111), e (203 against 201), r (133 against 132), n (80 against 79), o (124 against 123), d (60 against 59), W (2 against 1), v (35 against 34), y (26 against 25), h (45 against 44)
+  workflow New namespace · rnd start: characters differ: s (133 against 132), t (181 against 180), e (274 against 273), n (144 against 143), v (26 against 25), E (7 against 6)
+  workflow New namespace · rnd step 2: characters differ: s (149 against 148), t (187 against 186), e (313 against 312), n (139 against 138), v (24 against 23), E (7 against 6)
+  workflow New namespace · rnd step 3: characters differ: s (171 against 170), t (212 against 211), e (357 against 356), n (182 against 181), v (28 against 27), E (6 against 5)
+  workflow New namespace · rnd step 4: characters differ: s (170 against 169), t (219 against 218), e (354 against 353), n (157 against 156), v (33 against 32), E (7 against 6)
+  workflow New namespace · rnd step 5: characters differ: s (145 against 144), t (200 against 199), e (317 against 316), n (159 against 158), v (26 against 25), E (8 against 7)
+  workflow New namespace · rnd step 6: characters differ: s (209 against 208), t (251 against 250), e (441 against 440), n (226 against 225), v (36 against 35), E (7 against 6)
+  workflow New namespace · rnd step 7: characters differ: s (171 against 170), t (210 against 209), e (368 against 367), n (193 against 192), v (40 against 39), E (8 against 7)
+  workflow New namespace · rnd step 8: characters differ: s (178 against 177), t (196 against 195), e (356 against 355), n (189 against 188), v (33 against 32), E (7 against 6)
+  workflow New namespace · rnd step 9: characters differ: s (183 against 182), t (198 against 197), e (355 against 354), n (185 against 184), v (35 against 34), E (7 against 6)
+  workflow New namespace · rnd step 10: characters differ: s (172 against 171), t (200 against 199), e (365 against 364), n (174 against 173), v (34 against 33), E (7 against 6)
+  workflow New namespace · rnd step 11: characters differ: s (216 against 215), t (225 against 224), e (410 against 409), n (220 against 219), v (38 against 37), E (8 against 7)
+  workflow New namespace · rnd step 12: characters differ: s (206 against 205), t (220 against 219), e (415 against 414), n (204 against 203), v (36 against 35), E (7 against 6)
+  workflow AI agent onboards · rnd start: characters differ: s (137 against 136), t (185 against 184), e (287 against 286), n (154 against 153), v (26 against 25), E (7 against 6)
+  workflow AI agent onboards · rnd step 2: characters differ: s (151 against 150), t (196 against 195), e (312 against 311), n (153 against 152), v (23 against 22), E (6 against 5)
+  workflow AI agent onboards · rnd step 3: characters differ: s (178 against 177), t (228 against 227), e (378 against 377), n (205 against 204), v (27 against 26), E (6 against 5)
+added by the page: 0
+ok - layout at 1440, 820, 390 and axe on every tab
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: every string the mockup shows is on the page
++ actual - expected
+
++ [
++   'Events',
++   'Why it needs approval'
++ ]
+- []
+
+    at cmapi-portal-ui/tests/parity.test.mjs:228:8 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [ 'Events', 'Why it needs approval' ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.9.0
+exit 1
