@@ -1,0 +1,43 @@
+database:
+  # The Cluster's name: CloudNativePG names the app Secret <name>-app and the CA Secret <name>-ca after it, and the api and the
+  # worker read cmapi-db-app and cmapi-db-ca, so keep cmapi-db.
+  name: cmapi-db
+  # One instance on a single-node developer cluster; a site with three nodes runs three (helm/values/prod.yaml).
+  instances: 1
+  imageName: ghcr.io/cloudnative-pg/postgresql:17@sha256:70664ebcfa1100361b5bdc28bbf06fdbe08db2dc4ad7bd14de33c5e05fe8ea8e
+  storage:
+    size: 2Gi
+    # Empty: the cluster's default StorageClass.
+    storageClass: ""
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: 500m, memory: 512Mi}
+  parameters:
+    # Each cmapi pod holds a pool of 5 plus 5 overflow.
+    max_connections: "60"
+    shared_buffers: 64MB
+
+  # The WAL archive and a scheduled base backup through the Barman Cloud Plugin (docs/22-restore.md). Needs the plugin v0.16.0 in
+  # the operator's namespace, and cert-manager for it.
+  backup:
+    enabled: false
+    # The ObjectStore's spec.configuration, as plugin-barman-cloud docs/object_stores.md writes it: destinationPath, endpointURL,
+    # endpointCA, s3Credentials (Secret references), wal and data compression.
+    objectStore: {}
+    # How long backups are kept: a recovery window ("30d").
+    retentionPolicy: 30d
+    # Six-field cron, seconds first: 02:00:00 every day.
+    schedule: "0 0 2 * * *"
+    # Take the first base backup at once, so the archive is restorable from the start.
+    immediate: true
+    # The server name this Cluster archives under. Empty: database.name. A restored Cluster needs a new one (docs/22-restore.md).
+    serverName: ""
+
+  # Bootstrap from a backup instead of an empty database (docs/22-restore.md).
+  recovery:
+    enabled: false
+    # The ObjectStore that holds the backup, and the server name it was archived under.
+    objectStore: ""
+    sourceServerName: ""
+    # Optional point-in-time target, as CloudNativePG's recoveryTarget: {targetTime: "2026-12-02T10:00:00Z"}.
+    recoveryTarget: {}

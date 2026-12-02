@@ -1,0 +1,133 @@
+{{- $ns := .Release.Namespace }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: cmapi-portal
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/name: cmapi-portal
+    app.kubernetes.io/component: portal
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+spec:
+  selector: {app.kubernetes.io/name: cmapi-portal, app.kubernetes.io/component: portal}
+  ports:
+    - {name: http, port: 8080, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cmapi-portal
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/name: cmapi-portal
+    app.kubernetes.io/component: portal
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  replicas: {{ .Values.portal.replicas }}
+  selector:
+    matchLabels: {app.kubernetes.io/name: cmapi-portal, app.kubernetes.io/component: portal}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: cmapi
+        app.kubernetes.io/name: cmapi-portal
+        app.kubernetes.io/component: portal
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/config.yaml") . | sha256sum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      # preStop (5 s) plus nginx's worker_shutdown_timeout (20 s) fit inside it, so the kubelet never sends SIGKILL.
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: portal
+          image: {{ include "cmapi.portalImage" . }}
+          imagePullPolicy: IfNotPresent
+          env:
+            # The API's headless Service (cmapi-api): nginx resolves it to the ready API pods and balances over each one. A full
+            # name: nginx's resolver does not use the pod's search domains.
+            - name: CMAPI_API_UPSTREAM
+              value: {{ printf "cmapi-api-pods.%s.svc.%s:8080" $ns .Values.clusterDomain }}
+            - name: CMAPI_PORTAL_HOST
+              valueFrom: {configMapKeyRef: {name: cmapi-portal-config, key: CMAPI_PORTAL_HOST}}
+            - name: CMAPI_MOCKUP_HOST
+              valueFrom: {configMapKeyRef: {name: cmapi-portal-config, key: CMAPI_MOCKUP_HOST}}
+            - name: CMAPI_OIDC_ORIGIN
+              valueFrom: {configMapKeyRef: {name: cmapi-portal-config, key: CMAPI_OIDC_ORIGIN}}
+          ports:
+            - {name: http, containerPort: 8080}
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 30
+          lifecycle:
+            # The router and the endpoints take a moment to drop a stopping pod: nginx serves for 5 s more, then stops taking new
+            # connections and lets the open ones finish ("nginx -s quit").
+            preStop:
+              exec:
+                command: ["/bin/sh", "-c", "sleep 5; nginx -s quit; while pgrep -x nginx >/dev/null; do sleep 1; done"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          resources:
+            {{- toYaml .Values.portal.resources | nindent 12 }}
+          volumeMounts:
+            - name: portal-config
+              mountPath: /usr/share/nginx/html/portal/config.json
+              subPath: config.json
+              readOnly: true
+      volumes:
+        - name: portal-config
+          configMap:
+            name: cmapi-portal-config
+            items: [{key: config.json, path: config.json}]
+---
+# Only the router reaches the front door (components/cmapi/40-networkpolicy.yaml; docs/reviews/2026-11-26-issue-727/README.md, row
+# 2): on OVN-Kubernetes the CNO labels the host-network namespace as the ingress policy group.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: cmapi-front-door
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: cmapi-portal, app.kubernetes.io/component: portal}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {policy-group.network.openshift.io/ingress: ""}
+      ports:
+        - {port: 8080, protocol: TCP}
+{{- if .Values.portal.podDisruptionBudget.enabled }}
+---
+# Keeps one front door through a node drain; only with two or more replicas (the instance profiles, helm/values/).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: cmapi-portal
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/name: cmapi-portal
+    app.kubernetes.io/component: portal
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: cmapi-portal, app.kubernetes.io/component: portal}
+{{- end }}

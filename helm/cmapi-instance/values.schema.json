@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "cmapi-instance values",
+  "type": "object",
+  "required": ["config", "importsNamespace", "openshift", "monitoring"],
+  "properties": {
+    "config": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["env", "files", "trustBundle"],
+      "properties": {
+        "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+        "files": {"type": "object", "additionalProperties": {"type": "string"}},
+        "trustBundle": {"type": "string"}
+      }
+    },
+    "importsNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
+    "openshift": {
+      "type": "object",
+      "properties": {"injectTrustedCA": {"type": "boolean"}}
+    },
+    "monitoring": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "namespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"}
+      }
+    }
+  }
+}

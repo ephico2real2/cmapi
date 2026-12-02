@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""The charts render the plain manifests: helm template against deploy/render.sh, object by object, for each site.
+
+For each site (kind, crc), deploy/render.sh renders deploy/manifests/components/ and environments/<site>/ with two image digests,
+and helm template renders the five charts with helm/values/<site>.yaml and the same digests. The two sets must hold the same
+objects, each equal field by field, after three differences that are the charts' by design and nothing else:
+
+- the labels Helm recommends (helm.sh/chart, app.kubernetes.io/managed-by, app.kubernetes.io/instance) on each object's metadata;
+- helm.sh/resource-policy: keep on the database, which the plain YAML gets from Argo CD's Delete=false alone;
+- checksum/config: each side hashes its own source (render.sh the files' bytes, the charts the values), so each must be a SHA-256,
+  and is then set aside. compare-plain.py's own cases below prove that the charts' hash moves with the configuration.
+
+Namespaces, and environments/<site>/reader|realm|deliverer, are a person's or the bootstrap's, in no chart (helm/README.md).
+Then the charts' own behaviour, each a case that fails without it: a changed instance file changes the api's and the worker's
+checksum, a changed portal config the front door's; a tag in place of a digest is refused; a restored database may not archive
+under the server name it restores from; the profiles of nonprod, staging and prod render; every chart lints.
+
+usage: compare-plain.py. Needs helm 3.x or 4.x and PyYAML. Exit 1 on any failure.
+"""
+import copy
+import difflib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+
+import yaml
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+CHARTS = ("cmapi-database", "cmapi-instance", "cmapi-api", "cmapi-worker", "cmapi-portal")
+SITES = ("kind", "crc")
+IMAGE = "ghcr.io/ephico2real2/cmapi@sha256:" + "a" * 64
+PORTAL_IMAGE = "ghcr.io/ephico2real2/cmapi-portal@sha256:" + "b" * 64
+HELM_LABELS = ("helm.sh/chart", "app.kubernetes.io/managed-by", "app.kubernetes.io/instance")
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
+failures: list[str] = []
+
+
+def check(ok: bool, label: str) -> None:
+    print(("  ok   " if ok else "  FAIL ") + label)
+    if not ok:
+        failures.append(label)
+
+
+def run(*cmd: str) -> str:
+    done = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(f"{' '.join(cmd)}: {done.stderr.strip()}")
+    return done.stdout
+
+
+def template(chart: str, *args: str, namespace: str = "cmapi") -> list[dict]:
+    out = run("helm", "template", chart, f"helm/{chart}", "--namespace", namespace,
+              "--set", f"images.cmapi={IMAGE}", "--set", f"images.portal={PORTAL_IMAGE}", *args)
+    return [d for d in yaml.safe_load_all(out) if d]
+
+
+def charts(site_args: list[str]) -> list[dict]:
+    return [o for chart in CHARTS for o in template(chart, *site_args)]
+
+
+def plain(site: str) -> list[dict]:
+    with tempfile.TemporaryDirectory() as tmp:
+        out = pathlib.Path(tmp) / "rendered"
+        run("deploy/render.sh", site, IMAGE, "--portal-image", PORTAL_IMAGE, str(out))
+        files = sorted((out / "components").rglob("*.yaml")) + sorted((out / "environment").glob("*.yaml"))
+        return [d for f in files for d in yaml.safe_load_all(f.read_text()) if d and d["kind"] != "Namespace"]
+
+
+def key(o: dict) -> str:
+    return f"{o['kind']} {o['metadata'].get('namespace', '')}/{o['metadata']['name']}"
+
+
+def normalise(o: dict, side: str) -> dict:
+    o = copy.deepcopy(o)
+    meta = o["metadata"]
+    for label in HELM_LABELS:
+        (meta.get("labels") or {}).pop(label, None)
+    if meta.get("labels") == {}:
+        del meta["labels"]
+    (meta.get("annotations") or {}).pop("helm.sh/resource-policy", None)
+    pod = (o.get("spec") or {}).get("template", {}).get("metadata", {})
+    checksum = (pod.get("annotations") or {}).get("checksum/config")
+    if checksum is not None:
+        check(bool(SHA256.match(str(checksum))), f"{side}: {key(o)} carries a SHA-256 in checksum/config ({checksum})")
+        pod["annotations"]["checksum/config"] = "<sha256>"
+    return o
+
+
+def compare(site: str) -> None:
+    print(f"site {site}: helm template with helm/values/{site}.yaml against deploy/render.sh {site}")
+    want = {key(o): normalise(o, "plain") for o in plain(site)}
+    got = {key(o): normalise(o, "chart") for o in charts(["-f", f"helm/values/{site}.yaml"])}
+    check(not sorted(set(want) - set(got)), f"{site}: no plain object is missing from the charts {sorted(set(want) - set(got))}")
+    check(not sorted(set(got) - set(want)), f"{site}: the charts add no object {sorted(set(got) - set(want))}")
+    for k in sorted(set(want) & set(got)):
+        a = yaml.safe_dump(want[k], sort_keys=True).splitlines()
+        b = yaml.safe_dump(got[k], sort_keys=True).splitlines()
+        diff = list(difflib.unified_diff(a, b, "plain", "chart", lineterm="", n=2))
+        check(not diff, f"{site}: {k} is the same" + ("\n" + "\n".join(diff) if diff else ""))
+    print(f"  {len(want)} plain objects, {len(got)} chart objects")
+
+
+def pod_checksum(chart: str, kind: str, name: str, *args: str) -> str:
+    obj = next(o for o in template(chart, "-f", "helm/values/kind.yaml", *args) if o["kind"] == kind and o["metadata"]["name"] == name)
+    return obj["spec"]["template"]["metadata"]["annotations"]["checksum/config"]
+
+
+def refused(chart: str, *args: str, says: str) -> bool:
+    try:
+        template(chart, *args)
+    except RuntimeError as exc:
+        return says in str(exc)
+    return False
+
+
+def behaviour() -> None:
+    print("the charts' own behaviour")
+    for chart, name in (("cmapi-api", "cmapi-api"), ("cmapi-worker", "cmapi-worker")):
+        base = pod_checksum(chart, "Deployment", name)
+        check(base != pod_checksum(chart, "Deployment", name, "--set", "config.env.CMAPI_LOG_LEVEL=DEBUG"),
+              f"{chart}: a changed cmapi-env changes checksum/config")
+        check(base != pod_checksum(chart, "Deployment", name, "--set-string", "config.trustBundle=other"),
+              f"{chart}: a changed cmapi-trust changes checksum/config")
+        check(base != pod_checksum(chart, "Deployment", name, "--set-string", "config.files.tiers\\.yaml=other"),
+              f"{chart}: a changed cmapi-config file changes checksum/config")
+        check(base == pod_checksum(chart, "Deployment", name, "--set", "portal.replicas=3"),
+              f"{chart}: a value outside the configuration leaves checksum/config alone")
+        check(refused(chart, "--set", "images.cmapi=ghcr.io/ephico2real2/cmapi:sha-0123456789", "-f", "helm/values/kind.yaml",
+                      says="a deployment is by digest only"), f"{chart}: a tag in place of a digest is refused")
+        check(refused(chart, says="config.files.instance.yaml is required"), f"{chart}: no configuration, no render (no restart on a change)")
+    base = pod_checksum("cmapi-portal", "Deployment", "cmapi-portal")
+    check(base != pod_checksum("cmapi-portal", "Deployment", "cmapi-portal", "--set-json", 'portal.configJson="{}"'),
+          "cmapi-portal: a changed config.json changes checksum/config")
+    check(base != pod_checksum("cmapi-portal", "Deployment", "cmapi-portal", "--set", "portal.oidcOrigin=https://other.invalid"),
+          "cmapi-portal: a changed host value changes checksum/config")
+    check(refused("cmapi-portal", "-f", "helm/values/kind.yaml", "--set", "images.portal=ghcr.io/ephico2real2/cmapi-portal:dev",
+                  says="a deployment is by digest only"), "cmapi-portal: a tag in place of a digest is refused")
+    check(refused("cmapi-instance", says="config.files.instance.yaml is required"), "cmapi-instance: no configuration, no render")
+    store = ["--set", "database.backup.enabled=true", "--set", "database.backup.objectStore.destinationPath=s3://b/"]
+    check(refused("cmapi-database", *store, "--set", "database.recovery.enabled=true", "--set", "database.recovery.objectStore=cmapi-db-backup",
+                  "--set", "database.recovery.sourceServerName=cmapi-db", says="must differ from database.recovery.sourceServerName"),
+          "cmapi-database: a restored Cluster may not archive under the server name it restores from")
+    restored = template("cmapi-database", *store, "--set", "database.backup.serverName=cmapi-db-r1", "--set", "database.recovery.enabled=true",
+                        "--set", "database.recovery.objectStore=cmapi-db-backup", "--set", "database.recovery.sourceServerName=cmapi-db")
+    cluster = next(o for o in restored if o["kind"] == "Cluster")["spec"]
+    check("initdb" not in cluster["bootstrap"] and cluster["bootstrap"]["recovery"]["source"] == "origin"
+          and cluster["externalClusters"][0]["plugin"]["parameters"] == {"barmanObjectName": "cmapi-db-backup", "serverName": "cmapi-db"}
+          and cluster["plugins"][0]["parameters"]["serverName"] == "cmapi-db-r1",
+          "cmapi-database: recovery bootstraps from the archive and archives under its own server name")
+    check(refused("cmapi-database", "--set", "database.backup.enabled=true", says="database.backup.objectStore.destinationPath is required"),
+          "cmapi-database: backup with no object store is refused")
+
+
+def profiles() -> None:
+    print("the instance profiles, each over the kind site's values")
+    for profile in ("nonprod", "staging", "prod"):
+        args = ["-f", "helm/values/kind.yaml", "-f", f"helm/values/{profile}.yaml"]
+        objs = charts(args)
+        by = {key(o): o for o in objs}
+        replicas = {name: by[f"Deployment cmapi/{name}"]["spec"]["replicas"] for name in ("cmapi-api", "cmapi-worker", "cmapi-portal")}
+        check(all(n >= 2 for n in replicas.values()), f"{profile}: two or more replicas of each Deployment {replicas}")
+        check(all(f"PodDisruptionBudget cmapi/{name}" in by for name in replicas), f"{profile}: a PodDisruptionBudget for each Deployment")
+        check("ScheduledBackup cmapi/cmapi-db-daily" in by and "ObjectStore cmapi/cmapi-db-backup" in by, f"{profile}: backups are on")
+        for chart in CHARTS:
+            lint = subprocess.run(["helm", "lint", "--strict", f"helm/{chart}", *args, "--set", f"images.cmapi={IMAGE}",
+                                   "--set", f"images.portal={PORTAL_IMAGE}"], cwd=ROOT, capture_output=True, text=True)
+            check(lint.returncode == 0, f"{profile}: helm lint --strict {chart}" + ("" if lint.returncode == 0 else "\n" + lint.stdout + lint.stderr))
+
+
+def versions() -> None:
+    print("each chart's appVersion is cmapi's version")
+    version = re.search(r'^version = "(.+)"$', (ROOT / "cmapi/pyproject.toml").read_text(), re.M).group(1)
+    for chart in CHARTS:
+        meta = yaml.safe_load((ROOT / "helm" / chart / "Chart.yaml").read_text())
+        check(meta["appVersion"] == version, f"{chart}: appVersion {meta['appVersion']} is cmapi {version}")
+
+
+def main() -> int:
+    for site in SITES:
+        compare(site)
+    behaviour()
+    profiles()
+    versions()
+    print(json.dumps({"failures": len(failures)}))
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

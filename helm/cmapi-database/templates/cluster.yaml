@@ -1,0 +1,76 @@
+{{- $db := .Values.database }}
+{{- $archive := include "cmapi.archiveServerName" . }}
+{{- if $db.recovery.enabled }}
+{{- $_ := required "database.recovery.sourceServerName is required: the server name the backup was archived under" $db.recovery.sourceServerName }}
+{{- $_ := required "database.recovery.objectStore is required: the name of the ObjectStore that holds the backup" $db.recovery.objectStore }}
+{{- if and $db.backup.enabled (eq $archive $db.recovery.sourceServerName) (eq (printf "%s-backup" $db.name) $db.recovery.objectStore) }}
+{{- fail (printf "database.backup.serverName must differ from database.recovery.sourceServerName (%s): a restored Cluster archives under a new server name, or CloudNativePG stops it with \"Expected empty archive\"" $archive) }}
+{{- end }}
+{{- end }}
+# PostgreSQL for one instance (components/database-cnpg/cluster.yaml). The operator (CloudNativePG 1.30) is a prerequisite.
+# Prune=false,Delete=false for Argo CD and resource-policy keep for Helm: no Git change, no Application deletion and no helm
+# uninstall removes the database. Deleting it is a person's act (docs/22-restore.md).
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ $db.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    app.kubernetes.io/component: database
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ $db.instances }}
+  imageName: {{ $db.imageName }}
+  enableSuperuserAccess: false
+  bootstrap:
+    {{- if $db.recovery.enabled }}
+    # Restored from the object store: the base backup, then the WAL up to the latest (or recoveryTarget). The database and its owner
+    # come from the backup; CloudNativePG writes a new <name>-app Secret, so the api and the worker are restarted after it.
+    recovery:
+      source: origin
+      database: cmapi
+      owner: cmapi
+      {{- with $db.recovery.recoveryTarget }}
+      recoveryTarget:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    {{- else }}
+    initdb:
+      database: cmapi
+      owner: cmapi
+    {{- end }}
+  storage:
+    size: {{ $db.storage.size }}
+    {{- with $db.storage.storageClass }}
+    storageClass: {{ . }}
+    {{- end }}
+  resources:
+    {{- toYaml $db.resources | nindent 4 }}
+  postgresql:
+    parameters:
+      {{- range $k, $v := $db.parameters }}
+      {{ $k }}: {{ $v | toString | quote }}
+      {{- end }}
+  {{- if $db.backup.enabled }}
+  # The WAL archive and the base backups, in the ObjectStore below (plugin-barman-cloud docs/usage.md, "Configuring WAL Archiving").
+  plugins:
+    - name: {{ include "cmapi.barmanPlugin" . }}
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ $db.name }}-backup
+        serverName: {{ $archive }}
+  {{- end }}
+  {{- if $db.recovery.enabled }}
+  externalClusters:
+    - name: origin
+      plugin:
+        name: {{ include "cmapi.barmanPlugin" . }}
+        parameters:
+          barmanObjectName: {{ $db.recovery.objectStore }}
+          serverName: {{ $db.recovery.sourceServerName }}
+  {{- end }}
