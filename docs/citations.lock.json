@@ -1704,7 +1704,7 @@
   "        authorization runs before the 404 (measured on CRC, #302 design A).\"\"\"",
   "        r = self._request(\"GET\", f\"/apis/{group_version}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|453-453": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|465-465": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [

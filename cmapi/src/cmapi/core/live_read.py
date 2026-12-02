@@ -8,6 +8,10 @@ Effective access (docs/02: "GET /users/{name}/bindings returns direct grants, gr
 access, each marked with its path") is computed here from the cached objects, by Kubernetes' own matching rules:
 
 - a subject matches a user by kind User and name, a group by kind Group and name, byte for byte (rule.go, appliesToUser);
+- a ServiceAccount subject matches the user named system:serviceaccount:<namespace>:<name> (rule.go, appliesToUser:
+  "serviceaccount.MatchesUsername(saNamespace, subject.Name, user.GetName())"), and that user is in the groups
+  system:serviceaccounts and system:serviceaccounts:<namespace> (kubernetes v1.31.0
+  staging/src/k8s.io/apiserver/pkg/authentication/serviceaccount/util.go, MakeGroupNames);
 - a rule grants `use` on an SCC when its verbs hold `use` or `*`, its API groups `security.openshift.io` or `*`, its resources
   `securitycontextconstraints` or `*`, and its resource names that SCC or none (kubernetes v1.31.0
   pkg/apis/rbac/v1/evaluation_helpers.go: VerbMatches, APIGroupMatches, ResourceMatches, ResourceNameMatches). OpenShift
@@ -115,24 +119,42 @@ def _role_of(binding_kind: str, binding: Mapping[str, Any], roles: Mapping[tuple
     return None
 
 
+def service_account_groups(user: str | None) -> tuple[str, ...]:
+    """The groups of a ServiceAccount's user name, system:serviceaccount:<namespace>:<name>: every ServiceAccount, and those
+    of its namespace (MakeGroupNames). They are no Group objects, and, unlike system:authenticated, not every user's: an SCC
+    or a binding often names system:serviceaccounts:<namespace>. Any other name has none."""
+    parts = (user or "").split(":")
+    if len(parts) != 4 or parts[:2] != ["system", "serviceaccount"] or not parts[2] or not parts[3]:
+        return ()
+    return "system:serviceaccounts", f"system:serviceaccounts:{parts[2]}"
+
+
 def grants(reads: Mapping[str, KindRead], *, user: str | None = None, groups: Iterable[str] = ()) -> list[dict[str, Any]]:
     """Every grant to `user` (directly) and to `groups` (the user's, or the one group asked about), each with its path.
 
-    For a user, `groups` are the Group objects that list the user; for a group, `user` is None and `groups` is the group. Only
-    the kinds that the read could read add rows: their coverage says which could not."""
-    group_set = set(groups)
+    For a user, `groups` are the Group objects that list the user, and a ServiceAccount's own two groups; for a group, `user`
+    is None and `groups` is the group. Only the kinds that the read could read add rows: their coverage says which could
+    not."""
+    group_set = {*groups, *service_account_groups(user)}
     rows: list[dict[str, Any]] = []
     bound: list[tuple[str, Mapping[str, Any]]] = []               # (binding kind, binding) of each row above
     for kind in ("RoleBinding", "ClusterRoleBinding"):
         r = reads.get(kind)
         for b in r.items if r is not None and r.available else ():
+            paths: set[tuple[str, str | None]] = set()      # a binding can name one ServiceAccount as a User and as itself
             for s in b["subjects"]:
                 if user is not None and s["kind"] == "User" and s["name"] == user:
+                    path, via = "direct", None
+                elif (s["kind"] == "ServiceAccount" and s["namespace"]         # none: a ClusterRoleBinding's, matches nobody
+                      and user == f"system:serviceaccount:{s['namespace']}:{s['name']}"):
                     path, via = "direct", None
                 elif s["kind"] == "Group" and s["name"] in group_set:
                     path, via = ("group", s["name"]) if user is not None else ("direct", None)
                 else:
                     continue
+                if (path, via) in paths:
+                    continue
+                paths.add((path, via))
                 managed = "cmapi" if b["labels"].get(MANAGED_LABEL) == "true" else None
                 rows.append({"kind": kind, "name": b["name"], "namespace": b["namespace"], "path": path, "via": via,
                              "roleRef": b["roleRef"], "managedBy": managed})

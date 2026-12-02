@@ -170,6 +170,8 @@ def test_health_of_a_cluster_that_dropped_says_so_without_a_call(two, keys):
 
 RBAC_PATHS = ("namespaces/payments-dev/roles", "namespaces/payments-dev/rolebindings", "clusterroles", "clusterrolebindings",
               "sccs", "users", "groups", "users/pdoe/bindings", "groups/payments-admins/bindings")
+# Every route of the live reads that checks the cluster's environment (D6): each has its own check.
+LIVE_PATHS = (*RBAC_PATHS, "users/pdoe", "groups/payments-admins", "sync", "namespaces/pay-dev/drift")
 
 
 def test_every_read_answers_on_both_clusters_with_a_valid_cluster_id(two, keys):
@@ -305,9 +307,10 @@ def test_a_cluster_with_no_environment_is_read_only_by_an_unrestricted_role(test
     with two_clusters(d, keys, monkeypatch) as (client, ctx, git, kubes):
         assert ctx.registry.clusters["KIND_B"].policy is None
         assert call(client, keys, "/api/v1/clusters/KIND_B/clusterroles").status_code == 200
-        r = call(client, keys, "/api/v1/clusters/KIND_B/clusterroles", BOT_RND, "bot")
-        assert r.status_code == 403 and r.json()["code"] == "environment-forbidden"
-        assert "no clusters.yaml entry" in r.json()["detail"]
+        for path in LIVE_PATHS:
+            r = call(client, keys, f"/api/v1/clusters/KIND_B/{path}", BOT_RND, "bot")
+            assert r.status_code == 403 and r.json()["code"] == "environment-forbidden", path
+            assert "no clusters.yaml entry" in r.json()["detail"], path
 
 
 def test_a_cluster_that_is_not_connected_is_503_not_empty(two, keys):
@@ -439,9 +442,360 @@ def test_the_reader_may_list_and_watch_each_kind_of_the_access_cache_and_get_non
     from cmapi.core.clients.kube import LISTED_RESOURCES, RESOURCES
 
     root = Path(__file__).resolve().parents[3]
-    role = next(d for d in yaml.safe_load_all((root / path).read_text()) if d and d["kind"] == "ClusterRole")
+    roles = [d for d in yaml.safe_load_all((root / path).read_text()) if d and d["kind"] in ("Role", "ClusterRole")]
+    # Permissions add up ("Permissions are purely additive", Kubernetes, "Using RBAC Authorization"), so a look at the rules
+    # of the access cache's kinds alone would pass a manifest with one more rule: no rule of any Role names a wildcard or a
+    # Secret, and the ClusterRole holds exactly the resources below, each read-only.
+    for manifest in roles:
+        for rule in manifest["rules"]:
+            assert not any("*" in value for field in ("apiGroups", "resources", "verbs") for value in rule.get(field, ())), \
+                (path, rule)
+            assert "secrets" not in rule.get("resources", ()), (path, rule)
+    role, = [r for r in roles if r["kind"] == "ClusterRole"]
+    assert all("nonResourceURLs" not in rule for rule in role["rules"]), path
     granted = {(g, r, v) for rule in role["rules"] for g in rule["apiGroups"] for r in rule["resources"] for v in rule["verbs"]}
+    read = {
+        "": {"namespaces", "resourcequotas", "limitranges", "pods", "persistentvolumeclaims", "serviceaccounts", "nodes"},
+        "wgpolicyk8s.io": {"policyreports", "clusterpolicyreports"},
+        "policies.kyverno.io": {"validatingpolicies"},
+        "rbac.authorization.k8s.io": {"roles", "rolebindings", "clusterroles", "clusterrolebindings"},
+        "user.openshift.io": {"users", "groups"},
+        "security.openshift.io": {"securitycontextconstraints"},
+    }
+    assert {(g, r) for g, r, _ in granted} == {(g, r) for g, resources in read.items() for r in resources}, \
+        f"{path}: the reader's ClusterRole reads another resource than these; a new one is added here with its reason"
+    assert all(v in {"get", "list", "watch"} for _, _, v in granted), path
     for kind in KINDS:
         url = (RESOURCES.get(kind) or LISTED_RESOURCES[kind])[0]
         group, plural = url.split("/")[2], url.rsplit("/", 1)[1]
         assert {v for g, r, v in granted if (g, r) == (group, plural)} == {"list", "watch"}, (kind, path)
+
+
+# --------------------------------------------------------------------------- the review of PR #907
+
+def test_every_live_route_checks_its_permission_and_the_environment(two, keys):
+    """Each route has its own check: one that lost it would still pass a test of another route."""
+    client, _, _, _ = two
+    base = "/api/v1/clusters/CRC"
+    nobody = dict(roles=[], groups=[])
+    for suffix in ("", "/health"):
+        assert call(client, keys, base + suffix, nobody).status_code == 403
+        assert call(client, keys, base + suffix, BOT_RND).status_code == 200, "clusters:read is not limited by environment"
+    for path in LIVE_PATHS:
+        response = call(client, keys, f"{base}/{path}", BOT_RND)
+        assert response.status_code == 403, (path, response.text)
+        assert response.json()["code"] == "environment-forbidden", path
+        assert call(client, keys, f"{base}/{path}", nobody).status_code == 403, path
+
+
+def test_a_service_account_is_matched_as_the_authorizer_matches_it(two, keys):
+    """kubernetes v1.31.0 rule.go, appliesToUser: a ServiceAccount subject matches the user
+    system:serviceaccount:<namespace>:<name>; serviceaccount/util.go, MakeGroupNames: its two groups."""
+    client, _, _, kubes = two
+    kube = kubes["CRC"]
+    seed(kube, "crc")
+    put(kube, "SecurityContextConstraints", "ns-only", groups=["system:serviceaccounts:payments-dev"])
+    put(kube, "ClusterRoleBinding", "all-accounts", subjects=[{"kind": "Group", "name": "system:serviceaccounts"}],
+        roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"})
+    # A binding that names the ServiceAccount twice, as itself and as a User, is one direct grant.
+    put(kube, "RoleBinding", "twice", "payments-dev", roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role",
+                                                               "name": "reader-crc"},
+        subjects=[{"kind": "ServiceAccount", "name": "deployer", "namespace": "payments-dev"},
+                  {"kind": "User", "name": "system:serviceaccount:payments-dev:deployer"}])
+    result = ok(client, keys, "/api/v1/clusters/CRC/users/system:serviceaccount:payments-dev:deployer/bindings")
+    paths = sorted((r["name"], r["namespace"], r["path"], r["via"]) for r in result["items"] if r["path"] != "scc-rbac")
+    assert paths == [("all-accounts", None, "group", "system:serviceaccounts"),
+                     ("ns-only", None, "scc-groups", "system:serviceaccounts:payments-dev"),
+                     ("pay-admins-crc", "payments-dev", "direct", None),
+                     ("twice", "payments-dev", "direct", None)]
+    # admin's wildcard rule, bound in payments-dev, grants use on every SCC there.
+    assert {(r["name"], r["namespace"]) for r in result["items"] if r["path"] == "scc-rbac"} == {
+        ("anyuid", "payments-dev"), ("privileged", "payments-dev"), ("ns-only", "payments-dev")}
+    # The ServiceAccount subject of a ClusterRoleBinding that names no namespace matches nobody; another namespace's
+    # ServiceAccount of the same name has only the group of every ServiceAccount.
+    other = ok(client, keys, "/api/v1/clusters/CRC/users/system:serviceaccount:other:deployer/bindings")["items"]
+    assert [(r["name"], r["path"]) for r in other] == [("all-accounts", "group")]
+    assert ok(client, keys, "/api/v1/clusters/CRC/users/system:serviceaccount:orphan/bindings")["items"] == []
+
+
+def test_an_scc_rule_must_match_in_every_part():
+    from cmapi.core.live_read import scc_uses
+
+    base = {"apiGroups": ["security.openshift.io"], "resources": ["securitycontextconstraints"],
+            "verbs": ["use"], "resourceNames": []}
+    for key, other in (("apiGroups", "unrelated"), ("resources", "pods"), ("verbs", "get"), ("resourceNames", "*")):
+        assert scc_uses([{**base, key: [other]}], ["anyuid"]) == [], key     # "*" is no wildcard in resourceNames
+    assert scc_uses([base], ["anyuid"]) == ["anyuid"]
+
+
+def test_the_users_of_a_page_get_their_groups_from_one_pass_over_the_groups(two, keys, monkeypatch):
+    from cmapi.plugins import identity_read
+
+    client, _, _, kubes = two
+    seed(kubes["CRC"], "crc")
+    monkeypatch.setattr(identity_read, "groups_of", lambda *args: pytest.fail("every group is read again for each user"))
+    users = ok(client, keys, "/api/v1/clusters/CRC/users")["items"]
+    assert {u["name"]: u["groups"] for u in users} == {"pdoe": ["payments-admins"], "PDoe": []}
+    kubes["CRC"].forbidden_kinds.add("Group")
+    two[1].registry.clusters["CRC"].access.sync()
+    users = ok(client, keys, "/api/v1/clusters/CRC/users")["items"]
+    assert {u["name"]: u["groups"] for u in users} == {"pdoe": None, "PDoe": None}, "groups that cannot be read are null"
+
+
+# ---- the access cache and its watches
+
+def _loop_until(watch, kind: str, waits: int) -> list[float]:
+    """Run the kind's watch loop in this thread until it has waited `waits` times; the seconds of each wait."""
+    waited: list[float] = []
+
+    def wait(seconds):
+        waited.append(seconds)
+        if len(waited) == waits:
+            watch.stop()
+        return watch._stop.is_set()
+
+    watch._stop.wait = wait
+    watch._loop(kind)
+    return waited
+
+
+def _refused_watch(kind, resource_version, timeout_seconds=300):
+    raise KubeError(403, f"watch {kind}", "watch refused")
+
+
+def test_a_refusal_stays_through_a_retry_that_fails_another_way():
+    """Listed, then refused, then the retry times out: the objects listed before the refusal are not served again."""
+    from cmapi.core.clients.access import AccessCache
+    from cmapi.core.clients.kube import ClusterUnreachable
+
+    kube = FakeKube()
+    kube.served_groups = set(OCP)
+    put(kube, "User", "known")
+    cache = AccessCache(kube)
+    cache.sync()
+    assert [u["name"] for u in cache.read("User").items] == ["known"]
+    watch, listing, lists = cache.watches["user.openshift.io/v1"], kube.list, []
+
+    def first_list_only(kind, *args, **kwargs):
+        lists.append(kind)
+        if len(lists) > 1:
+            raise ClusterUnreachable("the retry timed out")
+        return listing(kind, *args, **kwargs)
+
+    kube.list, kube.watch = first_list_only, _refused_watch
+    _loop_until(watch, "User", 2)                 # list, refused watch, wait, a list that times out, wait
+    read = cache.read("User")
+    assert (read.state, read.items) == ("forbidden", ()), "a timeout does not give the grant back"
+    kube.list = listing
+    watch._list("User")
+    assert [u["name"] for u in cache.read("User").items] == ["known"], "a list that succeeds does"
+
+
+def test_a_reader_that_may_list_and_not_watch_backs_off():
+    """rolebindings before story #15: `list` alone (#748). Each list succeeds and each watch is refused."""
+    from cmapi.core.clients.kube import ClusterUnreachable, WatchCache
+
+    kube = FakeKube()
+    kube.watch = _refused_watch
+    watch = WatchCache(kube, ("RoleBinding",))
+    assert _loop_until(watch, "RoleBinding", 4) == [1.0, 2.0, 4.0, 8.0]
+    assert kube.calls.count("RoleBinding") == 4, "one list for each wait, not one a second"
+
+    # A watch that a connection cut is no refusal: the list that follows starts the backoff again, as before.
+    def cut(kind, resource_version, timeout_seconds=300):
+        raise ClusterUnreachable("the connection was reset")
+
+    kube.watch = cut
+    assert _loop_until(WatchCache(kube, ("RoleBinding",)), "RoleBinding", 3) == [1.0, 1.0, 1.0]
+
+
+def test_discovery_that_ends_after_stop_makes_no_watch():
+    from cmapi.core.clients.access import AccessCache
+
+    cache = AccessCache(FakeKube())
+    cache.stop()
+    cache._arrange(start=False)                   # what the discovery loop does when its pass ends
+    assert cache.watches == {}, "a watch made now would never be stopped"
+
+
+def test_rbac_is_listed_while_discovery_has_not_answered():
+    import threading
+
+    from cmapi.core.clients.access import AccessCache
+
+    kube, answer = FakeKube(), threading.Event()
+    put(kube, "ClusterRole", "admin", rules=[])
+    kube.served = lambda group_version: answer.wait(30) and False
+    cache = AccessCache(kube)
+    cache.start()
+    try:
+        cache.wait_answered(("ClusterRole",), 3)
+        assert cache.read("ClusterRole").state == "ok"
+        assert cache.read("User").state == "loading"
+    finally:
+        answer.set()
+        cache.stop()
+
+
+def test_the_first_wait_is_one_wait_for_the_cache(monkeypatch):
+    from cmapi.core.clients import access
+
+    cache = access.AccessCache(FakeKube())
+    cache._thread = object()                      # a started cache, without its thread:
+    cache._started_at = 10.0                      # started 9 seconds ago, and User has no answer yet
+    monkeypatch.setattr(access.time, "monotonic", lambda: 19.0)
+    monkeypatch.setattr(cache, "_answered", lambda kind: pytest.fail("a later read waited again"))
+    cache.wait_answered(("User",), 8)
+
+
+def test_a_cluster_that_refuses_discovery_answers_kind_by_kind(monkeypatch):
+    from cmapi.core.clients.access import AccessCache
+
+    kube = FakeKube()
+    put(kube, "Group", "known", users=[])
+    kube.forbidden_kinds.add("User")
+
+    def refused(group_version):
+        raise KubeError(403, f"/apis/{group_version}", "discovery forbidden")
+
+    monkeypatch.setattr(kube, "served", refused)
+    cache = AccessCache(kube)
+    cache.sync()
+    assert cache.read("User").state == "forbidden"
+    assert [g["name"] for g in cache.read("Group").items] == ["known"]
+
+
+# ---- sync and drift
+
+@contextmanager
+def _argocd_by_namespace(test_config, keys, monkeypatch, tmp_path):
+    """KIND_B delivered by Argo CD with one Application for each namespace, and one managed namespace, pay-dev."""
+    from dataclasses import replace
+
+    d = _config(test_config, tmp_path, kind_b="    delivery: argocd\n")
+    with two_clusters(d, keys, monkeypatch) as (client, ctx, git, kubes):
+        ctx.delivery = replace(ctx.delivery, argocd_root_application="app-{namespace}")
+        put(kubes["KIND_B"], "Namespace", "pay-dev", metadata={"labels": {"cmapi.net/managed": "true"}})
+        ctx.registry.cache("KIND_B")._list("Namespace")
+        yield client, ctx, kubes["KIND_B"]
+
+
+def test_sync_reads_the_application_of_each_managed_namespace(test_config, fresh_db, keys, monkeypatch, tmp_path):
+    with _argocd_by_namespace(test_config, keys, monkeypatch, tmp_path) as (client, ctx, kube):
+        put(kube, "Application", "app-pay-dev", ctx.delivery.argocd_namespace, status={"sync": {"status": "Synced"}})
+        [app] = ok(client, keys, "/api/v1/clusters/KIND_B/sync")["applications"]
+        assert (app["name"], app["state"], app["sync"]) == ("app-pay-dev", "found", "Synced")
+        # A watch cache that has not listed holds no namespace: no answer, never "no Application".
+        ctx.registry.cache("KIND_B").state["Namespace"].last_good = None
+        r = call(client, keys, "/api/v1/clusters/KIND_B/sync")
+        assert r.status_code == 503, r.text
+        assert (r.json()["code"], r.json()["retryAfter"]) == ("cluster-unreachable", 5)
+
+
+def test_sync_holds_one_page_of_applications_at_most(test_config, fresh_db, keys, monkeypatch, tmp_path):
+    """The Argo CD namespace holds every Application of the instance: 501 here, two pages, one of them the cluster's."""
+    import gc
+    import weakref
+
+    class Listed(dict):
+        """An Application as the client hands it over: a dict that a weak reference can follow."""
+
+    with _argocd_by_namespace(test_config, keys, monkeypatch, tmp_path) as (client, ctx, kube):
+        argocd = ctx.delivery.argocd_namespace
+        put(kube, "Application", "app-pay-dev", argocd, status={"sync": {"status": "Synced"}})
+        for n in range(500):
+            put(kube, "Application", f"other-{n:03}", argocd, status={"resources": [{"kind": "Namespace", "name": "x"}]})
+        listing, handed, held = kube.list, [], []
+
+        def pages(kind, *args, **kwargs):
+            if kind != "Application":
+                return listing(kind, *args, **kwargs)
+            gc.collect()
+            held.append(sum(1 for ref in handed if ref() is not None))      # of the pages before this one
+            out = listing(kind, *args, **kwargs)
+            out["items"] = [Listed(o) for o in out["items"]]
+            handed.extend(weakref.ref(o) for o in out["items"])
+            return out
+
+        monkeypatch.setattr(kube, "list", pages)
+        [app] = ok(client, keys, "/api/v1/clusters/KIND_B/sync")["applications"]
+        assert (app["name"], app["state"], app["sync"]) == ("app-pay-dev", "found", "Synced")
+        assert len(handed) == 501 and held[0] == 0
+        assert held[1] <= 1, f"{held[1]} Applications of the first page were still held when the second was asked for"
+
+
+BINDING_YAML = """apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {{name: {name}, namespace: pay-dev}}
+roleRef: {{apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: view}}
+subjects: [{{kind: Group, name: payments-admins, apiGroup: rbac.authorization.k8s.io}}]
+"""
+
+
+def _calls(monkeypatch, kube: FakeKube) -> list[tuple[str, str]]:
+    """Each list and each get of one object that the cluster is asked for from now on, as (kind, name or "list")."""
+    made: list[tuple[str, str]] = []
+    listing, getting = kube.list, kube.get_object
+
+    def list_(kind, *args, **kwargs):
+        made.append((kind, "list"))
+        return listing(kind, *args, **kwargs)
+
+    def get_object(kind, namespace, name):
+        made.append((kind, name))
+        return getting(kind, namespace, name)
+
+    monkeypatch.setattr(kube, "list", list_)
+    monkeypatch.setattr(kube, "get_object", get_object)
+    return made
+
+
+def test_one_drift_read_makes_each_call_once(two, keys, monkeypatch):
+    client, _, git, kubes = two
+    _drift_world(git, kubes["CRC"], "4", "payments")
+    role = {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"}
+    for name in ("view-a", "view-b", "view-c"):
+        git.branches["main"][f"clusters/CRC/namespaces/pay-dev/rolebinding-{name}.yaml"] = BINDING_YAML.format(name=name)
+        put(kubes["CRC"], "RoleBinding", name, "pay-dev", roleRef=role,
+            subjects=[{"kind": "Group", "name": "payments-admins", "apiGroup": "rbac.authorization.k8s.io"}])
+    git._sha("main")
+    made = _calls(monkeypatch, kubes["CRC"])
+    body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/pay-dev/drift")
+    assert (body["state"], body["differences"]) == ("in-sync", [])
+    assert "3 RoleBindings" in body["compared"]
+    assert sorted(made) == [("Namespace", "pay-dev"), ("ResourceQuota", "pay-dev-quota"), ("RoleBinding", "list")]
+
+
+def test_drift_reads_only_the_namespace_and_the_objects_in_it(two, keys, monkeypatch):
+    """A folder is whatever Git holds: a document that names another Namespace, a cluster-scoped kind or a name that is no
+    path segment is a difference, never a read of that object."""
+    client, _, git, kubes = two
+    kube = kubes["CRC"]
+    _drift_world(git, kube, "4", "payments")
+    put(kube, "Namespace", "other", metadata={"labels": {"cmapi.net/team": "theirs"}})
+    put(kube, "Node", "node-1", metadata={"labels": {"zone": "a"}})
+    folder = "clusters/CRC/namespaces/pay-dev"
+    git.branches["main"][f"{folder}/namespace.yaml"] = NS_YAML.replace("name: pay-dev", "name: other")
+    git.branches["main"][f"{folder}/node.yaml"] = "apiVersion: v1\nkind: Node\nmetadata: {name: node-1, labels: {zone: b}}\n"
+    git.branches["main"][f"{folder}/quota-up.yaml"] = QUOTA_YAML.replace("name: pay-dev-quota", "name: ../other")
+    git._sha("main")
+    made = _calls(monkeypatch, kube)
+    body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/pay-dev/drift")
+    assert sorted(made) == [("Namespace", "pay-dev"), ("ResourceQuota", "pay-dev-quota")]
+    assert body["state"] == "drift" and body["driftedKeys"] == [], "another Namespace's document is not compared with this one"
+    unread = {d["object"]: d["live"] for d in body["differences"] if d["git"] == "readable"}
+    assert set(unread) == {"Namespace/other", "Node/node-1", "ResourceQuota/../other"}
+    assert "is not pay-dev" in unread["Namespace/other"] and "not a namespaced kind" in unread["Node/node-1"]
+    assert "theirs" not in str(body) and "label zone" not in str(body), "no value of an object outside the namespace"
+
+
+def test_drift_of_a_namespace_that_cannot_be_read_and_has_no_folder_is_not_a_404(two, keys, monkeypatch):
+    client, _, _, kubes = two
+
+    def refused(kind, namespace, name):
+        raise KubeError(500, f"get {kind}", "etcdserver: request timed out")
+
+    monkeypatch.setattr(kubes["CRC"], "get_object", refused)
+    r = call(client, keys, "/api/v1/clusters/CRC/namespaces/pay-dev/drift")
+    assert (r.status_code, r.json()["code"]) == (503, "cluster-unreachable"), r.text
+    assert "Cannot read Namespace pay-dev" in r.json()["detail"]

@@ -124,11 +124,13 @@ def test_each_check_refuses_with_its_finding_and_never_the_credential(capsys, im
         assert all(d["fix"] for d in views[cid]["findingDetails"]), check
         assert health.json()["healthy"] is False and health.json()["watches"] == [], check
         r = client.get(f"/api/v1/clusters/{cid}/clusterroles", headers=head)
+        texts.append(r.text)
         assert r.status_code == 503 and r.json()["code"] == "cluster-unreachable", "a refused cluster is never read"
     assert views["C_OK"]["status"] == "connected" and views["C_OK"]["findings"] == []
     # The parse and TLS refusals come before any client: their token is never sent anywhere.
     assert not {"C_DUP", "C_PARSE", "C_USERINFO", "C_TLS"} & set(built)
-    logs = capsys.readouterr().out
+    captured = capsys.readouterr()
+    logs = captured.out + captured.err
     for cid in [*REFUSED, "C_OK"]:
         for text in (*texts, logs, json.dumps(ctx.registry.status_map())):
             assert token(cid) not in text, f"{cid}'s token is exposed"

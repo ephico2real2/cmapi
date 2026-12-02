@@ -370,6 +370,18 @@ class KubeClient:
         out["items"] = list_items(out, path, r.status_code)
         return out
 
+    def pages(self, kind: str, namespace: str | None = None) -> Iterator[dict[str, Any]]:
+        """Each object of a collection, listed in pages of 500 (`limit` and `continue`). One page at most is held: a caller
+        that keeps what it needs of each object never holds the collection. A page that fails raises, as `list` does."""
+        token: str | None = None
+        while True:
+            page = self.list(kind, namespace=namespace, limit=500, continue_=token)
+            yield from page["items"]
+            token = WatchCache._continue(kind, page)
+            if token is None:
+                return
+            del page                        # the page's objects go before the next page arrives
+
     def get_object(self, kind: str, namespace: str | None, name: str) -> dict[str, Any] | None:
         collection = resource_path(kind, namespace)
         path = f"{collection}/{name}"
@@ -562,10 +574,15 @@ class WatchCache:
 
     def _loop(self, kind: str) -> None:
         backoff = 1.0
+        refused = False                                 # the last failure was a 401 or a 403
         while not self._stop.is_set():
             try:
                 self._list(kind)
-                backoff = 1.0
+                if not refused:
+                    # After a refusal, a list that succeeds does not start the backoff again: a reader that may list a
+                    # kind and not watch it (rolebindings before story #15: `list` alone, #748) would list the whole
+                    # collection every second: list, refused watch, wait 1 s. A watch that ran to its end does.
+                    backoff = 1.0
                 listed_at = self.clock()
                 while not self._stop.is_set() and self.clock() - listed_at < self.RELIST_SECONDS:
                     rv = self.state[kind].resource_version or "0"
@@ -573,6 +590,7 @@ class WatchCache:
                         self._event(kind, ev)
                         if self._stop.is_set():
                             break
+                    backoff, refused = 1.0, False
             except Exception as exc:                    # noqa: BLE001 - the kind's thread never ends (#421)
                 if isinstance(exc, (ClusterUnreachable, KubeError, ValueError)):
                     text = str(exc)[:200]
@@ -584,11 +602,22 @@ class WatchCache:
                     text = (getattr(self.client, "redact", None) or str)(f"{type(exc).__name__}: {exc}")[:200]
                     log.exception("watch_cache_failed", cluster_id=self.client.cluster_id, kind=kind, error=text,
                                   retry_in=backoff)
-                with self._lock:
-                    self.state[kind].error = text
-                    self.state[kind].error_status = exc.status if isinstance(exc, KubeError) else None
+                self._record_error(kind, exc, text)
+                refused = isinstance(exc, KubeError) and exc.status in (401, 403)
                 self._stop.wait(backoff)
                 backoff = min(backoff * 2, 60.0)
+
+    def _record_error(self, kind: str, exc: Exception, text: str) -> None:
+        """The kind's last failed list or watch. A refusal (401, 403) stays until a list succeeds (`_list` clears it): the
+        retry that follows it can fail in another way, a timeout or a 5xx, and that failure does not give the grant back.
+        Overwritten, the readers that hide a refused kind's items (`kind_error`: the quotas of #393, the nodes, the access
+        cache) would serve again what was listed before the refusal."""
+        status = exc.status if isinstance(exc, KubeError) else None
+        with self._lock:
+            st = self.state[kind]
+            if st.error_status in (401, 403) and status not in (401, 403):
+                return
+            st.error, st.error_status = text, status
 
     def start(self) -> None:
         for kind in self.kinds:

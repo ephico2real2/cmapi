@@ -174,6 +174,7 @@ class AccessCache:
         self.watches: dict[str, WatchCache] = {}                                     # "rbac" or a group version
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self._started_at: float | None = None                                       # time.monotonic() of `start`
 
     def _watch(self, kinds: tuple[str, ...]) -> WatchCache:
         return WatchCache(self.client, kinds, self.clock, project=project, chunk=self.chunk)
@@ -186,6 +187,11 @@ class AccessCache:
             try:
                 found[gv] = self.client.served(gv)
             except (ClusterUnreachable, KubeError) as exc:
+                if isinstance(exc, KubeError) and exc.status in (401, 403):
+                    # A cluster that refuses discovery to the reader cannot say whether the group is served. The list of
+                    # each kind then answers for itself: `forbidden`, or its objects. Left unknown, the kind would stay
+                    # `loading` for good.
+                    found[gv] = True
                 error = str(exc)[:200]
                 log.warning("access_cache_probe", cluster_id=self.client.cluster_id, group=gv, error=error)
         with self._lock:
@@ -195,6 +201,10 @@ class AccessCache:
     def _arrange(self, start: bool) -> None:
         """The watches that the last discovery calls for: RBAC always, each OpenShift group while it is served."""
         with self._lock:
+            if self._stop.is_set():
+                # A discovery pass that was under way when `stop` ran: `stop` has taken the watches it ends, so one made
+                # now would list and watch on the replaced client for good.
+                return
             wanted = {"rbac": RBAC_KINDS, **{gv: kinds for gv, kinds in OPENSHIFT_GROUPS.items() if self.served[gv]}}
             gone = [key for key in self.watches if key not in wanted]
             new = {key: self._watch(kinds) for key, kinds in wanted.items() if key not in self.watches}
@@ -217,11 +227,10 @@ class AccessCache:
                 try:
                     w._list(kind)
                 except (ClusterUnreachable, KubeError, ValueError) as exc:
-                    with w._lock:
-                        w.state[kind].error = str(exc)[:200]
-                        w.state[kind].error_status = exc.status if isinstance(exc, KubeError) else None
+                    w._record_error(kind, exc, str(exc)[:200])
 
     def _loop(self) -> None:
+        self._arrange(start=True)               # RBAC needs no discovery: its lists do not wait for a slow one
         while not self._stop.is_set():
             self.probe()
             self._arrange(start=True)
@@ -231,6 +240,7 @@ class AccessCache:
         with self._lock:
             if self._thread is not None:
                 return
+            self._started_at = time.monotonic()
             self._thread = threading.Thread(target=self._loop, name=f"access-{self.client.cluster_id}", daemon=True)
         self._thread.start()
 
@@ -244,11 +254,14 @@ class AccessCache:
     def wait_answered(self, kinds: tuple[str, ...], timeout: float) -> None:
         """Until each kind has an answer to give: discovery says its group is not served, or its first list ended, well or
         not. A first read waits for it rather than answering `loading` for a cache that it has just started. A cache that was
-        not started (a test's, which calls `sync`) has nothing to wait for."""
-        if self._thread is None:
+        not started (a test's, which calls `sync`) has nothing to wait for.
+
+        `timeout` runs from `start`, once for the cache: a kind that never answers (discovery that fails every pass) would
+        otherwise hold each later read for the whole wait, and the reads share one thread pool."""
+        if self._started_at is None:
             return
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
+        deadline = self._started_at + timeout
+        while time.monotonic() < deadline and not self._stop.is_set():
             if all(self._answered(kind) for kind in kinds):
                 return
             time.sleep(0.05)

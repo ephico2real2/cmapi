@@ -62,8 +62,19 @@ def list_users(cluster_id: ClusterId, q: Text = "", limit: Limit = 50, cursor: C
     read."""
     scoped(c, who, cluster_id, PERMISSION)
     reads = read_kinds(c, cluster_id, ("User", "Group"))
-    rows = [_user_row(dict(u), reads) for u in reads["User"].items]
-    return page(c, cluster_id, rows, q, limit, cursor, {"kind": "User"}, reads)
+    # The groups of the page's users alone, from one pass over the memberships: `groups_of` for every user of the cluster
+    # read every membership once for each user, before the page was cut. The text `q` matches names only (match_rank), so
+    # the page is the same. Members are matched byte for byte, and each group's users are already unique.
+    rows = [dict(u) for u in reads["User"].items]
+    result = page(c, cluster_id, rows, q, limit, cursor, {"kind": "User"}, reads)
+    members = {u["name"]: [] for u in result["items"]}
+    for group in sorted(reads["Group"].items, key=lambda g: g["name"]):
+        for name in group["users"]:
+            if name in members:
+                members[name].append(group["name"])
+    for u in result["items"]:
+        u["groups"] = members[u["name"]] if reads["Group"].available else None
+    return result
 
 
 @router.read("/users/{name}", summary="Get one user of a cluster",
@@ -93,9 +104,11 @@ def user_bindings(cluster_id: ClusterId, name: UserName, q: Text = "", limit: Li
     user may use, through its own users field (`scc-users`), its groups field (`scc-groups`) or a bound role that grants `use`
     on it (`scc-rbac`, with the binding in `via`).
 
-    The name need not be a User object: a binding can name a person who has not logged in yet. The groups that OpenShift gives
-    every user (system:authenticated and system:authenticated:oauth) are not Group objects, and grants through them are the
-    same for everyone, so they are not listed."""
+    The name need not be a User object: a binding can name a person who has not logged in yet. A ServiceAccount is read by
+    its user name, `system:serviceaccount:<namespace>:<name>`: the bindings that name it as a ServiceAccount subject are
+    `direct`, and those of its two groups, `system:serviceaccounts` and `system:serviceaccounts:<namespace>`, are `group`.
+    The groups that OpenShift gives every user (system:authenticated and system:authenticated:oauth) are not Group objects,
+    and grants through them are the same for everyone, so they are not listed."""
     scoped(c, who, cluster_id, PERMISSION)
     reads = read_kinds(c, cluster_id, (*GRANT_KINDS, "Group"))
     rows = grants(reads, user=name, groups=groups_of(reads, name) or ())

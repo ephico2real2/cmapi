@@ -107,6 +107,57 @@ managed namespace, read with one paged list.
 on Git's default branch, every object read live (the Getter of `jobs/watch_sync.py`), plus `MetadataKeys.drifted_keys` on the
 Namespace in both directions, as the namespace read's `sync` does.
 
+## The review and its rulings (2026-12-02)
+
+Reviewer 1 (Codex gpt-6.2-astra) reviewed head `b35e5c63` statically: its report is `review/reviewer-1-codex-report.md`.
+Reviewer 2 (Fable) checked each of its findings against the design and the code and wrote the patch that the coordinator ruled
+and accepted, `review/reviewer-2-fix.diff`, applied by the implementer on the branch as it stood after the CI fixes. The rulings
+add to the decisions above:
+
+- **D4, a ServiceAccount.** `GET .../users/{name}/bindings` reads a ServiceAccount by its user name,
+  `system:serviceaccount:<namespace>:<name>`. A binding that names it as a ServiceAccount subject is `direct`: kubernetes v1.31.0
+  `rule.go`, `appliesToUser`, "serviceaccount.MatchesUsername(saNamespace, subject.Name, user.GetName())". Its two groups,
+  `system:serviceaccounts` and `system:serviceaccounts:<namespace>` (kubernetes v1.31.0
+  `staging/src/k8s.io/apiserver/pkg/authentication/serviceaccount/util.go`, `MakeGroupNames`), are its groups, so their
+  bindings are `group` and the SCCs that name them count. A binding that names one account twice gives one row per path
+  (`core/live_read.py`, `service_account_groups` and `grants`).
+- **D1, the cache's start and its failures.**
+  - The RBAC watches start before discovery answers: RBAC needs none, so a slow discovery does not hold its lists.
+  - The first wait is once for each cache, from its start (`AccessCache.wait_answered`): a kind that never answers does not hold
+    each later read for 8 seconds, and the reads share one thread pool.
+  - A discovery that the cluster refuses (401, 403) cannot say whether a group is served, so each kind's list answers for
+    itself, `forbidden` or its objects, instead of staying `loading`.
+  - A refusal stays until a list succeeds (`WatchCache._record_error`): a retry that then fails another way (a timeout, a 5xx)
+    does not give the grant back, so a refused kind's old items are never served as current. This holds for every WatchCache:
+    the quotas (#393), the nodes and the access cache.
+  - A refused watch backs off (reviewer 2's M-A): after a refusal, a list that succeeds does not reset the backoff, so a reader
+    that may list a kind and not watch it (rolebindings with `list` alone, as before this change, #748) does not relist the
+    whole collection every second. A watch that runs to its end resets it.
+  - A discovery pass that was under way when the cache stopped starts no watch.
+- **D7, sync and drift.**
+  - `GET .../sync` with a per-namespace Application template is 503 `cluster-unreachable` (with `retryAfter` 5) while the
+    cluster's Namespace cache has not listed: `applications: []` would say that cmapi manages no namespace there. The Argo CD
+    namespace is read in pages, and only the wanted Applications are kept, as their few status fields.
+  - One drift read makes each list and each get once (`_OnceReader`), and reads only the namespace asked and the objects in it:
+    a document of the folder that names another Namespace, a cluster-scoped kind or a name that is no path segment is a
+    difference, never a read (`_drift_getter`, with `core/sync.py` `_outside`).
+  - A Namespace that cannot be read, for a namespace with no folder in Git, is 503 `cluster-unreachable`, never 404: nothing else
+    says whether the cluster has it as cmapi's.
+  - Argo CD's `conditions` and `operationState` messages stay in the answer for `objects:read` (the coordinator, by precedent,
+    `decisions` item 18). **Argo CD must be at or above v2.13.4, v2.12.10 or v2.11.13 on its line**: earlier versions leaked
+    secret values in those messages. GHSA-47g2-qmh2-749v, "Secret values are not scrubbed from patch errors": "A vulnerability
+    was discovered in Argo CD that exposed secret values in error messages and the diff view"; affected "<=v2.13.3, <=v2.12.9,
+    <=v2.11.12", patched "v2.13.4, v2.12.10, v2.11.13"
+    (https://github.com/argoproj/argo-cd/security/advisories/GHSA-47g2-qmh2-749v, read 2026-12-02).
+  - Reporting live objects that Git does not hold as drift is a possible feature, not a defect of this change, and is not built
+    unless the owner asks.
+- **D3, the rollout order.** Apply the reader manifest (`deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`, or the
+  baseline's on other clusters) **before** the code that reads with it. In the other order the access cache's lists are refused:
+  the reads answer `forbidden` in `coverage` until the grant is there, and since a refused watch now backs off (D1), the
+  RoleBindings watch of a reader with `list` alone does not relist every second meanwhile.
+
+The Low findings of the review are filed together as #914.
+
 ## Not built
 
 - The `Identity` kind and the OAuth CR: docs/02 reads them to match an Identity with the providers the OAuth CR still

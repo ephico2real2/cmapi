@@ -978,9 +978,11 @@ export interface paths {
          *     user may use, through its own users field (`scc-users`), its groups field (`scc-groups`) or a bound role that grants `use`
          *     on it (`scc-rbac`, with the binding in `via`).
          *
-         *     The name need not be a User object: a binding can name a person who has not logged in yet. The groups that OpenShift gives
-         *     every user (system:authenticated and system:authenticated:oauth) are not Group objects, and grants through them are the
-         *     same for everyone, so they are not listed.
+         *     The name need not be a User object: a binding can name a person who has not logged in yet. A ServiceAccount is read by
+         *     its user name, `system:serviceaccount:<namespace>:<name>`: the bindings that name it as a ServiceAccount subject are
+         *     `direct`, and those of its two groups, `system:serviceaccounts` and `system:serviceaccounts:<namespace>`, are `group`.
+         *     The groups that OpenShift gives every user (system:authenticated and system:authenticated:oauth) are not Group objects,
+         *     and grants through them are the same for everyone, so they are not listed.
          *
          *     **Requires** `objects:read`.
          */

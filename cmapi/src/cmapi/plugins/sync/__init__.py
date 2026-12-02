@@ -10,7 +10,8 @@ the cluster (docs/02, "Delivery modes and the read that ends a request").
 GET /namespaces/{ns}/drift is that same read, made now: the namespace's folder on Git's default branch against the live
 cluster, every object read live from the API server and never from the watch cache (read_plan, core/plan_read.py; the Getter of
 jobs/watch_sync.py), with the labels and annotations of every object compared, and the Namespace's keys compared in both
-directions (MetadataKeys.drifted_keys, as GET .../namespaces/{ns} does).
+directions (MetadataKeys.drifted_keys, as GET .../namespaces/{ns} does). One drift read makes each call to the cluster once
+and reads the namespace's own objects only (`_drift_getter`).
 
 The POST /webhooks/argocd receiver of the same plugin in docs/02 is not built here.
 """
@@ -31,8 +32,8 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.live_read import scoped
 from cmapi.core.models import ClusterSync, NamespaceDrift
 from cmapi.core.pipeline import metadata_of, namespace_doc
-from cmapi.core.plan_read import Difference, Unreadable, read_plan
-from cmapi.core.sync import application_name
+from cmapi.core.plan_read import Difference, Getter, Unreadable, read_plan
+from cmapi.core.sync import _outside, application_name
 from cmapi.routers import ClusterId, NamespaceName, ctx, require
 
 router = DocumentedRouter("sync", prefix="/api/v1/clusters/{cluster_id}", version=__version__,
@@ -99,23 +100,20 @@ def _root(client: KubeClient, namespace: str, name: str) -> dict[str, Any]:
 def _per_namespace(client: KubeClient, namespace: str, wanted: list[str]) -> list[dict[str, Any]]:
     """The Application of each managed namespace, from one paged list of the Argo CD namespace (a get for each would be one
     call per namespace)."""
-    found: dict[str, Mapping[str, Any]] = {}
-    token: str | None = None
+    names = set(wanted)
+    found: dict[str, dict[str, Any]] = {}
     try:
-        while True:
-            out = client.list("Application", namespace=namespace, limit=500, continue_=token)
-            for app in out["items"]:
-                meta = app.get("metadata") if isinstance(app.get("metadata"), Mapping) else {}
-                if isinstance(meta.get("name"), str):
-                    found[meta["name"]] = app
-            meta = out.get("metadata") if isinstance(out.get("metadata"), Mapping) else {}
-            token = meta.get("continue") if isinstance(meta.get("continue"), str) and meta.get("continue") else None
-            if token is None:
-                break
+        for app in client.pages("Application", namespace):
+            meta = app.get("metadata") if isinstance(app.get("metadata"), Mapping) else {}
+            name = meta.get("name")
+            if isinstance(name, str) and name in names:
+                # Kept as its few status fields, page by page: the Argo CD namespace holds every Application of the instance,
+                # and a whole one carries the status of each resource it tracks.
+                found[name] = _application(namespace, name, app)
     except (KubeError, BadResponse) as exc:
         return [_refused(namespace, name, exc) for name in wanted]
-    return [_application(namespace, name, found[name]) if name in found
-            else _unread(namespace, name, "not-found", f"Application {namespace}/{name} does not exist") for name in wanted]
+    return [found.get(name) or _unread(namespace, name, "not-found", f"Application {namespace}/{name} does not exist")
+            for name in wanted]
 
 
 @router.read("/sync", summary="Get how Argo CD delivers a cluster",
@@ -152,6 +150,11 @@ def cluster_sync(cluster_id: ClusterId, who: Identity = Depends(require(PERMISSI
         if application_name(template, cluster_id, "a") == application_name(template, cluster_id, "b"):
             out["applications"] = [_root(cache.client, ns, application_name(template, cluster_id, ""))]
         else:
+            if cache.kind_stale("Namespace")[1] is None:
+                # A cache that has not listed (a cluster just imported, a token just rotated) holds no namespace: that is
+                # no answer, and `applications: []` would say that cmapi manages none.
+                raise Problem(503, "cluster-unreachable", f"The namespaces of {cluster_id} are still being listed",
+                              extra={"retryAfter": 5})
             managed = sorted(o["metadata"]["name"] for o in cache.all("Namespace")
                              if (o["metadata"].get("labels") or {}).get("cmapi.net/managed") == "true")
             out["applications"] = _per_namespace(cache.client, ns, [application_name(template, cluster_id, m) for m in managed])
@@ -159,6 +162,49 @@ def cluster_sync(cluster_id: ClusterId, who: Identity = Depends(require(PERMISSI
         raise Problem(503, "cluster-unreachable", f"Cannot read the Argo CD Applications of {cluster_id}: {str(exc)[:200]}",
                       extra={"retryAfter": 30}) from exc
     return out
+
+
+class _OnceReader:
+    """The cluster's reader for one drift read: each list and each get is made once. The Getter of jobs/watch_sync.py lists
+    the namespace's ServiceAccounts or RoleBindings for every planned one (the reader may list them, not get them, #748), so
+    a folder of N of them made N lists of the namespace."""
+
+    def __init__(self, client: KubeClient):
+        self._client = client
+        self._lists: dict[tuple[str, str | None], dict[str, Any]] = {}
+        self._objects: dict[tuple[str, str | None, str], dict[str, Any] | None] = {}
+
+    def list(self, kind: str, namespace: str | None = None) -> dict[str, Any]:
+        key = (kind, namespace)
+        if key not in self._lists:
+            self._lists[key] = self._client.list(kind, namespace=namespace)
+        return self._lists[key]
+
+    def get_object(self, kind: str, namespace: str | None, name: str) -> dict[str, Any] | None:
+        key = (kind, namespace, name)
+        if key not in self._objects:
+            self._objects[key] = self._client.get_object(kind, namespace, name)
+        return self._objects[key]
+
+
+def _drift_getter(client: KubeClient, ns: str) -> Getter:
+    """read_plan's Getter for the drift of `ns`: the worker's (jobs/watch_sync.py `_live`), every object read live, each call
+    made once, and nothing read but the Namespace `ns` and the objects in it. A folder is whatever Git holds, so a document
+    that names another Namespace, a cluster-scoped kind or a name that is no path segment is Unreadable, a difference, never
+    a read of that object: the same check that keeps an apply in its namespace (core/sync.py `_outside`)."""
+    from cmapi.jobs.watch_sync import _live             # the jobs package imports the plugins' context: as ops/ does
+
+    live = _live(_OnceReader(client))
+
+    def get(kind: str, namespace: str | None, name: str) -> dict[str, Any] | None:
+        if kind == "Namespace":
+            why = None if name == ns else f"Namespace/{name} is not {ns}, the namespace of the folder"
+        else:
+            why = _outside(ns, kind, namespace, name)
+        if why:
+            raise Unreadable(why)
+        return live(kind, namespace, name)
+    return get
 
 
 @router.read("/namespaces/{ns}/drift", summary="Get how a namespace on the cluster differs from Git",
@@ -179,17 +225,21 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
     (liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a
     difference may then be its change on the way; else `drift` or `in-sync`. 404 `object-not-found` when neither Git nor the
     cluster has the namespace as cmapi's."""
-    from cmapi.jobs.watch_sync import _live, _rules     # read_plan's Getter and rules: as core/rebuild.py and ops/ take them
+    from cmapi.jobs.watch_sync import _rules            # read_plan's rules: as core/rebuild.py and ops/ take them
 
     st = scoped(c, who, cluster_id, PERMISSION)
     files, sha = c.pipeline.read_folder(cluster_id, ns)
     client = c.registry.cache(cluster_id).client         # 503 cluster-unreachable when the cluster is not connected
-    get = _live(client)
+    get = _drift_getter(client, ns)
     try:
         try:
             live_ns = get("Namespace", None, ns)
-        except Unreadable:
-            live_ns = None                               # read_plan reads it again and names it as a difference
+        except Unreadable as exc:
+            if not files:
+                # Nothing else says whether the cluster has the namespace as cmapi's: an answer that failed is no 404.
+                raise Problem(503, "cluster-unreachable", f"Cannot read Namespace {ns} on {cluster_id}: {str(exc)[:200]}",
+                              extra={"retryAfter": 30}) from exc
+            live_ns = None                               # read_plan names it as a difference
         found = read_plan(get, ns, files, None, child_metadata=True, **_rules(c))
     except ClusterUnreachable as exc:
         raise Problem(503, "cluster-unreachable", f"Cannot read {ns} on {cluster_id}: {str(exc)[:200]}",
@@ -202,7 +252,7 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
         differences = [Difference(f"Namespace/{ns}", "", None, "present", removal=True).view()]
     git_doc = namespace_doc(files)
     drifted: list[dict[str, Any]] = []
-    if git_doc is not None and live_ns is not None:
+    if git_doc is not None and live_ns is not None and (git_doc.get("metadata") or {}).get("name") == ns:
         drifted = c.cfg.metadata.drifted_keys(metadata_of(git_doc), metadata_of(live_ns))
     with c.db.session() as s:
         holder = RequestRepo(s).open_holders(cluster_id).get(ns)
