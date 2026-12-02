@@ -34,12 +34,16 @@ from typing import Any, Mapping
 import yaml
 
 from cmapi.core import kube_yaml
+from cmapi.core.cluster_tokens import ISSUER_NAME, ISSUER_NAMESPACE, TOKEN_ACCOUNTS_ANNOTATION
 from cmapi.core.errors import Problem
 from cmapi.core.metadata import MetadataKeys
 from cmapi.core.tiers import TierCatalog
 
 SYNC_OPTIONS = "Prune=confirm,ServerSideApply=true"
-TOKEN_ISSUER = {"role": "cmapi-token-issuer", "sa": "cmapi-reader", "sa_namespace": "cmapi-system"}
+# The sa-tokens plugin's grant in each managed namespace (#24): ClusterRole cmapi-issuer (create serviceaccounts/token, from the
+# baseline) for the issuer's own ServiceAccount, never the reader. The name before #24, cmapi-token-issuer, bound the reader; its
+# ClusterRole stays empty for good (examples/baseline), and a folder's next change replaces that binding with this one.
+TOKEN_ISSUER = {"role": ISSUER_NAME, "sa": ISSUER_NAME, "sa_namespace": ISSUER_NAMESPACE}
 
 
 @dataclass
@@ -220,7 +224,11 @@ class ManifestRenderer:
             derived_ann = {key: old_ann[key] for key in derived_ann if key in old_ann}
         labels = {**spec.labels, **derived_labels, **common_labels, "cmapi.net/env": spec.env, "cmapi.net/tier": spec.tier,
                   "cmapi.net/requested-by-user": old_lab.get("cmapi.net/requested-by-user", spec.requested_by_user)}
-        ann = {**spec.annotations, **derived_ann, "argocd.argoproj.io/sync-options": SYNC_OPTIONS}
+        # The issuer's list is written on every namespace, empty when the folder declares no ServiceAccount: an absent key
+        # would leave a value that another writer put on the live namespace in force (server-side apply keeps a field it
+        # does not own), and the confirming read compares only the keys the plan writes.
+        ann = {**spec.annotations, **derived_ann, "argocd.argoproj.io/sync-options": SYNC_OPTIONS,
+               TOKEN_ACCOUNTS_ANNOTATION: ",".join(sorted(set(spec.service_accounts)))}
         requested_by = old_ann.get("cmapi.net/requested-by", spec.requested_by_email)
         if requested_by:
             ann["cmapi.net/requested-by"] = requested_by

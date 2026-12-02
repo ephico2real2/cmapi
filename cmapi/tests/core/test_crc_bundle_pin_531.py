@@ -10,7 +10,9 @@ from conftest import crc_config_dir
 # policybundle.git_hash over policies/env/dev/ of cmapi-cluster-configs PR #31, re-rendered for #746's review: the label policies
 # allow the opt-in label with adoption.yaml's value only. Before it: cfd8fa16... of #31's first render (e8c244c, the key with any
 # value), and a2603db2... of 5926fa2 (PR #21, the render at cmapi a909074).
-CRC_DEV_HASH = "e7716f300a89918a1f12d02bf7126cd43831b2c69a10f3646217c1b75020de18"
+# #24: CRC's render with the system key cmapi.net/token-serviceaccounts; e7716f30... before (cmapi-cluster-configs #31). It
+# needs its cmapi-cluster-configs pull request, merged and applied before the deploy that brings #24 (docs/13).
+CRC_DEV_HASH = "0bed68639226a22ca1056cae9036064bb501d81ef84433dd1d5a9d975a91baa0"
 
 
 def test_crcs_dev_bundle_is_the_one_merged_in_cmapi_cluster_configs(tmp_path):

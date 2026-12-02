@@ -152,7 +152,10 @@ class Endpoints:
         assert req.headers["Authorization"] == "Bearer " + self.hub_token.read_text()
         path = "/api/v1/namespaces/cmapi-imports/secrets"
         if req.method == "GET":
-            assert req.url.path == path and req.url.params["labelSelector"] == "cmapi.net/secret-type=cluster"
+            assert req.url.path == path
+            if req.url.params["labelSelector"] == "cmapi.net/secret-type=token-issuer":
+                return httpx.Response(200, json={"items": []})     # the issuer imports of #24: none in these cases
+            assert req.url.params["labelSelector"] == "cmapi.net/secret-type=cluster"
             return httpx.Response(200, json={"items": [self.doc]})
         assert req.method == "PATCH" and req.url.path == path + "/import-test"
         assert req.headers["content-type"] == "application/merge-patch+json"
@@ -212,7 +215,7 @@ def test_renews_exactly_when_due(endpoints, case):
     original["metadata"]["annotations"]["cmapi.net/token-expires-at"] = expiry
     original["data"]["token"] = token
     assert api.doc == original
-    api.logs.info.assert_called_with("cluster_token_renewed", cluster_id="TEST", expires_at=expiry)
+    api.logs.info.assert_called_with("cluster_token_renewed", cluster_id="TEST", identity=READER_IDENTITY, expires_at=expiry)
     assert not api.scan() and len(api.requests) == 1
     assert api.trust_modes == ["trusted"]
     api.no_credentials_logged()
@@ -438,12 +441,22 @@ def test_two_scans_and_relist_share_a_versioned_import(endpoints, monkeypatch):
 
 
 def test_managed_namespace_binding_cannot_expand_the_readers_token_grant():
+    """The reader never issues a workload's token (#398's F2, kept by #24): the reserved cmapi-token-issuer, which folders
+    delivered before #24 bind to the reader, stays empty, and the issuer's grant goes to the issuer's own ServiceAccount."""
     docs = list(yaml.safe_load_all((ROOT / "examples/baseline/cmapi-reader-rbac.yaml").read_text()))
+    issuer_docs = list(yaml.safe_load_all((ROOT / "examples/baseline/cmapi-issuer-rbac.yaml").read_text()))
     binding = yaml.safe_load((ROOT / "examples/cluster-configs/clusters/OCP_GF15/namespaces/payments-dev/"
                              "token-issuer-rolebinding.yaml").read_text())
-    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "cmapi-reader", "namespace": "cmapi-system"}]
-    role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == binding["roleRef"]["name"])
-    assert role["rules"] == []  # The reserved plugin binding grants no access in a workload namespace.
+    assert binding["subjects"] == [{"kind": "ServiceAccount", "name": "cmapi-issuer", "namespace": "cmapi-system"}]
+    assert binding["roleRef"] == {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "cmapi-issuer"}
+    reserved = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cmapi-token-issuer")
+    assert reserved["rules"] == []  # The reserved plugin binding grants no access in a workload namespace.
+    issuer = next(d for d in issuer_docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cmapi-issuer")
+    assert issuer["rules"] == [{"apiGroups": [""], "resources": ["serviceaccounts/token"], "verbs": ["create"]}]
+    assert not any(d["kind"] == "ClusterRoleBinding" for d in issuer_docs)  # never cluster-wide
+    reader = {"kind": "ServiceAccount", "name": "cmapi-reader", "namespace": "cmapi-system"}
+    assert not any(reader in (d.get("subjects") or []) and d["roleRef"]["name"].startswith("cmapi-issuer")
+                   for d in docs + issuer_docs if d["kind"] in ("RoleBinding", "ClusterRoleBinding"))
 
 
 def test_documented_baseline_installs_renewal_and_keeps_recovery_commands():
@@ -630,3 +643,29 @@ def test_cluster_clock_ahead_of_the_worker_still_renews(endpoints, ahead, renewe
     if renewed:
         assert api.doc["data"]["token"] == encoded(api.grants[0])
     api.no_credentials_logged()
+
+
+def test_a_due_issuer_import_is_not_renewed_over_unverified_tls(monkeypatch):
+    """#24's boundary review, finding E: the issuer's credential, old and new, never crosses a connection that authenticates
+    no server, though instance.clusterTLS lets the cluster's environment be read that way. No client is built."""
+    from cmapi.core.clients.trust import Trust
+    job = import_module("cmapi.jobs.token_renew")
+    registry, source = Mock(), Mock()
+    registry.policies = {}
+    registry.import_trust.return_value = (Trust("insecure"), [])
+    grant = Mock(issued=0, expires=200)
+    grant.renewal_time.return_value = 50
+    monkeypatch.setattr(job.ReaderGrant, "parse", lambda *args: grant)
+    monkeypatch.setattr(job, "time", lambda: 100)
+    secret = {"resourceVersion": "1", "name": "fixture", "data": {"token": "placeholder"},
+              "annotations": {"cmapi.net/token-expires-at": "1970-01-01T00:03:20Z"}}
+    connection = {"data": {"apiUrl": "https://cluster.invalid"}}
+    with pytest.raises(job.RenewalError, match="verified cluster TLS"):
+        job._renew(registry, source, "fixture", secret, Mock(), account=job.ISSUER, connection=connection)
+    registry.client_factory.assert_not_called()
+    source.patch_token.assert_not_called()
+    # The reader's renewal keeps the mode its environment allows: the same call for the reader builds its client.
+    registry.client_factory.return_value.request_token.side_effect = job.RenewalError("stop here")
+    with pytest.raises(job.RenewalError, match="stop here"):
+        job._renew(registry, source, "fixture", secret, Mock(), connection={**secret, "data": {**secret["data"], **connection["data"]}})
+    registry.client_factory.assert_called_once()

@@ -3,6 +3,7 @@
 #
 #   cmapi/requirements.txt        what the image installs: pyproject.toml's dependencies and requirements-image.in
 #   cmapi/audit/requirements.txt  the audit's own tools: audit/requirements.in
+#   cmapi-sdk/requirements.txt    the SDK generator's set: cmapi-sdk/requirements.in (#28)
 #
 # pyproject.toml stays the source of cmapi's direct pins. The locks add every transitive package at an exact version, with
 # the SHA-256 of each of its files on PyPI, so pip's --require-hashes installs exactly those files or fails.
@@ -25,4 +26,5 @@ compile() {
 }
 compile pyproject.toml requirements-image.in -o requirements.txt "$@"
 compile audit/requirements.in -o audit/requirements.txt "$@"
-echo "lock.sh: wrote cmapi/requirements.txt and cmapi/audit/requirements.txt (uv $(uv --version | cut -d' ' -f2), releases older than $UV_EXCLUDE_NEWER)"
+compile ../cmapi-sdk/requirements.in -o ../cmapi-sdk/requirements.txt "$@"
+echo "lock.sh: wrote cmapi/requirements.txt, cmapi/audit/requirements.txt and cmapi-sdk/requirements.txt (uv $(uv --version | cut -d' ' -f2), releases older than $UV_EXCLUDE_NEWER)"

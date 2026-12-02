@@ -34,10 +34,11 @@ BUILT_IN: dict[str, str] = {
     "policies": "cmapi.plugins.policies.router:router",
     "capacity": "cmapi.plugins.capacity.router:router",
     "adoption": "cmapi.plugins.adoption.router:router",
+    "sa-tokens": "cmapi.plugins.sa_tokens.router:router",
     "reports": "cmapi.plugins.reports.router:router",
 }
 # The built-in plugins with a write, which is what an override stops. tests/service/test_plugins_switch.py holds this to the routers.
-WRITERS: frozenset[str] = frozenset({"namespaces", "adoption", "capacity"})
+WRITERS: frozenset[str] = frozenset({"namespaces", "adoption", "capacity", "sa-tokens"})
 # The routers of cmapi.routers. They are the service itself, so plugins.yaml cannot name them.
 CORE: frozenset[str] = frozenset({"core", "requests", "operations", "admin"})
 

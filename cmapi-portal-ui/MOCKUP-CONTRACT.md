@@ -4,7 +4,7 @@ The contract between `mockups/portal/Main.dc.html` and this app. The mockup does
 `$target`, hex colours in markup, no section types), so `/mockup-to-page-react` requires this inventory.
 
 **The mockup file is the source.** Copy, labels and fields come from it. `npm run model` extracts its logic class,
-and `tests/parity.test.mjs` fails if a string it shows is missing here.
+and `tests/parity.test.mjs` fails if a string it shows is missing here, except in a region marked `data-proposed` (below).
 
 ## Two builds from one source
 
@@ -383,12 +383,12 @@ Consequences in the demo build:
 
 | Tab | State in the model | Datasets, and the API behind each | Actions |
 |---|---|---|---|
-| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing` | `wf`: `GET /api/v1/requests/{id}/events` | Scenario, step, Back, Next, Reset, Play |
+| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing`, `act`, `evNamesOpen`, `who` (proposed, #150, #840) | `wf`: `GET /api/v1/requests/{id}/events`; `evNames`: the event labels (proposed) | Scenario, step, Back, Next, Reset, Play; Cancel, Retry, Revert, Confirm prune (proposed) |
 | New namespace | `env`, `tier`, `team`, `region`, `name`, `nsExp`, `dry` | `place`: `POST /api/v1/capacity:place?dryRun=true`, and without dryRun at Submit (#303); `appr`: `POST ...?dryRun=true`; `GET /api/v1/tiers`; the regions: `GET /api/v1/clusters`; the labels and annotations: `GET /api/v1/metadata-keys` | Dry run, Submit |
-| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent` | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}`; the change: `PATCH .../namespaces/{ns}` | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection |
+| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted` (proposed), `saMenu`, `saAct` (proposed, #23, #24) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}`; the change: `PATCH .../namespaces/{ns}`; `qdel`: `DELETE .../namespaces/{ns}` (proposed); `qsa`: `GET .../serviceaccounts`, `POST .../serviceaccounts`, `DELETE .../serviceaccounts/{sa}`, `POST .../grants`, `DELETE .../grants/{grant}`, `POST .../scc`, `DELETE .../scc/{scc}`, `POST .../tokens` (proposed, #23, #24) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace (proposed); create, grant, SCC grant, remove, delete a ServiceAccount, issue a token (proposed) |
 | Expiration | `xstate`, `xenv`, `xq`, `xcursor`, `xsel`, `xact`, `xuntil`, `xsent` | `exp`: `GET /api/v1/expirations`; the change: `POST .../expiration:extend`, `:set`, `:makePermanent` | Extend, set a date, make permanent |
-| Requests | `filter`, `rq`, `rcursor` | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`) | Open at current step, replay |
-| Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests` | Approve, reject with a reason, open |
+| Requests | `filter`, `rq`, `rcursor`, `cancelled` (proposed) | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`); `reqAct`: the confirmation of an action (proposed) | Open at current step, replay; Cancel, Retry, Revert, Confirm prune (proposed) |
+| Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests?status=pending_approval&approver=me` | Approve, reject with a reason, open |
 | Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
 | Capacity | none | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21) | None |
 | KPIs | none | `sys`, `db`, `kpis`, `dashboards`: `GET /api/v1/admin/kpi` | None |
@@ -406,6 +406,89 @@ Consequences in the demo build:
 | The selected type-ahead suggestion shows a check mark | `MenuItem` draws it with `isSelected`, which also gives the option its `aria-selected` |
 | The brand mark and avatar letter are gone | Both are decorative (`aria-hidden`) in the mockup |
 | Light theme only, with no switch | As the mockup specifies |
+
+## Proposed in the mockup, not built: Service accounts (#23, #24), request actions (#150) and API changes (#840)
+
+**Mockup only, not built.** These rows are in `mockups/portal/Main.dc.html`, approved by the owner on 2026-12-02 (the
+decisions cover #23, #24, #150 and #840). The portal has none of them yet: no hook, no component and no test. Each is marked "proposed"
+on the mockup's page, and each region that holds them carries `data-proposed` with its issue (#879).
+
+### The `data-proposed` rule (#879)
+
+A mockup round is approved before the portal is built, so the mockup is ahead of the page until the portal pull request
+lands. The rule that keeps the parity checks on everything built meanwhile:
+
+- An element of `Main.dc.html` that the portal does not build carries `data-proposed="<issue>"`, the issue's number alone.
+  It marks the smallest element that holds the unbuilt part: a button, a card, a line under a label. Text the page already
+  shows stays outside it. A wrapper that exists only to carry the marker has class `proposal` (`display: contents`), so the
+  mockup looks the same.
+- `tests/parity.test.mjs` (through `tests/parity-read.mjs`) and the mockup checks of `tests/api/portal.test.mjs` (through
+  `tests/proposed.mjs`) leave out such an element and all inside it. They hold the page to everything else as before.
+- Each issue that a marker names is listed in the table below. `tests/parity-proposed.test.mjs` fails on a marker with no
+  issue number, or with an issue the table does not list.
+- **The pull request that builds a region removes its marker**, and its issue's row when no marker names it any more. A
+  region that the page builds while still marked fails the parity test: its text reads as added by the page.
+
+| Issue | What is marked `data-proposed` in `Main.dc.html` |
+|---|---|
+| #150 | The "Signed in as" switch and its sentence in the instance bar; the Workflow card's "Actions on this request"; the action buttons of a Requests row, the Requests confirmation step and its foot; the Quotas "Delete namespace" card |
+| #840 | Each event's label, and the words around its name on the line under it ("event ", or a mockup step's note); the "Event names" card; the Approvals card of a rebuilt request (#762); the Approvals foot and empty-state line of `approver=me` (#846, #857) |
+| #23 | The Quotas "Service accounts" card of the namespace detail: the list with its grants and SCC grants, each row's kebab menu, Create service account, Add role grant, Add SCC grant, the removal of a grant, Delete service account, and their dry runs and answers |
+| #24 | Inside the #23 card: the "Issue token" menu item, the token panel (lifetime, audiences, the token shown once with Copy) and the token foot line |
+
+What the mockup's logic adds for these regions still runs in the demo build (`src/model/logic.generated.js`): the four new
+nonprod scenarios, their requests and events, the Approvals list that `approver=me` gives ola, and the person `who` (always
+ola in the demo, with no switch). The demo's components show what they already showed, with one change: the Workflow tab's
+Argo CD card takes its title from the logic (`wf.argo.head`), so a cluster in `apply` delivery reads "Delivery · <cluster> ·
+apply" as the mockup does. The parity test proves that the rest matches.
+
+| Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
+|---|---|---|---|---|---|
+| Cancel | A Requests row; the Workflow tab's "Actions on this request" | `POST /api/v1/requests/{request_id}:cancel` | `requests:cancel`, and the requester or an operator (`namespaces:protect`) | `pending_approval`, `approved`, or `pr_open` before an `apply_started` or `merge_started` event | 403 "Only the requester or an operator can cancel"; 409 `invalid-transition` "cancel is not allowed in state merged", "…an apply has started, so the cluster may be ahead of main; it can no longer be cancelled", or "…its merge was sent to the Git host, so main may hold the change; it can no longer be cancelled" (#858) |
+| Retry | The same two places | `POST /api/v1/requests/{request_id}:retry` | `requests:retry` (operator, admin) | `failed`, `merge_failed`, `sync_failed` | 409 `change-pending` "req-… holds <ns>" (from `failed`); 409 `invalid-transition`; 422 `capacity-exceeded` (named in the step, not shown) |
+| Revert | The same two places | `POST /api/v1/requests/{request_id}:revert` | `requests:retry` | `sync_failed` with a merge (not an adoption) | 409 `invalid-transition` "A revert of req-… is already queued", or "…was never merged: there is nothing in Git to revert; :retry applies it again" |
+| Confirm prune | The same two places, on a delete | `POST /api/v1/admin/prune:confirm` with `namespace` and `clusterId` | `operations:run` | `awaiting_prune`, on a cluster in `apply` delivery. In `argocd` delivery the prune is confirmed in Argo CD, so it is not offered | 409 `nothing-to-prune` "No delete of <ns> is awaiting a prune" |
+| Delete namespace | The Quotas tab's namespace detail, a card under Change quota | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}` with `If-Match` and `Idempotency-Key`; the confirmation shows its `?dryRun=true` plan | `namespaces:write` | No open request holds the namespace and it is not protected | 403 missing `namespaces:write`; 422 `namespace-protected` "Protected namespaces cannot be deleted"; 409 `change-pending` "req-… holds <ns>" |
+| Event labels | The Workflow tab's Events list, and its "Event names" table | `GET /api/v1/requests/{request_id}/events` (`event`) | `requests:read` | Always: each event shows its label, and its name under it | None |
+| A rebuilt request (#762) | An Approvals card, "Rebuilt after a database restore: its first approval was lost", with what Git still holds; the "Rebuilt after a restore" Workflow scenario | `GET /api/v1/requests/{request_id}` (`reason: rebuild`, the `rebuilt` event's note) and `:approve` | `requests:read`; `requests:approve` to decide | A `pending_approval` request whose events hold `rebuilt` | `:approve`'s refusals: 409 `self-approval` for the person the commit names and for the operation's starter |
+| List a namespace's ServiceAccounts (#23, proposed, not built) | The Quotas tab's namespace detail, a "Service accounts" card under Delete namespace | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts`, one call: each item carries its `grants` and `sccs` (the owner's D1, 2026-12-02) | `objects:read` | With objects:read in the environment. Only a ServiceAccount that cmapi manages (`managed`) has actions. The platform's (default, builder, deployer) and one made by hand are listed and left alone | 503 `cluster-unreachable` (never an empty list) |
+| Create service account (#23, proposed, not built) | The card's primary button, then a form built into the card: Name, the governed keys (`cmapi.net/team`, `cmapi.net/team-dl`, filled from the namespace), Justification; Check (dry run), then Submit request | `POST .../serviceaccounts` with `Idempotency-Key`, no `If-Match`; the check is `?dryRun=true` | `serviceaccounts:write` | The person holds it in the environment and no open request holds the namespace | 422 `reserved-serviceaccount`, 409 `serviceaccount-exists`, 409 `serviceaccount-exists-unmanaged`, 422 `policy-violation` "Metadata refused" (`missing_required_key`, `invalid_value`, `invalid-team-dl`), 409 `change-pending` |
+| Add role grant (#23, proposed, not built) | A managed row's kebab menu: Kind (ClusterRole or Role), the role's name, Justification; Check (dry run), then Submit request | `POST .../serviceaccounts/{sa}/grants` (`kind`, `name`) | `grants:write` | As Create | 422 `validation-failed` (a name the RBAC API refuses); 422 `policy-violation` with `not_allowlisted` (cluster-admin), `role_not_found` or `role_unsafe`; 409 `grant-exists`; 409 `change-pending`. The ClusterRole allowlist is view, edit and admin (the owner, 2026-12-02); admin adds one approval (`when: '"admin" in clusterRoles and action != "remove"'`) and its plan says its risk |
+| Add SCC grant (#23, proposed, not built) | The same menu: the SCC's name, Justification; Check (dry run), then Submit request | `POST .../serviceaccounts/{sa}/scc` (`scc`) | `grants:write` | As Create. anyuid adds one approval (`when: scc == "anyuid" and action != "remove"`) | 422 `validation-failed` (not a DNS-1123 subdomain); 422 `policy-violation` with `not_allowlisted` or `scc_role_unusable`; 409 `grant-exists` |
+| Remove a grant or an SCC grant (#23, proposed, not built) | The ✕ on a managed grant's label; a confirmation in the card with its dry run | `DELETE .../serviceaccounts/{sa}/grants/{grant}`, `DELETE .../serviceaccounts/{sa}/scc/{scc}`, with `If-Match` (the namespace's ETag) and `Idempotency-Key` | `grants:write` | As Create | 412 `precondition-failed`, 428 `precondition-required`, 409 `change-pending` |
+| Delete service account (#23, proposed, not built) | The menu's last item, in the danger style; a confirmation in the card (no typed name) that lists the grants that go with it and says its tokens stop working | `DELETE .../serviceaccounts/{sa}` with `If-Match` and `Idempotency-Key` | `serviceaccounts:write` | As Create | 412 `precondition-failed`, 409 `change-pending` |
+| Issue token (#24, proposed, not built) | The menu's "Issue token"; a panel in the card: lifetime (10 min, 1 hour by default, 8 hours, 24 hours), optional audiences; the token shown once in a read-only field with Copy | `POST .../serviceaccounts/{sa}/tokens` (`expirationSeconds` 600 to 86400, `audiences`); no `Idempotency-Key`, no dry run; the answer has `Cache-Control: no-store` | `serviceaccounts:token` (requester, operator, admin) | A managed ServiceAccount, and `sa-tokens` is not turned off in the environment (off in prod, docs/02's example). Offered while a request holds the namespace: a token is not a change request | 422 `validation-failed` for invalid audiences, 422 `plugin-disabled`, 422 `serviceaccount-not-managed`, 422 `token-issuer-not-bound`, 422 `token-issuer-not-imported`, 503 `token-issuer-unavailable` |
+| Approvals listed by `approver=me` (#829 item 3, #846, #857) | The Approvals tab; its foot names what waits and is not yours | `GET /api/v1/requests?status=pending_approval&approver=me` | `requests:read` | The tab lists only what `:approve` would accept from the caller | The empty card says why each pending request is not listed (403 missing `requests:approve`, 409 `self-approval`, 403 `not-eligible`) |
+
+Each action's confirmation step is built into the page (no `window.confirm`). Cancel, Retry and Revert confirm with the action's
+verb and a "Keep" or "Not now" choice; Confirm prune and Delete namespace use the danger style, and Confirm prune stays off until
+the namespace's name is typed. After the call the page shows the API's answer: 200 (202 for the delete) with an excerpt of its
+body, or the problem. In the mockup a button marked "Mockup only" switches between the two answers.
+
+The ServiceAccount actions (#23, #24) confirm in the card, never with `window.confirm`. A create or a grant has Check (dry run)
+and Submit request, which stays `aria-disabled` until a check passes and again after any change of the form; the portal's own
+checks (an empty or invalid name, a missing governed key) send nothing and say "The check did not run. Fix these:". A removal
+and a delete show their dry run in the confirmation and confirm with the action's verb; the delete uses the danger style and
+needs no typed name (the owner's rule: the typed name is for irreversible cluster deletes only). The token is shown once, in a
+read-only field with Copy; the page keeps it only while the panel is open, and says when the browser refuses the copy. The
+mockup's token is the sample text "mockup-sample-token · not a credential", never a real or token-shaped value. The owner's
+decisions on the round (2026-12-02): the list answer carries each row's `grants` and `sccs` (one call); the role and SCC
+fields are free text that the dry run refuses with the allowlist named; the token's lifetime is four presets (10 min, 1 hour by
+default, 8 hours, 24 hours); and a ServiceAccount may be granted view, edit or admin in its namespace, admin with one more
+approval and its risk in the plan. The shipped rule adds one approval from `approver-platform`. This mockup calls its sample platform group `platform-leads`.
+
+New state in the model for #23 and #24: `saMenu` (the ServiceAccount whose kebab menu is open) and `saAct` (the open panel: its
+action, ServiceAccount, grant, fields, and whether it was checked, sent or refused). New datasets: `PLATFORM_SAS`, `SA_HAND`,
+`NS_ROLES`, `SA_ALLOW`, `SA_TOKENS_OFF`, `TOKEN_LIVES`, `SA_CREATE_RULE`, `SA_SELF`; `ROLE_PERMS` gains `objects:read` for every
+role, and `serviceaccounts:write`, `grants:write` and `serviceaccounts:token` for the requester and the operator. A nonprod Workflow
+scenario, "ServiceAccount · dev", follows the sample create (payments-ci in payments-dev, by ola: Open at current step); any other
+nonprod create opens it as the example ("View ServiceAccount · dev example").
+
+New state in the model: `who` (a mockup-only "Signed in as" switch: ola, platform-operator, vic; the portal reads `GET /api/v1/me`),
+`act` (the action whose confirmation is open: `where`, `id`, `key`, `typed`, `done`, `refused`), `cancelled` and `deleted` (what a
+confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (51 names, each with its label, meaning and kind),
+`PEOPLE`, `ROLE_PERMS`, `DELIVERY`, `DELETE_RULE` and `ACT_DEFS`. `tests/portal/logic.test.mjs` reads `cmapi/src` and fails when the
+API writes an event name with no label.
 
 ## Run it
 

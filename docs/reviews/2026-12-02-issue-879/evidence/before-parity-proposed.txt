@@ -1,0 +1,39 @@
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: a proposed region's strings are not asked of the page
++ actual - expected
+
++ [
++   'Cancel',
++   'Actions on this request',
++   'proposed',
++   'Confirm prune',
++   'platform-operator',
++   'Waiting for approval',
++   'plan_needs_approval',
++   'search-ml-dev'
++ ]
+- []
+
+    at cmapi-portal-ui/tests/parity-proposed.test.mjs:46:10 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [
+    'Cancel',
+    'Actions on this request',
+    'proposed',
+    'Confirm prune',
+    'platform-operator',
+    'Waiting for approval',
+    'plan_needs_approval',
+    'search-ml-dev'
+  ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.9.0
+exit 1

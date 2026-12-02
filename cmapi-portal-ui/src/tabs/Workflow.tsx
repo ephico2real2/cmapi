@@ -154,7 +154,7 @@ export function Workflow({ v }: TabProps) {
 
         <GridItem md={12} lg={6}>
           <Panel
-            title={<>Argo CD · {wf.argo.cluster}</>}
+            title={wf.argo.head}
             pill={<Flex gap={{ default: "gapSm" }}><Pill tone={wf.argo.syncTone}>{wf.argo.sync}</Pill><Pill tone={wf.argo.healthTone}>{wf.argo.health}</Pill></Flex>}
           >
             <b>{wf.argo.app}</b>

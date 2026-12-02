@@ -14,7 +14,8 @@ from test_policies_302 import KYVERNO, RESULTS, _config, get, live_bundle, ns_re
 DEV = Path(__file__).resolve().parents[3] / "examples/cluster-configs/policies/env/dev"
 # The example dev bundle as rendered since #746 (the label policies allow the opt-in label cmapi.net/adopt: "true"); cb135714...
 # from #497 to #746.
-DEV_HASH = "c7869bb7f8936c28454ec8e27b7fc0a100a10c003e2d1ee1a30d79ae537f45f8"
+# #24: the system key cmapi.net/token-serviceaccounts (the token issuer's list) joined the label policy's known keys; c7869bb7... before.
+DEV_HASH = "abdfa970618114f446a34b682e668b8db5c443640956a87c68bc564b53cc66e1"
 
 
 def test_versioned_hash_orders_pairs_and_changes_with_one_digest():

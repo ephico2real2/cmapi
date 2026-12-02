@@ -1,0 +1,14 @@
+{{- if .Values.monitoring.enabled }}
+# The alerts of the instance (environments/crc/50-monitoring.yaml), for OpenShift user workload monitoring. The rules are
+# files/prometheus-rules.yaml; each namespace="cmapi" matcher is pointed at this release's namespace.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: cmapi
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+spec:
+  {{- .Files.Get "files/prometheus-rules.yaml" | replace "namespace=\"cmapi\"" (printf "namespace=%q" .Release.Namespace) | nindent 2 }}
+{{- end }}

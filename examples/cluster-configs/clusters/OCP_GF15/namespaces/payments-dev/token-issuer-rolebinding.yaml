@@ -1,10 +1,11 @@
-# Source: docs/02-technical-design-v2.md, "Read-only by design" (sa-tokens exception)
+# Source: docs/02-technical-design-v2.md, "The token issuer" (sa-tokens, #24)
 # clusters/OCP_GF15/namespaces/payments-dev/token-issuer-rolebinding.yaml
-# The baseline reserves this ClusterRole with empty rules. Self-renewal belongs in cmapi-system.
+# Lets the issuer, cmapi-system/cmapi-issuer, create tokens for ServiceAccounts in this namespace only. The baseline applies the
+# ClusterRole cmapi-issuer (examples/baseline/cmapi-issuer-rbac.yaml); the reader is never its subject.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: cmapi-token-issuer
+  name: cmapi-issuer
   namespace: payments-dev
   labels:
     cmapi.net/cluster-id: OCP_GF15
@@ -15,8 +16,8 @@ metadata:
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: ClusterRole
-  name: cmapi-token-issuer
+  name: cmapi-issuer
 subjects:
 - kind: ServiceAccount
-  name: cmapi-reader
+  name: cmapi-issuer
   namespace: cmapi-system
