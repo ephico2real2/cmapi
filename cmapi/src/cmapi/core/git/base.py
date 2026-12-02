@@ -191,7 +191,7 @@ def heads_created_since(prs: Iterable[Any], prefix: str, since: datetime, operat
     newest first, so a PR newer than the one before it is GitUnavailable, as is an entry that is not a PR with a head branch and
     a time: a submit numbers past what this returns, and a short list read as complete could give a lost request's ID again."""
     heads: set[str] = set()
-    newest: datetime | None = None
+    previous: datetime | None = None
     for entry in prs:
         try:
             created = datetime.fromisoformat(entry["created_at"])
@@ -200,11 +200,11 @@ def heads_created_since(prs: Iterable[Any], prefix: str, since: datetime, operat
             raise GitUnavailable(f"{operation}: an entry of the list is not a PR ({type(exc).__name__})") from None
         if not isinstance(ref, str) or created.tzinfo is None:
             raise GitUnavailable(f"{operation}: an entry of the list is not a PR (a head branch and a time with its zone)")
-        if newest is not None and created > newest:
-            raise GitUnavailable(f"{operation}: the list is not newest first ({created.isoformat()} after {newest.isoformat()})")
+        if previous is not None and created > previous:
+            raise GitUnavailable(f"{operation}: the list is not newest first ({created.isoformat()} after {previous.isoformat()})")
         if created < since:
             break
-        newest = created
+        previous = created
         if ref.startswith(prefix):
             heads.add(ref)
     return heads
