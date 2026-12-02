@@ -300,6 +300,10 @@ class FakeGit(HostGitProvider):
         """The merge lands on the PR's base as it is now: the hosts' merge endpoints name no base (#818, #827 item 3)."""
         self._check()
         p = self.prs[pr.number]
+        if p["state"] != "open":
+            # GitHub: 405 "if merge cannot be performed"; Gitea: 405 "The PR is already merged" (#839).
+            from cmapi.core.git.base import NotMergeable
+            raise NotMergeable(f"merge PR {pr.number}: the pull request is {p['state']}")
         assert self.heads[pr.branch] == expected_head, "head moved"
         required = self.statuses.get(expected_head, {})
         assert all(required.get(c) == "success" for c in ("ci/kubeconform", "ci/kyverno", "cmapi/check")), "protection refused the merge"

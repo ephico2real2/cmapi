@@ -14,10 +14,11 @@ those validators, as it always has: what is left of #60 there goes with the stan
 (posts_ci): with instance.git.hostChecks false it reads no CI, and posts cmapi/check alone when postStatus is on.
 
 Since #286 the checks are one job and the merge another (Fable's design, 2). When every check passes, the merge check runs
-(git merge-tree and the plan's base; a refusal before any apply is superseded), then: with delivery.mode apply a create or a
-change goes to the apply job, which applies the branch, confirms it, and only then lets merge run, so main records only what
-succeeded. A delete, and delivery.mode argocd, go to merge at once (the arbitration, row 4). The worker posts its checks as
-commit statuses only when the provider asks for them (post_statuses: the Gitea stand-in, or GitHub with host CI or postStatus)."""
+(git merge-tree and the plan's base; a refusal before any apply is superseded, unless the PR read back is merged: a person
+merged it meanwhile, and it is adopted, #836), then: with delivery.mode apply a create or a change goes to the apply job,
+which applies the branch, confirms it, and only then lets merge run, so main records only what succeeded. A delete, and
+delivery.mode argocd, go to merge at once (the arbitration, row 4). The worker posts its checks as commit statuses only when
+the provider asks for them (post_statuses: the Gitea stand-in, or GitHub with host CI or postStatus)."""
 from __future__ import annotations
 
 from sqlalchemy.orm import Session
@@ -28,11 +29,11 @@ from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
 from cmapi.core.git.base import IncompleteList, NotUtf8
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.lifecycle import Event as E, State as S
-from cmapi.core.ports import PrRef
+from cmapi.core.ports import PrRef, PrStatus
 from cmapi.core.rejections import record_ci
 from cmapi.core.render.manifests import folder, plan_hash
 from cmapi.jobs.delivery import (PR_RETARGETED, adoption_base, adoption_staleness, end_adoption, end_merged_elsewhere, end_pr,
-                                 merged_elsewhere, mode_of, request_context, retargeted)
+                                 merged_elsewhere, merged_meanwhile, mode_of, request_context, retargeted)
 
 CONTEXT_KUBECONFORM = "ci/kubeconform"
 CONTEXT_KYVERNO = "ci/kyverno"
@@ -60,18 +61,7 @@ def _pr_checks(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobR
         jobs.enqueue("git_cleanup", request_id=row.request_id, cluster_id=row.cluster_id)
         return
     if status.state == "merged":
-        # A person merged it before any apply: adopted through the merge job's post-merge check (#449). In apply mode
-        # watch_sync then applies from main (Fable 1.1). Merged into another base, it never reaches main: failed (#818).
-        from cmapi.jobs.merge import _merged
-
-        elsewhere = merged_elsewhere(ctx, status.merge_sha or "", status.base)
-        if elsewhere is not None:
-            repo.event(row, PR_RETARGETED, "ci", elsewhere[:300], {"base": status.base, "merge_sha": status.merge_sha})
-            end_merged_elsewhere(ctx, repo, jobs, row, elsewhere, "ci")
-            jobs.done(job)
-            return
-        _merged(ctx, repo, jobs, row, job, status.merge_sha or "", adopted=True)
-        return
+        return _hand_merge(ctx, repo, jobs, row, job, status)
     retarget = retargeted(ctx, status)
     if retarget is not None:
         # A person changed the PR's base after cmapi opened it (#818): its checks and the merge check read the default branch,
@@ -184,6 +174,9 @@ def _pr_checks(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobR
     check = ctx.git.merge_check(head, folder(row.cluster_id, row.namespace), row.plan.get("prev") or {}, row.plan["files"],
                                 whole_folder=row.action == "delete")
     if not check.ok:
+        # A person may have merged the PR since the read above: main then holds the plan, and the check refuses it (#836).
+        if (merged := merged_meanwhile(ctx, pr)) is not None:
+            return _hand_merge(ctx, repo, jobs, row, job, merged)
         MERGE_CONFLICTS.labels("pr_checks").inc()
         why = check.reason(ctx.git.default_branch)
         repo.event(row, "merge_check", "worker", why[:300], {"caller": "pr_checks", "main": check.main_sha, "head": head,
@@ -195,6 +188,20 @@ def _pr_checks(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobR
     jobs.done(job)
     nxt = "apply" if mode_of(ctx, row.cluster_id) == "apply" and row.action != "delete" else "merge"
     jobs.enqueue(nxt, request_id=row.request_id, cluster_id=row.cluster_id, payload={"head": head})
+
+
+def _hand_merge(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow, status: PrStatus) -> None:
+    """A person merged it before any apply: adopted through the merge job's post-merge check (#449). In apply mode watch_sync
+    then applies from main (Fable 1.1). Merged into another base, it never reaches main: failed (#818)."""
+    from cmapi.jobs.merge import _merged
+
+    elsewhere = merged_elsewhere(ctx, status.merge_sha or "", status.base)
+    if elsewhere is not None:
+        repo.event(row, PR_RETARGETED, "ci", elsewhere[:300], {"base": status.base, "merge_sha": status.merge_sha})
+        end_merged_elsewhere(ctx, repo, jobs, row, elsewhere, "ci")
+        jobs.done(job)
+        return
+    _merged(ctx, repo, jobs, row, job, status.merge_sha or "", adopted=True)
 
 
 def _wait_for_ci(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow, pr: PrRef, waiting: list[str]) -> None:
