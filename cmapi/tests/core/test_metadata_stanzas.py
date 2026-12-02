@@ -221,3 +221,13 @@ def test_a_put_of_the_metadata_removes_only_the_keys_that_a_request_names(keys):
     assert keys.put_removals("label", git, {"company.net/lob": "x", "company.net/cl": "1", "team.company.net/role": "api"}) == {}
     annotations = {"company.net/app-environment": "rnd", **OPTIONAL}
     assert keys.put_removals("annotation", annotations, {}) == {k: None for k in OPTIONAL}
+
+
+def test_removing_a_legacy_key_uses_its_edit_class_for_approval(keys):
+    legacy = "/invalid"
+    assert keys.edit_rule("label", legacy)["removable"]
+    # classify alone, which change_facts used, calls it a team key: the class that team-metadata auto-approves.
+    assert keys.classify(legacy) == "team"
+    assert "disallowed" in keys.change_facts({legacy: "old"}, {}, existing=True)["keyClasses"]
+    # A key that a rule admits is classed as before.
+    assert keys.change_facts({"team.company.net/role": "api"}, {}, existing=True)["keyClasses"] == ["team"]

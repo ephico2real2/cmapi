@@ -418,6 +418,10 @@ class Pipeline:
             labels, anns = filled["label"], filled["annotation"]
         labels = self.cfg.metadata.merge_patch(cur_l, labels)
         anns = self.cfg.metadata.merge_patch(cur_a, anns)
+        if plugin == "metadata" and refusal is None and labels == cur_l and anns == cur_a:
+            # A write of .../metadata changes metadata. With none changed, a plan would still render an outdated tier again
+            # (#710) and be a request of the metadata plugin that changes only the quota.
+            raise Problem.unprocessable("no-change", "The request changes no label or annotation")
 
         try:
             old_tier = (prev_ns or {}).get("metadata", {}).get("labels", {}).get("cmapi.net/tier")
@@ -429,11 +433,19 @@ class Pipeline:
             tier = body.get("tier") or old_tier or "small"
             quota, limits = body.get("quota"), body.get("limitRange")
             sent_named = bool(body.get("tier"))
-            if body.get("sizes") is not None:
+            sizing = body.get("sizes") is not None
+            held_limits = objects_of(prev_files, "LimitRange") if custom_before else []
+            held_sizes = old_quota or {}
+            if sizing:
+                if len(quotas) > 1:
+                    raise several_quotas(ns, quotas, kept=quotas_kept(quotas, ns))
                 # PUT or PATCH .../quota: the sizable values, the whole set or merged over Git's, decide the tier.
+                # Merged over the bounds that Git's quota enforces: a quota that bounds CPU by `cpu`, alone or tighter than
+                # its `requests.cpu` (an adopted one), keeps that bound when the request names another key (binding_hard).
+                held_sizes = binding_hard(old_quota)
                 tier, quota = self._sized_tier(env, body["sizes"], replace=bool(body.get("replaceSizes")),
-                                               held=old_quota or {}, custom_before=custom_before, quota_doc=old_rq,
-                                               limit_ranges=objects_of(prev_files, "LimitRange"))
+                                               held=held_sizes, custom_before=custom_before, quota_doc=old_rq,
+                                               limit_ranges=held_limits)
                 sent_named = True
             # A change that sends a tier to a namespace whose Namespace has no tier label moves it too; only the default
             # ("small", for a change that sends none) does not. A create is not a move (its documented answers have no such 409).
@@ -443,7 +455,7 @@ class Pipeline:
             # <ns>-quota, a lone one too. With several, the plan cannot tell which one a request means, and when none is
             # cmapi's own it keeps them all, so a change of the quota, the tier or (then) the limits is refused. A PUT of the
             # limits that sends none still changes them: it removes every override.
-            changes_quota = action == "create" or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
+            changes_quota = action == "create" or sizing or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
             quotas_held = quotas_kept(quotas, ns, changes_quota=changes_quota, existing_custom=custom_before)
             if len(quotas) > 1 and (quota or moved or (quotas_held and (limits or body.get("replaceLimits")))):
                 raise several_quotas(ns, quotas, kept=quotas_held)
@@ -475,12 +487,16 @@ class Pipeline:
                     expires = p.new_date
                 exp_facts = p.facts()
             resolved = self.cfg.tiers.resolve(env, tier)
+            if "replaceLimits" in body and not resolved.custom:
+                # PUT or PATCH .../limitrange, an empty one too: a named tier has no override to set or remove, and the
+                # empty PUT would otherwise count as a change of the limits and render over an adopted quota.
+                raise TierError("limits-with-named-tier", f"Tier {tier} fixes its container limits", tier=tier)
             # The custom values that Git holds: the sizable keys, and each key that the objects name as beyond the tier.
             # A change merges the request over them, key by key, so a change of one label keeps the approved sizes (#214).
             approved: dict[str, str] = {}
-            if custom_before and old_quota:
-                approved = {**{k: v for k, v in old_quota.items() if k in self.cfg.tiers.sizable},
-                            **self.cfg.tiers.rendered_overrides(old_rq, objects_of(prev_files, "LimitRange"))}
+            if custom_before:
+                approved = {**{k: v for k, v in held_sizes.items() if k in self.cfg.tiers.sizable},
+                            **self.cfg.tiers.rendered_overrides(old_rq, held_limits)}
             if resolved.custom and custom_before:
                 quota = {**{k: v for k, v in approved.items() if not k.startswith("limitRange.")}, **(quota or {})}
                 # A PUT of the limits replaces the overrides: what it leaves out goes back to the tier's value.
@@ -527,6 +543,8 @@ class Pipeline:
         if action != "create":
             metadata_diff = self.cfg.metadata.metadata_diff(metadata_of(prev_ns), metadata_of(namespace_doc(files)), sent)
             findings = [*findings, *self._environment_moved(cluster_id, ns, prev_ns, env)]
+        if plugin == "metadata":
+            findings = [*findings, *self._beside_metadata(cluster_id, ns, changes)]
         if action == "update" and (reason is None or submitted_by is not None):
             # A PATCH, whose body can add a key: the expiry calls (reason expiration:...) cannot, so they get no finding. An
             # operation's request is decided as its starter's own PATCH would be, so it carries the finding, and the warning
@@ -657,6 +675,22 @@ class Pipeline:
             return []
         return [Finding("cmapi", "environment_moved", folder(cluster_id, ns) + "namespace.yaml",
                         f"Git holds the environment {held} and the cluster is now {env}: this change writes {env}",
+                        "warning")]
+
+    def _beside_metadata(self, cluster_id: str, ns: str, changes: Mapping[str, str]) -> list[Finding]:
+        """A warning when a write of .../metadata changes a file beside namespace.yaml: every plan renders the folder again,
+        so the quota and the limits of a tier-outdated namespace change with the label (#710). docs/02, "Changing a tier":
+        "the approval rules apply as for any quota change". A policy that auto-approves the metadata plugin by its key
+        classes (the reference team-metadata, in every environment) reads nothing of the quota; the warning stops it
+        (ApprovalRules._auto, the `warnings` guard), and the environment's own approval decides (review of #908)."""
+        namespace_file = folder(cluster_id, ns) + "namespace.yaml"
+        others = sorted(path for path in changes if path != namespace_file)
+        if not others:
+            return []
+        names = ", ".join(path.removeprefix(folder(cluster_id, ns)) for path in others)
+        return [Finding("cmapi", "objects_rendered_again", others[0],
+                        f"This change of labels or annotations also changes {names}: the plan renders the namespace's other "
+                        "objects again, such as the quota of a tier that the catalog changed. No auto-approval covers it",
                         "warning")]
 
     def _held_key_findings(self, cluster_id: str, sources: Mapping[str, str], labels: Mapping[str, str],

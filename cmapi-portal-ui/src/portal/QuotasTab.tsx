@@ -38,7 +38,6 @@ const VerdictPill = ({ row }: { row: QuotaRow }) => <Pill tone={VERDICT_TONE[row
 type State = (typeof ATTENTION)[number][0];
 const LETTERS = "abcdefghijklmnopqrstuvwxyz".split("");
 const SEARCH_DELAY_MS = 300;
-const CUSTOM = "custom";
 /** The answers that say the etag of a change is not the folder's now (docs/04, If-Match): read the namespace again. */
 const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
 const outdated = (o: Outcome<unknown>): boolean => o.state === "refused" && PRECONDITION.has(o.code);
@@ -299,8 +298,8 @@ export function QuotasTab({ config, params, setParams, open }: TabProps) {
           row={shown}
           config={config}
           catalog={catalog.state === "ok" ? catalog.data : null}
-          canChange={me.state === "ok" && me.data.access.permissions.includes(PATCH_NAMESPACE)}
-          canSize={me.state === "ok" && me.data.access.permissions.includes(PATCH_QUOTA)}
+          canChange={me.state === "ok" && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
+          canSize={me.state === "ok" && grantsIn(me.data.access, PATCH_QUOTA, shown.env)}
           canProtect={me.state === "ok" && operatorIn(me.data, shown.env) && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
           onOpen={(id) => open("workflow", { request: id })}
         />
@@ -415,8 +414,9 @@ interface DetailProps {
   row: QuotaRow;
   config: TabProps["config"];
   catalog: TierCatalog | null;
+  /** The caller may move the namespace to a named tier (PATCH .../namespaces/{ns}) in its environment. */
   canChange: boolean;
-  /** The caller may set custom sizes (PATCH .../quota); without it the change form offers the named tiers only. */
+  /** The caller may set custom sizes (PATCH .../quota) in its environment. The form offers what either grant allows. */
   canSize: boolean;
   /** An operator in the namespace's environment who may change it (#366): the protection control is shown. */
   canProtect: boolean;
@@ -466,7 +466,7 @@ function Detail({ row, config, catalog, canChange, canSize, canProtect, onOpen }
           <Small>{`GET /api/v1/clusters/${row.clusterId}/namespaces/${row.name}/quota · ETag ${etag ?? "—"} · ResourceQuota and LimitRange for tier ${row.tier ?? "—"} live in the namespace folder in Git.`}</Small>
         </Panel>
       </GridItem>
-      {canChange && (
+      {(canChange || canSize) && (
         <GridItem md={12} lg={6}>
           <Panel title={`Change quota · ${row.name}`} pill={<Pill>{`${row.env ?? "—"} · ${row.clusterId}`}</Pill>}>
             {row.openRequest ? (
@@ -479,7 +479,7 @@ function Detail({ row, config, catalog, canChange, canSize, canProtect, onOpen }
             ) : etag === null ? (
               quota.state === "loading" ? <span role="status">Loading the quota…</span> : null
             ) : (
-              <ChangeForm row={row} etag={etag} config={config} catalog={catalog} canSize={canSize} reread={reread} />
+              <ChangeForm row={row} etag={etag} config={config} catalog={catalog} canChange={canChange} canSize={canSize} reread={reread} />
             )}
           </Panel>
         </GridItem>
@@ -554,9 +554,10 @@ function sentOf(r: ChangeRequest): { title: string; text: string } {
   };
 }
 
-function ChangeForm({ row, etag, config, catalog, canSize, reread }: { row: QuotaRow; etag: string; config: TabProps["config"]; catalog: TierCatalog | null; canSize: boolean; reread: () => void }) {
+function ChangeForm({ row, etag, config, catalog, canChange, canSize, reread }: { row: QuotaRow; etag: string; config: TabProps["config"]; catalog: TierCatalog | null; canChange: boolean; canSize: boolean; reread: () => void }) {
   const env = row.env ?? "";
-  const tiers = tiersOf(catalog, row.env).filter((t) => canSize || !t.custom);
+  // Each choice is one write: a named tier is the namespace's PATCH (namespaces:write), custom sizes the quota's (quotas:write).
+  const tiers = tiersOf(catalog, row.env).filter((t) => (t.custom ? canSize : canChange));
   const bounds = boundsOf(catalog, row.env);
   const current = sizesOf(row);
   const [size, setSize] = useState(row.tier ?? "");
@@ -576,18 +577,21 @@ function ChangeForm({ row, etag, config, catalog, canSize, reread }: { row: Quot
   const plan = usePatchPlan(planned);
   const submit = useSubmitPatch();
 
-  const custom = size === CUSTOM;
-  const named = tiers.find((t) => t.name === size && !t.custom);
+  // The choice in force is always one that is offered: the namespace's own tier when the caller may choose it, else the first.
+  const selected = tiers.find((t) => t.name === size) ?? tiers[0];
+  const custom = selected?.custom === true;
+  const named = custom ? undefined : selected;
   const newCpu = custom ? parseFloat(cpuRaw) : named?.cpu ?? NaN;
   const newMem = custom ? parseFloat(memRaw) : named?.memory ?? NaN;
   const newPods = custom ? current.pods[1] : named?.pods ?? null;
-  const same = newCpu === current.cpu[1] && newMem === current.memory[1] && newPods === current.pods[1];
+  // A named tier other than the namespace's is a change at equal sizes too: the move from custom drops its overrides (D2).
+  const same = (custom || named?.name === row.tier) && newCpu === current.cpu[1] && newMem === current.memory[1] && newPods === current.pods[1];
   // A tier is the namespace's PATCH; custom sizes are the PATCH of its quota (story #22), a merge patch over the values that Git
   // holds, so pods keeps its value. The API puts the namespace on the tier that the sizes equal, else on custom.
   const change: PlannedChange = custom
     ? { clusterId: row.clusterId, ns: row.name, etag, target: "quota",
         body: { hard: { "requests.cpu": cpuRaw.trim(), "requests.memory": `${memRaw.trim()}Gi` }, justification: why || null } }
-    : { clusterId: row.clusterId, ns: row.name, etag, body: { tier: size, justification: why || null } };
+    : { clusterId: row.clusterId, ns: row.name, etag, body: { tier: named?.name, justification: why || null } };
   const body = change.body;
   // The key's fingerprint is the request: where and the body. If-Match is its precondition, so the same body sent again on
   // a newer etag keeps its key, as the API's replay compares the body only (cmapi/src/cmapi/plugins/namespaces/router.py).
@@ -636,7 +640,7 @@ function ChangeForm({ row, etag, config, catalog, canSize, reread }: { row: Quot
   const sizes: Choice[] = tiers.map((t) => ({
     label: t.name,
     sub: t.custom ? "set cpu and memory" : `${t.cpuText} cores · ${t.memoryText}${t.name === row.tier ? " · current" : ""}`,
-    on: t.name === size,
+    on: t.name === selected?.name,
     pick: () => edit(setSize)(t.name)
   }));
   if (!tiers.length) return <Empty>{`The catalog has no tier for ${env || "this namespace's environment"}.`}</Empty>;

@@ -20,6 +20,7 @@ from cmapi.core.pipeline import folder_etag, metadata_of, namespace_doc, require
 from cmapi.core.rejections import record_warned, refusals
 from cmapi.core.render.manifests import folder
 from cmapi.core.views import request_view
+from cmapi.plugins.namespaces.reads import require_read
 from cmapi.plugins.namespaces.state import sync_view
 from cmapi.routers import (ClusterId, DryRun, NamespaceName, caller, ctx, delete_idempotency_key, idempotency_key, if_match,
                            require, team_request)
@@ -84,7 +85,15 @@ def _idem(key: str | None, dry_run: bool) -> str | None:
     return key
 
 
-def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any]) -> dict | None:
+def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any],
+            permission: str | None = None) -> dict | None:
+    """The caller's request for this Idempotency-Key as it is now, or None when the key is new.
+
+    `permission` is the route's, checked in the request's environment before anything of the request is answered. A replay
+    returns the request's current state (its events, approvals and pull request since the first answer), and the plan that
+    checks the permission of a first call never runs for it. So a caller whose roles no longer grant the write there gets the
+    403 of a first call, not the request (review of #908, H2). change_write sends it. Without it nothing is checked here:
+    _submit's recovery follows a plan that has just checked it."""
     if key is None:
         return None
     with c.db.session() as s:
@@ -92,6 +101,8 @@ def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any])
         row = repo.by_idempotency(who.sub, key)
         if row is None:
             return None
+        if permission:
+            c.cfg.roles.require(who, permission, row.env)
         if row.idempotency_fingerprint != fingerprint(body):
             raise Problem.conflict("idempotency-replay", "Idempotency-Key was used for a different request",
                                    requestId=row.request_id)
@@ -191,9 +202,7 @@ def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemo
     namespaces; `limit` caps the answer. `total` counts every match before the cap, and `facets.mnemonics` the
     namespaces of each mnemonic. Each item's `sync` is `pending` when a request holds it and `unknown` otherwise: the
     list reads no Git, so it compares nothing. With none of the three parameters the list is every namespace by name."""
-    st = c.registry.get(cluster_id)
-    if st.policy:
-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
+    require_read(c, who, cluster_id)
     cache = c.registry.cache(cluster_id)
     live_fresh = not cache.kind_stale("Namespace")[0]
     with c.db.session() as s:
@@ -233,8 +242,7 @@ def get_namespace(cluster_id: ClusterId, ns: NamespaceName, response: Response, 
     `drift` when a governed, extra or operator-only key differs (each in `driftedKeys`), `in-sync` when none does, and
     `unknown` when the cluster's watch is not fresh."""
     st = c.registry.get(cluster_id)
-    if st.policy:
-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
+    require_read(c, who, cluster_id)
     files, _ = c.pipeline._read_folder(cluster_id, ns)
     live, live_fresh = _live_namespace(c, cluster_id, ns)
     if not files and live is None:
@@ -394,7 +402,7 @@ def change_write(c: AppContext, who: Identity, cluster_id: str, raw: dict[str, A
     plan is recorded under (the reason, else "update")."""
     body = fingerprinted or raw
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, body)
+    replay = _replay(c, who, key, body, permission)
     if replay:
         require_if_match(etag, "change")              # a replay needs If-Match too (#495)
         return replay

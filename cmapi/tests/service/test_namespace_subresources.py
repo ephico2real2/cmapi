@@ -314,3 +314,165 @@ def test_each_read_needs_objects_read_and_a_namespace(world, path):
     assert missing.status_code == 404 and missing.json()["code"] == "object-not-found", missing.text
     assert client.get(f"{ONE}/{path}").status_code == 401
     assert client.get(f"{ONE}/{path}", headers=auth(keys, "vic", **VIEWER)).status_code == 200
+
+
+@pytest.mark.parametrize("path", [ONE, URL, *(f"{ONE}/{sub}" for sub in ("quota", "limitrange", "metadata", "expiration"))])
+def test_an_import_without_an_environment_requires_unrestricted_read(world, path):
+    from cmapi.core.authz import RolePolicy
+
+    client, ctx, _, _, _, keys = world
+    created(world)
+    ctx.cfg.roles = RolePolicy({"roles": {"dev-only": {"permissions": ["objects:read"], "environments": ["dev"]}}})
+    ctx.registry.get("CRC").policy = None
+    response = client.get(path, headers=auth(keys, "dev", roles=["dev-only"]))
+    assert response.status_code == 403 and response.json()["code"] == "environment-forbidden"
+    assert client.get(path, headers=auth(keys, "ola", **OLA)).status_code == 200
+
+
+def test_replaying_a_quota_request_checks_todays_environment_grant(world):
+    from cmapi.core.authz import RolePolicy
+
+    client, ctx, _, _, _, keys = world
+    etag = created(world)
+    headers = {**auth(keys, "ola", **OLA), "If-Match": f'"{etag}"'}
+    assert client.put(f"{ONE}/quota", json={"hard": MEDIUM}, headers=headers).status_code == 202
+    ctx.cfg.roles = RolePolicy({"roles": {"cmapi-requester": {"environments": ["rnd"]}}})
+    response = client.put(f"{ONE}/quota", json={"hard": MEDIUM}, headers=headers)
+    assert response.status_code == 403 and response.json()["code"] == "environment-forbidden"
+
+
+@pytest.mark.parametrize("keep_own", [False, True])
+@pytest.mark.parametrize("method", ["PUT", "PATCH"])
+def test_sizing_with_several_quotas_refuses_before_normalising(world, method, keep_own):
+    from test_multidoc_quota_250 import COMPUTE, EXTRA, one_file
+
+    created(world)
+    one_file(world, [EXTRA] if keep_own else [COMPUTE, EXTRA], keep_own=keep_own)
+    tag = get(world, "quota").json()["etag"]
+    r = write(world, method, "quota", {"hard": SMALL if method == "PUT" else {"pods": SMALL["pods"]}}, tag)
+    assert r.status_code == 409 and r.json()["code"] == "several-resource-quotas"
+
+
+def test_sizing_a_lone_adopted_quota_can_restore_the_current_named_tier(world):
+    from test_multidoc_quota_250 import COMPUTE, one_file
+
+    created(world)
+    one_file(world, [COMPUTE], keep_own=False)
+    tag = get(world, "quota").json()["etag"]
+    r = write(world, "PUT", "quota", {"hard": SMALL}, tag)
+    assert r.status_code == 200, r.text
+    hard = rendered(r.json(), RQ)["spec"]["hard"]
+    assert {k: hard[k] for k in SMALL} == SMALL
+
+
+def test_empty_limits_put_requires_custom_tier(world):
+    tag = created(world)
+    r = write(world, "PUT", "limitrange", {"limitRange": {}}, tag)
+    assert r.status_code == 422 and r.json()["errors"][0]["code"] == "limits-with-named-tier"
+
+
+def test_quota_sizing_preserves_approved_limits_when_the_quota_is_missing(world):
+    _, _, git, _, _, _ = world
+    created(world, {**NS, "tier": "custom", "quota": SIZES, "limitRange": LIMITS})
+    del git.branches["main"][f"clusters/CRC/namespaces/{NAME}/{RQ}"]
+    git._sha("main")
+    r = write(world, "PUT", "quota", {"hard": SMALL}, get(world, "quota").json()["etag"])
+    assert r.status_code == 200, r.text
+    assert all("/limitrange-" not in path for path in r.json()["changes"])
+
+
+def test_equal_metadata_cannot_open_a_quota_only_rerender(world):
+    _, _, git, _, _, _ = world
+    created(world)
+    tree = git.branches["main"]
+    path = f"clusters/CRC/namespaces/{NAME}/{RQ}"
+    rq = yaml.safe_load(tree[path])
+    rq["spec"]["hard"]["requests.cpu"] = "6"
+    tree[path] = yaml.safe_dump(rq)
+    git._sha("main")
+    tag = get(world, "metadata").json()["etag"]
+    r = write(world, "PATCH", "metadata", {"labels": {"cmapi.net/team": "payments"}}, tag)
+    assert r.status_code == 422 and r.json()["code"] == "no-change"
+
+
+def test_sizing_to_a_named_tier_keeps_its_tier_change_approval(world):
+    from cmapi.core.expression import Expression
+
+    _, ctx, _, _, _, _ = world
+    tag = created(world)
+    ctx.cfg.approvals.thresholds.append((Expression('tierChange == "up"'), {"add": 1, "group": "approver-platform"}))
+    r = write(world, "PUT", "quota", {"hard": MEDIUM}, tag, dry_run=False)
+    assert r.status_code == 202, r.text
+    assert r.json()["status"] == "pending_approval"
+    assert any('tierChange' in reason for reason in r.json()["approval"]["reasons"])
+
+
+@pytest.mark.parametrize("cpu", [{"cpu": "4"}, {"cpu": "4", "requests.cpu": "8"}])
+def test_a_pods_patch_preserves_the_binding_cpu_in_git(world, cpu):
+    from test_multidoc_quota_250 import one_file, quota
+
+    created(world)
+    one_file(world, [quota("compute", {**cpu, "requests.memory": "16Gi", "pods": "50"})], keep_own=False)
+    tag = get(world, "quota").json()["etag"]
+    r = write(world, "PATCH", "quota", {"hard": {"pods": "60"}}, tag)
+    assert r.status_code == 200, r.text
+    hard = rendered(r.json(), RQ)["spec"]["hard"]
+    assert hard["requests.cpu"] == "4" and hard["pods"] == "60"
+
+
+def outdated(world) -> str:
+    """The namespace with a quota that the catalog has outgrown: Git holds 6 cores where tier small now gives 8, so the next
+    plan renders the tier again and raises it (#710). The namespace's etag."""
+    _, _, git, _, _, _ = world
+    created(world)
+    path = f"clusters/CRC/namespaces/{NAME}/{RQ}"
+    rq = yaml.safe_load(git.branches["main"][path])
+    rq["spec"]["hard"]["requests.cpu"] = "6"
+    git.branches["main"][path] = yaml.safe_dump(rq)
+    git._sha("main")
+    return get(world, "metadata").json()["etag"]
+
+
+def needs_a_person(ctx) -> None:
+    """A change needs one approver in the cluster's environment, as in qa, uat and prod of the reference rules."""
+    ctx.cfg.approvals.environments[ctx.registry.get("CRC").environment]["change"] = 1
+
+
+TEAM_KEY = {"labels": {"app.ephico2real.com/component": "api"}}
+
+
+def test_a_metadata_change_that_renders_the_tier_again_is_approved_as_a_quota_change(world):
+    """docs/02, "Changing a tier": "the approval rules apply as for any quota change". The reference team-metadata policy
+    auto-approves team keys in every environment; it must not approve the quota that the same plan raises."""
+    _, ctx, _, _, _, _ = world
+    tag = outdated(world)
+    needs_a_person(ctx)
+    r = write(world, "PATCH", "metadata", TEAM_KEY, tag)
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert rendered(plan, RQ)["spec"]["hard"]["requests.cpu"] == "8" and any(p.endswith(RQ) for p in plan["changes"])
+    approval = plan["approval"]
+    assert approval["auto"] is None and approval["autoFallback"] == "warnings", approval
+    assert sum(slot["count"] for slot in approval["slots"]) == 1, approval
+    assert [f["severity"] for f in plan["findings"] if f["rule"] == "objects_rendered_again"] == ["warning"], plan["findings"]
+
+
+def test_a_team_key_change_alone_is_still_approved_by_the_metadata_policy(world):
+    """The other side of the guard: with the tier up to date the plan changes namespace.yaml only, and team-metadata decides."""
+    _, ctx, _, _, _, _ = world
+    tag = created(world)
+    needs_a_person(ctx)
+    r = write(world, "PATCH", "metadata", TEAM_KEY, tag)
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    assert list(plan["changes"]) == [f"clusters/CRC/namespaces/{NAME}/namespace.yaml"], plan["changes"]
+    assert plan["findings"] == [] and plan["approval"]["auto"] == "auto:team-metadata", plan["approval"]
+
+
+def test_a_null_map_in_a_metadata_patch_is_a_map_left_out(world):
+    """The contract's own example of MetadataPatch sends `annotations: null` for "no annotations in this patch", as the
+    namespace PATCH always read it: it must not come to mean the removal of every annotation."""
+    tag = created(world)
+    r = write(world, "PATCH", "metadata", {**TEAM_KEY, "annotations": None}, tag)
+    assert r.status_code == 200, r.text
+    assert r.json()["metadataDiff"]["annotations"] == {}, r.json()["metadataDiff"]

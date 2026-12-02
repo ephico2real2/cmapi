@@ -444,3 +444,9 @@ def test_the_requester_a_rebuilt_commit_names_cannot_decide_it(rules):
             verb(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
         assert e.value.code == "self-approval" and "rebuilt from Git" in e.value.detail
     assert led.approve(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
+
+
+def test_team_metadata_policy_requires_fresh_capacity(rules):
+    request = facts(plugin="metadata", action="update", keyClasses=["team"], capacityFresh=False)
+    result = rules.decide(request)
+    assert result.auto is None and result.auto_fallback == "capacity"

@@ -1572,17 +1572,21 @@ class MetadataKeys:
         annotation of the same key stays (#378). existing: the namespace is in Git already, so this is a change of it."""
         changed: set[str] = set()
         sensitive: set[str] = set()
+        removable = False
         for kind, b, a in (("label", before, after), ("annotation", before_annotations or {}, after_annotations or {})):
             moved = {k for k in set(b) | set(a) if b.get(k) != a.get(k)}
             changed |= moved
+            # A key that no rule admits in this kind or spelling (x-cmapi-edit `removable`): classify, which reads no kind
+            # here, can call it team, and a policy for team keys must not cover its removal (review of #908, H3).
+            removable = removable or any(self.edit_rule(kind, key).get("removable") for key in moved)
             for key in moved & self.sensitive:
                 # A value that Git held changes or goes. On an existing namespace, adding a required or extra key counts
                 # too (#481, design section 3); the first value of a create (every create sets cmapi.net/team) and the
                 # first protection of an operator-only key (#366) do not.
                 if key in b or (existing and self.classify(key, kind) in ("governed", "team")):
                     sensitive.add(key)
-        return {"keyClasses": sorted({self.classify(k) for k in changed}),
-                "sensitiveKeyChanged": bool(sensitive)}
+        classes = {self.classify(k) for k in changed} | ({"disallowed"} if removable else set())
+        return {"keyClasses": sorted(classes), "sensitiveKeyChanged": bool(sensitive)}
 
     def ordered(self, items: Mapping[str, str]) -> dict[str, str]:
         """Render order: system keys first, then governed, then the rest; each group sorted."""

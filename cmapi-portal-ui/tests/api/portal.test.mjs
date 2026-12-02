@@ -2492,6 +2492,41 @@ try {
     await context.close();
   });
 
+  await check("Quota controls use the two write grants in the namespace's environment", async () => {
+    // A named tier is the namespace's PATCH (namespaces:write) and custom sizes the quota's (quotas:write): a grant held only
+    // in another environment offers nothing here (docs/14, "environments"; review of #908, M6).
+    for (const quotaOnly of [false, true]) {
+      const row = { ...target, tier: "custom" };
+      const { context, page } = await quotaFresh({ quotas: [row] });
+      const me = SAMPLES.operations.core_me.response.body;
+      const read = ["objects:read", "clusters:read"];
+      const roles = [
+        { role: "local", permissions: [...read, quotaOnly ? "quotas:write" : "namespaces:write"], environments: [row.env] },
+        { role: "elsewhere", permissions: [quotaOnly ? "namespaces:write" : "quotas:write"], environments: ["rnd"] }
+      ];
+      api.state.answers.push({ route: "GET /api/v1/me", status: 200,
+        body: { ...me, access: { roles, permissions: [...read, "quotas:write", "namespaces:write"] } } });
+      await manage(page, row);
+      const choices = changeCard(page).getByRole("group", { name: "New size" });
+      await choices.waitFor();
+      assert.equal(await choices.getByRole("button", { name: /^custom/ }).count(), Number(quotaOnly));
+      assert.equal(await choices.getByRole("button", { name: /^medium/ }).count(), Number(!quotaOnly));
+      assert.equal(await changeCard(page).getByLabel("requests.cpu (cores)").count(), Number(quotaOnly));
+      await context.close();
+    }
+  });
+
+  await check("An explicit named tier move can drop overrides even at the same size", async () => {
+    // D2: a custom namespace whose sizes equal a named tier moves to it with the namespace PATCH and `tier` (review of #908, M8).
+    const row = { ...target, tier: "custom" };
+    const { page, context } = await quotaFresh({ quotas: [row] });
+    await manage(page, row);
+    const plan = page.waitForRequest((req) => req.method() === "PATCH" && req.url().includes("?dryRun=true"));
+    await planOf(page, "small");
+    assert.deepEqual((await plan).postDataJSON(), { tier: "small", justification: null });
+    await context.close();
+  });
+
   await check("12 Quotas change: custom sizes within the catalog's bounds; a lock opens its request; a viewer has no change form", async () => {
     {
       const { context, page, errors } = await quotaFresh();

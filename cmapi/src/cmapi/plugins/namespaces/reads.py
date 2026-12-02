@@ -44,14 +44,27 @@ class NamespaceRead:
         return self.cache is not None and not self.cache.kind_stale(kind)[0]
 
 
+def require_read(c: AppContext, who: Identity, cluster_id: str) -> None:
+    """objects:read where the cluster is: in its environment. A cluster that is imported with no clusters.yaml entry has no
+    environment, so no role that is limited to environments covers it, and only an unlimited one reads its namespaces, as
+    POST /api/v1/clusters/{id}:probe decides for it (routers/me.py). Before, such a cluster skipped the check, and a role
+    limited to dev read its live objects and its folder in Git (review of #908, H1)."""
+    env = c.registry.get(cluster_id).environment
+    if env is not None:
+        c.cfg.roles.require(who, "objects:read", env)
+    elif not c.cfg.roles.allowed(who, "objects:read", ""):
+        raise Problem.forbidden(f"{cluster_id} has no clusters.yaml entry, so it is in no environment: your roles grant "
+                                "objects:read only in some environments, and only a role that is not limited reads it",
+                                code="environment-forbidden")
+
+
 def read_namespace(c: AppContext, who: Identity, cluster_id: str, ns: str) -> NamespaceRead:
     """The namespace from Git and the cluster, after the caller's objects:read in the cluster's environment (the route's
     permission, checked there as GET .../namespaces/{ns} checks it). Git answers 502 git-unavailable, or 409 folder-not-utf8 or
     folder-not-yaml for a folder that no plan could read either (Pipeline.read_folder)."""
     st = c.registry.get(cluster_id)
     env = st.policy.environment if st.policy else None
-    if st.policy:
-        c.cfg.roles.require(who, "objects:read", env)
+    require_read(c, who, cluster_id)
     files, _ = c.pipeline.read_folder(cluster_id, ns)
     try:
         cache: WatchCache | None = c.registry.cache(cluster_id)
