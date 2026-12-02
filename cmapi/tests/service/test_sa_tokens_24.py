@@ -435,13 +435,18 @@ def test_the_real_client_sends_the_spec_and_reads_the_answer(issuing):
         return httpx.Response(201, json={"kind": "TokenRequest", "spec": {**spec, "audiences": spec.get("audiences", [API_SERVER_AUDIENCE])},
                                          "status": {"token": PLACEHOLDER, "expirationTimestamp": expires}})
 
-    real = KubeClient(CLUSTER, "https://fake.cluster:6443", ISSUER_CREDENTIAL)
-    real._client.close()
-    real._client = httpx.Client(base_url="https://fake.cluster:6443", headers=real._client.headers,
-                                transport=httpx.MockTransport(cluster))
-    install_issuer(ctx, real)
+    def real() -> KubeClient:
+        # The route closes its issuer client after each call, as it must: each call gets a new one, as from the registry.
+        made = KubeClient(CLUSTER, "https://fake.cluster:6443", ISSUER_CREDENTIAL)
+        made._client.close()
+        made._client = httpx.Client(base_url="https://fake.cluster:6443", headers=made._client.headers,
+                                    transport=httpx.MockTransport(cluster))
+        return made
+
+    install_issuer(ctx, real())
     r = client.post(URL, json={"expirationSeconds": 900}, headers=headers(keys))
     assert r.status_code == 200 and r.json()["token"] == PLACEHOLDER and r.json()["audiences"] == [API_SERVER_AUDIENCE], r.text
+    install_issuer(ctx, real())
     r = client.post(URL, json={"audiences": ["ci"]}, headers=headers(keys))
     assert r.status_code == 200 and r.json()["audiences"] == ["ci"], r.text
     assert sent == [{"expirationSeconds": 900}, {"expirationSeconds": 3600, "audiences": ["ci"]}]
