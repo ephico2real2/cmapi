@@ -1,10 +1,87 @@
 # cmapi: handover and resume
 
-**Resume here.** This top section is the current state, written by the coordinator on 2026-11-24. It supersedes
+**Resume here.** This top section is the current state, written by the coordinator on 2026-12-02. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## Resume here: 2026-11-25, 00:55Z
+## Resume here: 2026-12-02, 06:30Z
+
+The coordinator (Opus 5.5) wrote this section from `gh`, `git`, the review records and the owner's answers of 2026-12-01. It supersedes the 2026-11-25 00:55Z section below. Every path under `workbench/` is `/Users/olasumbo/gitRepos/workbench/cmapi/`.
+
+### 1. Where it stands
+
+| Item | State |
+|---|---|
+| `main` | `be723fab` (PR #830, merged 2026-12-02T06:26:44Z). One open PR: #793 (`fix(git): skip commit statuses for state-only PR reads`), not part of this work |
+| CRC | Runs `0030e34` (OB1 run 48b, 2026-12-01 16:25Z to 16:38Z; `workbench/ob1-run48/resume.md`). Migration `0012` is applied. Main is ahead by the 20 PRs of the tracker's table and **three migrations: 0013 (operations), 0014 (approval decision), 0015 (webhook deliveries)**. CRC needs a deploy with them: run 49. The Route fault of run 48a (#770, the shared OpenShift router's reload) is open and Blocked |
+| Stories | **8 of 17 closed:** #13, #14, #17, #20 (2026-11-25 and 26), #21, #22 (2026-11-27), #18 (2026-12-01, owner approval) and #19 (2026-12-02, owner approval; proof comment 7329132777 on main `290e7f26`, CI 46763751234) |
+| Open stories | See section 2 |
+| Reviewers | Codex (gpt-6.2-astra, xhigh) is reviewer 1. Fable 5.2 is available again (the owner, 2026-11-30) and is reviewer 2 on security, write-path and delivery PRs; a separate Opus 5.5 at high was reviewer 2 on #795 and #821. `CLAUDE.md` "Who does what" says so since the records PR of 2026-12-02 |
+| Owner decisions of 2026-12-01 | Nine, in `workbench/decisions/2026-12-01-owner-answers.md`: (1) one throwaway live request on CRC (run 48); (2) #60: GitHub Actions runs the checks; (3) B4 of #753: always read live; (4) F7: informational only; (5) #227: stay free, accept the risk; (6) one delete of the router pod; (7) #18 closed; (8) #789: `identity.clientOwners`; (9) #19 closed |
+| Accepted lab risks | #60 (last part) and #764 (a request PR can rewrite the config repository's workflow): the owner chose "Stay free, accept the risk" on #227, so cmapi-cluster-configs has no branch protection |
+| Open High defects | #764 (accepted risk), #770 (CRC router, Blocked), **#834** (a merge whose reply is lost strands an applied request in `merge_failed` while main holds the change; In-Progress, with #836 and #838 in one PR) |
+| Open Medium defects | #797 (next_id after a restore), #836, #838, #841 (bot role, owner decision 2026-12-02: a separate bot role; the greater permission supersedes), #668. In progress on 2026-12-02: #797, #834+#836+#838, #841, and #840 part 1 (`approver=me` lists only what the caller can decide). #835 is Low: ruled from docs/01:258 (comment on #835) |
+| Backlog | 25 Low issues, batched (the tracker's table lists them). Every open issue has one work tag (the register's "must be 0" row is 0) |
+
+### 2. What is open, per story
+
+The drafter did not re-audit stories that today's PRs did not touch. Their lines come from the audit of 2026-11-25 (`workbench/story-audit/audit.md`) and are marked.
+
+| Story | What is open |
+|---|---|
+| #15 Cluster imports and live reads | Audit of 2026-11-25: "needs a CRC proof". Not re-audited |
+| #16 Operational telemetry and KPIs | Audit of 2026-11-25: "needs build work". CRC cluster and user-workload monitoring are on again (2026-11-26). Not re-audited |
+| #23, #24 ServiceAccounts, token issuance; #29 rightsizing | Not started (audit of 2026-11-25) |
+| #25 Expiration and controlled deletion | The daily `expire_check` merged in #699 (2026-11-26). Open: a real write to prove its notices (tracker, questions for the owner). Not re-audited |
+| **#26 Adoption, policy visibility and recoverable operations** | Criterion 1 (adoption): built (#733, #742, #750, #760); proven by tests, and by dry runs on CRC in run 46 (`cmapi-adopt-demo`); no real adoption has run on CRC. Criterion 2 (policies): built under #302 and #384; the proof is to be cited. Criterion 3 (operations), first slice built: #774 (engine, API, tiers-rerender, rebuild-verify), #795 (preflight), #802 and #822 (reconcile). **Not built: #761 (`POST /api/v1/admin/clusters:propose`) and #765 (smoke-test); the Argo Workflows and Tekton adapters; adoption-sweep and bulk-migrate templates.** The proof draft is `workbench/asbuilt-1202/story-26.md` |
+| #27 Reports and notifications, #28 Releases, SDK and readiness | Audit of 2026-11-25: "needs build work". Not re-audited |
+
+### 3. How a change ships now (practised 2026-12-01 and 2026-12-02)
+
+The loop of `CLAUDE.md` ("How to build") as the coordinator ran it for #769 to #832. The folder of each review is `workbench/review-<PR>/`.
+
+1. **One issue, one branch from `main`, one PR whose body starts `Closes #N` or `Part of #N`.** The implementer (Opus 5.5 at high) writes every commit, in a worktree. The PR body says who wrote what.
+2. **A pristine head.** The coordinator makes `review-<PR>/head/` with `git archive` of the PR head, read-only. `export/` is the copy the reviewers may change. `final.diff` is always made against `head/` (records-pr-todo, 2026-12-01).
+3. **Reviewer 1: Codex.** It reads `BRIEF.md`, writes `codex-report.md` and `codex-fix.diff` (the full code of the fix and its test for each finding). Its sandbox refused `sysctl`, so the records say it ran no test on #763, #783, #802, #805, #807, #809, #811, #812, #813, #815 and #818. The tests run on the Mac against PostgreSQL 16.
+4. **Reviewer 2: Fable 5.2, or a separate Opus 5.5 at high.** It checks each of reviewer 1's snippets against the design and the code, writes `r2-report.md` and `final.diff`, and runs the tests on its own tree (`r2/`), one file at a time. It also reports what reviewer 1 missed.
+5. **The coordinator reads every production hunk of `final.diff`.** It applies it on the PR branch with `patch -p1 -F0` and compares the files with reviewer 2's tested tree with `cmp`. The records say "the N files byte-identical to reviewer 2's tree (`cmp`)". A fix that does not apply goes back to reviewer 2.
+6. **Targeted tests, one file at a time**, in the coordinator's own PostgreSQL database. `scripts/doc-citations.py --check` must show 0 problems. The full suite is CI's.
+7. **Merge `origin/main` into the branch** (never a force-push), then `merge-on-green.sh PR HEAD_SHA WORKTREE [SCRATCH...]`. It waits for every CI run on the head, re-runs a failed run once, merges with `gh pr merge --merge --match-head-commit`, and removes the worktree and scratch only when GitHub reports the PR as MERGED.
+8. **One reviewer for a small fix.** #773 and #784 had reviewer 1 only: about 20 lines of code, or tests only, and no security, auth, token, crypto, supply-chain, image-build or migration code. #805 was called small in its PR body, and reviewer 2 still ran (its record has both).
+
+Rules learned on the way (records-pr-todo, 2026-12-01 and 2026-12-02):
+- A brief says that a refused command is a permission or sandbox denial. A tool that cannot serve a path (tokensave outside its index) is not one: Codex stopped on PR #810 for that.
+- A reviewer brief copied from another PR by `sed`: check that the test list was replaced. The R2 briefs of #822 and #826 first named #812's tests. Write each brief's test list by hand.
+- Give each agent its own database and its own outputs folder (2026-11-23 and 2026-11-24 lessons).
+
+### 4. The citation merge procedure
+
+Every PR that touches `approvals.py`, `pipeline.py` or `registry.py` conflicts in `docs/14`, `docs/21` and `citations.lock.json` on line numbers only (#771, #772 and #774 three times, 2026-12-01). The procedure that worked on #785 (records-pr-todo):
+
+1. Take the union of both sides' `citations.lock.json`, ours over theirs.
+2. Run `scripts/doc-citations.py --relocate`.
+3. Run `scripts/doc-citations.py --check`. It must show only "which no document cites" (stale entries).
+4. Run `scripts/doc-citations.py --write` **as its own step**. It drops the stale entries.
+5. Compare the span of each moved citation by eye.
+
+The rule from the #771 slip (2026-12-01): `--write` runs only after the check shows nothing but "which no document cites", or after each "changed" citation was read and fixed. The slip: `--write` chained after a `--check` that reported two "changed: the cited code is not in the file any more" problems recorded them unread. One was still right (`main.py:204-208`); one was wrong (`docs/14:316`, `pipeline.py:288`, should be 298) and was corrected by hand. A Low tooling issue (a merge driver, or a CI step that relocates) is to be filed: not verified that it exists.
+
+### 5. The owner's standing items
+
+1. **Actions: Read on the `cmapi-git-bot` token (PR #769).** The worker now reads CI from the config repository's Actions (`GET /repos/{o}/{r}/actions/runs` and `.../jobs`). A fine-grained token needs the permission **Actions: Read**, and it needs **Commit statuses: Read and write** to post `cmapi/check`. There is no "Checks" permission (the permissions page of GitHub's docs, read 2026-12-01). Without Actions: Read, every request fails at `pr_checks` with a 403 that is recorded on the request (docs/13, docs/19; the PR body of #769). **Do this before the next CRC deploy (run 49).** Nothing has run against GitHub with the bot's token.
+2. **The `cmapi-onboarding` consequence of #811 (PR #826).** A decision is a person's: `:approve` and `:reject` refuse a service client and an automation account (a role of `identity.automationRoles`) with 403 `person-required`. CRC's `identity.automationRoles` is `["cmapi-onboarding"]` (`deploy/manifests/environments/crc/20-config.yaml:28`). So an account that holds `cmapi-onboarding` and an approving group **cannot decide**, whatever its groups are. docs/01 lets the onboarding role go to people, directly or through the group `/cmapi/app-cmapi-rbac-onboarding`. The record of #811 says no test user of the LDAP sample holds both. Not verified: that no CRC user holds both. The owner decides, per instance, whether people who decide may also hold `cmapi-onboarding`; an instance whose people do names its own `identity.automationRoles` without it. A token with no `preferred_username` claim (a client without the `profile` scope) is refused too.
+3. **Other open owner items.** #227 is decided (stay free). The earlier questions of 2026-11-26 (#737 B1, #736 B-10, delete undo, a real write for #25's notices, #728) are not answered in the records read: not verified. #835 needed no owner decision: `synced` is the full-plan read (docs/01:258), ruled on the issue. New: whether rebuilt requests may skip the fresh approval by signing the bot's commits (#762, D1).
+
+### 6. Next, in order
+
+1. **#834 (High)**, then #836 and #838 (Medium, the same delivery states), in the loop above. An implementer holds them in one PR (branch `fix/834-836-merge-readback`).
+2. **Run 49 on CRC**, after the owner's item 1: deploy `be723fab` or later with migrations 0013 to 0015, and prove on the real cluster what only the Mac has shown: the webhook (needs the Secret `cmapi-git-webhook`, `deploy/secrets.sh --git-webhook`, and a webhook on the config repository that sends the events `routers/webhooks.py:112` names; no document I read says who sets it up: not verified), the Operations API, a reconcile after a real restore, `person-required`, and #769's CI read.
+3. **Story #26:** #761 and #765 (criterion 3), then the owner's approval with the proof comment.
+4. **The stories that need only a proof or build work** (#15, #16, #25, #27, #28): re-audit first.
+5. **Records:** the build tracker, this file and the register are current as of 2026-12-02 (the records PR of that day). Still to do: the docs/02 list, 14 sentences that no longer match the as-built (`workbench/cmapi/asbuilt-1202/docs02-asbuilt.md`), in the live Claude Doc first and then the export; the live doc refused this session's access.
+6. **Batched Low issues** (25), one PR when there is room (`CLAUDE.md`: never one PR per Low finding mid-session).
+
+## Resume here: 2026-11-25, 00:55Z (superseded by the section above)
 
 The coordinator (Opus 5.5) wrote this section from `gh`, `git`, the review folders and the story audit. It supersedes the
 2026-11-24 12:40Z section below. Every path under `workbench/` is `/Users/olasumbo/gitRepos/workbench/cmapi/`.

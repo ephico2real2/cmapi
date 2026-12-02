@@ -154,3 +154,10 @@ one reader), applied it with `patch -p1 -F0` and found the fourteen files byte-i
 | R2: docs/13 gave the wrong upgrade order | Fixed: API first, then the realm sync (the chart's post-upgrade order) |
 | R2: on existing realms the sync newly grants `svc-payments-ci` `namespaces:create` | Recorded here and in the PR body |
 | Low items | Filed as #854 |
+
+Merging main (with #846) into this branch: #846's `approver=me` tests modelled an automation account as one holding
+`cmapi-onboarding`. Under this PR the default automation role is `cmapi-automation`, so the coordinator changed those fixtures
+(`tests/core/test_approver_me_840.py:33`, `tests/service/test_approver_me_840.py:65,71`) to the bot role; their meaning is
+unchanged. On the merged tree: `test_bot_role_841.py` 14, `test_approver_me_840.py` 10 and `test_person_decides_811.py` 6 passed;
+core `test_identity_metadata`, `test_approvals`, `test_approver_me_840` and `test_render_listquery_config` 133 passed. The first of
+these runs started at load 17.8, above the gate of 16 (coordinator's slip); the reruns waited for it.

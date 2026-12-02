@@ -26051,7 +26051,7 @@
     },
     "/api/v1/requests": {
       "get": {
-        "description": "One page of requests in the environments where the caller may read requests, newest first.\n`approver=me` keeps only requests still waiting for an approval from one of the caller's groups.\n\n**Requires** `requests:read`.",
+        "description": "One page of requests in the environments where the caller may read requests, newest first.\n`approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now.\n\n**Requires** `requests:read`.",
         "operationId": "requests_list_requests",
         "parameters": [
           {
@@ -26097,7 +26097,7 @@
             }
           },
           {
-            "description": "With `me`, only the pending requests that still need an approval from one of the caller's groups. Any other value has no effect.",
+            "description": "With `me`, only the pending requests that `:approve` would take the caller's approval of now: the caller has requests:approve in the request's environment, is a person, has not approved it, is not its requester, its submitter or an owner of the client that filed it (unless the rule allows self-approval), and is in an approving group it still needs. Any other value has no effect.",
             "in": "query",
             "name": "approver",
             "required": false,
@@ -26110,7 +26110,7 @@
                   "type": "null"
                 }
               ],
-              "description": "With `me`, only the pending requests that still need an approval from one of the caller's groups. Any other value has no effect.",
+              "description": "With `me`, only the pending requests that `:approve` would take the caller's approval of now: the caller has requests:approve in the request's environment, is a person, has not approved it, is not its requester, its submitter or an owner of the client that filed it (unless the rule allows self-approval), and is in an approving group it still needs. Any other value has no effect.",
               "examples": [
                 "me"
               ],

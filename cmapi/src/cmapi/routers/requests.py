@@ -8,6 +8,7 @@ from fastapi import Depends, Query
 from starlette.convertors import StringConvertor, register_url_convertor
 
 from cmapi import __version__
+from cmapi.core.approvals import decider_refusal
 from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, utcnow
 from cmapi.core.docs import DocumentedRouter
@@ -43,8 +44,12 @@ def list_requests(
                                               "pr_open, applied, merge_failed, merged, awaiting_prune and sync_failed. `closed` gives all the others. "
                                               "Another value returns 422 `validation-failed`."),
         approver: str | None = Query(default=None, examples=["me"],
-                                     description="With `me`, only the pending requests that still need an approval from one of "
-                                                 "the caller's groups. Any other value has no effect."),
+                                     description="With `me`, only the pending requests that `:approve` would take the "
+                                                 "caller's approval of now: the caller has requests:approve in the request's "
+                                                 "environment, is a person, has not approved it, is not its requester, its "
+                                                 "submitter or an owner of the client that filed it (unless the rule allows "
+                                                 "self-approval), and is in an approving group it still needs. Any other value has "
+                                                 "no effect."),
         cluster_id: str | None = Query(default=None, alias="clusterId", examples=["CRC"],
                                        description="Only the requests for this cluster."),
         requested_by: str | None = Query(default=None, alias="requestedBy", examples=["cmapi.requester"],
@@ -55,7 +60,7 @@ def list_requests(
         cursor: Cursor = None,
         who: Identity = Depends(require("requests:read")), c: AppContext = Depends(ctx)) -> dict:
     """One page of requests in the environments where the caller may read requests, newest first.
-    `approver=me` keeps only requests still waiting for an approval from one of the caller's groups."""
+    `approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now."""
     if state not in (None, "open", "closed"):
         raise Problem.unprocessable("validation-failed", f"state is open or closed, not {state}")
     with c.db.session() as s:
@@ -64,8 +69,7 @@ def list_requests(
                          open_=None if state is None else state == "open")
         if approver == "me":
             automated = _automated(c, who)
-            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and not automated and who.named
-                    and _can_still_approve(repo, r, who)]
+            rows = [r for r in rows if r.status == S.PENDING_APPROVAL.value and _can_still_approve(c, repo, r, who, automated)]
         if q:
             t = q.lower()
             rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]
@@ -84,9 +88,16 @@ def _automated(c: AppContext, who: Identity) -> bool:
     return is_automated(who, automation_roles_of(c.pipeline.identity))
 
 
-def _can_still_approve(repo: RequestRepo, row: Any, who: Identity) -> bool:
+def _can_still_approve(c: AppContext, repo: RequestRepo, row: Any, who: Identity, automated: bool) -> bool:
+    """Whether :approve would take the caller's approval of this pending request now, asked with :approve's own checks and
+    nothing written (#840): its permission in the request's environment (the route's roles.require), then the ledger's
+    checks (ApprovalLedger.can_approve). The checks that read only the caller come first (decider_refusal), so a caller who
+    can decide nothing costs no read of the request's ledger."""
+    permitted = c.cfg.roles.allowed(who, "requests:approve", row.env)
+    if decider_refusal(who, "approve", permitted, automated) is not None:
+        return False
     ledger = repo.ledger(row)
-    return bool(ledger) and any(ledger.requirement.token_group(r["group"]) in who.groups for r in ledger.remaining())
+    return ledger is not None and ledger.can_approve(who, permitted=permitted, automated=automated)
 
 
 class RequestIdConvertor(StringConvertor):
