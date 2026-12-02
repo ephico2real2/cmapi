@@ -422,7 +422,7 @@ def test_the_document_keeps_what_each_route_declares(declared, spec):
         if name in ("HTTPValidationError", "ValidationError"):
             continue            # FastAPI's 422, which the problem validation-failed replaces (_document_validation_problem)
         for field, prop in (model.get("properties") or {}).items():
-            if name in ("NamespaceCreate", "NamespacePatch") and field in ("labels", "annotations"):
+            if name in ("NamespaceCreate", "NamespacePatch", "MetadataPatch", "MetadataPut") and field in ("labels", "annotations"):
                 continue        # the instance's metadata-keys.yaml writes these two (the next test)
             mine = spec["components"]["schemas"].get(name, {}).get("properties", {}).get(field, {})
             lost = [k for k, v in prop.items() if k not in ("examples", "description", "title") and mine.get(k) != v]

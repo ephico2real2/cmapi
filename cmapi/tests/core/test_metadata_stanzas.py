@@ -208,3 +208,16 @@ def test_a_held_value_that_breaks_its_rule_is_not_checked_again(keys):
     assert ("invalid_value", "company.net/mnemonic") in codes(
         keys.validate({"company.net/mnemonic": "xyw"}, {}, operator=False, sources=SOURCES, current_labels=current,
                       existing=True))
+
+
+def test_a_put_of_the_metadata_removes_only_the_keys_that_a_request_names(keys):
+    """PUT .../metadata (stories #22, #25; docs/02: "Replaces the whole governed and team set; keys left out are removed"): a
+    required or optional governed key and a team key that the PUT leaves out is removed (null). Kept: the keys that cmapi fills
+    in (name, app-environment) or that start the name (mnemonic), operator-only, system, reserved and adoption keys."""
+    git = {"name": "abc-rnd", "company.net/app-environment": "rnd", "company.net/mnemonic": "abc", "company.net/lob": "amgsst",
+           "company.net/cl": "1", "team.company.net/role": "api", "do-not-delete": "true", "cmapi.net/managed": "true",
+           "kubernetes.io/metadata.name": "abc-rnd", "company.net/provisioner": "cluster-configs"}
+    assert keys.put_removals("label", git, {"company.net/cl": "2"}) == {"company.net/lob": None, "team.company.net/role": None}
+    assert keys.put_removals("label", git, {"company.net/lob": "x", "company.net/cl": "1", "team.company.net/role": "api"}) == {}
+    annotations = {"company.net/app-environment": "rnd", **OPTIONAL}
+    assert keys.put_removals("annotation", annotations, {}) == {k: None for k in OPTIONAL}

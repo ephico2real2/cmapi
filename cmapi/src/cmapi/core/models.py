@@ -805,6 +805,234 @@ class ExpirationPage(Api):
                         examples=["2026-11-16"])
 
 
+# --------------------------------------------------------------------------- one namespace's sub-resources (stories #22, #25)
+# GET, PUT and PATCH of .../namespaces/{ns}/quota, /limitrange and /metadata, and GET .../expiration (docs/02, the endpoint
+# catalog). Each read gives the namespace's `etag`, the ETag of its folder in Git that a write sends as If-Match; each write
+# is a namespace change request (core/pipeline.py, plan_namespace).
+
+SIZES_EXAMPLE = {"requests.cpu": "4", "requests.memory": "8Gi", "pods": "20"}
+# A JSON Merge Patch of the limits (RFC 7396): a value sets an override, null removes it.
+LimitRangePatchValues = dict[str, dict[str, dict[str, str | None]]]
+MetadataOwner = Literal["system", "operator", "reserved", "governed", "team", "disallowed", "unmanaged"]
+
+
+class QuotaPut(RequestBody):
+    hard: dict[str, str] = Field(
+        description="Every sizable key of GET /api/v1/tiers (`sizable`) and no other, each a Kubernetes quantity. Values equal to "
+                    "a named tier of the namespace's environment move it to that tier; others put it on the custom tier, within "
+                    "its bounds and steps. A custom namespace with approved values beyond its tier stays custom. A key left "
+                    "out is 422 `custom-quota-required`, another key `quota-key-not-sizable`",
+        examples=[SIZES_EXAMPLE])
+    on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["More capacity for the batch"])
+
+
+class QuotaPatch(RequestBody):
+    hard: dict[str, str] = Field(
+        description="Sizable keys of GET /api/v1/tiers (`sizable`) to change, merged over the values of the quota that Git holds "
+                    "(JSON Merge Patch, RFC 7396). A key left out keeps its value. null is refused: every sizable key stays "
+                    "bounded. The result decides the tier as PUT does",
+        examples=[{"requests.cpu": "6"}])
+    on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["More capacity for the batch"])
+
+
+class LiveQuota(Api):
+    hard: dict[str, str] = Field(description="`spec.hard` of the object on the cluster", examples=[{"pods": "50",
+                                 "requests.cpu": "8", "requests.memory": "16Gi"}])
+    used: dict[str, str] = Field(description="`status.used` of the object on the cluster: what the pods request now, not what "
+                                             "they consume", examples=[{"pods": "3", "requests.cpu": "750m"}])
+    fresh: bool = Field(description="Whether the cluster's watch of ResourceQuotas is fresh; when false the values may be old",
+                        examples=[True])
+
+
+class QuotaObject(Api):
+    name: str = Field(description="The ResourceQuota's name", examples=["payments-dev-quota"])
+    hard: dict[str, str] = Field(description="Its `spec.hard` in Git", examples=[{"pods": "50", "requests.cpu": "8"}])
+    scoped: bool = Field(description="Whether it has `scopes` or a `scopeSelector`, so it bounds only some pods",
+                         examples=[False])
+
+
+class QuotaView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    env: str | None = Field(description="The cluster's environment", examples=["dev"])
+    tier: str | None = Field(description="The tier that Git's Namespace names (`cmapi.net/tier`)", examples=["small"])
+    custom: bool = Field(description="Whether that tier is the custom tier, whose sizable values the namespace's request set",
+                         examples=[False])
+    etag: str = Field(description="The namespace's entity tag, as GET .../namespaces/{ns} gives it: send it, quoted, as "
+                                  "If-Match on PUT or PATCH .../quota", examples=["3f9a1c0b7e2d4a68"])
+    sizable: list[str] = Field(description="The keys that PUT and PATCH .../quota take", examples=[["requests.cpu",
+                               "requests.memory", "pods"]])
+    resource_quota: str | None = Field(description="The ResourceQuota that a change of the quota acts on: `<ns>-quota`, or the "
+                                                   "only one in the folder. Null when Git holds none, or several and none of "
+                                                   "them is `<ns>-quota` (a change is then 409 `several-resource-quotas`)",
+                                       examples=["payments-dev-quota"])
+    resource_quotas: list[QuotaObject] = Field(description="Every ResourceQuota of the namespace's folder in Git, by name: "
+                                                          "cmapi's and any that an adoption kept as it was (#251)")
+    hard: dict[str, str] = Field(description="`spec.hard` of that ResourceQuota in Git: the desired values. Empty when there is "
+                                             "none", examples=[{"pods": "50", "requests.cpu": "8", "requests.memory": "16Gi"}])
+    beyond_tier: list[str] = Field(description="The keys of that ResourceQuota that an approved request set beyond the tier "
+                                               "(`cmapi.net/beyond-tier`)", examples=[[]])
+    tier_hash: str | None = Field(description="The catalog hash that the ResourceQuota was rendered from (`cmapi.net/tier-hash`)",
+                                  examples=["dec3e603bf8d"])
+    tier_outdated: bool = Field(description="The catalog changed since the ResourceQuota was rendered: the next change of the "
+                                            "namespace renders its tier again", examples=[False])
+    live: LiveQuota | None = Field(description="The same ResourceQuota on the cluster, from the watch cache (no Thanos call). Null "
+                                               "when the cluster does not have it or is not connected")
+    open_request: str | None = Field(description="The request that holds the namespace; while it is open, a change is 409 "
+                                                 "`change-pending`", examples=[None])
+
+
+class LimitRangePut(RequestBody):
+    limit_range: LimitRangeValues = Field(
+        description="Every container and PVC limit that differs from the custom tier: the whole set of the namespace's "
+                    "overrides. A key left out takes the tier's value again, so `{}` removes every override. Custom tier only "
+                    "(422 `limits-with-named-tier` otherwise). Each key is one of `overridable` of GET /api/v1/tiers without "
+                    "its `limitRange.` prefix; a pvc value only where storageLimitRange.enabled is true. Each value that "
+                    "differs from the tier needs the beyond-tier approval",
+        examples=[LIMIT_RANGE_EXAMPLE])
+    on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["The batch jobs need 4 cores per container"])
+
+
+class LimitRangePatch(RequestBody):
+    limit_range: LimitRangePatchValues = Field(
+        description="A JSON Merge Patch (RFC 7396) of the namespace's limit overrides: a value sets one, null removes it so the "
+                    "key takes the tier's value again, and a key left out keeps the value that Git holds. Custom tier only, with "
+                    "the keys and rules of PUT",
+        examples=[{"container": {"max": {"cpu": "4"}, "default": {"cpu": None}}}])
+    on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["The batch jobs need 4 cores per container"])
+
+
+class LiveLimitRange(Api):
+    limit_range: LimitRangeValues = Field(description="The values of cmapi's LimitRanges on the cluster, after the API server's "
+                                                      "defaults", examples=[{"container": {"max": {"cpu": "2"}}}])
+    fresh: bool = Field(description="Whether the cluster's watch of LimitRanges is fresh; when false the values may be old",
+                        examples=[True])
+
+
+class LimitRangeView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    env: str | None = Field(description="The cluster's environment", examples=["dev"])
+    tier: str | None = Field(description="The tier that Git's Namespace names (`cmapi.net/tier`)", examples=["custom"])
+    custom: bool = Field(description="Whether that tier is the custom tier: only then do PUT and PATCH .../limitrange take values",
+                         examples=[True])
+    etag: str = Field(description="The namespace's entity tag, as GET .../namespaces/{ns} gives it: send it, quoted, as "
+                                  "If-Match on PUT or PATCH .../limitrange", examples=["3f9a1c0b7e2d4a68"])
+    limit_range: LimitRangeValues = Field(description="The values of cmapi's own LimitRanges (`<ns>-limits-*`) in Git: what the "
+                                                      "namespace has, the tier's values and its overrides together. Empty when "
+                                                      "Git holds none",
+                                          examples=[{"container": {"defaultRequest": {"cpu": "100m", "memory": "256Mi"},
+                                                                   "default": {"cpu": "1", "memory": "1Gi"},
+                                                                   "max": {"cpu": "4", "memory": "8Gi"}}}])
+    tier_limit_range: LimitRangeValues | None = Field(description="The values that the tier sets in this environment, from the "
+                                                                  "catalog. Null when the catalog has no such tier here",
+                                                      examples=[{"container": {"max": {"cpu": "2", "memory": "4Gi"}}}])
+    overrides: list[str] = Field(description="The keys that an approved request set beyond the tier (`cmapi.net/beyond-tier` of "
+                                             "the LimitRanges), as `limitRange.<kind>.<part>.<resource>`",
+                                 examples=[["limitRange.container.max.cpu"]])
+    overridable: list[str] = Field(description="The limit keys that a request on the custom tier may change (`overridable` of "
+                                               "GET /api/v1/tiers)", examples=[["limitRange.container.max.cpu"]])
+    storage_limit_range: bool = Field(description="storageLimitRange.enabled of the environment: whether pvc values are taken",
+                                      examples=[False])
+    limit_ranges: list[str] = Field(description="Every LimitRange of the namespace's folder in Git, by name, cmapi's and any "
+                                                "other that an adoption kept", examples=[["payments-dev-limits-cpu",
+                                                                                          "payments-dev-limits-memory"]])
+    live: LiveLimitRange | None = Field(description="cmapi's LimitRanges on the cluster, from the watch cache. Null when the "
+                                                    "cluster has none of them or is not connected")
+    open_request: str | None = Field(description="The request that holds the namespace; while it is open, a change is 409 "
+                                                 "`change-pending`", examples=[None])
+
+
+class MetadataPatch(RequestBody):
+    labels: dict[str, str | None] | None = Field(default=None, description="Merge patch; null removes a key",
+                                                 examples=[{"cmapi.net/cost-center": "cc-4410"}])
+    annotations: dict[str, str | None] | None = Field(default=None, description="Merge patch; null removes a key", examples=[None])
+    on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["The team moved to cost centre 4410"])
+
+
+class MetadataPut(RequestBody):
+    labels: dict[str, str] = Field(description="The whole set of governed and team labels: a key that Git holds and this leaves "
+                                               "out is removed", examples=[{"cmapi.net/team": "payments",
+                                                                            "cmapi.net/cost-center": "cc-4410"}])
+    annotations: dict[str, str] = Field(description="The whole set of governed and team annotations, in the same way",
+                                        examples=[{"cmapi.net/team-dl": "payments-team@ephico2real.com"}])
+    on_behalf_of: str | None = Field(default=None, description="Username or employee ID, for services and automation", examples=[None])
+    justification: str | None = Field(default=None, description="Why", examples=["The team moved to cost centre 4410"])
+
+
+class MetadataKey(Api):
+    value: str | None = Field(description="The value on the cluster; null when the live namespace does not carry the key, or "
+                                          "the cluster is not connected", examples=["payments"])
+    git: str | None = Field(description="The value in Git, the desired one; null when Git does not hold the key",
+                            examples=["payments"])
+    owner: MetadataOwner = Field(description="Who sets the key (docs/02, \"Labels and annotations\"): `system` (cmapi), "
+                                             "`operator` (operator-only), `reserved` (the platform's prefixes and adoption marks), "
+                                             "`governed` (declared in metadata-keys.yaml), `team` (any other key that allowOther "
+                                             "admits) or `disallowed` (no rule admits it: a change may remove it). A key on the "
+                                             "cluster that Git does not hold is `unmanaged`", examples=["governed"])
+
+
+class MetadataView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    etag: str = Field(description="The namespace's entity tag, as GET .../namespaces/{ns} gives it: send it, quoted, as "
+                                  "If-Match on PUT or PATCH .../metadata", examples=["3f9a1c0b7e2d4a68"])
+    labels: dict[str, MetadataKey] = Field(description="Each label on the cluster or in Git, by key",
+                                           examples=[{"cmapi.net/team": {"value": "payments", "git": "payments",
+                                                                         "owner": "governed"}}])
+    annotations: dict[str, MetadataKey] = Field(description="Each annotation on the cluster or in Git, by key",
+                                                examples=[{"cmapi.net/team-dl": {"value": "payments-team@ephico2real.com",
+                                                                                 "git": "payments-team@ephico2real.com",
+                                                                                 "owner": "governed"}}])
+    live_fresh: bool = Field(description="Whether the live values come from a fresh watch of the cluster's namespaces",
+                             examples=[True])
+    open_request: str | None = Field(description="The request that holds the namespace; while it is open, a change is 409 "
+                                                 "`change-pending`", examples=[None])
+
+
+class ExpiryNotice(Api):
+    threshold_days: int = Field(description="Days before the date that the notice was for: 14, 7 or 1", examples=[14])
+    sent_at: datetime = Field(description="When the worker's expire_check sent it, UTC", examples=["2026-12-01T06:00:00Z"])
+
+
+class ExpirationView(ClusterScoped):
+    namespace: str = Field(description="The namespace", examples=["sprint-dev"])
+    env: str | None = Field(description="The cluster's environment", examples=["dev"])
+    team: str | None = Field(description="Team from the label named by metadata-keys.yaml `teamKey` (`cmapi.net/team` by "
+                                         "default), as Git holds it", examples=["payments"])
+    etag: str = Field(description="The namespace's entity tag, as GET .../namespaces/{ns} gives it: send it, quoted, as "
+                                  "If-Match on :extend, :set or :makePermanent", examples=["3f9a1c0b7e2d4a68"])
+    enabled: bool = Field(description="Whether namespaces expire in this environment (config/expiration.yaml); never in prod",
+                          examples=[True])
+    expires_at: str | None = Field(description="`cmapi.net/expires-at` in Git: the date that the expiry writes act on. Null for "
+                                               "a permanent namespace", examples=["2026-12-15"])
+    live_expires_at: str | None = Field(description="`cmapi.net/expires-at` on the cluster. It differs from `expiresAt` while a "
+                                                    "change is on its way, and null when the cluster does not carry it",
+                                        examples=["2026-12-15"])
+    created: date | None = Field(description="The day the namespace was created on the cluster (its creationTimestamp), UTC",
+                                 examples=["2026-10-01"])
+    days_left: int | None = Field(description="Days from `today` to `expiresAt`: 0 on the date, negative after it; null when "
+                                              "permanent", examples=[29])
+    state: ExpiryState = Field(description="As GET /api/v1/expirations gives it, from `expiresAt`", examples=["active"])
+    grace_ends: date | None = Field(description="The first day after grace; null when permanent or where expiration is off",
+                                    examples=["2026-12-22"])
+    lifetime_days: int | None = Field(description="Days from `created` to `expiresAt`; null when either is not known",
+                                      examples=[75])
+    notices: list[ExpiryNotice] = Field(description="The expiry notices that the worker sent for `expiresAt`, oldest first",
+                                        examples=[[]])
+    rules: ExpirationRulesView | None = Field(description="The environment's expiration rules; null where expiration is off")
+    actions: list[Literal["extend", "set", "makePermanent"]] = Field(
+        description="The expiry writes that the namespace takes now: `extend` and `makePermanent` with a date, `set` without "
+                    "one. Where expiration is off, only `makePermanent`, for a date kept from before",
+        examples=[["extend", "makePermanent"]])
+    open_request: str | None = Field(description="The request that holds the namespace; while it is open, a change is 409 "
+                                                 "`change-pending`", examples=[None])
+    today: date = Field(description="The UTC day that `daysLeft` and `state` count from, as GET /api/v1/expirations",
+                        examples=["2026-11-16"])
+
+
 # --------------------------------------------------------------------------- policies (#302)
 
 PolicyMode = Literal["enforce", "audit", "off"]

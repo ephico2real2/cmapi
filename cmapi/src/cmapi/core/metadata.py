@@ -1446,6 +1446,23 @@ class MetadataKeys:
                 out[k] = v
         return out
 
+    def replaced_by_put(self, kind: str, key: str) -> bool:
+        """Whether PUT .../metadata replaces the key, so a PUT that leaves it out removes it: docs/02, "Labels and annotations",
+        "Replaces the whole governed and team set; keys left out are removed". A governed or team key that a request names
+        (x-cmapi-edit `required` or `optional`). Not replaced, so kept as Git holds it: a key that cmapi fills in or that is
+        part of the name (`automatic`, `fixed`), which no request removes; an operator-only key, which only an operator's
+        explicit null removes (#374); and a system, reserved, adoption or disallowed key, which is not in the set."""
+        if self.classify(key, kind) not in ("governed", "team"):
+            return False
+        rule = self.edit_rule(kind, key)
+        return rule["mode"] in ("required", "optional") and not rule.get("removable", False)
+
+    def put_removals(self, kind: str, current: Mapping[str, str], sent: Mapping[str, str | None]) -> dict[str, None]:
+        """The merge patch that a PUT .../metadata adds for one kind: each key of `current` (Git's) that the PUT replaces and
+        leaves out, as null. The plan then checks the whole patch as it checks a PATCH, so a required key left out is
+        refused with missing_required_key."""
+        return {key: None for key in current if key not in sent and self.replaced_by_put(kind, key)}
+
     def metadata_diff(self, before: Mapping[str, Mapping[str, str]], after: Mapping[str, Mapping[str, str]],
                       sent: Mapping[str, Mapping[str, str | None]]) -> dict[str, dict[str, dict[str, Any]]]:
         """A change's metadataDiff (#481, design section 4.1): {labels, annotations}, each key whose value moves between

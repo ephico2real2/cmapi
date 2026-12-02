@@ -380,20 +380,27 @@ def delete_namespace(cluster_id: ClusterId, ns: NamespaceName, dry_run: DryRun =
 EXPIRY_PROBLEMS = WRITE_PROBLEMS + RENDER_PROBLEMS + CHANGE_PROBLEMS + ["expiration-not-allowed"]
 
 
-def _expiry_write(c: AppContext, who: Identity, cluster_id: str, raw: dict[str, Any], *, key: str | None, etag: str | None,
-                  dry_run: bool, reason: str, justification: str | None, fingerprinted: dict[str, Any] | None = None):
-    """The one path of :extend, :set and :makePermanent: a namespace update planned from the date in Git, under If-Match.
+def change_write(c: AppContext, who: Identity, cluster_id: str, raw: dict[str, Any], *, key: str | None, etag: str | None,
+                 dry_run: bool, reason: str | None, justification: str | None, fingerprinted: dict[str, Any] | None = None,
+                 plugin: str = "namespaces", permission: str = "namespaces:write", refusal: str | None = None):
+    """The one path of a change of an existing namespace that a route other than its PATCH sends: :extend, :set and
+    :makePermanent, and the writes of its quota, limits and metadata (stories #22, #25). A namespace update planned from
+    Git under If-Match, by the plugin and permission of the route (Pipeline.plan_namespace), then a dry run's plan or a
+    submitted request.
 
     `fingerprinted` is the body that the Idempotency-Key is bound to, when it must differ from what the plan reads: the route
-    is part of :set's fingerprint, so the same key sent to another route is another request, not a replay."""
+    is part of the fingerprint of :set and of the sub-resources' writes, so the same key sent to another route is another
+    request, not a replay. `reason` is the request's (the expiry writes name theirs); `refusal` is the action that a refused
+    plan is recorded under (the reason, else "update")."""
     body = fingerprinted or raw
     key = _idem(key, dry_run)
     replay = _replay(c, who, key, body)
     if replay:
         require_if_match(etag, "change")              # a replay needs If-Match too (#495)
         return replay
-    with refusals(c, who, cluster_id, raw["namespace"], reason, dry_run=dry_run):
-        plan = c.pipeline.plan_namespace(who, cluster_id, raw, action="update", if_match=etag, reason=reason)
+    with refusals(c, who, cluster_id, raw["namespace"], refusal or reason or "update", dry_run=dry_run, plugin=plugin):
+        plan = c.pipeline.plan_namespace(who, cluster_id, raw, action="update", if_match=etag, reason=reason, plugin=plugin,
+                                         permission=permission)
     if dry_run:
         return JSONResponse(PlanView.model_validate(plan.view()).model_dump(by_alias=True), status_code=200)
     return _submit(c, who, plan, key, body, justification)
@@ -418,7 +425,7 @@ def extend(cluster_id: ClusterId, ns: NamespaceName, body: ExtendBody, dry_run: 
             raise Problem.unprocessable("validation-failed", "until is a date, YYYY-MM-DD") from None
     else:
         raise Problem.unprocessable("validation-failed", "Send days or until")
-    return _expiry_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:extend",
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:extend",
                          justification=body.justification)
 
 
@@ -432,7 +439,7 @@ def set_expiry(cluster_id: ClusterId, ns: NamespaceName, body: SetBody, dry_run:
     away. A namespace that has a date is refused with 422 expiration-already-set: use :extend. A normal request: plan,
     approval, bot PR. Needs If-Match. `dryRun=true` answers 200 with the plan and the approval that would apply."""
     raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "expiresAt": body.until.isoformat()}
-    return _expiry_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:set",
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:set",
                          justification=body.justification, fingerprinted={**raw, "route": "expiration:set"})
 
 
@@ -445,5 +452,5 @@ def make_permanent(cluster_id: ClusterId, ns: NamespaceName, body: PermanentBody
     adds an approval from approver-platform (docs/01, Namespace expiration). A namespace with no date is refused with 422
     expiration-not-set. It is taken where expiration is now off too, so a date given while it was on can be removed. A normal request: plan, approval, bot PR. Needs If-Match. `dryRun=true` answers 200 with the plan."""
     raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "makePermanent": True}
-    return _expiry_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:makePermanent",
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:makePermanent",
                          justification=body.justification)
