@@ -24,7 +24,7 @@ import type { FormEvent, ReactNode } from "react";
 import { useClusters, useMe, useMetadataKeys, usePlace, usePlacementPreview, usePlan, useSubmitNamespace, useTiers } from "../api/hooks";
 import type { CreateBody, Plan, PlacementExcluded, PlacementRanked, PlacementRequest, PlacementResult, TierCatalog } from "../api/hooks";
 import type { ProblemItem } from "../api/problem";
-import { Callout, Checks, Choices, Empty, Head, Hint, KV, Panel, Pill, Small } from "../components/ui";
+import { Callout, Checks, Choices, Empty, focusAfter, Head, Hint, KV, Panel, Pill, Small } from "../components/ui";
 import type { Check } from "../components/ui";
 import { operatorIn, PROTECT_KEY, PROTECT_VALUE } from "./access";
 import { ExpiryField } from "./ExpiryField";
@@ -457,10 +457,7 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const problems = result ? problemsOf(form, result, extras, expiry, ends.start) : [];
   const canSubmit = planOk !== null && submit.state !== "sending" && placing.state !== "sending" && !!cluster;
 
-  const focusOn = (id: string) => {
-    if (id.startsWith("ns-x")) setExtraOpen(true);
-    requestAnimationFrame(() => document.getElementById(id)?.focus());
-  };
+  const focusOn = (id: string) => focusAfter(() => { if (id.startsWith("ns-x")) setExtraOpen(true); }, id);
 
   /** Check (dry run): the form's own checks first, then the browser's (required, the address); then the dry run. */
   const onCheck = async () => {
@@ -513,8 +510,7 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   };
   const addRow = (kind: Kind) => {
     const id = ++rowIds.current;
-    setExtras((x) => ({ ...x, [kind]: [...x[kind], { id, key: "", value: "" }] }));
-    requestAnimationFrame(() => document.getElementById(extraInputId(kind, id, "key"))?.focus());
+    focusAfter(() => setExtras((x) => ({ ...x, [kind]: [...x[kind], { id, key: "", value: "" }] })), extraInputId(kind, id, "key"));
   };
 
   const appr = planOk ? approvalCard(planOk, env) : null;
