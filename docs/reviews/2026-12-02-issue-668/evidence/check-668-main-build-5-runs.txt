@@ -1,0 +1,1 @@
+668 check on main's build (5c5b7831 src, this branch's test), 5 runs: pass=0 fail=5; AssertionError [ERR_ASSERTION]: New namespace: the new row's key has the focus when the click returns, with no frame run
