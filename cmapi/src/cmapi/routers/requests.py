@@ -12,7 +12,7 @@ from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, utcnow
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
-from cmapi.core.identity.checks import Requester, revert_payload
+from cmapi.core.identity.checks import revert_payload
 from cmapi.core.identity.claims import Identity
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
@@ -267,7 +267,7 @@ def retry(request_id: RequestId, who: Identity = Depends(require("requests:retry
                       "restores the folder.",
               permission="requests:retry",
               response_model=ChangeRequest, status_code=200,
-              problems=["object-not-found", "invalid-transition", "environment-forbidden"])
+              problems=["object-not-found", "invalid-transition", "environment-forbidden", "identity-incomplete"])
 def revert(request_id: RequestId, who: Identity = Depends(require("requests:retry")), c: AppContext = Depends(ctx)) -> dict:
     """Queues the revert of a sync_failed request: the worker marks it reverted and opens a new request that
     restores the folder as it was before the plan, through the same approval rules, in one transaction. The new
@@ -289,9 +289,10 @@ def revert(request_id: RequestId, who: Identity = Depends(require("requests:retr
             raise Problem.conflict("invalid-transition", f"{request_id} was never merged: there is nothing in Git to revert; "
                                                          ":retry applies it again", state=row.status)
         # The caller is the submitter of the request the revert opens, and its service client's owners are taken now, as when
-        # a client files one (#807): under selfApproval: false neither may approve it. A client whose owners cannot be read is
-        # refused here (503), before anything is recorded.
-        initiator = c.pipeline.with_client_owners(Requester(who, who), warn=who.sub != row.requester_sub)
+        # a client files one (#807): under selfApproval: false neither may approve it. The caller's identity is checked here,
+        # as on its own request (#816). A client whose owners cannot be read is refused (503 idp-unavailable), and one whose
+        # owner the directory does not know with 500 internal-error (#789, #817): before anything is recorded.
+        initiator = c.pipeline.revert_initiator(who, warn=who.sub != row.requester_sub)
         if jobs.enqueue("open_revert", request_id=request_id, cluster_id=row.cluster_id, payload=revert_payload(initiator)) is None:
             # A revert is queued already (uq_jobs_pending), and its job names one submitter. The same caller asking again gets
             # the answer of the first call. Anyone else is refused: a 200 would record a revert that this call did not queue,

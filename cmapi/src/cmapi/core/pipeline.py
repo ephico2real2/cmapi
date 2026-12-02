@@ -205,6 +205,16 @@ class Pipeline:
             raise directory_unavailable(exc) from exc
         return self.with_client_owners(requester, warn=bool(on_behalf_of))
 
+    def revert_initiator(self, who: Identity, *, warn: bool = False) -> Requester:
+        """The caller of :revert as the submitter of the request it opens (#807), checked as on its own request (#816): a
+        person needs the employee_id claim where the instance requires one (identity-incomplete), and whether it is
+        automated is decided now, from its roles, for the rules (#815). It names no person and needs none: the new request is
+        for the original requester, whom the reverted request names, so identity.requireOnBehalfOf is met and no directory
+        is read for a person. Then its client's owners, as when a client files a request (with_client_owners)."""
+        requester = resolve_requester(who, None, None, self.identity.get("requireEmployeeId", True), False,
+                                      self.identity.get("automationRoles", ["cmapi-onboarding"]))
+        return self.with_client_owners(requester, warn=warn)
+
     def with_client_owners(self, requester: Requester, *, warn: bool = False) -> Requester:
         """The requester with the owners of the service client that sends it (identity.clientOwners, #789), resolved now and
         stored with the request: the ledger refuses them as approvers unless the rule has selfApproval: true.
