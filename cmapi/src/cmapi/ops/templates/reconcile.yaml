@@ -3,7 +3,8 @@
 # rebuilds requests already in Git (pr_open and later) from the bot's branches and PR bodies". This run pauses auto-approval,
 # finds each bot branch and pull request whose request the database does not hold, and rebuilds each one (#762): back in
 # pending_approval under its own ID, its approval asked for again, when its head is the bot's commit for the request with a
-# plan hash that its files give. Any other branch is reported, not rebuilt (core/rebuild.py).
+# plan hash that its files give. Any other branch is reported, not rebuilt (core/rebuild.py). In apply mode a create or a
+# change whose cluster is not what main holds may have been applied before its merge: it is reported too (#813).
 name: reconcile
 description: After a database restore, pause auto-approval and rebuild the requests of the bot branches the database lacks.
 scope: instance

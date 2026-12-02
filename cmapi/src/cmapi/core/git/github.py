@@ -21,7 +21,7 @@ The bot account's token: Contents read and write (git fetch and push over HTTPS,
 write, Metadata read; with host CI on (the default), Actions read and Commit statuses read and write; Commit statuses read and
 write alone with postStatus. Endpoints as documented by GitHub (2026-11, 2026-12):
 
-    GET  /repos/{o}/{r}/pulls?head=&state=open      POST /repos/{o}/{r}/pulls          GET /repos/{o}/{r}/pulls/{n}
+    GET  /repos/{o}/{r}/pulls?head=&base=&state=open POST /repos/{o}/{r}/pulls         GET /repos/{o}/{r}/pulls/{n}
     PUT  /repos/{o}/{r}/pulls/{n}/merge {sha}       PATCH /repos/{o}/{r}/pulls/{n}     POST /repos/{o}/{r}/issues/{n}/comments
     GET  /repos/{o}/{r}/actions/workflows/{file}/runs?head_sha=&event=pull_request
     GET  /repos/{o}/{r}/actions/runs/{id}/jobs?filter=latest         GET /repos/{o}/{r}/actions/runs/{id}
@@ -228,12 +228,20 @@ class GitHubProvider(HostGitProvider):
         return PrRef(number=p["number"], url=p["html_url"], branch=p["head"]["ref"], head_sha=p["head"]["sha"], body=p.get("body"))
 
     def find_pr(self, branch: str) -> PrRef | None:
+        """The open PR from branch into the default branch (#812). The merge names no base (PUT .../merge takes the title, the
+        message, sha and merge_method), so a PR into another base would merge there while the merge check and the sync read
+        the default branch. A PR from the branch into another base is not the request's: the query asks for the default
+        branch ("base: Filter pulls by base branch name", REST docs, List pull requests, fetched 2026-12-01), and each answer
+        is checked again, so a host that ignores the filter still never hands one back. The head filter names an owner, not a
+        repository ("user:ref-name or organization:ref-name"), and an organization can fork a repository into itself, so each
+        answer must also come from this repository (_is_branch_pr)."""
         owner = self.repository.split("/")[0]
-        r = self._call("pr_find", "GET", f"{self._repo()}/pulls", params={"state": "open", "head": f"{owner}:{branch}"}, ok=(200,))
+        r = self._call("pr_find", "GET", f"{self._repo()}/pulls", ok=(200,),
+                       params={"state": "open", "head": f"{owner}:{branch}", "base": self.default_branch})
         if r.status_code != 200:
             text = self.host_text(r)
             raise PlatformRefused(f"find the PR of {branch}: {r.status_code} {text[:200]}", r.status_code, text)
-        prs = r.json()
+        prs = [p for p in r.json() if self._is_branch_pr(p, branch)]
         if len(prs) > 1:
             raise PlatformRefused(f"{len(prs)} open PRs from {branch}: one is expected")
         return self._pr_ref(prs[0]) if prs else None
@@ -244,7 +252,9 @@ class GitHubProvider(HostGitProvider):
             r = self._call("pr_open", "POST", f"{self._repo()}/pulls",
                            json={"head": branch, "base": self.default_branch, "title": title, "body": body}, ok=(201,))
             if r.status_code != 201:
-                existing = self.find_pr(branch) if r.status_code == 422 else None      # "A pull request already exists"
+                # "A pull request already exists": the one into the default branch is taken up. A 422 that a PR into another
+                # base caused finds none here, and is the refusal below (#812).
+                existing = self.find_pr(branch) if r.status_code == 422 else None
                 if existing is None:
                     text = self.host_text(r)
                     raise PlatformRefused(f"open PR from {branch}: {r.status_code} {text}", r.status_code, text)
