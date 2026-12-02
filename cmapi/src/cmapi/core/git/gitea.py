@@ -8,6 +8,7 @@
     POST /repos/{o}/{r}/pulls                           {head, base, title, body}
     GET  /repos/{o}/{r}/pulls/{n}                       state, merged, head.sha, merge_commit_sha
     GET  /repos/{o}/{r}/pulls?state=open&head=          open PR from a branch
+    GET  /repos/{o}/{r}/pulls?state=all                 every PR, newest first: the day's, for the next request ID (#855)
     POST /repos/{o}/{r}/statuses/{sha}                  commit status {state, context, description}
     GET  /repos/{o}/{r}/commits/{sha}/status            combined status
     POST /repos/{o}/{r}/pulls/{n}/merge                 {Do: merge, head_commit_id, delete_branch_after_merge}
@@ -16,13 +17,14 @@
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from itertools import count
 from pathlib import PurePosixPath
 from typing import Any, Iterator, Mapping
 from urllib.parse import quote
 
-from cmapi.core.git.base import (BranchRequest, CheckState, GitUnavailable, HostGitProvider, PushResult, manifest_text,
-                                 refuse_lost_names)
+from cmapi.core.git.base import (BranchRequest, CheckState, GitUnavailable, HostGitProvider, PushResult, heads_created_since,
+                                 manifest_text, refuse_lost_names)
 from cmapi.core.git.workspace import TRAILER_PLAN_HASH, TRAILER_REQUEST, BranchMoved, BranchRefused, request_branch
 from cmapi.core.ports import PrRef, PrStatus
 
@@ -237,9 +239,21 @@ class GiteaProvider(HostGitProvider):
         return {b["name"]: b["commit"]["id"] for b in self._list_pages("branches", "branches")
                 if b["name"].startswith(prefix)}
 
-    def branch_time(self, sha: str) -> int:
-        from datetime import datetime
+    def pr_branches(self, prefix: str, since: datetime) -> set[str]:
+        """Gitea 1.25 offers sort values oldest, recentupdate, recentclose, leastupdate, mostcomment, leastcomment and priority,
+        none of them newest first; with no sort its query orders by created_unix, newest first ("default:
+        sess.Desc("issue.created_unix").Desc("issue.id")", models/issues/issue_search.go, applySorts, release/v1.25, fetched
+        2026-12-02). So no sort is sent, and heads_created_since refuses a list out of that order.
 
+        The branch is read from head.label, not head.ref. The list sets "Name: pr.HeadBranch" (JSON "label") and "Ref:
+        pr.GetGitHeadRefName()", which is refs/pull/<index>/head, and puts the branch's name in ref only while the branch is
+        there ("if exist { apiPullRequest.Head.Ref = pr.HeadBranch }", services/convert/pull.go, ToAPIPullRequests,
+        release/v1.25, fetched 2026-12-02). git_cleanup deletes the branch of every request that ended, so ref would name
+        none of the IDs this list is read for. An AGit PR has no branch and an empty label."""
+        return heads_created_since(self._list_pages("pr_list", "pulls", state="all"), prefix, since, "pr_list",
+                                   repository=self.repository, branch_field="label")
+
+    def branch_time(self, sha: str) -> int:
         r = self._call("commit_read", "GET", f"{self._repo()}/git/commits/{sha}")
         return int(datetime.fromisoformat(r.json()["created"].replace("Z", "+00:00")).timestamp())
 

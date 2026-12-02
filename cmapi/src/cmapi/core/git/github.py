@@ -26,6 +26,7 @@ write alone with postStatus. Endpoints as documented by GitHub (2026-11, 2026-12
     GET  /repos/{o}/{r}/actions/workflows/{file}/runs?head_sha=&event=pull_request
     GET  /repos/{o}/{r}/actions/runs/{id}/jobs?filter=latest         GET /repos/{o}/{r}/actions/runs/{id}
     POST /repos/{o}/{r}/statuses/{sha}              GET /repos/{o}/{r}/pulls?state=open (list)
+    GET  /repos/{o}/{r}/pulls?state=all&sort=created&direction=desc   the day's PRs, for the next request ID (#855)
     The API process, reads only: GET /repos/{o}/{r}/branches/{b}, /contents/{path}?ref= (the folder's tree sha), /commits?sha=,
     /git/commits/{sha}, /git/trees/{sha}[?recursive=1] (the folder read_folder reads, and the one a delete lists, #616),
     /git/blobs/{sha} (a manifest)
@@ -33,11 +34,13 @@ write alone with postStatus. Endpoints as documented by GitHub (2026-11, 2026-12
 from __future__ import annotations
 
 import base64
+from datetime import datetime
 from typing import Any, Iterable, Mapping
 from urllib.parse import quote
 
 from cmapi.core.git.base import (BranchRequest, CheckState, CommitRecord, GitUnavailable, HeadMoved, HostGitProvider, IncompleteList, MergeCheck,
-                                 NotMergeable, PlatformRefused, PushResult, manifest_text, refuse_lost_names)
+                                 NotMergeable, PlatformRefused, PushResult, heads_created_since, manifest_text,
+                                 refuse_lost_names)
 from cmapi.core.ports import PrRef, PrStatus
 
 
@@ -209,6 +212,15 @@ class GitHubProvider(HostGitProvider):
         except (KeyError, TypeError, AttributeError) as exc:
             # An entry that is not a reference: the list is not GitHub's, and a submit must not number from it (#797).
             raise GitUnavailable(f"branch_list: an entry of the list is not a reference ({type(exc).__name__})") from exc
+
+    def pr_branches(self, prefix: str, since: datetime) -> set[str]:
+        """List pull requests, every state ("Either open, closed, or all to filter by state"), sorted by "created", "desc" (REST
+        docs, List pull requests, fetched 2026-12-02), read page by page until the first PR created before since. REST in both
+        processes, as every PR call here is. head.ref still holds the branch's name after the branch is deleted, and head.repo
+        is null for a fork that was deleted (measured on api.github.com, 2026-12-02: cli/cli #15206 and go-gitea/gitea #40558;
+        docs/reviews/2026-12-02-issue-855/README.md)."""
+        pages = self._page_batches("pr_list", f"{self._repo()}/pulls", None, state="all", sort="created", direction="desc")
+        return heads_created_since((pr for page in pages for pr in page), prefix, since, "pr_list", repository=self.repository)
 
     def branch_time(self, sha: str) -> int:
         return self._git().commit_time(sha)

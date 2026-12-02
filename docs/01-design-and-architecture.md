@@ -2,6 +2,8 @@
 
 Nov 3, 2026 · @Ola
 
+**Rendered page:** [https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq](https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+
 ## Summary
 
 cmapi is one API for asking for, changing and inspecting namespaces across every OpenShift cluster, through one instance per network zone: nonprod (rnd, dev), staging (qa, uat) and prod. Every write is approved in cmapi and then becomes a bot pull request to the cluster-configs repository, and each cluster's Argo CD applies it. cmapi never writes to a cluster directly.
@@ -207,13 +209,10 @@ With no core or portal change, it then has routes in the spec, Swagger and ReDoc
 Every write runs the same pipeline, whatever the plugin. **Approval happens in cmapi, before anything reaches Git.** The API answers 202 with a ChangeRequest in pending\_approval, or already approved when an auto-approval policy matches. Only an approved request is rendered into a pull request, which the cmapi bot merges once cmapi's checks pass: after the apply, in apply mode, so that `main` records only what succeeded. The caller follows the request, not the PR.
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/git-delivery/states.light.png">
-  <img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. Built in PR #288, not merged, not deployed." src="diagrams/git-delivery/states.light.png">
-</picture>
+<img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/states.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in PR #288 (#286 PR-A); not merged, not deployed. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
+*Built in PR #288 (#286 PR-A); merged, in use on CRC. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
 
 ```text
 approved (lock) --push_branch, open_pr--> pr_open (lock)
@@ -224,9 +223,8 @@ argocd mode, and every delete: pr_open --merge--> merged (lock)
 apply mode, create or change: pr_open --apply job--> apply_started (event, own transaction)
   --> applied (lock) --merge, pinned to the applied head--> merged --> synced (one transaction)
   apply or read not finished --> sync_failed (lock); :retry applies again
-  merge refused, or 5 attempts --> merge_failed (lock); :retry merges
+  merge refused after a read-back finds the PR not merged, or 5 attempts --> merge_failed (lock); :retry merges
   no CANCEL, PR_FAILED or BASE_CHANGED from applied or merge_failed (core/lifecycle.py)
-Built in PR #288 (#286 PR-A); not merged, not deployed
 ```
 
 The figure is steps 8 and 9 as they are since #286. The nine steps:
@@ -265,13 +263,10 @@ The figure is steps 8 and 9 as they are since #286. The nine steps:
 | reverted | :revert on a sync\_failed request; the revert is a new request through the same approval rules | End | Released, so the revert request can take it | Released |
 
 <!-- markdownlint-disable MD033 -->
-<picture>
-  <source srcset="diagrams/gitops-delivery/gitops-read.light.png">
-  <img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751's pull request, not merged, not deployed." src="diagrams/gitops-delivery/gitops-read.light.png">
-</picture>
+<img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
 <!-- markdownlint-enable MD033 -->
 
-*Built in #751's pull request; not merged, not deployed. One request after the merge, in `gitops` mode, and the read every mode ends with. Shown in its light theme; `gitops-read.dark.png` is beside it.*
+*Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
 ```text
 merge (gitops, argocd, every delete) --> main holds the plan's folder --> the deliverer applies main
@@ -285,7 +280,6 @@ watch_sync, every pollInterval:
     only unpruned removals at syncTimeout --> awaiting_prune, an operator's notice --> prune job reads --> synced
 gitops delete: awaiting_prune at the merge --> synced when a read finds the namespace gone
 the deliverer's status (delivery.signal): beside the differences in the notes, never the proof
-Built in #751's pull request; not merged, not deployed
 ```
 
 Reads skip steps 3 to 9. A dry run (?dryRun=true) returns 200 with the plan, the capacity check and the approval that would apply; it skips the idempotency and lock steps, reserves nothing, creates no change request and opens no PR. POST /api/v1/requests/{id}:cancel lets the requester or an operator withdraw before pr\_open; :retry and :revert need requests:retry; a revert is a new request through the same approval rules.
@@ -538,7 +532,7 @@ rnd and dev creates need 1 approval, so the baseline-rnd-namespace policy has so
 
 Namespace patterns raise or waive (critical-\* needs 2 from approver-platform; temp-\* waives create and change). Thresholds add approvers from the plan's facts: quota increase over 100%, request-to-peak ratio over 3, capacity warn, a decrease below what pods request, a custom-tier value beyond the tier, network exposure (a custom-tier request that raises the load balancers or NodePorts), a sensitive key change, an expiry beyond limits, and deletes of old or large namespaces. The engine, the auto-approval guards and the approval ledger are reference code; see the v2 design, Module catalog.
 
-**Approval of record.** cmapi records every approval; Git reviews carry no authority, so no mapping from Git usernames to Keycloak users is needed. POST /api/v1/requests/{id}:approve and :reject (a comment is required) take the approver's own token, and both take the same checks (#779). cmapi checks the approver role, the approving group from the token (a group whose approval the request still needs), that one of the approver's roles grants requests:approve, or requests:reject for a rejection, in the request's environment, and that the approver is not the requester, not the person who started the operation, and not an owner of the svc client that asked (self-approval only where the environment allows it). A person decides a request once: one who approved it cannot then reject it. One eligible rejection ends the request; a requester withdraws their own with :cancel. GET /api/v1/requests?status=pending\_approval&approver=me lists what a person can approve. Each decision is an approvals row and an audit event: the row holds the decision (approve or reject) and the approving group it counted or was decided for (#780).
+**Approval of record.** cmapi records every approval; Git reviews carry no authority, so no mapping from Git usernames to Keycloak users is needed. POST /api/v1/requests/{id}:approve and :reject (a comment is required) take the approver's own token, and both take the same checks (#779). cmapi checks the approver role, the approving group from the token (a group whose approval the request still needs), that one of the approver's roles grants requests:approve, or requests:reject for a rejection, in the request's environment, and that the approver is not the requester, not the person who started the operation, and not an owner of the svc client that asked (self-approval only where the environment allows it). A person decides a request once: one who approved it cannot then reject it. One eligible rejection ends the request; a requester withdraws their own with :cancel. GET /api/v1/requests?status=pending\_approval&approver=me lists the pending requests that :approve would take the caller's approval of now: the caller is a person with requests:approve in the request's environment, in a group whose approval the request still needs, and is not its requester, its submitter, an owner of the client that filed it (unless the environment allows self-approval) or a person who approved it already. Each decision is an approvals row and an audit event: the row holds the decision (approve or reject) and the approving group it counted or was decided for (#780).
 
 **Approval channels.** How approvers hear about a request, and how they reach :approve, is an extension point (ApprovalChannel); a channel notifies or relays, and the decision is always the same :approve call, so a gate added later changes no plugin.
 
@@ -901,7 +895,7 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 | dev small and medium creates auto-approved, like rnd | A person approves every dev create | dev and rnd carry the same risk |
 | cmapi writes plain Kubernetes manifests, one folder per namespace; tiers in config/tiers.yaml; namespace-configuration-operator's quota and LimitRange configs retired | project-meta.yml expanded on the cluster by an operator | No extra renderer or CRD to maintain; the PR diff, CI checks and plan hash cover exactly what Argo CD applies |
 | Requester identity from the token; employee ID and names in the database only; required team DL, format-checked | Individual owner email in the request body; employee ID on the namespace; DL lookup in the directory | Callers cannot misstate who asked; personal data stays out of Git; DLs are not reliably in Keycloak |
-| Access by Keycloak role only (authz-roles.yaml, optional per-role environments); any namespace name outside the reserved ones; cmapi-onboarding (create only) for people and automation clients such as cmapi-automation | Scope bindings in authz-scopes.yaml (retired): per-team namespace prefixes, cmapi.net/team checked against the caller, and onBehalfOf required of every service | Team-prefix gating did not scale and cannot fit a bot account; Keycloak alone decides who may do what; an AI agent can onboard namespaces with least privilege |
+| Access by Keycloak role only (authz-roles.yaml, optional per-role environments); any namespace name outside the reserved ones; cmapi-onboarding (create only) for people, and the bot role cmapi-automation (the same permissions) for automation clients such as cmapi-automation | Scope bindings in authz-scopes.yaml (retired): per-team namespace prefixes, cmapi.net/team checked against the caller, and onBehalfOf required of every service | Team-prefix gating did not scale and cannot fit a bot account; Keycloak alone decides who may do what; an AI agent can onboard namespaces with least privilege |
 | The portal (cmapi-portal-ui) is React with TypeScript, built with Vite, using PatternFly as the component library | Preact | PatternFly is Red Hat's design system, built on React, and the OpenShift console is made from it. Users already know its tables, filters, forms and wizards, and it brings accessibility we would otherwise build and test ourselves. It keeps open the option of turning parts of the portal into an OpenShift console plugin later. Preact's advantage is bundle size, which matters little for an internal portal; PatternFly and most of these libraries reach Preact only through its React-compatibility layer, which they do not officially support. |
 
 **Open questions.**
@@ -940,6 +934,6 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 
 ## Diagram sources
 
-The gitops delivery figure (#751) is `docs/diagrams/gitops-delivery/source.html`, written by hand from the diagram-kit template. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/gitops-delivery/source.html docs/diagrams/gitops-delivery gitops-read`, which writes the light and dark PNGs only when its checks pass. The picture, its text twin and the page change together.
+The gitops delivery figure (#751) is `docs/diagrams/gitops-delivery/source.html`, written by hand from the diagram-kit template. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/gitops-delivery/source.html docs/diagrams/gitops-delivery gitops-read`, which writes the light PNG only when its checks pass. The picture, its text twin and the page change together.
 
-The Git delivery figures (#286) are `docs/diagrams/git-delivery/source.html`. `docs/diagrams/tools/draft-git-delivery.py` writes that page and then runs the kit's renderer, set with `DIAGRAM_RENDER`. To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/git-delivery/source.html docs/diagrams/git-delivery architecture,states,apply-sequence`: diagram-kit at main `548d42f`, whose `pyproject.toml` says 0.2.6 (the installed package's metadata says 0.2.5). It writes the light and dark PNGs only when its checks pass. The picture, its text twin and the page change together.
+The Git delivery figures (#286) are `docs/diagrams/git-delivery/source.html`. It is edited by hand with diagram-kit's `/visual`, as the gitops figure is; the draft script that wrote it until 2026-12-01 is removed, because two sources of one figure drift (#869). To render again: `/Users/olasumbo/gitRepos/diagram-kit/.venv/bin/diagram-render docs/diagrams/git-delivery/source.html docs/diagrams/git-delivery architecture,states,apply-sequence`: diagram-kit at main `548d42f`, whose `pyproject.toml` says 0.2.6 (the installed package's metadata says 0.2.5). It writes the light PNGs only when its checks pass. The picture, its text twin and the page change together.
