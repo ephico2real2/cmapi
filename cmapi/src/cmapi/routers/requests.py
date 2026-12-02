@@ -228,20 +228,28 @@ def reject(request_id: RequestId, body: DecisionBody, who: Identity = Depends(re
 
 
 @router.write("/requests/{request_id}:cancel", summary="Cancel a request",
-              returns="The request, now cancelled; its pull request is closed.",
+              returns="The request, now cancelled; the worker then closes its pull request and deletes its branch.",
               permission="requests:cancel",
               response_model=ChangeRequest, status_code=200,
               problems=["object-not-found", "invalid-transition", "environment-forbidden"])
 def cancel(request_id: RequestId, who: Identity = Depends(require("requests:cancel")), c: AppContext = Depends(ctx)) -> dict:
-    """The requester, or an operator, withdraws a request before an apply starts. Its PR is closed and its branch deleted."""
+    """The requester, or an operator, withdraws a request before its apply starts and before its merge is sent to the Git host;
+    after either, 409 `invalid-transition`. The worker then closes its PR and deletes its branch."""
     with c.db.session() as s:
         repo, jobs = RequestRepo(s), JobRepo(s)
-        # Locked first: the apply job writes apply_started under the same lock, so the two cannot interleave (#286).
+        # Locked first: the apply job writes apply_started, and the merge job merge_started (#858), under the same lock, so the
+        # two cannot interleave (#286). Both are committed before their job's first external write (jobs/delivery.py).
         row = repo.get_for_update(request_id)
         c.cfg.roles.require(who, "requests:cancel", row.env)
-        if row.status == S.PR_OPEN.value and any(e.event == "apply_started" for e in repo.events(request_id)):
+        marks = {e.event for e in repo.events(request_id)} if row.status == S.PR_OPEN.value else set()
+        if "apply_started" in marks:
             raise Problem.conflict("invalid-transition", f"{request_id}: an apply has started, so the cluster may be ahead of "
                                                          "main; it can no longer be cancelled", state=row.status)
+        if "merge_started" in marks and repo.delivery_mark(request_id, "merge_started") is not None:
+            # The host may have merged, and the cleanup a cancel queues would delete the branch while main holds the change.
+            # Only the mark of the PR that is open now counts: after a :retry from failed, the earlier PR's says nothing of it.
+            raise Problem.conflict("invalid-transition", f"{request_id}: its merge was sent to the Git host, so main may hold "
+                                                         "the change; it can no longer be cancelled", state=row.status)
         repo.move(row, E.CANCEL, who.username, actor_is_requester=row.requester_username == who.username,
                   actor_is_operator=c.cfg.roles.is_operator(who, row.env))
         AuditRepo(s).record(who, "request.cancel", request_id, None)

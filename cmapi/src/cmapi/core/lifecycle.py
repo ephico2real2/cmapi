@@ -68,7 +68,7 @@ _T: dict[tuple[State | None, Event], State] = {
     (S.PR_OPEN, E.MERGED): S.MERGED,              # cmapi merged (argocd, a delete), or a person did: adopted
     (S.PR_OPEN, E.PR_FAILED): S.FAILED,           # only while no apply_started event exists (jobs/apply.py)
     (S.PR_OPEN, E.BASE_CHANGED): S.SUPERSEDED,    # the same
-    (S.PR_OPEN, E.CANCEL): S.CANCELLED,           # refused once an apply_started event exists (routers/requests.py)
+    (S.PR_OPEN, E.CANCEL): S.CANCELLED,           # refused once an apply_started or merge_started event exists (routers/requests.py)
     # Apply before merge (#286; Fable's design 1.3, the arbitration's row 1). From applied and merge_failed the cluster is ahead
     # of main: no CANCEL, PR_FAILED or BASE_CHANGED there, so no code path can release the lock while it is.
     (S.PR_OPEN, E.APPLIED): S.APPLIED,
