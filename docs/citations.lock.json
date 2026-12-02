@@ -1220,6 +1220,9 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|409-409": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|417-417": [
+  "    def get(self, name: str) -> dict[str, Any] | None:"
+ ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|421-421": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],

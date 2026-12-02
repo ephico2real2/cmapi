@@ -83,7 +83,7 @@ The two Low items of the issue:
 ## The cost
 
 Measured by `test_the_cost_does_not_grow_with_the_pending_rows` (`cmapi/tests/service/test_approver_me_bulk_851.py`), amy, a
-page of 5:
+page of 3:
 
 | Pending rows | On main `0ec99731` (statements, `approvals` reads, `plan` loads) | After the fix |
 |---|---|---|
@@ -137,3 +137,13 @@ After merging main `2a38a855` (#847, the bot role `cmapi-automation`), run again
   PostgreSQL 16.
 - The portal was not clicked through: no portal code changed, and the API's answers are the same.
 - No list of thousands of pending requests was timed; the count of statements is the measure.
+
+## The coordinator's ruling (2026-12-02)
+
+Reviewer 1: Codex, gpt-6.2-astra xhigh (no authorization defect; two Low items; no test run, its sandbox refused `sysctl`).
+Reviewer 2: Fable 5.2 (`r2-report.md`): no High, Medium or security defect. Measured: 256 lists (1,170 items) byte-identical
+between main and the head; for 15 callers and 12 requests the `approver=me` list is exactly the set where `:approve` answers 200.
+`final.diff` changes no source: it adds `test_approver_me_parity_857.py`, which kills three mutants that the existing files let
+through (every view given the first ledger; approvals newest first), and fixes this record's "page of 5" to "page of 3". The
+coordinator applied it with `patch -p1 -F0` (`cmp` identical) and corrected `docs/16-data-model.md:17` (`SwitchRepo.get` is
+`repo.py:417`, not `:441`; reviewer 2's finding). Two Low items added to #852.
