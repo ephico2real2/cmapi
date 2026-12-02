@@ -35,8 +35,7 @@ def spec(**kw):
                         "app.ephico2real.com/component": "api"},
                 annotations={"cmapi.net/team-dl": "payments-team@ephico2real.com",
                              "ops.ephico2real.com/pager": "payments-oncall"},
-                expires_at=date(2026, 12, 15), service_accounts=["payments-deployer"],
-                grants=[("payments-deployer", "edit")], scc_grants=[("payments-deployer", "anyuid")])
+                expires_at=date(2026, 12, 15))
     return NamespaceSpec(**{**base, **kw})
 
 
@@ -235,10 +234,27 @@ def test_renderer_satisfies_its_port(renderer):
 
 # ---- regressions from the code review
 def test_removing_the_last_grant_removes_its_file(renderer):
-    prev = renderer.render(spec(), previous=example_folder())
-    got = renderer.render(spec(grants=[], scc_grants=[], request_id="r3"), previous=prev)
+    """The access files are the access plugins' (story #23): their renderer removes a file that holds nothing now."""
+    from dataclasses import replace
+
+    from cmapi.core.access import AccessFolder, render
+    prev = example_folder()
+    before = AccessFolder.read(prev, "payments-dev")
+    got = {**prev, **render(FOLDER, before, replace(before, bindings=[]), prev, request_id="r3", order=dict)}
     assert got[FOLDER + "rolebindings.yaml"] is None
     assert diff_files(prev, got)[FOLDER + "rolebindings.yaml"] == "removed"
+    assert diff_files(prev, got)[FOLDER + "serviceaccounts.yaml"] == "unchanged"
+
+
+def test_a_namespace_change_keeps_the_access_files_as_git_holds_them(renderer):
+    """The namespace renderer no longer rebuilds serviceaccounts.yaml and rolebindings.yaml from names (story #23): their
+    text, a ServiceAccount's own labels and every request ID in them, is kept."""
+    prev = example_folder()
+    prev[FOLDER + "serviceaccounts.yaml"] = prev[FOLDER + "serviceaccounts.yaml"].replace(
+        "cmapi.net/managed: \"true\"", "cmapi.net/managed: \"true\"\n    app.ephico2real.com/component: deployer")
+    got = renderer.render(spec(tier="large", request_id="r4"), previous=prev)
+    for name in ("serviceaccounts.yaml", "rolebindings.yaml"):
+        assert got[FOLDER + name] == prev[FOLDER + name], name
 
 
 def test_caller_cannot_override_system_labels(renderer):
