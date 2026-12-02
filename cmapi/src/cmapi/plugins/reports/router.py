@@ -86,7 +86,7 @@ class NamespacesReport(Api):
 NEWEST = Sorts({"newest": lambda r: r["_at"]})
 
 
-@router.read("/namespaces", summary="Report the namespaces created in a window",
+@router.read("/namespaces", summary="List the namespaces created in a window",
              returns="The namespaces that create requests made in the window, counted per cluster, environment, team and "
                      "approval, with one page of them, newest first.",
              permission=PERMISSION, response_model=NamespacesReport, problems=LIST_PROBLEMS)
@@ -152,7 +152,7 @@ class QuotaEfficiencyReport(Api):
 EFFICIENCY = Sorts({"efficiency": lambda r: -r["efficiency"] if r["efficiency"] is not None else -1e18})
 
 
-@router.read("/quota-efficiency", summary="Report the quota efficiency of each namespace",
+@router.read("/quota-efficiency", summary="Get the quota efficiency of each namespace",
              returns="The median of the namespaces' usage peak over their quota, per environment and cluster, with one page "
                      "of the namespaces.",
              permission=PERMISSION, response_model=QuotaEfficiencyReport, problems=LIST_PROBLEMS)
@@ -217,7 +217,7 @@ class UnmanagedReport(Api):
     clusters: list[UnmanagedCluster] = Field(description="Each cluster of the caller's environments, by ID")
 
 
-@router.read("/unmanaged-namespaces", summary="Report the namespaces that cmapi does not manage",
+@router.read("/unmanaged-namespaces", summary="List the namespaces that cmapi does not manage",
              returns="Per cluster: its namespaces counted as managed, candidate, skipped, unlabelled and excluded, and each "
                      "one that cmapi does not manage.",
              permission=PERMISSION, response_model=UnmanagedReport, problems=["cluster-not-found"])

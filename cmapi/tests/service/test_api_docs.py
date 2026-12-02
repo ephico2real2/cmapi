@@ -246,6 +246,11 @@ def test_each_operation_shows_the_recorded_request_and_response(world):
     by_id = {op["operationId"]: op for _, _, op in operations(spec)}
     assert len(samples["operations"]) >= 30
     for key, sample in samples["operations"].items():
+        if ":" in key and not key.endswith(":dryRun"):
+            # Another call of the operation, such as `requests_list_requests:decidedSince` (#304): docs/04 shows it, and the
+            # document keeps the operation's first call as its example (add_recorded_examples).
+            assert key.split(":")[0] in samples["operations"], key
+            continue
         op, response = by_id[key.split(":")[0]], sample["response"]
         shown = op["responses"][str(response["status"])]["content"][response["contentType"]]["example"]
         assert shown == response["body"], key

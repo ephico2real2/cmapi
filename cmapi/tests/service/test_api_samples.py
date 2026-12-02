@@ -186,8 +186,10 @@ def test_a_changed_status_media_type_method_or_code_fails_the_comparison():
     assert compare(committed, again) == []
 
 
-def test_each_operation_has_a_sample_from_a_run(world):
+def test_each_operation_has_a_sample_from_a_run(world, monkeypatch):
     client, ctx, git, kube, validator, keys = world
+    # The answering process's pod is the machine's host name outside a cluster: the sample names a pod as a cluster would.
+    monkeypatch.setattr("cmapi.core.kpi.pod_name", lambda: "cmapi-api-7d9f8b6c5-x2k4q")
     people = [Person(username="ola", email="ola@ephico2real.com", sub="sub-ola", given_name="Ola", family_name="Adeyemi", employee_id="1001"),
               Person(username="amy", email="amy@ephico2real.com", sub="sub-amy", given_name="Amy", family_name="Lee", employee_id="1002")]
     ctx.directory = ctx.pipeline.directory = CachedDirectory(InMemoryDirectory(people))

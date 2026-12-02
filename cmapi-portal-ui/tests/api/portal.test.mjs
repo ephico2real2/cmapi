@@ -1725,15 +1725,18 @@ try {
       action: "update", approval: { ...ola.approval, auto: null, approvals: [{ username: USERS.approver.username, sub: USERS.approver.sub, at: at(2), comment: "", relayedBy: null }] } };
     const rejected = { ...requestWith(ola, { requestId: "req-20261202-0003", namespace: "orders-dev", status: "rejected", events: [decision("rejected", "amy", 5)] }),
       action: "create", approval: { ...ola.approval, auto: null, approvals: [] } };
+    const noneNeeded = { ...requestWith(ola, { requestId: "req-20261202-0004", namespace: "notes-dev", status: "approved", events: [decision("plan_auto_approved", "ola", 40)] }),
+      action: "update", approval: { ...ola.approval, auto: "none-required", approvals: [] } };
     const { context, page, errors } = await fresh({ user: "approver", items: [] });
-    api.state.decided = [auto, rejected, byYou];
+    api.state.decided = [auto, rejected, byYou, noneNeeded];
     await open(page, "#approvals");
     const card = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Recently decided" }) });
     await card.getByText(byYou.requestId).waitFor();
     assert.equal((await card.innerText()).replace(/\s+/g, " "), "Recently decided "
       + `${byYou.requestId} ledger-dev update · approved by you · synced `
       + `${rejected.requestId} orders-dev create · rejected by amy `
-      + `${auto.requestId} payments-rnd create · auto: baseline-rnd-namespace · bot PR #413 in CI`);
+      + `${auto.requestId} payments-rnd create · auto: baseline-rnd-namespace · bot PR #413 in CI `
+      + `${noneNeeded.requestId} notes-dev update · no approval needed · the bot PR opens next`);
     assert.deepEqual(errors, []);
     await context.close();
   });

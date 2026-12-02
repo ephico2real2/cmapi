@@ -88,7 +88,9 @@ export function ApprovalsTab({ config, open }: TabProps) {
 export function decisionOf(r: ChangeRequest, me: string): string {
   const decision = r.events.find((e) => e.event === "approved" || e.event === "rejected" || e.event === "plan_auto_approved");
   const by = (name: string) => (name === me ? "you" : name);
-  const how = r.approval?.auto?.startsWith("auto:") ? `auto: ${r.approval.auto.slice(5)}`
+  const auto = r.approval?.auto;
+  const how = auto?.startsWith("auto:") ? `auto: ${auto.slice(5)}`
+    : auto === "none-required" ? "no approval needed"
     : decision?.event === "rejected" ? `rejected by ${by(decision.by)}`
     : `approved by ${(r.approval?.approvals ?? []).map((a) => by(a.username)).join(", ") || (decision ? by(decision.by) : "—")}`;
   return [`${r.namespace} ${r.action}`, how, WHERE[r.status]?.(r) ?? r.status.replace(/_/g, " ")].filter(Boolean).join(" · ");
