@@ -85,7 +85,10 @@ def _ratio(evidence: Mapping[str, Any]) -> dict[str, Any]:
     return {"peak": peak, "quota": quota, "ratio": ratio}
 
 
-def latest_sweep_figures(session: Any, until: date | None = None, since: date | None = None) -> dict[tuple[str, str], tuple[date, dict[str, Mapping[str, Any]]]]:
+SweepFigures = dict[tuple[str, str], tuple[date, dict[str, Mapping[str, Any]]]]
+
+
+def latest_sweep_figures(session: Any, until: date | None = None, since: date | None = None) -> SweepFigures:
     """(cluster, namespace) -> (the day of its cluster's latest sweep in [since, until], the evidence of each resource that
     has usage figures): one query. A verdict's evidence holds the sweep's peak and quota (capacity/verdicts.py `judge`); an
     insufficient-data verdict of a namespace with no usage holds neither."""
@@ -99,12 +102,12 @@ def latest_sweep_figures(session: Any, until: date | None = None, since: date | 
                                   NamespaceVerdictRow.resource, NamespaceVerdictRow.evidence)
                            .join(last, (NamespaceVerdictRow.cluster_id == last.c.cluster_id)
                                  & (NamespaceVerdictRow.day == last.c.day)))
-    out: dict[tuple[str, str], tuple[date, dict[str, Mapping[str, Any]]]] = {}
+    out: SweepFigures = {}
     for cid, ns, day, resource, evidence in rows:
-        entry = out.setdefault((cid, ns), (day, {}))
-        if "peak" in evidence or "environment" in evidence:
-            if resource not in entry[1] or "peak" not in entry[1][resource]:
-                entry[1][resource] = evidence
+        _, per = out.setdefault((cid, ns), (day, {}))
+        # A resource may have several verdicts; each one with figures carries the same ones, so the first of them is kept.
+        if resource not in per or ("peak" in evidence and "peak" not in per[resource]):
+            per[resource] = evidence
     return out
 
 

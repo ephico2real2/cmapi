@@ -60,11 +60,11 @@ b.append(f'<text x="20" y="{fy+38}" fill="var(--host)" font-weight="600">21 KPIs
 aria = ("Eleven KPIs are live: the API computes them from the database and the watch caches over 30 days. Two are built: the code feeds their "
         "metrics, and a dashboard query is not proven. Eight are designed. The API serves every KPI, each component and the database; "
         "the worker exports the KPIs each month. Prometheus, the dashboards and the alerts are not proven on a cluster.")
-cap = ("Each KPI has one row in docs/17 with its formula and target. The live KPIs come from the request table, so the API can answer without Prometheus. "
+cap = ("Each KPI has one row in docs/17 with its formula and target. The live KPIs come from the database and the watch caches, so the API can answer without Prometheus. "
        "The built KPIs need a Prometheus query, which waits for the first deployment.")
 out = TARGET
 out.mkdir(parents=True, exist_ok=True)
-(out / "source.html").write_text(page("KPI Sources", "cmapi · KPIs · 2026-11-13", "Each KPI, its source and where it is shown",
+(out / "source.html").write_text(page("KPI Sources", "cmapi · KPIs · 2026-12-02", "Each KPI, its source and where it is shown",
     "docs/17-kpis.md defines 21 KPIs. This figure groups them by what the code does today.",
     "Read from <code>cmapi/src/cmapi/core/kpi.py</code>, <code>core/observability.py</code> and the manifests, at the commit that added docs/17.",
     [("The KPIs by status", (1100, fy + 54), aria, "\n".join(b), cap, mid)]))
