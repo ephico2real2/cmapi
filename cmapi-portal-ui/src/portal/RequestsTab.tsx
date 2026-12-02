@@ -2,10 +2,11 @@
 import { Alert, AlertActionLink, Button, EmptyState, EmptyStateBody, Flex, SearchInput, Skeleton, Stack } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import { useEffect, useState } from "react";
-import { useRequests } from "../api/hooks";
+import { useMe, useRequests } from "../api/hooks";
 import type { RequestsQuery } from "../api/hooks";
 import { DataTable, Empty, Filter, Head, Pager, Panel, Pill, Small } from "../components/ui";
 import { actionOf, approvalOf, prOf, rangeOf, toneOf, whenOf, whereOf } from "./format";
+import { RowActions, useDelivery } from "./RequestActions";
 import type { TabProps } from "./route";
 
 const LIMIT = 25;
@@ -38,6 +39,9 @@ export function RequestsTab({ config, params, setParams, open }: TabProps) {
   if (state !== "all") query.state = state;
   if (cursor) query.cursor = cursor;
   const result = useRequests(query);
+  const me = useMe();
+  const person = me.state === "ok" ? me.data : null;
+  const delivery = useDelivery(person);
 
   const head = <Head title="Requests" lede="Every write you or your team started, newest first. Open one to replay it step by step in the workflow." />;
   if (result.state === "forbidden") {
@@ -101,13 +105,17 @@ export function RequestsTab({ config, params, setParams, open }: TabProps) {
                   r.requestId, r.clusterId, r.namespace, actionOf(r), <Pill tone={toneOf(r.status)}>{r.status}</Pill>,
                   <>{where.event}<div><Small>{where.by}</Small></div></>,
                   approvalOf(r), prOf(r), whenOf(r.updatedAt, now),
-                  <Button variant="secondary" size="sm" onClick={() => open("workflow", { request: r.requestId })}>Open at current step</Button>
+                  <Flex gap={{ default: "gapSm" }} alignItems={{ default: "alignItemsCenter" }} flexWrap={{ default: "nowrap" }}>
+                    <Button variant="secondary" size="sm" onClick={() => open("workflow", { request: r.requestId })}>Open at current step</Button>
+                    {person && <RowActions request={r} me={person} delivery={delivery} />}
+                  </Flex>
                 ];
               }}
             />
             {result.data.items.length === 0 && <Empty>{`No requests on the ${config.instance} instance match this search and filter.`}</Empty>}
           </>
         )}
+        {person && <Small>{`Cancel, Retry, Revert and Confirm prune show only where ${person.username} may take them, each with a confirmation step. Open a request to see why an action is not offered.`}</Small>}
         <Small>This list shows the {config.instance} instance only; requests for other environments live in their own instance. A request refused before it is stored (a policy rejection or the wrong instance) never appears here.</Small>
       </Panel>
     </Stack>
