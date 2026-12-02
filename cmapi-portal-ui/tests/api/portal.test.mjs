@@ -34,14 +34,14 @@ let expectedStatus = [];
 /** A new browser profile: no session, no storage. */
 async function fresh({ user = "requester", items = sixtyOne, mode = "ok", width = 1440, quotas = SAMPLES.operations.quotas_quotas.response.body.items, kpi = SAMPLES.operations.admin_kpi.response.body,
   expirations = [], never = false, metadataKeys = REFERENCE_KEYS, policies = policyFleet(), rejections = rejectionsFrom(3), capacity = capacityFleet(), namespaces = [],
-  clusters = SAMPLES.operations.core_clusters.response.body.items, usage = undefined } = {}) {
+  clusters = SAMPLES.operations.core_clusters.response.body.items, usage = undefined, decided = [] } = {}) {
   issuer.state.user = user && USERS[user];
   issuer.state.sessions = true;
   issuer.state.lifetime = 300;
   Object.assign(api.state, { mode, items, delayMs: 0, hold: null, seen: [], answers: [], lose: new Set(), keys: new Map(), created: 0, clusters, namespaces,
     tiers: SAMPLES.operations.tiers_tiers.response.body, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(), kpi,
     expirations, never, today: SAMPLES.operations.expiration_expirations.response.body.today, metadataKeys, protection: new Map(), policies, rejections, capacity, notModified: 0, usage,
-    placement: null, placements: new Map(), placed: 0 });
+    placement: null, placements: new Map(), placed: 0, decided });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -1727,8 +1727,7 @@ try {
       action: "create", approval: { ...ola.approval, auto: null, approvals: [] } };
     const noneNeeded = { ...requestWith(ola, { requestId: "req-20261202-0004", namespace: "notes-dev", status: "approved", events: [decision("plan_auto_approved", "ola", 40)] }),
       action: "update", approval: { ...ola.approval, auto: "none-required", approvals: [] } };
-    const { context, page, errors } = await fresh({ user: "approver", items: [] });
-    api.state.decided = [auto, rejected, byYou, noneNeeded];
+    const { context, page, errors } = await fresh({ user: "approver", items: [], decided: [auto, rejected, byYou, noneNeeded] });
     await open(page, "#approvals");
     const card = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Recently decided" }) });
     await card.getByText(byYou.requestId).waitFor();
@@ -3509,6 +3508,8 @@ try {
     { ...recordedKpi.components[0], component: "worker", pod: "cmapi-worker-5c6d7e8f9-q7r8s", memoryBytes: 300 * 2 ** 20, memoryLimitBytes: 2 ** 30, memoryRatio: 0.29,
       cpuUsageSeconds: 90, cpuLimitCores: 1, cpuCores: 0.1, cpuRatio: 0.1, cpuPeriods: 500, cpuThrottledPeriods: 0, cpuThrottledSeconds: 0,
       cpuThrottledRatio: 0, intervalSeconds: null, measuredAt: measuredAt - 4 }],
+    // The API names a component as absent only when no process of it reports: here cmapi-capacity alone.
+    absentComponents: recordedKpi.absentComponents.filter((a) => a.component === "capacity"),
     // The sizes are pinned like the rest: a recorded run's database size and WAL differ from run to run (test_api_samples.py).
     database: { ...recordedKpi.database, connections: 90, sizeBytes: 10117647, walBytes: 80 * 2 ** 20 } };
   const kpiCards = (page) => panel(page).locator(".pf-v6-l-gallery > .pf-v6-c-card").filter({ has: page.locator("h3") }).evaluateAll((cards) => cards.map((c) => c.innerText.replace(/\s+/g, " ").trim()));
