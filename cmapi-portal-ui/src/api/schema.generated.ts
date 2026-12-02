@@ -16940,7 +16940,7 @@ export interface operations {
             /**
              * @description The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.
              *
-             *     Codes: `validation-failed`.
+             *     Codes: `identity-incomplete`, `validation-failed`.
              */
             422: {
                 headers: {
