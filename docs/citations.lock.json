@@ -401,7 +401,7 @@
   "        return None",
   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|375-380": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|384-389": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
   "            op_id = f\"{self.plugin}_{fn.__name__}\"",
@@ -629,10 +629,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|959-959": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|114-114": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|123-123": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|115-115": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|124-124": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|29-31": [
@@ -640,31 +640,31 @@
   "        # part of the public contract, so they stay in the row and out of the response.",
   "        \"approval\": approval_view(req, ledger), \"requester\": public_record(row.requester),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|224-225": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|226-227": [
   "    app.include_router(health.router)",
   "    app.include_router(health.version_router)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|229-233": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|231-235": [
   "    authed_routers = (me.router, requests.router, operations.router, admin.router, *cfg.plugins.routers())",
   "    # Each route that takes a token takes one from its caller's bucket, after the sign-in (routers/__init__.py, rate_limit;",
   "    # #689). The routes with no token (the version, health, the problem pages, the docs) have no caller to count.",
   "    for r in authed_routers:",
   "        app.include_router(r, dependencies=[Depends(authed), Depends(limited)])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|266-267": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|268-269": [
   "        if s.metrics_port:",
   "            start_metrics(s.metrics_port, ctx.cfg.name, s.component)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|311-313": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|318-320": [
   "    @app.exception_handler(Problem)",
   "    async def problem_handler(_: Request, exc: Problem) -> Response:",
   "        return problem_response(exc, dict(unauthenticated_headers(exc)))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|413-414": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|420-421": [
   "    if docs_enabled:",
   "        _add_docs(app, ctx, docs_cfg, authed, problem_response)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|440-454": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|447-461": [
   "def _add_problem_pages(app: FastAPI, ctx: AppContext, problem_base: str) -> None:",
   "    \"\"\"/problems and /problems/{code}: what the `type` of a problem resolves to (RFC 9457, section 4; #182).",
   "",
@@ -681,16 +681,16 @@
   "            raise Problem(404, \"object-not-found\", \"No such problem type. /problems lists each one\")",
   "        return HTMLResponse(problem_html(code, problem_base, ctx.cfg.name))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|466-466": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|473-473": [
   "    guard = [] if docs_cfg.get(\"public\", True) else [Depends(authed), Depends(rate_limit(authed))]"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|517-519": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|524-526": [
   "    def docs_redirect() -> Response:",
   "        return get_swagger_ui_oauth2_redirect_html()",
   ""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/adoption/router.py|57-57": [
-  "    c.cfg.roles.require(who, ADOPT_PERMISSION, env)"
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/adoption/router.py|61-61": [
+  "    c.cfg.roles.require(who, permission, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|115-115": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
@@ -726,7 +726,7 @@
   "            AUTHZ_DENIED.labels(permission).inc()",
   "            raise"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|136-136": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|154-154": [
   "        c.cfg.roles.require(who, \"operations:run\", row.env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/me.py|22-33": [
@@ -1024,7 +1024,7 @@
  "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|92-92": [
   "            groups=frozenset(claims.get(\"groups\", [])),"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|222-223": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|224-225": [
   "                  swagger_ui_init_oauth={\"clientId\": \"cmapi-docs\", \"usePkceWithAuthorizationCodeGrant\": True,",
   "                                         \"scopes\": \"openid\"})"
  ],
