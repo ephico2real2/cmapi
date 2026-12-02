@@ -51,6 +51,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "already-approved": (409, "This person already approved the request"),
     "self-approval": (409, "Requesters cannot approve their own request here"),
     "tier-not-found": (404, "No tier named xlarge in the catalog: the tiers are custom, large, medium, small"),
+    "reload-needs-restart": (409, "clusters.yaml changed: a reload replaces only approval-rules.yaml, tiers.yaml, expiration.yaml, "
+                                  "authz-roles.yaml and adoption.yaml. Nothing was reloaded; start the pods again"),
     "nothing-to-prune": (409, "No delete of payments-dev is awaiting a prune"),
     # The two below are returned by no operation: the daily expire_check holds the expiry delete with them, and the log line
     # expiry_delete_held names them (jobs/expire_check.py, core/pipeline.py check_prune_confirm; #263). Registered so that
@@ -88,6 +90,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "reserved-namespace": (422, "kube-tools is reserved"),
     "invalid-namespace-name": (422, "Not a DNS-1123 label"),
     "no-change": (422, "The request changes nothing"),
+    "config-invalid": (422, "The configuration files are not valid, and the running configuration stays: tiers.yaml: tier medium: "
+                            "requests.cpu is not above small's"),
     "operation-template-unknown": (422, "No operation template 'tier-rerender'; this build has ['cluster-onboard', "
                                         "'rebuild-verify', 'reconcile', 'tiers-rerender']"),
     "adoption-key-held": (422, "abc-rnd already has the label company.net/lob: an adoption keeps each key it finds as it is. "
@@ -234,6 +238,8 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "folder-not-utf8": {"paths": ["clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml"]},
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
+    "config-invalid": {"problems": ["tiers.yaml: tier medium: requests.cpu is not above small's"]},
+    "reload-needs-restart": {"files": ["clusters.yaml"]},
     "operation-template-unknown": {"templates": ["cluster-onboard", "rebuild-verify", "reconcile", "tiers-rerender"]},
     # the instance that serves qa, from instance.yaml directory (core/config.py environment_not_served, #671)
     "environment-not-served": {"instanceUrl": "https://cmapi-staging.ephico2real.com",

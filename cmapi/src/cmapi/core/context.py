@@ -64,6 +64,7 @@ class AppContext:
     # integrations.yaml `operations`, the templates of this build and the engine (#26). A value integrations.yaml cannot hold
     # stops the start; an engine with no adapter in this build answers 503 operations-engine-unavailable at POST.
     operations: Operations = field(default_factory=lambda: Operations.from_integrations(None))
+    reloader: Any = None                # core/reload.py Reloader: POST /admin/reload and the watch of the config files
 
     def auto_paused(self, session: Any = None) -> bool:
         """Whether an admin paused auto-approval. With `session`, read in the caller's transaction: pipeline.submit holds a
@@ -138,16 +139,18 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
 
     # The Kyverno bundle from this instance's own configuration (#212), so plan time always checks what it configures, and
     # the Policies tab reads each cluster's reports against the same policies (#302).
-    bundle = render_bundle(cfg.tiers, cfg.metadata, cfg.policy, cfg.allowed_environments, cfg.name, cfg.adoption.label,
-                           cfg.adoption.value)
+    bundle = _render(cfg)
     policy_bundle = PolicyBundle(bundle, policies_dir=settings.policies_dir)
+    running: list[AppContext] = []          # the context, once built: a reload replaces its bundle (core/reload.py)
 
     def reports_for(st: ClusterState, client: KubeClient) -> ReportCache | None:
-        """A report cache for a cluster whose environment runs Kyverno; none with engine none or mode off (no call at all)."""
+        """A report cache for a cluster whose environment runs Kyverno; none with engine none or mode off (no call at all).
+        The bundle is the running one, which a reload of tiers.yaml renders again."""
         env = st.environment
         if env is None or cfg.policy.mode_for(env) == "off":
             return None
-        return ReportCache(client, policy_bundle.for_environment(env), max_rows=cfg.policy.max_results_per_cluster)
+        current = running[0].bundle if running and running[0].bundle else policy_bundle
+        return ReportCache(client, current.for_environment(env), max_rows=cfg.policy.max_results_per_cluster)
 
     capacity_cfg = _yaml(settings.config_dir / "capacity.yaml")
     capacity_settings = CapacitySettings(capacity_cfg)
@@ -190,11 +193,8 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
                         username=g.get("username"), commit_email=g.get("commitEmail"), host_checks=bool(g.get("hostChecks", True)),
                         post_status=bool(g.get("postStatus", False)), ci_workflow=g.get("ciWorkflow"),
                         size_limit=settings.git_workdir_limit_bytes)
-    validator = CliValidator(settings.policies_dir, schema_location=os.environ.get("CMAPI_KUBECONFORM_SCHEMAS") or None,
-                             kubernetes_version=os.environ.get("CMAPI_KUBERNETES_VERSION") or None,
-                             policy=cfg.policy, environments=cfg.allowed_environments, bundle=bundle,
-                             slots=ValidatorSlots(settings.validator_concurrency, settings.validator_queue,
-                                                  settings.validator_wait_seconds, on_wait=VALIDATOR_WAIT.observe))
+    validator = _validator(settings, cfg, bundle, ValidatorSlots(settings.validator_concurrency, settings.validator_queue,
+                                                                 settings.validator_wait_seconds, on_wait=VALIDATOR_WAIT.observe))
     for env, mode in cfg.policy.modes(cfg.allowed_environments).items():
         POLICY_MODE.labels(env, mode).set(1)
     capacity = SimulatedCapacity(registry, capacity_settings, db)   # db: the holds of open requests (#62)
@@ -221,4 +221,41 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
     reserved = (inst.get("namespaces") or {}).get("reservedPatterns") or []
     ctx.pipeline = Pipeline(cfg, registry, git, validator, capacity, directory, reserved, auto_paused=ctx.auto_paused,
                             usage=usage)
+    running.append(ctx)
+    from cmapi.core.reload import Reloader
+    ctx.reloader = Reloader(ctx)
     return ctx
+
+
+def _render(cfg: InstanceConfig) -> dict[str, str]:
+    """The Kyverno bundle from this instance's own configuration (#212)."""
+    return render_bundle(cfg.tiers, cfg.metadata, cfg.policy, cfg.allowed_environments, cfg.name, cfg.adoption.label,
+                         cfg.adoption.value)
+
+
+def _validator(settings: Settings, cfg: InstanceConfig, bundle: dict[str, str], slots: Any) -> Any:
+    return CliValidator(settings.policies_dir, schema_location=os.environ.get("CMAPI_KUBECONFORM_SCHEMAS") or None,
+                        kubernetes_version=os.environ.get("CMAPI_KUBERNETES_VERSION") or None,
+                        policy=cfg.policy, environments=cfg.allowed_environments, bundle=bundle, slots=slots)
+
+
+def replace_rules(ctx: AppContext) -> None:
+    """core/reload.py's swap: load every file and check it as the start does, then put the new rules in place of the running
+    ones. Raises ConfigError and changes nothing when a file is not valid. Only the files that core/reload.py reloads may
+    differ from the start's (it refuses the others first), so what instance.yaml configures (the Git host, the sign-in, the
+    policy engine, the clusters) is the start's and is kept.
+
+    The new pipeline carries its own config, the validator its own bundle, and each is put in place by one assignment: a
+    request that runs across the swap plans with one whole set, the old or the new. The validator's slots are the running
+    ones, so its bound per pod holds across a reload (#708)."""
+    settings = ctx.settings
+    cfg = load_instance(settings.config_dir, settings.metadata_keys_path)          # ConfigError: nothing replaced
+    bundle = _render(cfg)
+    old = ctx.pipeline
+    validator = _validator(settings, cfg, bundle, getattr(old.validator, "slots", None))
+    pipeline = Pipeline(cfg, old.registry, old.git, validator, old.capacity, old.directory, old.reserved,
+                        auto_paused=ctx.auto_paused, usage=old.usage)
+    policy_bundle = PolicyBundle(bundle, policies_dir=settings.policies_dir)
+    ctx.pipeline, ctx.bundle, ctx.cfg = pipeline, policy_bundle, cfg
+    CONFIG_INFO.clear()
+    CONFIG_INFO.labels("|".join(f"{k}={v}" for k, v in sorted(cfg.hashes.items()))[:200]).set(1)

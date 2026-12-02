@@ -6,6 +6,7 @@ import asyncio
 import html
 import json
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Mapping
@@ -45,6 +46,7 @@ from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import configure_logging, instrument, log, start_metrics
 from cmapi.core.pipeline import UNOWNED_DETAIL
+from cmapi.core.reload import start_watch
 from cmapi.core.tiers import TierError
 from cmapi.routers import EXAMPLE_CLUSTER, admin, health, me, operations, rate_limit, requests, webhooks
 from cmapi.settings import Settings, settings
@@ -269,7 +271,12 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                  commit=os.environ.get("CMAPI_GIT_COMMIT", "unknown"), clusters=ctx.registry.status_map(),
                  plugins=list(ctx.cfg.plugins.enabled), plugins_file=ctx.cfg.plugins.configured)
         check_client_owners(ctx)
+        # The watch of the config files (core/reload.py): this process reloads the rules when its mounted files change.
+        watch_stop = threading.Event()
+        if ctx.reloader is not None and s.config_watch:
+            start_watch(ctx.reloader, watch_stop)
         yield
+        watch_stop.set()
         ctx.shutdown()
 
     docs_cfg = (ctx.cfg.raw_instance["instance"].get("docs") or {})

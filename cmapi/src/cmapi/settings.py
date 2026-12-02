@@ -62,6 +62,10 @@ class Settings(BaseSettings):
                                   "token that the cluster's Argo CD Notifications sends to POST /api/v1/webhooks/argocd. Unset or "
                                   "absent: the receiver is off and answers 404 webhook-not-configured (#26)")
 
+    config_watch: bool = Field(default=True, description="The API's watch of its config files: every 30 s it reloads the rules "
+                                                         "when the mounted files changed (core/reload.py). The worker reads "
+                                                         "them between jobs")
+
     cursor_key: str = Field(default="", description="HMAC key signing list cursors; generated per instance")
     link_key: str = Field(default="", description="HMAC key signing email approval links")
 
