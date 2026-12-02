@@ -1,0 +1,43 @@
+# The prod instance's profile (prod): replicas, disruption budgets, database size and backups. Layer it over the site's file:
+# -f helm/values/<site>.yaml -f helm/values/prod.yaml (helm/README.md).
+#
+# Production gets more than the plain manifests' requests and limits; the load test (#92) is what measures them.
+api:
+  replicas: 3
+  podDisruptionBudget: {enabled: true}
+  resources:
+    requests: {cpu: 250m, memory: 256Mi}
+    limits: {cpu: "2", memory: 1Gi}
+worker:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+  resources:
+    requests: {cpu: 100m, memory: 192Mi}
+    limits: {cpu: "1", memory: 768Mi}
+portal:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+database:
+  # Three instances, CloudNativePG's own examples' size for high availability: a primary and two standbys.
+  instances: 3
+  storage: {size: 20Gi}
+  parameters:
+    # 3 api and 2 worker pods with a surge pod each, pools of 5 plus 5 overflow, is 70.
+    max_connections: "100"
+    shared_buffers: 512MB
+  resources:
+    requests: {cpu: 500m, memory: 1Gi}
+    limits: {cpu: "2", memory: 2Gi}
+  backup:
+    enabled: true
+    objectStore:
+      destinationPath: s3://cmapi-backups-prod/
+      s3Credentials:
+        accessKeyId: {name: cmapi-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: cmapi-backup-s3, key: ACCESS_SECRET_KEY}
+      wal: {compression: gzip}
+      data: {compression: gzip}
+    retentionPolicy: 30d

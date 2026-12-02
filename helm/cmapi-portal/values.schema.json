@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "cmapi-portal values",
+  "type": "object",
+  "required": ["images", "clusterDomain", "portal", "routes"],
+  "definitions": {
+    "host": {"type": "string", "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)*[a-z0-9]([-a-z0-9]*[a-z0-9])?$"}
+  },
+  "properties": {
+    "images": {"type": "object", "required": ["portal"], "properties": {"portal": {"type": "string"}}},
+    "clusterDomain": {"type": "string"},
+    "portal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["replicas", "resources", "hosts", "oidcOrigin", "configJson", "podDisruptionBudget"],
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1},
+        "resources": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requests", "limits"],
+          "properties": {
+            "requests": {"type": "object", "required": ["cpu", "memory"]},
+            "limits": {"type": "object", "required": ["cpu", "memory"]}
+          }
+        },
+        "hosts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["portal", "mockup"],
+          "properties": {
+            "portal": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/host"}]},
+            "mockup": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/host"}]}
+          }
+        },
+        "oidcOrigin": {"type": "string", "pattern": "^(|https://[^/?#\\s]+)$"},
+        "configJson": {"type": "string"},
+        "podDisruptionBudget": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}}
+      }
+    },
+    "routes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"enabled": {"type": "boolean"}, "apiTimeout": {"type": "string", "pattern": "^[0-9]+(ms|s|m|h)$"}}
+    }
+  }
+}

@@ -1,0 +1,321 @@
+content parity: 116 states, 20845 strings compared, 116 states with a missing string
+  missing: Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves. "Signed in as" changes the person, s
+  missing: requester · approver
+  missing: platform-operator
+  missing: operator · approver
+  missing: vic
+  missing: viewer, in the approving groups
+  missing: Event names · what each one means
+  missing: proposed
+  missing: 49
+  missing: Delete namespace ·
+  missing: Opens a delete request. Nothing is removed until it is approved, merged, and an operator confirms the prune.
+  missing: Delete namespace
+  missing: DELETE /api/v1/clusters/OCP_GF8/namespaces/accounts-admin-rnd · namespaces:write in rnd · If-Match e743343180a2 · Idempotency-Key · the conf
+  missing: Cancel
+  missing: Cancel, Retry, Revert and Confirm prune show only where ola may take them, each with a confirmation step (proposed, mockup only). Open a req
+  missing: Rebuilt after a database restore: its first approval was lost
+  missing: This request reached Git before the database was restored, and its row was lost with the database, together with the approval it had. Git st
+  missing: What Git still holds · read by the reconcile run
+  missing: Event
+  missing: Rebuilt after a restore · rebuilt
+  missing: Restored
+  missing: Nov 3, from the 02:05 backup
+  missing: Branch
+  missing: cmapi/OCP_GF8/req-20261102-7b1e at c3a9f01
+  missing: Base
+  missing: 5e1d0b4 (one parent on main)
+  missing: Pull request
+  missing: #426 (open)
+  missing: Plan hash
+  missing: computed from the files = the commit's trailer = the PR body
+  missing: Requester
+  missing: orders-lead, named by the commit: may not approve it
+  missing: Rebuilt by
+  missing: operation op-20261103-r3c1, started by platform-operator: may not approve it
+  missing: First approval
+  missing: lost with the database; not taken from Git
+  missing: GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from ola (#846, #857).
+  missing: DELETE /api/v1/clusters/OCP_GF11/namespaces/accounts-api-qa · namespaces:write in qa · If-Match ae0bdf03927a · Idempotency-Key · the confirm
+  missing: GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from ola (#846, #857). Waiting on this instan
+  missing: DELETE /api/v1/clusters/OCP_GF2/namespaces/accounts-admin-prod · namespaces:write in prod · If-Match cb883105d795 · Idempotency-Key · the co
+structure: 116 states differ
+  nonprod Workflow: characters differ: c (117 against 111), m (62 against 58), a (208 against 188), p (125 against 110), i (122 against 113), l (104 against 100), u (61 against 58), s (147 against 133), t (195 against 181), e (301 against 274), r (179 against 160), n (157 against 144), g (33 against 29), o (185 against 164), d (70 against 66), · (24 against 21), , (24 against 22), v (33 against 26), f (29 against 25)
+  nonprod New namespace: characters differ: c (88 against 83), m (88 against 86), a (199 against 183), p (104 against 91), i (123 against 114), l (78 against 74), u (57 against 54), s (159 against 148), t (176 against 164), e (251 against 230), r (151 against 133), n (140 against 131), g (24 against 20), o (170 against 152), d (72 against 69), · (15 against 13), , (23 against 21), v (32 against 26), f (26 against 22), w (
+  nonprod Quotas: characters differ: c (236 against 218), m (160 against 147), a (376 against 339), p (93 against 66), i (320 against 297), C (69 against 67), l (158 against 149), u (143 against 131), s (322 against 291), t (289 against 257), e (566 against 507), r (360 against 322), M (54 against 53), n (293 against 259), g (159 against 153), P (71 against 69), o (262 against 230), d (273 against 255), · (24 again
+  nonprod Expiration: characters differ: c (125 against 120), m (50 against 48), a (284 against 268), p (121 against 108), i (172 against 163), l (74 against 70), u (41 against 38), s (149 against 138), t (217 against 205), e (373 against 352), r (224 against 206), n (231 against 222), g (108 against 104), o (185 against 167), d (188 against 185), · (12 against 10), , (22 against 20), v (87 against 81), f (69 against 6
+  nonprod Requests: characters differ: c (67 against 56), m (38 against 31), a (139 against 111), p (110 against 91), i (96 against 81), C (17 against 14), l (56 against 47), u (46 against 40), s (115 against 98), t (148 against 125), e (233 against 192), r (149 against 122), n (126 against 104), g (24 against 20), o (133 against 101), d (57 against 51), · (9 against 7), , (15 against 9), v (25 against 18), k (9 agai
+  nonprod Approvals: characters differ: c (102 against 79), m (101 against 83), a (344 against 244), p (233 against 174), i (200 against 151), C (10 against 8), l (173 against 131), u (83 against 60), s (231 against 172), t (324 against 227), e (479 against 369), r (332 against 248), n (207 against 164), g (55 against 47), P (20 against 15), o (298 against 208), d (139 against 107), · (23 against 19), , (34 against 21
+  nonprod Policies: characters differ: c (90 against 85), m (60 against 58), a (178 against 162), p (90 against 77), i (161 against 152), l (120 against 116), u (62 against 59), s (160 against 149), t (159 against 147), e (291 against 270), r (181 against 163), n (160 against 151), g (33 against 29), o (155 against 137), d (91 against 88), · (11 against 9), , (20 against 18), v (43 against 37), f (27 against 23), w (
+  nonprod Capacity: characters differ: c (97 against 92), m (99 against 97), a (142 against 126), p (65 against 52), i (91 against 82), l (56 against 52), u (60 against 57), s (132 against 121), t (156 against 144), e (213 against 192), r (150 against 132), n (98 against 89), g (27 against 23), o (169 against 151), d (64 against 61), · (25 against 23), , (20 against 18), v (27 against 21), f (17 against 13), w (17 ag
+  nonprod KPIs: characters differ: c (186 against 181), m (118 against 116), a (359 against 343), p (165 against 152), i (217 against 208), l (151 against 147), u (82 against 79), s (264 against 253), t (297 against 285), e (409 against 388), r (271 against 253), n (191 against 182), g (63 against 59), o (268 against 250), d (131 against 128), · (24 against 22), , (50 against 48), v (53 against 47), f (64 against
+  staging Workflow: characters differ: c (110 against 104), m (60 against 56), a (216 against 196), p (116 against 101), i (122 against 113), l (94 against 90), u (49 against 46), s (144 against 130), t (181 against 167), e (262 against 235), r (139 against 120), n (133 against 120), g (42 against 38), o (152 against 131), · (13 against 10), q (18 against 17), , (24 against 22), f (21 against 17), w (27 against 23), 
+  staging New namespace: characters differ: c (85 against 80), m (87 against 85), a (198 against 182), p (99 against 86), i (129 against 120), l (79 against 75), u (56 against 53), s (150 against 139), t (171 against 159), e (242 against 221), r (142 against 124), n (125 against 116), g (33 against 29), o (157 against 139), · (15 against 13), q (20 against 19), , (23 against 21), f (27 against 23), w (22 against 19), A (9
+  staging Quotas: characters differ: c (216 against 198), m (165 against 154), a (523 against 481), p (92 against 63), i (315 against 292), C (69 against 67), l (153 against 144), u (187 against 175), s (316 against 285), t (329 against 297), e (520 against 461), r (272 against 238), M (54 against 53), n (198 against 170), g (158 against 152), P (71 against 69), o (247 against 215), · (28 against 20), q (104 agains
+  staging Expiration: characters differ: c (137 against 132), m (55 against 53), a (357 against 341), p (115 against 102), i (173 against 164), l (80 against 76), u (76 against 73), s (143 against 132), t (246 against 234), e (328 against 307), r (186 against 168), n (201 against 192), g (118 against 114), o (175 against 157), · (12 against 10), q (49 against 48), , (22 against 20), f (72 against 68), w (22 against 19)
+  staging Requests: characters differ: c (46 against 35), m (26 against 19), a (106 against 78), p (67 against 48), i (74 against 59), C (9 against 6), l (41 against 32), u (30 against 24), s (91 against 74), t (110 against 87), e (155 against 114), r (92 against 65), n (77 against 55), g (24 against 20), o (93 against 61), · (6 against 4), q (14 against 12), , (14 against 8), k (7 against 5), f (19 against 11), w (2
+  staging Approvals: characters differ: c (48 against 36), m (32 against 27), a (127 against 93), p (74 against 49), i (80 against 62), l (48 against 36), u (34 against 21), s (94 against 67), t (98 against 68), e (155 against 108), r (86 against 54), n (83 against 60), g (31 against 25), o (91 against 55), · (6 against 4), q (16 against 10), , (17 against 12), W (2 against 1), f (11 against 5), w (22 against 15), E (
+  staging Policies: characters differ: c (69 against 64), m (40 against 38), a (148 against 132), p (72 against 59), i (115 against 106), l (84 against 80), u (54 against 51), s (135 against 124), t (130 against 118), e (220 against 199), r (136 against 118), n (112 against 103), g (37 against 33), o (113 against 95), · (10 against 8), q (12 against 11), , (19 against 17), f (22 against 18), w (16 against 13), A (4 a
+  staging Capacity: characters differ: c (88 against 83), m (101 against 99), a (138 against 122), p (55 against 42), i (80 against 71), l (51 against 47), u (53 against 50), s (112 against 101), t (144 against 132), e (174 against 153), r (115 against 97), n (71 against 62), g (26 against 22), o (145 against 127), · (22 against 20), q (14 against 13), , (19 against 17), f (14 against 10), w (15 against 12), A (3 aga
+  staging KPIs: characters differ: c (174 against 169), m (121 against 119), a (343 against 327), p (151 against 138), i (214 against 205), l (139 against 135), u (68 against 65), s (262 against 251), t (287 against 275), e (402 against 381), r (252 against 234), n (176 against 167), g (76 against 72), o (241 against 223), · (27 against 25), q (7 against 6), , (49 against 47), f (54 against 50), w (30 against 27)
+  prod Workflow: characters differ: c (111 against 105), m (60 against 56), a (206 against 186), p (131 against 116), i (120 against 111), l (98 against 94), u (51 against 48), s (142 against 128), t (179 against 165), e (269 against 242), r (154 against 135), n (131 against 118), g (31 against 27), o (169 against 148), d (60 against 56), · (17 against 14), f (24 against 20), w (27 against 23), E (4 against 3), q 
+  prod New namespace: characters differ: c (93 against 88), m (83 against 81), a (194 against 178), p (113 against 100), i (135 against 126), l (85 against 81), u (58 against 55), s (160 against 149), t (169 against 157), e (258 against 237), r (166 against 148), n (132 against 123), g (24 against 20), o (184 against 166), d (67 against 64), · (17 against 15), f (28 against 24), w (23 against 20), q (13 against 12), A 
+added by the page: 1
+  added: Argo CD ·
+ok - layout at 1440, 820, 390 and axe on every tab
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: every string the mockup shows is on the page
++ actual - expected
+
++ [
++   'Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves. "Signed in as" changes the person, so you can see who is offered each action and what the Approvals tab lists for them.',
++   'requester · approver',
++   'platform-operator',
++   'operator · approver',
++   'vic',
++   'viewer, in the approving groups',
++   'Event names · what each one means',
++   'proposed',
++   '49',
++   'Delete namespace ·',
++   'Opens a delete request. Nothing is removed until it is approved, merged, and an operator confirms the prune.',
++   'Delete namespace',
++   'DELETE /api/v1/clusters/OCP_GF8/namespaces/accounts-admin-rnd · namespaces:write in rnd · If-Match e743343180a2 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'Cancel',
++   'Cancel, Retry, Revert and Confirm prune show only where ola may take them, each with a confirmation step (proposed, mockup only). Open a request to see why an action is not offered.',
++   'Rebuilt after a database restore: its first approval was lost',
++   'This request reached Git before the database was restored, and its row was lost with the database, together with the approval it had. Git still holds its branch and pull request, but no proof of who approved it, and Git carries no authority (docs/01, Approval of record). So it needs approval again: at least one person, no auto-approval, and no self-approval. Check the plan against the PR before you approve.',
++   'What Git still holds · read by the reconcile run',
++   'Event',
++   'Rebuilt after a restore · rebuilt',
++   'Restored',
++   'Nov 3, from the 02:05 backup',
++   'Branch',
++   'cmapi/OCP_GF8/req-20261102-7b1e at c3a9f01',
++   'Base',
++   '5e1d0b4 (one parent on main)',
++   'Pull request',
++   '#426 (open)',
++   'Plan hash',
++   "computed from the files = the commit's trailer = the PR body",
++   'Requester',
++   'orders-lead, named by the commit: may not approve it',
++   'Rebuilt by',
++   'operation op-20261103-r3c1, started by platform-operator: may not approve it',
++   'First approval',
++   'lost with the database; not taken from Git',
++   'GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from ola (#846, #857).',
++   'DELETE /api/v1/clusters/OCP_GF11/namespaces/accounts-api-qa · namespaces:write in qa · If-Match ae0bdf03927a · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from ola (#846, #857). Waiting on this instance, and not yours to decide: req-20261103-3d51 (409 self-approval: you opened this request). Your own requests are on the Requests tab, where you can cancel them.',
++   'DELETE /api/v1/clusters/OCP_GF2/namespaces/accounts-admin-prod · namespaces:write in prod · If-Match cb883105d795 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'Placement reserved',
++   'placed · capacity:place; no request exists yet',
++   'Actions on this request',
++   'At this step the request is validated. What ola is offered, and why the rest is not:',
++   'only before an apply starts: pending_approval, approved or pr_open. This request is validated.',
++   'Retry',
++   `needs requests:retry in rnd. The API answers 403 forbidden: "Missing permission requests:retry: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`,
++   'Revert',
++   'Confirm prune',
++   'only for a delete.',
++   'validated · a mockup step: the API stores the request with its first event, plan_needs_approval or plan_auto_approved (#876)',
++   'At this step the request is approved. What ola is offered, and why the rest is not:',
++   'your request',
++   'Approved by policy',
++   'event plan_auto_approved',
++   'At this step the request is pr_open. What ola is offered, and why the rest is not:',
++   'Pull request opened',
++   'event pr_opened',
++   'Checks reported',
++   'event ci',
++   'At this step the request is merged. What ola is offered, and why the rest is not:',
++   'only before an apply starts: pending_approval, approved or pr_open. This request is merged.',
++   'event merged',
++   'At this step the request is synced. What ola is offered, and why the rest is not:',
++   'only before an apply starts: pending_approval, approved or pr_open. This request is synced.',
++   'event synced',
++   'only the requester (bot-user) or an operator. The API answers 403 forbidden: "Only the requester or an operator can cancel".',
++   'Refused with 403',
++   'forbidden · not recorded: a refusal before any plan writes no event',
++   'Import Secret written',
++   "import_secret_written · an operation's step, not a request event",
++   'Cluster connected',
++   "cluster_connected · an operation's step, not a request event",
++   'Capacity snapshot written',
++   "snapshot_written · cmapi-capacity's snapshot, not a request event",
++   'Operation started',
++   "operation_started · an operation's step, not a request event",
++   'Waiting for approval',
++   'event plan_needs_approval',
++   'Approval recorded',
++   'event approval',
++   'event approved',
++   'Merged',
++   'Smoke namespace created',
++   "smoke_created · an operation's step, not a request event",
++   'Smoke namespace deleted',
++   "smoke_deleted · an operation's step, not a request event",
++   'Operation succeeded',
++   "operation_succeeded · an operation's step, not a request event",
++   'Expiry notices sent',
++   "expiry_notice · expire_check's notices, kept with the namespace's expiration, not a request event",
++   'Grace started',
++   "expiry_grace · expire_check's state of the namespace, not a request event",
++   'only the requester (expire_check) or an operator. The API answers 403 forbidden: "Only the requester or an operator can cancel".',
++   `needs operations:run in rnd. The API answers 403 forbidden: "Missing permission operations:run: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`,
++   'At this step the request is awaiting_prune. What ola is offered, and why the rest is not:',
++   'Waiting for the prune',
++   'event prune_pending',
++   'Namespace gone',
++   'event prune_confirmed',
++   'Delivery · OCP_GF15 · apply',
++   'At this step the request is pending_approval. What ola is offered, and why the rest is not:',
++   `needs requests:retry in dev. The API answers 403 forbidden: "Missing permission requests:retry: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`,
++   `needs operations:run in dev. The API answers 403 forbidden: "Missing permission operations:run: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`,
++   'only before an apply starts: pending_approval, approved or pr_open. This request is awaiting_prune.',
++   'Approved',
++   'Prune not confirmed yet',
++   'event prune_waiting',
++   'Prune confirmed by an operator',
++   'event prune_confirm',
++   'Namespace delete sent',
++   'event pruned',
++   'only the requester (orders-lead) or an operator. The API answers 403 forbidden: "Only the requester or an operator can cancel".',
++   'At this step the request is sync_failed. What ola is offered, and why the rest is not:',
++   'Argo CD status',
++   'event argocd',
++   'Waiting for the sync',
++   'event sync_wait',
++   'event sync_timeout',
++   'event rebuilt',
++   'Wrong instance (422)',
++   'environment_not_served · a metric only: no request, so no event',
++   'DELETE /api/v1/clusters/OCP_GF6/namespaces/claims-audit-rnd · namespaces:write in rnd · If-Match 9a7f861991e1 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'DELETE /api/v1/clusters/OCP_GF8/namespaces/payments-admin-rnd · namespaces:write in rnd · If-Match 7728bed63884 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'DELETE /api/v1/clusters/OCP_GF15/namespaces/accounts-batch-dev · namespaces:write in dev · If-Match 69b92aef21ea · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'DELETE /api/v1/clusters/OCP_GF15/namespaces/identity-worker-dev · namespaces:write in dev · If-Match 1b7c086d2c04 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'Not offered: a request holds the namespace',
++   'The API answers 409 change-pending: "req-20261103-9c02 holds payments-prod". Wait for it to end, or cancel it.',
++   'DELETE /api/v1/clusters/OCP_GF1/namespaces/payments-prod · namespaces:write in prod · If-Match 9b2e4f1c8a7d · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
++   'only the requester (dev-lead) or an operator. The API answers 403 forbidden: "Only the requester or an operator can cancel".',
++   `needs requests:retry in prod. The API answers 403 forbidden: "Missing permission requests:retry: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`
++ ]
+- []
+
+    at cmapi-portal-ui/tests/parity.test.mjs:322:8 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [
+    'Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves. "Signed in as" changes the person, so you can see who is offered each action and what the Approvals tab lists for them.',
+    'requester · approver',
+    'platform-operator',
+    'operator · approver',
+    'vic',
+    'viewer, in the approving groups',
+    'Event names · what each one means',
+    'proposed',
+    '49',
+    'Delete namespace ·',
+    'Opens a delete request. Nothing is removed until it is approved, merged, and an operator confirms the prune.',
+    'Delete namespace',
+    'DELETE /api/v1/clusters/OCP_GF8/namespaces/accounts-admin-rnd · namespaces:write in rnd · If-Match e743343180a2 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
+    'Cancel',
+    'Cancel, Retry, Revert and Confirm prune show only where ola may take them, each with a confirmation step (proposed, mockup only). Open a request to see why an action is not offered.',
+    'Rebuilt after a database restore: its first approval was lost',
+    'This request reached Git before the database was restored, and its row was lost with the database, together with the approval it had. Git still holds its branch and pull request, but no proof of who approved it, and Git carries no authority (docs/01, Approval of record). So it needs approval again: at least one person, no auto-approval, and no self-approval. Check the plan against the PR before you approve.',
+    'What Git still holds · read by the reconcile run',
+    'Event',
+    'Rebuilt after a restore · rebuilt',
+    'Restored',
+    'Nov 3, from the 02:05 backup',
+    'Branch',
+    'cmapi/OCP_GF8/req-20261102-7b1e at c3a9f01',
+    'Base',
+    '5e1d0b4 (one parent on main)',
+    'Pull request',
+    '#426 (open)',
+    'Plan hash',
+    "computed from the files = the commit's trailer = the PR body",
+    'Requester',
+    'orders-lead, named by the commit: may not approve it',
+    'Rebuilt by',
+    'operation op-20261103-r3c1, started by platform-operator: may not approve it',
+    'First approval',
+    'lost with the database; not taken from Git',
+    'GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from ola (#846, #857).',
+    'DELETE /api/v1/clusters/OCP_GF11/namespaces/accounts-api-qa · namespaces:write in qa · If-Match ae0bdf03927a · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
+    'GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from ola (#846, #857). Waiting on this instance, and not yours to decide: req-20261103-3d51 (409 self-approval: you opened this request). Your own requests are on the Requests tab, where you can cancel them.',
+    'DELETE /api/v1/clusters/OCP_GF2/namespaces/accounts-admin-prod · namespaces:write in prod · If-Match cb883105d795 · Idempotency-Key · the confirmation step shows its dry run (?dryRun=true)',
+    'Placement reserved',
+    'placed · capacity:place; no request exists yet',
+    'Actions on this request',
+    'At this step the request is validated. What ola is offered, and why the rest is not:',
+    'only before an apply starts: pending_approval, approved or pr_open. This request is validated.',
+    'Retry',
+    `needs requests:retry in rnd. The API answers 403 forbidden: "Missing permission requests:retry: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`,
+    'Revert',
+    'Confirm prune',
+    'only for a delete.',
+    'validated · a mockup step: the API stores the request with its first event, plan_needs_approval or plan_auto_approved (#876)',
+    'At this step the request is approved. What ola is offered, and why the rest is not:',
+    'your request',
+    'Approved by policy',
+    'event plan_auto_approved',
+    'At this step the request is pr_open. What ola is offered, and why the rest is not:',
+    'Pull request opened',
+    'event pr_opened',
+    'Checks reported',
+    'event ci',
+    'At this step the request is merged. What ola is offered, and why the rest is not:',
+    'only before an apply starts: pending_approval, approved or pr_open. This request is merged.',
+    'event merged',
+    'At this step the request is synced. What ola is offered, and why the rest is not:',
+    'only before an apply starts: pending_approval, approved or pr_open. This request is synced.',
+    'event synced',
+    'only the requester (bot-user) or an operator. The API answers 403 forbidden: "Only the requester or an operator can cancel".',
+    'Refused with 403',
+    'forbidden · not recorded: a refusal before any plan writes no event',
+    'Import Secret written',
+    "import_secret_written · an operation's step, not a request event",
+    'Cluster connected',
+    "cluster_connected · an operation's step, not a request event",
+    'Capacity snapshot written',
+    "snapshot_written · cmapi-capacity's snapshot, not a request event",
+    'Operation started',
+    "operation_started · an operation's step, not a request event",
+    'Waiting for approval',
+    'event plan_needs_approval',
+    'Approval recorded',
+    'event approval',
+    'event approved',
+    'Merged',
+    'Smoke namespace created',
+    "smoke_created · an operation's step, not a request event",
+    'Smoke namespace deleted',
+    "smoke_deleted · an operation's step, not a request event",
+    'Operation succeeded',
+    "operation_succeeded · an operation's step, not a request event",
+    'Expiry notices sent',
+    "expiry_notice · expire_check's notices, kept with the namespace's expiration, not a request event",
+    'Grace started',
+    "expiry_grace · expire_check's state of the namespace, not a request event",
+    'only the requester (expire_check) or an operator. The API answers 403 forbidden: "Only the requester or an operator can cancel".',
+    `needs operations:run in rnd. The API answers 403 forbidden: "Missing permission operations:run: no role in your token grants it (roles: ['cmapi-approver', 'cmapi-requester'])".`,
+    'At this step the request is awaiting_prune. What ola is offered, and why the rest is not:',
+    'Waiting for the prune',
+    'event prune_pending',
+    'Namespace gone',
+    'event prune_confirmed',
+    ... 31 more items
+  ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.9.0
+node tests/parity.test.mjs  76.06s user 12.70s system 120% cpu 1:13.87 total
+exit 1
