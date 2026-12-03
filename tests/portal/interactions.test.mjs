@@ -204,7 +204,8 @@ async function walkExpiration() {
 async function walkPolicies() {
   await reload();
   await gotoView(page, { instance: "nonprod", tab: "policies" });
-  const toggles = page.locator("main button.disclose");
+  // The built sections; a card proposed for approval and not built (data-proposed, #879), such as Bundle on each cluster, is left out.
+  const toggles = page.locator("main .card:not([data-proposed]) button.disclose");
   assert.deepEqual(await toggles.allTextContents(), ["Clusters", "Failing, warning and erroring resources", "Refused by cmapi before Git · last 7 days", "Results by policy"], "the order of the sections");
   assert.deepEqual(await toggles.evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-expanded"))), ["true", "true", "true", "false"]);
   assert.equal(await page.locator("main table.res").count(), 3, "Results by policy starts closed");

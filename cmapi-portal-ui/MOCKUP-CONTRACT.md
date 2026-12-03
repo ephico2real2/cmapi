@@ -390,7 +390,7 @@ Consequences in the demo build:
 | Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests?status=pending_approval&approver=me` | Approve, reject with a reason, open |
 | Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537), `popenBundle` (proposed, 2026-12-03) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
 | Capacity | `chk`, `repKind`, `anCl`, `anKind`, `ract` (proposed, 2026-12-03) | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21); `cx`: history, forecast, the size check, the reports, the usage analysis by cluster (proposed) | None; Check, the report kind, the cluster and verdict chips, Run sweep now (proposed) |
-| KPIs | none | `sys`, `db`, `kpis`, `dashboards`: `GET /api/v1/admin/kpi` | None |
+| KPIs | `rmonth` (proposed, 2026-12-03) | `sys`, `db`, `kpis`, `dashboards`: `GET /api/v1/admin/kpi`; `rp`: the reports of #27 (proposed) | None; the report month (proposed) |
 | Clusters (proposed, #15) | `csel`, `cnsq`, `ract` | `cl`: `GET /api/v1/clusters`, `GET .../{cluster_id}`, `/health`, `/sync`, `/capacity`, `/capacity/history`, `/namespaces`, `/adoption/candidates`, `/adoption/skipped` | Open a cluster, search its namespaces, Probe now, Run snapshot now, Scan for adoption |
 | Access (proposed, #15) | `acl`, `aview`, `aq`, `asel`, `dq`, `dsel` | `ac`: `GET .../clusterroles`, `/clusterrolebindings`, `/sccs`, `/users`, `/groups`, a subject's `/bindings`; `GET /api/v1/directory/users` | Choose a cluster and a kind, filter, Show grants, find a person |
 | Admin (proposed, #26) | `paused`, `opsStarted`, `opSel`, `cancelReq`, `ract` | `ad`: `GET /api/v1/version`, `/admin/integrations`, `/admin/plugins`, `/admin/auto-approval`, `/operations`, `/admin/git-log` | Reload rules, Pause or Resume auto-approval, start and cancel an operation |
@@ -441,7 +441,7 @@ lands. The rule that keeps the parity checks on everything built meanwhile:
 | #21 | Inside the Clusters tab: the "Capacity snapshot" card and its Run snapshot now |
 | #22 | In the Quotas detail: the "Container limits" card, its PATCH and PUT |
 | #26 | The Admin tab button and tab; inside the Clusters tab, the "Adoption scan" card; the Quotas "Tier catalog" card; the Policies "Bundle on each cluster" card |
-| #27 | In the Quotas detail, the "Usage and analysis" card; in the Capacity tab, the "CPU commitment · last 7 days" (with the forecast), "Check a size" and "Usage analysis · by cluster" cards |
+| #27 | In the Quotas detail, the "Usage and analysis" card; in the Capacity tab, the "CPU commitment · last 7 days" (with the forecast), "Check a size" and "Usage analysis · by cluster" cards; in the KPIs tab, the "Reports" card |
 | #29 | Inside the #27 card: the recommendation with Apply and Dismiss; in the Capacity tab, the "Stored reports" card |
 | #481 | In the Quotas detail: the "Labels and annotations" card |
 
@@ -546,6 +546,7 @@ answers. An action a person may not take keeps its button, `aria-disabled`, with
 | Pause or resume auto-approval (#26) | The Admin tab, with a reason | `GET /api/v1/admin/auto-approval`; `POST .../auto-approval:pause`, `:resume` | `requests:read`; `approvals:pause` (cmapi-admin) | To an admin | 429 `rate-limited` |
 | Operations (#26) | The Admin tab: the list, one run's steps, Start (tiers-rerender, reconcile, cluster-onboard) and Cancel operation | `GET /api/v1/operations`, `GET .../operations/{operation_id}`, `POST /api/v1/operations` (Idempotency-Key), `POST .../operations/{operation_id}:cancel` | `operations:run` | To an operator or admin; Cancel on a running one | 503 `operations-engine-unavailable`; 409 `invalid-transition` "op-… ended Succeeded" |
 | Recent commits (#26) | The Admin tab | `GET /api/v1/admin/git-log` | `reports:read` | To an operator or admin | The missing permission, named |
+| Reports (#27) | The KPIs tab, after Dashboards: the monthly KPI export with its month chips, the namespaces created in 30 days, the quota efficiency lowest first, and the unmanaged namespaces by cluster | `GET /api/v1/reports/kpis?month=`, `GET /api/v1/reports/namespaces?createdSince=30d`, `GET /api/v1/reports/quota-efficiency`, `GET /api/v1/reports/unmanaged-namespaces` | `reports:read` | To an operator or admin; the others see which permission is missing | A value not measured is null, never 0; a cluster not read is "not measured", never empty |
 
 PatternFly 6 for each, read on 2026-12-03 (release 6.7.0): a list beside the detail of one item is the primary-detail pattern
 (https://www.patternfly.org/patterns/primary-detail/design-guidelines: "A primary-detail layout is an interface that shows a
@@ -560,10 +561,10 @@ in text. The other mappings are this contract's table under "Mapping" in `/mocku
 
 New state in the model: `csel`, `cnsq` (the Clusters tab), `acl`, `aview`, `aq`, `asel`, `dq`, `dsel` (the Access tab),
 `recState` (a recommendation applied or dismissed), `tsel`, `tstate` (the tier catalog), `chk`, `repKind`, `anCl`, `anKind`
-(the Capacity tab), `popenBundle`, `paused`, `opsStarted`, `opSel`, `cancelReq` (the Admin tab) and `ract`, the one open
+(the Capacity tab), `popenBundle`, `paused`, `opsStarted`, `opSel`, `cancelReq` (the Admin tab), `rmonth` (the KPIs tab's reports) and `ract`, the one open
 confirmation of this round (`where`, its fields `f`, and whether it was checked, sent or refused). New datasets: `CL_META`,
 `ADOPT`, the `RB_*` objects of the Access tab, `DIRECTORY`, `DRIFT`, `TIER_LIMITS`, `BUNDLE`, `FORECAST`, `BACKTESTS`,
-`PLUGINS`, `OPERATIONS` and `GIT_LOG`; `ROLE_PERMS` gains `clusters:read` and `capacity:read` for every role, `quotas:write`
+`PLUGINS`, `OPERATIONS`, `GIT_LOG`, `REPORT_MONTHS` and `NS_CREATED`; `ROLE_PERMS` gains `clusters:read` and `capacity:read` for every role, `quotas:write`
 for the requester, `adoption:write` and `reports:read` for the operator, and `cmapi-admin`.
 
 ## Run it

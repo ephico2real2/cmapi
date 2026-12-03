@@ -5,7 +5,7 @@ main `b8228655`: the regions of `mockups/portal/Main.dc.html`, their logic, `MOC
 mockup, not built: the built API with no screen", and the portal map. Every new region carries `data-proposed` with its story,
 so the parity checks hold the portal to everything built as before (#879).
 
-Before the round, 71 of the 95 operations of `cmapi/contract/openapi.json` had no action in the mockup. After it, 7 have none,
+Before the round, 75 of the 99 operations of `cmapi/contract/openapi.json` (main `53725c25`, with #909's reports) had no action in the mockup. After it, 7 have none,
 each with its reason in `docs/diagrams/portal-architecture/README.md`, "Built endpoints that no mockup action calls".
 
 ## The screens, where they go, and why
@@ -18,6 +18,7 @@ each with its reason in `docs/diagrams/portal-architecture/README.md`, "Built en
 | Tier catalog: a tier's values in each environment, its namespaces current or outdated, and Re-render outdated | The Quotas tab, under the detail | #26 | The Tier filter is there, and so are the namespaces a tier sizes | docs/02:207, "tiers \| GET /tiers, GET /tiers/{tier}, GET /tiers/{tier}/namespaces \| … re-rendering is the tiers-rerender operation" |
 | Bundle on each cluster | The Policies tab, after Clusters | #26 | It is the policies' own view | docs/02:211, "the policies plugin adds GET /api/v1/policies" |
 | CPU commitment over 7 days and the forecast; Check a size; Stored reports; Usage analysis by cluster with Run sweep now | The Capacity tab, under Clusters | #27, #29 | Fleet capacity over time and the day's verdicts are capacity views | docs/02:210, "capacity \| GET /capacity, /capacity/history, … /analysis/namespaces; POST /capacity/snapshots:run, /analysis/sweeps:run … POST /capacity:check" |
+| Reports: the monthly KPI export, the namespaces created in 30 days, the quota efficiency, the unmanaged namespaces by cluster | The KPIs tab, after Dashboards | #27 | The KPI export and the efficiency are KPIs; the tab already needs `reports:read` in the portal | docs/02:212, "reports \| GET /api/v1/reports/namespaces?createdSince=30d, /api/v1/reports/quota-efficiency"; docs/02:214, "GET /api/v1/reports/unmanaged-namespaces" |
 | Admin: version, integrations and plugins; Reload rules; the auto-approval switch; operations (start, steps, cancel); recent commits | A new tab, after Access | #26 | These are the instance's own controls, with permissions that only operators and admins hold | docs/02:196, "core \| GET /api/v1/me; GET /api/v1/admin/plugins; POST /api/v1/admin/reload; … POST, GET /api/v1/operations, GET /api/v1/operations/{id}, POST /api/v1/operations/{id}:cancel; GET /api/v1/admin/integrations"; docs/02:1934, "Kill switch \| POST /api/v1/admin/auto-approval:pause and :resume (cmapi-admin)" |
 
 Every write opens a confirmation in the page, never `window.confirm`, with Check (dry run) where the API has a dry run, then
