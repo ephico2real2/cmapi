@@ -1033,7 +1033,7 @@ function offerOf(key, r, p) {
   return { ok: true, why: { cancel: r.requester === p.name ? "your request" : "as an operator", retry: "requests:retry in " + r.env, revert: "opens a request that restores the folder", prune: "apply delivery: this call is the confirmation" }[key] };
 }
 
-/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (proposed, mockup only) ----------
+/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (built: the portal's Service accounts card) ----------
    The routes as the branches feat/23-serviceaccounts and feat/24-sa-tokens build them: plugins/serviceaccounts/router.py,
    core/access_plan.py, core/access.py, and docs/reviews/2026-12-02-issue-24/BOUNDARY.md. */
 // dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → { items: ServiceAccountView[] }, each with its grants
@@ -2062,7 +2062,7 @@ export class Component extends DCLogic {
     return { hasDetail: page.items.length > 0, list: list, detail: detail, change: change, qdel: qdel, qsa: qsa, qAttn: qAttn, qEnvOpts: qEnvOpts, qClusterOpts: qClusterOpts, qTierOpts: qTierOpts, qSortOpts: qSortOpts, qSizeOpts: qSizeOpts, qAz: qAz, qPage: qPage, qSug: qSug, qExp: qExp, qHead: qHead };
   }
 
-  // #23 and #24: the Service accounts section of a namespace's detail (proposed, mockup only). What it offers follows the person
+  // #23 and #24: the Service accounts section of a namespace's detail (built: the portal's Service accounts card). What it offers follows the person
   // signed in (docs/14's permissions), the namespace's lock (one open request per namespace) and the environment's plugins. Each
   // change is checked first (?dryRun=true), then submitted as a request; a token is the one direct call and is shown once.
   saView(me, cur, who, held) {
