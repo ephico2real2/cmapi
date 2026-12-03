@@ -702,6 +702,7 @@ that exists), the lock (409 change-pending), and the token of `plugins/sa_tokens
 | The token | checks "24-T", "24-C" and "24-R" | four presets, 1 hour by default (D3); no key and no dry run; the token once, read-only, the focus on the answer; Copy writes it, or says the browser refused (`NotAllowedError`, or no Clipboard API); it is in no storage, address or console line, and gone from the page after Done or another panel; the 422s in the API's words, a 503 with Try again |
 | The keyboard | check "23-K" | Enter opens the menu with the first item focused, arrows move, Escape closes it and gives the focus back, Enter on an item opens its panel with the focus in it |
 | The parity of the demo | `node tests/parity.test.mjs` | 147 states (31 of them the card's walk), 30,057 strings compared: none missing, none that differ, none added; layout at 1440, 820 and 390 px and axe on every tab |
+| The new checks fail without the card | each check alone with `CHECK=`, on a build of the base commit e0458e95 with this branch's tests and stand-in | all 15 fail (exit 1: the card is not there) |
 
 ## What testing found
 
