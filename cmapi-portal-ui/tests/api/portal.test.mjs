@@ -3810,6 +3810,12 @@ try {
           });
           assert.ok(layout.doc <= 0 && layout.main <= 0, `${view} ${width} ${theme}: no sideways scroll (${layout.doc}, ${layout.main})`);
           assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${view} ${width} ${theme}: no leftover placeholder`);
+          // The table's own scroll box: a page that does not scroll can still hide a column inside it (at 820 px the names
+          // scrolled out of view after the kebab took the focus), so its rows must fit or stack.
+          const inner = await saTable(page).evaluate((table) => { const box = table.closest(".pf-v6-c-scroll-inner-wrapper") ?? table.parentElement; return box.scrollWidth - box.clientWidth; });
+          assert.ok(inner <= 0, `${view} ${width} ${theme}: the table does not scroll sideways in its box (${inner} px)`);
+          // The card's part that the view is about, in the screenshot: an open panel, else the card.
+          await page.evaluate(() => (document.querySelector("#sa-act, #sa-tok") ?? document.querySelector("#sa-card"))?.scrollIntoView({ block: "start" }));
           await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
           if (width !== 820) {
             const scan = await new AxeBuilder({ page }).analyze();

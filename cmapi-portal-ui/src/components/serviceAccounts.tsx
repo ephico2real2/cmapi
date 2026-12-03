@@ -101,18 +101,22 @@ function Kebab({ row }: { row: SaRowView }) {
   );
 }
 
-/** The ServiceAccounts of the namespace: the mockup's six columns, rows that stack on a phone (grid-md). */
+/**
+ * The ServiceAccounts of the namespace: the mockup's six columns. Its rows stack below PatternFly's lg breakpoint (62rem), as
+ * the Namespaces tab's do: at 820 px the six columns are wider than the card, and a row's kebab, focused at the right, scrolled
+ * the names out of the table's own scroll box (check 23-V measures it).
+ */
 export function SaTable({ rows }: { rows: SaRowView[] }) {
   const cols = ["Service account", "Managed by", "On cluster", "Role grants", "SCC grants", "Actions"];
   return (
     <InnerScrollContainer>
-      <Table aria-label="Service accounts" variant="compact" gridBreakPoint="grid-md">
+      <Table aria-label="Service accounts" variant="compact" gridBreakPoint="grid-lg">
         <Thead><Tr>{cols.map((c) => <Th key={c} modifier="nowrap">{c}</Th>)}</Tr></Thead>
         <Tbody>
           {rows.map((s) => (
             <Tr key={s.name} isRowSelected={s.selected}>
               <Td dataLabel={cols[0]}>{s.name}</Td>
-              <Td dataLabel={cols[1]}><GrantLabel g={{ text: s.managedBy, tone: s.mTone, removable: false, aria: "", remove: () => undefined }} /></Td>
+              <Td dataLabel={cols[1]}><Grants items={[{ text: s.managedBy, tone: s.mTone, removable: false, aria: "", remove: () => undefined }]} /></Td>
               <Td dataLabel={cols[2]}>{s.on}</Td>
               <Td dataLabel={cols[3]}><Grants items={s.grants} /></Td>
               <Td dataLabel={cols[4]}><Grants items={s.sccs} /></Td>
