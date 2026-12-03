@@ -41,6 +41,7 @@ BUILT_IN: dict[str, str] = {
     "identity_read": "cmapi.plugins.identity_read:router",
     "sync": "cmapi.plugins.sync:router",
     "sa-tokens": "cmapi.plugins.sa_tokens.router:router",
+    "reports": "cmapi.plugins.reports.router:router",
 }
 # The built-in plugins with a write, which is what an override stops. tests/service/test_plugins_switch.py holds this to the routers.
 WRITERS: frozenset[str] = frozenset({"namespaces", "adoption", "capacity", "quotas", "metadata", "sa-tokens"})

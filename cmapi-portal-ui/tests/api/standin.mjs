@@ -936,6 +936,8 @@ export function apiHandler({ issuer, portalOrigin }) {
   const created = SAMPLES.operations.namespaces_create_namespace.response.body;
   const state = {
     mode: "ok", items: recorded.items, delayMs: 0, seen: [], refuseOnce: new Set(),
+    /** The requests of GET /api/v1/requests?decidedSince= (#304): each with its decision event. None by default. */
+    decided: [],
     /** A slow answer that the test ends: { match(call), until: Promise }. A matching call waits for `until`, then answers. */
     hold: null,
     clusters: SAMPLES.operations.core_clusters.response.body.items,
@@ -1061,13 +1063,21 @@ export function apiHandler({ issuer, portalOrigin }) {
       if (state.mode === "error500") return problem(res, { type: "https://cmapi.ephico2real.com/problems/internal-error", title: "internal-error", status: 500, code: "internal-error", detail: "The database did not answer." }, cors);
       const q = (url.searchParams.get("q") ?? "").toLowerCase(), group = url.searchParams.get("state"), limit = Number(url.searchParams.get("limit") ?? 50);
       const status = url.searchParams.get("status"), approver = url.searchParams.get("approver") === "me";
+      // decidedSince (#304, routers/requests.py): the requests whose approved, plan_auto_approved or rejected event is in the
+      // window, newest decision first.
+      const since = url.searchParams.get("decidedSince"), days = since === null ? null : /^([1-9][0-9]{0,2})d$/.exec(since)?.[1];
+      if (since !== null && (!days || Number(days) > 395 || approver)) return problem(res, refuse(422, "validation-failed", `decidedSince is 1d to 395d, not '${since}'`), cors);
+      const decidedAt = (r) => r.events.find((e) => ["approved", "plan_auto_approved", "rejected"].includes(e.event))?.at;
+      const after = since === null ? null : Date.now() - Number(days) * 864e5;
       // approver=me: the pending requests that still need an approval from one of the caller's groups.
       const mine = (r) => r.approval?.remaining.some((slot) => user.groups.some((g) => g.endsWith(`-${slot.group}`)));
-      const rows = (state.mode === "empty" ? [] : state.items).filter((r) =>
+      let rows = (state.mode === "empty" ? [] : (since !== null ? state.decided : state.items)).filter((r) =>
         (!q || `${r.requestId} ${r.namespace} ${r.clusterId}`.toLowerCase().includes(q)) && (!group || (group === "open") === OPEN.has(r.status))
-        && (!status || r.status === status) && (!approver || (r.status === "pending_approval" && mine(r))));
+        && (!status || r.status === status) && (!approver || (r.status === "pending_approval" && mine(r)))
+        && (after === null || (decidedAt(r) && Date.parse(decidedAt(r)) >= after)));
+      if (after !== null) rows = rows.sort((a, b) => Date.parse(decidedAt(b)) - Date.parse(decidedAt(a)));
       // The cursor holds the filters that made it. A cursor of other filters is refused, as the list contract says.
-      const filters = JSON.stringify([q, group, limit, status, approver]);
+      const filters = JSON.stringify([q, group, limit, status, approver, since]);
       let start = 0;
       const cursor = url.searchParams.get("cursor");
       if (cursor) {

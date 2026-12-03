@@ -5035,6 +5035,130 @@
         "title": "ClusterView",
         "type": "object"
       },
+      "CreatedNamespace": {
+        "additionalProperties": false,
+        "properties": {
+          "approval": {
+            "description": "`auto:<policy>` when a policy approved it, `none-required` when its rule asks for no approval, else `people`",
+            "examples": [
+              "auto:baseline-dev"
+            ],
+            "title": "Approval",
+            "type": "string"
+          },
+          "clusterId": {
+            "description": "The cluster",
+            "examples": [
+              "CRC"
+            ],
+            "title": "Clusterid",
+            "type": "string"
+          },
+          "createdAt": {
+            "description": "When the request reached `synced`: the namespace exists from then",
+            "examples": [
+              "2026-11-05T10:04:12Z"
+            ],
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "environment": {
+            "description": "Its environment",
+            "examples": [
+              "dev"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "leadTimeSeconds": {
+            "description": "From the submit to `synced`",
+            "examples": [
+              252.0
+            ],
+            "title": "Leadtimeseconds",
+            "type": "number"
+          },
+          "namespace": {
+            "description": "The namespace",
+            "examples": [
+              "payments-dev"
+            ],
+            "title": "Namespace",
+            "type": "string"
+          },
+          "requestId": {
+            "description": "The create request",
+            "examples": [
+              "req-20261105-0001"
+            ],
+            "title": "Requestid",
+            "type": "string"
+          },
+          "requestedBy": {
+            "description": "The username that asked",
+            "examples": [
+              "ola"
+            ],
+            "title": "Requestedby",
+            "type": "string"
+          },
+          "submittedAt": {
+            "description": "When the request was submitted",
+            "examples": [
+              "2026-11-05T10:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Submittedat",
+            "type": "string"
+          },
+          "team": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The team the request named",
+            "examples": [
+              "payments"
+            ],
+            "title": "Team"
+          },
+          "tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The tier it was created with",
+            "examples": [
+              "small"
+            ],
+            "title": "Tier"
+          }
+        },
+        "required": [
+          "requestId",
+          "clusterId",
+          "namespace",
+          "environment",
+          "team",
+          "tier",
+          "requestedBy",
+          "approval",
+          "submittedAt",
+          "createdAt",
+          "leadTimeSeconds"
+        ],
+        "title": "CreatedNamespace",
+        "type": "object"
+      },
       "DecisionBody": {
         "additionalProperties": false,
         "properties": {
@@ -7652,16 +7776,58 @@
         "title": "KeyEdit",
         "type": "object"
       },
+      "KpiAbsentComponent": {
+        "additionalProperties": false,
+        "properties": {
+          "component": {
+            "description": "`api`, `worker` or `capacity`",
+            "examples": [
+              "capacity"
+            ],
+            "title": "Component",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why no process of it reports",
+            "examples": [
+              "no worker process has sampled itself in the last 90 seconds"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "component",
+          "reason"
+        ],
+        "title": "KpiAbsentComponent",
+        "type": "object"
+      },
       "KpiComponent": {
         "additionalProperties": false,
         "properties": {
           "component": {
-            "description": "`api`, `worker` or `capacity`: the process that answered",
+            "description": "`api`, `worker` or `capacity`",
             "examples": [
               "api"
             ],
             "title": "Component",
             "type": "string"
+          },
+          "cpuCores": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "CPU in use: the change of `usage_usec` between the last two samples over the seconds between them. Null with no earlier sample or after a reset",
+            "examples": [
+              0.21
+            ],
+            "title": "Cpucores"
           },
           "cpuLimitCores": {
             "anyOf": [
@@ -7687,11 +7853,26 @@
                 "type": "null"
               }
             ],
-            "description": "cgroup `cpu.stat` `nr_periods`",
+            "description": "cgroup `cpu.stat` `nr_periods`, since the container started",
             "examples": [
               90210
             ],
             "title": "Cpuperiods"
+          },
+          "cpuRatio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`cpuCores` over `cpuLimitCores`, 0 to 1",
+            "examples": [
+              0.42
+            ],
+            "title": "Cpuratio"
           },
           "cpuThrottledPeriods": {
             "anyOf": [
@@ -7702,11 +7883,26 @@
                 "type": "null"
               }
             ],
-            "description": "cgroup `cpu.stat` `nr_throttled`: the saturation signal",
+            "description": "cgroup `cpu.stat` `nr_throttled`, since the container started",
             "examples": [
               12
             ],
             "title": "Cputhrottledperiods"
+          },
+          "cpuThrottledRatio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Throttled periods over periods between the last two samples: the saturation signal",
+            "examples": [
+              0.004
+            ],
+            "title": "Cputhrottledratio"
           },
           "cpuThrottledSeconds": {
             "anyOf": [
@@ -7738,8 +7934,23 @@
             ],
             "title": "Cpuusageseconds"
           },
+          "intervalSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seconds between the process's last two samples, which the rates cover. Null with no earlier sample",
+            "examples": [
+              30.0
+            ],
+            "title": "Intervalseconds"
+          },
           "measuredAt": {
-            "description": "When the figures were read, in seconds since 1970",
+            "description": "When the newest sample was read, in seconds since 1970",
             "examples": [
               1794580977.07
             ],
@@ -7775,18 +7986,47 @@
               536870912
             ],
             "title": "Memorylimitbytes"
+          },
+          "memoryRatio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Memory used over its limit, 0 to 1. Null without both",
+            "examples": [
+              0.34
+            ],
+            "title": "Memoryratio"
+          },
+          "pod": {
+            "description": "The process's pod: the container's host name",
+            "examples": [
+              "cmapi-api-7d9f8b6c5-x2k4q"
+            ],
+            "title": "Pod",
+            "type": "string"
           }
         },
         "required": [
           "component",
+          "pod",
           "measuredAt",
+          "intervalSeconds",
           "memoryBytes",
           "memoryLimitBytes",
+          "memoryRatio",
           "cpuUsageSeconds",
           "cpuLimitCores",
+          "cpuCores",
+          "cpuRatio",
           "cpuPeriods",
           "cpuThrottledPeriods",
-          "cpuThrottledSeconds"
+          "cpuThrottledSeconds",
+          "cpuThrottledRatio"
         ],
         "title": "KpiComponent",
         "type": "object"
@@ -7912,9 +8152,196 @@
         "title": "KpiDatabase",
         "type": "object"
       },
+      "KpiExport": {
+        "additionalProperties": false,
+        "properties": {
+          "exportedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the worker wrote the export",
+            "examples": [
+              "2026-12-01T00:04:00Z"
+            ],
+            "title": "Exportedat"
+          },
+          "from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The month's first instant",
+            "examples": [
+              "2026-11-01T00:00:00Z"
+            ],
+            "title": "From"
+          },
+          "items": {
+            "description": "The export's rows: the instance, then each cluster, then each team",
+            "items": {
+              "$ref": "#/components/schemas/KpiExportItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "month": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The month, `YYYY-MM` in UTC. Null when no month is exported yet",
+            "examples": [
+              "2026-11"
+            ],
+            "title": "Month"
+          },
+          "months": {
+            "description": "Every exported month, newest first",
+            "examples": [
+              [
+                "2026-11",
+                "2026-10"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Months",
+            "type": "array"
+          },
+          "to": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next month's first instant, not included",
+            "examples": [
+              "2026-12-01T00:00:00Z"
+            ],
+            "title": "To"
+          }
+        },
+        "required": [
+          "month",
+          "from",
+          "to",
+          "exportedAt",
+          "months",
+          "items"
+        ],
+        "title": "KpiExport",
+        "type": "object"
+      },
+      "KpiExportItem": {
+        "additionalProperties": false,
+        "properties": {
+          "kpiId": {
+            "description": "The KPI's ID in docs/17",
+            "examples": [
+              "change-failure-rate"
+            ],
+            "title": "Kpiid",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name",
+            "examples": [
+              "Change failure rate"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "samples": {
+            "description": "How many records gave the value",
+            "examples": [
+              48
+            ],
+            "title": "Samples",
+            "type": "integer"
+          },
+          "scope": {
+            "description": "`instance`, `cluster` or `team`",
+            "examples": [
+              "cluster"
+            ],
+            "title": "Scope",
+            "type": "string"
+          },
+          "scopeValue": {
+            "description": "The cluster or the team; `\"\"` for the instance",
+            "examples": [
+              "CRC"
+            ],
+            "title": "Scopevalue",
+            "type": "string"
+          },
+          "unit": {
+            "description": "`seconds` or `ratio`",
+            "examples": [
+              "ratio"
+            ],
+            "title": "Unit",
+            "type": "string"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The value over the month. Null when nothing was measured, never zero",
+            "examples": [
+              0.021
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "kpiId",
+          "name",
+          "scope",
+          "scopeValue",
+          "value",
+          "unit",
+          "samples"
+        ],
+        "title": "KpiExportItem",
+        "type": "object"
+      },
       "KpiRow": {
         "additionalProperties": false,
         "properties": {
+          "group": {
+            "description": "docs/17's group: `Delivery`, `Reliability and state`, `Capacity` or `System`",
+            "examples": [
+              "Delivery"
+            ],
+            "title": "Group",
+            "type": "string"
+          },
           "id": {
             "description": "The stable ID of the KPI, as docs/17-kpis.md names it",
             "examples": [
@@ -7930,6 +8357,29 @@
             ],
             "title": "Name",
             "type": "string"
+          },
+          "result": {
+            "description": "The value against the target: `on-target`, `off-target`, `tracked` (no target) or `not-measured`",
+            "examples": [
+              "on-target"
+            ],
+            "title": "Result",
+            "type": "string"
+          },
+          "samples": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many records the value was computed from: the requests, namespaces, clusters or processes. Null for a KPI that cmapi does not compute",
+            "examples": [
+              48
+            ],
+            "title": "Samples"
           },
           "source": {
             "description": "Where the value comes from, and its formula in words",
@@ -7955,8 +8405,34 @@
             "title": "Targetstatus",
             "type": "string"
           },
+          "threshold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KpiThreshold"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The target as a comparison and a figure. Null for a KPI that is tracked, with no target"
+          },
+          "unavailableReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the value is null: nothing in the window, or what cmapi would need to compute it. Null when there is a value",
+            "examples": [
+              null
+            ],
+            "title": "Unavailablereason"
+          },
           "unit": {
-            "description": "`seconds` or `ratio` (0 to 1)",
+            "description": "`seconds`, `ratio` (0 to 1) or `count`",
             "examples": [
               "ratio"
             ],
@@ -7972,30 +8448,79 @@
                 "type": "null"
               }
             ],
-            "description": "The measured value. Null means not measured, never zero",
+            "description": "The measured value. Null means not measured, never zero; `unavailableReason` says why",
             "examples": [
               0.021
             ],
             "title": "Value"
+          },
+          "window": {
+            "description": "What the value covers: `30d` (the 30 days before the call, `window` of the answer), `7d`, `now`, `latest-sweep` (each cluster's latest usage sweep), `last-sample` (each process's last two samples) or `month`",
+            "examples": [
+              "30d"
+            ],
+            "title": "Window",
+            "type": "string"
           }
         },
         "required": [
           "id",
           "name",
+          "group",
           "value",
           "unit",
           "target",
           "targetStatus",
-          "source"
+          "threshold",
+          "result",
+          "window",
+          "samples",
+          "source",
+          "unavailableReason"
         ],
         "title": "KpiRow",
+        "type": "object"
+      },
+      "KpiThreshold": {
+        "additionalProperties": false,
+        "properties": {
+          "comparison": {
+            "description": "How the value meets the target: `below`, `atMost`, `above` or `atLeast` the value",
+            "examples": [
+              "below"
+            ],
+            "title": "Comparison",
+            "type": "string"
+          },
+          "value": {
+            "description": "The target's figure, in the KPI's unit",
+            "examples": [
+              0.05
+            ],
+            "title": "Value",
+            "type": "number"
+          }
+        },
+        "required": [
+          "comparison",
+          "value"
+        ],
+        "title": "KpiThreshold",
         "type": "object"
       },
       "KpiView": {
         "additionalProperties": false,
         "properties": {
+          "absentComponents": {
+            "description": "Each component with no process in `components`, and why",
+            "items": {
+              "$ref": "#/components/schemas/KpiAbsentComponent"
+            },
+            "title": "Absentcomponents",
+            "type": "array"
+          },
           "components": {
-            "description": "The process that answered, with its own cgroup figures",
+            "description": "Each process of the instance that sampled itself in the last 90 seconds, by component then pod, with its cgroup figures and rates",
             "items": {
               "$ref": "#/components/schemas/KpiComponent"
             },
@@ -8015,7 +8540,7 @@
             "type": "string"
           },
           "kpis": {
-            "description": "Each KPI that cmapi computes from its database: the KPIs of docs/17-kpis.md with the status live",
+            "description": "One row for each KPI of docs/17-kpis.md, in its order: measured, or null with `unavailableReason`",
             "items": {
               "$ref": "#/components/schemas/KpiRow"
             },
@@ -8043,17 +8568,61 @@
             ],
             "title": "Unavailable",
             "type": "string"
+          },
+          "window": {
+            "$ref": "#/components/schemas/KpiWindow",
+            "description": "The window of each KPI whose `window` is `30d`"
           }
         },
         "required": [
           "instance",
+          "window",
           "thresholds",
           "components",
+          "absentComponents",
           "database",
           "kpis",
           "unavailable"
         ],
         "title": "KpiView",
+        "type": "object"
+      },
+      "KpiWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "days": {
+            "description": "Its length in days",
+            "examples": [
+              30
+            ],
+            "title": "Days",
+            "type": "integer"
+          },
+          "since": {
+            "description": "The start of the window, included",
+            "examples": [
+              "2026-11-02T10:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Since",
+            "type": "string"
+          },
+          "until": {
+            "description": "The end of the window, the time of the call",
+            "examples": [
+              "2026-12-02T10:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "Until",
+            "type": "string"
+          }
+        },
+        "required": [
+          "since",
+          "until",
+          "days"
+        ],
+        "title": "KpiWindow",
         "type": "object"
       },
       "LimitRangePatch": {
@@ -10328,6 +10897,85 @@
         "title": "NamespaceDrift",
         "type": "object"
       },
+      "NamespaceEfficiency": {
+        "additionalProperties": false,
+        "properties": {
+          "clusterId": {
+            "description": "The cluster",
+            "examples": [
+              "CRC"
+            ],
+            "title": "Clusterid",
+            "type": "string"
+          },
+          "cpu": {
+            "$ref": "#/components/schemas/ResourceEfficiency",
+            "description": "CPU"
+          },
+          "day": {
+            "description": "The day of the usage sweep that measured it",
+            "examples": [
+              "2026-12-01"
+            ],
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "efficiency": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The higher of the CPU and memory ratios: how much of its quota the namespace uses at its peak. Null when neither is measured",
+            "examples": [
+              0.31
+            ],
+            "title": "Efficiency"
+          },
+          "environment": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its environment",
+            "examples": [
+              "dev"
+            ],
+            "title": "Environment"
+          },
+          "memory": {
+            "$ref": "#/components/schemas/ResourceEfficiency",
+            "description": "Memory"
+          },
+          "namespace": {
+            "description": "The namespace",
+            "examples": [
+              "payments-dev"
+            ],
+            "title": "Namespace",
+            "type": "string"
+          }
+        },
+        "required": [
+          "clusterId",
+          "namespace",
+          "environment",
+          "day",
+          "cpu",
+          "memory",
+          "efficiency"
+        ],
+        "title": "NamespaceEfficiency",
+        "type": "object"
+      },
       "NamespaceFacets": {
         "additionalProperties": false,
         "properties": {
@@ -11196,6 +11844,126 @@
           "sync"
         ],
         "title": "NamespaceView",
+        "type": "object"
+      },
+      "NamespacesReport": {
+        "additionalProperties": false,
+        "properties": {
+          "byApproval": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same, per approval: each policy, `none-required`, and `people`",
+            "examples": [
+              {
+                "auto:baseline-dev": 9,
+                "people": 3
+              }
+            ],
+            "title": "Byapproval",
+            "type": "object"
+          },
+          "byCluster": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same, per cluster",
+            "examples": [
+              {
+                "CRC": 12
+              }
+            ],
+            "title": "Bycluster",
+            "type": "object"
+          },
+          "byEnvironment": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same, per environment",
+            "examples": [
+              {
+                "dev": 9,
+                "rnd": 3
+              }
+            ],
+            "title": "Byenvironment",
+            "type": "object"
+          },
+          "byTeam": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "The same, per team; `\"\"` for a request with no team",
+            "examples": [
+              {
+                "ledger": 5,
+                "payments": 7
+              }
+            ],
+            "title": "Byteam",
+            "type": "object"
+          },
+          "createdSince": {
+            "description": "The window asked for",
+            "examples": [
+              "30d"
+            ],
+            "title": "Createdsince",
+            "type": "string"
+          },
+          "from": {
+            "description": "The start of the window",
+            "examples": [
+              "2026-11-02T10:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "From",
+            "type": "string"
+          },
+          "items": {
+            "description": "One page of the namespaces, newest first",
+            "items": {
+              "$ref": "#/components/schemas/CreatedNamespace"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Paging"
+          },
+          "to": {
+            "description": "The end of the window: the time of the call",
+            "examples": [
+              "2026-12-02T10:00:00Z"
+            ],
+            "format": "date-time",
+            "title": "To",
+            "type": "string"
+          },
+          "total": {
+            "description": "Namespaces created in the window, in the caller's environments",
+            "examples": [
+              12
+            ],
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "createdSince",
+          "from",
+          "to",
+          "total",
+          "byCluster",
+          "byEnvironment",
+          "byTeam",
+          "byApproval",
+          "items",
+          "page"
+        ],
+        "title": "NamespacesReport",
         "type": "object"
       },
       "NodeHealth": {
@@ -14858,6 +15626,101 @@
         "title": "PruneConfirm",
         "type": "object"
       },
+      "QuotaEfficiencyReport": {
+        "additionalProperties": false,
+        "properties": {
+          "byCluster": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "The median per cluster",
+            "examples": [
+              {
+                "CRC": 0.31
+              }
+            ],
+            "title": "Bycluster",
+            "type": "object"
+          },
+          "byEnvironment": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "description": "The median per environment",
+            "examples": [
+              {
+                "dev": 0.28,
+                "rnd": 0.35
+              }
+            ],
+            "title": "Byenvironment",
+            "type": "object"
+          },
+          "items": {
+            "description": "One page of the namespaces",
+            "items": {
+              "$ref": "#/components/schemas/NamespaceEfficiency"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "measured": {
+            "description": "Namespaces with an efficiency",
+            "examples": [
+              40
+            ],
+            "title": "Measured",
+            "type": "integer"
+          },
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The median efficiency over the measured namespaces: docs/17's `quota-efficiency`. Null when none is measured",
+            "examples": [
+              0.31
+            ],
+            "title": "Median"
+          },
+          "notMeasured": {
+            "description": "Namespaces of the sweeps with no efficiency: no quota, or no usage figure",
+            "examples": [
+              3
+            ],
+            "title": "Notmeasured",
+            "type": "integer"
+          },
+          "page": {
+            "$ref": "#/components/schemas/PageInfo",
+            "description": "Paging"
+          },
+          "target": {
+            "description": "docs/17's proposed target",
+            "examples": [
+              "over 40%"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "median",
+          "target",
+          "measured",
+          "notMeasured",
+          "byEnvironment",
+          "byCluster",
+          "items",
+          "page"
+        ],
+        "title": "QuotaEfficiencyReport",
+        "type": "object"
+      },
       "QuotaObject": {
         "additionalProperties": false,
         "properties": {
@@ -16737,6 +17600,63 @@
         "title": "RequesterView",
         "type": "object"
       },
+      "ResourceEfficiency": {
+        "additionalProperties": false,
+        "properties": {
+          "peak": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The 14-day usage peak: cores for CPU, bytes for memory. Null when not measured",
+            "examples": [
+              3.4
+            ],
+            "title": "Peak"
+          },
+          "quota": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The quota's hard value in the same unit. Null for no quota",
+            "examples": [
+              16.0
+            ],
+            "title": "Quota"
+          },
+          "ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`peak` over `quota`, 0 and up. Null without both",
+            "examples": [
+              0.21
+            ],
+            "title": "Ratio"
+          }
+        },
+        "required": [
+          "peak",
+          "quota",
+          "ratio"
+        ],
+        "title": "ResourceEfficiency",
+        "type": "object"
+      },
       "RoleAccess": {
         "additionalProperties": false,
         "properties": {
@@ -17637,6 +18557,60 @@
         "title": "SnapshotScope",
         "type": "object"
       },
+      "StandingCounts": {
+        "additionalProperties": false,
+        "properties": {
+          "candidate": {
+            "description": "Labelled for adoption, and nothing stops it",
+            "examples": [
+              1
+            ],
+            "title": "Candidate",
+            "type": "integer"
+          },
+          "excluded": {
+            "description": "Built-in, reserved, configured or terminating: never managed",
+            "examples": [
+              63
+            ],
+            "title": "Excluded",
+            "type": "integer"
+          },
+          "managed": {
+            "description": "Namespaces that cmapi manages: the managed label, or a folder in Git",
+            "examples": [
+              12
+            ],
+            "title": "Managed",
+            "type": "integer"
+          },
+          "skipped": {
+            "description": "Labelled for adoption, and a rule stops it (GET .../adoption/skipped)",
+            "examples": [
+              0
+            ],
+            "title": "Skipped",
+            "type": "integer"
+          },
+          "unlabelled": {
+            "description": "Not managed, not excluded and not labelled: reported, never adopted",
+            "examples": [
+              4
+            ],
+            "title": "Unlabelled",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "managed",
+          "candidate",
+          "skipped",
+          "unlabelled",
+          "excluded"
+        ],
+        "title": "StandingCounts",
+        "type": "object"
+      },
       "SubjectView": {
         "additionalProperties": false,
         "properties": {
@@ -18303,6 +19277,186 @@
           }
         },
         "title": "TokenRequestBody",
+        "type": "object"
+      },
+      "UnmanagedCluster": {
+        "additionalProperties": false,
+        "properties": {
+          "clusterId": {
+            "description": "The cluster",
+            "examples": [
+              "CRC"
+            ],
+            "title": "Clusterid",
+            "type": "string"
+          },
+          "counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StandingCounts"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Its namespaces by standing. Null when not measured"
+          },
+          "environment": {
+            "description": "Its environment",
+            "examples": [
+              "dev"
+            ],
+            "title": "Environment",
+            "type": "string"
+          },
+          "measured": {
+            "description": "False when its namespaces are not listed or Git cannot list its folders",
+            "examples": [
+              true
+            ],
+            "title": "Measured",
+            "type": "boolean"
+          },
+          "namespaces": {
+            "description": "Each namespace that cmapi does not manage and that is not excluded, by name",
+            "items": {
+              "$ref": "#/components/schemas/UnmanagedNamespace"
+            },
+            "title": "Namespaces",
+            "type": "array"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not measured",
+            "examples": [
+              null
+            ],
+            "title": "Reason"
+          },
+          "recognised": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Namespaces not managed that carry an adoption label",
+            "examples": [
+              1
+            ],
+            "title": "Recognised"
+          }
+        },
+        "required": [
+          "clusterId",
+          "environment",
+          "measured",
+          "reason",
+          "counts",
+          "recognised",
+          "namespaces"
+        ],
+        "title": "UnmanagedCluster",
+        "type": "object"
+      },
+      "UnmanagedNamespace": {
+        "additionalProperties": false,
+        "properties": {
+          "application": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Argo CD Application that tracks it, when another one does",
+            "examples": [
+              null
+            ],
+            "title": "Application"
+          },
+          "name": {
+            "description": "The namespace",
+            "examples": [
+              "legacy-app"
+            ],
+            "title": "Name",
+            "type": "string"
+          },
+          "recognised": {
+            "description": "The adoption labels of metadata-keys.yaml that it carries: made by another tool",
+            "examples": [
+              [
+                "company.net/provisioner=cluster-configs"
+              ]
+            ],
+            "items": {
+              "type": "string"
+            },
+            "title": "Recognised",
+            "type": "array"
+          },
+          "rule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it is not a candidate: `not-labelled`, `tracked-elsewhere`, `managed`, `excluded` or `terminating`. Null for a candidate",
+            "examples": [
+              "not-labelled"
+            ],
+            "title": "Rule"
+          },
+          "state": {
+            "description": "`candidate`, `skipped` or `unlabelled`",
+            "examples": [
+              "unlabelled"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "rule",
+          "recognised",
+          "application"
+        ],
+        "title": "UnmanagedNamespace",
+        "type": "object"
+      },
+      "UnmanagedReport": {
+        "additionalProperties": false,
+        "properties": {
+          "clusters": {
+            "description": "Each cluster of the caller's environments, by ID",
+            "items": {
+              "$ref": "#/components/schemas/UnmanagedCluster"
+            },
+            "title": "Clusters",
+            "type": "array"
+          }
+        },
+        "required": [
+          "clusters"
+        ],
+        "title": "UnmanagedReport",
         "type": "object"
       },
       "UsageFigures": {
@@ -19141,7 +20295,7 @@
                 "example": {
                   "paused": true,
                   "reason": "incident 1234",
-                  "setAt": "2026-12-03T12:22:48.548148+00:00",
+                  "setAt": "2026-12-03T17:15:10.676804+00:00",
                   "setBy": "ada"
                 },
                 "schema": {
@@ -19368,7 +20522,7 @@
                 "example": {
                   "paused": false,
                   "reason": "incident 1234 closed",
-                  "setAt": "2026-12-03T12:22:48.464702+00:00",
+                  "setAt": "2026-12-03T17:15:10.552408+00:00",
                   "setBy": "ada"
                 },
                 "schema": {
@@ -19916,24 +21070,40 @@
     },
     "/api/v1/admin/kpi": {
       "get": {
-        "description": "The KPIs tab's data: each component's cgroup memory and CPU against its limit, the database figures,\nand the KPI rows cmapi computes from its own tables. A figure that cannot be measured reads unavailable, never 0.\n\n**Requires** `reports:read`.",
+        "description": "The KPIs tab's data (#147, #311). `components`: each api and worker process that sampled its own cgroup in the last 90\nseconds, with its memory and CPU against its limits, and its CPU rate and throttled share between its last two samples, 30\nseconds apart; `absentComponents` names a component that none reports, and why. `database`: the pool, connections and\nsize. `kpis`: one row for each KPI of docs/17-kpis.md, with its value over its `window` (the delivery KPIs over the 30\ndays of `window`), the number of records behind it, and the value against the target (`result`). A KPI that cmapi does\nnot compute, or that has nothing to measure, has a null value and `unavailableReason`, never 0.\n\n**Requires** `reports:read`.",
         "operationId": "admin_kpi",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "example": {
+                  "absentComponents": [
+                    {
+                      "component": "worker",
+                      "reason": "no worker process has sampled itself in the last 90 seconds"
+                    },
+                    {
+                      "component": "capacity",
+                      "reason": "cmapi-capacity is not a process of this build: its jobs (capacity_snapshot, usage_sweep) run in the worker, docs/01's embedded mode, so the worker's figures include them"
+                    }
+                  ],
                   "components": [
                     {
                       "component": "api",
+                      "cpuCores": null,
                       "cpuLimitCores": null,
                       "cpuPeriods": null,
+                      "cpuRatio": null,
                       "cpuThrottledPeriods": null,
+                      "cpuThrottledRatio": null,
                       "cpuThrottledSeconds": null,
                       "cpuUsageSeconds": null,
-                      "measuredAt": 1796300557.436146,
+                      "intervalSeconds": null,
+                      "measuredAt": 1796318095.998218,
                       "memoryBytes": null,
-                      "memoryLimitBytes": null
+                      "memoryLimitBytes": null,
+                      "memoryRatio": null,
+                      "pod": "cmapi-api-7d9f8b6c5-x2k4q"
                     }
                   ],
                   "database": {
@@ -19942,73 +21112,382 @@
                     "oldestTransactionSeconds": 0.0,
                     "poolInUse": 0,
                     "poolSize": 5,
-                    "sizeBytes": 10542103,
+                    "sizeBytes": 10058775,
                     "walBytes": 83886080
                   },
                   "instance": "nonprod",
                   "kpis": [
                     {
+                      "group": "Delivery",
                       "id": "lead-time-auto-p90",
                       "name": "Lead time, auto-approved (p90)",
-                      "source": "database: submit to synced, requests that a policy approved",
+                      "result": "on-target",
+                      "samples": 1,
+                      "source": "database: submit to synced, requests that a policy approved, synced in the window",
                       "target": "under 10 min",
                       "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 600.0
+                      },
+                      "unavailableReason": null,
                       "unit": "seconds",
-                      "value": 0.302764
+                      "value": 0.379791,
+                      "window": "30d"
                     },
                     {
+                      "group": "Delivery",
                       "id": "lead-time-approved-p90",
                       "name": "Lead time, with approval (p90)",
-                      "source": "database: submit to synced, requests that people approved",
+                      "result": "not-measured",
+                      "samples": 0,
+                      "source": "database: submit to synced, requests that people approved, synced in the window",
                       "target": "under 1 business day",
                       "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 86400.0
+                      },
+                      "unavailableReason": "nothing was measured in the window",
                       "unit": "seconds",
-                      "value": null
+                      "value": null,
+                      "window": "30d"
                     },
                     {
+                      "group": "Delivery",
                       "id": "approval-turnaround-p50",
                       "name": "Approval turnaround (p50)",
-                      "source": "database: submit to approved, requests that people approved",
+                      "result": "not-measured",
+                      "samples": 0,
+                      "source": "database: submit to people's approval, approved in the window",
                       "target": "4 h",
                       "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atMost",
+                        "value": 14400.0
+                      },
+                      "unavailableReason": "nothing was measured in the window",
                       "unit": "seconds",
-                      "value": null
+                      "value": null,
+                      "window": "30d"
                     },
                     {
+                      "group": "Delivery",
                       "id": "approval-turnaround-p90",
                       "name": "Approval turnaround (p90)",
-                      "source": "database: submit to approved, requests that people approved",
+                      "result": "not-measured",
+                      "samples": 0,
+                      "source": "database: submit to people's approval, approved in the window",
                       "target": "24 h",
                       "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atMost",
+                        "value": 86400.0
+                      },
+                      "unavailableReason": "nothing was measured in the window",
                       "unit": "seconds",
-                      "value": null
+                      "value": null,
+                      "window": "30d"
                     },
                     {
+                      "group": "Delivery",
                       "id": "auto-approval-rate",
                       "name": "Auto-approval rate",
-                      "source": "database: requests that a policy approved over requests that matched a policy",
+                      "result": "tracked",
+                      "samples": 1,
+                      "source": "database: requests that a policy approved over requests that matched a policy, submitted in the window",
                       "target": "tracked",
                       "targetStatus": "proposed",
+                      "threshold": null,
+                      "unavailableReason": null,
                       "unit": "ratio",
-                      "value": 1.0
+                      "value": 1.0,
+                      "window": "30d"
                     },
                     {
-                      "id": "self-service-rate",
-                      "name": "Self-service rate",
-                      "source": "database: synced requests with no approval that counted for approver-platform, over synced requests",
-                      "target": "over 80%",
-                      "targetStatus": "proposed",
-                      "unit": "ratio",
-                      "value": 1.0
-                    },
-                    {
+                      "group": "Delivery",
                       "id": "change-failure-rate",
                       "name": "Change failure rate",
-                      "source": "database: failed, sync_failed or reverted requests over merged requests",
+                      "result": "on-target",
+                      "samples": 1,
+                      "source": "database: failed, sync_failed or reverted requests over merges in the window, counting pre-merge failures when they finished",
                       "target": "under 5%",
                       "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 0.05
+                      },
+                      "unavailableReason": null,
                       "unit": "ratio",
-                      "value": 0.0
+                      "value": 0.0,
+                      "window": "30d"
+                    },
+                    {
+                      "group": "Reliability and state",
+                      "id": "api-availability",
+                      "name": "API availability (30 d)",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "99.5% in a month",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atLeast",
+                        "value": 0.995
+                      },
+                      "unavailableReason": "a Prometheus query over cmapi_http_requests_total; the API does not read Prometheus, and one process's counter is not the instance's",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "30d"
+                    },
+                    {
+                      "group": "System",
+                      "id": "system-headroom",
+                      "name": "System headroom (p95, 7 d)",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "under 80% for each component",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 0.8
+                      },
+                      "unavailableReason": "a 95th percentile over 7 days needs the history of Prometheus; `components` gives each process's figures now",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "7d"
+                    },
+                    {
+                      "group": "System",
+                      "id": "cpu-saturation",
+                      "name": "CPU saturation",
+                      "result": "not-measured",
+                      "samples": 0,
+                      "source": "component_samples: throttled CPU periods over periods between each process's last two samples, the highest component",
+                      "target": "under 1% of periods",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 0.01
+                      },
+                      "unavailableReason": "no process has two samples with CPU periods: no CPU limit, or not sampled twice yet",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "last-sample"
+                    },
+                    {
+                      "group": "Delivery",
+                      "id": "self-service-rate",
+                      "name": "Self-service rate",
+                      "result": "on-target",
+                      "samples": 1,
+                      "source": "database: synced requests with no approval that counted for approver-platform, over synced requests, synced in the window",
+                      "target": "over 80%",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "above",
+                        "value": 0.8
+                      },
+                      "unavailableReason": null,
+                      "unit": "ratio",
+                      "value": 1.0,
+                      "window": "30d"
+                    },
+                    {
+                      "group": "Reliability and state",
+                      "id": "drift-events",
+                      "name": "Drift events (7 d)",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "0 in a week",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atMost",
+                        "value": 0.0
+                      },
+                      "unavailableReason": "no code sees an OutOfSync state with no open request yet (docs/17)",
+                      "unit": "count",
+                      "value": null,
+                      "window": "7d"
+                    },
+                    {
+                      "group": "Reliability and state",
+                      "id": "expired-namespaces-cleaned",
+                      "name": "Expired namespaces cleaned",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "0",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atMost",
+                        "value": 0.0
+                      },
+                      "unavailableReason": "not computed yet: it joins each namespace past its grace (GET /api/v1/expirations) with the open delete requests and the prunes waiting over 24 h, and docs/17 marks it designed",
+                      "unit": "count",
+                      "value": null,
+                      "window": "now"
+                    },
+                    {
+                      "group": "Capacity",
+                      "id": "placement-accuracy",
+                      "name": "Placement accuracy",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "0",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atMost",
+                        "value": 0.0
+                      },
+                      "unavailableReason": "the 30-day placement backtest is not built (docs/17)",
+                      "unit": "count",
+                      "value": null,
+                      "window": "30d"
+                    },
+                    {
+                      "group": "Capacity",
+                      "id": "capacity-freshness",
+                      "name": "Capacity freshness",
+                      "result": "off-target",
+                      "samples": 1,
+                      "source": "database: connected clusters whose newest complete capacity snapshot is newer than 60 min, over connected clusters",
+                      "target": "100%",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atLeast",
+                        "value": 1.0
+                      },
+                      "unavailableReason": null,
+                      "unit": "ratio",
+                      "value": 0.0,
+                      "window": "now"
+                    },
+                    {
+                      "group": "Capacity",
+                      "id": "cluster-headroom",
+                      "name": "Cluster headroom",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "above 20% on each cluster, for each resource",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "above",
+                        "value": 0.2
+                      },
+                      "unavailableReason": "cmapi_cluster_quota_headroom is not built (docs/17)",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "now"
+                    },
+                    {
+                      "group": "Capacity",
+                      "id": "quota-efficiency",
+                      "name": "Quota efficiency (median)",
+                      "result": "not-measured",
+                      "samples": 0,
+                      "source": "database: median over namespaces of the 14-day usage peak over the quota (the higher of CPU and memory), from each cluster's latest usage sweep",
+                      "target": "over 40%",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "above",
+                        "value": 0.4
+                      },
+                      "unavailableReason": "no usage sweep has measured a namespace with a quota",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "latest-sweep"
+                    },
+                    {
+                      "group": "Capacity",
+                      "id": "capacity-recovered",
+                      "name": "Capacity recovered",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "tracked",
+                      "targetStatus": "proposed",
+                      "threshold": null,
+                      "unavailableReason": "rightsizing recommendations are not built (docs/17)",
+                      "unit": "count",
+                      "value": null,
+                      "window": "month"
+                    },
+                    {
+                      "group": "Reliability and state",
+                      "id": "managed-coverage",
+                      "name": "Managed coverage",
+                      "result": "on-target",
+                      "samples": 1,
+                      "source": "watch caches: managed namespaces over managed and unmanaged ones (cmapi_namespaces)",
+                      "target": "90% within two quarters of launch",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atLeast",
+                        "value": 0.9
+                      },
+                      "unavailableReason": null,
+                      "unit": "ratio",
+                      "value": 1.0,
+                      "window": "now"
+                    },
+                    {
+                      "group": "Reliability and state",
+                      "id": "import-health",
+                      "name": "Import health",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "100%",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "atLeast",
+                        "value": 1.0
+                      },
+                      "unavailableReason": "token_renew keeps no history of when each import token was replaced, so the share replaced before 90% of its life is not known (docs/17)",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "now"
+                    },
+                    {
+                      "group": "System",
+                      "id": "database-headroom",
+                      "name": "Database headroom",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "under 80%; more than 90 days",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 0.8
+                      },
+                      "unavailableReason": "the volume's fill comes from kubelet_volume_stats in Prometheus, which the API does not read; `database` gives the connections",
+                      "unit": "ratio",
+                      "value": null,
+                      "window": "now"
+                    },
+                    {
+                      "group": "System",
+                      "id": "backup-freshness",
+                      "name": "Backup freshness",
+                      "result": "not-measured",
+                      "samples": null,
+                      "source": "not computed by cmapi",
+                      "target": "under 26 h",
+                      "targetStatus": "proposed",
+                      "threshold": {
+                        "comparison": "below",
+                        "value": 93600.0
+                      },
+                      "unavailableReason": "no backup tool reports a last good backup for this database (docs/17)",
+                      "unit": "seconds",
+                      "value": null,
+                      "window": "now"
                     }
                   ],
                   "thresholds": {
@@ -20019,14 +21498,19 @@
                     "memoryPercent": 80.0,
                     "throttledPercent": 1.0
                   },
-                  "unavailable": "a null value means not measured, never zero"
+                  "unavailable": "a null value means not measured, never zero",
+                  "window": {
+                    "days": 30,
+                    "since": "2026-11-03T17:14:55.998218Z",
+                    "until": "2026-12-03T17:14:55.998218Z"
+                  }
                 },
                 "schema": {
                   "$ref": "#/components/schemas/KpiView"
                 }
               }
             },
-            "description": "Each component's memory and CPU against its limit, the database figures and the KPI rows; a figure not measured reads unavailable."
+            "description": "Each component's memory and CPU against its limit with its CPU rate, the database figures, and one row for each KPI of docs/17 with its result against the target; a figure not measured is null."
           },
           "401": {
             "content": {
@@ -20271,6 +21755,13 @@
                       "core": false,
                       "disabledEnvironments": [],
                       "enabled": true,
+                      "name": "reports",
+                      "version": "0.2.0"
+                    },
+                    {
+                      "core": false,
+                      "disabledEnvironments": [],
+                      "enabled": true,
                       "name": "sa-tokens",
                       "version": "0.2.0"
                     },
@@ -20453,7 +21944,7 @@
                   "approval": {
                     "approvals": [
                       {
-                        "at": "2026-12-03T12:22:50.152670Z",
+                        "at": "2026-12-03T17:15:12.570930Z",
                         "comment": "",
                         "relayedBy": null,
                         "sub": "sub-amy",
@@ -20480,81 +21971,81 @@
                   "baseSha": "11bcb2bce59eba3118f56be004c7a35caea30f1b",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:50.043577Z",
+                  "createdAt": "2026-12-03T17:15:12.438889Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:50.066761Z",
+                      "at": "2026-12-03T17:15:12.463765Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
                       "status": "pending_approval"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.178530Z",
+                      "at": "2026-12-03T17:15:12.603534Z",
                       "by": "amy",
                       "event": "approval",
                       "note": "",
                       "status": "pending_approval"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.194887Z",
+                      "at": "2026-12-03T17:15:12.623585Z",
                       "by": "amy",
                       "event": "approved",
                       "note": "approval count met",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.291453Z",
+                      "at": "2026-12-03T17:15:12.744405Z",
                       "by": "cmapi-bot",
                       "event": "branch_pushed",
                       "note": "cmapi/CRC/req-20261203-0014 at abb9a266 on 11bcb2bc (created)",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.376081Z",
+                      "at": "2026-12-03T17:15:12.848094Z",
                       "by": "cmapi-bot",
                       "event": "pr_opened",
                       "note": "cmapi/CRC/req-20261203-0014 #13",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.419527Z",
+                      "at": "2026-12-03T17:15:12.896451Z",
                       "by": "ci",
                       "event": "ci",
                       "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.470078Z",
+                      "at": "2026-12-03T17:15:12.958689Z",
                       "by": "cmapi-bot",
                       "event": "merge_started",
                       "note": "merging abb9a266 into main",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.483649Z",
+                      "at": "2026-12-03T17:15:12.972441Z",
                       "by": "worker",
                       "event": "merge_verified",
                       "note": "merged abb9a266; the folder at it is the plan's",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.499739Z",
+                      "at": "2026-12-03T17:15:12.990532Z",
                       "by": "cmapi-bot",
                       "event": "merged",
                       "note": "merged abb9a266",
                       "status": "merged"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.559728Z",
+                      "at": "2026-12-03T17:15:13.066826Z",
                       "by": "cmapi-deliverer",
                       "event": "prune_pending",
                       "note": "Prune=confirm: waiting for an operator to confirm the prune",
                       "status": "awaiting_prune"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.669145Z",
+                      "at": "2026-12-03T17:15:13.201972Z",
                       "by": "opal",
                       "event": "prune_confirm",
                       "note": "operator confirmed the prune",
@@ -20604,7 +22095,7 @@
                     "submittedByClient": null
                   },
                   "status": "awaiting_prune",
-                  "updatedAt": "2026-12-03T12:22:50.495188Z"
+                  "updatedAt": "2026-12-03T17:15:12.963928Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -21170,7 +22661,7 @@
                 "example": {
                   "clusters": [
                     {
-                      "asOf": "2026-12-03T12:22:00Z",
+                      "asOf": "2026-12-03T17:15:00Z",
                       "basis": "simulated",
                       "boundBy": "cpu",
                       "clusterId": "CRC",
@@ -21427,7 +22918,7 @@
                     "value": {
                       "code": "precondition-failed",
                       "detail": "If-Match does not list the current ETag of this answer: read it again",
-                      "etag": "5d6c9c3ddb4ed07b02dea2826793d8af",
+                      "etag": "661f80235c350687b2a5690bf304cfe6",
                       "status": 412,
                       "title": "precondition failed",
                       "type": "https://cmapi.ephico2real.com/problems/precondition-failed"
@@ -22044,7 +23535,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "from": "2026-11-26T12:22:57.404536Z",
+                  "from": "2026-11-26T17:15:22.873671Z",
                   "groupBy": [
                     "environment"
                   ],
@@ -22094,7 +23585,7 @@
                   ],
                   "hiddenClusters": 0,
                   "resolution": "1d",
-                  "to": "2026-12-03T12:22:57.404536Z"
+                  "to": "2026-12-03T17:15:22.873671Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/FleetCapacityHistory"
@@ -22358,15 +23849,15 @@
                             "clusterId": "CRC",
                             "environment": "dev",
                             "observations": 0,
-                            "placedAt": "2026-12-03T12:22:56.005183+00:00",
-                            "placementId": "pl-20261203-737c14b9",
+                            "placedAt": "2026-12-03T17:15:20.411662+00:00",
+                            "placementId": "pl-20261203-61f3ffae",
                             "replayedFirst": "CRC",
                             "team": "billing"
                           }
                         ],
                         "to": "2026-12-03"
                       },
-                      "createdAt": "2026-12-03T12:22:57.699993Z",
+                      "createdAt": "2026-12-03T17:15:23.254783Z",
                       "periodEnd": "2026-12-03",
                       "periodStart": "2026-11-03",
                       "summary": {
@@ -22859,7 +24350,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "asOf": "2026-12-03T12:22:55Z",
+                  "asOf": "2026-12-03T17:15:20Z",
                   "clusterId": null,
                   "excluded": [],
                   "expiresAt": null,
@@ -22892,7 +24383,7 @@
                       },
                       "reserved": false,
                       "score": 40,
-                      "snapshotAt": "2026-12-03T12:00:00Z"
+                      "snapshotAt": "2026-12-03T17:00:00Z"
                     }
                   ],
                   "request": {
@@ -22920,11 +24411,11 @@
             "content": {
               "application/json": {
                 "example": {
-                  "asOf": "2026-12-03T12:22:55Z",
+                  "asOf": "2026-12-03T17:15:20Z",
                   "clusterId": "CRC",
                   "excluded": [],
-                  "expiresAt": "2026-12-03T12:37:56.005183Z",
-                  "placementId": "pl-20261203-737c14b9",
+                  "expiresAt": "2026-12-03T17:30:20.411662Z",
+                  "placementId": "pl-20261203-61f3ffae",
                   "ranked": [
                     {
                       "basis": "simulated",
@@ -22953,7 +24444,7 @@
                       },
                       "reserved": true,
                       "score": 30,
-                      "snapshotAt": "2026-12-03T12:00:00Z"
+                      "snapshotAt": "2026-12-03T17:00:00Z"
                     }
                   ],
                   "request": {
@@ -23214,7 +24705,7 @@
                 "example": {
                   "items": [
                     {
-                      "checkedAt": "2026-12-03T12:22:34.391243Z",
+                      "checkedAt": "2026-12-03T17:14:51.903196Z",
                       "clusterId": "CRC",
                       "environment": "dev",
                       "findingDetails": [],
@@ -23223,11 +24714,11 @@
                       "labels": {
                         "region": "us-central"
                       },
-                      "lastProbeAt": "2026-12-03T12:22:34.391243Z",
+                      "lastProbeAt": "2026-12-03T17:14:51.903196Z",
                       "secretName": "cmapi-cluster-crc",
                       "serverVersion": "v1.35.6-fake",
                       "status": "connected",
-                      "statusSince": "2026-12-03T12:22:34.391243Z",
+                      "statusSince": "2026-12-03T17:14:51.903196Z",
                       "tokenExpiresAt": null,
                       "trust": {
                         "downgrade": false,
@@ -23399,7 +24890,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "checkedAt": "2026-12-03T12:22:35.343386Z",
+                  "checkedAt": "2026-12-03T17:14:53.407719Z",
                   "clusterId": "CRC",
                   "environment": "dev",
                   "findingDetails": [],
@@ -23408,11 +24899,11 @@
                   "labels": {
                     "region": "us-central"
                   },
-                  "lastProbeAt": "2026-12-03T12:22:35.343386Z",
+                  "lastProbeAt": "2026-12-03T17:14:53.407719Z",
                   "secretName": "cmapi-cluster-crc",
                   "serverVersion": "v1.35.6-fake",
                   "status": "connected",
-                  "statusSince": "2026-12-03T12:22:34.391243Z",
+                  "statusSince": "2026-12-03T17:14:51.903196Z",
                   "tokenExpiresAt": null,
                   "trust": {
                     "downgrade": false,
@@ -24769,7 +26260,7 @@
                       "kind": "waste",
                       "name": "payments-dev",
                       "reason": "Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%. Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.",
-                      "recommendationId": "c5b8e5bb-01d3-4ad6-be71-07ef53203438",
+                      "recommendationId": "6b466331-fa22-457c-92d5-d308380e32f0",
                       "resources": [
                         "cpu",
                         "memory"
@@ -25089,7 +26580,7 @@
                       "evidence": {
                         "coverage": 1.0,
                         "environment": "dev",
-                        "evaluatedAt": "2026-12-03T12:22:56.362849+00:00",
+                        "evaluatedAt": "2026-12-03T17:15:21.583930+00:00",
                         "figures": {
                           "cpu": {
                             "mean": 0.3,
@@ -25136,7 +26627,7 @@
                           "quota": 34359738368
                         }
                       },
-                      "id": "c5b8e5bb-01d3-4ad6-be71-07ef53203438",
+                      "id": "6b466331-fa22-457c-92d5-d308380e32f0",
                       "namespace": "payments-dev",
                       "notifiedOn": null,
                       "optedIn": false,
@@ -25158,7 +26649,7 @@
                       },
                       "requestId": null,
                       "state": "open",
-                      "stateAt": "2026-12-03T12:22:56.396951Z",
+                      "stateAt": "2026-12-03T17:15:21.608301Z",
                       "stateBy": null,
                       "workloads": null
                     }
@@ -25647,7 +27138,7 @@
                     "detail": null,
                     "source": "api",
                     "state": "ok",
-                    "takenAt": "2026-12-03T12:00:00Z"
+                    "takenAt": "2026-12-03T17:00:00Z"
                   },
                   "staleAfterSeconds": 3600
                 },
@@ -25935,11 +27426,11 @@
                 "example": {
                   "clusterId": "CRC",
                   "env": "dev",
-                  "from": "2026-11-26T12:22:57.333648Z",
+                  "from": "2026-11-26T17:15:22.793416Z",
                   "intervalSeconds": 1800,
                   "points": [
                     {
-                      "at": "2026-12-03T12:00:00Z",
+                      "at": "2026-12-03T17:00:00Z",
                       "complete": false,
                       "cpu": {
                         "allocatable": 7800,
@@ -25981,7 +27472,7 @@
                   ],
                   "resolution": "1h",
                   "scope": "cluster",
-                  "to": "2026-12-03T12:22:57.333648Z"
+                  "to": "2026-12-03T17:15:22.793416Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ClusterCapacityHistory"
@@ -26477,8 +27968,8 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803734Z",
-                      "cacheAgeSeconds": 0.2,
+                      "asOf": "2026-12-03T17:15:29.424998Z",
+                      "cacheAgeSeconds": 0.3,
                       "detail": null,
                       "kind": "ClusterRoleBinding",
                       "state": "ok"
@@ -26835,7 +28326,7 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803693Z",
+                      "asOf": "2026-12-03T17:15:29.424939Z",
                       "cacheAgeSeconds": 0.2,
                       "detail": null,
                       "kind": "ClusterRole",
@@ -27187,8 +28678,8 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803871Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.425197Z",
+                      "cacheAgeSeconds": 0.7,
                       "detail": null,
                       "kind": "Group",
                       "state": "ok"
@@ -27498,8 +28989,8 @@
                 "example": {
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803871Z",
-                      "cacheAgeSeconds": 0.6,
+                      "asOf": "2026-12-03T17:15:29.425197Z",
+                      "cacheAgeSeconds": 0.8,
                       "detail": null,
                       "kind": "Group",
                       "state": "ok"
@@ -27829,36 +29320,36 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803636Z",
-                      "cacheAgeSeconds": 0.7,
+                      "asOf": "2026-12-03T17:15:29.424858Z",
+                      "cacheAgeSeconds": 0.9,
                       "detail": null,
                       "kind": "RoleBinding",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803734Z",
-                      "cacheAgeSeconds": 0.7,
+                      "asOf": "2026-12-03T17:15:29.424998Z",
+                      "cacheAgeSeconds": 0.9,
                       "detail": null,
                       "kind": "ClusterRoleBinding",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803503Z",
-                      "cacheAgeSeconds": 0.7,
+                      "asOf": "2026-12-03T17:15:29.424660Z",
+                      "cacheAgeSeconds": 0.9,
                       "detail": null,
                       "kind": "Role",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803693Z",
-                      "cacheAgeSeconds": 0.7,
+                      "asOf": "2026-12-03T17:15:29.424939Z",
+                      "cacheAgeSeconds": 0.9,
                       "detail": null,
                       "kind": "ClusterRole",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803793Z",
-                      "cacheAgeSeconds": 0.7,
+                      "asOf": "2026-12-03T17:15:29.425082Z",
+                      "cacheAgeSeconds": 0.9,
                       "detail": null,
                       "kind": "SecurityContextConstraints",
                       "state": "ok"
@@ -28200,12 +29691,12 @@
             "content": {
               "application/json": {
                 "example": {
-                  "checkedAt": "2026-12-03T12:22:35.343386Z",
+                  "checkedAt": "2026-12-03T17:14:53.407719Z",
                   "clusterId": "CRC",
                   "findings": [],
                   "healthy": true,
                   "nodes": {
-                    "asOf": "2026-12-03T12:22:55.427122Z",
+                    "asOf": "2026-12-03T17:15:19.671559Z",
                     "cordoned": 0,
                     "detail": null,
                     "notReady": 0,
@@ -28215,25 +29706,25 @@
                   },
                   "serverVersion": "v1.35.6-fake",
                   "status": "connected",
-                  "statusSince": "2026-12-03T12:22:34.391243Z",
+                  "statusSince": "2026-12-03T17:14:51.903196Z",
                   "watches": [
                     {
-                      "asOf": "2026-12-03T12:22:59.205332Z",
-                      "cacheAgeSeconds": 3.5,
+                      "asOf": "2026-12-03T17:15:25.175344Z",
+                      "cacheAgeSeconds": 4.1,
                       "detail": null,
                       "kind": "Namespace",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:22:56.267096Z",
-                      "cacheAgeSeconds": 6.4,
+                      "asOf": "2026-12-03T17:15:21.475574Z",
+                      "cacheAgeSeconds": 7.8,
                       "detail": null,
                       "kind": "ResourceQuota",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:22:45.359131Z",
-                      "cacheAgeSeconds": 17.3,
+                      "asOf": "2026-12-03T17:15:06.669093Z",
+                      "cacheAgeSeconds": 22.6,
                       "detail": null,
                       "kind": "LimitRange",
                       "state": "ok"
@@ -29018,11 +30509,11 @@
                   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:36.245659Z",
+                  "createdAt": "2026-12-03T17:14:54.583572Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:36.293954Z",
+                      "at": "2026-12-03T17:14:54.645744Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:baseline-rnd-namespace",
@@ -29066,7 +30557,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:36.116220Z"
+                  "updatedAt": "2026-12-03T17:14:54.403288Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -29352,7 +30843,7 @@
                   "placement-mismatch": {
                     "value": {
                       "code": "placement-mismatch",
-                      "detail": "Placement pl-20261203-737c14b9 was made for another target: the placement's team is 'billing', the create's 'payments'",
+                      "detail": "Placement pl-20261203-61f3ffae was made for another target: the placement's team is 'billing', the create's 'payments'",
                       "status": 422,
                       "title": "placement mismatch",
                       "type": "https://cmapi.ephico2real.com/problems/placement-mismatch"
@@ -29774,11 +31265,11 @@
                   "baseSha": "11bcb2bce59eba3118f56be004c7a35caea30f1b",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:50.043577Z",
+                  "createdAt": "2026-12-03T17:15:12.438889Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:50.066761Z",
+                      "at": "2026-12-03T17:15:12.463765Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
@@ -29822,7 +31313,7 @@
                     "submittedByClient": null
                   },
                   "status": "pending_approval",
-                  "updatedAt": "2026-12-03T12:22:49.894660Z"
+                  "updatedAt": "2026-12-03T17:15:12.229500Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -30936,11 +32427,11 @@
                   "baseSha": "019b0008ea7539a675e1e7704a387f4caafa049a",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:37.859347Z",
+                  "createdAt": "2026-12-03T17:14:56.606080Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:37.939404Z",
+                      "at": "2026-12-03T17:14:56.712738Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
@@ -30984,7 +32475,7 @@
                     "submittedByClient": null
                   },
                   "status": "pending_approval",
-                  "updatedAt": "2026-12-03T12:22:37.765610Z"
+                  "updatedAt": "2026-12-03T17:14:56.474975Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -31618,7 +33109,7 @@
                     "evidence": {
                       "coverage": 1.0,
                       "environment": "dev",
-                      "evaluatedAt": "2026-12-03T12:22:56.362849+00:00",
+                      "evaluatedAt": "2026-12-03T17:15:21.583930+00:00",
                       "figures": {
                         "cpu": {
                           "mean": 0.3,
@@ -31665,7 +33156,7 @@
                         "quota": 34359738368
                       }
                     },
-                    "id": "c5b8e5bb-01d3-4ad6-be71-07ef53203438",
+                    "id": "6b466331-fa22-457c-92d5-d308380e32f0",
                     "namespace": "payments-dev",
                     "notifiedOn": null,
                     "optedIn": false,
@@ -31687,7 +33178,7 @@
                     },
                     "requestId": null,
                     "state": "open",
-                    "stateAt": "2026-12-03T12:22:56.396951Z",
+                    "stateAt": "2026-12-03T17:15:21.608301Z",
                     "stateBy": null,
                     "workloads": null
                   },
@@ -31967,7 +33458,7 @@
                   "gitCommit": "661825cd68c13f0b4e88c75d5f652861bdcf34df",
                   "namespace": "payments-dev",
                   "openRequest": null,
-                  "readAt": "2026-12-03T12:23:03.699089Z",
+                  "readAt": "2026-12-03T17:15:30.583516Z",
                   "state": "in-sync"
                 },
                 "schema": {
@@ -32758,11 +34249,11 @@
                   "baseSha": "3cae52850788365eb927a7d00024054e90f23057",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:47.438631Z",
+                  "createdAt": "2026-12-03T17:15:09.294739Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:47.515576Z",
+                      "at": "2026-12-03T17:15:09.390476Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "none-required",
@@ -32806,7 +34297,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:47.343322Z"
+                  "updatedAt": "2026-12-03T17:15:09.155725Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -33518,11 +35009,11 @@
                   "baseSha": "d529472b47c980e662c68826e84759a5ac2a9a6d",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:54.948493Z",
+                  "createdAt": "2026-12-03T17:15:18.678582Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:55.019787Z",
+                      "at": "2026-12-03T17:15:18.782015Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
@@ -33566,7 +35057,7 @@
                     "submittedByClient": null
                   },
                   "status": "pending_approval",
-                  "updatedAt": "2026-12-03T12:22:54.847872Z"
+                  "updatedAt": "2026-12-03T17:15:18.546672Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -34237,11 +35728,11 @@
                   "baseSha": "c5a9aa2903df3fe749eb68081e6f48267812b196",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:53.926955Z",
+                  "createdAt": "2026-12-03T17:15:17.299405Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:53.997114Z",
+                      "at": "2026-12-03T17:15:17.389711Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "none-required",
@@ -34285,7 +35776,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:53.825292Z"
+                  "updatedAt": "2026-12-03T17:15:17.154607Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -35409,11 +36900,11 @@
                     ]
                   },
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:41.949776Z",
+                  "createdAt": "2026-12-03T17:15:01.998434Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:42.024599Z",
+                      "at": "2026-12-03T17:15:02.076963Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
@@ -35457,7 +36948,7 @@
                     "submittedByClient": null
                   },
                   "status": "pending_approval",
-                  "updatedAt": "2026-12-03T12:22:41.850046Z"
+                  "updatedAt": "2026-12-03T17:15:01.839699Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -36216,11 +37707,11 @@
                     ]
                   },
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:43.235384Z",
+                  "createdAt": "2026-12-03T17:15:03.680431Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:43.309607Z",
+                      "at": "2026-12-03T17:15:03.776836Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
@@ -36264,7 +37755,7 @@
                     "submittedByClient": null
                   },
                   "status": "pending_approval",
-                  "updatedAt": "2026-12-03T12:22:43.137020Z"
+                  "updatedAt": "2026-12-03T17:15:03.541377Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -37343,11 +38834,11 @@
                   "baseSha": "02f5b758c731bfb320e16673220b0313ac88ce58",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:44.817104Z",
+                  "createdAt": "2026-12-03T17:15:06.017675Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:44.893532Z",
+                      "at": "2026-12-03T17:15:06.123421Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:team-metadata",
@@ -37391,7 +38882,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:44.721262Z"
+                  "updatedAt": "2026-12-03T17:15:05.888734Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -38097,11 +39588,11 @@
                   "baseSha": "be7f3cf625c0d3cf5060079bcb07fa9adcaae899",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:45.795915Z",
+                  "createdAt": "2026-12-03T17:15:07.293148Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:45.875247Z",
+                      "at": "2026-12-03T17:15:07.398275Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:team-metadata",
@@ -38145,7 +39636,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:45.703537Z"
+                  "updatedAt": "2026-12-03T17:15:07.163443Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -39237,11 +40728,11 @@
                   "baseSha": "b32603646342bb15d3c57c55923045a112047c1d",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:39.730409Z",
+                  "createdAt": "2026-12-03T17:14:58.905972Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:39.810343Z",
+                      "at": "2026-12-03T17:14:59.028535Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "none-required",
@@ -39285,7 +40776,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:39.637151Z"
+                  "updatedAt": "2026-12-03T17:14:58.792423Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -40014,11 +41505,11 @@
                   "baseSha": "bb077966df7658fecdc0b2250424c9e80720b9d5",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:40.678594Z",
+                  "createdAt": "2026-12-03T17:15:00.169837Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:40.751942Z",
+                      "at": "2026-12-03T17:15:00.284453Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "none-required",
@@ -40062,7 +41553,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:40.579797Z"
+                  "updatedAt": "2026-12-03T17:15:00.047235Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -40756,7 +42247,7 @@
                       "peak": 500,
                       "quota": 30000
                     },
-                    "evaluatedAt": "2026-12-03T12:22:57.115747+00:00",
+                    "evaluatedAt": "2026-12-03T17:15:22.546077+00:00",
                     "memory": {
                       "avg7d": 1073741824,
                       "newOverPeak": 21.33,
@@ -40803,11 +42294,11 @@
                   "baseSha": "e9365c7bff6e07b2841dfb1aa790b02af5ac27e8",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:23:04.675225Z",
+                  "createdAt": "2026-12-03T17:15:31.854672Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:23:04.756457Z",
+                      "at": "2026-12-03T17:15:31.954256Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "none-required",
@@ -40822,7 +42313,7 @@
                     "clusters/CRC/namespaces/payments-dev/token-issuer-rolebinding.yaml": "unchanged"
                   },
                   "instance": "nonprod",
-                  "justification": "Agreed with the team \u2014 Rightsizing recommendation c5b8e5bb-01d3-4ad6-be71-07ef53203438 of 2026-12-03 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
+                  "justification": "Agreed with the team \u2014 Rightsizing recommendation 6b466331-fa22-457c-92d5-d308380e32f0 of 2026-12-03 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
                   "links": {
                     "events": "/api/v1/requests/req-20261203-0024/events",
                     "self": "/api/v1/requests/req-20261203-0024"
@@ -40851,7 +42342,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:23:04.584436Z"
+                  "updatedAt": "2026-12-03T17:15:31.719373Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -41020,7 +42511,7 @@
                   "recommendation-not-open": {
                     "value": {
                       "code": "recommendation-not-open",
-                      "detail": "Recommendation c5b8e5bb-01d3-4ad6-be71-07ef53203438 is applied, not open",
+                      "detail": "Recommendation 6b466331-fa22-457c-92d5-d308380e32f0 is applied, not open",
                       "status": 409,
                       "title": "recommendation not open",
                       "type": "https://cmapi.ephico2real.com/problems/recommendation-not-open"
@@ -41432,7 +42923,7 @@
                   "evidence": {
                     "coverage": 1.0,
                     "environment": "dev",
-                    "evaluatedAt": "2026-12-03T12:23:05.343457+00:00",
+                    "evaluatedAt": "2026-12-03T17:15:32.815527+00:00",
                     "figures": {
                       "cpu": {
                         "mean": 0.3,
@@ -41478,7 +42969,7 @@
                       "quota": 8589934592
                     }
                   },
-                  "id": "25f7c61c-5282-4869-8d4c-1ff301558cf3",
+                  "id": "8c4cfa41-a53a-4e29-86dc-0f6729fa5694",
                   "namespace": "audit-dev",
                   "notifiedOn": null,
                   "optedIn": false,
@@ -41500,7 +42991,7 @@
                   },
                   "requestId": null,
                   "state": "dismissed",
-                  "stateAt": "2026-12-03T12:23:05.609377Z",
+                  "stateAt": "2026-12-03T17:15:33.214300Z",
                   "stateBy": "ola",
                   "workloads": null
                 },
@@ -41849,7 +43340,7 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803636Z",
+                      "asOf": "2026-12-03T17:15:29.424858Z",
                       "cacheAgeSeconds": 0.1,
                       "detail": null,
                       "kind": "RoleBinding",
@@ -42262,7 +43753,7 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803503Z",
+                      "asOf": "2026-12-03T17:15:29.424660Z",
                       "cacheAgeSeconds": 0.1,
                       "detail": null,
                       "kind": "Role",
@@ -42610,7 +44101,7 @@
                     "https://vault.ephico2real.com"
                   ],
                   "clusterId": "CRC",
-                  "expiresAt": "2026-12-03T13:23:04Z",
+                  "expiresAt": "2026-12-03T18:15:30Z",
                   "namespace": "audit-dev",
                   "serviceAccount": "ci-deployer",
                   "token": "fake-sa-token-for-the-recorded-sample"
@@ -43078,7 +44569,7 @@
                     "requested": 4000
                   },
                   "environment": "dev",
-                  "evaluatedAt": "2026-12-03T12:22:56.560632Z",
+                  "evaluatedAt": "2026-12-03T17:15:21.822664Z",
                   "memory": {
                     "limits": 12884901888,
                     "mean": 1073741824,
@@ -43745,11 +45236,11 @@
                     ]
                   },
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:23:00.531250Z",
+                  "createdAt": "2026-12-03T17:15:26.961566Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:23:00.557106Z",
+                      "at": "2026-12-03T17:15:26.996599Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 3)]",
@@ -43792,7 +45283,7 @@
                     "submittedByClient": null
                   },
                   "status": "pending_approval",
-                  "updatedAt": "2026-12-03T12:23:00.384770Z"
+                  "updatedAt": "2026-12-03T17:15:26.761781Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -44301,8 +45792,8 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803793Z",
-                      "cacheAgeSeconds": 0.3,
+                      "asOf": "2026-12-03T17:15:29.425082Z",
+                      "cacheAgeSeconds": 0.4,
                       "detail": null,
                       "kind": "SecurityContextConstraints",
                       "state": "ok"
@@ -44630,7 +46121,7 @@
                   "clusterId": "CRC",
                   "detail": "delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does",
                   "mode": "apply",
-                  "readAt": "2026-12-03T12:23:03.593740Z",
+                  "readAt": "2026-12-03T17:15:30.436050Z",
                   "state": "not-applicable"
                 },
                 "schema": {
@@ -44910,15 +46401,15 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803833Z",
-                      "cacheAgeSeconds": 0.4,
+                      "asOf": "2026-12-03T17:15:29.425134Z",
+                      "cacheAgeSeconds": 0.5,
                       "detail": null,
                       "kind": "User",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803871Z",
-                      "cacheAgeSeconds": 0.4,
+                      "asOf": "2026-12-03T17:15:29.425197Z",
+                      "cacheAgeSeconds": 0.5,
                       "detail": null,
                       "kind": "Group",
                       "state": "ok"
@@ -45232,15 +46723,15 @@
                 "example": {
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803833Z",
-                      "cacheAgeSeconds": 0.4,
+                      "asOf": "2026-12-03T17:15:29.425134Z",
+                      "cacheAgeSeconds": 0.5,
                       "detail": null,
                       "kind": "User",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803871Z",
-                      "cacheAgeSeconds": 0.4,
+                      "asOf": "2026-12-03T17:15:29.425197Z",
+                      "cacheAgeSeconds": 0.5,
                       "detail": null,
                       "kind": "Group",
                       "state": "ok"
@@ -45573,43 +47064,43 @@
                   "clusterId": "CRC",
                   "coverage": [
                     {
-                      "asOf": "2026-12-03T12:23:02.803636Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.424858Z",
+                      "cacheAgeSeconds": 0.6,
                       "detail": null,
                       "kind": "RoleBinding",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803734Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.424998Z",
+                      "cacheAgeSeconds": 0.6,
                       "detail": null,
                       "kind": "ClusterRoleBinding",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803503Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.424660Z",
+                      "cacheAgeSeconds": 0.6,
                       "detail": null,
                       "kind": "Role",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803693Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.424939Z",
+                      "cacheAgeSeconds": 0.6,
                       "detail": null,
                       "kind": "ClusterRole",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803793Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.425082Z",
+                      "cacheAgeSeconds": 0.6,
                       "detail": null,
                       "kind": "SecurityContextConstraints",
                       "state": "ok"
                     },
                     {
-                      "asOf": "2026-12-03T12:23:02.803871Z",
-                      "cacheAgeSeconds": 0.5,
+                      "asOf": "2026-12-03T17:15:29.425197Z",
+                      "cacheAgeSeconds": 0.6,
                       "detail": null,
                       "kind": "Group",
                       "state": "ok"
@@ -45975,7 +47466,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "checkedAt": "2026-12-03T12:22:35.343386Z",
+                  "checkedAt": "2026-12-03T17:14:53.407719Z",
                   "clusterId": "CRC",
                   "environment": "dev",
                   "findingDetails": [],
@@ -45984,11 +47475,11 @@
                   "labels": {
                     "region": "us-central"
                   },
-                  "lastProbeAt": "2026-12-03T12:22:35.343386Z",
+                  "lastProbeAt": "2026-12-03T17:14:53.407719Z",
                   "secretName": "cmapi-cluster-crc",
                   "serverVersion": "v1.35.6-fake",
                   "status": "connected",
-                  "statusSince": "2026-12-03T12:22:34.391243Z",
+                  "statusSince": "2026-12-03T17:14:51.903196Z",
                   "tokenExpiresAt": null,
                   "trust": {
                     "downgrade": false,
@@ -47802,10 +49293,10 @@
                       ],
                       "finishedAt": null,
                       "links": {
-                        "cancel": "/api/v1/operations/op-20261203-80ae8b5e:cancel",
-                        "self": "/api/v1/operations/op-20261203-80ae8b5e"
+                        "cancel": "/api/v1/operations/op-20261203-333a1f95:cancel",
+                        "self": "/api/v1/operations/op-20261203-333a1f95"
                       },
-                      "operationId": "op-20261203-80ae8b5e",
+                      "operationId": "op-20261203-333a1f95",
                       "parameters": {
                         "batchSize": 20,
                         "environments": [
@@ -47822,8 +49313,8 @@
                         },
                         "total": 1
                       },
-                      "runName": "op-20261203-80ae8b5e",
-                      "startedAt": "2026-12-03T12:23:01.216394Z",
+                      "runName": "op-20261203-333a1f95",
+                      "startedAt": "2026-12-03T17:15:27.831853Z",
                       "startedBy": "opal",
                       "template": "tiers-rerender"
                     }
@@ -48084,10 +49575,10 @@
                   ],
                   "finishedAt": null,
                   "links": {
-                    "cancel": "/api/v1/operations/op-20261203-80ae8b5e:cancel",
-                    "self": "/api/v1/operations/op-20261203-80ae8b5e"
+                    "cancel": "/api/v1/operations/op-20261203-333a1f95:cancel",
+                    "self": "/api/v1/operations/op-20261203-333a1f95"
                   },
-                  "operationId": "op-20261203-80ae8b5e",
+                  "operationId": "op-20261203-333a1f95",
                   "parameters": {
                     "batchSize": 20,
                     "environments": [
@@ -48105,8 +49596,8 @@
                     "total": 1
                   },
                   "report": null,
-                  "runName": "op-20261203-80ae8b5e",
-                  "startedAt": "2026-12-03T12:23:01.216394Z",
+                  "runName": "op-20261203-333a1f95",
+                  "startedAt": "2026-12-03T17:15:27.831853Z",
                   "startedBy": "opal",
                   "steps": [
                     {
@@ -48117,7 +49608,7 @@
                       "lastError": null,
                       "outputs": null,
                       "phase": "Running",
-                      "startedAt": "2026-12-03T12:23:01.102822Z",
+                      "startedAt": "2026-12-03T17:15:27.677913Z",
                       "step": "select-outdated"
                     }
                   ],
@@ -48452,18 +49943,18 @@
             "content": {
               "application/json": {
                 "example": {
-                  "cancelRequestedAt": "2026-12-03T12:23:01.300887Z",
+                  "cancelRequestedAt": "2026-12-03T17:15:27.885096Z",
                   "cancelRequestedBy": "opal",
                   "engine": "builtin",
                   "environments": [
                     "dev"
                   ],
-                  "finishedAt": "2026-12-03T12:23:01.602543Z",
+                  "finishedAt": "2026-12-03T17:15:28.205893Z",
                   "links": {
-                    "cancel": "/api/v1/operations/op-20261203-80ae8b5e:cancel",
-                    "self": "/api/v1/operations/op-20261203-80ae8b5e"
+                    "cancel": "/api/v1/operations/op-20261203-333a1f95:cancel",
+                    "self": "/api/v1/operations/op-20261203-333a1f95"
                   },
-                  "operationId": "op-20261203-80ae8b5e",
+                  "operationId": "op-20261203-333a1f95",
                   "parameters": {
                     "batchSize": 20,
                     "environments": [
@@ -48491,21 +49982,21 @@
                       }
                     ]
                   },
-                  "runName": "op-20261203-80ae8b5e",
-                  "startedAt": "2026-12-03T12:23:01.216394Z",
+                  "runName": "op-20261203-333a1f95",
+                  "startedAt": "2026-12-03T17:15:27.831853Z",
                   "startedBy": "opal",
                   "steps": [
                     {
                       "attempts": 0,
                       "clusterId": "",
-                      "finishedAt": "2026-12-03T12:23:01.578907Z",
+                      "finishedAt": "2026-12-03T17:15:28.180000Z",
                       "item": "",
                       "lastError": null,
                       "outputs": {
                         "note": "stopped by opal"
                       },
                       "phase": "Stopped",
-                      "startedAt": "2026-12-03T12:23:01.102822Z",
+                      "startedAt": "2026-12-03T17:15:27.677913Z",
                       "step": "select-outdated"
                     }
                   ],
@@ -48723,7 +50214,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "cancelRequestedAt": "2026-12-03T12:23:01.300887Z",
+                  "cancelRequestedAt": "2026-12-03T17:15:27.885096Z",
                   "cancelRequestedBy": "opal",
                   "engine": "builtin",
                   "environments": [
@@ -48731,10 +50222,10 @@
                   ],
                   "finishedAt": null,
                   "links": {
-                    "cancel": "/api/v1/operations/op-20261203-80ae8b5e:cancel",
-                    "self": "/api/v1/operations/op-20261203-80ae8b5e"
+                    "cancel": "/api/v1/operations/op-20261203-333a1f95:cancel",
+                    "self": "/api/v1/operations/op-20261203-333a1f95"
                   },
-                  "operationId": "op-20261203-80ae8b5e",
+                  "operationId": "op-20261203-333a1f95",
                   "parameters": {
                     "batchSize": 20,
                     "environments": [
@@ -48752,8 +50243,8 @@
                     "total": 1
                   },
                   "report": null,
-                  "runName": "op-20261203-80ae8b5e",
-                  "startedAt": "2026-12-03T12:23:01.216394Z",
+                  "runName": "op-20261203-333a1f95",
+                  "startedAt": "2026-12-03T17:15:27.831853Z",
                   "startedBy": "opal",
                   "steps": [
                     {
@@ -48764,7 +50255,7 @@
                       "lastError": null,
                       "outputs": null,
                       "phase": "Running",
-                      "startedAt": "2026-12-03T12:23:01.102822Z",
+                      "startedAt": "2026-12-03T17:15:27.677913Z",
                       "step": "select-outdated"
                     }
                   ],
@@ -48877,7 +50368,7 @@
                   "invalid-transition": {
                     "value": {
                       "code": "invalid-transition",
-                      "detail": "op-20261203-80ae8b5e ended Stopped",
+                      "detail": "op-20261203-333a1f95 ended Stopped",
                       "state": "Stopped",
                       "status": 409,
                       "title": "invalid transition",
@@ -49055,7 +50546,7 @@
                 "example": {
                   "clusters": [
                     {
-                      "asOf": "2026-12-03T12:22:54.962400Z",
+                      "asOf": "2026-12-03T17:15:19.036297Z",
                       "bundle": {
                         "actionsDiffer": [],
                         "actionsDifferTotal": 0,
@@ -50595,7 +52086,7 @@
             "content": {
               "application/json": {
                 "example": {
-                  "from": "2026-11-26T12:22:55.089056Z",
+                  "from": "2026-11-26T17:15:19.210970Z",
                   "items": [
                     {
                       "action": "create",
@@ -50614,9 +52105,9 @@
                           "source": "cmapi"
                         }
                       ],
-                      "firstAt": "2026-12-03T12:22:52.348104Z",
+                      "firstAt": "2026-12-03T17:15:15.368747Z",
                       "id": "rej-2",
-                      "lastAt": "2026-12-03T12:22:52.348104Z",
+                      "lastAt": "2026-12-03T17:15:15.368747Z",
                       "namespace": "kube-tools",
                       "outcome": "refused",
                       "plugin": "namespaces",
@@ -50642,9 +52133,9 @@
                           "source": "cmapi"
                         }
                       ],
-                      "firstAt": "2026-12-03T12:22:49.131508Z",
+                      "firstAt": "2026-12-03T17:15:11.373617Z",
                       "id": "rej-1",
-                      "lastAt": "2026-12-03T12:22:49.131508Z",
+                      "lastAt": "2026-12-03T17:15:11.373617Z",
                       "namespace": "search-dev",
                       "outcome": "refused",
                       "plugin": "namespaces",
@@ -51019,7 +52510,7 @@
                 "example": {
                   "clusters": [
                     {
-                      "asOf": "2026-12-03T12:22:54.962400Z",
+                      "asOf": "2026-12-03T17:15:19.036297Z",
                       "bundle": {
                         "actionsDiffer": [],
                         "actionsDifferTotal": 0,
@@ -52951,9 +54442,1203 @@
         "x-plugin-version": "0.2.0"
       }
     },
+    "/api/v1/reports/kpis": {
+      "get": {
+        "description": "The monthly KPI export that the worker's daily job kpi_export writes once for each complete calendar month (UTC): the\ndelivery KPIs of docs/17 for the instance, each cluster and each team that a request of the month names, and the quota\nefficiency for the instance and each cluster from the month's latest usage sweeps. The figures are the instance's, as GET\n/api/v1/admin/kpi's are. A value that was not measured is null, never zero.\n\n**Requires** `reports:read`.",
+        "operationId": "reports_kpi_export",
+        "parameters": [
+          {
+            "description": "The month, `YYYY-MM`. Without it, the newest exported month. A month with no export returns 404 `object-not-found`.",
+            "in": "query",
+            "name": "month",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The month, `YYYY-MM`. Without it, the newest exported month. A month with no export returns 404 `object-not-found`.",
+              "examples": [
+                "2026-11"
+              ],
+              "title": "Month"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "exportedAt": "2026-12-03T17:15:21.369645Z",
+                  "from": "2026-11-01T00:00:00Z",
+                  "items": [
+                    {
+                      "kpiId": "lead-time-auto-p90",
+                      "name": "Lead time, auto-approved (p90)",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "seconds",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "lead-time-approved-p90",
+                      "name": "Lead time, with approval (p90)",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "seconds",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "approval-turnaround-p50",
+                      "name": "Approval turnaround (p50)",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "seconds",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "approval-turnaround-p90",
+                      "name": "Approval turnaround (p90)",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "seconds",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "auto-approval-rate",
+                      "name": "Auto-approval rate",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "ratio",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "change-failure-rate",
+                      "name": "Change failure rate",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "ratio",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "self-service-rate",
+                      "name": "Self-service rate",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "ratio",
+                      "value": null
+                    },
+                    {
+                      "kpiId": "quota-efficiency",
+                      "name": "Quota efficiency (median)",
+                      "samples": 0,
+                      "scope": "instance",
+                      "scopeValue": "",
+                      "unit": "ratio",
+                      "value": null
+                    }
+                  ],
+                  "month": "2026-11",
+                  "months": [
+                    "2026-11"
+                  ],
+                  "to": "2026-12-01T00:00:00Z"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/KpiExport"
+                }
+              }
+            },
+            "description": "The KPI rows of one exported month, for the instance, each cluster and each team, with the months exported."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "unauthenticated": {
+                    "value": {
+                      "code": "unauthenticated",
+                      "detail": "Bearer token required",
+                      "status": 401,
+                      "title": "unauthenticated",
+                      "type": "https://cmapi.ephico2real.com/problems/unauthenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No token, or the token is not valid.\n\nCodes: `unauthenticated`."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Missing permission reports:read: no role in your token grants it (roles: ['cmapi-requester'])",
+                      "status": 403,
+                      "title": "forbidden",
+                      "type": "https://cmapi.ephico2real.com/problems/forbidden"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "object-not-found": {
+                    "value": {
+                      "code": "object-not-found",
+                      "detail": "No request req-20261105-0001",
+                      "status": 404,
+                      "title": "object not found",
+                      "type": "https://cmapi.ephico2real.com/problems/object-not-found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "What the path names is not known.\n\nCodes: `object-not-found`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "validation-failed": {
+                    "value": {
+                      "code": "validation-failed",
+                      "detail": "Request body is not valid",
+                      "status": 422,
+                      "title": "validation failed",
+                      "type": "https://cmapi.ephico2real.com/problems/validation-failed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "rate-limited": {
+                    "value": {
+                      "code": "rate-limited",
+                      "detail": "Too many write calls by this caller; try again in 2 s",
+                      "retryAfter": 2,
+                      "status": 429,
+                      "title": "rate limited",
+                      "type": "https://cmapi.ephico2real.com/problems/rate-limited"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.\n\nCodes: `rate-limited`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "idp-unavailable": {
+                    "value": {
+                      "code": "idp-unavailable",
+                      "detail": "Keycloak signing keys are unreachable and this key is not cached",
+                      "retryAfter": 30,
+                      "status": 503,
+                      "title": "idp unavailable",
+                      "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "keycloak": []
+          }
+        ],
+        "summary": "Get a monthly KPI export",
+        "tags": [
+          "reports"
+        ],
+        "x-cmapi-permission": "reports:read",
+        "x-cmapi-plugin": "reports",
+        "x-cmapi-rate-limit": "read",
+        "x-codeSamples": [
+          {
+            "label": "curl",
+            "lang": "Shell",
+            "source": "curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/reports/kpis -H \"Authorization: Bearer $TOKEN\""
+          }
+        ],
+        "x-plugin-version": "0.2.0"
+      }
+    },
+    "/api/v1/reports/namespaces": {
+      "get": {
+        "description": "Each namespace that a create request made in the window: the request reached `synced`, so the namespace exists on its\ncluster. Read from the stored requests of the caller's environments where it holds `reports:read`. The counts cover every\nnamespace of the window; `items` is one page of them.\n\n**Requires** `reports:read`.",
+        "operationId": "reports_namespaces",
+        "parameters": [
+          {
+            "description": "The window: the days before now, `1d` to `395d`. Another value returns 422 `validation-failed`.",
+            "in": "query",
+            "name": "createdSince",
+            "required": false,
+            "schema": {
+              "default": "30d",
+              "description": "The window: the days before now, `1d` to `395d`. Another value returns 422 `validation-failed`.",
+              "examples": [
+                "30d"
+              ],
+              "title": "Createdsince",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only this cluster.",
+            "in": "query",
+            "name": "clusterId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this cluster.",
+              "examples": [
+                "CRC"
+              ],
+              "title": "Clusterid"
+            }
+          },
+          {
+            "description": "The number of rows in one page: 25, 50 or 100, and never more than 200. A larger result is not cut: `page.nextCursor` gives the next page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "The number of rows in one page: 25, 50 or 100, and never more than 200. A larger result is not cut: `page.nextCursor` gives the next page.",
+              "examples": [
+                50
+              ],
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`page.nextCursor` or `page.prevCursor` of an earlier page of the same filters and sort. A cursor of other filters returns 400 `invalid-cursor`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`page.nextCursor` or `page.prevCursor` of an earlier page of the same filters and sort. A cursor of other filters returns 400 `invalid-cursor`.",
+              "examples": [
+                "eyJrIjpbInBheW1lbnRzLWRldiIsIkNSQyJdLCJkIjoibmV4dCJ9.2f1c"
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "byApproval": {
+                    "auto:baseline-rnd-namespace": 4
+                  },
+                  "byCluster": {
+                    "CRC": 4
+                  },
+                  "byEnvironment": {
+                    "dev": 4
+                  },
+                  "byTeam": {
+                    "payments": 4
+                  },
+                  "createdSince": "30d",
+                  "from": "2026-11-03T17:15:20.903089Z",
+                  "items": [
+                    {
+                      "approval": "auto:baseline-rnd-namespace",
+                      "clusterId": "CRC",
+                      "createdAt": "2026-12-03T17:15:15.867509Z",
+                      "environment": "dev",
+                      "leadTimeSeconds": 0.199556,
+                      "namespace": "notes-dev",
+                      "requestId": "req-20261203-0017",
+                      "requestedBy": "ola",
+                      "submittedAt": "2026-12-03T17:15:15.667953Z",
+                      "team": "payments",
+                      "tier": "small"
+                    },
+                    {
+                      "approval": "auto:baseline-rnd-namespace",
+                      "clusterId": "CRC",
+                      "createdAt": "2026-12-03T17:15:11.724065Z",
+                      "environment": "dev",
+                      "leadTimeSeconds": 0.632402,
+                      "namespace": "search-dev",
+                      "requestId": "req-20261203-0013",
+                      "requestedBy": "ola",
+                      "submittedAt": "2026-12-03T17:15:11.091663Z",
+                      "team": "payments",
+                      "tier": "small"
+                    }
+                  ],
+                  "page": {
+                    "from": 1,
+                    "limit": 2,
+                    "nextCursor": "eyJrIjpbLTE3OTYzMTgxMTEuNzI0MDY1LCJzZWFyY2gtZGV2IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjUxOTE1MDFkM2E0ZDcyN2YifWrU6wwk8V0mNbESeg",
+                    "prevCursor": null,
+                    "to": 2,
+                    "total": 4
+                  },
+                  "to": "2026-12-03T17:15:20.903089Z",
+                  "total": 4
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/NamespacesReport"
+                }
+              }
+            },
+            "description": "The namespaces that create requests made in the window, counted per cluster, environment, team and approval, with one page of them, newest first."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "invalid-cursor": {
+                    "value": {
+                      "code": "invalid-cursor",
+                      "detail": "The cursor is not valid",
+                      "status": 400,
+                      "title": "invalid cursor",
+                      "type": "https://cmapi.ephico2real.com/problems/invalid-cursor"
+                    }
+                  },
+                  "invalid-limit": {
+                    "value": {
+                      "code": "invalid-limit",
+                      "detail": "limit is one of (25, 50, 100), at most 200",
+                      "status": 400,
+                      "title": "invalid limit",
+                      "type": "https://cmapi.ephico2real.com/problems/invalid-limit"
+                    }
+                  },
+                  "invalid-sort": {
+                    "value": {
+                      "code": "invalid-sort",
+                      "detail": "Unknown sort used2",
+                      "status": 400,
+                      "title": "invalid sort",
+                      "type": "https://cmapi.ephico2real.com/problems/invalid-sort"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A header or a parameter that cmapi reads first is missing or not valid.\n\nCodes: `invalid-cursor`, `invalid-limit`, `invalid-sort`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "unauthenticated": {
+                    "value": {
+                      "code": "unauthenticated",
+                      "detail": "Bearer token required",
+                      "status": 401,
+                      "title": "unauthenticated",
+                      "type": "https://cmapi.ephico2real.com/problems/unauthenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No token, or the token is not valid.\n\nCodes: `unauthenticated`."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Missing permission reports:read: no role in your token grants it (roles: ['cmapi-requester'])",
+                      "status": 403,
+                      "title": "forbidden",
+                      "type": "https://cmapi.ephico2real.com/problems/forbidden"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "validation-failed": {
+                    "value": {
+                      "code": "validation-failed",
+                      "detail": "Request body is not valid",
+                      "status": 422,
+                      "title": "validation failed",
+                      "type": "https://cmapi.ephico2real.com/problems/validation-failed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "rate-limited": {
+                    "value": {
+                      "code": "rate-limited",
+                      "detail": "Too many write calls by this caller; try again in 2 s",
+                      "retryAfter": 2,
+                      "status": 429,
+                      "title": "rate limited",
+                      "type": "https://cmapi.ephico2real.com/problems/rate-limited"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.\n\nCodes: `rate-limited`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "idp-unavailable": {
+                    "value": {
+                      "code": "idp-unavailable",
+                      "detail": "Keycloak signing keys are unreachable and this key is not cached",
+                      "retryAfter": 30,
+                      "status": 503,
+                      "title": "idp unavailable",
+                      "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "keycloak": []
+          }
+        ],
+        "summary": "List the namespaces created in a window",
+        "tags": [
+          "reports"
+        ],
+        "x-cmapi-permission": "reports:read",
+        "x-cmapi-plugin": "reports",
+        "x-cmapi-rate-limit": "read",
+        "x-codeSamples": [
+          {
+            "label": "curl",
+            "lang": "Shell",
+            "source": "curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/reports/namespaces -H \"Authorization: Bearer $TOKEN\""
+          }
+        ],
+        "x-plugin-version": "0.2.0"
+      }
+    },
+    "/api/v1/reports/quota-efficiency": {
+      "get": {
+        "description": "docs/17's quota efficiency, namespace by namespace, from each cluster's latest daily usage sweep (#310): the 14-day usage\npeak of CPU and of memory divided by the quota's hard value, and the higher of the two. A namespace with no quota or no\nusage figure is listed with a null efficiency, never 0. The median is over every measured namespace of the caller's\nenvironments where it holds `reports:read`, as the KPI is.\n\n**Requires** `reports:read`.",
+        "operationId": "reports_quota_efficiency_report",
+        "parameters": [
+          {
+            "description": "Only this cluster.",
+            "in": "query",
+            "name": "clusterId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this cluster.",
+              "examples": [
+                "CRC"
+              ],
+              "title": "Clusterid"
+            }
+          },
+          {
+            "description": "`efficiency`: the least efficient first, the namespaces not measured last; `name`: by namespace. Another value returns 400 `invalid-sort`.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "efficiency",
+              "description": "`efficiency`: the least efficient first, the namespaces not measured last; `name`: by namespace. Another value returns 400 `invalid-sort`.",
+              "examples": [
+                "efficiency"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The number of rows in one page: 25, 50 or 100, and never more than 200. A larger result is not cut: `page.nextCursor` gives the next page.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "The number of rows in one page: 25, 50 or 100, and never more than 200. A larger result is not cut: `page.nextCursor` gives the next page.",
+              "examples": [
+                50
+              ],
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "`page.nextCursor` or `page.prevCursor` of an earlier page of the same filters and sort. A cursor of other filters returns 400 `invalid-cursor`.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`page.nextCursor` or `page.prevCursor` of an earlier page of the same filters and sort. A cursor of other filters returns 400 `invalid-cursor`.",
+              "examples": [
+                "eyJrIjpbInBheW1lbnRzLWRldiIsIkNSQyJdLCJkIjoibmV4dCJ9.2f1c"
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "byCluster": {
+                    "CRC": 0.3
+                  },
+                  "byEnvironment": {
+                    "dev": 0.3
+                  },
+                  "items": [
+                    {
+                      "clusterId": "CRC",
+                      "cpu": {
+                        "peak": 0.6,
+                        "quota": 2.0,
+                        "ratio": 0.3
+                      },
+                      "day": "2026-12-03",
+                      "efficiency": 0.3,
+                      "environment": "dev",
+                      "memory": {
+                        "peak": 1073741824.0,
+                        "quota": 4294967296.0,
+                        "ratio": 0.25
+                      },
+                      "namespace": "payments-dev"
+                    },
+                    {
+                      "clusterId": "CRC",
+                      "cpu": {
+                        "peak": null,
+                        "quota": null,
+                        "ratio": null
+                      },
+                      "day": "2026-12-03",
+                      "efficiency": null,
+                      "environment": "dev",
+                      "memory": {
+                        "peak": null,
+                        "quota": null,
+                        "ratio": null
+                      },
+                      "namespace": "notes-dev"
+                    }
+                  ],
+                  "measured": 1,
+                  "median": 0.3,
+                  "notMeasured": 1,
+                  "page": {
+                    "from": 1,
+                    "limit": 50,
+                    "nextCursor": null,
+                    "prevCursor": null,
+                    "to": 2,
+                    "total": 2
+                  },
+                  "target": "over 40%"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaEfficiencyReport"
+                }
+              }
+            },
+            "description": "The median of the namespaces' usage peak over their quota, per environment and cluster, with one page of the namespaces."
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "invalid-cursor": {
+                    "value": {
+                      "code": "invalid-cursor",
+                      "detail": "The cursor is not valid",
+                      "status": 400,
+                      "title": "invalid cursor",
+                      "type": "https://cmapi.ephico2real.com/problems/invalid-cursor"
+                    }
+                  },
+                  "invalid-limit": {
+                    "value": {
+                      "code": "invalid-limit",
+                      "detail": "limit is one of (25, 50, 100), at most 200",
+                      "status": 400,
+                      "title": "invalid limit",
+                      "type": "https://cmapi.ephico2real.com/problems/invalid-limit"
+                    }
+                  },
+                  "invalid-sort": {
+                    "value": {
+                      "code": "invalid-sort",
+                      "detail": "Unknown sort used2",
+                      "status": 400,
+                      "title": "invalid sort",
+                      "type": "https://cmapi.ephico2real.com/problems/invalid-sort"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A header or a parameter that cmapi reads first is missing or not valid.\n\nCodes: `invalid-cursor`, `invalid-limit`, `invalid-sort`."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "unauthenticated": {
+                    "value": {
+                      "code": "unauthenticated",
+                      "detail": "Bearer token required",
+                      "status": 401,
+                      "title": "unauthenticated",
+                      "type": "https://cmapi.ephico2real.com/problems/unauthenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No token, or the token is not valid.\n\nCodes: `unauthenticated`."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Missing permission reports:read: no role in your token grants it (roles: ['cmapi-requester'])",
+                      "status": 403,
+                      "title": "forbidden",
+                      "type": "https://cmapi.ephico2real.com/problems/forbidden"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "validation-failed": {
+                    "value": {
+                      "code": "validation-failed",
+                      "detail": "Request body is not valid",
+                      "status": 422,
+                      "title": "validation failed",
+                      "type": "https://cmapi.ephico2real.com/problems/validation-failed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "rate-limited": {
+                    "value": {
+                      "code": "rate-limited",
+                      "detail": "Too many write calls by this caller; try again in 2 s",
+                      "retryAfter": 2,
+                      "status": 429,
+                      "title": "rate limited",
+                      "type": "https://cmapi.ephico2real.com/problems/rate-limited"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.\n\nCodes: `rate-limited`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "idp-unavailable": {
+                    "value": {
+                      "code": "idp-unavailable",
+                      "detail": "Keycloak signing keys are unreachable and this key is not cached",
+                      "retryAfter": 30,
+                      "status": 503,
+                      "title": "idp unavailable",
+                      "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "keycloak": []
+          }
+        ],
+        "summary": "Get the quota efficiency of each namespace",
+        "tags": [
+          "reports"
+        ],
+        "x-cmapi-permission": "reports:read",
+        "x-cmapi-plugin": "reports",
+        "x-cmapi-rate-limit": "read",
+        "x-codeSamples": [
+          {
+            "label": "curl",
+            "lang": "Shell",
+            "source": "curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/reports/quota-efficiency -H \"Authorization: Bearer $TOKEN\""
+          }
+        ],
+        "x-plugin-version": "0.2.0"
+      }
+    },
+    "/api/v1/reports/unmanaged-namespaces": {
+      "get": {
+        "description": "docs/02, Adoption plugin: \"Per cluster: managed, candidates, recognised, unlabelled unmanaged, excluded. Unlabelled\nnamespaces are reported, never adopted.\" Each namespace stands as GET .../adoption/candidates decides (the adoption\ndesign's D1, with adoption.yaml's exclusions and the folders of Git), read from the cluster's watch cache rather than a\nlist call per cluster. A cluster whose namespaces are not listed is reported with `measured` false and why, never as a\ncluster with no namespace.\n\n**Requires** `reports:read`.",
+        "operationId": "reports_unmanaged",
+        "parameters": [
+          {
+            "description": "Only this cluster.",
+            "in": "query",
+            "name": "clusterId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this cluster.",
+              "examples": [
+                "CRC"
+              ],
+              "title": "Clusterid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "clusters": [
+                    {
+                      "clusterId": "CRC",
+                      "counts": {
+                        "candidate": 0,
+                        "excluded": 0,
+                        "managed": 4,
+                        "skipped": 0,
+                        "unlabelled": 1
+                      },
+                      "environment": "dev",
+                      "measured": true,
+                      "namespaces": [
+                        {
+                          "application": null,
+                          "name": "legacy-app",
+                          "recognised": [],
+                          "rule": "not-labelled",
+                          "state": "unlabelled"
+                        }
+                      ],
+                      "reason": null,
+                      "recognised": 0
+                    }
+                  ]
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/UnmanagedReport"
+                }
+              }
+            },
+            "description": "Per cluster: its namespaces counted as managed, candidate, skipped, unlabelled and excluded, and each one that cmapi does not manage."
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "unauthenticated": {
+                    "value": {
+                      "code": "unauthenticated",
+                      "detail": "Bearer token required",
+                      "status": 401,
+                      "title": "unauthenticated",
+                      "type": "https://cmapi.ephico2real.com/problems/unauthenticated"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "No token, or the token is not valid.\n\nCodes: `unauthenticated`."
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "forbidden": {
+                    "value": {
+                      "code": "forbidden",
+                      "detail": "Missing permission reports:read: no role in your token grants it (roles: ['cmapi-requester'])",
+                      "status": 403,
+                      "title": "forbidden",
+                      "type": "https://cmapi.ephico2real.com/problems/forbidden"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The caller may not do this, or not in this environment.\n\nCodes: `forbidden`."
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "cluster-not-found": {
+                    "value": {
+                      "code": "cluster-not-found",
+                      "detail": "Unknown cluster OCP_X",
+                      "status": 404,
+                      "title": "cluster not found",
+                      "type": "https://cmapi.ephico2real.com/problems/cluster-not-found"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "What the path names is not known.\n\nCodes: `cluster-not-found`."
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "validation-failed": {
+                    "value": {
+                      "code": "validation-failed",
+                      "detail": "Request body is not valid",
+                      "status": 422,
+                      "title": "validation failed",
+                      "type": "https://cmapi.ephico2real.com/problems/validation-failed"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "The request breaks a rule. `code` says which; a policy refusal lists each item in `errors`.\n\nCodes: `validation-failed`."
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "rate-limited": {
+                    "value": {
+                      "code": "rate-limited",
+                      "detail": "Too many write calls by this caller; try again in 2 s",
+                      "retryAfter": 2,
+                      "status": 429,
+                      "title": "rate limited",
+                      "type": "https://cmapi.ephico2real.com/problems/rate-limited"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "Too many calls by this caller in the bucket that `x-cmapi-rate-limit` names, or too many new requests for the team. Wait for the seconds in `Retry-After`, which `retryAfter` repeats. Nothing was done.\n\nCodes: `rate-limited`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "examples": {
+                  "idp-unavailable": {
+                    "value": {
+                      "code": "idp-unavailable",
+                      "detail": "Keycloak signing keys are unreachable and this key is not cached",
+                      "retryAfter": 30,
+                      "status": 503,
+                      "title": "idp unavailable",
+                      "type": "https://cmapi.ephico2real.com/problems/idp-unavailable"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetail"
+                }
+              }
+            },
+            "description": "A service that cmapi depends on is not answering. Try again later; `retryAfter`, when present, says when.\n\nCodes: `idp-unavailable`.",
+            "headers": {
+              "Retry-After": {
+                "description": "The seconds to wait before the next call: the same number as `retryAfter`.",
+                "required": true,
+                "schema": {
+                  "minimum": 1,
+                  "type": "integer"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "keycloak": []
+          }
+        ],
+        "summary": "List the namespaces that cmapi does not manage",
+        "tags": [
+          "reports"
+        ],
+        "x-cmapi-permission": "reports:read",
+        "x-cmapi-plugin": "reports",
+        "x-cmapi-rate-limit": "read",
+        "x-codeSamples": [
+          {
+            "label": "curl",
+            "lang": "Shell",
+            "source": "curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/reports/unmanaged-namespaces -H \"Authorization: Bearer $TOKEN\""
+          }
+        ],
+        "x-plugin-version": "0.2.0"
+      }
+    },
     "/api/v1/requests": {
       "get": {
-        "description": "One page of requests in the environments where the caller may read requests, newest first.\n`approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now.\n\n**Requires** `requests:read`.",
+        "description": "One page of requests in the environments where the caller may read requests, newest first.\n`approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now. `decidedSince`\nkeeps the requests decided in the window, newest decision first: the Approvals tab's \"Recently decided\" (#304). Who\ndecided, and how, is the request's `approved`, `plan_auto_approved` or `rejected` event, with `approval`.\n\n**Requires** `requests:read`.",
         "operationId": "requests_list_requests",
         "parameters": [
           {
@@ -53077,6 +55762,27 @@
             }
           },
           {
+            "description": "Only the requests whose approval was decided in the days before now (`1d` to `395d`): approved by people, approved by a policy when submitted, or rejected. The newest decision first. With `approver=me`, or another value, 422 `validation-failed`.",
+            "in": "query",
+            "name": "decidedSince",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the requests whose approval was decided in the days before now (`1d` to `395d`): approved by people, approved by a policy when submitted, or rejected. The newest decision first. With `approver=me`, or another value, 422 `validation-failed`.",
+              "examples": [
+                "7d"
+              ],
+              "title": "Decidedsince"
+            }
+          },
+          {
             "description": "The number of rows in one page: 25, 50 or 100, and never more than 200. A larger result is not cut: `page.nextCursor` gives the next page.",
             "in": "query",
             "name": "limit",
@@ -53149,11 +55855,11 @@
                       "baseSha": "019b0008ea7539a675e1e7704a387f4caafa049a",
                       "beyondTier": null,
                       "clusterId": "CRC",
-                      "createdAt": "2026-12-03T12:22:37.859347Z",
+                      "createdAt": "2026-12-03T17:14:56.606080Z",
                       "env": "dev",
                       "events": [
                         {
-                          "at": "2026-12-03T12:22:37.939404Z",
+                          "at": "2026-12-03T17:14:56.712738Z",
                           "by": "ola",
                           "event": "plan_needs_approval",
                           "note": "waiting for [('approver-platform', 1)]",
@@ -53197,7 +55903,7 @@
                         "submittedByClient": null
                       },
                       "status": "pending_approval",
-                      "updatedAt": "2026-12-03T12:22:37.765610Z"
+                      "updatedAt": "2026-12-03T17:14:56.474975Z"
                     }
                   ],
                   "letters": {
@@ -53217,7 +55923,7 @@
                 }
               }
             },
-            "description": "One page of requests, newest first, with the cursors of the pages beside it."
+            "description": "One page of requests, newest first (with decidedSince, the newest decision first), with the cursors of the pages beside it."
           },
           "400": {
             "content": {
@@ -53442,67 +56148,67 @@
                   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:36.245659Z",
+                  "createdAt": "2026-12-03T17:14:54.583572Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:36.293954Z",
+                      "at": "2026-12-03T17:14:54.645744Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:baseline-rnd-namespace",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.385984Z",
+                      "at": "2026-12-03T17:14:54.774052Z",
                       "by": "cmapi-bot",
                       "event": "branch_pushed",
                       "note": "cmapi/CRC/req-20261203-0001 at 019b0008 on aaaaaaaa (created)",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.439201Z",
+                      "at": "2026-12-03T17:14:54.848811Z",
                       "by": "cmapi-bot",
                       "event": "pr_opened",
                       "note": "cmapi/CRC/req-20261203-0001 #1",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.484451Z",
+                      "at": "2026-12-03T17:14:54.904121Z",
                       "by": "ci",
                       "event": "ci",
                       "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.582099Z",
+                      "at": "2026-12-03T17:14:55.027088Z",
                       "by": "cmapi-deliverer",
                       "event": "apply_started",
                       "note": "applying 019b0008 before the merge",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.645786Z",
+                      "at": "2026-12-03T17:14:55.107864Z",
                       "by": "cmapi-deliverer",
                       "event": "applied",
                       "note": "5 objects from cmapi/CRC/req-20261203-0001 at 019b0008, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                       "status": "applied"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.696942Z",
+                      "at": "2026-12-03T17:14:55.170122Z",
                       "by": "worker",
                       "event": "merge_verified",
                       "note": "merged 019b0008; the folder at it is the plan's",
                       "status": "applied"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.712247Z",
+                      "at": "2026-12-03T17:14:55.189343Z",
                       "by": "cmapi-bot",
                       "event": "merged",
                       "note": "merged 019b0008",
                       "status": "merged"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.730923Z",
+                      "at": "2026-12-03T17:14:55.210524Z",
                       "by": "cmapi-deliverer",
                       "event": "synced",
                       "note": "applied and confirmed by a read before the merge",
@@ -53552,7 +56258,7 @@
                     "submittedByClient": null
                   },
                   "status": "synced",
-                  "updatedAt": "2026-12-03T12:22:36.556066Z"
+                  "updatedAt": "2026-12-03T17:14:54.972268Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -53985,63 +56691,63 @@
                 "example": {
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:36.293954Z",
+                      "at": "2026-12-03T17:14:54.645744Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:baseline-rnd-namespace",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.385984Z",
+                      "at": "2026-12-03T17:14:54.774052Z",
                       "by": "cmapi-bot",
                       "event": "branch_pushed",
                       "note": "cmapi/CRC/req-20261203-0001 at 019b0008 on aaaaaaaa (created)",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.439201Z",
+                      "at": "2026-12-03T17:14:54.848811Z",
                       "by": "cmapi-bot",
                       "event": "pr_opened",
                       "note": "cmapi/CRC/req-20261203-0001 #1",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.484451Z",
+                      "at": "2026-12-03T17:14:54.904121Z",
                       "by": "ci",
                       "event": "ci",
                       "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.582099Z",
+                      "at": "2026-12-03T17:14:55.027088Z",
                       "by": "cmapi-deliverer",
                       "event": "apply_started",
                       "note": "applying 019b0008 before the merge",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.645786Z",
+                      "at": "2026-12-03T17:14:55.107864Z",
                       "by": "cmapi-deliverer",
                       "event": "applied",
                       "note": "5 objects from cmapi/CRC/req-20261203-0001 at 019b0008, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                       "status": "applied"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.696942Z",
+                      "at": "2026-12-03T17:14:55.170122Z",
                       "by": "worker",
                       "event": "merge_verified",
                       "note": "merged 019b0008; the folder at it is the plan's",
                       "status": "applied"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.712247Z",
+                      "at": "2026-12-03T17:14:55.189343Z",
                       "by": "cmapi-bot",
                       "event": "merged",
                       "note": "merged 019b0008",
                       "status": "merged"
                     },
                     {
-                      "at": "2026-12-03T12:22:36.730923Z",
+                      "at": "2026-12-03T17:14:55.210524Z",
                       "by": "cmapi-deliverer",
                       "event": "synced",
                       "note": "applied and confirmed by a read before the merge",
@@ -54287,7 +56993,7 @@
                   "approval": {
                     "approvals": [
                       {
-                        "at": "2026-12-03T12:22:38.121703Z",
+                        "at": "2026-12-03T17:14:56.938900Z",
                         "comment": "sizing reviewed",
                         "relayedBy": null,
                         "sub": "sub-amy",
@@ -54315,25 +57021,25 @@
                   "baseSha": "019b0008ea7539a675e1e7704a387f4caafa049a",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:37.859347Z",
+                  "createdAt": "2026-12-03T17:14:56.606080Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:37.939404Z",
+                      "at": "2026-12-03T17:14:56.712738Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
                       "status": "pending_approval"
                     },
                     {
-                      "at": "2026-12-03T12:22:38.148864Z",
+                      "at": "2026-12-03T17:14:56.980949Z",
                       "by": "amy",
                       "event": "approval",
                       "note": "sizing reviewed",
                       "status": "pending_approval"
                     },
                     {
-                      "at": "2026-12-03T12:22:38.176931Z",
+                      "at": "2026-12-03T17:14:57.007368Z",
                       "by": "amy",
                       "event": "approved",
                       "note": "approval count met",
@@ -54377,7 +57083,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:38.000349Z"
+                  "updatedAt": "2026-12-03T17:14:56.769060Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -54728,18 +57434,18 @@
                   "baseSha": "abb9a2669a9467de97931403d484f9a085e00e46",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:48.068434Z",
+                  "createdAt": "2026-12-03T17:15:10.069654Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:48.098991Z",
+                      "at": "2026-12-03T17:15:10.107545Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
                       "status": "pending_approval"
                     },
                     {
-                      "at": "2026-12-03T12:22:48.466578Z",
+                      "at": "2026-12-03T17:15:10.577889Z",
                       "by": "ola",
                       "event": "cancel",
                       "note": "",
@@ -54783,7 +57489,7 @@
                     "submittedByClient": null
                   },
                   "status": "cancelled",
-                  "updatedAt": "2026-12-03T12:22:48.292995Z"
+                  "updatedAt": "2026-12-03T17:15:10.340622Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -55080,18 +57786,18 @@
                   "baseSha": "abb9a2669a9467de97931403d484f9a085e00e46",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:48.226431Z",
+                  "createdAt": "2026-12-03T17:15:10.266996Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:48.257440Z",
+                      "at": "2026-12-03T17:15:10.303877Z",
                       "by": "ola",
                       "event": "plan_needs_approval",
                       "note": "waiting for [('approver-platform', 1)]",
                       "status": "pending_approval"
                     },
                     {
-                      "at": "2026-12-03T12:22:48.370349Z",
+                      "at": "2026-12-03T17:15:10.445123Z",
                       "by": "amy",
                       "event": "rejected",
                       "note": "Use the medium tier",
@@ -55135,7 +57841,7 @@
                     "submittedByClient": null
                   },
                   "status": "rejected",
-                  "updatedAt": "2026-12-03T12:22:48.196703Z"
+                  "updatedAt": "2026-12-03T17:15:10.207851Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -55467,67 +58173,67 @@
                   "baseSha": "abb9a2669a9467de97931403d484f9a085e00e46",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:48.891144Z",
+                  "createdAt": "2026-12-03T17:15:11.091663Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:48.924260Z",
+                      "at": "2026-12-03T17:15:11.128856Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:baseline-rnd-namespace",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:48.986741Z",
+                      "at": "2026-12-03T17:15:11.202675Z",
                       "by": "cmapi-bot",
                       "event": "branch_pushed",
                       "note": "cmapi/CRC/req-20261203-0013 at 11bcb2bc on abb9a266 (created)",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.030806Z",
+                      "at": "2026-12-03T17:15:11.256694Z",
                       "by": "cmapi-bot",
                       "event": "pr_opened",
                       "note": "cmapi/CRC/req-20261203-0013 #11",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.143120Z",
+                      "at": "2026-12-03T17:15:11.385673Z",
                       "by": "ci",
                       "event": "ci",
                       "note": "kubeconform: pass; kyverno: pass; cmapi check: fail",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.167676Z",
+                      "at": "2026-12-03T17:15:11.416748Z",
                       "by": "ci",
                       "event": "head_moved",
                       "note": "PR head moved from 11bcb2bc to 52290ac9 after approval",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.186903Z",
+                      "at": "2026-12-03T17:15:11.437512Z",
                       "by": "ci",
                       "event": "pr_failed",
                       "note": "checks failed",
                       "status": "failed"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.186955Z",
+                      "at": "2026-12-03T17:15:11.437577Z",
                       "by": "worker",
                       "event": "pr_closed",
                       "note": "#11: its checks failed; the request is failed and may be retried",
                       "status": "failed"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.231622Z",
+                      "at": "2026-12-03T17:15:11.484524Z",
                       "by": "worker",
                       "event": "branch_deleted",
                       "note": "cmapi/CRC/req-20261203-0013 at 52290ac9",
                       "status": "failed"
                     },
                     {
-                      "at": "2026-12-03T12:22:49.328786Z",
+                      "at": "2026-12-03T17:15:11.598648Z",
                       "by": "opal",
                       "event": "retry",
                       "note": "retry requested",
@@ -55577,7 +58283,7 @@
                     "submittedByClient": null
                   },
                   "status": "approved",
-                  "updatedAt": "2026-12-03T12:22:49.157276Z"
+                  "updatedAt": "2026-12-03T17:15:11.364522Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -55869,67 +58575,67 @@
                   "baseSha": "abb9a2669a9467de97931403d484f9a085e00e46",
                   "beyondTier": null,
                   "clusterId": "CRC",
-                  "createdAt": "2026-12-03T12:22:50.835780Z",
+                  "createdAt": "2026-12-03T17:15:13.415768Z",
                   "env": "dev",
                   "events": [
                     {
-                      "at": "2026-12-03T12:22:50.867390Z",
+                      "at": "2026-12-03T17:15:13.453116Z",
                       "by": "ola",
                       "event": "plan_auto_approved",
                       "note": "auto:baseline-rnd-namespace",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:50.976064Z",
+                      "at": "2026-12-03T17:15:13.594691Z",
                       "by": "cmapi-bot",
                       "event": "branch_pushed",
                       "note": "cmapi/CRC/req-20261203-0015 at ee006a16 on abb9a266 (created)",
                       "status": "approved"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.027324Z",
+                      "at": "2026-12-03T17:15:13.654869Z",
                       "by": "cmapi-bot",
                       "event": "pr_opened",
                       "note": "cmapi/CRC/req-20261203-0015 #14",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.071674Z",
+                      "at": "2026-12-03T17:15:13.710737Z",
                       "by": "ci",
                       "event": "ci",
                       "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.121995Z",
+                      "at": "2026-12-03T17:15:13.772102Z",
                       "by": "cmapi-bot",
                       "event": "merge_started",
                       "note": "merging ee006a16 into main",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.131011Z",
+                      "at": "2026-12-03T17:15:13.784856Z",
                       "by": "worker",
                       "event": "merge_verified",
                       "note": "merged ee006a16; the folder at it is the plan's",
                       "status": "pr_open"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.142641Z",
+                      "at": "2026-12-03T17:15:13.797708Z",
                       "by": "cmapi-bot",
                       "event": "merged",
                       "note": "merged ee006a16",
                       "status": "merged"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.203096Z",
+                      "at": "2026-12-03T17:15:13.865868Z",
                       "by": "worker",
                       "event": "sync_timeout",
                       "note": "orders-dev exists on the cluster and cmapi does not manage it; nothing applied",
                       "status": "sync_failed"
                     },
                     {
-                      "at": "2026-12-03T12:22:51.394719Z",
+                      "at": "2026-12-03T17:15:14.088462Z",
                       "by": "opal",
                       "event": "revert_requested",
                       "note": "",
@@ -55979,7 +58685,7 @@
                     "submittedByClient": null
                   },
                   "status": "sync_failed",
-                  "updatedAt": "2026-12-03T12:22:51.220657Z"
+                  "updatedAt": "2026-12-03T17:15:13.850770Z"
                 },
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequest"
@@ -57834,6 +60540,11 @@
       "x-plugin-version": "0.2.0"
     },
     {
+      "description": "Reports of the instance for the platform team: the namespaces created in a window, the quota efficiency of each namespace from the usage sweep, the namespaces that cmapi does not manage on each cluster, and the monthly KPI export.",
+      "name": "reports",
+      "x-plugin-version": "0.2.0"
+    },
+    {
       "description": "The change requests: each write to a namespace is one request, with its approvals, its pull request and its events. Approve, reject, cancel, retry or revert a request here.",
       "name": "requests",
       "x-plugin-version": "0.2.0"
@@ -57899,7 +60610,8 @@
     {
       "name": "Admin",
       "tags": [
-        "admin"
+        "admin",
+        "reports"
       ]
     }
   ]

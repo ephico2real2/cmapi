@@ -528,10 +528,12 @@ def database() -> Database:
 @pytest.fixture
 def fresh_db(database: Database) -> Database:
     with database.engine.begin() as c:
-        # The usage tables of #310, the operations tables of #26 and the Git webhook's deliveries of #783 are truncated where the
+        # The usage tables of #310, the operations tables of #26, the Git webhook's deliveries of #783 and the KPI tables of #147
+        # and #27 are truncated where the
         # migrations made them: a run of an older src (the before-run of a fix) migrates to its own head, without them.
         usage = [t for t in ("analysis_sweeps", "namespace_verdicts", "capacity_snapshots", "capacity_reservations",
-                             "operation_steps", "operations", "webhook_deliveries", "adoption_scans",
+                             "operation_steps", "operations", "webhook_deliveries", "component_samples", "kpi_exports",
+                             "adoption_scans",
                              "recommendations", "capacity_reports")
                  if c.execute(text("SELECT to_regclass(:t)"), {"t": t}).scalar() is not None]
         c.execute(text("TRUNCATE change_requests, request_events, approvals, jobs, audit_events, admin_switches, "
@@ -552,7 +554,7 @@ def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limi
     git, kube, validator = FakeGit(), FakeKube(), FakeValidator()
     monkeypatch.setenv("CMAPI_DATABASE_URL", DB_URL)
     s = Settings(config_dir=config_dir, database_url=DB_URL, git_provider="gitea", git_url="https://git.test/api/v1",
-                 git_token="t", cursor_key="k", link_key="l", metrics_port=0, imports_dir=None,
+                 git_token="t", cursor_key="k", link_key="l", metrics_port=0, imports_dir=None, component_sample_seconds=0,
                  kube_token_file=Path("/nonexistent"), kube_ca_file=Path("/nonexistent"))
     import cmapi.core.context as context_mod
     monkeypatch.setattr(context_mod, "make_provider", lambda *a, **k: git)

@@ -8,13 +8,13 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 
 | Table | One row is | Written by | Read by |
 |---|---|---|---|
-| `change_requests` | One write to a namespace: its plan, its approval rule, its requester, its pull request and its state | The API when a write is submitted (`RequestRepo.insert`, `core/db/repo.py:212`), then the API and the worker on each state change (`RequestRepo.move`, `repo.py:245`) | The request routes, the worker jobs, the KPI report |
-| `request_events` | One state change or note of a request, in order | `RequestRepo.event` and `RequestRepo.move` (`repo.py:240-245`) | `GET /api/v1/requests/{request_id}/events` |
-| `approvals` | One decision of one person on one request: an approval or, since migration `0014`, a rejection (#780) | `RequestRepo.record_approval` (`repo.py:318`) and `RequestRepo.record_rejection` (`repo.py:329`) | The approval ledger (`RequestRepo.ledgers`, `repo.py:293`), which reads the approvals only, of all the requests it builds in one SELECT (`repo.py:311-312`, #851) |
-| `jobs` | One unit of work for the worker, with its lease | `JobRepo.enqueue` (`repo.py:367`) | The worker: `JobRepo.claim` (`repo.py:354`) |
-| `audit_events` | One recorded action: who, what and on which target | `AuditRepo.record` (`repo.py:426`) | No route reads it yet. `AuditRepo.recent` exists (`repo.py:430`) |
-| `jwks_keys` | The last good signing keys of one issuer | `DbKeyStore.save` (`repo.py:467`) | `DbKeyStore.load` (`repo.py:462`), when a pod starts while Keycloak does not answer |
-| `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:448`) | `SwitchRepo.get` (`repo.py:438`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:442`), in the caller's transaction when it has one |
+| `change_requests` | One write to a namespace: its plan, its approval rule, its requester, its pull request and its state | The API when a write is submitted (`RequestRepo.insert`, `core/db/repo.py:225`), then the API and the worker on each state change (`RequestRepo.move`, `repo.py:258`) | The request routes, the worker jobs, the KPI report |
+| `request_events` | One state change or note of a request, in order | `RequestRepo.event` and `RequestRepo.move` (`repo.py:253-258`) | `GET /api/v1/requests/{request_id}/events` |
+| `approvals` | One decision of one person on one request: an approval or, since migration `0014`, a rejection (#780) | `RequestRepo.record_approval` (`repo.py:331`) and `RequestRepo.record_rejection` (`repo.py:342`) | The approval ledger (`RequestRepo.ledgers`, `repo.py:306`), which reads the approvals only, of all the requests it builds in one SELECT (`repo.py:324-325`, #851) |
+| `jobs` | One unit of work for the worker, with its lease | `JobRepo.enqueue` (`repo.py:380`) | The worker: `JobRepo.claim` (`repo.py:380`) |
+| `audit_events` | One recorded action: who, what and on which target | `AuditRepo.record` (`repo.py:439`) | No route reads it yet. `AuditRepo.recent` exists (`repo.py:443`) |
+| `jwks_keys` | The last good signing keys of one issuer | `DbKeyStore.save` (`repo.py:480`) | `DbKeyStore.load` (`repo.py:475`), when a pod starts while Keycloak does not answer |
+| `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:461`) | `SwitchRepo.get` (`repo.py:451`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:455`), in the caller's transaction when it has one |
 | `approval_notifications` | One notice that a channel recorded for a request | The worker job `channel_notify` (`jobs/channel_notify.py:30`) | The same job, to send a notice only once |
 | `expiration_notices` | One expiry notice for a namespace | The worker job `expire_check` (`jobs/expire_check.py:168`, `:183`, `:214`) | `jobs/expire_check.py:255`, `:264`; `plugins/expiration/router.py:94` |
 | `policy_rejections` | One refusal of cmapi before Git on one UTC day, or Kyverno's warnings on a plan that became a request (#302) | `RejectionRepo.record` (`core/rejections.py`), from the namespace routes, `_submit` and the job `pr_checks`; pruned by the job `rejections_prune` | `GET /api/v1/policies/rejections` |
@@ -23,6 +23,8 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 | `operation_steps` | One step of a run, or one item of a fan-out step: its phase, its failed attempts, its outputs (a request it opened) and its last error (#26, `0013`) | The scheduler creates and starts each row (`advance`), and the job `operation_step` records what the step did (`run_step`, `core/operations.py`) | The same, and `GET /api/v1/operations/{operation_id}` |
 | `webhook_deliveries` | One delivery of the Git host's webhook, by its delivery ID, with what it did (#783); and one notification of a cluster's Argo CD Notifications, provider `argocd`, by the SHA-256 of its body, since Argo CD sends no delivery ID (#26) | `POST /api/v1/webhooks/git` (`core/webhooks.py`, `receive`), in the transaction that moves the request's waiting PR check or merge recheck to now; `POST /api/v1/webhooks/argocd` (`core/argocd_webhook.py`, `receive`), in the transaction that moves the waiting reads to now, the first request moved in `request_id`; deleted after 7 days by the job `webhook_prune` | The same routes, which find a delivery they received before and do nothing again |
 | `capacity_snapshots` | One scope (the cluster, a zone or a node role) of one cluster's capacity at the end of one snapshot interval (#21; docs/02, "Stored capacity") | The worker job `capacity_snapshot` (`jobs/capacity_snapshot.py`, `capacity/snapshots.py`), every capacity.yaml `snapshotInterval`, and on `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`; it deletes the rows past 13 months | Placement (freshness, zones, the 14-day p95 of use), `GET /api/v1/clusters/{clusterId}/capacity` and `GET /api/v1/capacity` |
+| `component_samples` | The last two cgroup samples of one process, a component's pod, written every 30 seconds (#147, #311, migration `0018`) | Each api and worker process, `Sampler` (`core/component_samples.py`), one upsert that moves the sample before to `previous`; a row past an hour is deleted by the next writer | `GET /api/v1/admin/kpi`: each component and its CPU rate (`components`, `core/component_samples.py`) |
+| `kpi_exports` | One KPI of one calendar month (UTC) for the instance, a cluster or a team (story #27, migration `0018`) | The worker job `kpi_export` (`jobs/kpi_export.py`, `core/kpi_export.py`), once for each month, `ON CONFLICT DO NOTHING` | `GET /api/v1/reports/kpis` |
 | `recommendations` | One rightsizing recommendation for one namespace: the size it has, the size it should have, what that frees, the evidence and its state (#29; docs/03, "Recommendations and rightsizing"; migration `0016`) | After each complete usage sweep, in its transaction (`recommend_cluster`, `capacity/advice.py`); `:apply` and `:dismiss` (`plugins/capacity/router.py`) and the weekly rightsizing loop (`capacity/rightsizing.py`) move it; deleted after 13 months unless open | `GET .../namespaces/{ns}/analysis`, `GET .../analysis/namespaces`, `GET .../analysis/recommendations`, the weekly loop |
 | `capacity_reports` | One stored report of one kind and period: the weekly rebalance report or the 30-day placement backtest (#29, `0016`) | The worker jobs `capacity_weekly` and `placement_backtest` (`capacity/reports.py`, `ReportRepo.put`); deleted after 13 months | `GET /api/v1/capacity/reports` |
 | `adoption_scans` | One adoption scan per caller and `Idempotency-Key`, with its selected candidates and saved items (migration `0017`) | `POST /api/v1/clusters/{cluster_id}/adoption:scan` | The same route reads the selection and saved items when the caller retries |
@@ -67,8 +69,8 @@ These indexes and constraints carry correctness. The code relies on each of them
 | One decision for each person on a request: a person who approved cannot then reject (409 `already-approved`, #779) | The unique index `uq_approvals_person` on `(request_id, approver_sub)` | Migration `0002` |
 | A decision is an approval or a rejection, and each row from before the column is an approval | The check `ck_approvals_decision` on `decision IN ('approve', 'reject')`, and the column's default `'approve'`. Only an approval fills a slot (`RequestRepo.approvals`). The downgrade refuses while a rejection is stored | Migration `0014` |
 | An approval says which approving group it counted for | `approvals.counted_for`. Each new approval writes the column again for each approval of the request, because the ledger can move an earlier approval to another slot. It is null for an approval from before the column | Migration `0004` |
-| One pending job for each kind, request and payload kind. A job with no request counts the request as empty. A second `enqueue` with the same three values does nothing (`JobRepo.enqueue`, `repo.py:354`) | The partial unique index `uq_jobs_pending` on `(kind, coalesce(request_id, ''), coalesce(payload->>'kind', ''))`, for rows with no `done_at` | Migration `0001`, line 108 |
-| A worker that lost its lease cannot commit | `jobs.lease_generation` increases at each claim, and the commit checks it | Migration `0003`, `JobRepo.assert_lease` (`repo.py:367`) |
+| One pending job for each kind, request and payload kind. A job with no request counts the request as empty. A second `enqueue` with the same three values does nothing (`JobRepo.enqueue`, `repo.py:380`) | The partial unique index `uq_jobs_pending` on `(kind, coalesce(request_id, ''), coalesce(payload->>'kind', ''))`, for rows with no `done_at` | Migration `0001`, line 108 |
+| A worker that lost its lease cannot commit | `jobs.lease_generation` increases at each claim, and the commit checks it | Migration `0003`, `JobRepo.assert_lease` (`repo.py:380`) |
 | A requester is a person or a service | The check `ck_cr_requester_kind` | Migration `0001`, line 54 |
 | One delivery of the Git webhook is acted on once (#783) | The primary key `webhook_deliveries_pkey` on `(provider, delivery_id)`. `receive` inserts the row with `ON CONFLICT DO NOTHING` before it moves anything, in the same transaction: a second delivery with the same ID, even one sent at the same moment, waits for the first transaction and then finds the row, so it moves nothing. The check `ck_webhook_queued_request`: a delivery that moved a check names its request | Migration `0015` |
 | A hold is released with its reason, or not at all | The check `ck_resv_released`: `released_at` and `released_why` are both set or both null. `released_why` is the state the request moved to (`synced`, `rejected`, `cancelled`, `timeout`, `failed`, `superseded`, `sync_failed`) or `expired`. No code writes `observed` (docs/02's list): each reader stops counting a hold from its own watch, and the row stays active until the lifecycle releases it | Migration `0011` |
@@ -303,7 +305,7 @@ The owner's rule, 2026-11-13: "we can use postgress for cache as well if needed 
 | Shared state | Where it is | Expiry |
 |---|---|---|
 | The copy of the signing keys | `jwks_keys`, one row for each issuer, replaced at each good fetch | None. A newer fetch replaces the row |
-| The idempotency records | `change_requests.idempotency_key`, `idempotency_fingerprint` and `idempotency_sub` | 24 hours from the creation of the request, by the database's `now()`. The caller's lookup clears the caller's older key (`RequestRepo.by_idempotency`, `core/db/repo.py:147`, #142, #603). Another caller's expired key stays on its row, and never replays, until its own caller sends it again |
+| The idempotency records | `change_requests.idempotency_key`, `idempotency_fingerprint` and `idempotency_sub` | 24 hours from the creation of the request, by the database's `now()`. The caller's lookup clears the caller's older key (`RequestRepo.by_idempotency`, `core/db/repo.py:160`, #142, #603). Another caller's expired key stays on its row, and never replays, until its own caller sends it again |
 | The lock of a namespace | The index `uq_cr_open_namespace` | The request leaves the open states |
 | The work queue | `jobs`, claimed with a lease | `locked_until` |
 
@@ -320,7 +322,7 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0015` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0017`. Tables: 20.
+Migration head: `0018`. Tables: 22.
 
 ### `admin_switches`
 
@@ -550,6 +552,22 @@ Migration head: `0017`. Tables: 20.
 | `uq_cr_idempotency_caller` | Unique index | `btree (idempotency_sub, idempotency_key) WHERE (idempotency_key IS NOT NULL)` |
 | `uq_cr_open_namespace` | Unique index | `btree (cluster_id, namespace) WHERE ((status)::text = ANY ((ARRAY['pending_approval'::character varying, 'approved'::character varying, 'pr_open'::character varying, 'applied'::character varying, 'merge_failed'::character varying, 'merged'::character varying, 'awaiting_prune'::character varying, 'sync_failed'::character varying])::text[]))` |
 
+### `component_samples`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `component` | varchar(20) | no |  |
+| `pod` | varchar(253) | no |  |
+| `sampled_at` | timestamptz | no |  |
+| `figures` | jsonb | no |  |
+| `previous_at` | timestamptz | yes |  |
+| `previous` | jsonb | yes |  |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_sample_previous` | Check | `CHECK (((previous_at IS NULL) = (previous IS NULL)))` |
+| `component_samples_pkey` | Primary key | `PRIMARY KEY (component, pod)` |
+
 ### `expiration_notices`
 
 | Column | Type | Null | Default |
@@ -605,6 +623,26 @@ Migration head: `0017`. Tables: 20.
 | Constraint or index | Kind | Definition |
 |---|---|---|
 | `jwks_keys_pkey` | Primary key | `PRIMARY KEY (issuer)` |
+
+### `kpi_exports`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `month` | date | no |  |
+| `kpi_id` | varchar(40) | no |  |
+| `scope` | varchar(10) | no |  |
+| `scope_value` | varchar(100) | no |  |
+| `value` | double precision | yes |  |
+| `unit` | varchar(10) | no |  |
+| `samples` | integer | no |  |
+| `exported_at` | timestamptz | no | `now()` |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_kpi_export_samples` | Check | `CHECK ((samples >= 0))` |
+| `ck_kpi_export_scope` | Check | `CHECK (((scope)::text = ANY ((ARRAY['instance'::character varying, 'cluster'::character varying, 'team'::character varying])::text[])))` |
+| `ck_kpi_export_scope_value` | Check | `CHECK ((((scope)::text = 'instance'::text) = ((scope_value)::text = ''::text)))` |
+| `kpi_exports_pkey` | Primary key | `PRIMARY KEY (month, kpi_id, scope, scope_value)` |
 
 ### `namespace_verdicts`
 
