@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR/../../helm/tests
-# deploy/tests/restore-test.sh <cmapi image@sha256:...> <cmapi-portal image@sha256:...> <commit>: the database of an instance backed
+# deploy/tests/restore-test.sh <cmapi image> <cmapi-portal image> <commit>: the database of an instance backed
 # up, destroyed and restored on kind, by docs/22-backup-and-restore.md's steps, with the instance running on it before and after.
 #
 # On a kind cluster of its own (helm/tests/kind-lib.sh): CloudNativePG 1.30.1, cert-manager v1.21.3, the Barman Cloud Plugin v0.16.0
@@ -12,7 +12,7 @@
 # archiving again, and, once the api and the worker restart onto CloudNativePG's new app Secret, /readyz 200 and the version through
 # the front door. Prints what it measured; exits non-zero on the first failure.
 set -euo pipefail
-IMAGE=${1:?cmapi image by digest}; PORTAL_IMAGE=${2:?cmapi-portal image by digest}; COMMIT=${3:?the commit the images were built from}
+IMAGE=${1:?cmapi image}; PORTAL_IMAGE=${2:?cmapi-portal image}; COMMIT=${3:?the commit the images were built from}
 # shellcheck source=SCRIPTDIR/../../helm/tests/kind-lib.sh
 . "$(dirname "$0")/../../helm/tests/kind-lib.sh"
 CERT_MANAGER_URL=https://github.com/cert-manager/cert-manager/releases/download/v1.21.3/cert-manager.yaml

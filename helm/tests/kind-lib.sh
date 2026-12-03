@@ -3,6 +3,7 @@
 # pinned prerequisites the charts expect, and the five charts installed as one instance.
 #   CMAPI_KIND_NAME            the cluster's name (default cmapi-charts); a name already taken stops the run, nothing of it is used
 #   CMAPI_KIND_KUBECONFIG      the kubeconfig the run writes and uses (default $TMPDIR); every kubectl and helm call names it
+#   CMAPI_KIND_IMAGE_DIR       directory with cmapi.tar and cmapi-portal.tar, exported with the two tags given to the script
 #   CMAPI_KIND_KEEP=true       keeps the cluster at the end
 #   CMAPI_KIND_WITHOUT_NETPOL  true deletes the two NetworkPolicies after each install: on podman kind a NetworkPolicy drops the
 #                              selected pods' DNS replies (docs/reviews/2026-11-05-deployment-design.md, D8), so nothing starts.
@@ -37,6 +38,28 @@ fetch() {
   echo "$2  $3" | shasum -a 256 -c - >/dev/null || { echo "ERROR: $1 does not have SHA-256 $2" >&2; exit 1; }
 }
 
+# kind quick start: "image archives can be loaded with" kind load image-archive.
+# "The Kubernetes default pull policy is `IfNotPresent` unless the image tag is `:latest` or omitted".
+# The charts set IfNotPresent explicitly. https://kind.sigs.k8s.io/docs/user/quick-start/
+load_pr_image() {
+  local archive=$1 tag=$2 digest ref err
+  local node=( "${KIND_EXPERIMENTAL_PROVIDER:-docker}" exec "$NAME-control-plane" )
+  kind load image-archive "$archive" --name "$NAME" >&2 || return 1
+  # Helm requires a repository@digest. Look up the imported manifest in this single-node
+  # cluster and register that exact reference for the kubelet's IfNotPresent lookup.
+  digest=$("${node[@]}" ctr -n k8s.io images ls | awk -v tag="$tag" '$1 == tag { print $3 }') || return 1
+  [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "ERROR: no manifest digest for $tag in $NAME" >&2; return 1; }
+  ref="${tag%:*}@$digest"
+  "${node[@]}" ctr -n k8s.io images tag --force "$tag" "$ref" >&2 || return 1
+  # containerd's CRI plugin adds the name when it handles the ImageCreate event, after ctr has returned
+  # (internal/cri/server/events.go): ask until it answers, 10 times, 1 s apart. crictl's last answer goes in the error.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if err=$("${node[@]}" crictl inspecti "$ref" 2>&1 >/dev/null); then echo "$ref"; return 0; fi
+    sleep 1
+  done
+  echo "ERROR: the CRI of $NAME does not resolve $ref after 10 tries: $err" >&2; return 1
+}
+
 kind_up() {
   local clusters
   clusters=$(kind get clusters)
@@ -47,6 +70,10 @@ kind_up() {
   kind create cluster --name "$NAME" --image "$NODE_IMAGE" --kubeconfig "$KC" --wait 120s >/dev/null
   created=true
   [ "$(k config current-context)" = "kind-$NAME" ] || { echo "ERROR: the kubeconfig's context is not kind-$NAME" >&2; exit 1; }
+  if [ -n "${CMAPI_KIND_IMAGE_DIR:-}" ]; then
+    IMAGE=$(load_pr_image "$CMAPI_KIND_IMAGE_DIR/cmapi.tar" "$IMAGE")
+    PORTAL_IMAGE=$(load_pr_image "$CMAPI_KIND_IMAGE_DIR/cmapi-portal.tar" "$PORTAL_IMAGE")
+  fi
   say "CloudNativePG operator 1.30.1"
   fetch "$CNPG_URL" "$CNPG_SHA" "$T/cnpg.yaml"
   k apply --server-side -f "$T/cnpg.yaml" >/dev/null
