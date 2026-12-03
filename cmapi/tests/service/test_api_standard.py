@@ -43,9 +43,9 @@ FASTAPI_DEFAULT = "Successful Response"
 MEDIA_TYPES = ("application/json", "text/csv")
 SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
-VERBS = {"Adopt", "Approve", "Cancel", "Change", "Confirm", "Create", "Delete", "Export", "Extend", "Get", "Give", "List", "Pause",
-         "Place", "Probe", "Receive", "Reject", "Remove", "Resume", "Retry", "Revert", "Run", "Search",
-         "Start", "Reload", "Scan"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26
+VERBS = {"Adopt", "Apply", "Approve", "Cancel", "Change", "Check", "Confirm", "Create", "Delete", "Dismiss", "Export",
+         "Extend", "Get", "Give", "List", "Pause", "Place", "Probe", "Receive", "Reject", "Reload", "Remove", "Resume",
+         "Retry", "Revert", "Run", "Scan", "Search", "Start"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26; Apply, Check, Dismiss: #27, #29
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
 # S3: the operations outside the token check whose 401 is their own bearer credential, not the sign-in's: Argo CD Notifications

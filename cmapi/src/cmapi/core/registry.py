@@ -42,6 +42,7 @@ import httpx
 import yaml
 
 from cmapi.core.capacity_ledger import CapacityLedger
+from cmapi.core.clients.access import AccessCache
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeClient, KubeError, WatchCache, json_object, list_items
 from cmapi.core.clients.nodes import NodeCache
 from cmapi.core.clients.policyreports import ReportCache
@@ -118,6 +119,7 @@ class ClusterState:
     ledger: CapacityLedger | None = None          # fed by `cache`'s hooks: set and cleared with it
     reports: ReportCache | None = None
     nodes: NodeCache | None = None
+    access: AccessCache | None = None             # started by the first read of the cluster's access (`ClusterRegistry.access`)
     token_expires_at: datetime | None = None
     trust: Trust | None = None                    # the mode of the last check that got past the parse; None before or after
     status_since: datetime | None = None
@@ -948,6 +950,9 @@ class ClusterRegistry:
         if st.nodes is not None:
             st.nodes.stop()
             st.nodes = None
+        if st.access is not None:
+            st.access.stop()
+            st.access = None
 
     # ---- questions the API asks
     def get(self, cluster_id: str) -> ClusterState:
@@ -989,6 +994,33 @@ class ClusterRegistry:
         if cache is None:
             raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
                           extra={"retryAfter": 30})
+        return cache
+
+    # The longest a first read of a cluster's access waits for its cache's first lists before it answers `loading`.
+    ACCESS_FIRST_WAIT = 8.0
+
+    def access(self, cluster_id: str, kinds: tuple[str, ...]) -> AccessCache:
+        """The cluster's access cache (core/clients/access.py, story #15), started by the first read that needs it, which then
+        waits up to ACCESS_FIRST_WAIT seconds for `kinds` to have an answer. A cluster that is not connected is 503
+        cluster-unreachable, as for `cache`.
+
+        Made under the lock that `_check` and `_set` replace the client under, and made again when the client it was made
+        with is no longer the cluster's: a relist that rotated the token or the trust gives the reads the new client."""
+        with self._lock:
+            st = self.get(cluster_id)
+            client = st.client
+            if client is None or st.status != "connected":
+                raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
+                              extra={"retryAfter": 30})
+            cache = st.access
+            if cache is not None and cache.client is not client:
+                cache.stop()
+                cache = None
+            if cache is None:
+                cache = st.access = AccessCache(client)
+                if self.start_caches:
+                    cache.start()
+        cache.wait_answered(kinds, self.ACCESS_FIRST_WAIT)
         return cache
 
     def quota_watch(self, cluster_id: str) -> tuple[WatchCache, CapacityLedger | None]:

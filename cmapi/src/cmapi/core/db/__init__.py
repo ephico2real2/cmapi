@@ -84,7 +84,7 @@ class Database:
             return str(exc)
 
 
-REQUIRED_REVISION = "0016"    # adoption scan selections
+REQUIRED_REVISION = "0017"    # 0017: adoption scan selections (#26); 0016: recommendations and capacity_reports (#27, #29); 0015: the Git webhook's deliveries (#783)
 
 
 FUTURE_REVISION = re.compile(r"([0-9]{4})(?:_[a-z0-9_]+)?")   # the repository's convention: four digits, counting up

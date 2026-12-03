@@ -6,6 +6,7 @@ from copy import copy
 from typing import Annotated, Any, Callable, Iterator
 
 from fastapi import Depends, Header, Path, Query, Request
+from starlette.convertors import StringConvertor, register_url_convertor
 
 from cmapi.core.context import AppContext
 from cmapi.core.errors import Problem
@@ -19,6 +20,16 @@ from cmapi.core.ratelimit import TEAM, Refusal, rate_class
 EXAMPLE_CLUSTER = "CRC"
 ClusterId = Annotated[str, Path(description="The cluster's ID, as `GET /api/v1/clusters` returns it.",
                                 examples=[EXAMPLE_CLUSTER])]
+
+
+class ClusterIdConvertor(StringConvertor):
+    """A cluster ID in a path: never a colon, as RequestIdConvertor (routers/requests.py) for a request ID. A colon starts a
+    custom method (Google AIP-136), and `GET /clusters/{cluster_id}` would otherwise take "CRC:probe", so HEAD on the POST
+    `:probe` answered as a read of cluster "CRC:probe" (401) instead of 405 with Allow: POST (#605)."""
+    regex = "[^/:]+"
+
+
+register_url_convertor("cluster_id", ClusterIdConvertor())
 NamespaceName = Annotated[str, Path(description="The name of the namespace on that cluster.", examples=["payments-dev"])]
 RequestId = Annotated[str, Path(description="The request's ID, as the write that opened the request returned it.",
                                 examples=["req-20261105-0001"])]

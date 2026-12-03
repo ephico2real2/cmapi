@@ -293,12 +293,16 @@ def test_with_no_source_a_stored_verdict_is_not_served():
 def test_the_retention_runs_with_no_usage_source(monkeypatch):
     from importlib import import_module
     job_module = import_module("cmapi.jobs.usage_sweep")
-    repo, jobs = Mock(), Mock()
+    repo, recos, jobs = Mock(), Mock(), Mock()
     monkeypatch.setattr(job_module, "VerdictRepo", lambda s: repo, raising=False)
+    monkeypatch.setattr(job_module, "RecommendationRepo", lambda s: recos, raising=False)
     monkeypatch.setattr(job_module, "JobRepo", lambda s: jobs)
-    job_module.usage_sweep(SimpleNamespace(usage=usage.NoUsage()), Mock(), SimpleNamespace(payload={}))
+    job_module.usage_sweep(SimpleNamespace(usage=usage.NoUsage()), Mock(), SimpleNamespace(payload={"every": 3600}))
     repo.prune.assert_called_once_with(datetime.now(timezone.utc).date())
-    jobs.enqueue.assert_called_once_with("usage_sweep", delay=86_400, payload={"every": 86_400})
+    recos.prune.assert_called_once_with(datetime.now(timezone.utc).date())
+    # Since #27 the recurring job runs on the next hour, looking for the clusters whose off-peak hour it is.
+    (kind,), kw = jobs.enqueue.call_args
+    assert kind == "usage_sweep" and kw["payload"] == {"every": 3600} and 0 < kw["delay"] <= 3600
 
 
 # --------------------------------------------------------------------------- the plan and its approval (pipeline.py, approvals.py)

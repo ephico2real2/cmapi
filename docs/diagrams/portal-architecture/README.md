@@ -2,7 +2,7 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 58 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 85 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
 The map is held to the contract by a test. The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -102,7 +102,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 45 | Quotas | Submit change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>not built | 4 | The design sends a tier to the namespace PATCH and a custom size to `…/quota`. The portal sends both to the namespace PATCH, with `If-Match` and an `Idempotency-Key`. It also sends the protection label of an operator (`cmapi.net/protected`, #366) in the same PATCH. |
 | 46 | Quotas | Open at current step (namespace with an open request) | `GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events` | built<br>built | 4 | Shown when a request is open on the namespace. |
 | 47 | Quotas | Close (export preview) | None | No endpoint | 4 | It hides the preview. |
-| 48 | Quotas | Use this size | None | No endpoint | 4 | It fills the form from the recommendation. Recommendations come from cmapi-capacity, which is not built. |
+| 48 | Quotas | Use this size | None | No endpoint | 4 | It fills the form from the recommendation. The recommendations are built in embedded mode (#29): `GET .../analysis/recommendations` and a namespace's `analysis` give them; no portal screen reads them yet. |
 | 49 | Quotas | New size buttons and fields | None | No endpoint | 4 | Small, medium, large, custom, the cpu and memory fields, Justification. Plan and Submit send the values. |
 | 50 | Expiration | Open the tab | `GET /api/v1/expirations` | built | 5 |  |
 | 51 | Expiration | State chips | `GET /api/v1/expirations` | built | 5 | With `state=`. |
@@ -131,20 +131,27 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 37 operations of `openapi.json`:
+The mockup has no action for these 64 operations of `openapi.json`:
 
 - `GET /api/v1/me`, `GET /api/v1/version`, `GET /api/v1/clusters`
 - `POST /api/v1/clusters/{id}:probe`: recheck a held cluster import (#397); the mockup has no probe action
-- `GET /api/v1/clusters/{cluster_id}/namespaces`, and `GET` and `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`
+- `GET /api/v1/clusters/{cluster_id}/namespaces`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}` and `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`
 - `GET /api/v1/requests/{request_id}/approval-status`
-- `POST /api/v1/requests/{request_id}:cancel`, `:retry` and `:revert`
+- `POST /api/v1/requests/{request_id}:cancel`, `POST /api/v1/requests/{request_id}:retry` and `POST /api/v1/requests/{request_id}:revert`
 - `GET /api/v1/directory/users` and `GET /api/v1/directory/users/{username}`
-- `GET /api/v1/admin/auto-approval`, and `POST /api/v1/admin/auto-approval:pause` and `:resume`
+- `GET /api/v1/admin/auto-approval`, and `POST /api/v1/admin/auto-approval:pause` and `POST /api/v1/admin/auto-approval:resume`
 - `GET /api/v1/admin/git-log`, `GET /api/v1/admin/integrations`, `POST /api/v1/admin/prune:confirm`, `GET /api/v1/admin/plugins`
 - `GET /api/v1/clusters/{cluster_id}/capacity` and `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`: one cluster's stored snapshot, and a run now (#21)
 - `GET /api/v1/clusters/{cluster_id}/adoption/candidates`, `GET /api/v1/clusters/{cluster_id}/adoption/skipped` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: story #26. Main.dc.html has no adoption screen; the portal's Adopt view calls them, from its own mockup, mockup-adopt.html in docs/reviews/2026-11-14-issue-26-adoption/
 - `POST /api/v1/operations`, `GET /api/v1/operations`, `GET /api/v1/operations/{operation_id}` and `POST /api/v1/operations/{operation_id}:cancel`: story #26, criterion 3 (the built-in operations engine). The mockup has no Operations view, so no portal screen calls them yet; a screen needs an approved mockup first
 - `POST /api/v1/webhooks/git`: the Git host's webhook (#783). The host calls it, never a person, so no portal action ever will
+- `GET /api/v1/capacity/history`, `GET /api/v1/capacity/forecast`, `POST /api/v1/capacity:check`, `GET /api/v1/capacity/reports` and `GET /api/v1/clusters/{cluster_id}/capacity/history`: capacity over time, the advisory check and the stored rebalance and backtest reports (#27, #29)
+- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`, `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`, `GET /api/v1/clusters/{cluster_id}/analysis/recommendations` and `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run`: the usage analysis (#27). Main.dc.html shows a namespace's 14-day usage only as the plan's internal read of cmapi-capacity (its quota-change dialog), and has no action for these routes
+- `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss`: rightsizing (#29). Main.dc.html's quota detail shows a recommendation with "Use this size", which fills the quota change form and calls neither route
+- `GET /api/v1/clusters/{cluster_id}` and `GET /api/v1/clusters/{cluster_id}/health`: one cluster and its health (story #15)
+- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`, `GET /api/v1/clusters/{cluster_id}/clusterroles`, `GET /api/v1/clusters/{cluster_id}/clusterrolebindings` and `GET /api/v1/clusters/{cluster_id}/sccs`: the live RBAC reads of story #15
+- `GET /api/v1/clusters/{cluster_id}/users`, `GET /api/v1/clusters/{cluster_id}/users/{name}`, `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings`, `GET /api/v1/clusters/{cluster_id}/groups`, `GET /api/v1/clusters/{cluster_id}/groups/{name}` and `GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings`: the live identity reads of story #15
+- `GET /api/v1/clusters/{cluster_id}/sync` and `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`: a cluster's Argo CD sync and a namespace's drift from Git (story #15). The mockup has no screen for these reads yet; a screen needs an approved mockup first
 - `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens`: story #24, a ServiceAccount's token. The mockup has no service account screen, so no portal action calls it yet; a screen needs an approved mockup first
 - `GET /api/v1/policies`: story #26, the policy bundle per cluster; the mockup's Policies tab reads the results and rejections lists, and has no bundle view yet
 - `GET /api/v1/tiers/{tier}` and `GET /api/v1/tiers/{tier}/namespaces`: story #26, one tier and the namespaces it renders; the mockup has no tier detail

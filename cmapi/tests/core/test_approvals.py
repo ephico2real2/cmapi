@@ -444,3 +444,30 @@ def test_the_requester_a_rebuilt_commit_names_cannot_decide_it(rules):
             verb(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
         assert e.value.code == "self-approval" and "rebuilt from Git" in e.value.detail
     assert led.approve(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
+
+
+def test_rightsizing_facts_can_be_named_by_an_approval_rule():
+    """D7 of the capacity stream (#29): "The approval rules decide the request with the facts rightsizing,
+    rightsizingDirection and rightsizingRiskVerdict". A threshold's `when` is refused at the start unless it knows the name."""
+    from cmapi.core.expression import Expression
+    rule = Expression('rightsizing and rightsizingDirection == "decrease" and not rightsizingRiskVerdict')
+    assert rule({"rightsizing": True, "rightsizingDirection": "decrease", "rightsizingRiskVerdict": False})
+    assert not rule({"rightsizing": True, "rightsizingDirection": "decrease", "rightsizingRiskVerdict": True})
+
+
+def test_cmapis_rightsizing_decrease_needs_a_person_or_a_policy_that_names_it(rules, monkeypatch):
+    """docs/03: "Rightsizing decreases may auto-approve: Yes, by policy" (rnd, qa). rnd's `change: 0` gave cmapi's own
+    decrease no approver and no policy: nobody decided it. A person's own change is as before."""
+    rightsizing = facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True, automated=True)
+    r = rules.decide(rightsizing)
+    assert [(s.group, s.count) for s in r.slots] == [("approver-platform", 1)] and not r.approved_at_plan
+    assert any("rightsizing" in line for line in r.reasons)
+    person = rules.decide(facts(environment="rnd", action="update"))
+    assert person.slots == () and person.auto == "none-required"
+    # A policy for every namespace change does not cover it; one that names the reason does.
+    broad = {"name": "any-rnd-change", "match": {"plugin": "namespaces", "actions": ["update"], "environments": ["rnd"]}}
+    named = {"name": "rightsizing-decrease", "match": {**broad["match"], "reason": "rightsizing"}}
+    assert rules._matches(broad, facts(environment="rnd", action="update")) and not rules._matches(broad, rightsizing)
+    monkeypatch.setattr(rules, "policies", [named])
+    approved = rules.decide(rightsizing)
+    assert approved.auto == "auto:rightsizing-decrease" and approved.slots == ()
