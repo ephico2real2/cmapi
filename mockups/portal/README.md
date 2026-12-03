@@ -105,4 +105,19 @@ Approved mockup, proposed, not built (#23, #24; marked `data-proposed="23"` and 
 - A nonprod scenario, "ServiceAccount · dev", that the sample create (payments-ci in payments-dev) opens at its current step;
   another nonprod create opens it as the example.
 
+Proposed for the owner's approval, not built (2026-12-03; marked `data-proposed` with #15, #21, #22, #26, #27, #29 and #481):
+screens for the operations of the API that had no action (`docs/reviews/2026-12-03-api-mockup-round/README.md`).
+
+- **Clusters** (a new tab): the instance's clusters, then one cluster's import and health with Probe now, its delivery, its
+  capacity snapshot with Run snapshot now, its namespaces and the adoption scan with its dry run.
+- **Access** (a new tab): a cluster's ClusterRoles, ClusterRoleBindings, SCCs, users and groups, every grant that reaches one
+  user or group, and a person found in the directory.
+- **The Quotas detail:** the namespace's drift from Git, its usage and analysis with the recommendation's Apply (dry run, then
+  the request) and Dismiss, its container limits (PATCH and PUT, each with its dry run), its labels and annotations, and its
+  live Roles and RoleBindings; under the detail, the tier catalog with Re-render outdated.
+- **Policies:** the bundle on each cluster. **Capacity:** commitment over 7 days and the forecast, Check a size, the stored
+  reports and the usage analysis of one cluster with Run sweep now.
+- **Admin** (a new tab): version, integrations and plugins, Reload rules, the auto-approval switch, operations (start, steps,
+  cancel) and the recent commits. "Signed in as" gains ada (cmapi-admin), who alone holds `admin:reload` and `approvals:pause`.
+
 The header links to the instance's Swagger UI (`/docs`) and ReDoc (`/redoc`).

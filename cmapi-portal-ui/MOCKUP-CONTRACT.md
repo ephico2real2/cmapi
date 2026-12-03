@@ -17,7 +17,7 @@ and `tests/parity.test.mjs` fails if a string it shows is missing here, except i
 
 ## The portal on the API (issue #204)
 
-- **Cluster probe (#397).** `POST /api/v1/clusters/{id}:probe` is built, but `mockups/portal/Main.dc.html` has no probe action and the portal does not call it. It is listed among the operations no mockup action calls in `docs/diagrams/portal-architecture/README.md`.
+- **Cluster probe (#397).** `POST /api/v1/clusters/{id}:probe` is built. Since the round of 2026-12-03 the mockup proposes it as "Probe now" in the Clusters tab (#15, "Proposed in the mockup, not built: the built API with no screen"); the portal does not call it yet.
 - **Settings.** `config.json` lies beside `index.html`. It gives `apiUrl`, `issuer`, `clientId`, `instance`, `displayName`, `environments` and `otherInstances` (the portals of the other instances, each an https URL). `config.example.json` is a sample. With no valid `config.json`, the portal shows "The portal is not configured." and starts nothing.
 - **Sign-in.** Authorization Code with PKCE (`S256`) through `oidc-client-ts` and `react-oidc-context` (`src/portal/auth.ts`). The tokens stay in the memory of the page. `docs/15-keycloak-integration.md` gives the flow and the sources.
 - **Data.** `src/api/schema.generated.ts` holds the types of `cmapi/contract/openapi.json` (`npm run api:types`). `src/api/client.ts` is the one client. `src/api/hooks.ts` has one TanStack Query hook for each endpoint: `useMe`, `useRequests`, `useRequest`, `useEvents`, `useTiers`, `useClusters`, `usePlan` (the dry run), `useSubmitNamespace`, `useApprove` and `useReject`; for the Quotas and KPIs tabs (#301) `useQuotas`, `useSuggest`, `useExport`, `useNamespace`, `useQuota` (the detail's quota and ETag, story #22), `useCatalog`, `usePatchPlan` (the dry run of a change), `useSubmitPatch` and `useKpi`; for the Expiration tab (#318) `useExpirations`, `useExpiration` (the detail's expiry and ETag, story #25), `useExpiryPlan` (the dry run of an expiry change) and `useSubmitExpiry`; for the New namespace form's labels and annotations (#336) and, since #479, its name's two ends, the team's default, the rules of additional keys and each environment's expiry rules, `useMetadataKeys`, read through `src/portal/metadataForm.ts`; for the Policies tab (#302) `usePolicyResults` and `usePolicyRejections`; for the Namespaces tab (#484) `useNamespaceList` (the lookup) with `useNamespace`, `usePatchPlan` and `useSubmitPatch`, and for its Adopt view (#26) `useAdoptionList`, `useAdoptPlan` and `useSubmitAdoption`; for the New namespace tab's placement (#303) `usePlacementPreview` (the ranking, `dryRun=true`) and `usePlace` (the hold at Submit); for the Capacity tab (#302) `useCapacity`, read again on focus and every 60 s, which the browser's own cache sends with `If-None-Match` so an unchanged answer is a 304 with no body. A refusal keeps its problem's `errors` (`src/api/problem.ts`), so the form puts each one on its field.
@@ -383,13 +383,16 @@ Consequences in the demo build:
 |---|---|---|---|
 | Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing`, `act`, `evNamesOpen`, `who` (proposed, #150, #840) | `wf`: `GET /api/v1/requests/{id}/events`; `evNames`: the event labels (proposed) | Scenario, step, Back, Next, Reset, Play; Cancel, Retry, Revert, Confirm prune (proposed) |
 | New namespace | `env`, `tier`, `team`, `region`, `name`, `nsExp`, `dry` | `place`: `POST /api/v1/capacity:place?dryRun=true`, and without dryRun at Submit (#303); `appr`: `POST ...?dryRun=true`; `GET /api/v1/tiers`; the regions: `GET /api/v1/clusters`; the labels and annotations: `GET /api/v1/metadata-keys` | Dry run, Submit |
-| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted` (proposed), `saMenu`, `saAct` (proposed, #23, #24) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}` and `GET .../namespaces/{ns}/quota`; the change: `PATCH .../namespaces/{ns}` or `PATCH .../namespaces/{ns}/quota`; `qdel`: `DELETE .../namespaces/{ns}` (proposed); `qsa`: `GET .../serviceaccounts`, `POST .../serviceaccounts`, `DELETE .../serviceaccounts/{sa}`, `POST .../grants`, `DELETE .../grants/{grant}`, `POST .../scc`, `DELETE .../scc/{scc}`, `POST .../tokens` (proposed, #23, #24) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace (proposed); create, grant, SCC grant, remove, delete a ServiceAccount, issue a token (proposed) |
+| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted` (proposed), `saMenu`, `saAct` (proposed, #23, #24), `recState`, `tsel`, `tstate`, `ract` (proposed, 2026-12-03) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}` and `GET .../namespaces/{ns}/quota`; the change: `PATCH .../namespaces/{ns}` or `PATCH .../namespaces/{ns}/quota`; `qdel`: `DELETE .../namespaces/{ns}` (proposed); `qsa`: `GET .../serviceaccounts`, `POST .../serviceaccounts`, `DELETE .../serviceaccounts/{sa}`, `POST .../grants`, `DELETE .../grants/{grant}`, `POST .../scc`, `DELETE .../scc/{scc}`, `POST .../tokens` (proposed, #23, #24); `nx`: drift, Roles and RoleBindings, usage, analysis and its recommendation, limits, labels; `tr`: the tier catalog (proposed, 2026-12-03) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace (proposed); create, grant, SCC grant, remove, delete a ServiceAccount, issue a token (proposed) |
 | Expiration | `xstate`, `xenv`, `xq`, `xcursor`, `xsel`, `xact`, `xuntil`, `xsent` | `exp`: `GET /api/v1/expirations`; the detail: `GET .../namespaces/{ns}/expiration`; the change: `POST .../expiration:extend`, `:set`, `:makePermanent` | Extend, set a date, make permanent |
 | Requests | `filter`, `rq`, `rcursor`, `cancelled` (proposed) | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`); `reqAct`: the confirmation of an action (proposed) | Open at current step, replay; Cancel, Retry, Revert, Confirm prune (proposed) |
 | Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests?status=pending_approval&approver=me` | Approve, reject with a reason, open |
-| Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
-| Capacity | none | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21) | None |
+| Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537), `popenBundle` (proposed, 2026-12-03) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
+| Capacity | `chk`, `repKind`, `anCl`, `anKind`, `ract` (proposed, 2026-12-03) | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21); `cx`: history, forecast, the size check, the reports, the usage analysis by cluster (proposed) | None; Check, the report kind, the cluster and verdict chips, Run sweep now (proposed) |
 | KPIs | none | `sys`, `db`, `kpis`, `dashboards`: `GET /api/v1/admin/kpi` | None |
+| Clusters (proposed, #15) | `csel`, `cnsq`, `ract` | `cl`: `GET /api/v1/clusters`, `GET .../{cluster_id}`, `/health`, `/sync`, `/capacity`, `/capacity/history`, `/namespaces`, `/adoption/candidates`, `/adoption/skipped` | Open a cluster, search its namespaces, Probe now, Run snapshot now, Scan for adoption |
+| Access (proposed, #15) | `acl`, `aview`, `aq`, `asel`, `dq`, `dsel` | `ac`: `GET .../clusterroles`, `/clusterrolebindings`, `/sccs`, `/users`, `/groups`, a subject's `/bindings`; `GET /api/v1/directory/users` | Choose a cluster and a kind, filter, Show grants, find a person |
+| Admin (proposed, #26) | `paused`, `opsStarted`, `opSel`, `cancelReq`, `ract` | `ad`: `GET /api/v1/version`, `/admin/integrations`, `/admin/plugins`, `/admin/auto-approval`, `/operations`, `/admin/git-log` | Reload rules, Pause or Resume auto-approval, start and cancel an operation |
 
 ## Where the page differs from the mockup, and why
 
@@ -433,6 +436,13 @@ lands. The rule that keeps the parity checks on everything built meanwhile:
 | #840 | Each event's label, and the words around its name on the line under it ("event ", or a mockup step's note); the "Event names" card; the Approvals card of a rebuilt request (#762); the Approvals foot and empty-state line of `approver=me` (#846, #857) |
 | #23 | The Quotas "Service accounts" card of the namespace detail: the list with its grants and SCC grants, each row's kebab menu, Create service account, Add role grant, Add SCC grant, the removal of a grant, Delete service account, and their dry runs and answers |
 | #24 | Inside the #23 card: the "Issue token" menu item, the token panel (lifetime, audiences, the token shown once with Copy) and the token foot line |
+| #15 | The Clusters and Access tab buttons and both tabs; in the Quotas detail, the "Drift from Git" and "Roles and role bindings" cards |
+| #21 | Inside the Clusters tab: the "Capacity snapshot" card and its Run snapshot now |
+| #22 | In the Quotas detail: the "Container limits" card, its PATCH and PUT |
+| #26 | The Admin tab button and tab; inside the Clusters tab, the "Adoption scan" card; the Quotas "Tier catalog" card; the Policies "Bundle on each cluster" card |
+| #27 | In the Quotas detail, the "Usage and analysis" card; in the Capacity tab, the "CPU commitment · last 7 days" (with the forecast), "Check a size" and "Usage analysis · by cluster" cards |
+| #29 | Inside the #27 card: the recommendation with Apply and Dismiss; in the Capacity tab, the "Stored reports" card |
+| #481 | In the Quotas detail: the "Labels and annotations" card |
 
 What the mockup's logic adds for these regions still runs in the demo build (`src/model/logic.generated.js`): the four new
 nonprod scenarios, their requests and events, the Approvals list that `approver=me` gives ola, and the person `who` (always
@@ -487,6 +497,73 @@ New state in the model: `who` (a mockup-only "Signed in as" switch: ola, platfor
 confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (51 names, each with its label, meaning and kind),
 `PEOPLE`, `ROLE_PERMS`, `DELIVERY`, `DELETE_RULE` and `ACT_DEFS`. `tests/portal/logic.test.mjs` reads `cmapi/src` and fails when the
 API writes an event name with no label.
+
+## Proposed in the mockup, not built: the built API with no screen (#15, #21, #22, #26, #27, #29, #481)
+
+**Mockup only, not built: the round of 2026-12-03, for the owner's approval.** Each region below carries `data-proposed`
+with its story, so the parity checks hold the page to everything built as before (#879). The datasets have the shapes of
+the recorded answers in `cmapi/src/cmapi/contract/samples.json`; the values are the mockup's sample fleet. The portal has
+none of it: no hook, no component and no test.
+
+Every write here opens a confirmation built into the page, never `window.confirm`: what the call does, the call and its
+permission, the fields it needs, Check (dry run) where the API has a dry run, then the send and the API's answer, 200 or 202
+with an excerpt of its body, or the problem in the API's words. A button marked "Mockup only" switches between the two
+answers. An action a person may not take keeps its button, `aria-disabled`, with the API's reason in visible text that
+`aria-describedby` names. A "Signed in as" person `ada` (cmapi-admin) joins the #150 switch, because only cmapi-admin holds
+`admin:reload` and `approvals:pause` (docs/14).
+
+| Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
+|---|---|---|---|---|---|
+| The clusters list (#15) | The Clusters tab (new, after KPIs): one row per cluster with Open | `GET /api/v1/clusters` | `clusters:read` | Always | A cluster that does not answer keeps its row, with its status and since when |
+| A cluster's import and health (#15) | The Clusters tab, the cluster opened: "Import and health" | `GET /api/v1/clusters/{cluster_id}`, `GET .../health` | `clusters:read` | Always | Its findings, in the API's words |
+| Probe now (#15) | The same card | `POST /api/v1/clusters/{id}:probe` | `operations:run` | Always to an operator or admin; no dry run (400 `dry-run-not-supported`) | 429 `rate-limited` |
+| Delivery (#15) | The Clusters tab: "Delivery · argocd" or "· apply" | `GET .../clusters/{cluster_id}/sync` | `objects:read` | Always | `state` `not-applicable` (apply delivery); 503 `cluster-unreachable` for a cluster that does not answer, never an empty list |
+| Capacity snapshot (#21) | The Clusters tab: "Capacity snapshot", by scope, and today's commitment by hour | `GET .../clusters/{cluster_id}/capacity`, `GET .../capacity/history?scope=cluster&resolution=1h` | `capacity:read` | Always | "No fresh snapshot" for a stale one |
+| Run snapshot now (#21) | The same card | `POST .../clusters/{cluster_id}/capacity/snapshots:run` | `operations:run` | Always to an operator or admin | 422 `plugin-disabled` |
+| Namespaces on a cluster (#15) | The Clusters tab: "Namespaces on <cluster>", with a search and Open in Quotas | `GET .../clusters/{cluster_id}/namespaces?q=&limit=10` | `objects:read` | Always | None |
+| Adoption scan (#26) | The Clusters tab: "Adoption scan": the candidates and the skipped, Scan for adoption | `GET .../adoption/candidates`, `GET .../adoption/skipped`; `POST .../adoption:scan` (a dry run by default, then `dryRun=false` with a Justification and an Idempotency-Key) | `namespaces:write` to read, `adoption:write` to scan | A cluster with candidates, to an operator or admin | Per candidate 409 `namespace-not-adoptable`; the call 503 `cluster-unreachable` |
+| Access lists (#15) | The Access tab (new): cluster chips, ClusterRoles · ClusterRoleBindings · SCCs · Users · Groups, a filter | `GET .../clusterroles`, `/clusterrolebindings`, `/sccs`, `/users`, `/groups` | `objects:read` | Always | 503 `cluster-unreachable`, never an empty list |
+| A user's or a group's grants (#15) | The Access tab: Show grants, then the subject and every grant with how it reaches them (direct, group, scc-users, scc-groups, scc-rbac) | `GET .../users/{name}` and `.../users/{name}/bindings`; `GET .../groups/{name}` and `.../groups/{name}/bindings` | `objects:read` | Always | The binding's own findings, such as a user bound directly |
+| Find a person (#15) | The Access tab: "Find a person", then their user's grants | `GET /api/v1/directory/users?q=`, `GET /api/v1/directory/users/{username}` | `objects:read` | From 2 characters | The employee ID only to an operator |
+| Drift from Git (#15) | The Quotas detail: "Drift from Git" | `GET .../namespaces/{ns}/drift` | `objects:read` | Always | `pending` while a request holds the namespace |
+| Roles and role bindings (#15) | The Quotas detail | `GET .../namespaces/{ns}/roles`, `GET .../namespaces/{ns}/rolebindings` | `objects:read` | Always | A binding made by hand is marked |
+| Usage and analysis (#27) | The Quotas detail: "Usage and analysis": the verdict, its reason and the 14-day figures | `GET .../namespaces/{ns}/usage?window=14d`, `GET .../namespaces/{ns}/analysis` | `capacity:read` | Always | None |
+| Apply a recommendation (#29) | Inside that card: Apply, then Check (dry run), then Apply recommendation | `POST .../namespaces/{ns}/recommendations/{rid}:apply`, `?dryRun=true` first; If-Match and an Idempotency-Key | `quotas:write` | An open recommendation | 409 `recommendation-not-open` |
+| Dismiss a recommendation (#29) | Inside that card: Dismiss, with a reason and an end date | `POST .../recommendations/{rid}:dismiss` | `quotas:write` | An open recommendation; no dry run (it changes no cluster) | 409 `recommendation-not-open`; the page's own check: a reason, and a date after today and at most 180 days away |
+| Container limits (#22) | The Quotas detail: "Container limits", Change some limits and Set every limit | `GET .../namespaces/{ns}/limitrange`; `PATCH` and `PUT .../limitrange`, each with its dry run, If-Match and an Idempotency-Key | `objects:read`; `quotas:write` to change | Always to a holder of `quotas:write` | The dry run: 422 `policy-violation` `limits-with-named-tier`; the send: 412 `precondition-failed` |
+| Labels and annotations (#481) | The Quotas detail: each key with its kind, owner, Git and live value | `GET .../namespaces/{ns}/metadata` | `objects:read` | Always | Drift marked on the key. Read only: the Namespaces tab changes them (#930) |
+| Tier catalog (#26) | The Quotas tab, under the detail: the tier, its values per environment, its namespaces (current, outdated) | `GET /api/v1/tiers/{tier}`, `GET /api/v1/tiers/{tier}/namespaces` | `objects:read` | Always | None |
+| Re-render outdated (#26) | The tier catalog's button | `POST /api/v1/operations` (`tiers-rerender`), with an Idempotency-Key | `operations:run` | Outdated namespaces, to an operator or admin | 503 `operations-engine-unavailable` |
+| Bundle on each cluster (#26) | The Policies tab, after Clusters | `GET /api/v1/policies` | `objects:read` | Always | A cluster whose policies are not known has a state and no figures, never zeros |
+| Commitment history and forecast (#27) | The Capacity tab | `GET /api/v1/capacity/history?groupBy=environment&resolution=1d`, `GET /api/v1/capacity/forecast?groupBy=environment` | `capacity:read` | Always | `insufficient-history` under 30 days |
+| Check a size (#27) | The Capacity tab: a cluster and a tier, then Check | `POST /api/v1/capacity:check` | `capacity:read` | Always; it holds nothing, so no confirmation | A cluster with no fresh snapshot cannot be judged |
+| Stored reports (#29) | The Capacity tab: placement backtests and rebalance reports | `GET /api/v1/capacity/reports?kind=` | `reports:read` | To an operator or admin; the others see which permission is missing | The empty state: no rebalance report stored yet |
+| Usage analysis by cluster (#27) | The Capacity tab: cluster chips, verdict chips, the namespaces with Open in Quotas | `GET .../clusters/{cluster_id}/analysis/namespaces?kind=`, `GET .../analysis/recommendations?state=open` | `capacity:read` | Always | A cluster that does not answer keeps the last sweep's verdicts |
+| Run sweep now (#27) | The same card | `POST .../clusters/{cluster_id}/analysis/sweeps:run` | `operations:run` | To an operator or admin | 422 `plugin-disabled` |
+| This instance (#26) | The Admin tab (new): version, integrations, plugins | `GET /api/v1/version`, `GET /api/v1/admin/integrations`, `GET /api/v1/admin/plugins` | none for the version; `clusters:read` | Always | A plugin off in an environment |
+| Reload rules (#26) | The Admin tab | `POST /api/v1/admin/reload` | `admin:reload` (cmapi-admin) | To an admin | 409 `reload-needs-restart` (also 422 `config-invalid`) |
+| Pause or resume auto-approval (#26) | The Admin tab, with a reason | `GET /api/v1/admin/auto-approval`; `POST .../auto-approval:pause`, `:resume` | `requests:read`; `approvals:pause` (cmapi-admin) | To an admin | 429 `rate-limited` |
+| Operations (#26) | The Admin tab: the list, one run's steps, Start (tiers-rerender, reconcile, cluster-onboard) and Cancel operation | `GET /api/v1/operations`, `GET .../operations/{operation_id}`, `POST /api/v1/operations` (Idempotency-Key), `POST .../operations/{operation_id}:cancel` | `operations:run` | To an operator or admin; Cancel on a running one | 503 `operations-engine-unavailable`; 409 `invalid-transition` "op-… ended Succeeded" |
+| Recent commits (#26) | The Admin tab | `GET /api/v1/admin/git-log` | `reports:read` | To an operator or admin | The missing permission, named |
+
+PatternFly 6 for each, read on 2026-12-03 (release 6.7.0): a list beside the detail of one item is the primary-detail pattern
+(https://www.patternfly.org/patterns/primary-detail/design-guidelines: "A primary-detail layout is an interface that shows a
+list of items and the corresponding details of the selected item"); the Access tab's kinds are a `ToggleGroup` ("can be used
+when the user must select a single choice from a mutually exclusive set of options"); a detail is a `DescriptionList`
+("particularly useful in context of detail pages, for a certain resource or item"); the confirmations are a `Modal` in the
+portal ("Use a confirmation modal to validate user decisions and communicate their consequences"), kept in the page here as
+the rounds of #150 and #23 keep theirs; pausing auto-approval is a button and a confirmation, not a `Switch`, because "When a
+user toggles a switch, the change should save automatically" and a pause needs a reason; an action that is off is
+`isAriaDisabled` ("Include the isAriaDisabled prop if the button is disabled, but should still be focusable") with its reason
+in text. The other mappings are this contract's table under "Mapping" in `/mockup-to-page-react`.
+
+New state in the model: `csel`, `cnsq` (the Clusters tab), `acl`, `aview`, `aq`, `asel`, `dq`, `dsel` (the Access tab),
+`recState` (a recommendation applied or dismissed), `tsel`, `tstate` (the tier catalog), `chk`, `repKind`, `anCl`, `anKind`
+(the Capacity tab), `popenBundle`, `paused`, `opsStarted`, `opSel`, `cancelReq` (the Admin tab) and `ract`, the one open
+confirmation of this round (`where`, its fields `f`, and whether it was checked, sent or refused). New datasets: `CL_META`,
+`ADOPT`, the `RB_*` objects of the Access tab, `DIRECTORY`, `DRIFT`, `TIER_LIMITS`, `BUNDLE`, `FORECAST`, `BACKTESTS`,
+`PLUGINS`, `OPERATIONS` and `GIT_LOG`; `ROLE_PERMS` gains `clusters:read` and `capacity:read` for every role, `quotas:write`
+for the requester, `adoption:write` and `reports:read` for the operator, and `cmapi-admin`.
 
 ## Run it
 
