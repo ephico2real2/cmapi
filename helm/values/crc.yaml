@@ -131,6 +131,14 @@ config:
         add: 1
         group: approver-platform
         reason: Expiry beyond limits
+      - when: scc == "anyuid" and action != "remove"   # anyuid given, by a grant or a revert (story #23; docs/05)
+        add: 1
+        group: approver-platform
+        reason: SCC anyuid
+      - when: '"admin" in clusterRoles and action != "remove"'   # an admin grant (the owner, 2026-12-02; story #23)
+        add: 1
+        group: approver-platform
+        reason: ClusterRole admin
       - when: action == "delete" and reason != "expired" and (namespaceAgeDays > 90 or pods > 20 or pvcs > 10)
         add: 1
       protected:
@@ -214,7 +222,7 @@ config:
         cmapi-onboarding: {}      # viewer + namespaces:create, requests:cancel. Create only: no change or delete.
                                   # A person's role: it makes no one an automation account (#841)
         cmapi-automation: {}      # the bot role: onboarding's permissions, for bots' service accounts only (#841)
-        cmapi-requester: {}       # onboarding + namespaces:write, quotas:write, serviceaccounts:write, grants:write, requests:cancel
+        cmapi-requester: {}       # onboarding + namespaces:write, quotas:write, serviceaccounts:write, serviceaccounts:token, grants:write, requests:cancel
         cmapi-approver: {}        # viewer + requests:approve, requests:reject
         cmapi-operator: {}        # requester + requests:retry, adoption:write, reports:read, operations:run, namespaces:protect
         cmapi-admin: {}           # operator + config:write, clusters:onboard, admin:reload, approvals:pause
@@ -358,7 +366,7 @@ config:
       # Source: docs/reviews/2026-11-20-issue-479/namespace_metadata.md, section 3.1; CRC decisions in section 8.
       system: [cmapi.net/cluster-id, cmapi.net/managed, cmapi.net/request-id, cmapi.net/requested-by,
                cmapi.net/requested-by-user, cmapi.net/tier, cmapi.net/instance, cmapi.net/env, cmapi.net/tier-hash,
-               cmapi.net/beyond-tier, cmapi.net/expiry, cmapi.net/expires-at]          # cmapi writes these; nobody sends them
+               cmapi.net/beyond-tier, cmapi.net/expiry, cmapi.net/expires-at, cmapi.net/token-serviceaccounts]          # cmapi writes these; nobody sends them
       operatorOnly: [cmapi.net/protected, do-not-delete]                              # only an operator sets them
       reservedPrefixes: [kubernetes.io/, "*.kubernetes.io/", k8s.io/, openshift.io/, "*.openshift.io/",
                          argocd.argoproj.io/, "*.kyverno.io/", redhatcop.redhat.io/,
