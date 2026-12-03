@@ -3721,7 +3721,8 @@ try {
     await saTok(page).getByRole("button", { name: "Issue token" }).click();
     await saTok(page).getByText(/200 OK · token for/).waitFor();
     await saTok(page).getByRole("button", { name: "Copy token" }).click();
-    await saTok(page).getByText(/the copy|Copied/).waitFor();
+    // Either answer of the browser: bundled Chromium refuses the copy here, the installed Chrome allows it.
+    await page.waitForFunction(() => !!document.querySelector("#sa-token-copy [role=status]")?.textContent.trim());
     await take();
     const token = api.state.tokens.at(-1);
     await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
