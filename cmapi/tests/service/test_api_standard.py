@@ -43,9 +43,10 @@ FASTAPI_DEFAULT = "Successful Response"
 MEDIA_TYPES = ("application/json", "text/csv")
 SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
-VERBS = {"Adopt", "Approve", "Cancel", "Change", "Confirm", "Create", "Delete", "Export", "Extend", "Get", "Give", "List", "Pause",
-         "Place", "Probe", "Receive", "Reject", "Remove", "Resume", "Retry", "Revert", "Run", "Search",
-         "Replace", "Start"}         # Place, Run: #21; Receive: #783; Replace: a PUT of a namespace's sub-resource (RFC 9110, 9.3.4)
+VERBS = {"Adopt", "Apply", "Approve", "Cancel", "Change", "Check", "Confirm", "Create", "Delete", "Dismiss",
+         "Export", "Extend", "Get", "Give", "List", "Pause", "Place", "Probe", "Receive", "Reject",
+         "Remove", "Replace", "Resume", "Retry", "Revert", "Run", "Search", "Start"}  # Place, Run: #21; Receive: #783; Apply, Check, Dismiss: #27, #29
+# Replace: a PUT of a namespace's sub-resource (RFC 9110, 9.3.4)
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
 # S7: the reads that answer 304 to a matching If-None-Match (routers/me.py, plugins/capacity/router.py).
