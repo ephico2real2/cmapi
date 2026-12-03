@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import functools
 import json
+from datetime import datetime, timezone
+from typing import Any
 
 from fastapi import Depends, Request, Response
 
@@ -12,7 +14,9 @@ from cmapi.core.errors import Problem
 from cmapi.core.etag import etag_of, not_modified
 from cmapi.core.identity.claims import Identity
 from cmapi.core.metadata import MetadataKeys
-from cmapi.core.models import ClusterList, ClusterView, Me, MetadataKeysView
+from cmapi.core.clients.kube import WatchCache
+from cmapi.core.models import ClusterHealth, ClusterList, ClusterView, Me, MetadataKeysView
+from cmapi.core.registry import ClusterState
 from cmapi.plugins.expiration.rules import ExpirationRules
 from cmapi.routers import ClusterId, caller, ctx, require
 
@@ -40,6 +44,67 @@ def clusters(who: Identity = Depends(require("clusters:read")), c: AppContext = 
     """Every cluster from clusters.yaml and every imported one, with its import status and the findings
     of the six checks. A cluster with a policy entry but no import Secret shows not-imported."""
     return {"items": [st.view() for st in c.registry.snapshots()]}
+
+
+@router.read("/clusters/{cluster_id:cluster_id}", summary="Get one cluster",
+             returns="The cluster with its environment, import status and the findings of its checks.",
+             permission="clusters:read", response_model=ClusterView, problems=["cluster-not-found"])
+def get_cluster(cluster_id: ClusterId, who: Identity = Depends(require("clusters:read")), c: AppContext = Depends(ctx)) -> dict:
+    """One cluster as `GET /api/v1/clusters` lists it: its clusters.yaml policy, its import status and the redacted findings of
+    the six import checks, each with its fix. A cluster that neither clusters.yaml nor an import Secret names is 404
+    `cluster-not-found`. Every holder of `clusters:read` sees it, as in the list."""
+    return c.registry.snapshot(cluster_id).view()
+
+
+def _watch_health(cache: WatchCache, kind: str, now: float) -> dict[str, Any]:
+    """One kind of the watch cache: its state as the reads judge it (WatchCache.kind_stale and kind_error)."""
+    status, error = cache.kind_error(kind)
+    stale, last = cache.kind_stale(kind)
+    if status in (401, 403):
+        state = "forbidden"
+    elif last is None:
+        state = "loading"
+    elif error is not None:
+        state = "failing"                   # listed before; the last list or watch failed, and its items are the last read
+    else:
+        state = "stale" if stale else "ok"
+    return {"kind": kind, "state": state, "detail": error,
+            "asOf": datetime.fromtimestamp(last, tz=timezone.utc) if last is not None else None,
+            "cacheAgeSeconds": round(now - last, 1) if last is not None else None}
+
+
+def _node_health(st: ClusterState) -> dict[str, Any]:
+    nodes = st.nodes                        # once: the registry clears it when the cluster drops (#402)
+    if nodes is None:
+        return {"state": "not-watched", "detail": "this process keeps no node watch for the cluster", "asOf": None,
+                "total": None, "notReady": None, "cordoned": None, "tainted": None}
+    snap = nodes.snapshot()
+    return {"state": snap.state, "detail": snap.detail, "asOf": snap.as_of, "total": snap.total, "notReady": snap.not_ready,
+            "cordoned": snap.cordoned, "tainted": snap.tainted}
+
+
+@router.read("/clusters/{cluster_id}/health", summary="Get one cluster's health",
+             returns="The cluster's import status and findings, the state and age of each kind that cmapi watches on it, "
+                     "and its nodes.",
+             permission="clusters:read", response_model=ClusterHealth, problems=["cluster-not-found"])
+def cluster_health(cluster_id: ClusterId, who: Identity = Depends(require("clusters:read")),
+                   c: AppContext = Depends(ctx)) -> dict:
+    """How cmapi sees one cluster now, from what it already holds: no call to the cluster is made. The import status and the
+    findings of its checks; for each kind of the cluster's watch cache (namespaces, ResourceQuotas, LimitRanges) its state and
+    the age of its last good read; and its nodes from the node watch: how many, not ready, cordoned and tainted, which is what
+    the old `GET /cluster/{id}/nodes` answered (docs/05). `healthy` is true when all of it is well. A cluster that is not
+    connected has no watch, so `watches` is empty and `healthy` false."""
+    st = c.registry.snapshot(cluster_id)
+    view = st.view()
+    cache = st.cache                        # once: the relist may clear it while the answer is built (#402)
+    now = cache.clock() if cache is not None else 0.0
+    watches = [_watch_health(cache, kind, now) for kind in cache.kinds] if cache is not None else []
+    nodes = _node_health(st)
+    healthy = (st.status == "connected" and not st.findings and all(w["state"] == "ok" for w in watches)
+               and nodes["state"] in ("ok", "not-watched") and not nodes["notReady"])
+    return {"clusterId": st.cluster_id, "healthy": healthy, "status": st.status, "findings": view["findingDetails"],
+            "serverVersion": st.server_version, "checkedAt": st.checked_at, "statusSince": st.status_since,
+            "watches": watches, "nodes": nodes}
 
 
 @functools.lru_cache(maxsize=4)

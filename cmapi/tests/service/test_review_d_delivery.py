@@ -127,7 +127,9 @@ def test_paths_with_odd_namespace_never_reach_outside_the_folder(world, ns):
     h = {**auth(keys, "ola", **OLA), "If-Match": "0"}
     for m in ("PATCH", "DELETE"):
         r = client.request(m, f"/api/v1/clusters/CRC/namespaces/{ns}", headers=h, **({"json": {"tier": "medium"}} if m == "PATCH" else {}))
-        assert r.status_code in (404, 422), (m, ns, r.status_code)
+        # ".." is resolved by the client to /api/v1/clusters/CRC, the cluster itself (story #15), which takes GET and HEAD
+        # only: 405, and nothing is read or written there.
+        assert r.status_code in ((404, 422, 405) if ns == ".." else (404, 422)), (m, ns, r.status_code)
     for p in seen:
         assert ".." not in p, f"read_folder asked for {p}"
 

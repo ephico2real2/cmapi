@@ -1411,6 +1411,284 @@ class ClusterList(Api):
     items: list[ClusterView] = Field(description="Every cluster this instance knows")
 
 
+# --------------------------------------------------------------------------- one cluster, its health and its live reads (story #15)
+# Each item of a live read names its cluster in `clusterId`, the ID of GET /api/v1/clusters. A plain string, as ClusterView's: the
+# ID comes from an import Secret's label as well as from clusters.yaml, and the label's form is not checked at import, so a
+# pattern here would turn a read of such a cluster into a 500.
+
+CacheState = Literal["ok", "stale", "loading", "forbidden", "not-served"]
+
+
+class ReadCoverage(Api):
+    kind: str = Field(description="The Kubernetes or OpenShift kind that the answer read", examples=["RoleBinding"])
+    state: CacheState = Field(
+        description="ok: read from the cluster's watch, current. stale: no good read for over 30 minutes, the objects are the "
+                    "last ones read. loading: the first list has not ended. forbidden: the reader may not list the kind, so "
+                    "nothing of it is shown. not-served: the cluster does not serve the kind (an OpenShift kind on plain "
+                    "Kubernetes). In the last three the answer holds none of the kind, which never means that there are none",
+        examples=["ok"])
+    detail: str | None = Field(description="Why, when the state is not ok", examples=[None])
+    as_of: datetime | None = Field(description="The last good read of the kind from the cluster", examples=["2026-12-02T10:00:00Z"])
+    cache_age_seconds: float | None = Field(description="Seconds from asOf to this answer", examples=[12.4])
+
+
+class CacheHealth(Api):
+    kind: str = Field(description="A kind that cmapi watches on the cluster", examples=["Namespace"])
+    state: Literal["ok", "stale", "loading", "forbidden", "failing"] = Field(
+        description="ok: current. stale: no good read for over 30 minutes. loading: not listed yet. forbidden: the last list "
+                    "or watch was refused (401 or 403). failing: listed before, and the last list or watch failed",
+        examples=["ok"])
+    detail: str | None = Field(description="The last error, when there is one", examples=[None])
+    as_of: datetime | None = Field(description="The last good read", examples=["2026-12-02T10:00:00Z"])
+    cache_age_seconds: float | None = Field(description="Seconds from asOf to this answer", examples=[3.2])
+
+
+class NodeHealth(Api):
+    state: Literal["ok", "stale", "loading", "forbidden", "not-watched"] = Field(
+        description="The node watch: ok, stale, loading or forbidden as for a cache; not-watched on a process that keeps no "
+                    "node watch", examples=["ok"])
+    detail: str | None = Field(description="Why, when the state is not ok", examples=[None])
+    as_of: datetime | None = Field(description="The last good read of the nodes", examples=["2026-12-02T10:00:00Z"])
+    total: int | None = Field(description="Nodes on the cluster; null when not known", examples=[3])
+    not_ready: int | None = Field(description="Nodes whose Ready condition is not True", examples=[0])
+    cordoned: int | None = Field(description="Nodes marked unschedulable", examples=[0])
+    tainted: int | None = Field(description="Nodes with a NoSchedule or NoExecute taint that capacity.yaml countTaints does not "
+                                            "name", examples=[0])
+
+
+class ClusterHealth(Api):
+    cluster_id: str = Field(description="Cluster ID", examples=["CRC"])
+    healthy: bool = Field(description="True when the cluster is connected with no import finding, each watch below is ok and "
+                                      "the nodes are ok or not watched by this process, and none of them is not ready",
+                          examples=[True])
+    status: str = Field(description="The import status, as GET /api/v1/clusters gives it", examples=["connected"])
+    findings: list[ClusterFinding] = Field(description="The redacted findings of the import checks, each with its fix",
+                                           examples=[[]])
+    server_version: str | None = Field(description="The Kubernetes version of the last check", examples=["v1.35.6"])
+    checked_at: datetime | None = Field(description="The last import check", examples=["2026-12-02T10:00:00Z"])
+    status_since: datetime | None = Field(description="When the registry first saw the current status",
+                                          examples=["2026-12-02T09:55:00Z"])
+    watches: list[CacheHealth] = Field(description="Each kind of the cluster's watch cache (namespaces, ResourceQuotas, "
+                                                   "LimitRanges); empty when the cluster is not connected", examples=[[]])
+    nodes: NodeHealth = Field(description="The cluster's nodes, from the node watch")
+
+
+class PolicyRuleView(Api):
+    api_groups: list[str] = Field(description="The API groups; \"\" is the core group, \"*\" every group", examples=[[""]])
+    resources: list[str] = Field(description="The resources", examples=[["pods"]])
+    verbs: list[str] = Field(description="The verbs", examples=[["get", "list", "watch"]])
+    resource_names: list[str] = Field(description="The object names; empty means every object", examples=[[]])
+    non_resource_urls: list[str] = Field(alias="nonResourceURLs", description="Non-resource URLs, for a ClusterRole only",
+                                          examples=[[]])
+
+
+class ObjectMeta(Api):
+    """The metadata that every object of a live read carries."""
+    cluster_id: str = Field(description="The cluster the object is on", examples=["CRC"])
+    name: str = Field(description="The object's name", examples=["admin"])
+    namespace: str | None = Field(description="Its namespace; null for a cluster-scoped object", examples=["payments-dev"])
+    labels: dict[str, str] = Field(description="Its labels", examples=[{"cmapi.net/managed": "true"}])
+    annotations: dict[str, str] = Field(description="Its annotations, without kubectl's last-applied-configuration copy",
+                                        examples=[{}])
+    created_at: str | None = Field(description="metadata.creationTimestamp", examples=["2026-11-20T08:00:00Z"])
+
+
+class RoleView(ObjectMeta):
+    rules: list[PolicyRuleView] = Field(description="What the role grants")
+    aggregated: bool | None = Field(default=None, description="For a ClusterRole: whether an aggregationRule fills its rules from "
+                                                              "other ClusterRoles; null for a Role", examples=[False])
+
+
+class SubjectView(Api):
+    kind: str = Field(description="User, Group or ServiceAccount", examples=["Group"])
+    name: str = Field(description="The subject's name, compared byte for byte", examples=["payments-admins"])
+    namespace: str | None = Field(description="A ServiceAccount's namespace. One that the binding does not name is the "
+                                              "RoleBinding's own, as the authorizer reads it; null on a ClusterRoleBinding, "
+                                              "where such a subject matches no ServiceAccount", examples=[None])
+    api_group: str | None = Field(description="The subject's apiGroup", examples=["rbac.authorization.k8s.io"])
+
+
+class RoleRefView(Api):
+    api_group: str | None = Field(description="rbac.authorization.k8s.io", examples=["rbac.authorization.k8s.io"])
+    kind: str | None = Field(description="Role or ClusterRole", examples=["ClusterRole"])
+    name: str | None = Field(description="The role's name", examples=["admin"])
+
+
+class BindingView(ObjectMeta):
+    role_ref: RoleRefView = Field(description="The role the binding grants")
+    subjects: list[SubjectView] = Field(description="Each subject once, as the authorizer matches them")
+    managed_by: Literal["cmapi"] | None = Field(
+        description="cmapi when the binding carries cmapi.net/managed: \"true\" (made through cmapi); null otherwise",
+        examples=[None])
+    exception: str | None = Field(description="The binding's cmapi.net/unmanaged-exception annotation: an exception that "
+                                              "someone acknowledged on the object itself", examples=[None])
+    findings: list[str] = Field(description="Each User subject, a direct grant that outlives the person's offboarding; empty "
+                                            "when the binding carries an exception", examples=[[]])
+
+
+class SccView(ObjectMeta):
+    priority: int | None = Field(description="The SCC's priority; null is 0", examples=[10])
+    users: list[str] = Field(description="The users that the SCC's own users field lets use it", examples=[[]])
+    groups: list[str] = Field(description="The groups that its groups field lets use it", examples=[["system:cluster-admins"]])
+    allow_privileged_container: bool = Field(description="allowPrivilegedContainer", examples=[False])
+    allow_privilege_escalation: bool = Field(description="allowPrivilegeEscalation; unset is true", examples=[True])
+    allow_host_network: bool = Field(description="allowHostNetwork", examples=[False])
+    allow_host_pid: bool = Field(alias="allowHostPID", description="allowHostPID", examples=[False])
+    read_only_root_filesystem: bool = Field(description="readOnlyRootFilesystem", examples=[False])
+    run_as_user: str | None = Field(description="runAsUser.type", examples=["MustRunAsRange"])
+    se_linux_context: str | None = Field(description="seLinuxContext.type", examples=["MustRunAs"])
+    volumes: list[str] = Field(description="The volume types it allows", examples=[["configMap", "secret"]])
+    allowed_capabilities: list[str] = Field(description="allowedCapabilities", examples=[[]])
+
+
+class UserView(ObjectMeta):
+    full_name: str | None = Field(description="fullName", examples=["Pat Doe"])
+    identities: list[str] = Field(description="The user's identities, <provider>:<user name at the provider>. Empty means "
+                                              "the User was made by hand and nobody has logged in as it", examples=[["ldap:pdoe"]])
+    groups: list[str] | None = Field(description="The OpenShift groups whose users list holds the name, byte-exact, sorted; "
+                                                 "null when the groups cannot be read (coverage says why)",
+                                     examples=[["payments-admins"]])
+
+
+class GroupView(ObjectMeta):
+    users: list[str] = Field(description="The members, each once, sorted", examples=[["pdoe"]])
+
+
+class ListPage(Api):
+    cluster_id: str = Field(description="The cluster that was read", examples=["CRC"])
+    page: PageInfo = Field(description="Paging")
+    letters: dict[str, int] = Field(description="Rows per first letter of the name", examples=[{"A": 2}])
+    coverage: list[ReadCoverage] = Field(description="Each kind that the answer read, with its state and age. A kind whose "
+                                                     "state is not ok or stale adds none of its objects")
+
+
+class RoleList(ListPage):
+    items: list[RoleView] = Field(description="One page of roles, by name")
+
+
+class BindingList(ListPage):
+    items: list[BindingView] = Field(description="One page of bindings, by name")
+
+
+class SccList(ListPage):
+    items: list[SccView] = Field(description="One page of SecurityContextConstraints, by name")
+
+
+class UserList(ListPage):
+    items: list[UserView] = Field(description="One page of users, by name")
+
+
+class GroupList(ListPage):
+    items: list[GroupView] = Field(description="One page of groups, by name")
+
+
+class UserRead(Api):
+    user: UserView = Field(description="The user")
+    coverage: list[ReadCoverage] = Field(description="Each kind that the answer read")
+
+
+class GroupRead(Api):
+    group: GroupView = Field(description="The group")
+    coverage: list[ReadCoverage] = Field(description="Each kind that the answer read")
+
+
+class AccessGrant(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    kind: Literal["RoleBinding", "ClusterRoleBinding", "SecurityContextConstraints"] = Field(
+        description="What grants the access: a binding, or an SCC", examples=["RoleBinding"])
+    name: str = Field(description="The binding's or the SCC's name", examples=["payments-admins-edit"])
+    namespace: str | None = Field(description="The RoleBinding's namespace, where the grant holds; null for a cluster-wide "
+                                              "grant", examples=["payments-dev"])
+    path: Literal["direct", "group", "scc-users", "scc-groups", "scc-rbac"] = Field(
+        description="direct: the binding names the user (or, for a group, the group). group: it names a group that the user is "
+                    "in (`via`). scc-users and scc-groups: the SCC's own users or groups field names the user or the group "
+                    "(`via` for the group). scc-rbac: a role bound to the subject grants `use` on the SCC (`via` names that "
+                    "binding as <kind>/<namespace>/<name>)", examples=["group"])
+    via: str | None = Field(description="The group, or the binding, the access comes through", examples=["payments-admins"])
+    role_ref: RoleRefView | None = Field(description="The role a binding grants; null for an SCC")
+    managed_by: Literal["cmapi"] | None = Field(description="cmapi when the binding was made through cmapi", examples=[None])
+
+
+class AccessGrantList(ListPage):
+    subject: str = Field(description="The user or group the grants are for", examples=["pdoe"])
+    items: list[AccessGrant] = Field(description="One page of grants, by name")
+
+
+class ArgoResource(Api):
+    kind: str = Field(description="The resource's kind", examples=["Namespace"])
+    namespace: str | None = Field(description="Its namespace", examples=[None])
+    name: str = Field(description="Its name", examples=["payments-dev"])
+    status: str = Field(description="Its sync status: Synced, OutOfSync or Unknown", examples=["OutOfSync"])
+    requires_pruning: bool = Field(description="Argo CD would delete it at the next pruning sync", examples=[False])
+
+
+class ArgoCondition(Api):
+    type: str = Field(description="The condition's type", examples=["SyncError"])
+    message: str = Field(description="Its message, at most 300 characters", examples=["one or more objects failed to apply"])
+
+
+class ApplicationSync(Api):
+    namespace: str = Field(description="The Application's namespace (integrations.yaml delivery.argocd.namespace)",
+                           examples=["openshift-gitops"])
+    name: str = Field(description="The Application's name", examples=["cluster-configs-crc"])
+    state: Literal["found", "not-found", "forbidden", "unreadable"] = Field(
+        description="found: read. not-found: the Application does not exist. forbidden: the reader may not get it. "
+                    "unreadable: the answer could not be read", examples=["found"])
+    detail: str | None = Field(description="Why, when it was not read", examples=[None])
+    sync: str | None = Field(description="status.sync.status: Synced, OutOfSync or Unknown", examples=["Synced"])
+    revision: str | None = Field(description="status.sync.revision: the Git commit compared", examples=["9cd975b0"])
+    health: str | None = Field(description="status.health.status", examples=["Healthy"])
+    operation_phase: str | None = Field(description="status.operationState.phase of the last sync", examples=["Succeeded"])
+    operation_message: str | None = Field(description="Its message, at most 300 characters", examples=[None])
+    reconciled_at: str | None = Field(description="status.reconciledAt", examples=["2026-12-02T10:00:00Z"])
+    conditions: list[ArgoCondition] = Field(description="status.conditions", examples=[[]])
+    resources: int | None = Field(description="The resources the Application tracks", examples=[12])
+    out_of_sync: list[ArgoResource] = Field(description="Each resource that is not Synced or would be pruned, at most 100",
+                                            examples=[[]])
+
+
+class ClusterSync(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    mode: str = Field(description="The cluster's delivery mode: argocd, gitops or apply (clusters.yaml delivery, else "
+                                  "integrations.yaml delivery.mode)", examples=["argocd"])
+    state: Literal["read", "not-applicable"] = Field(
+        description="read: the Argo CD Applications that deliver the cluster were read. not-applicable: no Argo CD Application "
+                    "of cmapi's delivers it (apply mode, or gitops without delivery.signal argocd)", examples=["read"])
+    detail: str | None = Field(description="Why, when not applicable", examples=[None])
+    applications: list[ApplicationSync] = Field(description="The root Application, or one Application for each managed "
+                                                            "namespace when delivery.argocd.rootApplication names one per "
+                                                            "namespace", examples=[[]])
+    read_at: datetime = Field(description="When the Applications were read, live", examples=["2026-12-02T10:00:00Z"])
+
+
+class DriftDifference(Api):
+    object: str = Field(description="<Kind>/<name> of the object", examples=["ResourceQuota/payments-dev-quota"])
+    field: str = Field(description="What differs: a label, an annotation, a field path; empty for the whole object",
+                       examples=["spec.hard.requests.cpu"])
+    git: Any = Field(description="The value in Git; null for absent", examples=["4"])
+    live: Any = Field(description="The value on the cluster; null for absent", examples=["8"])
+    removal: bool = Field(description="An object that Git no longer holds and the cluster still has", examples=[False])
+
+
+class NamespaceDrift(Api):
+    cluster_id: str = Field(description="The cluster", examples=["CRC"])
+    namespace: str = Field(description="The namespace", examples=["payments-dev"])
+    state: Literal["in-sync", "drift", "pending"] = Field(
+        description="in-sync: the cluster holds what Git holds. drift: it does not (differences, driftedKeys). pending: an open "
+                    "request holds the namespace, so a difference may be the change on its way", examples=["in-sync"])
+    open_request: OpenRequestRef | None = Field(description="The open request that holds the namespace, or null",
+                                                examples=[None])
+    compared: str = Field(description="What was compared, in words",
+                          examples=["1 Namespace, 1 ResourceQuota and 1 LimitRange match the plan"])
+    differences: list[DriftDifference] = Field(description="Each object or value of Git that the cluster does not hold as Git "
+                                                           "holds it", examples=[[]])
+    drifted_keys: list[DriftedKey] = Field(description="Each governed, extra or operator-only key of the Namespace whose value "
+                                                       "differs, in either direction, leaving out the keys only the cluster "
+                                                       "writes (liveOnlyKeys)", examples=[[]])
+    git_commit: str = Field(description="The commit of the default branch that was read", examples=["9cd975b0e1f2"])
+    read_at: datetime = Field(description="When the cluster was read, live", examples=["2026-12-02T10:00:00Z"])
+
+
 class Health(Api):
     status: str = Field(description="ok, or degraded when the database does not answer", examples=["ok"])
     instance: str = Field(description="Instance name", examples=["nonprod"])

@@ -404,12 +404,22 @@
   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|381-386": [
+  "            codes.append(\"validation-failed\")",
+  "",
   "        def deco(fn: Callable) -> Callable:",
   "            desc = inspect.getdoc(fn) or \"\"",
   "            if not desc:",
-  "                raise RuntimeError(f\"{self.plugin} {method} {path}: route {fn.__name__} has no docstring\")",
+  "                raise RuntimeError(f\"{self.plugin} {method} {path}: route {fn.__name__} has no docstring\")"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|387-394": [
   "            if permission:",
-  "                desc += f\"\\n\\n**Requires** `{permission}`.\""
+  "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
+  "            # A plugin's name may hold \"-\" (sa-tokens, docs/02's plugins.yaml); an operationId is lower case with underscores",
+  "            # (docs/01, \"operationId\"), the form a generated client's function names take.",
+  "            op_id = f\"{self.plugin.replace('-', '_')}_{fn.__name__}\"",
+  "            responses = problem_responses(codes, permission)",
+  "            x: dict[str, Any] = {\"x-cmapi-permission\": permission, \"x-cmapi-plugin\": self.plugin,",
+  "                                 \"x-plugin-version\": self.version, **extra}"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|1-22": [
   "\"\"\"Request-time identity checks: who the request is for, and the email-domain rule.",
@@ -701,7 +711,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|63-63": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|48-60": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|59-71": [
   "def require(permission: str, env_from: Callable[..., str | None] | None = None) -> Callable[..., Identity]:",
   "    \"\"\"A dependency that checks one permission (the route's x-cmapi-permission).\"\"\"",
   "",
@@ -716,7 +726,7 @@
   "",
   "    return dep"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|53-57": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|64-68": [
   "        try:",
   "            c.cfg.roles.require(who, permission)",
   "        except Problem:",
@@ -726,7 +736,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|136-136": [
   "        c.cfg.roles.require(who, \"operations:run\", row.env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/me.py|22-33": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/me.py|26-37": [
   "@router.read(\"/me\", summary=\"Get the caller's identity and permissions\",",
   "             returns=\"The caller's identity, roles, groups and permissions, with the environments each role covers.\",",
   "             permission=None, response_model=Me, problems=[\"unauthenticated\", \"idp-unavailable\"])",
@@ -1587,12 +1597,12 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/adoption.py|43-43": [
   "UNADOPTED_KINDS = (\"ServiceAccount\", \"RoleBinding\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|147-149": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|172-174": [
   "        self._monitoring: httpx.Client | None = None    # made on the first monitoring_get (#310)",
   "        self._monitoring_lock = threading.Lock()        # a plan's queries run in parallel: one client, made once",
   "        self._closed = False"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|162-167": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|187-192": [
   "    def close(self) -> None:",
   "        self._client.close()",
   "        with self._monitoring_lock:",
@@ -1600,26 +1610,16 @@
   "            if self._monitoring is not None:",
   "                self._monitoring.close()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|173-176": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|198-201": [
   "        server's tls-server-name, when the import names one, is left out of the trust. The cluster's trust mode holds",
   "        for its Route as for its API (docs/02, \"TLS: one mode per cluster\"): on OpenShift the reader's caData, its",
   "        ServiceAccount's ca.crt, holds the default ingress CA that signs the Route",
   "        (cluster-kube-controller-manager-operator, manageServiceAccountCABundle: \"include the ca bundle needed to"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|182-184": [
-  "            require_https(url, \"The Thanos Querier URL\")",
-  "        except ValueError as exc:",
-  "            raise ClusterUnreachable(f\"{self.cluster_id}: {exc}\") from None"
- ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|189-191": [
-  "                verify = self._verify",
-  "                if isinstance(self._trust, Trust) and self._trust.server_name and verify is not False:",
-  "                    verify = replace(self._trust, server_name=None).verify()"
- ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|192-192": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|217-217": [
   "                self._monitoring = httpx.Client(verify=verify, headers={\"Authorization\": self._client.headers[\"Authorization\"]})"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|198-203": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|223-228": [
   "                for chunk in r.iter_bytes():",
   "                    body += chunk",
   "                    if len(body) > MONITORING_MAX_BYTES:",
@@ -1627,26 +1627,54 @@
   "                    if time.monotonic() > deadline:",
   "                        raise ClusterUnreachable(f\"{self.cluster_id}: the Thanos answer took over {timeout:g} seconds\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|207-209": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|232-234": [
   "        except (httpx.HTTPError, httpx.InvalidURL) as exc:",
   "            CLUSTER_CALLS.labels(self.cluster_id, \"error\").inc()",
   "            raise ClusterUnreachable(self.redact(f\"{self.cluster_id}: {type(exc).__name__}: {exc}\")) from exc"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|214-216": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|239-241": [
   "    def redact(self, text: str) -> str:",
   "        \"\"\"`text` without this client's token in any form; the whole text, before anything cuts it (#420).\"\"\"",
   "        return redact(text, self._forms)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|264-265": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|289-315": [
   "    def request_token(self, namespace: str, name: str, expiration_seconds: int,",
-  "                      audiences: list[str] | None = None) -> IssuedToken:"
+  "                      audiences: list[str] | None = None) -> IssuedToken:",
+  "        \"\"\"A TokenRequest (authentication.k8s.io/v1) for the ServiceAccount `namespace/name`, with this client's identity: the",
+  "        reader's or the issuer's renewal of its own import (jobs/token_renew.py), or the issuer's for a workload's",
+  "        ServiceAccount (plugins/sa_tokens). No `audiences`: the field is left out, and the API server issues for its own",
+  "        audiences (\"Default unset spec audiences to API server audiences\", registry/core/serviceaccount/storage/token.go).",
+  "",
+  "        Both the request and the answer carry a credential (this client's and the new one), so every error here names the",
+  "        status and the path only, never a text of the server's: a proxy can echo either. A 404 that is the API server's",
+  "        NotFound of this ServiceAccount is ServiceAccountMissing; any other refusal is KubeError.\"\"\"",
+  "        path = f\"/api/v1/namespaces/{quote(namespace, safe='')}/serviceaccounts/{quote(name, safe='')}/token\"",
+  "        spec: dict[str, Any] = {\"expirationSeconds\": expiration_seconds}",
+  "        if audiences:",
+  "            spec[\"audiences\"] = list(audiences)",
+  "        r = self._request(\"POST\", path, sensitive=True,",
+  "                          json={\"apiVersion\": \"authentication.k8s.io/v1\", \"kind\": \"TokenRequest\", \"spec\": spec})",
+  "        if r.status_code == 404 and self._names_missing(r, path, \"serviceaccounts\", name):",
+  "            raise ServiceAccountMissing(path)",
+  "        if not r.is_success:",
+  "            raise KubeError(r.status_code, path, \"TokenRequest failed\")",
+  "        body = self._object(r, path, sensitive=True)",
+  "        spec_out = body.get(\"spec\")",
+  "        issued_for = spec_out.get(\"audiences\") if isinstance(spec_out, Mapping) else None",
+  "        if not (isinstance(issued_for, list) and all(isinstance(a, str) and a for a in issued_for)):",
+  "            issued_for = None",
+  "        return IssuedToken(self._text(body, r, path, \"status\", \"token\"),",
+  "                           self._text(body, r, path, \"status\", \"expirationTimestamp\"), issued_for)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|304-306": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|329-334": [
   "    def whoami(self) -> str:",
   "        \"\"\"OpenShift's users/~ names the identity; on plain Kubernetes a SelfSubjectReview does.\"\"\"",
-  "        path = \"/apis/user.openshift.io/v1/users/~\""
+  "        path = \"/apis/user.openshift.io/v1/users/~\"",
+  "        r = self._request(\"GET\", path)",
+  "        if r.status_code == 200:",
+  "            return self._text(self._object(r, path), r, path, \"metadata\", \"name\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|316-326": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|341-351": [
   "    def access_review(self, namespace: str, user: str, groups: list[str], attributes: Mapping[str, str]) -> bool | None:",
   "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
   "",
@@ -1659,7 +1687,7 @@
   "        is unknown, not missing; a yes stands. A refusal is KubeError, an answer without a boolean `status.allowed`",
   "        BadResponse.\"\"\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|316-340": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|341-365": [
   "    def access_review(self, namespace: str, user: str, groups: list[str], attributes: Mapping[str, str]) -> bool | None:",
   "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
   "",
@@ -1686,16 +1714,25 @@
   "            return None",
   "        return allowed"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|342-348": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|367-379": [
   "    def served(self, group_version: str) -> bool:",
   "        \"\"\"Whether the API server serves a group version, from discovery (GET /apis/<group>/<version>).",
   "",
   "        Discovery is open to every authenticated identity (system:discovery), so it tells \"not installed\" (404) from \"not",
   "        granted\": a list of a kind that the API server does not serve answers 403 to an identity without the grant, because",
   "        authorization runs before the 404 (measured on CRC, #302 design A).\"\"\"",
-  "        r = self._request(\"GET\", f\"/apis/{group_version}\")"
+  "        r = self._request(\"GET\", f\"/apis/{group_version}\")",
+  "        if r.status_code == 404:",
+  "            return False",
+  "        if r.status_code >= 400:",
+  "            raise self._error(r.status_code, f\"/apis/{group_version}\", r.text)",
+  "        return True",
+  ""
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|476-476": [
+  ""
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|513-513": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -1742,33 +1779,25 @@
   "                out[kind] = None",
   "        return out"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|148-149": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|150-151": [
   "            if finding == USAGE_NO_MONITORING:",
   "                return \"No grant can fix this: the cluster has no OpenShift monitoring, so its usage stays unavailable.\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|150-152": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|152-154": [
   "            if finding.startswith(USAGE_UNCHECKED) and GRANT_CHECK not in finding:",
   "                # The API server or one of its authorizers failed, which no grant fixes (#724): the next check asks again.",
   "                return \"Check the cluster's API server and its authorizers; the next import check, or :probe, asks again.\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|153-153": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|155-155": [
   "            return USAGE_FIX"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|64-72": [
-  "# The reader's reads of the cluster's Thanos Querier for usage.source thanos (#724), each with the grant of the baseline that gives",
-  "# it (examples/baseline/cmapi-reader-rbac.yaml). The Route: capacity/thanos.py's ROUTE_PATH, when clusters.yaml has no thanosUrl.",
-  "# The query: the Querier's kube-rbac-proxy allows get on prometheuses/api \"k8s\" in openshift-monitoring",
-  "# (cluster-monitoring-operator release-4.18 and release-4.22, assets/thanos-querier/kube-rbac-proxy-web-secret.yaml).",
-  "MONITORING_NAMESPACE = \"openshift-monitoring\"",
-  "ROUTE_READ = ({\"verb\": \"get\", \"group\": \"route.openshift.io\", \"resource\": \"routes\", \"name\": \"thanos-querier\"},",
-  "              \"get on Route thanos-querier (Role and RoleBinding cmapi-reader-thanos-route)\")",
-  "QUERY_READ = ({\"verb\": \"get\", \"group\": \"monitoring.coreos.com\", \"resource\": \"prometheuses\", \"subresource\": \"api\", \"name\": \"k8s\"},",
-  "              \"get on prometheuses/api k8s (RoleBinding cmapi-reader-metrics-api of Role cluster-monitoring-metrics-api)\")"
- ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|676-676": [
+  "            if status != \"connected\":"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|678-678": [
   "            usage = self._usage_grants(client, st.policy) if self.usage_grants else []"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|682-688": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|684-690": [
   "                cache = WatchCache(client, admit=ledger.admit, dropped=ledger.dropped)",
   "                with self._lock:",
   "                    # Together, under the lock `quota_watch` reads them under: a read never pairs one cache with another's ledger.",
@@ -1777,15 +1806,56 @@
   "                    forms = _diagnostic_forms(secret)",
   "                    st.usage_findings = [redact(f, forms) for f in usage]"
  ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|70-74": [
+  "ROUTE_READ = ({\"verb\": \"get\", \"group\": \"route.openshift.io\", \"resource\": \"routes\", \"name\": \"thanos-querier\"},",
+  "              \"get on Route thanos-querier (Role and RoleBinding cmapi-reader-thanos-route)\")",
+  "QUERY_READ = ({\"verb\": \"get\", \"group\": \"monitoring.coreos.com\", \"resource\": \"prometheuses\", \"subresource\": \"api\", \"name\": \"k8s\"},",
+  "              \"get on prometheuses/api k8s (RoleBinding cmapi-reader-metrics-api of Role cluster-monitoring-metrics-api)\")",
+  "GRANT_CHECK = \"create localsubjectaccessreviews (Role and RoleBinding cmapi-reader-grant-check)\""
+ ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|738-738": [
+  "        # 6. capability"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|740-740": [
   "            client.list(\"Namespace\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|74-76": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|749-777": [
+  "",
+  "    @staticmethod",
+  "    def _usage_grants(client: KubeClient, policy: ClusterPolicy | None) -> list[str]:",
+  "        \"\"\"The findings of the reader's own grants for the cluster's Thanos Querier, [] when it holds them (#724).",
+  "",
+  "        Asked of the API server by a LocalSubjectAccessReview in openshift-monitoring, for the reader with its ServiceAccount",
+  "        groups and without system:authenticated, so only a grant to the reader or its ServiceAccount groups counts, never one",
+  "        to every user. The live query does not prove that: the Querier's kube-rbac-proxy reviews the token's own user, groups",
+  "        included. The Route is read only without a clusters.yaml thanosUrl (capacity/thanos.py). A cluster that serves no",
+  "        monitoring.coreos.com/v1 has no OpenShift monitoring, and one finding says so. A check that cannot be asked is a",
+  "        finding too: an unknown grant is not taken as held.\"\"\"",
+  "        try:",
+  "            if not client.served(\"monitoring.coreos.com/v1\"):",
+  "                return [USAGE_NO_MONITORING]",
+  "        except (KubeError, ClusterUnreachable, BadResponse) as exc:",
+  "            return [USAGE_UNCHECKED + str(exc)[:200]]",
+  "        reads = [QUERY_READ] if policy and policy.thanos_url else [ROUTE_READ, QUERY_READ]",
+  "        missing: list[str] = []",
+  "        try:",
+  "            for attributes, grant in reads:",
+  "                allowed = client.access_review(MONITORING_NAMESPACE, READER_IDENTITY, READER_GROUPS, attributes)",
+  "                if allowed is None:          # the authorizer failed to decide: not a missing grant",
+  "                    return [USAGE_UNCHECKED + \"the API server reported an authorization evaluation error\"]",
+  "                if not allowed:",
+  "                    missing.append(f\"{USAGE_FINDING}missing grant in {MONITORING_NAMESPACE}: {grant}\")",
+  "        except KubeError as exc:",
+  "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
+  "            return [USAGE_UNCHECKED + cause]",
+  "        except (ClusterUnreachable, BadResponse) as exc:"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|75-77": [
   "# The reader's groups as a ServiceAccount, without system:authenticated: a grant to every user (on CRC, another project's",
   "# ClusterRoleBinding of cluster-monitoring-view) is not cmapi's and must not hide a missing one of its own (#724).",
   "READER_GROUPS = [\"system:serviceaccounts\", \"system:serviceaccounts:cmapi-system\"]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|749-777": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|751-779": [
   "    def _usage_grants(client: KubeClient, policy: ClusterPolicy | None) -> list[str]:",
   "        \"\"\"The findings of the reader's own grants for the cluster's Thanos Querier, [] when it holds them (#724).",
   "",
@@ -1816,37 +1886,37 @@
   "            return [USAGE_UNCHECKED + str(exc)[:200]]",
   "        return missing"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|759-760": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|761-762": [
   "            if not client.served(\"monitoring.coreos.com/v1\"):",
   "                return [USAGE_NO_MONITORING]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|763-763": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|765-765": [
   "        reads = [QUERY_READ] if policy and policy.thanos_url else [ROUTE_READ, QUERY_READ]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|768-769": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|770-771": [
   "                if allowed is None:          # the authorizer failed to decide: not a missing grant",
   "                    return [USAGE_UNCHECKED + \"the API server reported an authorization evaluation error\"]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|771-771": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|773-773": [
   "                    missing.append(f\"{USAGE_FINDING}missing grant in {MONITORING_NAMESPACE}: {grant}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|772-774": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|774-776": [
   "        except KubeError as exc:",
   "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
   "            return [USAGE_UNCHECKED + cause]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|775-776": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|777-778": [
   "        except (ClusterUnreachable, BadResponse) as exc:",
   "            return [USAGE_UNCHECKED + str(exc)[:200]]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|79-79": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|80-80": [
   "USAGE_NO_MONITORING = USAGE_FINDING + \"the cluster serves no monitoring.coreos.com/v1, so it has no OpenShift monitoring\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|80-81": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|81-82": [
   "USAGE_FIX = (\"Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until \"",
   "             \"then its usage is unavailable.\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|906-912": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|908-914": [
   "    def probe(self, cluster_id: str) -> dict[str, Any]:",
   "        \"\"\"Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock.\"\"\"",
   "        with self._refresh_lock:",
@@ -2001,7 +2071,8 @@
   "[ \"$usage_check\" = \"connected \" ] || fail \"cmapi's import check of CRC is not connected without usage findings: $usage_check\"",
   "say \"cmapi's import check finds the reader's own usage grants on CRC: no usage finding\""
  ],
- "docs/21-usage-from-thanos.md|deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml|29-49": [
+ "docs/21-usage-from-thanos.md|deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml|29-57": [
+  "rules:",
   "  - apiGroups: [\"\"]",
   "    resources: [namespaces, resourcequotas, limitranges]",
   "    verbs: [get, list, watch]",
@@ -2014,15 +2085,22 @@
   "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
   "    resources: [serviceaccounts]",
   "    verbs: [list]",
-  "  - apiGroups: [rbac.authorization.k8s.io] # the same count of RoleBindings; list only, as the code never gets or watches them",
-  "    resources: [rolebindings]",
-  "    verbs: [list]",
+  "  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,",
+  "  # core/clients/access.py). List and watch only: the code never gets one.",
+  "  - apiGroups: [rbac.authorization.k8s.io]",
+  "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only",
+  "    resources: [securitycontextconstraints]",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only",
+  "    resources: [users, groups]",
+  "    verbs: [list, watch]",
   "  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)",
   "    resources: [policyreports, clusterpolicyreports]",
   "    verbs: [get, list, watch]",
   "  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)",
-  "    resources: [validatingpolicies]",
-  "    verbs: [get, list, watch]"
+  "    resources: [validatingpolicies]"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|113-127": [
   "apiVersion: rbac.authorization.k8s.io/v1",
