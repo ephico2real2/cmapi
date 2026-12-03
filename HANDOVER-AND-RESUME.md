@@ -1,10 +1,114 @@
 # cmapi: handover and resume
 
-**Resume here.** This top section is the current state, written by the coordinator on 2026-12-02 (updated 11:45Z by the documentation drafter, Sonnet 5.5, from `gh`, the review records and the owner's answers; the coordinator checks it). It supersedes
+**Resume here.** This top section is the current state, written on 2026-12-03 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## Resume here: 2026-12-02, 11:45Z
+## Resume here: 2026-12-03, 15:00Z
+
+The drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies, `workbench/decisions/2026-12-01-owner-answers.md` (decisions 13 to 22), `workbench/localci/` and `workbench/feature-push/RULES.md`. It supersedes the 2026-12-02 11:45Z section below. Every path under `workbench/` is `/Users/olasumbo/gitRepos/workbench/cmapi/`. Every number is from a PR, an issue or git; what could not be read is marked "not verified".
+
+### 1. Where it stands
+
+| Item | State |
+|---|---|
+| `main` | `b8228655` (PR #900, merged 2026-12-03T13:11:43Z). Since the last records PR (#862, merged 2026-12-02T12:10Z) **15 PRs** have merged (`git log 82d25b7f..origin/main --first-parent`); the list is in the tracker. Main needs **migrations 0013 to 0017** (0016 `recommendations_and_capacity_reports`, #910; 0017 `adoption_scans`, #900; `REQUIRED_REVISION` is `"0017"` in `cmapi/src/cmapi/core/db/__init__.py:87`) and the realm sync for the bot role. `contract/openapi.json` on main has 95 method and path pairs (counted by script; the merge commits of #900, #908 and #910 name 58, 62 and 64 on their own branches) |
+| CRC | Last recorded run is 48b on `0030e34` (2026-12-01). Not verified since. Nothing built after it has run on CRC |
+| Working mode | **Houston mayday** (owner, 2026-12-02: "We are almost out of token. Can we resume houston mayday"; decision 21). Codex builds and reviews (gpt-6.2-astra for complex work, sol for simple); Opus coordinates and runs what Codex's sandbox cannot (git, tests, CI, the database, the browser). Section 3 says how |
+| Stories | **8 of 17 closed** (unchanged): #13, #14, #17, #18, #19, #20, #21, #22. Open, with the PRs that were merged "Part of" them: #15 (#907), #23 (#906; #901 open), #24 (#906, #890), #25 (#908), #26 (#900), #27 (#910; #909 open), #28 (#902), #29 (#910). #16 has no PR today. **None may close without the owner's approval and a proof comment** (CLAUDE.md) |
+| Open PRs | **#901** (#23, section 2), **#909** (#27), **#922** (#150, #840), **#919** (#898), **#793** (an outside contributor's: do not run its code without the owner's say; `DIRTY` against main, last updated 2026-12-01) |
+| Open High defects | #764 (accepted lab risk), #770 (CRC router, Blocked), **#898** (the CRC deliverer cannot apply ServiceAccount grants; PR #919 closes it), **#926** (the `charts` CI job tests a PR's configuration with main's images; blocks #901). **#925 is closed** (fixed in #900) |
+| Open Medium defects | #882 and #917 (portal mutants whose text is stale; two issues for the same fault, not verified that they are one), #883 (479-P9-P11 timed out once in 90 throttled runs, not diagnosed), #889 (the approval turnaround KPI counts the wait for `:retry`), #891 (a cluster ID is checked at no entry point: 500), #895 (the CRC and kind baselines write no token-issuer import), #915 (`approver=me` cannot show what it left out), **#923** and **#924** (security follow-ups for after #901, Backlog). Closed today: #668 (PR #884), #851 (#857), #855 (#860), #858 and #861 (#863), #879 (#880) |
+| Work tags | The register's "must be 0" row is **9** on its regeneration of 2026-12-03T15:02Z. The nine open issues with no work tag: #882, #883, #889, #891, #895, #898, #915, #917, #926. The coordinator tags them (the drafter does not change GitHub) |
+| Reviewers | Houston mayday: Codex is reviewer 1 and reviewer 2 on most PRs; Fable is owed a review on each PR labelled `review:fable` ("Done in /houston-mayday ... awaits a Fable review"). **Only #900 carries that label on GitHub today** (read from `gh pr view`); the review records of #908 and #910 show a Fable patch, and #907's shows a reviewer-2 patch, not named: not verified |
+
+### 2. What is open, in order
+
+| PR | State on 2026-12-03 |
+|---|---|
+| **#901 (#23 ServiceAccounts)** | Head `e0458e95`, merged with main locally and pushed. CI run 47124249974: `charts` **fails** (step "The charts on kind, two instances"), cause **#926**: the job installs main's images with the PR's configuration, and main's code refuses `scc` in the approval rules (`approval-rules.yaml: ... unknown fact scc`, measured 2026-12-03 on the issue). `front-door` **fails** at the step "The pages through the front door, in a browser": `Swagger UI at 390 px, every operation open ... timed out after 300 s`, and the same at 1440 px (the job log, read 2026-12-03); every other front-door case passed. Cause filed as **#927** (High): the check opens all 102 operations under one 300 s limit. `service`: success. All the other jobs passed (api-contract, dependency-audit, images-pr x2, manifests, portal-mockup, portal-ui, reference-code, sdk). **A plugin collision with #908:** both register `metadata`. They were merged into one `metadata` plugin, as docs/02 line 198 says (one row: `GET, PATCH, PUT /namespaces/{ns}/metadata; GET, PATCH, PUT /namespaces/{ns}/serviceaccounts/{sa}/metadata`). The readers' verbs on roles are now get, list and watch, as #23 and #15 both need. #23's PR body says the CRC deliverer cannot apply these RoleBindings in apply mode until #898 lands (PR #919) |
+| **#909 (#27 reports and KPIs)** | Not landed. `CONFLICTING` with main. Its migration is `0016_component_samples_and_kpi_exports.py`; #910 took 0016 and #900 took 0017, so it must become **0018** (with `down_revision` 0017; `test_models_match_migrations.py` and docs/16's schema section are regenerated after the renumber). Its PR body says "renumbers to 0017 after #910": superseded by #900 |
+| **#922 (#150, #840 portal actions)** | Needs a **Codex review**. The Opus builder stopped midway. The PR body lists the five actions, the kebab menu (D5), the event labels (D6) and the rebuilt request's card; one `data-proposed="840"` marker stays, for #915 |
+| **#919 (#898 deliverer)** | Needs a review. It lets the apply-mode deliverer bind only the ClusterRoles of `access.yaml`'s allowlist, Roles of the namespace and `system:openshift:scc:<scc>` for allowlisted SCCs; `cluster-admin` stays refused. It touches RBAC and admission code, so CLAUDE.md's rule gives it both reviewers |
+| **#793** | An outside contributor's PR ("fix(git): skip commit statuses for state-only PR reads", for #775). No CI ran on it. Do not run its code without the owner's say |
+
+**#926 is the first step**, because it blocks #901. Codex astra is building its fix on the branch `fix/926-charts-pr-images` (no PR yet). The issue's design: on a PR, `images-pr` exports the two images it builds as an artifact; `charts` needs `images-pr`, downloads them and loads them into kind with `kind load image-archive`, with a tag that is not `latest` or `imagePullPolicy: IfNotPresent`; on a push to main the job keeps GHCR images by digest; `restore-test.sh` the same. Sources on the issue: Docker, "Share built image between jobs with GitHub Actions"; the kind quick start.
+
+### 3. Houston mayday: how a change lands
+
+Roles (the owner's memory notes and decision 21): Codex builds and reviews; Opus writes briefs, runs git, tests, CI, the database and the browser, arbitrates, and records. The landing tooling is in `workbench/localci/` (each file's header says what it does):
+
+| Script | What it does |
+|---|---|
+| `localci/land.sh <pr> <worktree> <database> [test files]` | Lands one PR after main moved: re-merge (`remerge.sh`); on hand-written conflicts, regenerate the contract and have Codex sol resolve them keeping both sides with the true operation count; re-merge again; merge on green CI |
+| `localci/remerge.sh <worktree> <database> [test files]` | Merges `origin/main` into a PR worktree. Generated files take main's side and are regenerated; any other conflict stops the script. Runs the standard tests, then commits and pushes. A merge left in progress by an earlier stopped run is finished locally first, so the pushed head always contains `origin/main` |
+| `localci/regen-and-test.sh <worktree> <database> <test file>...` | After a merge of main: regenerates the generated files with the repository's own steps, then runs the given test files one at a time under the load gate. The operation counts of docs/08 and the portal map are set from the contract; the portal map's list of unused operations still needs a hand or Codex |
+| `localci/run-pr.sh` | Local CI for one PR (owner, 2026-12-02: "use our local ci"). Clones the PR branch, moves the service job's PostgreSQL off the Mac's 55432 in the clone only, and runs the six jobs act can run here, one at a time under the load gate. `front-door`, `images`, `images-pr` and `manifests` need a container engine or an image build on the Mac, which the owner's rules forbid: they wait for GitHub |
+| `localci/ci-fails.sh` | Prints the failing lines of each failed job of a PR's newest `ci` run |
+| `merge-on-green.sh PR HEAD_SHA WORKTREE [SCRATCH...]` (one level up, `workbench/`) | Waits for every CI run on HEAD_SHA, re-runs failed jobs once, merges with `--match-head-commit`, and removes the worktree and scratch only when GitHub reports the PR as MERGED. A PR that conflicts with main (`DIRTY`) gets no pull-request CI, so it stops instead of waiting |
+
+Lessons of 2026-12-02 and 2026-12-03 (`feature-push/RULES.md`, its addenda):
+- **The load gate** (1-minute load under 16) opens intermittently. Never end a run because it is closed: wait with a background until-loop and continue on its notification; report only if 60 minutes pass with it never open.
+- **A GitHub Actions outage** (2026-12-02, from 17:03Z): do not wait on CI and do not re-trigger it (no empty commits, no close and reopen). Push the head, finish the rest, report "CI: not run", and the coordinator re-triggers CI once Actions works. PRs #902, #904, #900 and #880 had no run for their heads when their bodies were written; CI ran on each later (the check rollup of every merged PR below now shows only successes, 10 to 12, and one skipped job, from `gh`).
+- **Never `pgrep -f "<text>"` for text that is in the waiter's own command line** (2026-12-03): `while pgrep -f "land.sh 901"; do sleep 30; done` matches its own shell and never exits; two waiters hung two hours. Chain the steps in one background task (`a; b`), wait on a pid, or wait on a status that is not text of the waiter.
+- **Owner decision 22 (2026-12-03): "Use local ci if github ci slow."** Run every job local CI can run (`run-pr.sh`: api-contract, dependency-audit, reference-code, portal-mockup, service, portal-ui) and the `charts` job's static steps locally instead of waiting about 35 minutes for GitHub. The image jobs (`front-door`, `images`, `images-pr`, `charts` on kind) need images, which the Mac must not build: read their failed step from the GitHub API while the run is going, and their log when it ends.
+- A reviewer that cannot write to the repository returns the full fix and test; the coordinator lands it (CLAUDE.md). Codex's sandbox runs no tests: the Mac does.
+
+### 4. Owner decisions 13 to 22 (2026-12-02 and 2026-12-03)
+
+The full text is in `workbench/decisions/2026-12-01-owner-answers.md`. Decisions 1 to 12 are in the sections below and the tracker.
+
+| # | Decision, in one line |
+|---|---|
+| 13 | "Complete the whole app today": eight Opus 5.5 builders, one stream each (`sa` #23, `tok` #24, `read` #15, `nsres`, `cap` #27 and #29, `rep` #27, `core` #26, `helm` #28), briefs in `workbench/feature-push/`. Not doable today, and said so: the owner's approval of each story, the CRC walk and proofs, #92's load test at scale, #28's month of KPI data |
+| 14 | `serviceaccounts:token` (#24): the owner chose "Keep it for requesters". Reviewer 2's finding M1 (any requester can mint a token of any team's ServiceAccount in a managed namespace of its environment, with no approval) is a **residual risk the owner accepted**, bounded by the admission policy (declared ServiceAccounts only, at most 86400 s) and the audit record; revisit when team scopes exist |
+| 15 | Service accounts mockup round (#23, #24): approved as shown (a Service accounts card in the Quotas tab's namespace detail, regions marked `data-proposed`); D1 `grants` and `sccs` in the list items; D2 role or SCC is free text and the dry run refuses and names the allowed values; D3 token lifetime presets 10 min, 1 hour (default), 8 hours, 24 hours |
+| 16 | ServiceAccount role grants include `admin` (supersedes docs/05's block of `admin` only): the default allowlist is `view`, `edit`, `admin`; an `admin` grant needs one more approval; `cluster-admin` and any role with RBAC writes, escalate, bind, impersonate or SCC use stay refused. Recorded risk: an `admin` ServiceAccount can create Roles and RoleBindings in its namespace outside cmapi's Git |
+| 17 | ClusterRole grants stay namespace-scoped ("Ok. I like that"): a RoleBinding in the ServiceAccount's own namespace; no ClusterRoleBinding is offered |
+| 18 | Live reads (#15, PR #907): Argo CD Application messages stay in `GET .../sync` for `objects:read` (docs require the Argo CD versions that fixed GHSA-47g2-qmh2-749v); reporting live-only objects as drift is not built unless asked. Lows are on #914 (decided by the coordinator by precedent, not by the owner) |
+| 19 | Where `clusters.yaml` lives (#761): the owner chose "Instance config repo"; it stays instance configuration. The coordinator wrongly moved #761 to Backlog and retracted that the same day |
+| 20 | Adding a cluster is always a manual request: a branch, the stanza, a merge, `helm upgrade` or an Argo CD sync. `clusters:propose` is not built; **#761 is closed as not planned** (`state_reason: not_planned`, read from the API). `propose-registry` keeps refusing with the manual steps |
+| 21 | Houston mayday resumed (tokens low): all Claude agents stopped; Codex builds and reviews; the coordinator writes briefs and runs git and CI |
+| 22 | Local CI when GitHub CI is slow (2026-12-03): see section 3 |
+
+Decisions 11 (Codex astra builds the next batch of Low defects, a trial) and 12 (the portal actions mockup round: all five actions, Confirm prune only on apply-mode clusters, a confirmation on Retry, the typed namespace name only on Confirm prune, `data-proposed`) are dated 2026-12-02 and are not in the tracker's table of decisions 1 to 10; the tracker now lists them.
+
+### 5. Issues filed #911 to #926
+
+Read from `gh issue view`, 2026-12-03. Two of the numbers are pull requests, not issues: **#919** (the PR for #898) and **#922** (the PR for #150 and #840).
+
+| # | State | Severity | What |
+|---|---|---|---|
+| #911 | open, Backlog | low | Worker: an error text with a NUL or a lone surrogate defeats failure recording and its fallback |
+| #912 | open, Backlog | low | Charts and deploy tests: unhashed pip installs in the manifests job, tag-only operator images in kind prerequisites, the old archive never pruned after a restore |
+| #913 | open, Backlog | low | Gitea `list_branches` can skip a branch at a page boundary while cmapi deletes or pushes branches (same class as #868) |
+| #914 | open, Backlog | low | Kube client: `get_object` does not quote the name; drift says "match the plan" when it drifts; a short watch stream reconnects at once |
+| #915 | open, **no work tag** | medium | `approver=me` gives no way to show which pending requests are not the caller's, or why (#840's Approvals foot) |
+| #916 | open, Backlog | low | A rebuilt request's view does not carry the requester its commit names |
+| #917 | open, **no work tag** | medium | Portal mutants: nine mutants' text is not in their source exactly once, so `npm run test:mutants` stops before it builds |
+| #918 | open, Backlog | low | Deliverer admission policy: type-checking warnings on the four kinds that are not RoleBindings |
+| #919 | PR, open | | #898: the apply-mode deliverer may apply ServiceAccount grants, and nothing more |
+| #920 | open, Backlog | low | Portal build of the Service accounts card: map `managedBy` 'other' (the mockup's dataset says 'hand') |
+| #921 | open, Backlog | low | Namespace sub-resource Lows from PR #908's review |
+| #922 | PR, open | | #150 #840: the approved actions round in the portal |
+| #923 | open, Backlog | **medium** | ServiceAccount routes: apply the replay permission check and the unmapped-cluster read rule (as #908 does for namespaces). Security follow-up, after #901 |
+| #924 | open, Backlog | **medium** | Apply scope: only the kinds cmapi writes may be applied or pruned (Pod, PVC, PolicyReport in a folder pass today). Security follow-up, after #901 |
+| #925 | **closed** (completed, 2026-12-03T13:11:45Z) | high | PR #900: a cluster without Kyverno's policies API read state drift, not ok with hash unknown. Fixed in #900 (commit `79e39876`) |
+| #926 | open, **no work tag** | **high** | The `charts` CI job tests a PR's configuration with main's images. Codex astra builds the fix on `fix/926-charts-pr-images` |
+
+### 6. Next, in order
+
+a. **Finish #926.** Test it (the job itself on PR #901: red before, green after; plus a check that the charts job on a PR names the PR's images, not GHCR's), two reviewers (it is supply-chain and CI image code), then merge.
+b. **Fix #927** (front-door: Swagger UI with every operation open times out at 300 s with 102 operations; research the check's design first, prove it with a mutant). Then re-run #901's CI and land #901 with `localci/land.sh 901 <worktree> <database>`.
+c. **Renumber #909's migration to 0018**, regenerate `test_models_match_migrations.py` and docs/16's schema section, then land #909 (`land.sh`).
+d. **Codex reviews of #922 and #919**, then land each.
+e. **#923 and #924** (the security follow-ups, Medium), after #901.
+f. **The Fable reviews owed**, each PR labelled `review:fable` (today #900 only; the coordinator decides whether to label #902, #907, #908, #910 and #890 too: not verified that they were owed one).
+g. **Story closes need the owner's approval**, each with a proof comment; then the **CRC proofs** (run 49 and after). CRC needs a deploy with migrations 0013 to 0017 and the realm sync for the bot role, and the owner's **Actions: Read** on the `cmapi-git-bot` token (the standing item in the 2026-12-02 section below, still open).
+
+Also open from before: the owner's items of the 2026-12-02 section (the Secret `cmapi-git-webhook`, the bot-role rollout order, and the questions still unanswered), the batched Low issues, and the as-built list for the live Claude Docs (docs/01 and docs/02 exports were edited directly in #870 because the live docs refused this account's agent; their rendered pages are https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq and https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb, from #870's body).
+
+## Resume here: 2026-12-02, 11:45Z (superseded by the section above)
 
 The coordinator (Opus 5.5) wrote this section from `gh`, `git`, the review records and the owner's answers of 2026-12-01. It supersedes the 2026-11-25 00:55Z section below. Every path under `workbench/` is `/Users/olasumbo/gitRepos/workbench/cmapi/`.
 
