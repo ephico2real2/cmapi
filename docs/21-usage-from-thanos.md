@@ -115,9 +115,9 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
 
 | Rule | API group and resources | Verbs | Why cmapi needs it |
 |---|---|---|---|
-| 1 (`examples/baseline/cmapi-reader-rbac.yaml:24-26`) | core: `namespaces`, `nodes`, `resourcequotas`, `limitranges`, `serviceaccounts` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:513`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:740`). `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`). The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:758-768`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
-| 2 (`examples/baseline/cmapi-reader-rbac.yaml:27-29`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:328-334`) |
-| 3 (`examples/baseline/cmapi-reader-rbac.yaml:30-32`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | get, list, watch | The adoption plan lists a namespace's RoleBindings in the same count: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:758-768`). No code reads the other three today |
+| 1 (`examples/baseline/cmapi-reader-rbac.yaml:24-26`) | core: `namespaces`, `nodes`, `resourcequotas`, `limitranges`, `serviceaccounts` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:476`, `cmapi/src/cmapi/core/clients/kube.py:513`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:738`, `cmapi/src/cmapi/core/registry.py:740`). `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`). The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:783-793`, `cmapi/src/cmapi/core/pipeline.py:783-793`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
+| 2 (`examples/baseline/cmapi-reader-rbac.yaml:27-29`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:330-336`, `cmapi/src/cmapi/core/pipeline.py:330-336`) |
+| 3 (`examples/baseline/cmapi-reader-rbac.yaml:30-32`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | get, list, watch | The adoption plan lists a namespace's RoleBindings in the same count: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:783-793`, `cmapi/src/cmapi/core/pipeline.py:783-793`). No code reads the other three today |
 | 4 (`examples/baseline/cmapi-reader-rbac.yaml:33-35`) | `security.openshift.io`: `securitycontextconstraints` | get, list, watch | No code reads it today |
 | 5 (`examples/baseline/cmapi-reader-rbac.yaml:36-38`) | `user.openshift.io`: `users`, `groups`, `identities` | get, list, watch | The identity check reads `users/~`, which every authenticated user may read (`cmapi/src/cmapi/core/clients/kube.py:329-334`); no code lists the others today |
 | 6 (`examples/baseline/cmapi-reader-rbac.yaml:39-41`) | `quota.openshift.io`: `clusterresourcequotas` | get, list, watch | No code reads it today |
@@ -174,8 +174,8 @@ calls, and is not the baseline:
 ## Checked at onboarding
 
 With `usage.source: thanos`, the registry builds its import check with the usage grants on
-(`cmapi/src/cmapi/capacity/usage.py:307-327`, `cmapi/src/cmapi/core/registry.py:678`). After the six checks pass, the
-cluster's import check runs `ClusterRegistry._usage_grants` (`cmapi/src/cmapi/core/registry.py:751-779`):
+(`cmapi/src/cmapi/capacity/usage.py:413-433`, `cmapi/src/cmapi/capacity/usage.py:413-433`, `cmapi/src/cmapi/core/registry.py:676`, `cmapi/src/cmapi/core/registry.py:678`). After the six checks pass, the
+cluster's import check runs `ClusterRegistry._usage_grants` (`cmapi/src/cmapi/core/registry.py:749-777`, `cmapi/src/cmapi/core/registry.py:751-779`):
 
 1. **Discovery** of `monitoring.coreos.com/v1` (`cmapi/src/cmapi/core/clients/kube.py:367-379`).
 2. **One LocalSubjectAccessReview per grant**, in `openshift-monitoring`: `get` on the Route `thanos-querier` (skipped with a
@@ -199,22 +199,22 @@ The registry publishes a cluster's new client and the findings of its own check 
 a client whose grants were not yet checked (`cmapi/src/cmapi/core/registry.py:684-690`). The findings are redacted before
 they are kept. While any finding stands, `ThanosQuerier.query` refuses before it reads the Route or sends a request
 (`cmapi/src/cmapi/capacity/thanos.py:66-77`, `:94-98`). With `usage.source: none` (the default) the check is not made
-(`cmapi/src/cmapi/capacity/usage.py:323-324`).
+(`cmapi/src/cmapi/capacity/usage.py:429-430`).
 
 ## What it is used for
 
 - **A quota-change plan's "Live usage · last 14 days":** for the namespace, now, the 7-day average, the 14-day p95 and the
   14-day peak, for CPU and memory, with the coverage of the window (`cmapi/src/cmapi/capacity/usage.py:96-106`). The nine
-  queries of one answer run in parallel, within one 10-second deadline (`:213-230`). The figures feed the plan's verdicts
-  and the approval facts `usage` and `requestToPeakRatio` (`:340-369`). When Thanos cannot answer, the plan carries
+  queries of one answer run in parallel, within one 10-second deadline (`:266-283`). The figures feed the plan's verdicts
+  and the approval facts `usage` and `requestToPeakRatio` (`:446-475`). When Thanos cannot answer, the plan carries
   `usage: unavailable`, and the shipped approval rule adds the platform approver
   (`cmapi/tests/service/test_reader_thanos_grants_724.py:428-470`).
-- **A 10-minute cache.** An answer is cached per cluster and namespace for 600 seconds (`cmapi/src/cmapi/capacity/usage.py:49`, `:232-254`). An unavailable
+- **A 10-minute cache.** An answer is cached per cluster and namespace for 600 seconds (`cmapi/src/cmapi/capacity/usage.py:49`, `:285-307`). An unavailable
   answer is not cached, so the next plan asks again. **A cached answer is never served while a finding stands:**
-  `PromUsage` asks `ThanosQuerier.check_grants` first (`:240-243`, `cmapi/src/cmapi/capacity/thanos.py:56-64`). A dropped
+  `PromUsage` asks `ThanosQuerier.check_grants` first (`:293-296`, `cmapi/src/cmapi/capacity/thanos.py:56-64`). A dropped
   cluster, with no finding, still serves its cache.
 - **The daily usage sweep** reads the same source, every namespace of a cluster at one instant, in batches of eight, with a
-  120-second timeout per query (`cmapi/src/cmapi/capacity/usage.py:256-264`, `cmapi/src/cmapi/capacity/sweep.py:87`).
+  120-second timeout per query (`cmapi/src/cmapi/capacity/usage.py:334-342`, `cmapi/src/cmapi/capacity/sweep.py:92`).
 - **cluster-onboard's preflight** (#763) makes one instant query through the same `ThanosQuerier`: Prometheus's gauge
   `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in `openshift-monitoring`
   (`cmapi/src/cmapi/capacity/retention.py:29`). The shortest replica counts, 0 is no time limit, and under 15 days, or no
@@ -222,7 +222,7 @@ they are kept. While any finding stands, `ThanosQuerier.query` refuses before it
   the user-workload Prometheus and the Thanos Ruler, which CRC reported at 86400 seconds beside the platform's 1296000
   (`docs/reviews/2026-12-01-issue-763/README.md`, D1).
 - **A namespace create never queries Thanos.** Only a quota change on an existing namespace reads usage
-  (`cmapi/src/cmapi/core/pipeline.py:534-541`). A test creates a namespace on PostgreSQL with `usage.source: thanos` and both
+  (`cmapi/src/cmapi/core/pipeline.py:556-563`). A test creates a namespace on PostgreSQL with `usage.source: thanos` and both
   grants missing: it is auto-approved, reaches `synced`, and makes no monitoring call; the quota change after it plans with
   usage `unavailable` (`cmapi/tests/service/test_reader_thanos_grants_724.py:428-470`).
 
@@ -250,7 +250,7 @@ cluster, so for 4.18 the sources below are the evidence.
 
 - The hub must reach each cluster's router over HTTPS. Without that, use `thanosUrl`; otherwise the usage is unavailable.
 - With `usage.source: none`, the default, nothing is read: every plan says there is no usage, and why
-  (`cmapi/src/cmapi/capacity/usage.py:168-176`).
+  (`cmapi/src/cmapi/capacity/usage.py:217-225`).
 - Prometheus keeps 15 days by default, so a 14-day window is the longest that is safe (`docs/02-technical-design-v2.md`,
   "Capacity plugin (API side)", "Retention limit"). cluster-onboard's preflight refuses a cluster whose platform Prometheus keeps less (#763).
 

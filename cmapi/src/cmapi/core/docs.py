@@ -81,6 +81,9 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                  "existed. Place again."),
     "placement-mismatch": (422, "Placement pl-20261126-3f9a1c2e was made for another target: the placement's team is "
                                 "'billing', the create's 'payments'"),
+    "recommendation-not-found": (404, "No recommendation 5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a for payments-dev on CRC"),
+    "recommendation-not-open": (409, "Recommendation 5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a is superseded, not open"),
+    "recommendation-stale": (409, "The quota in Git is not the one the recommendation was made from: requests.cpu 8 now, 4 then"),
     "environment-not-served": (422, "qa is not served by the nonprod instance"),
     "cluster-not-writable": (422, "CRC is imported but has no clusters.yaml entry"),
     "plugin-disabled": (422, "The namespaces plugin takes no writes in dev on the nonprod instance: plugins.yaml disables it there"),
@@ -1065,13 +1068,13 @@ def _document_retry_after(spec: dict[str, Any]) -> None:
 
 
 # The five writes whose route requires If-Match (plugins/namespaces/router.py): the change, the delete and the three
-# expiry writes. A create takes none.
+# expiry writes. Recommendation apply (#29) opens the same namespace change through the pipeline. A create takes none.
 IF_MATCH_OPERATIONS = frozenset({"namespaces_update_namespace", "namespaces_delete_namespace", "namespaces_extend",
-                                 "namespaces_set_expiry", "namespaces_make_permanent"})
+                                 "namespaces_set_expiry", "namespaces_make_permanent", "capacity_apply_recommendation"})
 
 
 def _document_if_match_required(spec: dict[str, Any]) -> None:
-    """If-Match is required on the five writes of IF_MATCH_OPERATIONS (#586). The runtime parameter keeps
+    """If-Match is required on the writes of IF_MATCH_OPERATIONS (#586, #29). The runtime parameter keeps
     `Header(default=None)` (routers/__init__.py, if_match), so that a namespace missing from Git answers 404 before 428, as
     RFC 9110 section 13.2.1 orders a precondition after the resource; FastAPI's own check of a required header would answer
     422 before the route runs. So only the document says what the route enforces, and a generated client cannot leave it

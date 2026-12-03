@@ -510,6 +510,9 @@ def test_config(tmp_path_factory) -> Path:
     (d / "capacity.yaml").write_text("overcommit:\n  dev: {cpu: 2.0, memory: 1.25}\n  rnd: {cpu: 2.0, memory: 1.25}\n"
                                      "targets:\n  dev: {commitment: {warn: 0.85, critical: 0.95}}\n  rnd: {commitment: {warn: 0.85, critical: 0.95}}\n")
     (d / "integrations.yaml").write_text("delivery:\n  mode: apply\n  syncTimeout: 30s\nsyncSignal:\n  default: poll\n  pollInterval: 1s\n")
+    # No shadow period on the suite's instance, so the tests of the verdicts read them from the first sweep as before #27; the
+    # shadow period (30 days by default, docs/03) has its own tests in test_capacity_analysis_27_29.py.
+    (d / "analysis.yaml").write_text("shadowDays: 0\n")
     return d
 
 
@@ -528,7 +531,7 @@ def fresh_db(database: Database) -> Database:
         # The usage tables of #310, the operations tables of #26 and the Git webhook's deliveries of #783 are truncated where the
         # migrations made them: a run of an older src (the before-run of a fix) migrates to its own head, without them.
         usage = [t for t in ("analysis_sweeps", "namespace_verdicts", "capacity_snapshots", "capacity_reservations",
-                             "operation_steps", "operations", "webhook_deliveries")
+                             "operation_steps", "operations", "webhook_deliveries", "recommendations", "capacity_reports")
                  if c.execute(text("SELECT to_regclass(:t)"), {"t": t}).scalar() is not None]
         c.execute(text("TRUNCATE change_requests, request_events, approvals, jobs, audit_events, admin_switches, "
                        "approval_notifications, expiration_notices, policy_rejections"

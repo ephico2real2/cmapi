@@ -15,11 +15,12 @@ never the sum"), scoped quotas left out ("It is reported separately and left out
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import Session
 
 from cmapi.capacity.thanos import MetricsUnavailable
@@ -71,6 +72,10 @@ class ClusterSweep:
     status: str                         # complete or failed
     detail: str | None
     verdicts: dict[str, list[Verdict]]  # namespace -> its verdicts
+    environment: str = ""
+    # What the verdicts were judged from, kept for the recommendations that follow them (capacity/recommend.py).
+    usage: dict[str, NamespaceUsage] = field(default_factory=dict)
+    inputs: dict[str, tuple[dict[str, float | None], dict[str, float | None]]] = field(default_factory=dict)
 
 
 def sweep_cluster(st: ClusterState, usage: UsageSource, analysis: AnalysisSettings, at: datetime) -> ClusterSweep | None:
@@ -90,16 +95,25 @@ def sweep_cluster(st: ClusterState, usage: UsageSource, analysis: AnalysisSettin
         failed = NamespaceUsage("insufficient-data", f"The usage sweep of {at:%Y-%m-%d} could not read Thanos: {detail}", None,
                                 evaluated_at=at)
         measured = {ns: failed for ns in namespaces}
-    verdicts = {}
+    verdicts, used = {}, {}
     for ns, (requests, quotas) in namespaces.items():
         u = measured.get(ns) or NamespaceUsage("insufficient-data", NO_SAMPLE, None, evaluated_at=at)
         verdicts[ns] = judge(env, t, u, requests, quotas)
-    return ClusterSweep(st.cluster_id, at.date(), at, status, detail, verdicts)
+        used[ns] = u
+    return ClusterSweep(st.cluster_id, at.date(), at, status, detail, verdicts, env, used, namespaces)
 
 
 class VerdictRepo:
     def __init__(self, session: Session):
         self.s = session
+
+    def lock_cluster(self, cluster_id: str) -> None:
+        """One sweep of a cluster at a time, until this transaction ends. The recurring job and a `sweeps:run` job are two
+        jobs, so two workers can run them together: both would replace the day's verdicts and remake the recommendations.
+        The second waits here, and then reads what the first stored. An advisory lock of its own name, as
+        ReservationRepo.lock_cluster takes for the capacity check."""
+        digest = hashlib.sha256(f"cmapi-usage-sweep:{cluster_id}".encode()).digest()
+        self.s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int.from_bytes(digest[:8], "big", signed=True)})
 
     def store(self, sweep: ClusterSweep) -> None:
         """The day's sweep of one cluster, replacing any earlier sweep of the same day (a rerun)."""
@@ -120,6 +134,31 @@ class VerdictRepo:
         self.s.execute(delete(AnalysisSweepRow).where(AnalysisSweepRow.day < cutoff))
         return removed
 
+    def first_days(self) -> dict[str, date]:
+        """Each cluster's first stored sweep day: the start of its shadow period."""
+        return dict(self.s.execute(select(AnalysisSweepRow.cluster_id, func.min(AnalysisSweepRow.day))
+                                   .group_by(AnalysisSweepRow.cluster_id)).all())
+
+    def last_evaluated(self) -> dict[str, datetime]:
+        """Each cluster's newest sweep instant, whatever its status: what `due` reads."""
+        return dict(self.s.execute(select(AnalysisSweepRow.cluster_id, func.max(AnalysisSweepRow.evaluated_at))
+                                   .group_by(AnalysisSweepRow.cluster_id)).all())
+
+    def latest_sweep(self, cluster_id: str) -> AnalysisSweepRow | None:
+        return self.s.scalars(select(AnalysisSweepRow).where(AnalysisSweepRow.cluster_id == cluster_id)
+                              .order_by(AnalysisSweepRow.day.desc()).limit(1)).first()
+
+    def of_day(self, cluster_id: str, day: date, namespace: str | None = None) -> dict[str, list[Verdict]]:
+        """The verdicts of one cluster's sweep of `day`, by namespace."""
+        q = select(NamespaceVerdictRow).where(NamespaceVerdictRow.cluster_id == cluster_id, NamespaceVerdictRow.day == day)
+        if namespace is not None:
+            q = q.where(NamespaceVerdictRow.namespace == namespace)
+        out: dict[str, list[Verdict]] = {}
+        for r in self.s.scalars(q.order_by(NamespaceVerdictRow.namespace, NamespaceVerdictRow.resource,
+                                           NamespaceVerdictRow.verdict)):
+            out.setdefault(r.namespace, []).append(_verdict(r))
+        return out
+
     def latest(self) -> dict[tuple[str, str], tuple[date, list[Verdict]]]:
         """The verdicts of each cluster's latest sweep, by (cluster, namespace), with the sweep's day: one query."""
         last = (select(AnalysisSweepRow.cluster_id, func.max(AnalysisSweepRow.day).label("day"))
@@ -128,18 +167,23 @@ class VerdictRepo:
             last, (NamespaceVerdictRow.cluster_id == last.c.cluster_id) & (NamespaceVerdictRow.day == last.c.day))).scalars()
         out: dict[tuple[str, str], tuple[date, list[Verdict]]] = {}
         for r in rows:
-            evidence = dict(r.evidence)
-            reason = str(evidence.pop("reason", ""))
-            kind = r.kind if r.kind in ("ok", "info", "waste", "risk") else KINDS.get(r.verdict, "info")
-            out.setdefault((r.cluster_id, r.namespace), (r.day, []))[1].append(
-                Verdict(r.resource, r.verdict, kind, reason, evidence))   # type: ignore[arg-type]
+            out.setdefault((r.cluster_id, r.namespace), (r.day, []))[1].append(_verdict(r))
         return out
 
 
+def _verdict(r: NamespaceVerdictRow) -> Verdict:
+    evidence = dict(r.evidence)
+    reason = str(evidence.pop("reason", ""))
+    kind = r.kind if r.kind in ("ok", "info", "waste", "risk") else KINDS.get(r.verdict, "info")
+    return Verdict(r.resource, r.verdict, kind, reason, evidence)      # type: ignore[arg-type]
+
+
 def run_sweep(clusters: Iterable[ClusterState], usage: UsageSource, analysis: AnalysisSettings, session: Session,
-              now: datetime | None = None) -> list[ClusterSweep]:
+              now: datetime | None = None,
+              after: Callable[[Session, ClusterSweep, ClusterState], None] | None = None) -> list[ClusterSweep]:
     """One sweep of every given cluster, one at a time, each at its own single instant. The retention is the job's
-    (jobs/usage_sweep.py), so it runs with no usage source too."""
+    (jobs/usage_sweep.py), so it runs with no usage source too. `after` runs on each stored sweep in the same transaction:
+    the recommendations that follow its verdicts (capacity/advice.py)."""
     done = []
     for st in clusters:
         at = now or datetime.now(timezone.utc)
@@ -147,20 +191,61 @@ def run_sweep(clusters: Iterable[ClusterState], usage: UsageSource, analysis: An
         if sweep is None:
             continue
         VerdictRepo(session).store(sweep)
+        if after is not None:
+            after(session, sweep, st)
         done.append(sweep)
     return done
 
 
-def row_verdict(stored: tuple[date, list[Verdict]] | None, configured: bool) -> dict[str, Any]:
+# --------------------------------------------------------------------------- when each cluster is swept, and who sees it
+
+DUE_GAP = timedelta(hours=20)           # a cluster swept less than this long ago is not due again: one sweep a local day
+
+
+def due(st: ClusterState, analysis: AnalysisSettings, last: datetime | None, now: datetime) -> bool:
+    """Whether the recurring sweep takes this cluster now (docs/03, "Running the sweep": "Off-peak in each cluster's region").
+    It is due in the hour of analysis.yaml `offPeak.hour` in its region's time zone, or at any hour when its last sweep is
+    over a day and a half old: a worker that was down at the off-peak hour sweeps late rather than skip a day."""
+    if last is not None and now - last < DUE_GAP:
+        return False
+    region = (st.policy.labels or {}).get("region") if st.policy else None   # a clusters.yaml label (#264)
+    if now.astimezone(analysis.zone_of(region)).hour == analysis.off_peak_hour:
+        return True
+    return last is None or now - last >= timedelta(hours=36)
+
+
+def shadow_until(first_day: date | None, shadow_days: int, today: date | None = None) -> date | None:
+    """docs/03, "Proving it is accurate": "Shadow period: verdicts and recommendations run for 30 days before teams see
+    them, and platform leads review the top 20 by freed capacity." The period starts at the cluster's first stored sweep;
+    None when it is over, or when no sweep was stored yet (there is nothing to hide)."""
+    if first_day is None or shadow_days == 0:
+        return None
+    end = first_day + timedelta(days=shadow_days)
+    return end if (today or datetime.now(timezone.utc).date()) < end else None
+
+
+LEAD_PERMISSION = "reports:read"        # the platform leads of docs/03's shadow period: cmapi-operator and cmapi-admin (docs/14)
+
+
+def shadow_reason(until: date) -> str:
+    return (f"This cluster's usage verdicts are in their shadow period until {until.isoformat()}: platform leads review "
+            "them before teams see them (docs/03).")
+
+
+def row_verdict(stored: tuple[date, list[Verdict]] | None, configured: bool,
+                hidden_until: date | None = None) -> dict[str, Any]:
     """The verdict fields of one GET /api/v1/quotas row, from its stored verdicts: the headline, the resources it holds for,
     the sentence that says why, and the sweep's day. With none stored, or with no usage source (whatever an earlier source
-    stored), insufficient-data that says why: docs/18, `usage.source` none, "every Quotas row says insufficient data"."""
-    if not configured or stored is None:
+    stored), insufficient-data that says why: docs/18, `usage.source` none, "every Quotas row says insufficient data".
+    `hidden_until`: the cluster is in its shadow period and the caller is not a platform lead, so the verdict is not shown
+    and `verdictShadowUntil` says until when."""
+    if not configured or stored is None or hidden_until is not None:
         from cmapi.capacity.usage import NOT_CONFIGURED
-        reason = NOT_CONFIGURED if not configured else "No usage sweep has judged this namespace yet; the sweep runs once a day."
+        reason = (NOT_CONFIGURED if not configured else shadow_reason(hidden_until) if hidden_until is not None
+                  else "No usage sweep has judged this namespace yet; the sweep runs once a day.")
         return {"verdict": "insufficient-data", "verdictKind": "info", "verdictResources": [], "verdictReason": reason,
-                "verdictDay": None}
+                "verdictDay": None, "verdictShadowUntil": hidden_until.isoformat() if hidden_until and configured else None}
     day, verdicts = stored
     h: Headline = headline(verdicts)
     return {"verdict": h.verdict, "verdictKind": h.kind, "verdictResources": list(h.resources), "verdictReason": h.reason,
-            "verdictDay": day.isoformat()}
+            "verdictDay": day.isoformat(), "verdictShadowUntil": None}

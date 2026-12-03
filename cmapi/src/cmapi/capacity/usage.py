@@ -106,6 +106,31 @@ def usage_queries(sel: str) -> dict[str, str]:
     return out
 
 
+# docs/03, "Queries": "Requests and limits now | sum by (namespace, resource) (kube_pod_container_resource_requests (or
+# ..._limits){resource=~"cpu|memory"} * on (namespace, pod) group_left() max by (namespace, pod) (kube_pod_status_phase{phase=~
+# "Pending|Running"} == 1)), as an instant query".
+LIVE_PODS = 'max by (namespace, pod) (kube_pod_status_phase{{phase=~"Pending|Running"{sel}}} == 1)'
+REQUESTED = ('sum by (namespace, resource) (kube_pod_container_resource_{kind}{{resource=~"cpu|memory"{sel}}}'
+             ' * on (namespace, pod) group_left() ' + LIVE_PODS + ')')
+WINDOWS = {"1d": 1, "7d": 7, "14d": 14}         # docs/02: `window: Literal["1d", "7d", "14d"] = "14d"`
+
+
+def window_queries(sel: str, window: str) -> dict[str, str]:
+    """GET .../namespaces/{ns}/usage (docs/03: "Live usage, requests, limits and coverage"): now, and the mean, p95 and peak
+    over the window, of CPU and memory; the window's coverage; the requests and limits of the live pods now."""
+    out: dict[str, str] = {}
+    for r, expr in (("cpu", CPU), ("memory", MEMORY)):
+        e = expr.format(sel=sel)
+        out[f"{r}.now"] = e
+        out[f"{r}.mean"] = f"avg_over_time(({e})[{window}:5m])"
+        out[f"{r}.p95"] = f"quantile_over_time(0.95, ({e})[{window}:5m])"
+        out[f"{r}.peak"] = f"max_over_time(({e})[{window}:5m])"
+    out["coverage"] = f"count_over_time(({RUNNING.format(sel=sel)})[{window}:5m])"
+    for kind in ("requests", "limits"):
+        out[f"pods.{kind}"] = REQUESTED.format(kind=kind, sel=sel)
+    return out
+
+
 def sweep_queries(idle_days: int, ceiling: float) -> dict[str, str]:
     """The sweep's queries over every namespace of a cluster: the usage figures, the p95 over the idle period when it is
     shorter than the window, and requests ÷ quota over the window (its hourly p95, the share of hours at or above the
@@ -156,6 +181,28 @@ class NamespaceUsage:
         return self.cpu if resource == "cpu" else self.memory
 
 
+@dataclass(frozen=True)
+class WindowFigures:
+    """One resource over a window: CPU in cores, memory in bytes. None where Thanos had no sample."""
+    now: float | None
+    mean: float | None
+    p95: float | None
+    peak: float | None
+    requested: float | None                         # the live pods' requests now
+    limits: float | None                            # the live pods' limits now
+
+
+@dataclass(frozen=True)
+class WindowUsage:
+    state: State
+    reason: str | None
+    window: str
+    coverage: float | None                          # steps with a running-pod sample ÷ the window's five-minute steps
+    cpu: WindowFigures | None = None
+    memory: WindowFigures | None = None
+    evaluated_at: datetime | None = None
+
+
 @runtime_checkable
 class UsageSource(Protocol):
     configured: bool
@@ -163,6 +210,8 @@ class UsageSource(Protocol):
     def namespace(self, cluster_id: str, namespace: str) -> NamespaceUsage: ...
 
     def cluster(self, cluster_id: str, *, idle_days: int, ceiling: float, at: datetime) -> dict[str, NamespaceUsage]: ...
+
+    def window(self, cluster_id: str, namespace: str, window: str) -> WindowUsage: ...
 
 
 NOT_CONFIGURED = "No usage source is configured on this instance (capacity.yaml usage.source is none), so there is no 14-day usage."
@@ -177,6 +226,9 @@ class NoUsage:
 
     def cluster(self, cluster_id: str, *, idle_days: int, ceiling: float, at: datetime) -> dict[str, NamespaceUsage]:
         return {}
+
+    def window(self, cluster_id: str, namespace: str, window: str) -> WindowUsage:
+        return WindowUsage("insufficient-data", NOT_CONFIGURED, window, None)
 
 
 def _judge_coverage(coverage: float | None, cpu: Figures, memory: Figures) -> tuple[State, str | None]:
@@ -208,6 +260,7 @@ class PromUsage:
         self.check_cached = check_cached
         self.sweep_metrics = sweep_metrics or metrics
         self._cache: dict[tuple[str, str], tuple[float, NamespaceUsage]] = {}
+        self._windows: dict[tuple[str, str, str], tuple[float, WindowUsage]] = {}
         self._lock = threading.Lock()
 
     @staticmethod
@@ -251,6 +304,31 @@ class PromUsage:
             # Expired answers go as a new one comes in, so the cache holds at most the namespaces planned in 10 minutes.
             self._cache = {k: v for k, v in self._cache.items() if started - v[0] < self.cache_seconds}
             self._cache[(cluster_id, namespace)] = (started, result)
+        return result
+
+    def window(self, cluster_id: str, namespace: str, window: str) -> WindowUsage:
+        """One namespace over `window` (1d, 7d or 14d), read live and cached 10 minutes per window, as `namespace` is. A
+        Thanos that does not answer is `unavailable`, not cached; a namespace with too few samples is insufficient-data."""
+        if window not in WINDOWS:
+            raise ValueError(f"window is one of {list(WINDOWS)}")
+        started = time.monotonic()
+        key = (cluster_id, namespace, window)
+        with self._lock:
+            hit = self._windows.get(key)
+        at = datetime.fromtimestamp(self.clock(), timezone.utc)
+        try:
+            if hit and started - hit[0] < self.cache_seconds:
+                if self.check_cached is not None:
+                    self.check_cached(cluster_id)
+                return hit[1]
+            answers = self._run(self.metrics, cluster_id, window_queries(selector(namespace), window), at,
+                                LIVE_TIMEOUT_SECONDS)
+        except MetricsUnavailable as exc:
+            return WindowUsage("unavailable", f"Thanos did not answer: {exc}", window, None, evaluated_at=at)
+        result = _assemble_window(answers, namespace, window, at)
+        with self._lock:
+            self._windows = {k: v for k, v in self._windows.items() if started - v[0] < self.cache_seconds}
+            self._windows[key] = (started, result)
         return result
 
     def cluster(self, cluster_id: str, *, idle_days: int, ceiling: float, at: datetime) -> dict[str, NamespaceUsage]:
@@ -299,6 +377,34 @@ def _assemble(answers: Mapping[str, list[dict[str, Any]]], at: datetime) -> dict
         history = {r: QuotaHistory(q.get("p95"), q.get("hoursAtCeiling"), q.get("peak")) for r, q in quota.get(ns, {}).items()}
         out[ns] = NamespaceUsage(state, reason, coverage, figs["cpu"], figs["memory"], history, at)
     return out
+
+
+def _assemble_window(answers: Mapping[str, list[dict[str, Any]]], namespace: str, window: str, at: datetime) -> WindowUsage:
+    values = {name: _by_namespace(series).get(namespace) for name, series in answers.items() if not name.startswith("pods.")}
+    pods: dict[str, dict[str, float | None]] = {}
+    for kind in ("requests", "limits"):
+        for series in answers.get(f"pods.{kind}", []):
+            m = series.get("metric") or {}
+            if m.get("namespace") == namespace and m.get("resource") in RESOURCES:
+                pods.setdefault(m["resource"], {})[kind] = sample(series)
+    expected = WINDOWS[window] * 24 * 12
+    steps = values.get("coverage")
+    coverage = None if steps is None else min(1.0, steps / expected)
+    figs = {r: WindowFigures(values.get(f"{r}.now"), values.get(f"{r}.mean"), values.get(f"{r}.p95"), values.get(f"{r}.peak"),
+                             pods.get(r, {}).get("requests"), pods.get(r, {}).get("limits")) for r in RESOURCES}
+    if coverage is None:
+        return WindowUsage("insufficient-data", f"Thanos has no running-pod sample of this namespace in the last {window}.",
+                           window, None, evaluated_at=at)
+    if coverage < MIN_COVERAGE:
+        percent = f"{coverage * 100:.2f}".rstrip("0").rstrip(".")
+        return WindowUsage("insufficient-data", (f"Pods were seen in {percent}% of the {window} window's {expected:,} "
+                                                 f"five-minute steps; {MIN_COVERAGE:.0%} are needed."),
+                           window, coverage, evaluated_at=at)
+    missing = [n for r, n in (("cpu", "CPU"), ("memory", "memory")) if figs[r].p95 is None or figs[r].peak is None]
+    if missing:
+        return WindowUsage("insufficient-data", f"Thanos has no {' or '.join(missing)} usage sample of this namespace in the "
+                                                f"last {window}.", window, coverage, evaluated_at=at)
+    return WindowUsage("ok", None, window, coverage, figs["cpu"], figs["memory"], at)
 
 
 SOURCES = ("none", "thanos")
