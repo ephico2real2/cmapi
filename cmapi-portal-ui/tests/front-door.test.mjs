@@ -35,10 +35,9 @@ assert.ok(STATIC && existsSync(join(STATIC, "swagger-ui", "swagger-ui-bundle.js"
 assert.ok(existsSync(join(app, "dist", "index.html")), "run npm run build first");
 const MOCKUP_HOST = "cmapi-mockup.test";
 const CHECK_TIMEOUT_MS = 60_000;
-// Swagger UI with each of its 40 operations open: Chromium took 85 s to render them on a loaded Mac (#556).
-const OPEN_DOCS_TIMEOUT_MS = 300_000;
-// The wait for every Extensions table ends a minute before the check's own limit, so its error, not the limit's, is shown.
-const OPEN_DOCS_WAIT_MS = OPEN_DOCS_TIMEOUT_MS - 60_000;
+// The limit of one tag of Swagger UI opened, checked and closed (#927). Swagger UI resolves each operation it opens against the
+// whole contract, which took 2.5 to 4 s an operation on a loaded Mac and 2.6 s in CI, so the limit follows the tag's operations.
+const tagStepMs = (operations) => 30_000 + 15_000 * operations;
 
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 async function waitPort(port, what, child) {
@@ -121,12 +120,28 @@ try {
     }
   }
 
+  /**
+   * Polls `fn` in the page until it returns true, or fails at `deadline` with the last thing it returned. Each poll is a
+   * page.evaluate, not page.waitForFunction (#561): Playwright 1.64.1 runs a string predicate with eval() on each poll; the
+   * first poll runs inside the DevTools call, which CSP exempts, but the later ones run from a timer in the page, and the
+   * docs' CSP (no 'unsafe-eval') refuses them. Each page.evaluate is a DevTools call.
+   */
+  async function until(p, what, fn, arg, deadline) {
+    let state;
+    while ((state = await p.evaluate(fn, arg)) !== true) {
+      if (Date.now() > deadline) throw new Error(`${what}: ${state}`);
+      await sleep(100);
+    }
+  }
+
+  /** Runs one check under its time limit; `fn` may return a note for the ok line, which also gives the time taken. */
   async function check(name, fn, timeoutMs = CHECK_TIMEOUT_MS) {
     let timeout;
     const timer = new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error(`timed out after ${timeoutMs / 1000} s`)), timeoutMs); });
+    const started = Date.now();
     try {
-      await Promise.race([fn(), timer]);
-      console.log(`  ok   ${name}`);
+      const note = await Promise.race([fn(), timer]);
+      console.log(`  ok   ${name} (${((Date.now() - started) / 1000).toFixed(1)} s of ${timeoutMs / 1000} s${note ? `; ${note}` : ""})`);
     } catch (e) {
       failed++;
       console.log(`  FAIL ${name}: ${e.message}`);
@@ -163,64 +178,115 @@ try {
 
   // #556: Swagger UI 5.34.1 shows each x- field of an operation in its Extensions table as one JSON string, and without
   // cmapi's stylesheet (/docs/swagger.css) the x-codeSamples value made the table wider than a 390 px page, which then
-  // scrolled sideways; so did the Responses table of two operations (#558). With every operation open, the page must be
-  // no wider than the window; whatever passes its right edge must be in a box that scrolls sideways, with no box between
-  // that cuts it off, and that box must end inside the window; and each x- value of the contract must be on the page
-  // whole, wrapped inside the page's width. Rendering 40 open operations takes Chromium a while.
+  // scrolled sideways; so did the Responses table of two operations (#558). With each operation open, the page must be no
+  // wider than the window; whatever passes its right edge must be in a box that scrolls sideways, with no box between that
+  // cuts it off, and that box must end inside the window; and each x- value of the contract must be on the page whole,
+  // wrapped inside the page's width.
+  //
+  // #927: the operations are opened one tag at a time, and each tag is checked and closed before the next, each step under a
+  // limit that follows its operations. With every operation open at once, one fixed limit was passed as the contract grew (108
+  // operations: past 300 s in CI): Swagger UI resolves each opened operation against the whole OpenAPI 3.1 document
+  // (swagger-client's resolveSubtree), so the time grows with the operations and with the document. Swagger UI also renders
+  // only the rows near the window once its list of tags and open tags' operations reaches 150 (VIRTUALIZE_OPERATIONS_THRESHOLD,
+  // src/core/utils/virtualization.ts); with the other tags closed, the list holds the tags and one tag's operations. An open
+  // operation is a block in the page's flow, so its width does not depend on which others are open, and the page stays
+  // taller than the window, so the window keeps its width. Each part of the page with every operation open is checked in a step.
   const contract = JSON.parse(readFileSync(join(repo, "cmapi/contract/openapi.json"), "utf8"));
-  const contractRows = Object.values(contract.paths).flatMap((ops) => Object.values(ops))
-    .flatMap((op) => Object.entries(op).filter(([k]) => k.startsWith("x-")).map(([k, v]) => `${k} ${JSON.stringify(v)}`)).sort();
+  // Swagger UI's groups (operationsWithTags, src/core/plugins/spec/selectors.js): each tag the contract declares, then each tag
+  // of each operation, and "default" for an operation with none. An operation is listed under each of its tags.
+  const tagged = new Map((contract.tags ?? []).map((t) => [t.name, []]));
+  for (const item of Object.values(contract.paths)) {
+    for (const op of ["get", "put", "post", "delete", "options", "head", "patch", "trace"].flatMap((m) => item[m] ?? [])) {
+      for (const tag of new Set(op.tags?.length ? op.tags : ["default"])) tagged.set(tag, [...(tagged.get(tag) ?? []), op]);
+    }
+  }
+  const xRows = (op) => Object.entries(op).filter(([k]) => k.startsWith("x-")).map(([k, v]) => `${k} ${JSON.stringify(v)}`);
+  const contractRows = [...tagged.values()].flat().flatMap(xRows).sort();
   for (const width of [390, 1440]) {
-    await check(`Swagger UI at ${width} px, every operation open: no sideways scroll, each x- value shown whole`, async () => {
+    await check(`Swagger UI at ${width} px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole`, async () => {
       const { context, p, violations } = await page({ viewport: { width, height: 900 } });
       try {
         await p.goto(`${origin}/docs`);
         await shows(p, ".opblock", violations);
-        const operations = await p.locator(".opblock").count();
-        // All the toggles in one step in the page: Playwright's own click waits on each, too slow for 40 operations.
-        await p.evaluate(() => document.querySelectorAll(".opblock-summary-control").forEach((b) => b.click()));
-        // Polled from Node with page.evaluate, not page.waitForFunction (#561). Playwright 1.64.1 runs a string predicate with
-        // eval() on each poll; the first poll runs inside the DevTools call, which CSP exempts, but the later ones run from a
-        // timer in the page, and the docs' CSP (no 'unsafe-eval') refuses them. Each page.evaluate is a DevTools call.
-        const extensionsShown = () => [...document.querySelectorAll(".opblock-section-header h4")].filter((h) => h.textContent === "Extensions").length;
-        const deadline = Date.now() + OPEN_DOCS_WAIT_MS;
-        let shown;
-        while ((shown = await p.evaluate(extensionsShown)) < operations) {
-          if (Date.now() > deadline) throw new Error(`${shown} of ${operations} Extensions tables shown after ${OPEN_DOCS_WAIT_MS / 1000} s`);
-          await sleep(1000);
+        // Every tag closed. A list past 150 rows renders more of its tags as it shortens, so each poll clicks the open tags it
+        // finds; a click before React has rendered the last one sets the same state again.
+        await until(p, "every tag closed", () => {
+          const open = [...document.querySelectorAll("h3.opblock-tag[data-is-open=true]")];
+          open.forEach((h) => h.click());
+          const listed = document.querySelectorAll(".opblock").length;
+          return (open.length + listed === 0 && !document.querySelector(".operations-virtual")) || `${open.length} tags open, ${listed} operations listed`;
+        }, null, Date.now() + CHECK_TIMEOUT_MS);
+        const tags = await p.evaluate(() => [...document.querySelectorAll("h3.opblock-tag")].map((h) => h.dataset.tag));
+        assert.deepEqual([...tags].sort(), [...tagged.keys()].sort(), "Swagger UI lists each tag of the contract");
+        const rows = [];
+        let slowest = { tag: "", ms: 0, limit: 0 };
+        for (const tag of tags) {
+          const where = `${width} px, tag ${tag}`;
+          const operations = tagged.get(tag).length;
+          const extensions = tagged.get(tag).filter((op) => xRows(op).length).length;
+          const started = Date.now();
+          const limit = tagStepMs(operations);
+          const deadline = started + limit;
+          await until(p, `${where} not open`, ([t, n]) => {
+            const h = document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`);
+            if (!h) return "its heading is not on the page";
+            if (h.dataset.isOpen !== "true") h.click();
+            const shown = h.closest(".opblock-tag-section")?.querySelectorAll(".opblock").length ?? 0;
+            return shown === n || `${shown} of ${n} operations listed`;
+          }, [tag, operations], deadline);
+          // Each operation's toggle clicked in one step in the page: Playwright's own click waits on each element in turn.
+          await p.evaluate((t) => document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`).closest(".opblock-tag-section")
+            .querySelectorAll(".opblock-summary-control").forEach((b) => b.click()), tag);
+          await until(p, `${where} not rendered`, (n) => {
+            const shown = [...document.querySelectorAll(".opblock-section-header h4")].filter((h) => h.textContent === "Extensions").length;
+            return shown === n || `${shown} of ${n} Extensions tables shown`;
+          }, extensions, deadline);
+          const seen = await p.evaluate(() => {
+            const page = document.documentElement;
+            // The nearest ancestor that does not let overflow show decides: it must scroll, and it must end inside the window.
+            const scrolls = (e) => {
+              for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
+                const o = getComputedStyle(a).overflowX;
+                if (o !== "visible") return (o === "auto" || o === "scroll") && a.getBoundingClientRect().right <= page.clientWidth;
+              }
+              return false;
+            };
+            const sections = [...document.querySelectorAll(".opblock-section")].filter((s) => s.querySelector(":scope > .opblock-section-header h4")?.textContent === "Extensions");
+            const cells = sections.flatMap((s) => [...s.querySelectorAll("tbody tr")].map((tr) => [...tr.cells]));
+            return {
+              scrollWidth: page.scrollWidth, clientWidth: page.clientWidth, scrollHeight: page.scrollHeight, clientHeight: page.clientHeight,
+              sections: sections.length,
+              beyond: [...document.querySelectorAll("#swagger-ui *")].filter((e) => e.getBoundingClientRect().right > page.clientWidth && !scrolls(e))
+                .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${e.textContent.slice(0, 40)}"`).slice(0, 10),
+              rows: cells.map(([field, value]) => `${field.textContent} ${value.textContent}`),
+              // A cell that is hidden, whose text is cut off, or that runs past the page's right edge.
+              unseen: cells.flat().filter((td) => !td.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+                || td.scrollWidth > td.clientWidth || td.getBoundingClientRect().right > page.clientWidth).map((td) => td.textContent.slice(0, 60)),
+            };
+          });
+          assert.ok(seen.scrollHeight > seen.clientHeight, `${where}: the page is no taller than the window, so the window may be wider than with every operation open`);
+          assert.ok(seen.scrollWidth <= seen.clientWidth, `${where}: the page is ${seen.scrollWidth} px wide in a ${seen.clientWidth} px window`);
+          assert.deepEqual(seen.beyond, [], `${where}: these pass the page's right edge, and no box that ends inside the window scrolls to them: ${JSON.stringify(seen.beyond)}`);
+          assert.equal(seen.sections, extensions, `${where}: each operation shows its Extensions table`);
+          assert.deepEqual(seen.unseen, [], `${where}: an Extensions cell is hidden, cut off, or runs past the page: ${JSON.stringify(seen.unseen)}`);
+          rows.push(...seen.rows);
+          await until(p, `${where} not closed`, (t) => {
+            const h = document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`);
+            if (!h) return "its heading is not on the page";
+            if (h.dataset.isOpen === "true") h.click();
+            return !h.closest(".opblock-tag-section")?.querySelector(".opblock") || "its operations are still shown";
+          }, tag, deadline);
+          if (Date.now() - started > slowest.ms) slowest = { tag, ms: Date.now() - started, limit };
         }
-        const seen = await p.evaluate(() => {
-          const page = document.documentElement;
-          // The nearest ancestor that does not let overflow show decides: it must scroll, and it must end inside the window.
-          const scrolls = (e) => {
-            for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
-              const o = getComputedStyle(a).overflowX;
-              if (o !== "visible") return (o === "auto" || o === "scroll") && a.getBoundingClientRect().right <= page.clientWidth;
-            }
-            return false;
-          };
-          const sections = [...document.querySelectorAll(".opblock-section")].filter((s) => s.querySelector(":scope > .opblock-section-header h4")?.textContent === "Extensions");
-          const cells = sections.flatMap((s) => [...s.querySelectorAll("tbody tr")].map((tr) => [...tr.cells]));
-          return {
-            scrollWidth: page.scrollWidth, clientWidth: page.clientWidth, sections: sections.length,
-            beyond: [...document.querySelectorAll("#swagger-ui *")].filter((e) => e.getBoundingClientRect().right > page.clientWidth && !scrolls(e))
-              .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${e.textContent.slice(0, 40)}"`).slice(0, 10),
-            rows: cells.map(([field, value]) => `${field.textContent} ${value.textContent}`).sort(),
-            // A cell that is hidden, whose text is cut off, or that runs past the page's right edge.
-            unseen: cells.flat().filter((td) => !td.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-              || td.scrollWidth > td.clientWidth || td.getBoundingClientRect().right > page.clientWidth).map((td) => td.textContent.slice(0, 60)),
-          };
-        });
-        assert.ok(seen.scrollWidth <= seen.clientWidth, `the page is ${seen.scrollWidth} px wide in a ${seen.clientWidth} px window`);
-        assert.deepEqual(seen.beyond, [], "these pass the page's right edge, and no box that ends inside the window scrolls to them");
-        assert.equal(seen.sections, operations, "each operation shows its Extensions table");
-        assert.deepEqual(seen.rows, contractRows, "the Extensions tables show each x- field of the contract, whole");
-        assert.deepEqual(seen.unseen, [], "an Extensions cell is hidden, cut off, or runs past the page");
+        const missing = contractRows.filter((r) => !rows.includes(r));
+        const extra = rows.filter((r) => !contractRows.includes(r));
+        assert.deepEqual(rows.sort(), contractRows, `the Extensions tables show each x- field of the contract, whole; not shown: ${JSON.stringify(missing.slice(0, 5))}; not in the contract: ${JSON.stringify(extra.slice(0, 5))}`);
         assert.deepEqual(await violations(), []);
+        return `${tags.length} tags, ${contractRows.length} x- rows; the slowest tag ${slowest.tag}, ${(slowest.ms / 1000).toFixed(1)} s of ${slowest.limit / 1000} s`;
       } finally {
         await context.close();
       }
-    }, OPEN_DOCS_TIMEOUT_MS);
+    }, CHECK_TIMEOUT_MS + [...tagged.values()].reduce((ms, ops) => ms + tagStepMs(ops.length), 0));
   }
 
   // ReDoc 3 loads its "API docs by Redocly" logo from cdn.redoc.ly, and no option removes it (docs/reviews/2026-11-14-issue-229/).
