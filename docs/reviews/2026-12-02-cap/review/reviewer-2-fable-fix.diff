@@ -1,0 +1,1529 @@
+--- a/cmapi/contract/openapi.json
++++ b/cmapi/contract/openapi.json
+@@ -16270,7 +16270,7 @@
+     },
+     "/api/v1/capacity/reports": {
+       "get": {
+-        "description": "The weekly rebalance report (docs/02: \"Clusters above their target utilisation, with candidate namespaces to move and\nwhere\") and the placement backtest (docs/02: \"A backtest job replays 30 days of snapshots ... The target is zero overcommit\nbreaches\"), as the worker stored them (capacity_weekly, placement_backtest). Each row of a report names its environment;\nonly the rows of the environments where the caller holds reports:read are returned, and `summary.hiddenRows` counts the\nothers. The summary's other figures are the whole report's.\n\n**Requires** `reports:read`.",
++        "description": "The weekly rebalance report (docs/02: \"Clusters above their target utilisation, with candidate namespaces to move and\nwhere\") and the placement backtest (docs/02: \"A backtest job replays 30 days of snapshots ... The target is zero overcommit\nbreaches\"), as the worker stored them (capacity_weekly, placement_backtest). Each row of a report names its environment;\nonly the rows of the environments where the caller holds reports:read are returned, and `summary.hiddenRows` counts the\nothers. The summary's other figures count the rows returned.\n\n**Requires** `reports:read`.",
+         "operationId": "capacity_capacity_reports",
+         "parameters": [
+           {
+@@ -16326,11 +16326,12 @@
+                         "placements": [
+                           {
+                             "betterScored": null,
+-                            "breached": false,
++                            "breached": null,
+                             "breaches": [],
+                             "chosenExcluded": null,
+                             "clusterId": "CRC",
+                             "environment": "dev",
++                            "observations": 0,
+                             "placedAt": "2026-12-02T17:20:24.500506+00:00",
+                             "placementId": "pl-20261202-facad9bf",
+                             "replayedFirst": "CRC",
+@@ -16347,9 +16348,10 @@
+                         "breachRows": 0,
+                         "breaches": 0,
+                         "hiddenRows": 0,
+-                        "met": true,
++                        "met": null,
+                         "placements": 1,
+                         "target": 0,
++                        "unknown": 1,
+                         "windowDays": 30
+                       }
+                     }
+--- a/cmapi/src/cmapi/capacity/advice.py
++++ b/cmapi/src/cmapi/capacity/advice.py
+@@ -31,22 +31,29 @@
+ from cmapi.capacity.verdicts import AnalysisSettings
+ from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow, RecommendationRow
+ from cmapi.core.registry import ClusterState
++from cmapi.core.render.manifests import objects_of
+ from cmapi.core.tiers import TierError, qty
+ 
+ OPT_IN_LABEL = "cmapi.net/rightsizing"      # docs/02, metadata-keys.yaml: "Opt-in to automatic rnd and qa decreases"
+ OPT_IN_VALUE = "auto"
+ RETENTION_DAYS = 395                        # kept 13 months, as the verdicts
+-QUOTA_TIER_CHANGES = frozenset({"up", "down", "to-custom", "from-custom"})
+ 
+ 
++def _quota_hard(files: Mapping[str, Any] | None) -> dict[str, dict[str, Any]]:
++    """Each ResourceQuota of a folder's files with its hard values as numbers, so 8 and 8000m are the same quota."""
++    return {q["metadata"]["name"]: {k: qty(str(v)) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()}
++            for q in objects_of(files or {}, "ResourceQuota")}
++
++
+ def quota_changed(plan: Mapping[str, Any], action: str) -> bool:
+-    """Whether a merged request changed the namespace's quota: a create sets its first one; a change moved the tier or a
+-    sizable value (the facts of core/tiers.py, QuotaChange.facts)."""
++    """Whether a merged request changed the namespace's quota: a create sets its first one; any other request did when the
++    ResourceQuotas it wrote are not the ones Git held before it (the plan's `files` and `prev`). The plan's facts cannot
++    say it: quotaIncreasePct is one number, the largest change of any key (core/tiers.py, QuotaChange.facts), which is 0
++    for a decrease that leaves one key as it was."""
+     if action in ("create", "adopt"):
+         return True
+-    facts = (plan or {}).get("facts") or {}
+-    pct = facts.get("quotaIncreasePct") or {}
+-    return facts.get("tierChange") in QUOTA_TIER_CHANGES or any(v for v in pct.values() if isinstance(v, (int, float)))
++    plan = plan or {}
++    return _quota_hard(plan.get("files")) != _quota_hard(plan.get("prev"))
+ 
+ 
+ def _pods_hard(cache: Any) -> dict[str, str]:
+@@ -92,8 +99,20 @@
+                                    .order_by(RecommendationRow.created_on.desc(), RecommendationRow.state_at.desc())))
+         return next((r for r in rows if r.state == "open"), rows[0] if rows else None)
+ 
++    def close(self, row: RecommendationRow, state: str, *, now: datetime | None = None) -> bool:
++        """Moves an open recommendation to `state` for the sweep or the weekly loop, under the row's lock and read again:
++        False, and nothing moved, when it is no longer open. Both read their rows without a lock and act later in a long
++        transaction, and a person's :apply or :dismiss in between must stand."""
++        self.s.refresh(row, with_for_update=True)
++        if row.state != "open":
++            return False
++        self.move(row, state, now=now)
++        return True
++
+     def open_of_states(self, states: Iterable[str]) -> list[RecommendationRow]:
+-        return list(self.s.scalars(select(RecommendationRow).where(RecommendationRow.state.in_(list(states)))))
++        """In the order the sweep takes its rows' locks (cluster, then namespace), so the two never wait on each other."""
++        return list(self.s.scalars(select(RecommendationRow).where(RecommendationRow.state.in_(list(states)))
++                                   .order_by(RecommendationRow.cluster_id, RecommendationRow.namespace)))
+ 
+     def move(self, row: RecommendationRow, state: str, *, by: str | None = None, by_sub: str | None = None,
+              now: datetime | None = None) -> None:
+@@ -141,8 +160,7 @@
+     opened = {r.namespace: r for r in repo.of_cluster(sweep.cluster_id, ["open"])}
+     for ns, row in list(opened.items()):
+         if row.created_on <= day - timedelta(days=EXPIRES_AFTER_DAYS):
+-            repo.move(row, "expired", now=now)
+-            counts["expired"] += 1
++            counts["expired"] += repo.close(row, "expired", now=now)
+             del opened[ns]
+     session.flush()
+     held = repo.open_requests(sweep.cluster_id)
+@@ -158,37 +176,39 @@
+         if usage is None:
+             continue
+ 
+-        def snap(e: str, hard: Mapping[str, str], req: Mapping[str, float | None] = requests) -> str | None:
+-            """A named tier within 10% that is not below what the pods request now (docs/03: "never below current
+-            requests")."""
++        def snap(e: str, hard: Mapping[str, str]) -> tuple[str, dict[str, str]] | None:
++            """A named tier within 10%, with the quota it renders: propose checks docs/03's guardrails on those values."""
+             name = tiers.match(e, hard, TIER_TOLERANCE)
+-            if name is None:
+-                return None
+-            quota = tiers.quota_for(e, name)
+-            fits = all(float(qty(quota.get(QUOTA_KEYS[r], "0"))) >= float(req.get(r) or 0) for r in RESOURCES)
+-            return name if fits else None
++            return (name, tiers.quota_for(e, name)) if name is not None else None
+ 
+         p = propose(env, sizing, verdicts, usage, requests, quotas, pods.get(ns), snap=snap,
+                     quota_changed_recently=ns in changed, minimum=minimum, step=step)
++        if isinstance(p, Proposal) and p.proposed["tier"] is None:
++            # A custom quota that the catalog would refuse (no pods value to keep, or past the custom maximum) could never
++            # be applied, so it is not recommended. The pods value is the namespace's own, approved before.
++            try:
++                tiers.quota_for(env, "custom", p.proposed["quota"], approved={"pods": pods[ns]} if ns in pods else None)
++            except TierError as exc:
++                p = Skipped(f"the catalog refuses the custom quota: {exc}")
+         old = opened.get(ns)
+         if isinstance(p, Skipped) or ns in dismissed:
+             if old is not None:
+-                repo.move(old, "superseded", now=now)
+-                counts["superseded"] += 1
++                counts["superseded"] += repo.close(old, "superseded", now=now)
+             continue
+-        if old is not None and same_proposal(old.proposed_size, p.proposed):
++        # A recommendation made when the cluster was in another environment was sized by that one's rules: it is made again.
++        if old is not None and old.environment == env and same_proposal(old.proposed_size, p.proposed):
+             counts["kept"] += 1
+             continue
+         if old is not None:
+-            repo.move(old, "superseded", now=now)
++            if not repo.close(old, "superseded", now=now):
++                continue                            # a person applied or dismissed it meanwhile: theirs stands
+             counts["superseded"] += 1
+             session.flush()                         # the unique open index admits the new row only once the old one moved
+         session.add(_row(sweep, ns, p, ns in opted, now))
+         counts["created"] += 1
+     for ns, row in opened.items():
+         if ns not in sweep.verdicts and row.state == "open":
+-            repo.move(row, "superseded", now=now)
+-            counts["superseded"] += 1
++            counts["superseded"] += repo.close(row, "superseded", now=now)
+     session.flush()
+     return counts
+ 
+--- a/cmapi/src/cmapi/capacity/backtest.py
++++ b/cmapi/src/cmapi/capacity/backtest.py
+@@ -27,7 +27,7 @@
+ from decimal import Decimal
+ from typing import Any, Iterable
+ 
+-from sqlalchemy import and_, or_, select
++from sqlalchemy import or_, select
+ from sqlalchemy.orm import Session
+ 
+ from cmapi.core.capacity import RESOURCES, CapacitySettings
+@@ -70,10 +70,13 @@
+ 
+ 
+ def breaches(session: Session, placed: Placed, st: ClusterState | None, settings: CapacitySettings,
+-             until: datetime) -> list[dict[str, Any]]:
+-    """Each complete snapshot of the chosen cluster, from the placement on, whose committed quota passed its limit."""
++             until: datetime) -> tuple[list[dict[str, Any]], int]:
++    """Each complete snapshot of the chosen cluster, from the placement on, whose committed quota passed its limit; and how
++    many snapshots could be compared at all (a size, and a committed quota for both resources). With none, the placement was
++    not observed: that is unknown, never "no breach" (docs/03: missing is not zero)."""
+     env = settings.for_cluster(placed.environment, st.policy.placement if st and st.policy else None)
+     out = []
++    observed = 0
+     rows = session.scalars(select(CapacitySnapshotRow).where(
+         CapacitySnapshotRow.cluster_id == placed.cluster_id, CapacitySnapshotRow.scope == "cluster",
+         CapacitySnapshotRow.complete.is_(True), CapacitySnapshotRow.taken_at >= placed.at,
+@@ -82,13 +85,15 @@
+         size = _size(st, row)
+         if size is None:
+             continue
++        if all((getattr(row, r) or {}).get("quotaCommitted") is not None for r in RESOURCES):
++            observed += 1
+         for r in RESOURCES:
+             committed = (getattr(row, r) or {}).get("quotaCommitted")
+             limit = size[r] * env.overcommit[r]
+             if committed is not None and Decimal(str(committed)) > limit:
+                 out.append({"takenAt": row.taken_at.isoformat(), "resource": r, "committed": float(committed),
+                             "limit": float(limit)})
+-    return out
++    return out, observed
+ 
+ 
+ def _as_of(session: Session, cluster_id: str, at: datetime) -> dict[str, CapacitySnapshotRow]:
+@@ -104,12 +109,15 @@
+ 
+ 
+ def _held_at(session: Session, cluster_id: str, at: datetime, exclude: str) -> dict[str, Decimal]:
+-    """What the holds active at `at` added on the cluster, the replayed placement's own left out."""
++    """What the holds active at `at` added on the cluster, the replayed placement's own left out. Active as the live check
++    counts it (ReservationRepo._active): not released and not past its expiry. A lapsed hold is only marked released when
++    the next check reclaims it, so its expiry is asked too; an expiry is only ever moved later, so a hold whose expiry is
++    before `at` now was not active then."""
+     rows = session.scalars(select(CapacityReservationRow).where(
+         CapacityReservationRow.cluster_id == cluster_id, CapacityReservationRow.created_at <= at,
+         or_(CapacityReservationRow.placement_id.is_(None), CapacityReservationRow.placement_id != exclude),
+-        or_(and_(CapacityReservationRow.released_at.is_(None), CapacityReservationRow.expires_at > at),
+-            CapacityReservationRow.released_at > at)))
++        CapacityReservationRow.expires_at > at,
++        or_(CapacityReservationRow.released_at.is_(None), CapacityReservationRow.released_at > at)))
+     out = {r: Decimal(0) for r in RESOURCES}
+     for h in rows:
+         out["cpu"] += Decimal(h.cpu)
+@@ -152,26 +160,38 @@
+     rows = []
+     for placed in placements(session, since):
+         st = by_id.get(placed.cluster_id)
+-        found = breaches(session, placed, st, settings, now)
++        found, observed = breaches(session, placed, st, settings, now)
+         peers = [candidate_then(session, peer, placed, settings) for peer in by_id.values()
+                  if peer.environment == placed.environment]
+         ask = Ask(placed.environment, placed.team, placed.cpu, placed.memory, placed.pods)
+         ranked, excluded = rank(ask, peers, _without_team(placement), now=placed.at,
+                                 stale_after=settings.stale_after_seconds)
+         first = ranked[0].cluster_id if ranked else None
++        # Better-scored: a strictly higher score than the chosen cluster's. `rank` breaks a tie by name, which is no reason.
++        chosen = next((x.score for x in ranked if x.cluster_id == placed.cluster_id), None)
++        better = first if ranked and first != placed.cluster_id and (chosen is None or ranked[0].score > chosen) else None
+         rows.append({"placementId": placed.placement_id, "clusterId": placed.cluster_id, "environment": placed.environment,
+-                     "team": placed.team, "placedAt": placed.at.isoformat(),
+-                     "breaches": found, "breached": bool(found),
+-                     "replayedFirst": first, "betterScored": first if first and first != placed.cluster_id else None,
++                     "team": placed.team, "placedAt": placed.at.isoformat(), "breaches": found, "observations": observed,
++                     "breached": True if found else False if observed else None,
++                     "replayedFirst": first, "betterScored": better,
+                      "chosenExcluded": next((x.reason for x in excluded if x.cluster_id == placed.cluster_id), None)})
+-    breached = sum(1 for r in rows if r["breached"])
+-    summary = {"windowDays": WINDOW_DAYS, "placements": len(rows), "breaches": breached,
+-               "breachRows": sum(len(r["breaches"]) for r in rows),
+-               "betterScored": sum(1 for r in rows if r["betterScored"]), "target": 0, "met": breached == 0}
+-    return {"from": since.date().isoformat(), "to": now.date().isoformat(), "summary": summary, "placements": rows,
++    return {"from": since.date().isoformat(), "to": now.date().isoformat(), "summary": summary_of(rows), "placements": rows,
+             "notReplayed": ["usageHeadroom", "teamAffinity", "maxNamespaces"]}
+ 
+ 
++def summary_of(rows: list[dict[str, Any]]) -> dict[str, Any]:
++    """The headline figures of the given placements' rows: the whole report's when the job stores it, and the caller's
++    environments' when GET /api/v1/capacity/reports returns it. `unknown`: placements with no snapshot to compare since they
++    were made. The target, zero breaches, is met only when every placement was observed and none breached; with a breach it
++    is missed; else it is not known yet (`met` null)."""
++    breached = sum(1 for r in rows if r["breached"])
++    unknown = sum(1 for r in rows if r["breached"] is None)
++    return {"windowDays": WINDOW_DAYS, "placements": len(rows), "breaches": breached, "unknown": unknown,
++            "breachRows": sum(len(r["breaches"]) for r in rows),
++            "betterScored": sum(1 for r in rows if r["betterScored"]), "target": 0,
++            "met": False if breached else None if unknown else True}
++
++
+ def _without_team(settings: PlacementSettings) -> PlacementSettings:
+     """The live weights with team affinity at 0: the team's namespaces at the time were not stored."""
+     copy = PlacementSettings(None)
+--- a/cmapi/src/cmapi/capacity/history.py
++++ b/cmapi/src/cmapi/capacity/history.py
+@@ -178,7 +178,7 @@
+ def forecast(daily: Sequence[dict[str, Any]], today: date, targets: Mapping[str, float]) -> dict[str, Any]:
+     """A group's forecast from its daily points (group_series at 1d over the last 90 days). Only the days where every member
+     had a complete snapshot count (`coverage` 1)."""
+-    usable = [p for p in daily if p["coverage"] == 1.0 and p["included"] > 0]
++    usable = [p for p in daily if p["included"] == p["matching"] and p["included"] > 0]
+     out: dict[str, Any] = {"historyDays": len(usable), "state": "ok"}
+     if len(usable) < MIN_HISTORY_DAYS:
+         out["state"] = "insufficient-history"
+--- a/cmapi/src/cmapi/capacity/rebalance.py
++++ b/cmapi/src/cmapi/capacity/rebalance.py
+@@ -59,7 +59,8 @@
+         limit = _limit(st, row, settings) if row is not None else None
+         committed = {r: (getattr(row, r) or {}).get("quotaCommitted") for r in RESOURCES} if row is not None else {}
+         if row is None or limit is None or any(committed.get(r) is None for r in RESOURCES):
+-            skipped.append({"clusterId": st.cluster_id, "reason": "no complete snapshot with a size and committed quota"})
++            skipped.append({"clusterId": st.cluster_id, "environment": st.environment,
++                            "reason": "no complete snapshot with a size and committed quota"})
+             continue
+         es = settings.env(st.environment or "")
+         used = {r: (getattr(row, r) or {}).get("usedAvg") for r in RESOURCES}
+@@ -75,14 +76,22 @@
+         if not hot:
+             continue
+         over.append(_cluster(cid, v, ratio, hot, view))
+-    summary = {"clusters": len(view), "aboveTarget": len(over), "skipped": len(skipped),
+-               "candidates": sum(len(c["candidates"]) for c in over),
+-               "withDestination": sum(1 for c in over for m in c["candidates"] if m["to"])}
++    measured: dict[str, int] = {}
++    for v in view.values():
++        measured[v["st"].environment] = measured.get(v["st"].environment, 0) + 1
+     return {"from": (now - timedelta(days=PERIOD_DAYS)).date().isoformat(), "to": now.date().isoformat(),
+-            "summary": summary, "clusters": over, "skipped": skipped,
+-            "basis": "commitment against capacity.yaml targets.commitment.warn"}
++            "summary": summary_of(len(view), over, skipped), "clusters": over, "skipped": skipped,
++            "measuredByEnvironment": measured, "basis": "commitment against capacity.yaml targets.commitment.warn"}
+ 
+ 
++def summary_of(measured: int, over: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> dict[str, Any]:
++    """The headline figures of the given rows: the whole report's when the job stores it, and the caller's environments' when
++    GET /api/v1/capacity/reports returns it (capacity/reports.py, scoped)."""
++    return {"clusters": measured, "aboveTarget": len(over), "skipped": len(skipped),
++            "candidates": sum(len(c["candidates"]) for c in over),
++            "withDestination": sum(1 for c in over for m in c["candidates"] if m["to"])}
++
++
+ def _cluster(cid: str, v: dict[str, Any], ratio: dict[str, Decimal], hot: list[str],
+              view: dict[str, dict[str, Any]]) -> dict[str, Any]:
+     st: ClusterState = v["st"]
+--- a/cmapi/src/cmapi/capacity/recommend.py
++++ b/cmapi/src/cmapi/capacity/recommend.py
+@@ -42,6 +42,7 @@
+ 
+ from cmapi.capacity.usage import NamespaceUsage
+ from cmapi.capacity.verdicts import Sizing, Verdict
++from cmapi.core.tiers import qty
+ 
+ CPU_STEP = 0.25                         # docs/03: "rounded up to 0.25 cores"
+ MEMORY_STEP = 256 * 2**20               # docs/03: "rounded up to 256 MiB"
+@@ -98,12 +99,17 @@
+     """The recommendation of one namespace, or why there is none.
+ 
+     `requests` and `quotas`: the ResourceQuota's used and hard now (cores, bytes). `pods_hard`: its pods hard, kept as it is.
+-    `snap(env, hard) -> tier | None`: TierCatalog.match with TIER_TOLERANCE, or None to keep custom values. `minimum` and
+-    `step`: the custom tier's bounds of the environment (tiers.yaml `custom.min` and `step`, cores and bytes), which a custom
+-    quota must meet, so the change a recommendation opens is one the catalog accepts."""
++    `snap(env, hard) -> (tier, its quota) | None`: TierCatalog.match with TIER_TOLERANCE and that tier's quota as the
++    catalog renders it, or None to keep custom values. `minimum` and `step`: the custom tier's bounds of the environment
++    (tiers.yaml `custom.min` and `step`, cores and bytes), which a custom quota must meet, so the change a recommendation
++    opens is one the catalog accepts."""
+     kinds = {v.kind for v in verdicts}
+     if usage.state != "ok":
+         return Skipped(f"usage is {usage.state}: {usage.reason}")
++    if any(v.verdict == "insufficient-data" for v in verdicts):
++        # Missing is not zero (docs/03): a resource that could not be judged may hold a risk, and "a namespace with any risk
++        # verdict gets no decrease". So the whole namespace waits for a sweep that judges both resources.
++        return Skipped("a resource has insufficient data, so no risk verdict could be ruled out")
+     if not kinds & {"waste", "risk"}:
+         return Skipped("no waste or risk verdict")
+     if quota_changed_recently:
+@@ -145,7 +151,18 @@
+     hard = {QUOTA_KEYS[r]: _quantity(r, quota_new[r]) for r in RESOURCES}
+     if pods_hard is not None:
+         hard["pods"] = pods_hard
+-    tier = snap(env, hard) if snap is not None else None
++    tier = None
++    snapped = snap(env, hard) if snap is not None else None
++    if snapped is not None:
++        # A named tier is applied with its own values, not the ones above: up to 10% away from them. So the guardrails are
++        # checked again on the tier's values, and the recommendation then says those. Else it stays custom.
++        name, tier_hard = snapped
++        tier_new = {r: float(qty(tier_hard[QUOTA_KEYS[r]])) for r in RESOURCES}
++        same_pods = pods_hard is not None and "pods" in tier_hard and qty(tier_hard["pods"]) == qty(pods_hard)
++        if same_pods and all(_within_guardrails(quotas[r], tier_new[r], requests[r], risk) for r in RESOURCES) \
++                and any(tier_new[r] != quotas[r] for r in RESOURCES):
++            tier, quota_new = name, tier_new
++            hard = {k: str(tier_hard[k]) for k in hard}
+     ups = [r for r in RESOURCES if quota_new[r] > quotas[r]]
+     downs = [r for r in RESOURCES if quota_new[r] < quotas[r]]
+     direction = "mixed" if ups and downs else "increase" if ups else "decrease"
+@@ -168,6 +185,14 @@
+     return Proposal(direction, current, proposed, freed, evidence, advice_only, applied)
+ 
+ 
++def _within_guardrails(now: float, new: float, requested: float, risk: bool) -> bool:
++    """docs/03's guardrails on one resource's quota going from `now` to `new`: never below the requests now, a decrease of at
++    most 50%, no decrease while a risk verdict stands, and no change under 20%."""
++    if new < requested or new < now * (1 - MAX_DECREASE) or (risk and new < now):
++        return False
++    return new == now or abs(new - now) >= now * CHURN
++
++
+ def same_proposal(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+     """Two proposals of one namespace say the same thing: the same quota and tier. The requests to aim for move with every
+     day's usage and do not, alone, supersede an open recommendation."""
+--- a/cmapi/src/cmapi/capacity/reports.py
++++ b/cmapi/src/cmapi/capacity/reports.py
+@@ -10,6 +10,7 @@
+ from sqlalchemy.dialects.postgresql import insert
+ from sqlalchemy.orm import Session
+ 
++from cmapi.capacity import backtest, rebalance
+ from cmapi.core.db.models import CapacityReportRow
+ 
+ RETENTION_DAYS = 395
+@@ -34,3 +35,25 @@
+     def prune(self, today: date) -> int:
+         return self.s.execute(delete(CapacityReportRow).where(
+             CapacityReportRow.period_end < today - timedelta(days=RETENTION_DAYS))).rowcount or 0
++
++
++def scoped(row: CapacityReportRow, environments: set[str]) -> tuple[dict[str, Any], dict[str, Any]]:
++    """A stored report as a reader of these environments gets it: its body and its summary. Every list of the body that names
++    clusters is cut to the reader's environments (a rebalance report's skipped clusters too), and the summary is counted
++    again from what is left, so no figure tells of an environment the reader may not read. `hiddenRows` counts the rows
++    left out."""
++    body = dict(row.body)
++
++    def visible(key: str) -> tuple[list[dict[str, Any]], int]:
++        rows = body.get(key) or []
++        kept = [r for r in rows if r.get("environment") in environments]
++        body[key] = kept
++        return kept, len(rows) - len(kept)
++
++    if row.kind == "rebalance":
++        (over, hidden), (skipped, hidden_skipped) = visible("clusters"), visible("skipped")
++        measured = body.pop("measuredByEnvironment", None) or {}
++        summary = rebalance.summary_of(sum(n for env, n in measured.items() if env in environments), over, skipped)
++        return body, {**summary, "hiddenRows": hidden + hidden_skipped}
++    placements, hidden = visible("placements")
++    return body, {**backtest.summary_of(placements), "hiddenRows": hidden}
+--- a/cmapi/src/cmapi/capacity/rightsizing.py
++++ b/cmapi/src/cmapi/capacity/rightsizing.py
+@@ -23,6 +23,7 @@
+ """
+ from __future__ import annotations
+ 
++import smtplib
+ from datetime import date, datetime, timedelta, timezone
+ from decimal import Decimal
+ from typing import Any, Mapping
+@@ -30,7 +31,7 @@
+ from sqlalchemy.orm import Session
+ 
+ from cmapi.capacity.advice import OPT_IN_LABEL, OPT_IN_VALUE, RecommendationRepo
+-from cmapi.capacity.recommend import QUOTA_KEYS, RESOURCES, decrease_only
++from cmapi.capacity.recommend import EXPIRES_AFTER_DAYS, QUOTA_KEYS, RESOURCES, decrease_only
+ from cmapi.capacity.sweep import VerdictRepo, shadow_until
+ from cmapi.core.channels import notifier_for
+ from cmapi.core.db.models import RecommendationRow
+@@ -39,7 +40,7 @@
+ from cmapi.core.observability import log
+ from cmapi.core.pipeline import RIGHTSIZING_REQUESTER, folder_etag, namespace_doc
+ from cmapi.core.render.manifests import objects_of, own_quota
+-from cmapi.core.tiers import binding_hard, qty
++from cmapi.core.tiers import TierError, binding_hard, qty
+ 
+ TEAM_DL = "cmapi.net/team-dl"
+ NOTIFY_EVERY_DAYS = 7
+@@ -74,8 +75,16 @@
+     return {r: qty(b[QUOTA_KEYS[r]]) for r in RESOURCES if QUOTA_KEYS[r] in b}
+ 
+ 
+-def stale_reason(r: RecommendationRow, files: Mapping[str, str]) -> str | None:
+-    """Why the recommendation no longer fits what Git holds: the quota it was made from moved, or the namespace is gone."""
++def expired(r: RecommendationRow, today: date) -> bool:
++    """docs/03: "expired (not acted on within 14 days and recomputed)". The sweep moves the state, and only a complete one
++    does; so :apply and the weekly loop ask this too, and advice past its day is not applied while sweeps fail or stop."""
++    return r.created_on + timedelta(days=EXPIRES_AFTER_DAYS) <= today
++
++
++def stale_reason(r: RecommendationRow, files: Mapping[str, str], tiers: Any, env: str) -> str | None:
++    """Why the recommendation no longer fits: the quota in Git that it was made from moved (requests.cpu, requests.memory or
++    the pods it keeps), the namespace is gone, or the named tier it snapped to no longer renders the proposed values
++    (tiers.yaml changed since the sweep, so the change would not be the one the guardrails were checked on)."""
+     if namespace_doc(files) is None:
+         return f"{r.namespace} is no longer managed in Git"
+     now = git_quota(files, r.namespace)
+@@ -85,9 +94,33 @@
+         if now is None or res not in now or was is None or abs(float(now[res]) - float(was)) > 1e-6:
+             return (f"the quota in Git is not the one the recommendation was made from: {QUOTA_KEYS[res]} "
+                     f"{'none' if now is None or res not in now else now[res]} now, {was} then")
++    hard = ((own_quota(objects_of(files, "ResourceQuota"), r.namespace) or {}).get("spec") or {}).get("hard") or {}
++    pods_now, pods_then = hard.get("pods"), made.get("pods")
++    if (pods_now is None) != (pods_then is None) or (pods_now is not None and qty(str(pods_now)) != qty(str(pods_then))):
++        return f"the quota in Git is not the one the recommendation was made from: pods {pods_now} now, {pods_then} then"
++    prop = r.proposed_size or {}
++    if prop.get("tier"):
++        try:
++            rendered = tiers.quota_for(env, prop["tier"])
++        except TierError as exc:
++            return f"tier {prop['tier']} can no longer be applied in {env}: {exc}"
++        moved = sorted(k for k, v in (prop.get("quota") or {}).items() if k not in rendered or qty(rendered[k]) != qty(str(v)))
++        if moved:
++            return f"tier {prop['tier']} no longer has the proposed {', '.join(moved)}: tiers.yaml changed since the sweep"
+     return None
+ 
+ 
++def raised_bounds(prev: Mapping[str, str | None], files: Mapping[str, str | None], ns: str) -> list[str]:
++    """The ResourceQuota keys that a planned change raises or stops bounding. A named tier brings its other values with it
++    (persistentvolumeclaims, requests.storage), and the weekly loop opens decreases only (docs/03: "An increase always goes
++    to the owning team, never auto-applied")."""
++    def hard(folder: Mapping[str, str | None]) -> dict[str, Decimal]:
++        quota = own_quota(objects_of(folder, "ResourceQuota"), ns) or {}
++        return {k: qty(str(v)) for k, v in binding_hard((quota.get("spec") or {}).get("hard") or {}).items()}
++    before, after = hard(prev), hard(files)
++    return sorted(k for k, v in before.items() if k not in after or after[k] > v)
++
++
+ def risk_free(r: RecommendationRow) -> bool:
+     return not any(v.get("kind") == "risk" for v in (r.evidence or {}).get("verdicts") or [])
+ 
+@@ -110,9 +143,15 @@
+     states = {st.cluster_id: st for st in ctx.registry.connected() if st.environment in ctx.cfg.allowed_environments}
+     for r in repo.open_of_states(["open"]):
+         st = states.get(r.cluster_id)
+-        if st is None or st.cache is None:
++        # Skipped too: a recommendation made when its cluster was in another environment, sized by that one's rules; the
++        # cluster's next sweep makes it again.
++        if st is None or st.cache is None or r.environment != st.environment:
+             counts["skipped"] += 1
+             continue
++        if expired(r, today):
++            repo.close(r, "expired")
++            counts["skipped"] += 1
++            continue
+         if shadow_until(first.get(r.cluster_id), ctx.analysis.shadow_days, today) is not None:
+             counts["skipped"] += 1                   # teams do not see it yet: nothing is sent, nothing is opened
+             continue
+@@ -137,7 +176,15 @@
+             continue
+         dl = annotations.get(TEAM_DL)
+         if notifier is not None and dl:
+-            notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
++            try:
++                notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
++            except (smtplib.SMTPException, OSError) as exc:
++                # One address that the relay refuses must not undo the run: its transaction holds the other notices'
++                # stamps and the requests opened. Not stamped, so the next run tries this one again.
++                counts["failed"] += 1
++                log.warning("rightsizing_notice_failed", cluster_id=r.cluster_id, namespace=r.namespace,
++                            recommendation_id=str(r.recommendation_id), error=str(exc)[:200])
++                continue
+         r.notified_on = today
+         counts["notified"] += 1
+     return counts
+@@ -159,10 +206,13 @@
+ 
+ def apply_by_loop(ctx: Any, session: Session, r: RecommendationRow) -> str:
+     """Opens the decrease as cmapi's own request, in this transaction, and marks the recommendation applied: `applied`. A
+-    recommendation whose quota moved in Git since it was made is superseded instead: `superseded`. A refused plan or submit
+-    raises its Problem."""
++    recommendation whose quota moved in Git since it was made is superseded instead: `superseded`. One that a person applied
++    or dismissed since the run read it is left as they put it: `skipped`. A refused plan or submit raises its Problem."""
++    session.refresh(r, with_for_update=True)             # the row's lock, and its state now (RecommendationRepo.close)
++    if r.state != "open":
++        return "skipped"
+     files, _ = ctx.pipeline.read_folder(r.cluster_id, r.namespace)
+-    why = stale_reason(r, files)
++    why = stale_reason(r, files, ctx.cfg.tiers, r.environment)
+     if why is not None:
+         log.info("rightsizing_superseded", cluster_id=r.cluster_id, namespace=r.namespace,
+                  recommendation_id=str(r.recommendation_id), detail=why)
+@@ -170,6 +220,10 @@
+         return "superseded"
+     body = body_of(r)
+     plan = ctx.pipeline.plan_rightsizing(r.cluster_id, r.namespace, body, if_match=folder_etag(files), facts=facts_of(r))
++    raised = raised_bounds(plan.prev, plan.files, r.namespace)
++    if raised:
++        raise Problem.conflict("recommendation-stale", f"The change would raise or remove the quota's {', '.join(raised)}; "
++                                                       "the weekly loop opens decreases only")
+     row = ctx.pipeline.submit(RIGHTSIZING_REQUESTER, plan, RequestRepo(session), JobRepo(session), idempotency_key=None,
+                               body_fingerprint=fingerprint({**body, "recommendationId": str(r.recommendation_id)}),
+                               justification=justification(r))
+--- a/cmapi/src/cmapi/capacity/sweep.py
++++ b/cmapi/src/cmapi/capacity/sweep.py
+@@ -15,11 +15,12 @@
+ """
+ from __future__ import annotations
+ 
++import hashlib
+ from dataclasses import dataclass, field
+ from datetime import date, datetime, timedelta, timezone
+ from typing import Any, Callable, Iterable, Mapping
+ 
+-from sqlalchemy import delete, func, select
++from sqlalchemy import delete, func, select, text
+ from sqlalchemy.orm import Session
+ 
+ from cmapi.capacity.thanos import MetricsUnavailable
+@@ -106,6 +107,14 @@
+     def __init__(self, session: Session):
+         self.s = session
+ 
++    def lock_cluster(self, cluster_id: str) -> None:
++        """One sweep of a cluster at a time, until this transaction ends. The recurring job and a `sweeps:run` job are two
++        jobs, so two workers can run them together: both would replace the day's verdicts and remake the recommendations.
++        The second waits here, and then reads what the first stored. An advisory lock of its own name, as
++        ReservationRepo.lock_cluster takes for the capacity check."""
++        digest = hashlib.sha256(f"cmapi-usage-sweep:{cluster_id}".encode()).digest()
++        self.s.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": int.from_bytes(digest[:8], "big", signed=True)})
++
+     def store(self, sweep: ClusterSweep) -> None:
+         """The day's sweep of one cluster, replacing any earlier sweep of the same day (a rerun)."""
+         self.s.execute(delete(NamespaceVerdictRow).where(NamespaceVerdictRow.cluster_id == sweep.cluster_id,
+--- a/cmapi/src/cmapi/contract/samples.json
++++ b/cmapi/src/cmapi/contract/samples.json
+@@ -2013,11 +2013,12 @@
+                 "placements": [
+                   {
+                     "betterScored": null,
+-                    "breached": false,
++                    "breached": null,
+                     "breaches": [],
+                     "chosenExcluded": null,
+                     "clusterId": "CRC",
+                     "environment": "dev",
++                    "observations": 0,
+                     "placedAt": "2026-12-02T17:20:24.500506+00:00",
+                     "placementId": "pl-20261202-facad9bf",
+                     "replayedFirst": "CRC",
+@@ -2034,9 +2035,10 @@
+                 "breachRows": 0,
+                 "breaches": 0,
+                 "hiddenRows": 0,
+-                "met": true,
++                "met": null,
+                 "placements": 1,
+                 "target": 0,
++                "unknown": 1,
+                 "windowDays": 30
+               }
+             }
+--- a/cmapi/src/cmapi/core/approvals.py
++++ b/cmapi/src/cmapi/core/approvals.py
+@@ -237,6 +237,12 @@
+             merged[g] = Slot(g, 1, "An adoption needs an approver")
+             reasons.append(f"an adoption, and no rule gives it an approver: +1 {g}")
+             added = True
++        if facts.get("rightsizing") and not any(s.count for s in merged.values()):
++            # cmapi's own decrease (the weekly rightsizing loop, #29). docs/03: "Rightsizing decreases may auto-approve: Yes,
++            # by policy". Where a change needs no approver (rnd: `change: 0`), none would decide it and no policy either. So
++            # a person does, unless a policy that names it approves it (_matches). `added` stays False: the policy still can.
++            merged[group] = Slot(group, 1, "A rightsizing decrease needs an approver or its own policy")
++            reasons.append(f"cmapi's rightsizing decrease, and no rule gives it an approver: +1 {group}")
+         if facts.get("rebuilt"):
+             # A request rebuilt from Git after a database restore (#762). Its approvals were lost with the database and Git
+             # carries no authority (docs/01, "Approval of record"), so people decide it again: at least one approver, never a
+@@ -306,6 +312,8 @@
+             return False
+         if f.get("plugin") == ADOPTION and m.get("plugin") != ADOPTION:
+             return False                # D10: auto-approval never covers an adoption unless a policy names the plugin
++        if f.get("rightsizing") and m.get("reason") != "rightsizing":
++            return False                # nor cmapi's rightsizing decrease, unless a policy names its reason (docs/03, #29)
+         if not (any_of("actions", f.get("action")) and any_of("environments", f.get("environment"))
+                 and any_of("tiers", f.get("tier"))):
+             return False
+--- a/cmapi/src/cmapi/core/expression.py
++++ b/cmapi/src/cmapi/core/expression.py
+@@ -25,6 +25,7 @@
+ # Every fact a planner may put on a request. Adding one here is a code change, on purpose.
+ KNOWN_FACTS = frozenset({
+     "plugin", "action", "environment", "reason", "namespace", "clusterId", "team", "tier",
++    "rightsizing", "rightsizingDirection", "rightsizingRiskVerdict",
+     "tierChange", "quotaIncreasePct", "requestToPeakRatio", "capacity", "capacityFresh",
+     "quotaBelowRequested", "namespaceAgeDays", "pods", "pvcs", "keyClasses",
+     "expirationAction", "expirationBeyondLimits",
+--- a/cmapi/src/cmapi/jobs/capacity_weekly.py
++++ b/cmapi/src/cmapi/jobs/capacity_weekly.py
+@@ -34,6 +34,7 @@
+         ReportRepo(rs).prune(now.date())
+     log.info("rebalance_report", **found["summary"])
+     if ctx.usage.configured:
++        JobRepo(s).fence()
+         with ctx.db.session() as ls:
+             counts = loop(ctx, ls, now.date())
+         log.info("rightsizing_loop", auto_apply=ctx.analysis.auto_apply_decreases, **counts)
+--- a/cmapi/src/cmapi/jobs/usage_sweep.py
++++ b/cmapi/src/cmapi/jobs/usage_sweep.py
+@@ -34,8 +34,10 @@
+     if ctx.usage.configured:
+         served = [st for st in ctx.registry.connected() if st.environment in ctx.cfg.allowed_environments
+                   and (only is None or st.cluster_id == only)]
++        for st in sorted(served, key=lambda st: st.cluster_id):      # one order, so two jobs never wait on each other
++            VerdictRepo(s).lock_cluster(st.cluster_id)
+         if recurring:
+-            last = VerdictRepo(s).last_evaluated()
++            last = VerdictRepo(s).last_evaluated()                   # read under the locks: a sweep that just ended counts
+             served = [st for st in served if due(st, ctx.analysis, last.get(st.cluster_id), now)]
+         after = partial(_recommend, ctx)
+         for sweep in run_sweep(served, ctx.usage, ctx.analysis, s, after=after):
+--- a/cmapi/src/cmapi/plugins/capacity/router.py
++++ b/cmapi/src/cmapi/plugins/capacity/router.py
+@@ -30,8 +30,8 @@
+ from cmapi import __version__
+ from cmapi.capacity import history
+ from cmapi.capacity.advice import RecommendationRepo, freed_cores, recommendation_view
+-from cmapi.capacity.reports import ReportRepo
+-from cmapi.capacity.rightsizing import body_of, justification as justification_of, stale_reason
++from cmapi.capacity.reports import ReportRepo, scoped
++from cmapi.capacity.rightsizing import body_of, expired, justification as justification_of, stale_reason
+ from cmapi.capacity.snapshots import Latest, SnapshotRepo
+ from cmapi.capacity.sweep import LEAD_PERMISSION, VerdictRepo, quota_now, shadow_reason, shadow_until
+ from cmapi.capacity.usage import NOT_CONFIGURED
+@@ -51,7 +51,7 @@
+                                FleetCapacityHistory, NamespaceAnalysis, NamespaceUsageWindow, PlacementRequest,
+                                PlacementResult, PlanView, Recommendation, RecommendationList, SnapshotRun, SweepRun)
+ from cmapi.core.naming import is_label
+-from cmapi.core.pipeline import require_if_match
++from cmapi.core.pipeline import check_if_match, folder_etag, namespace_doc, require_if_match
+ from cmapi.core.rejections import record_warned, refusals
+ from cmapi.core.views import request_view
+ from cmapi.plugins.capacity import placement as placing
+@@ -718,7 +718,12 @@
+         sweep = repo.latest_sweep(cluster_id)
+         stored = repo.of_day(cluster_id, sweep.day, ns).get(ns, []) if sweep is not None else []
+         obj = _namespace_known(c, st, ns, stored=bool(stored))
+-        until, hidden = _shadow(c, who, st, repo.first_days().get(cluster_id))
++        first = repo.first_days().get(cluster_id)
++        if live and first is None:
++            # No sweep is stored yet, so the shadow period has not begun: a verdict judged live today would reach a team
++            # before any platform lead saw one. The period starts with the first sweep, which cannot be before today.
++            first = datetime.now(timezone.utc).date()
++        until, hidden = _shadow(c, who, st, first)
+         reco = RecommendationRepo(s).latest(cluster_id, ns)
+         reco_view = recommendation_view(reco) if reco is not None else None
+     team = c.cfg.metadata.team_of(((obj or {}).get("metadata") or {}).get("labels"))
+@@ -865,7 +870,9 @@
+     repo = RecommendationRepo(s)
+     row = repo.lock(key) if lock else repo.get(key)
+     _, hidden = _shadow(c, who, st, VerdictRepo(s).first_days().get(st.cluster_id))
+-    if row is None or row.cluster_id != st.cluster_id or row.namespace != ns or hidden:
++    # One made when the cluster was in another environment is not this caller's to act on: the permission checked is the
++    # cluster's environment now, and the advice was sized by the other's rules. The next sweep makes it again.
++    if row is None or row.cluster_id != st.cluster_id or row.namespace != ns or row.environment != st.environment or hidden:
+         raise Problem(404, "recommendation-not-found", f"No recommendation {rid} for {ns} on {st.cluster_id}")
+     return row
+ 
+@@ -896,6 +903,8 @@
+     moved since it was made is 409 `recommendation-stale` and is superseded. During the cluster's shadow period only
+     platform leads (`reports:read`) see a recommendation, so for anyone else it is 404 `recommendation-not-found`."""
+     st = _scoped_cluster(c, who, cluster_id, "quotas:write")
++    # The change needs namespaces:write, which the plan checks; asked here too, before a stale recommendation is superseded.
++    c.cfg.roles.require(who, "namespaces:write", st.environment or "")
+     key = None if dry_run else _apply_key(key)
+     with c.db.session() as s:
+         row = _recommendation(c, who, s, st, ns, rid, lock=False)
+@@ -905,10 +914,17 @@
+             return replay
+         if row.state != "open":
+             raise Problem.conflict("recommendation-not-open", f"Recommendation {rid} is {row.state}, not open")
++        if expired(row, datetime.now(timezone.utc).date()):
++            raise Problem.conflict("recommendation-not-open", f"Recommendation {rid} is past its 14 days and no sweep has "
++                                                              "remade it; it expires with the cluster's next sweep")
+         raw = _apply_raw(row, ns, cluster_id, body)
+         reason = justification_of(row)
+     files, _ = c.pipeline.read_folder(cluster_id, ns)
+-    why = stale_reason(row, files)
++    if namespace_doc(files) is not None:
++        # The precondition before anything is changed (RFC 9110 section 13.1.1), and superseding below is a change. After
++        # the resource is found, as the plan orders it: a namespace that Git no longer holds is stale, whatever was sent.
++        check_if_match(etag, folder_etag(files), "change")
++    why = stale_reason(row, files, c.cfg.tiers, st.environment or "")
+     if why is not None:
+         if not dry_run:
+             with c.db.session() as s:
+@@ -1011,17 +1027,12 @@
+     where") and the placement backtest (docs/02: "A backtest job replays 30 days of snapshots ... The target is zero overcommit
+     breaches"), as the worker stored them (capacity_weekly, placement_backtest). Each row of a report names its environment;
+     only the rows of the environments where the caller holds reports:read are returned, and `summary.hiddenRows` counts the
+-    others. The summary's other figures are the whole report's."""
++    others. The summary's other figures count the rows returned."""
+     envs = {e for e in c.cfg.allowed_environments if c.cfg.roles.allowed(who, "reports:read", e)}
+-    rows_key = "clusters" if kind == "rebalance" else "placements"
+     with c.db.session() as s:
+-        stored = ReportRepo(s).latest(kind, limit)
+         items = []
+-        for r in stored:
+-            body = dict(r.body)
+-            rows = body.get(rows_key) or []
+-            kept = [x for x in rows if x.get("environment") in envs]
+-            body[rows_key] = kept
++        for r in ReportRepo(s).latest(kind, limit):
++            body, summary = scoped(r, envs)
+             items.append({"periodStart": r.period_start, "periodEnd": r.period_end, "createdAt": r.created_at,
+-                          "summary": {**r.summary, "hiddenRows": len(rows) - len(kept)}, "body": body})
++                          "summary": summary, "body": body})
+     return {"kind": kind, "items": items}
+--- a/cmapi/tests/core/test_approvals.py
++++ b/cmapi/tests/core/test_approvals.py
+@@ -444,3 +444,30 @@
+             verb(person("ola", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
+         assert e.value.code == "self-approval" and "rebuilt from Git" in e.value.detail
+     assert led.approve(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
++
++
++def test_rightsizing_facts_can_be_named_by_an_approval_rule():
++    """D7 of the capacity stream (#29): "The approval rules decide the request with the facts rightsizing,
++    rightsizingDirection and rightsizingRiskVerdict". A threshold's `when` is refused at the start unless it knows the name."""
++    from cmapi.core.expression import Expression
++    rule = Expression('rightsizing and rightsizingDirection == "decrease" and not rightsizingRiskVerdict')
++    assert rule({"rightsizing": True, "rightsizingDirection": "decrease", "rightsizingRiskVerdict": False})
++    assert not rule({"rightsizing": True, "rightsizingDirection": "decrease", "rightsizingRiskVerdict": True})
++
++
++def test_cmapis_rightsizing_decrease_needs_a_person_or_a_policy_that_names_it(rules, monkeypatch):
++    """docs/03: "Rightsizing decreases may auto-approve: Yes, by policy" (rnd, qa). rnd's `change: 0` gave cmapi's own
++    decrease no approver and no policy: nobody decided it. A person's own change is as before."""
++    rightsizing = facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True, automated=True)
++    r = rules.decide(rightsizing)
++    assert [(s.group, s.count) for s in r.slots] == [("approver-platform", 1)] and not r.approved_at_plan
++    assert any("rightsizing" in line for line in r.reasons)
++    person = rules.decide(facts(environment="rnd", action="update"))
++    assert person.slots == () and person.auto == "none-required"
++    # A policy for every namespace change does not cover it; one that names the reason does.
++    broad = {"name": "any-rnd-change", "match": {"plugin": "namespaces", "actions": ["update"], "environments": ["rnd"]}}
++    named = {"name": "rightsizing-decrease", "match": {**broad["match"], "reason": "rightsizing"}}
++    assert rules._matches(broad, facts(environment="rnd", action="update")) and not rules._matches(broad, rightsizing)
++    monkeypatch.setattr(rules, "policies", [named])
++    approved = rules.decide(rightsizing)
++    assert approved.auto == "auto:rightsizing-decrease" and approved.slots == ()
+--- a/cmapi/tests/service/test_capacity_analysis_27_29.py
++++ b/cmapi/tests/service/test_capacity_analysis_27_29.py
+@@ -28,7 +28,7 @@
+ from cmapi.core.db.models import (AnalysisSweepRow, CapacityReservationRow, ChangeRequestRow, JobRow,   # noqa: E402
+                                   RecommendationRow)
+ from cmapi.core.db.repo import JobRepo                                    # noqa: E402
+-from test_flow import NS, OLA, OPAL, auth, run_jobs                       # noqa: E402
++from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs                  # noqa: E402
+ from test_usage_verdicts_310 import ONE, relist, synced_namespace         # noqa: E402
+ from usage_fake import GiB, Fake, FakeMetrics                             # noqa: E402
+ 
+@@ -258,8 +258,17 @@
+         row = s.get(ChangeRequestRow, applied[0]["requestId"])
+         assert (row.reason, row.requester_username, row.requester_kind) == ("rightsizing", "cmapi-rightsizing", "service")
+         assert row.plan["facts"]["rightsizing"] is True and row.plan["facts"]["rightsizingRiskVerdict"] is False
++        # dev's rule asks no approver for a change, and no rightsizing policy is shipped: a person decides cmapi's decrease
++        # (docs/03: "Rightsizing decreases may auto-approve: Yes, by policy"). Nothing is delivered before that.
++        assert row.status == "pending_approval"
+     run_jobs(world[1])
+     with world[1].db.session() as s:
++        assert s.get(ChangeRequestRow, applied[0]["requestId"]).status == "pending_approval"
++    approved = world[0].post(f"/api/v1/requests/{applied[0]['requestId']}:approve", json={},
++                             headers=headers(world, AMY, "amy"))
++    assert approved.status_code == 200, approved.text
++    run_jobs(world[1])
++    with world[1].db.session() as s:
+         assert s.get(ChangeRequestRow, applied[0]["requestId"]).status == "synced"
+ 
+ 
+@@ -475,3 +484,274 @@
+     assert (cluster["clusterId"], cluster["above"], cluster["target"]) == ("CRC", ["cpu"], 0.85)
+     assert cluster["candidates"][0]["namespace"] == NAME and cluster["candidates"][0]["cpu"] == 8000
+     assert cluster["candidates"][0]["to"] is None and "no cluster" in cluster["candidates"][0]["why"]
++
++
++# --------------------------------------------------------------------------- the review of PR #910
++
++def apply_headers(world, **extra) -> dict:
++    return headers(world, **{"If-Match": world[0].get(ONE, headers=headers(world)).json()["etag"], **extra})
++
++
++def change(world, reco_id: str, **values) -> None:
++    with world[1].db.session() as s:
++        row = s.get(RecommendationRow, uuid.UUID(reco_id))
++        for name, value in values.items():
++            setattr(row, name, value(getattr(row, name)) if callable(value) else value)
++
++
++def test_live_analysis_is_hidden_from_teams_before_the_first_sweep_too(world):
++    """The shadow period starts with the cluster's first stored sweep. Before it, a verdict judged live would reach a team
++    before any platform lead saw one."""
++    judged(world, analysis=AnalysisSettings({"shadowDays": 30}, {"rnd", "dev"}))
++    a = world[0].get(ANALYSIS + "?live=true", headers=headers(world)).json()
++    until = (datetime.now(timezone.utc).date() + timedelta(days=30)).isoformat()
++    assert (a["state"], a["shadowUntil"], a["verdicts"], a["headline"]) == ("shadow", until, [], None)
++    assert world[0].get(ANALYSIS + "?live=true", headers=headers(world, OPAL, "opal")).json()["state"] == "live"
++
++
++@pytest.mark.parametrize("header, status", [(None, 428), ('"0123456789abcdef"', 412)])
++def test_a_stale_recommendation_is_superseded_only_after_the_precondition(world, header, status):
++    """RFC 9110 section 13.1.1: If-Match is evaluated "prior to performing the method", and superseding is a change."""
++    judged(world)
++    sweep_now(world)
++    reco = open_reco(world)
++    change(world, reco["id"], current_size=lambda c: {**c, "quota": {**c["quota"], "requests.cpu": 12}})
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply",
++                      headers=headers(world, **({"If-Match": header} if header else {})))
++    assert r.status_code == status, r.text
++    assert open_reco(world)["id"] == reco["id"], "still open"
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
++    assert r.status_code == 409 and r.json()["code"] == "recommendation-stale"
++    assert world[0].get(RECOS, headers=headers(world)).json()["items"] == []
++
++
++def test_apply_asks_namespaces_write_before_it_supersedes_a_stale_recommendation(world, monkeypatch):
++    judged(world)
++    sweep_now(world)
++    reco = open_reco(world)
++    h = apply_headers(world)
++    change(world, reco["id"], current_size=lambda c: {**c, "quota": {**c["quota"], "requests.cpu": 12}})
++    roles = world[1].cfg.roles
++    allowed = roles.allowed
++    monkeypatch.setattr(roles, "allowed", lambda who, permission, env=None:
++                        permission != "namespaces:write" and allowed(who, permission, env))
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=h)
++    assert r.status_code == 403, r.text
++    assert open_reco(world)["id"] == reco["id"], "still open"
++
++
++def test_a_recommendation_past_its_14_days_is_not_applied_when_no_sweep_expired_it(world):
++    """docs/03: "expired (not acted on within 14 days and recomputed)". Only a complete sweep moves the state, so :apply and
++    the weekly loop ask the date too."""
++    judged(world)
++    sweep_now(world)
++    reco = open_reco(world)
++    change(world, reco["id"], created_on=lambda day: day - timedelta(days=14))
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
++    assert r.status_code == 409 and r.json()["code"] == "recommendation-not-open", r.text
++    weekly(world)
++    with world[1].db.session() as s:
++        row = s.get(RecommendationRow, uuid.UUID(reco["id"]))
++        assert (row.state, row.notified_on, row.request_id) == ("expired", None, None)
++
++
++def test_a_recommendation_whose_tier_changed_in_the_catalog_is_stale(world):
++    """A named tier is applied with the catalog's values now. One that no longer renders the proposed quota is not the
++    change the guardrails were checked on: 409, superseded, and the next sweep makes it again."""
++    judged(world)
++    sweep_now(world)
++    reco = open_reco(world)
++    change(world, reco["id"], proposed_size=lambda p: {**p, "tier": "medium"})     # medium renders 16 cores, not the 5 proposed
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
++    assert r.status_code == 409 and r.json()["code"] == "recommendation-stale", r.text
++    assert "tier medium no longer has the proposed" in r.json()["detail"]
++    assert world[0].get(RECOS + "?state=superseded", headers=headers(world)).json()["items"][0]["id"] == reco["id"]
++
++
++def test_a_recommendation_of_the_clusters_former_environment_is_not_acted_on_and_is_made_again(world):
++    """clusters.yaml can move a cluster to another environment. The stored advice was sized by the former one's rules, and
++    the permission asked is the environment's now."""
++    judged(world)
++    sweep_now(world)
++    reco = open_reco(world)
++    change(world, reco["id"], environment="prod")
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:apply", headers=apply_headers(world))
++    assert r.status_code == 404 and r.json()["code"] == "recommendation-not-found", r.text
++    until = (datetime.now(timezone.utc).date() + timedelta(days=5)).isoformat()
++    r = world[0].post(f"{ONE}/recommendations/{reco['id']}:dismiss", json={"reason": "x", "until": until},
++                      headers=headers(world))
++    assert r.status_code == 404, r.text
++    weekly(world)
++    with world[1].db.session() as s:
++        assert s.get(RecommendationRow, uuid.UUID(reco["id"])).notified_on is None, "the loop leaves it"
++    sweep_now(world)
++    again = open_reco(world)
++    assert again["id"] != reco["id"] and again["environment"] == "dev"
++
++
++def dismiss_elsewhere(ctx, reco_id: str) -> None:
++    """A person's :dismiss, committed in its own transaction while a job's transaction is under way."""
++    from cmapi.capacity.advice import RecommendationRepo
++    with ctx.db.session() as s:
++        row = RecommendationRepo(s).lock(uuid.UUID(reco_id))
++        row.dismissed_reason, row.dismissed_until = "batch month", datetime.now(timezone.utc).date() + timedelta(days=30)
++        RecommendationRepo(s).move(row, "dismissed", by="ola", by_sub="ola")
++
++
++def test_a_dismissal_during_the_sweep_stands(world, monkeypatch):
++    """The sweep reads the open recommendations and moves them later in the job's transaction. A :dismiss committed in
++    between was overwritten with `superseded`, and the namespace got a new recommendation the next day."""
++    from cmapi.capacity import advice
++
++    judged(world)
++    sweep_now(world)
++    reco = open_reco(world)
++
++    def propose_after_a_dismissal(*args, **kwargs):
++        dismiss_elsewhere(world[1], reco["id"])
++        return advice.Skipped("no waste or risk verdict")
++
++    monkeypatch.setattr(advice, "propose", propose_after_a_dismissal)
++    sweep_now(world)
++    with world[1].db.session() as s:
++        row = s.get(RecommendationRow, uuid.UUID(reco["id"]))
++        assert (row.state, row.state_by, row.dismissed_reason) == ("dismissed", "ola", "batch month")
++
++
++def test_a_dismissal_during_the_weekly_loop_stands_and_no_request_is_opened(world, monkeypatch):
++    from cmapi.capacity import rightsizing
++
++    on = AnalysisSettings({"shadowDays": 0, "rightsizing": {"environments": ["dev"], "autoApplyDecreases": True}},
++                          {"rnd", "dev"})
++    judged(world, analysis=on)
++    opted_in(world)
++    sweep_now(world)
++    reco = open_reco(world)
++
++    def risk_free_after_a_dismissal(r):
++        dismiss_elsewhere(world[1], reco["id"])
++        return True
++
++    monkeypatch.setattr(rightsizing, "risk_free", risk_free_after_a_dismissal)
++    weekly(world)
++    with world[1].db.session() as s:
++        row = s.get(RecommendationRow, uuid.UUID(reco["id"]))
++        assert (row.state, row.request_id) == ("dismissed", None)
++        assert s.query(ChangeRequestRow).filter(ChangeRequestRow.reason == "rightsizing").count() == 0
++
++
++def test_a_notice_the_relay_refuses_does_not_stop_the_weekly_loop(world, monkeypatch):
++    """One refused address raised out of the loop: its transaction was undone, the job was retried, and no later
++    recommendation was ever told or applied."""
++    import smtplib
++    from types import SimpleNamespace
++    from cmapi.capacity import rightsizing
++
++    judged(world)
++    sweep_now(world)
++    sent = []
++
++    def send(to, subject, body):
++        sent.append(to)
++        raise smtplib.SMTPRecipientsRefused({to[0]: (550, b"no such user")})
++
++    monkeypatch.setattr(rightsizing, "notifier_for", lambda ctx: SimpleNamespace(send=send))
++    with world[1].db.session() as s:
++        counts = rightsizing.loop(world[1], s)
++    assert sent == [[NS["annotations"]["cmapi.net/team-dl"]]]
++    assert (counts["failed"], counts["notified"]) == (1, 0)
++    assert open_reco(world)["notifiedOn"] is None, "not stamped: the next run tries again"
++
++
++def test_one_sweep_of_a_cluster_at_a_time(world):
++    """The recurring job and a sweeps:run job are two jobs, so two workers can run them together. The second waits for the
++    first's lock before it reads which clusters are due."""
++    from types import SimpleNamespace
++    from sqlalchemy import text
++    from sqlalchemy.exc import OperationalError
++    from cmapi.capacity.sweep import VerdictRepo
++    from cmapi.jobs.usage_sweep import usage_sweep
++
++    ctx = world[1]
++    judged(world)
++    with ctx.db.session() as first:
++        VerdictRepo(first).lock_cluster("CRC")
++        with pytest.raises(OperationalError, match="lock timeout"):
++            with ctx.db.session() as second:
++                second.execute(text("SET LOCAL lock_timeout = '200ms'"))
++                usage_sweep(ctx, second, SimpleNamespace(payload={"clusterId": "CRC"}))
++    with ctx.db.session() as s:
++        assert s.query(AnalysisSweepRow).count() == 0
++
++
++def test_a_placement_with_no_snapshot_since_is_not_reported_as_no_breach(world):
++    """Missing is not zero: with nothing measured after a placement, the target (zero breaches) is not known to be met."""
++    client, ctx = world[0], world[1]
++    placed = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2)
++    store(ctx, [snapshot(placed - timedelta(minutes=10), 40.0)])
++    with ctx.db.session() as s:
++        s.add(CapacityReservationRow(placement_id="pl-20261202-0001", cluster_id="CRC", env="dev", team="payments",
++                                     cpu=Decimal("8"), memory=16 * GiB, pods=50, created_at=placed,
++                                     expires_at=placed + timedelta(minutes=15)))
++    with ctx.db.session() as s:
++        JobRepo(s).enqueue("placement_backtest")
++    assert run_jobs(ctx) == ["placement_backtest"]
++    report = client.get("/api/v1/capacity/reports?kind=placement-backtest", headers=headers(world, OPAL, "opal")).json()["items"][0]
++    assert (report["summary"]["breaches"], report["summary"]["unknown"], report["summary"]["met"]) == (0, 1, None)
++    row = report["body"]["placements"][0]
++    assert (row["breached"], row["observations"]) == (None, 0)
++
++
++def test_the_replay_counts_no_hold_that_had_lapsed(world):
++    """A lapsed hold is marked released only when the next check reclaims it. Between its expiry and that, the live check
++    did not count it (ReservationRepo._active), so the replay of that moment does not either."""
++    from cmapi.capacity.backtest import _held_at
++
++    at = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=1)
++    with world[1].db.session() as s:
++        s.add(CapacityReservationRow(placement_id="pl-20261201-0009", cluster_id="CRC", env="dev", team="payments",
++                                     cpu=Decimal("8"), memory=16 * GiB, pods=50, created_at=at - timedelta(hours=2),
++                                     expires_at=at - timedelta(minutes=1), released_at=at + timedelta(minutes=5),
++                                     released_why="expired"))
++        s.add(CapacityReservationRow(placement_id="pl-20261201-0010", cluster_id="CRC", env="dev", team="payments",
++                                     cpu=Decimal("2"), memory=4 * GiB, pods=10, created_at=at - timedelta(minutes=5),
++                                     expires_at=at + timedelta(minutes=10), released_at=at + timedelta(minutes=20),
++                                     released_why="expired"))
++    with world[1].db.session() as s:
++        assert _held_at(s, "CRC", at, "pl-another") == {"cpu": Decimal("2"), "memory": Decimal(4 * GiB)}
++
++
++def test_a_report_reader_gets_no_cluster_or_count_of_another_environment(world, monkeypatch):
++    """GET /api/v1/capacity/reports cut the rows above target to the reader's environments, and gave every skipped
++    cluster's ID and the whole fleet's counts beside them."""
++    from cmapi.capacity import rebalance
++    from cmapi.capacity.reports import ReportRepo
++
++    client, ctx = world[0], world[1]
++    today = datetime.now(timezone.utc).date()
++    over = [{"environment": "rnd", "clusterId": "RND-1", "candidates": [{"namespace": "a", "to": None}]}]
++    skipped = [{"environment": "rnd", "clusterId": "RND-2", "reason": "no complete snapshot"}]
++    with ctx.db.session() as s:
++        ReportRepo(s).put("rebalance", today - timedelta(days=7), today, {
++            "summary": rebalance.summary_of(4, over, skipped), "clusters": over, "skipped": skipped,
++            "measuredByEnvironment": {"rnd": 4}})
++    roles = ctx.cfg.roles
++    allowed = roles.allowed
++    monkeypatch.setattr(roles, "allowed", lambda who, permission, env=None: env != "rnd" and allowed(who, permission, env))
++    r = client.get("/api/v1/capacity/reports?kind=rebalance", headers=headers(world, OPAL, "opal"))
++    assert r.status_code == 200, r.text
++    report = r.json()["items"][0]
++    assert "RND" not in r.text
++    assert report["body"]["clusters"] == [] and report["body"]["skipped"] == []
++    assert report["summary"] == {"clusters": 0, "aboveTarget": 0, "skipped": 0, "candidates": 0, "withDestination": 0,
++                                 "hiddenRows": 2}
++
++
++def test_the_weekly_report_names_a_skipped_clusters_environment(world):
++    """What the scoping reads: a skipped cluster carries its environment, and the measured clusters are counted by it."""
++    weekly(world)                                                 # CRC has no snapshot: skipped
++    with world[1].db.session() as s:
++        from cmapi.capacity.reports import ReportRepo
++        body = ReportRepo(s).latest("rebalance")[0].body
++    assert [(c["clusterId"], c["environment"]) for c in body["skipped"]] == [("CRC", "dev")]
++    assert body["measuredByEnvironment"] == {}
+--- a/cmapi/tests/service/test_capacity_rules_27_29.py
++++ b/cmapi/tests/service/test_capacity_rules_27_29.py
+@@ -104,11 +104,63 @@
+ 
+ 
+ def test_the_quota_snaps_to_a_named_tier_only_through_the_snap_function():
++    small = {"requests.cpu": "8", "requests.memory": "16Gi", "pods": "50"}
+     p = propose("rnd", RND, WASTE, usage(), {"cpu": 4.0, "memory": 6 * GiB}, {"cpu": 16.0, "memory": 32 * GiB}, "50",
+-                quota_changed_recently=False, snap=lambda env, hard: "medium")
+-    assert isinstance(p, Proposal) and p.proposed["tier"] == "medium"
++                quota_changed_recently=False, snap=lambda env, hard: ("small", small))
++    assert isinstance(p, Proposal) and p.proposed["tier"] == "small" and p.proposed["quota"] == small
+ 
+ 
++def test_a_tier_is_snapped_to_only_when_its_own_values_keep_the_guardrails():
++    """The review's case (PR #910): half of 33 cores is 16.5, up to 17. A 16-core tier is within 10% of 17, and applying a
++    tier applies its values: 33 to 16 is a decrease of more than docs/03's 50% a step. So the quota stays custom, at 17.
++    One that keeps the guardrails is taken, and the recommendation then says the tier's values, the ones it applies."""
++    medium = {"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"}
++    args = ("rnd", RND, WASTE, usage(), {"cpu": 4.0, "memory": GiB})
++    over = propose(*args, {"cpu": 33.0, "memory": 64 * GiB}, "100", quota_changed_recently=False,
++                   snap=lambda env, hard: ("medium", medium))
++    assert over.proposed["tier"] is None and over.proposed["quota"]["requests.cpu"] == "17"
++    within = propose(*args, {"cpu": 30.0, "memory": 64 * GiB}, "100", quota_changed_recently=False,
++                     snap=lambda env, hard: ("medium", medium))
++    assert within.proposed["tier"] == "medium" and within.proposed["quota"] == medium
++    assert within.proposed["quotaAmounts"] == {"requests.cpu": 16.0, "requests.memory": 32.0 * GiB}
++    assert within.freed["cpu"]["quota"] == 14.0
++    # A tier with another pods value would change the pods quota that a recommendation keeps: custom.
++    pods = propose(*args, {"cpu": 30.0, "memory": 64 * GiB}, "90", quota_changed_recently=False,
++                   snap=lambda env, hard: ("medium", medium))
++    assert pods.proposed["tier"] is None and pods.proposed["quota"]["pods"] == "90"
++    # Below what the pods request now: custom, at the requests.
++    busy = propose("rnd", RND, WASTE, usage(), {"cpu": 16.5, "memory": GiB}, {"cpu": 30.0, "memory": 64 * GiB}, "100",
++                   quota_changed_recently=False, snap=lambda env, hard: ("medium", medium))
++    assert busy.proposed["tier"] is None and busy.proposed["quotaAmounts"]["requests.cpu"] >= 16.5
++
++
++def test_a_resource_with_insufficient_data_holds_the_whole_recommendation():
++    """Missing is not zero (docs/03): CPU is judged waste while Thanos has no quota history of memory, so memory's risk
++    verdict (quota-tight) could not be made, and "a namespace with any risk verdict gets no decrease"."""
++    unknown = Verdict("memory", "insufficient-data", "info", "Thanos has no kube_resourcequota history of requests.memory")
++    p = propose("rnd", RND, WASTE + [unknown], usage(), {"cpu": 4.0, "memory": GiB}, {"cpu": 16.0, "memory": 64 * GiB}, "100",
++                quota_changed_recently=False)
++    assert isinstance(p, Skipped) and "insufficient data" in p.reason
++
++
++def test_the_quiet_period_reads_the_quota_a_merged_request_wrote():
++    """docs/03: "A namespace whose quota changed in the last 30 days gets nothing". quotaIncreasePct is one number (the
++    largest change of any key), so reading it as a mapping stopped the sweep on any custom-to-custom change, and a decrease
++    that leaves one key as it was has 0."""
++    from cmapi.capacity.advice import quota_changed
++
++    def files(cpu: str, memory: str = "16Gi") -> dict[str, str]:
++        return {"resourcequota.yaml": "apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: q}\n"
++                                      f"spec: {{hard: {{requests.cpu: '{cpu}', requests.memory: {memory}}}}}\n"}
++
++    grown = {"facts": {"tierChange": "custom", "quotaIncreasePct": 25.0}, "prev": files("8"), "files": files("10")}
++    lowered = {"facts": {"tierChange": "custom", "quotaIncreasePct": 0.0}, "prev": files("8"), "files": files("4")}
++    labels = {"facts": {"tierChange": "custom", "quotaIncreasePct": 0.0}, "prev": files("8"), "files": files("8000m")}
++    assert quota_changed(grown, "update") and quota_changed(lowered, "update")
++    assert not quota_changed(labels, "update")
++    assert quota_changed({}, "create")
++
++
+ def test_decrease_only_and_same_proposal():
+     cur = {"quota": {"requests.cpu": 16.0, "requests.memory": 32.0}}
+     assert decrease_only({"quotaAmounts": {"requests.cpu": 8.0, "requests.memory": 32.0}}, cur)
+@@ -221,3 +273,118 @@
+     short = history.forecast(pts[:10], AT.date(), {"warn": 0.85, "critical": 0.95})
+     assert short["state"] == "insufficient-history" and short["cpu"]["daysToWarn"] is None
+     assert history.days_to(0.9, 0.0, 0.85) == 0.0 and history.days_to(0.5, -0.01, 0.85) is None
++
++
++# --------------------------------------------------------------------------- the review of PR #910
++
++def test_a_forecast_day_counts_only_when_every_member_was_included():
++    """`coverage` is rounded for display (4 places), so 24,999 of 25,000 clusters reads 1.0; the counts decide."""
++    pts = [{"at": AT + timedelta(days=i), "coverage": 1.0, "included": 24999, "matching": 25000,
++            "cpu": {"commitment": .5}, "memory": {"commitment": .5}} for i in range(30)]
++    assert history.forecast(pts, AT.date(), {"warn": .85, "critical": .95})["state"] == "insufficient-history"
++
++
++def test_a_stored_report_is_cut_to_the_readers_environments_with_its_summary():
++    """GET /api/v1/capacity/reports: a reader of qa gets no cluster ID, reason or count of prod's (PR #910 review)."""
++    from types import SimpleNamespace
++    from cmapi.capacity.reports import scoped
++
++    over = [{"environment": env, "clusterId": cid, "candidates": [{"namespace": "a", "to": to}]}
++            for env, cid, to in (("qa", "Q1", "Q2"), ("prod", "P1", None))]
++    skipped = [{"environment": "prod", "clusterId": "P9", "reason": "no complete snapshot"},
++               {"environment": "qa", "clusterId": "Q9", "reason": "no complete snapshot"}]
++    stored = SimpleNamespace(kind="rebalance", body={"clusters": over, "skipped": skipped, "basis": "commitment",
++                                                     "measuredByEnvironment": {"qa": 3, "prod": 4}})
++    body, summary = scoped(stored, {"qa"})
++    assert body == {"clusters": over[:1], "skipped": skipped[1:], "basis": "commitment"}
++    assert summary == {"clusters": 3, "aboveTarget": 1, "skipped": 1, "candidates": 1, "withDestination": 1, "hiddenRows": 2}
++    assert stored.body["clusters"] == over, "the stored row is not changed"
++
++    rows = [{"environment": env, "breaches": hits, "breached": bool(hits), "observations": 1, "betterScored": None}
++            for env, hits in (("qa", []), ("prod", [{"resource": "cpu"}, {"resource": "memory"}]))]
++    body, summary = scoped(SimpleNamespace(kind="placement-backtest", body={"placements": rows}), {"qa"})
++    assert body["placements"] == rows[:1]
++    assert (summary["placements"], summary["breaches"], summary["breachRows"], summary["met"], summary["hiddenRows"]) == \
++        (1, 0, 0, True, 1)
++    _, whole = scoped(SimpleNamespace(kind="placement-backtest", body={"placements": rows}), {"qa", "prod"})
++    assert (whole["placements"], whole["breaches"], whole["breachRows"], whole["met"]) == (2, 1, 2, False)
++
++
++def test_a_placement_with_no_snapshot_since_is_unknown_and_the_target_is_not_met_by_silence():
++    from cmapi.capacity.backtest import summary_of
++
++    seen = {"breaches": [], "breached": False, "observations": 4, "betterScored": None}
++    unseen = {"breaches": [], "breached": None, "observations": 0, "betterScored": None}
++    assert summary_of([seen])["met"] is True and summary_of([])["met"] is True
++    assert (summary_of([seen, unseen])["met"], summary_of([seen, unseen])["unknown"]) == (None, 1)
++    assert summary_of([unseen, {**seen, "breached": True, "breaches": [{"resource": "cpu"}]}])["met"] is False
++
++
++def test_a_tie_in_the_replayed_ranking_is_not_a_better_scored_cluster(monkeypatch):
++    """`rank` orders equal scores by name, so the first of a tie is not better than the cluster that was chosen."""
++    from types import SimpleNamespace
++    from cmapi.capacity import backtest
++    from cmapi.core.placement import PlacementSettings
++
++    placed = backtest.Placed("pl-1", "B", "dev", "payments", Decimal(1), Decimal(GiB), 1, AT)
++    monkeypatch.setattr(backtest, "placements", lambda session, since: [placed])
++    monkeypatch.setattr(backtest, "breaches", lambda *a: ([], 1))
++    scores = {"A": 70, "B": 70}
++    monkeypatch.setattr(backtest, "rank", lambda *a, **kw: (
++        sorted((SimpleNamespace(cluster_id=c, score=n) for c, n in scores.items()), key=lambda x: (-x.score, x.cluster_id)), []))
++    settings = SimpleNamespace(stale_after_seconds=3600)
++    tied = backtest.replay(None, [], settings, PlacementSettings(None), AT)["placements"][0]
++    assert (tied["replayedFirst"], tied["betterScored"]) == ("A", None)
++    scores["A"] = 71
++    assert backtest.replay(None, [], settings, PlacementSettings(None), AT)["placements"][0]["betterScored"] == "A"
++
++
++def _reco(**proposed: Any) -> Any:
++    from types import SimpleNamespace
++    return SimpleNamespace(namespace="payments-dev", environment="dev",
++                           current_size={"quota": {"requests.cpu": 8.0, "requests.memory": 16.0 * GiB, "pods": "50"}},
++                           proposed_size={"tier": None, "quota": {"requests.cpu": "5", "requests.memory": "8Gi", "pods": "50"},
++                                          **proposed})
++
++
++def _folder(pods: str | None = "50", **more: str) -> dict[str, str]:
++    hard = {"requests.cpu": "8", "requests.memory": "16Gi", **({"pods": pods} if pods else {}), **more}
++    return {"clusters/CRC/payments-dev/namespace.yaml": "apiVersion: v1\nkind: Namespace\nmetadata: {name: payments-dev}\n",
++            "clusters/CRC/payments-dev/resourcequota.yaml": "apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: payments-dev-quota}\n"
++                                  "spec:\n  hard:\n" + "".join(f"    {k}: '{v}'\n" for k, v in hard.items())}
++
++
++class _Tiers:
++    """tiers.yaml's medium as the catalog renders it now."""
++    def __init__(self, cpu: str = "16"):
++        self.medium = {"requests.cpu": cpu, "requests.memory": "32Gi", "pods": "100", "persistentvolumeclaims": "30"}
++
++    def quota_for(self, env: str, tier: str) -> dict[str, str]:
++        return dict(self.medium)
++
++
++def test_a_recommendation_is_stale_when_the_pods_quota_or_its_tier_moved():
++    """D11: "The recommendation records the quota it was made from; when Git's quota has moved since, :apply is 409". The
++    pods value is part of that quota, and the custom change would write the old one back. A named tier is applied with the
++    catalog's values now, so a tier that tiers.yaml changed since the sweep is not the one the guardrails were checked on."""
++    from cmapi.capacity.rightsizing import stale_reason
++
++    assert stale_reason(_reco(), _folder(), _Tiers(), "dev") is None
++    assert "pods 60 now, 50 then" in stale_reason(_reco(), _folder(pods="60"), _Tiers(), "dev")
++    assert "pods None now" in stale_reason(_reco(), _folder(pods=None), _Tiers(), "dev")
++    snapped = _reco(tier="medium", quota={"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"})
++    snapped.current_size["quota"]["pods"] = "100"
++    assert stale_reason(snapped, _folder(pods="100"), _Tiers(), "dev") is None
++    assert "tier medium no longer has the proposed requests.cpu" in stale_reason(snapped, _folder(pods="100"), _Tiers("12"),
++                                                                                 "dev")
++
++
++def test_the_weekly_loop_sees_a_quota_key_that_its_change_would_raise_or_stop_bounding():
++    """docs/03: "An increase always goes to the owning team, never auto-applied". A named tier brings its other values."""
++    from cmapi.capacity.rightsizing import raised_bounds
++
++    now = _folder(persistentvolumeclaims="20", **{"requests.storage": "100Gi"})
++    lower = _folder(persistentvolumeclaims="20", **{"requests.storage": "50Gi"})
++    assert raised_bounds(now, lower, "payments-dev") == []
++    assert raised_bounds(now, _folder(persistentvolumeclaims="30"), "payments-dev") == ["persistentvolumeclaims",
++                                                                                         "requests.storage"]
+--- a/cmapi-portal-ui/src/api/schema.generated.ts
++++ b/cmapi-portal-ui/src/api/schema.generated.ts
+@@ -284,7 +284,7 @@
+          *     where") and the placement backtest (docs/02: "A backtest job replays 30 days of snapshots ... The target is zero overcommit
+          *     breaches"), as the worker stored them (capacity_weekly, placement_backtest). Each row of a report names its environment;
+          *     only the rows of the environments where the caller holds reports:read are returned, and `summary.hiddenRows` counts the
+-         *     others. The summary's other figures are the whole report's.
++         *     others. The summary's other figures count the rows returned.
+          *
+          *     **Requires** `reports:read`.
+          */
+@@ -9702,11 +9702,12 @@
+                      *             "placements": [
+                      *               {
+                      *                 "betterScored": null,
+-                     *                 "breached": false,
++                     *                 "breached": null,
+                      *                 "breaches": [],
+                      *                 "chosenExcluded": null,
+                      *                 "clusterId": "CRC",
+                      *                 "environment": "dev",
++                     *                 "observations": 0,
+                      *                 "placedAt": "2026-12-02T17:20:24.500506+00:00",
+                      *                 "placementId": "pl-20261202-facad9bf",
+                      *                 "replayedFirst": "CRC",
+@@ -9723,9 +9724,10 @@
+                      *             "breachRows": 0,
+                      *             "breaches": 0,
+                      *             "hiddenRows": 0,
+-                     *             "met": true,
++                     *             "met": null,
+                      *             "placements": 1,
+                      *             "target": 0,
++                     *             "unknown": 1,
+                      *             "windowDays": 30
+                      *           }
+                      *         }
+--- a/docs/04-api-examples.md
++++ b/docs/04-api-examples.md
+@@ -2470,11 +2470,12 @@
+         "placements": [
+           {
+             "betterScored": null,
+-            "breached": false,
++            "breached": null,
+             "breaches": [],
+             "chosenExcluded": null,
+             "clusterId": "CRC",
+             "environment": "dev",
++            "observations": 0,
+             "placedAt": "2026-12-02T17:20:24.500506+00:00",
+             "placementId": "pl-20261202-facad9bf",
+             "replayedFirst": "CRC",
+@@ -2491,9 +2492,10 @@
+         "breachRows": 0,
+         "breaches": 0,
+         "hiddenRows": 0,
+-        "met": true,
++        "met": null,
+         "placements": 1,
+         "target": 0,
++        "unknown": 1,
+         "windowDays": 30
+       }
+     }
+--- a/docs/14-authorization.md
++++ b/docs/14-authorization.md
+@@ -204,7 +204,7 @@
+ 
+ ### Step 5: who can approve or reject
+ 
+-An approval and a rejection have more checks than the permission, the same for both (`approvals.py:476-502`, `ApprovalLedger._eligible`, which starts with `decider_refusal`, `approvals.py:329-349`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
++An approval and a rejection have more checks than the permission, the same for both (`approvals.py:484-510`, `ApprovalLedger._eligible`, which starts with `decider_refusal`, `approvals.py:337-357`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
+ 
+ | Check | Refusal |
+ |---|---|
+@@ -218,7 +218,7 @@
+ 
+ Who can reject is who can approve. The last check is the same matching for both, so it does not depend on the order of the rule's slots: when an approver of two groups holds the seat of the first, a person of that first group can still approve, and so can still reject (`test_who_may_reject_is_who_may_approve_and_the_group_is_one_still_open`, `tests/core/test_approvals.py`). A rejection that passes ends the request and moves no approval. Its approvals row records a group that is still needed when the caller is in one, and otherwise the group that the caller's approval would have counted for (`counted_for`, with `decision` reject; docs/16). The tests are in `test_reject_decision_779_780.py`.
+ 
+-`GET /api/v1/requests?approver=me` lists a pending request only when `:approve` would take the caller's approval of it now (#840; docs/01, "Approval of record": it "lists what a person can approve"). It asks the same checks in the same order, the permission in the request's environment and then the table above (`ApprovalLedger.can_approve`, `approvals.py:463-474`), and writes nothing. So the list does not show a request to its requester or to its submitter or a client owner (where the rule forbids self-approval), to a person who already approved it, or to a caller without `requests:approve` in its environment. Before #840 it checked only the approving group and the person check, so the portal's Approvals tab offered Approve on requests that `:approve` then refused. The checks that read only the caller (`decider_refusal`) decide whole environments before any read, and the query keeps only the pending requests of the environments left, so a caller who can decide nothing reads no ledger (`requests.py:67-75`). For any other caller the list reads the ledgers of all its candidates at once, one SELECT of their approvals and one of the names that rebuilt requests' commits give, and asks each `can_approve` (`requests.py:81-85`, `RequestRepo.ledgers`, `repo.py:293-316`); the page's views use the same ledgers. So its cost does not grow with the pending requests, beyond the page (#851, `test_approver_me_bulk_851.py`). The tests are in `test_approver_me_840.py` (service) and `tests/core/test_approver_me_840.py` (the ledger and the local app); the decision and its sources are in `docs/reviews/2026-12-02-issue-840/README.md`, and those of the bulk read in `docs/reviews/2026-12-02-issue-851/README.md`.
++`GET /api/v1/requests?approver=me` lists a pending request only when `:approve` would take the caller's approval of it now (#840; docs/01, "Approval of record": it "lists what a person can approve"). It asks the same checks in the same order, the permission in the request's environment and then the table above (`ApprovalLedger.can_approve`, `approvals.py:471-482`), and writes nothing. So the list does not show a request to its requester or to its submitter or a client owner (where the rule forbids self-approval), to a person who already approved it, or to a caller without `requests:approve` in its environment. Before #840 it checked only the approving group and the person check, so the portal's Approvals tab offered Approve on requests that `:approve` then refused. The checks that read only the caller (`decider_refusal`) decide whole environments before any read, and the query keeps only the pending requests of the environments left, so a caller who can decide nothing reads no ledger (`requests.py:67-75`). For any other caller the list reads the ledgers of all its candidates at once, one SELECT of their approvals and one of the names that rebuilt requests' commits give, and asks each `can_approve` (`requests.py:81-85`, `RequestRepo.ledgers`, `repo.py:293-316`); the page's views use the same ledgers. So its cost does not grow with the pending requests, beyond the page (#851, `test_approver_me_bulk_851.py`). The tests are in `test_approver_me_840.py` (service) and `tests/core/test_approver_me_840.py` (the ledger and the local app); the decision and its sources are in `docs/reviews/2026-12-02-issue-840/README.md`, and those of the bulk read in `docs/reviews/2026-12-02-issue-851/README.md`.
+ 
+ A decision is a person's (#811). docs/01, "Approval of record", has `:approve` and `:reject` "take the approver's own token", and its channel table has a channel integration call `:approve` "as a svc client with approvals:relay, naming the person, who must be eligible". So a service takes part in a decision only as the relay that names the person, and the one who decides is never a service. The check reads the instance's `identity.automationRoles`, as the requester check does (`is_automated`, `cmapi/src/cmapi/core/identity/claims.py`), and the ledger refuses a service client whatever the route passes. It refuses a token with no `preferred_username` claim too, since it names no person (`Identity.named`): Keycloak writes that claim from the `profile` client scope, so the client-credentials token of a client without that scope has only the `sub` of its service account and `azp`, and nothing in it says that it is a service. Such a token still signs in and reads as before, and it is not an automation account, so it may not send `onBehalfOf`. The check comes before the other checks of a decision, so a tool gets one answer for every pending request: before #811 a token of a service client that held `cmapi-approver` and an approving group approved and rejected requests. `GET /api/v1/requests?approver=me` lists nothing for such a caller, since it can decide nothing. The refusal is 403: RFC 9110, section 15.5.4, "the server understood the request but refuses to fulfill it", and the client "SHOULD NOT automatically repeat the request with the same credentials". It has its own code, and not `forbidden`, because the way out is not a role: a person must decide (RFC 9457, section 3.1.1: "Consumers MUST use the "type" URI ... as the problem type's primary identifier"). The tests are in `test_person_decides_811.py` and `tests/core/test_approvals.py`; the decision and its sources are in `docs/reviews/2026-12-01-issue-811/README.md`.
+ 
+@@ -297,7 +297,7 @@
+ 
+ | Value | Where it comes from | Where it is kept |
+ |---|---|---|
+-| `sub` | The claim `sub` (`claims.py:93`) | The database. Self-approval compares it (`approvals.py:491-493`) |
++| `sub` | The claim `sub` (`claims.py:93`) | The database. Self-approval compares it (`approvals.py:499-501`) |
+ | Username | The claim `preferred_username` (`claims.py:86`) | The database, and as a label of the namespace (`claims.py:3-5`) |
+ | `email` | The claim `email` (`claims.py:97`) | The database |
+ | `employee_id` | The claim `employee_id` (`claims.py:101`) | The database |
+@@ -312,7 +312,7 @@
+ A shared human account, for example `cmapi.requester`, that submits for many people is not in the design. A person cannot use `onBehalfOf` (`checks.py:98-102`), so a shared account would be recorded as the requester. It would have three effects:
+ 
+ - Attribution is lost. Each request would carry the `sub` and the username of the shared account, and not those of the person.
+-- The self-approval check fails. The check compares `sub` values (`approvals.py:491-493`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
++- The self-approval check fails. The check compares `sub` values (`approvals.py:499-501`). The requester would carry the `sub` of the shared account. A person who submits through it and then approves with their own account has another `sub`, so the check would not refuse.
+ - The employee ID record is lost. The token of the shared account has one `employee_id`, or none, and a person's write needs one when the instance requires it (`checks.py:103-105`).
+ 
+ A tool that must act for people has its own path: see the next section.
+@@ -335,7 +335,7 @@
+ | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:113-119` |
+ | A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:98-102`; `problem_docs.py:121` |
+ 
+-Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:64-68`, `pipeline.py:984`, `approvals.py:491-493`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`ApprovalLedger.for_request`, `cmapi/src/cmapi/core/approvals.py:384-390`, which `RequestRepo.ledgers` and the local reference app both call, #809; `approvals.py:488-490`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:74-90`, `views.py:29-31`).
++Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:64-68`, `pipeline.py:984`, `approvals.py:499-501`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`ApprovalLedger.for_request`, `cmapi/src/cmapi/core/approvals.py:392-398`, which `RequestRepo.ledgers` and the local reference app both call, #809; `approvals.py:496-498`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:74-90`, `views.py:29-31`).
+ 
+ With `onBehalfOf`, cmapi trusts the tool to name the person. The directory proves that the person exists and is enabled. It does not prove that the person signed in.
+ 
+@@ -388,7 +388,7 @@
+ | A caller cancels a request that is not theirs and does not hold `namespaces:protect` in its environment | "Only the requester or an operator can cancel" | `cmapi/src/cmapi/core/lifecycle.py:125`, `cmapi/src/cmapi/routers/requests.py:254` |
+ | A write sets or removes an operator-only label or annotation (`cmapi.net/protected`, `do-not-delete`) and the caller does not hold `namespaces:protect` in the environment | "Needs namespaces:protect in <environment>. Keys: <keys>." (the cluster's environment, #532) | `cmapi/src/cmapi/core/metadata.py:1434` |
+ 
+-The ledger also refuses a relay client without `approvals:relay` with this code ("Relay client lacks approvals:relay", `cmapi/src/cmapi/core/approvals.py:443`), but no route can reach it: the approve route in `routers/requests.py` passes no relay to `ApprovalLedger.approve` (see "What is not built").
++The ledger also refuses a relay client without `approvals:relay` with this code ("Relay client lacks approvals:relay", `cmapi/src/cmapi/core/approvals.py:451`), but no route can reach it: the approve route in `routers/requests.py` passes no relay to `ApprovalLedger.approve` (see "What is not built").
+ 
+ A sample 403, taken from a run of the service suite's app on 2026-11-13. A caller with the role `cmapi-viewer` sent `POST /api/v1/admin/auto-approval:pause`:
+ 
+@@ -412,7 +412,7 @@
+ |---|---|
+ | Routes for quotas, service accounts, grants, configuration, cluster onboarding, reload, events and audit export | Not built. Their permissions exist in `authz.py`, and no route uses them |
+ | `adoption:write`: the scan of a cluster and the unmanaged-namespaces report (#252's admin operations) | Not built. The adoption of one namespace is self-service: its three routes need `namespaces:write` in the cluster's environment, and the approval rules gate it (#739, the owner's decision of 2026-11-26 on #26). The routes declare and enforce the same permission (`cmapi/src/cmapi/plugins/adoption/router.py`, `ADOPT_PERMISSION`) |
+-| The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:440-443`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
++| The approval relay for email, ServiceNow and chat (`approvals:relay`) | The check exists in `approvals.py:448-451`. No route accepts a relayed approval, so a channel integration cannot take part in a decision yet: its own token gets 403 `person-required` (#811) |
+ | A scope by team or by namespace name | Not designed. A role with `namespaces:create` can ask for each name that is not reserved (`authz.py:8-10`) |
+ 
+ ## Proof
+--- a/docs/18-configuration.md
++++ b/docs/18-configuration.md
+@@ -1161,7 +1161,7 @@
+ | `offPeak.timezone` | `UTC` | The IANA time zone of a cluster whose region `offPeak.regions` does not name. A name the image's time zone database does not hold stops the start |
+ | `offPeak.regions` | none | A cluster's clusters.yaml label `region` to its IANA time zone |
+ | `rightsizing.environments` | `[rnd, qa]`, those served | Where namespaces that opted in with `cmapi.net/rightsizing: auto` enter the weekly loop. `dev` may be named; `uat` and `prod` are refused (docs/03) |
+-| `rightsizing.autoApplyDecreases` | `false` | The owner's product decision (#29). While false, the weekly loop opens no request and sends each open recommendation to its team DL. When true, it opens the opted-in decreases of `rightsizing.environments` as cmapi's own change requests (`cmapi-rightsizing`), which the approval rules decide |
++| `rightsizing.autoApplyDecreases` | `false` | The owner's product decision (#29). While false, the weekly loop opens no request and sends each open recommendation to its team DL. When true, it opens the opted-in decreases of `rightsizing.environments` as cmapi's own change requests (`cmapi-rightsizing`), which the approval rules decide. Such a request is never left with no decision: where the rules ask no approver for a change (rnd's `change: 0`), one approver of the environment's group decides it, unless an auto-approval policy whose `match.reason` is `rightsizing` approves it (docs/03: "Yes, by policy"; none is shipped). A policy that does not name the reason never covers it |
+ 
+ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
+ 
+--- a/docs/21-usage-from-thanos.md
++++ b/docs/21-usage-from-thanos.md
+@@ -213,7 +213,7 @@
+   `PromUsage` asks `ThanosQuerier.check_grants` first (`:293-296`, `cmapi/src/cmapi/capacity/thanos.py:56-64`). A dropped
+   cluster, with no finding, still serves its cache.
+ - **The daily usage sweep** reads the same source, every namespace of a cluster at one instant, in batches of eight, with a
+-  120-second timeout per query (`cmapi/src/cmapi/capacity/usage.py:334-342`, `cmapi/src/cmapi/capacity/sweep.py:91`).
++  120-second timeout per query (`cmapi/src/cmapi/capacity/usage.py:334-342`, `cmapi/src/cmapi/capacity/sweep.py:92`).
+ - **cluster-onboard's preflight** (#763) makes one instant query through the same `ThanosQuerier`: Prometheus's gauge
+   `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in `openshift-monitoring`
+   (`cmapi/src/cmapi/capacity/retention.py:29`). The shortest replica counts, 0 is no time limit, and under 15 days, or no
+--- a/docs/citations.lock.json
++++ b/docs/citations.lock.json
+@@ -1,5 +1,5 @@
+ {
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|329-349": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|337-357": [
+   "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
+   "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
+   "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
+@@ -22,7 +22,7 @@
+   "                                 f\"no preferred_username claim), and cannot {verb} it\", code=\"person-required\")",
+   "    return None"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|384-390": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|392-398": [
+   "        owners = [] if requirement.self_approval else \\",
+   "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
+   "        return cls(requirement, requester_sub=requester_sub,",
+@@ -31,16 +31,16 @@
+   "                   client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())),",
+   "                   named_requester=named_requester)"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-443": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|448-451": [
+   "        if relay is not None:",
+   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
+   "            if not ok:",
+   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|443-443": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|451-451": [
+   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|463-474": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|471-482": [
+   "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
+   "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
+   "",
+@@ -54,7 +54,7 @@
+   "            return False",
+   "        return True"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|476-502": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|484-510": [
+   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
+   "                  automated: bool | None = None) -> int:",
+   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
+@@ -83,12 +83,12 @@
+   "        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.",
+   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|488-490": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|496-498": [
+   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
+   "                or person.sub == self.operation_starter_sub:",
+   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")"
+  ],
+- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|491-493": [
++ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|499-501": [
+   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
+   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
+   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
+@@ -1283,7 +1283,7 @@
+   "        seconds.append(math.inf if v == 0 else v)",
+   "    return min(seconds)"
+  ],
+- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|91-91": [
++ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/sweep.py|92-92": [
+   "        measured = usage.cluster(st.cluster_id, idle_days=t.idle_days, ceiling=t.quota_tight_at, at=at)"
+  ],
+  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/thanos.py|101-109": [

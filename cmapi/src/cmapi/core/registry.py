@@ -42,6 +42,7 @@ import httpx
 import yaml
 
 from cmapi.core.capacity_ledger import CapacityLedger
+from cmapi.core.clients.access import AccessCache
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeClient, KubeError, WatchCache, json_object, list_items
 from cmapi.core.clients.nodes import NodeCache
 from cmapi.core.clients.policyreports import ReportCache
@@ -118,6 +119,7 @@ class ClusterState:
     ledger: CapacityLedger | None = None          # fed by `cache`'s hooks: set and cleared with it
     reports: ReportCache | None = None
     nodes: NodeCache | None = None
+    access: AccessCache | None = None             # started by the first read of the cluster's access (`ClusterRegistry.access`)
     token_expires_at: datetime | None = None
     trust: Trust | None = None                    # the mode of the last check that got past the parse; None before or after
     status_since: datetime | None = None
@@ -573,7 +575,7 @@ class ClusterRegistry:
                  client_factory: Callable[..., KubeClient] = KubeClient, start_caches: bool = True,
                  reports_factory: Callable[[ClusterState, KubeClient], ReportCache | None] | None = None,
                  nodes_factory: Callable[[ClusterState, KubeClient], NodeCache | None] | None = None,
-                 usage_grants: bool = False):
+                 usage_grants: bool = False, reports_changed: Callable[[ClusterState], bool] | None = None):
         self.policies = dict(policies)
         self.source, self.relist_seconds = source, relist_seconds
         # CMAPI_TRUSTED_CA_FILE's value for the trusted mode (None reads the variable at each check), and the environments
@@ -582,6 +584,7 @@ class ClusterRegistry:
         self.client_factory, self.start_caches = client_factory, start_caches
         # None, or None from the factory: no report cache for that cluster (engine none, or its environment's mode off).
         self.reports_factory = reports_factory
+        self.reports_changed = reports_changed
         # None, or None from the factory: no node cache for that cluster, so its allocatable is not known.
         self.nodes_factory = nodes_factory
         # True when the instance reads usage from each cluster's Thanos Querier (capacity.yaml usage.source thanos, #724):
@@ -696,6 +699,16 @@ class ClusterRegistry:
                         st.nodes.start()
                 self._fingerprints[cluster_id] = fp
                 adopted = True
+            elif self.reports_changed and self.reports_factory and self.reports_changed(st):
+                # A rules reload can add/remove generated policy names. Reduced reports
+                # discarded rows outside the old bundle, so relist with a fresh watch.
+                replacement = self.reports_factory(st, st.client)
+                if replacement is not None and st.reports is not None:
+                    if self.start_caches:
+                        replacement.start()
+                    previous = st.reports
+                    st.reports = replacement
+                    previous.stop()
             # Cache setup can still fail after the probe. Publish only the completed check.
             return self._set(st, "connected", usage, version, secret, trust, probed=True, usage=usage)
         except Exception as exc:                           # the remote check ran, even if cache setup then failed
@@ -937,6 +950,9 @@ class ClusterRegistry:
         if st.nodes is not None:
             st.nodes.stop()
             st.nodes = None
+        if st.access is not None:
+            st.access.stop()
+            st.access = None
 
     # ---- questions the API asks
     def get(self, cluster_id: str) -> ClusterState:
@@ -978,6 +994,33 @@ class ClusterRegistry:
         if cache is None:
             raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
                           extra={"retryAfter": 30})
+        return cache
+
+    # The longest a first read of a cluster's access waits for its cache's first lists before it answers `loading`.
+    ACCESS_FIRST_WAIT = 8.0
+
+    def access(self, cluster_id: str, kinds: tuple[str, ...]) -> AccessCache:
+        """The cluster's access cache (core/clients/access.py, story #15), started by the first read that needs it, which then
+        waits up to ACCESS_FIRST_WAIT seconds for `kinds` to have an answer. A cluster that is not connected is 503
+        cluster-unreachable, as for `cache`.
+
+        Made under the lock that `_check` and `_set` replace the client under, and made again when the client it was made
+        with is no longer the cluster's: a relist that rotated the token or the trust gives the reads the new client."""
+        with self._lock:
+            st = self.get(cluster_id)
+            client = st.client
+            if client is None or st.status != "connected":
+                raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
+                              extra={"retryAfter": 30})
+            cache = st.access
+            if cache is not None and cache.client is not client:
+                cache.stop()
+                cache = None
+            if cache is None:
+                cache = st.access = AccessCache(client)
+                if self.start_caches:
+                    cache.start()
+        cache.wait_answered(kinds, self.ACCESS_FIRST_WAIT)
         return cache
 
     def quota_watch(self, cluster_id: str) -> tuple[WatchCache, CapacityLedger | None]:

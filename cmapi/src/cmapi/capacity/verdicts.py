@@ -27,7 +27,9 @@ Coverage is judged on the 14-day window (usage.py, MIN_COVERAGE): 80% of 14 days
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import timezone, tzinfo
 from typing import Any, Literal, Mapping
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from cmapi.capacity.usage import NamespaceUsage, QuotaHistory
 
@@ -64,14 +66,65 @@ FIELDS = {"quotaOversizedBelow": "quota_oversized_below", "requestsOversizedBelo
           "quotaTightAt": "quota_tight_at", "idleDays": "idle_days"}
 
 
+@dataclass(frozen=True)
+class Sizing:
+    """docs/03, "Verdicts": "Headroom factor on recommended requests" and "Buffer on recommended quota", per environment."""
+    headroom_factor: float
+    quota_buffer: float
+
+
+SIZING_DEFAULTS: dict[str, Sizing] = {
+    "rnd": Sizing(1.10, 1.10), "dev": Sizing(1.10, 1.10), "qa": Sizing(1.20, 1.15), "uat": Sizing(1.25, 1.15),
+    "prod": Sizing(1.30, 1.25),
+}
+SIZING_FIELDS = {"headroomFactor": "headroom_factor", "quotaBuffer": "quota_buffer"}
+MAX_FACTOR = 3.0                    # a factor past 3 is a typo, not a margin: refused at the start
+SHADOW_DAYS = 30                    # docs/03, "Shadow period": "verdicts and recommendations run for 30 days before teams see them"
+MAX_SHADOW_DAYS = 90
+OFF_PEAK_HOUR = 2                   # the local hour each cluster's sweep starts at, by default 02:00
+# docs/03, "Rightsizing decreases may auto-approve": rnd and qa "Yes, by policy", uat and prod "No". Story #29: "Only opted-in
+# rnd/qa namespaces enter rightsizing". dev may be named (it takes rnd's column); uat and prod never.
+RIGHTSIZING_DEFAULT_ENVIRONMENTS = ("rnd", "qa")
+RIGHTSIZING_NEVER = frozenset({"uat", "prod"})
+
+
+def _timezone(name: Any, where: str, problems: list[str]) -> tzinfo:
+    """An IANA time zone. `UTC` needs no time zone database; any other name is read from the system's, or Python's tzdata
+    package (https://docs.python.org/3/library/zoneinfo.html), and a name neither knows stops the start."""
+    if name == "UTC":
+        return timezone.utc
+    if not isinstance(name, str) or not name:
+        problems.append(f"{where} is an IANA time zone name such as UTC or America/Chicago, not {name!r}")
+        return timezone.utc
+    try:
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        problems.append(f"{where}: no time zone {name!r} in this image's time zone database")
+        return timezone.utc
+
+
 class AnalysisSettings:
-    """config/analysis.yaml, optional: docs/03's thresholds with an override per served environment. A problem stops the start."""
+    """config/analysis.yaml, optional (docs/03; docs/18, "analysis.yaml"). A problem stops the start, with every problem named.
+
+        environments:            per served environment: the verdict thresholds (docs/03's table) and the sizing factors
+          prod: {quotaOversizedBelow: 0.5, requestsOversizedBelow: 0.4, quotaTightAt: 0.85, idleDays: 14,
+                 headroomFactor: 1.30, quotaBuffer: 1.25}
+        shadowDays: 30           # 0 to 90: a cluster's verdicts and recommendations reach teams this long after its first sweep
+        offPeak:                 # when each cluster is swept: this local hour, in its region's time zone
+          hour: 2
+          timezone: UTC
+          regions: {us-central: America/Chicago}
+        rightsizing:
+          environments: [rnd, qa]          # where opted-in namespaces (cmapi.net/rightsizing: auto) enter the weekly loop
+          autoApplyDecreases: false        # the owner's product decision (#29): the loop opens no request until it is true
+    """
 
     def __init__(self, raw: Mapping[str, Any] | None, allowed: set[str]):
         raw = raw or {}
         problems: list[str] = []
         self.thresholds = {env: DEFAULTS.get(env, DEFAULTS["prod"]) for env in allowed}
-        unknown = set(raw) - {"environments"}
+        self.sizing = {env: SIZING_DEFAULTS.get(env, SIZING_DEFAULTS["prod"]) for env in allowed}
+        unknown = set(raw) - {"environments", "shadowDays", "offPeak", "rightsizing"}
         if unknown:
             problems.append(f"analysis.yaml has unknown keys {sorted(unknown)}")
         envs = raw.get("environments") or {}
@@ -83,25 +136,94 @@ class AnalysisSettings:
             if env not in allowed:
                 problems.append(f"{where} is not an environment this instance serves")
                 continue
-            if not isinstance(block, Mapping) or set(block) - set(FIELDS):
-                problems.append(f"{where} takes only {sorted(FIELDS)}")
+            if not isinstance(block, Mapping) or set(block) - set(FIELDS) - set(SIZING_FIELDS):
+                problems.append(f"{where} takes only {sorted([*FIELDS, *SIZING_FIELDS])}")
                 continue
             changes: dict[str, Any] = {}
+            sizing: dict[str, Any] = {}
             for key, value in block.items():
-                if key == "idleDays":
+                if key in SIZING_FIELDS:
+                    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 1 <= value <= MAX_FACTOR:
+                        problems.append(f"{where}.{key} is a factor from 1 to {MAX_FACTOR:g}, not {value!r}")
+                        continue
+                    sizing[SIZING_FIELDS[key]] = float(value)
+                elif key == "idleDays":
                     if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 14:
                         problems.append(f"{where}.idleDays is a whole number of days, 1 to 14 (the window), not {value!r}")
                         continue
+                    changes[FIELDS[key]] = value
                 elif not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value <= 1:
                     problems.append(f"{where}.{key} is a ratio above 0 and at most 1, not {value!r}")
                     continue
-                changes[FIELDS[key]] = value
+                else:
+                    changes[FIELDS[key]] = value
             self.thresholds[env] = replace(self.thresholds[env], **changes)
+            self.sizing[env] = replace(self.sizing[env], **sizing)
+        shadow = raw.get("shadowDays", SHADOW_DAYS)
+        if isinstance(shadow, bool) or not isinstance(shadow, int) or not 0 <= shadow <= MAX_SHADOW_DAYS:
+            problems.append(f"analysis.yaml: shadowDays is a whole number of days, 0 to {MAX_SHADOW_DAYS}, not {shadow!r}")
+            shadow = SHADOW_DAYS
+        self.shadow_days: int = shadow
+        self.off_peak_hour, self.default_zone, self.region_zones = self._off_peak(raw.get("offPeak"), problems)
+        self.rightsizing_environments, self.auto_apply_decreases = self._rightsizing(raw.get("rightsizing"), allowed,
+                                                                                     problems)
         if problems:
             raise ValueError("; ".join(problems))
 
+    @staticmethod
+    def _off_peak(block: Any, problems: list[str]) -> tuple[int, tzinfo, dict[str, tzinfo]]:
+        block = {} if block is None else block
+        if not isinstance(block, Mapping) or set(block) - {"hour", "timezone", "regions"}:
+            problems.append("analysis.yaml: offPeak takes only hour, timezone and regions")
+            return OFF_PEAK_HOUR, timezone.utc, {}
+        hour = block.get("hour", OFF_PEAK_HOUR)
+        if isinstance(hour, bool) or not isinstance(hour, int) or not 0 <= hour <= 23:
+            problems.append(f"analysis.yaml: offPeak.hour is a whole hour, 0 to 23, not {hour!r}")
+            hour = OFF_PEAK_HOUR
+        default = _timezone(block.get("timezone", "UTC"), "analysis.yaml: offPeak.timezone", problems)
+        regions = block.get("regions") or {}
+        if not isinstance(regions, Mapping):
+            problems.append("analysis.yaml: offPeak.regions is a mapping of a clusters.yaml region to a time zone")
+            regions = {}
+        zones = {str(r): _timezone(z, f"analysis.yaml: offPeak.regions.{r}", problems) for r, z in regions.items()}
+        return hour, default, zones
+
+    @staticmethod
+    def _rightsizing(block: Any, allowed: set[str], problems: list[str]) -> tuple[frozenset[str], bool]:
+        block = {} if block is None else block
+        if not isinstance(block, Mapping) or set(block) - {"environments", "autoApplyDecreases"}:
+            problems.append("analysis.yaml: rightsizing takes only environments and autoApplyDecreases")
+            return frozenset(), False
+        envs = block.get("environments")
+        if envs is None:
+            chosen = frozenset(e for e in RIGHTSIZING_DEFAULT_ENVIRONMENTS if e in allowed)
+        elif not isinstance(envs, list) or not all(isinstance(e, str) for e in envs):
+            problems.append("analysis.yaml: rightsizing.environments is a list of environments")
+            chosen = frozenset()
+        else:
+            never = sorted(set(envs) & RIGHTSIZING_NEVER)
+            unserved = sorted(set(envs) - allowed - RIGHTSIZING_NEVER)
+            if never:
+                problems.append(f"analysis.yaml: rightsizing.environments may not name {never}: docs/03 gives uat and prod "
+                                "decreases no automatic path")
+            if unserved:
+                problems.append(f"analysis.yaml: rightsizing.environments names {unserved}, not served by this instance")
+            chosen = frozenset(envs) - RIGHTSIZING_NEVER
+        auto = block.get("autoApplyDecreases", False)
+        if not isinstance(auto, bool):
+            problems.append(f"analysis.yaml: rightsizing.autoApplyDecreases is true or false, not {auto!r}")
+            auto = False
+        return chosen, auto
+
     def of(self, env: str) -> Thresholds:
         return self.thresholds.get(env, DEFAULTS.get(env, DEFAULTS["prod"]))
+
+    def sizing_of(self, env: str) -> Sizing:
+        return self.sizing.get(env, SIZING_DEFAULTS.get(env, SIZING_DEFAULTS["prod"]))
+
+    def zone_of(self, region: str | None) -> tzinfo:
+        """The time zone of a cluster's off-peak hour: its region's, else offPeak.timezone."""
+        return self.region_zones.get(region or "", self.default_zone)
 
 
 @dataclass(frozen=True)

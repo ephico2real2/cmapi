@@ -31,7 +31,9 @@ cmapi targets **OpenShift 4.18 and later** on the hub and onboarded OpenShift cl
 ## How cmapi reads its configuration
 
 1. `load_instance` reads `instance.yaml` and the files below it, and checks each file against the others. It collects every problem and stops the process with all of them (`ConfigError`, `core/config.py`).
-2. cmapi reads the files one time, at start. A reload is not built: the permission `admin:reload` exists and no route uses it (`docs/14`, "What is not built"). A change takes effect when the pods start again. The chart does that: each pod carries a hash of the ConfigMap as an annotation (`deploy/helm/cmapi/templates/api.yaml`, `worker.yaml`).
+2. cmapi reads the files at start, and reloads the rules without a restart (#26, `core/reload.py`). Two triggers run one reload: `POST /api/v1/admin/reload` (permission `admin:reload`) in the API process that answers it, and a watch in every process, the API's thread and the worker's loop between jobs, that reads the files' hashes every 30 seconds. A ConfigMap mounted as a volume, not through subPath, is updated in place ("When a ConfigMap currently consumed in a volume is updated, projected keys are eventually updated as well", kubernetes.io, "ConfigMaps", read 2026-12-02), so every pod converges on the same files.
+   - **Reloaded:** `approval-rules.yaml`, `tiers.yaml`, `expiration.yaml`, `authz-roles.yaml` and `adoption.yaml`. Every file is read and checked together, as the start checks them, and the running rules are replaced only when all pass; the Kyverno bundle is rendered again from them. A file that is not valid keeps the running configuration: the call answers 422 `config-invalid` with each problem, the watch logs `config_reload_refused` once for each set of files, and `cmapi_config_reload_failed{file}` is 1 until a reload succeeds.
+   - **Restart:** `instance.yaml`, `metadata-keys.yaml`, `plugins.yaml`, `clusters.yaml`, `integrations.yaml`, `capacity.yaml`, `analysis.yaml` and `placement.yaml`. Each is read into something made once at the start: the sign-in, the Git host and the policy engine; the API document and the request schemas; the mounted routes; the cluster registry; the delivery and operations engines; the capacity sources. A change to one refuses the whole reload, the files of the first list too: 409 `reload-needs-restart` names it. The chart starts the pods again on any change of the ConfigMap: each pod carries a hash of it as an annotation (`deploy/helm/cmapi/templates/api.yaml`, `worker.yaml`). `CMAPI_CONFIG_WATCH=false` turns the API's watch off.
 3. Every file below is read by one reader, `core/configfile.py` (#781). YAML 1.2.2 defines a mapping as an unordered set of key/value pairs "with the restriction that each of the keys is unique" ([3.2.1.1, Nodes](https://yaml.org/spec/1.2.2/#3211-nodes), read 2026-12-01), and PyYAML does not check it: its `construct_mapping` runs `mapping[key] = value` for each pair, so the last value of a key written twice stays and nothing is said ([PyYAML 6.0.2, `constructor.py` L132-L145](https://github.com/yaml/pyyaml/blob/6.0.2/lib/yaml/constructor.py#L132-L145), read 2026-12-01). An auto-approval policy written `enabled: false` and then `enabled: true` would load as enabled. So the reader stops the start with a `ConfigError` that names the file and the line:
    - **A key written twice in one mapping.** Two keys are one key when the loaded mapping would keep only one of them: a quoted `"dev"` and a plain `dev`, `1` and `01`, `true` and `yes`. A key that a merge brings (`<<: *base`) and the mapping writes again is not one: it overrides, as YAML's merge key does, and a mapping may merge more than once.
    - **A file that is not YAML**, or a value that its tag cannot build, such as the date `2026-13-45`. The message names the type, never the value, and the error that stops the process carries no line of the file's text. An alias or a tag that PyYAML does not know is not named either: a value written without quotes that starts with `*` or `!` is read as one.
@@ -47,7 +49,7 @@ cmapi targets **OpenShift 4.18 and later** on the hub and onboarded OpenShift cl
 | `clusters.yaml` | Yes | The process stops (`load_policies`, `core/registry.py`) |
 | `plugins.yaml` | No | Each built-in plugin is enabled (`core/plugins.py`) |
 | `integrations.yaml`, `capacity.yaml` | No | An empty mapping: each key takes the default of this document (`_yaml`, `core/context.py`) |
-| `analysis.yaml` | No | docs/03's thresholds of the usage verdicts (the section "`analysis.yaml`") |
+| `analysis.yaml` | No | docs/03's thresholds of the usage verdicts and sizing factors, the shadow period, the off-peak hour and the rightsizing loop (the section "`analysis.yaml`") |
 
 ## The three instances
 
@@ -909,7 +911,7 @@ A `when` line reads these facts. The names are fixed in the code. An unknown nam
 | `usage` | On a change of an existing namespace's quota: `ok`, `insufficient-data` (no usage source, or under 80% of the window's samples) or `unavailable` (Thanos did not answer, or the cluster's import check found the reader without its own Thanos grants, #724). The shipped rule adds approver-platform on `usage == "unavailable"`. If the active policy has no matching usage threshold that adds that group, the planner supplies one platform slot (#310) | `plan_usage`, `capacity/usage.py` |
 | `capacity`, `capacityFresh` | `fits`, `warn`, `exceeded` or `unknown`, and whether the data is fresh. `unknown`, not fresh, when the cluster has neither `simulatedCapacity` nor fresh counted node allocatable, no watch cache, ResourceQuotas not listed yet, ResourceQuota reads refused (401 or 403), or a ResourceQuota watch with no good read for 30 minutes (#393). What is committed comes from the cluster's quota ledger: per namespace the smallest unscoped managed quota, scoped quotas left out (#302). The check adds the capacity that open requests hold (`capacity_reservations`, #62): each request with an increase holds it from submit until it leaves the holding states, and a hold stops counting once the ledger shows its quota. Submit checks again under the cluster's lock and takes the hold in the same transaction, so a request that fit when planned but not beside a hold taken since is refused (`exceeded`) or decided on the new answer; the last `:approve` and a `:retry` from `failed` check again and answer 422 `capacity-exceeded` when the request no longer fits | `core/capacity_backend.py`, `core/capacity_ledger.py` |
 | `namespaceAgeDays`, `pods`, `pvcs`, `protected` | The namespace for a delete | `Pipeline.plan_delete` |
-| `keyClasses`, `sensitiveKeyChanged` | The classes of the changed keys, and a change of a `sensitiveKeys` key | `MetadataKeys.change_facts` |
+| `keyClasses`, `sensitiveKeyChanged` | The classes of the changed keys, and a change of a `sensitiveKeys` key. A changed key that no rule admits as that label or annotation, or in that spelling (`x-cmapi-edit` `removable`: a request can only remove it), adds `disallowed`, so a policy with `match.keyClasses: [team]` does not cover its removal | `MetadataKeys.change_facts` |
 | `expirationAction`, `expirationBeyondLimits` | The expiry change, and whether it is past `maxLifetimeDays` or is `:makePermanent` | `plugins/expiration/rules.py` |
 | `beyondTier` | A custom-tier value differs from the tier | `Pipeline.plan_namespace` |
 | `beyondTierKeys` | The keys that differ | `Pipeline.plan_namespace` |
@@ -966,7 +968,7 @@ The first enabled policy that matches the request decides. When a guard stops th
 | `beyond-tier` | The request has a value beyond the tier, and the policy lacks `match.beyondTier: true` |
 | `rules-added-approvers` | A namespace pattern or a threshold added an approver |
 | `capacity` | A create or a change of a namespace or quota lacks the capacity answer `fits` on fresh data |
-| `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode) |
+| `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode). A write of `.../metadata` that also changes another file of the folder has cmapi's own `objects_rendered_again`: the plan renders the quota of a tier-outdated namespace again (#710), and that change is approved as a quota change, not by a metadata policy |
 | `team-allowance` | The team reached `maxPerTeamPerDay` |
 
 The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`.
@@ -1036,7 +1038,7 @@ Optional. The code is `cmapi/src/cmapi/core/plugins.py`. The chart does not moun
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `expiration`, `policies`, `capacity`, `adoption` and `sa-tokens` (#24). With no file, `core/plugins.py:49` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
+| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `metadata`, `expiration`, `policies`, `capacity`, `adoption`, `rbac_read`, `identity_read`, `sync` and `sa-tokens` (#24). With no file, `core/plugins.py:49`, `core/plugins.py` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
 | `overrides.<instance>.<env>.disabled` | list of plugin names | None | Stops the writes of an enabled plugin in one environment of one instance. The reads stay. The write answers 422 `plugin-disabled` |
 
 The loader checks only the block of its own instance. Each of these mistakes stops the start:
@@ -1046,7 +1048,7 @@ The loader checks only the block of its own instance. Each of these mistakes sto
 - An unknown key.
 - An override that changes nothing: the plugin is not enabled, or it has no write.
 
-Four plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`) and `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override). An override stops only these. `GET /api/v1/admin/plugins` shows the state.
+Six plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`), `quotas` (stories #22 and #25: `PUT` and `PATCH .../namespaces/{ns}/quota` and `.../limitrange`), `metadata` (`PATCH` and `PUT .../namespaces/{ns}/metadata`) and `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override). An override stops only these. The writes of `quotas` and `metadata` are changes of a namespace: an override of `namespaces` does not stop them, and one of `quotas` or `metadata` stops only its own. `GET /api/v1/admin/plugins` shows the state.
 
 ---
 
@@ -1061,7 +1063,7 @@ Optional. The code that reads it is `cmapi/src/cmapi/core/sync.py` (`DeliveryCon
 | `delivery.signal` | `none`, `argocd` or `flux` | `none` | `gitops` only: whose status joins a request's notes beside the differences, so that "not applied yet" and "applied and refused" can be told apart. It never confirms or fails a request. `argocd` reads the Application of `delivery.argocd`; `flux` reads the Kustomization of `delivery.flux`, and the reader then needs `get` on it in its namespace. Not readable: the note says so, and nothing else changes. Another value stops the start |
 | `delivery.flux.namespace`, `delivery.flux.kustomization` | text | `flux-system`, `cluster-configs-{clusterId}` | The Flux Kustomization that `delivery.signal: flux` reads. `{clusterId}` as for `rootApplication` |
 | `delivery.argocd.namespace` | text | `openshift-gitops` | The namespace of the Argo CD root Application: the gate in `argocd` mode, the signal in `gitops` mode with `delivery.signal: argocd` |
-| `delivery.argocd.rootApplication` | text | `cluster-configs-{clusterId}` | The name of the root Application. `{clusterId}` becomes the cluster ID in lower case with `_` as `-`, and `{namespace}` the request's namespace. Any other placeholder in this template or in `delivery.flux.kustomization` stops the start (`core/sync.py`) |
+| `delivery.argocd.rootApplication` | text | `cluster-configs-{clusterId}` | The name of the root Application. `{clusterId}` becomes the cluster ID in lower case with `_` as `-`, and `{namespace}` the request's namespace. Any other placeholder in this template or in `delivery.flux.kustomization` stops the start (`core/sync.py`). `GET /api/v1/clusters/{clusterId}/sync` reads this Application and shows Argo CD's own messages, so Argo CD must be at or above v2.13.4, v2.12.10 or v2.11.13 (GHSA-47g2-qmh2-749v: earlier versions put secret values in them; docs/reviews/2026-12-02-read) |
 | `syncSignal.pollInterval` | duration | `30s` | How often the worker reads a merged request's objects (and the Application in `argocd` mode, or the signal) |
 | `syncSignal.default`, `syncSignal.reconcileInterval` | text | None. With no `syncSignal` key the route reports `{default: poll}` | Reported by `GET /api/v1/admin/integrations`. No other code reads them. The value `notify` is not built |
 | `operations.engine` | `builtin`, `argo-workflows` or `tekton` | `builtin` | The engine that runs operations (#26). `builtin` runs the steps in the cmapi worker, with their state in PostgreSQL. This build has no adapter for `argo-workflows` or `tekton`: an instance that names one starts and stays ready, and every `POST /api/v1/operations` answers 503 `operations-engine-unavailable`; the reads still answer, and a run the built-in engine started goes on. Another value stops the start (`OperationsSettings`, `core/operations.py`). Also reported by `GET /api/v1/admin/integrations` |
@@ -1126,21 +1128,44 @@ the defaults apply. A key or value of another kind stops the start (`PlacementSe
 
 ## `analysis.yaml`
 
-Optional (#310). The thresholds of the usage verdicts, per served environment. Without the file, or for an environment it does
-not name, each threshold is docs/03's "Verdicts" table, and `dev` takes `rnd`'s column (`capacity/verdicts.py`). A key or an
+Optional (#310, #27, #29). The usage analysis of docs/03: the thresholds of the verdicts and the sizing factors of the
+recommendations per served environment, the shadow period, the off-peak hour of the daily sweep, and the rightsizing loop.
+Without the file, each value is the default below, and `dev` takes `rnd`'s column (`capacity/verdicts.py`). A key or an
 environment the instance does not serve, or a value out of range, stops the start, naming each one:
 
 ```yaml
 environments:
-  prod: {quotaOversizedBelow: 0.5, requestsOversizedBelow: 0.4, quotaTightAt: 0.85, idleDays: 14}
+  prod: {quotaOversizedBelow: 0.5, requestsOversizedBelow: 0.4, quotaTightAt: 0.85, idleDays: 14,
+         headroomFactor: 1.30, quotaBuffer: 1.25}
+shadowDays: 30
+offPeak:
+  hour: 2
+  timezone: UTC
+  regions: {us-central: America/Chicago}
+rightsizing:
+  environments: [rnd, qa]
+  autoApplyDecreases: false
 ```
 
-| Key | Range | rnd, dev | qa | uat | prod | Verdict |
+| Key | Range | rnd, dev | qa | uat | prod | Effect |
 |---|---|---|---|---|---|---|
 | `quotaOversizedBelow` | above 0, at most 1 | 0.30 | 0.40 | 0.50 | 0.50 | `quota-oversized` when requests ÷ quota (its hourly p95 over 14 days) is below it |
 | `requestsOversizedBelow` | above 0, at most 1 | 0.20 | 0.30 | 0.40 | 0.40 | `requests-oversized` when usage p95 ÷ requests is below it |
 | `quotaTightAt` | above 0, at most 1 | 0.95 | 0.90 | 0.90 | 0.85 | `quota-tight` when requests ÷ quota is at or above it in 10% of hours, or the quota was exhausted |
 | `idleDays` | 1 to 14 | 7 | 14 | 14 | 14 | `idle` when CPU p95 is under 0.05 cores and memory p95 under 128 MiB over this many days |
+| `headroomFactor` | 1 to 3 | 1.10 | 1.20 | 1.25 | 1.30 | A recommendation's requests: CPU p95, or memory peak, × this (docs/03, "Sizing") |
+| `quotaBuffer` | 1 to 3 | 1.10 | 1.15 | 1.15 | 1.25 | A recommendation's quota: the larger of its requests and the requests now, × this |
+
+| Key | Default | Meaning |
+|---|---|---|
+| `shadowDays` | `30` | 0 to 90. For this long after a cluster's first sweep, its verdicts and recommendations reach platform leads only (`reports:read` in its environment); anyone else sees `insufficient-data` with `verdictShadowUntil` on the Quotas rows and `state: shadow` on the analysis routes (docs/03, "Shadow period") |
+| `offPeak.hour` | `2` | 0 to 23. The local hour at which each cluster is swept, once a day (docs/03: "Off-peak in each cluster's region") |
+| `offPeak.timezone` | `UTC` | The IANA time zone of a cluster whose region `offPeak.regions` does not name. A name the image's time zone database does not hold stops the start |
+| `offPeak.regions` | none | A cluster's clusters.yaml label `region` to its IANA time zone |
+| `rightsizing.environments` | `[rnd, qa]`, those served | Where namespaces that opted in with `cmapi.net/rightsizing: auto` enter the weekly loop. `dev` may be named; `uat` and `prod` are refused (docs/03) |
+| `rightsizing.autoApplyDecreases` | `false` | The owner's product decision (#29). While false, the weekly loop opens no request and sends each open recommendation to its team DL. When true, it opens the opted-in decreases of `rightsizing.environments` as cmapi's own change requests (`cmapi-rightsizing`), which the approval rules decide. Such a request is never left with no decision: where the rules ask no approver for a change (rnd's `change: 0`), one approver of the environment's group decides it, unless an auto-approval policy whose `match.reason` is `rightsizing` approves it (docs/03: "Yes, by policy"; none is shipped). A policy that does not name the reason never covers it |
+
+docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 
 ---
 

@@ -120,6 +120,16 @@ class JobRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class AdoptionScanRow(Base):
+    __tablename__ = "adoption_scans"
+    caller: Mapped[str] = mapped_column(String(100), primary_key=True)
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    candidates: Mapped[list[str]] = mapped_column(JSONB)
+    items: Mapped[dict] = mapped_column(JSONB, server_default="{}")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class AuditEventRow(Base):
     __tablename__ = "audit_events"
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
@@ -415,7 +425,7 @@ class WebhookDeliveryRow(Base):
 
 
 class ComponentSampleRow(Base):
-    """The last two cgroup samples of one process, a component's pod (migration 0016; #147, #311). Each api and worker process
+    """The last two cgroup samples of one process, a component's pod (migration 0018; #147, #311). Each api and worker process
     writes its own row every core/component_samples.py SAMPLE_SECONDS, moving the sample before it to `previous_*`, so the CPU
     rate is the change of the cumulative `usage_usec` between the two (docs/01: "rate(usage) / limit is utilisation")."""
     __tablename__ = "component_samples"
@@ -429,7 +439,7 @@ class ComponentSampleRow(Base):
 
 
 class KpiExportRow(Base):
-    """One KPI of one calendar month (UTC) for one scope: the instance (scope_value ''), a cluster or a team (migration 0016;
+    """One KPI of one calendar month (UTC) for one scope: the instance (scope_value ''), a cluster or a team (migration 0018;
     docs/02, "Worker jobs", kpi_export). Written once by the worker job kpi_export; `samples` is how many records gave the
     value. A value that could not be measured is NULL, never 0."""
     __tablename__ = "kpi_exports"
@@ -446,3 +456,62 @@ class KpiExportRow(Base):
     unit: Mapped[str] = mapped_column(String(10), nullable=False)
     samples: Mapped[int] = mapped_column(Integer, nullable=False)
     exported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+RECOMMENDATION_STATES = ("open", "applied", "dismissed", "superseded", "expired")
+
+
+class RecommendationRow(Base):
+    """A rightsizing recommendation for one namespace (#29, migration 0016; docs/03, "Recommendations and rightsizing"): the
+    size it has and the size it should have, what that frees or adds, and the evidence that produced it. Advice until a
+    person, or the opted-in weekly loop, applies it through a normal change request (`request_id`)."""
+    __tablename__ = "recommendations"
+    __table_args__ = (
+        CheckConstraint(_among("state", RECOMMENDATION_STATES), name="ck_reco_state"),
+        CheckConstraint("direction IN ('decrease', 'increase', 'mixed')", name="ck_reco_direction"),
+        CheckConstraint("state <> 'dismissed' OR (dismissed_reason IS NOT NULL AND dismissed_until IS NOT NULL)",
+                        name="ck_reco_dismissed"),
+        CheckConstraint("state <> 'applied' OR request_id IS NOT NULL", name="ck_reco_applied"),
+        Index("uq_reco_open", "cluster_id", "namespace", unique=True, postgresql_where=text("state = 'open'")),
+        Index("idx_reco_cluster_state", "cluster_id", "state"),
+        Index("idx_reco_namespace", "cluster_id", "namespace", "created_on"),
+    )
+    recommendation_id: Mapped[UUID] = mapped_column(Uuid, primary_key=True, default=uuid4)
+    cluster_id: Mapped[str] = mapped_column(String(63), nullable=False)
+    namespace: Mapped[str] = mapped_column(String(63), nullable=False)
+    environment: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_on: Mapped[date] = mapped_column(Date, nullable=False)
+    state: Mapped[str] = mapped_column(String(12), nullable=False, server_default="open", default="open")
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)
+    current_size: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    proposed_size: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    freed: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    workloads: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONB)
+    opted_in: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    request_id: Mapped[str | None] = mapped_column(String(40), ForeignKey("change_requests.request_id"))
+    state_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    state_by: Mapped[str | None] = mapped_column(String(100))
+    state_by_sub: Mapped[str | None] = mapped_column(String(100))
+    dismissed_reason: Mapped[str | None] = mapped_column(Text)
+    dismissed_until: Mapped[date | None] = mapped_column(Date)
+    notified_on: Mapped[date | None] = mapped_column(Date)
+
+
+REPORT_KINDS = ("rebalance", "placement-backtest")
+
+
+class CapacityReportRow(Base):
+    """One stored report of a period (#29, migration 0016): the weekly rebalance report, or the 30-day placement backtest.
+    `summary` holds the headline figures, `body` the rows."""
+    __tablename__ = "capacity_reports"
+    __table_args__ = (
+        CheckConstraint(_among("kind", REPORT_KINDS), name="ck_report_kind"),
+        CheckConstraint("period_start <= period_end", name="ck_report_period"),
+    )
+    kind: Mapped[str] = mapped_column(String(20), primary_key=True)
+    period_end: Mapped[date] = mapped_column(Date, primary_key=True)
+    period_start: Mapped[date] = mapped_column(Date, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    summary: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    body: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)

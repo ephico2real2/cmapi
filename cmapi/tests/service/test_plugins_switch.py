@@ -19,7 +19,7 @@ from test_flow import NS, OLA, auth
 
 ADMIN = dict(roles=["cmapi-admin"], groups=["/cmapi/app-cmapi-rbac-admin"])
 VIEWER = dict(roles=["cmapi-viewer"], groups=["/cmapi/app-cmapi-rbac-viewer"])
-ALL = ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption", "sa-tokens", "reports"]
+ALL = ["namespaces", "tiers", "directory", "quotas", "metadata", "expiration", "policies", "capacity", "adoption", "rbac_read", "identity_read", "sync", "sa-tokens", "reports"]
 
 
 def config_with(test_config: Path, tmp_path: Path, plugins: object) -> Path:
@@ -50,9 +50,10 @@ def test_without_the_file_each_built_in_plugin_is_mounted(world):
     assert listed["configured"] is False and listed["instance"] == "nonprod"
     assert [(p["name"], p["core"], p["enabled"], p["disabledEnvironments"]) for p in listed["items"]] == [
         ("admin", True, True, []), ("core", True, True, []), ("operations", True, True, []), ("requests", True, True, []),
-        ("adoption", False, True, []), ("capacity", False, True, []), ("directory", False, True, []), ("expiration", False, True, []), ("namespaces", False, True, []),
-        ("policies", False, True, []), ("quotas", False, True, []), ("reports", False, True, []), ("sa-tokens", False, True, []),
-        ("tiers", False, True, [])]
+        ("adoption", False, True, []), ("capacity", False, True, []), ("directory", False, True, []), ("expiration", False, True, []),
+        ("identity_read", False, True, []), ("metadata", False, True, []), ("namespaces", False, True, []),
+        ("policies", False, True, []), ("quotas", False, True, []), ("rbac_read", False, True, []), ("reports", False, True, []),
+        ("sa-tokens", False, True, []), ("sync", False, True, []), ("tiers", False, True, [])]
     assert all(p["version"] for p in listed["items"])
 
 
@@ -118,6 +119,30 @@ def test_an_override_refuses_each_write_in_that_environment_and_keeps_the_reads(
         assert client.get(base, headers=auth(keys, "ola", **OLA)).status_code == 200, "an override stops the writes, not the reads"
         rows = {p["name"]: p for p in client.get("/api/v1/admin/plugins", headers=auth(keys, "ada", **ADMIN)).json()["items"]}
         assert rows["namespaces"]["enabled"] is True and rows["namespaces"]["disabledEnvironments"] == ["dev"]
+
+
+def test_an_override_of_quotas_or_metadata_refuses_its_own_writes_and_not_the_namespace_change(test_config, tmp_path, fresh_db,
+                                                                                                 keys, monkeypatch):
+    """Stories #22 and #25 gave quotas (.../quota, .../limitrange) and metadata (.../metadata) writes. Each is a change of the
+    namespace, planned by the namespace's pipeline under the route's own plugin: an override of the plugin stops its writes,
+    and the namespace PATCH, which is the namespaces plugin's, still plans (here 404: the namespace is not in Git)."""
+    d = config_with(test_config, tmp_path, {"enabled": ALL, "overrides": {"nonprod": {"dev": {"disabled": ["quotas", "metadata"]}}}})
+    with build_world(d, keys, monkeypatch) as (client, ctx, git, *_):
+        one = "/api/v1/clusters/CRC/namespaces/payments-dev"
+        etag = {"If-Match": '"0000000000000000"'}
+        calls = [("PUT", "/quota", {"hard": {"requests.cpu": "4", "requests.memory": "8Gi", "pods": "20"}}, "quotas"),
+                 ("PATCH", "/quota", {"hard": {"pods": "20"}}, "quotas"),
+                 ("PUT", "/limitrange", {"limitRange": {}}, "quotas"),
+                 ("PATCH", "/limitrange", {"limitRange": {"container": {"max": {"cpu": None}}}}, "quotas"),
+                 ("PATCH", "/metadata", {"labels": {"cmapi.net/cost-center": "cc-4410"}}, "metadata"),
+                 ("PUT", "/metadata", {"labels": {}, "annotations": {}}, "metadata")]
+        for method, path, body, plugin in calls:
+            r = client.request(method, one + path, json=body, headers={**auth(keys, "ola", **OLA), **etag})
+            assert r.status_code == 422, f"{method} {path}: {r.status_code} {r.text}"
+            assert (r.json()["code"], r.json()["plugin"], r.json()["environment"]) == ("plugin-disabled", plugin, "dev"), r.text
+        r = client.patch(one, json={"tier": "medium"}, headers={**auth(keys, "ola", **OLA), **etag})
+        assert r.status_code == 404 and r.json()["code"] == "object-not-found", r.text
+        assert client.get(one + "/quota", headers=auth(keys, "ola", **OLA)).json()["code"] == "object-not-found"
 
 
 def test_an_override_of_capacity_refuses_placement_and_the_snapshot_run_and_keeps_the_reads(test_config, tmp_path, fresh_db, keys,
@@ -186,8 +211,9 @@ MISTAKES = [
     ({"enabled": ALL, "overrides": {"nonprod": {"dev": {"enabled": ["namespaces"]}}}}, "overrides.nonprod.dev: must have the one key `disabled`"),
     ({"enabled": ["tiers"], "overrides": {"nonprod": {"dev": {"disabled": ["namespaces"]}}}},
      "overrides.nonprod.dev.disabled: namespaces is not in `enabled`, so the override changes nothing"),
-    ({"enabled": ALL, "overrides": {"nonprod": {"dev": {"disabled": ["quotas"]}}}},
-     "overrides.nonprod.dev.disabled: quotas has no write, so the override changes nothing"),
+    # quotas has writes since stories #22 and #25 (.../quota, .../limitrange); tiers has none.
+    ({"enabled": ALL, "overrides": {"nonprod": {"dev": {"disabled": ["tiers"]}}}},
+     "overrides.nonprod.dev.disabled: tiers has no write, so the override changes nothing"),
     # The second reader's cases (Codex, C4): a value of another YAML type must not pass as "no override", and must not raise
     # an error that the loader does not collect.
     ("enabled: [namespaces]\noverrides: []", "overrides: must be a mapping of instance, then environment"),

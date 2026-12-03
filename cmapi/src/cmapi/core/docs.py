@@ -50,6 +50,9 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "invalid-transition": (409, "cancel is not allowed in state merged"),
     "already-approved": (409, "This person already approved the request"),
     "self-approval": (409, "Requesters cannot approve their own request here"),
+    "tier-not-found": (404, "No tier named xlarge in the catalog: the tiers are custom, large, medium, small"),
+    "reload-needs-restart": (409, "clusters.yaml changed: a reload replaces only approval-rules.yaml, tiers.yaml, expiration.yaml, "
+                                  "authz-roles.yaml and adoption.yaml. Nothing was reloaded; start the pods again"),
     "nothing-to-prune": (409, "No delete of payments-dev is awaiting a prune"),
     # The two below are returned by no operation: the daily expire_check holds the expiry delete with them, and the log line
     # expiry_delete_held names them (jobs/expire_check.py, core/pipeline.py check_prune_confirm; #263). Registered so that
@@ -81,12 +84,17 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                  "existed. Place again."),
     "placement-mismatch": (422, "Placement pl-20261126-3f9a1c2e was made for another target: the placement's team is "
                                 "'billing', the create's 'payments'"),
+    "recommendation-not-found": (404, "No recommendation 5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a for payments-dev on CRC"),
+    "recommendation-not-open": (409, "Recommendation 5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a is superseded, not open"),
+    "recommendation-stale": (409, "The quota in Git is not the one the recommendation was made from: requests.cpu 8 now, 4 then"),
     "environment-not-served": (422, "qa is not served by the nonprod instance"),
     "cluster-not-writable": (422, "CRC is imported but has no clusters.yaml entry"),
     "plugin-disabled": (422, "The namespaces plugin takes no writes in dev on the nonprod instance: plugins.yaml disables it there"),
     "reserved-namespace": (422, "kube-tools is reserved"),
     "invalid-namespace-name": (422, "Not a DNS-1123 label"),
     "no-change": (422, "The request changes nothing"),
+    "config-invalid": (422, "The configuration files are not valid, and the running configuration stays: tiers.yaml: tier medium: "
+                            "requests.cpu is not above small's"),
     "operation-template-unknown": (422, "No operation template 'tier-rerender'; this build has ['cluster-onboard', "
                                         "'rebuild-verify', 'reconcile', 'tiers-rerender']"),
     "adoption-key-held": (422, "abc-rnd already has the label company.net/lob: an adoption keeps each key it finds as it is. "
@@ -116,6 +124,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                        "webhook secret"),
     "webhook-not-configured": (404, "This instance has no Git webhook secret, so its receiver is off; the worker polls the pull "
                                     "requests instead"),
+    "webhook-token-invalid": (401, "Authorization is missing, or its bearer token is not one cluster's token in Secret "
+                                   "cmapi-argocd-webhook"),
     "precondition-required": (428, "If-Match is required on a change"),
     "idempotency-key-required": (400, "Idempotency-Key header is required on writes"),
     "invalid-cursor": (400, "The cursor is not valid"),
@@ -126,6 +136,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "rate-limited": (429, "Too many write calls by this caller; try again in 2 s"),
     "idp-unavailable": (503, "Keycloak signing keys are unreachable and this key is not cached"),
     "cluster-unreachable": (503, "CRC did not answer"),
+    "read-unavailable": (503, "CRC does not serve user.openshift.io/v1: it is not OpenShift"),
     "capacity-service-unavailable": (503, "cmapi-capacity cannot be reached"),
     "token-issuer-unavailable": (503, "CRC refused the token issuer's TokenRequest (HTTP 401)"),
     "git-unavailable": (502, "The Git host answered 500"),
@@ -227,6 +238,7 @@ REJECT_DETAILS: dict[str, str] = {
 PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "idp-unavailable": {"retryAfter": 30},
     "cluster-unreachable": {"retryAfter": 30},
+    "read-unavailable": {"kind": "User", "state": "not-served"},
     "validator-unavailable": {"retryAfter": 60},
     "validator-busy": {"retryAfter": 15},     # CMAPI_VALIDATOR_WAIT_SECONDS, here its default (core/validate, #708)
     "rate-limited": {"retryAfter": 2},
@@ -238,6 +250,8 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "folder-not-utf8": {"paths": ["clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml"]},
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
+    "config-invalid": {"problems": ["tiers.yaml: tier medium: requests.cpu is not above small's"]},
+    "reload-needs-restart": {"files": ["clusters.yaml"]},
     "operation-template-unknown": {"templates": ["cluster-onboard", "rebuild-verify", "reconcile", "tiers-rerender"]},
     # the instance that serves qa, from instance.yaml directory (core/config.py environment_not_served, #671)
     "environment-not-served": {"instanceUrl": "https://cmapi-staging.ephico2real.com",
@@ -578,7 +592,9 @@ def _example_of(schema: dict[str, Any], components: dict[str, Any], depth: int =
 def sample_request(method: str, path: str, op: dict[str, Any], components: dict[str, Any], base_url: str) -> dict[str, Any]:
     """The request a curl sample makes: method, url, headers and body, with each parameter at its documented example."""
     url, query, headers = path, [], []
-    if op.get("security"):
+    if op.get("security") == [{"ArgoClusterBearer": []}]:
+        headers.append(("Authorization", "Bearer $CMAPI_ARGOCD_TOKEN"))
+    elif op.get("security"):
         headers.append(("Authorization", "Bearer $TOKEN"))
     for p in op.get("parameters") or ():
         example = p["example"] if "example" in p else _example_of(p.get("schema") or {}, components)
@@ -623,6 +639,9 @@ def curl_sample(request: dict[str, Any]) -> str:
         target = shlex.quote(url)
     parts = ["curl", "-X", request["method"], target]
     for name, value in request["headers"]:
+        if (name, value) == ("Authorization", "Bearer $CMAPI_ARGOCD_TOKEN"):
+            parts += ["-H", '@"$CMAPI_ARGOCD_HEADER_FILE"']
+            continue
         header = f"{name}: {value}"
         parts += ["-H", f'"{header}"' if "$TOKEN" in value else shlex.quote(header)]
     if request["body"] is not None:
@@ -752,6 +771,16 @@ def metadata_patch_example(keys: Any, kind: str) -> dict[str, str] | None:
     return None
 
 
+def metadata_put_example(keys: Any, kind: str) -> dict[str, str]:
+    """What PUT .../metadata sends for one kind: each key that a request names (x-cmapi-edit `required` or `optional`) and
+    that has an example, then allowOther.example. A key that cmapi fills in or that starts or ends the name is left out: a
+    PUT keeps it (MetadataKeys.replaced_by_put), and its value depends on the namespace."""
+    out = {key: str(rule.example) for key, rule in keys.rules[kind].items()
+           if keys.replaced_by_put(kind, key) and rule.example is not None}
+    out.update(keys.allow_other[kind].example)
+    return out
+
+
 def metadata_merge_patch(keys: Any) -> dict[str, dict[str, str | None]]:
     """The labels and annotations of a merge patch that this instance accepts (#485): the first key with an example is
     removed (null), and the next key of the other kind, or another of the same, is set. The keys are the instance's own:
@@ -824,18 +853,29 @@ def namespace_description(keys: Any) -> str | None:
 
 def _document_metadata(spec: dict[str, Any], keys: Any, instance: InstanceFacts | None = None) -> None:
     """The labels and annotations of NamespaceCreate and NamespacePatch are this instance's keys and rules, as schema
-    (MetadataKeys.json_schema, #328) and in words beside it, with examples that this instance accepts (#334)."""
+    (MetadataKeys.json_schema, #328) and in words beside it, with examples that this instance accepts (#334). So are those of
+    MetadataPatch, a merge patch as NamespacePatch's, and of MetadataPut, the whole set: the create's schema without its
+    `required`, since a PUT keeps the keys that cmapi fills in or that start the name when it leaves them out."""
     schemas = spec.get("components", {}).get("schemas", {})
     create = schemas.get("NamespaceCreate") or {}
     names = (create.get("properties") or {}).get("namespace", {}).get("examples") or ["payments-dev"]
     environment = instance.environment if instance else None
     sources = example_sources(example_namespace(keys, names[0], environment), instance)
     _document_plan_metadata(schemas, keys, sources)
-    for name, op, prefix in (("NamespaceCreate", "create", ""), ("NamespacePatch", "patch", "Merge patch; null removes a key. ")):
+    for name, op, prefix in (("NamespaceCreate", "create", ""), ("NamespacePatch", "patch", "Merge patch; null removes a key. "),
+                             ("MetadataPatch", "patch", "Merge patch; null removes a key. "),
+                             ("MetadataPut", "put", "The whole governed and team set: a key that Git holds and this "
+                                                    "leaves out is removed. ")):
         model = schemas.get(name) or {}
         props = model.get("properties") or {}
         for field, kind in (("labels", "label"), ("annotations", "annotation")):
             if field not in props:
+                continue
+            if op == "put":
+                schema = {k: v for k, v in keys.json_schema(kind, "create").items() if k not in ("required", "x-cmapi-team-key")}
+                props[field] = {**schema, "title": props[field].get("title", field.capitalize()),
+                                "description": prefix + metadata_description(keys, kind),
+                                "examples": [metadata_put_example(keys, kind)]}
                 continue
             schema = keys.json_schema(kind, op)
             words = {"title": props[field].get("title", field.capitalize()),
@@ -1023,7 +1063,7 @@ def _document_token_problems(spec: dict[str, Any]) -> None:
     The check is a dependency of the whole router (main.py, api_app), so the document's `security` says which operations."""
     for ops in spec["paths"].values():
         for op in ops.values():
-            if isinstance(op, dict) and op.get("security"):
+            if isinstance(op, dict) and op.get("security") and op["security"] != [{"ArgoClusterBearer": []}]:
                 add_problem(op, "unauthenticated")
                 add_problem(op, "idp-unavailable")
 
@@ -1063,13 +1103,16 @@ def _document_retry_after(spec: dict[str, Any]) -> None:
 
 
 # The five writes whose route requires If-Match (plugins/namespaces/router.py): the change, the delete and the three
-# expiry writes. A create takes none.
+# expiry writes. Recommendation apply (#29) opens the same namespace change through the pipeline. A create takes none.
 IF_MATCH_OPERATIONS = frozenset({"namespaces_update_namespace", "namespaces_delete_namespace", "namespaces_extend",
-                                 "namespaces_set_expiry", "namespaces_make_permanent"})
+                                 "namespaces_set_expiry", "namespaces_make_permanent", "capacity_apply_recommendation",
+                                 # the writes of a namespace's sub-resources (stories #22 and #25), each a change of it
+                                 "quotas_put_quota", "quotas_patch_quota", "quotas_put_limitrange",
+                                 "quotas_patch_limitrange", "metadata_patch_metadata", "metadata_put_metadata"})
 
 
 def _document_if_match_required(spec: dict[str, Any]) -> None:
-    """If-Match is required on the five writes of IF_MATCH_OPERATIONS (#586). The runtime parameter keeps
+    """If-Match is required on the writes of IF_MATCH_OPERATIONS (#586, #29). The runtime parameter keeps
     `Header(default=None)` (routers/__init__.py, if_match), so that a namespace missing from Git answers 404 before 428, as
     RFC 9110 section 13.2.1 orders a precondition after the resource; FastAPI's own check of a required header would answer
     422 before the route runs. So only the document says what the route enforces, and a generated client cannot leave it
@@ -1162,7 +1205,12 @@ def _with_instance_metadata(body: dict[str, Any], schema_ref: str, keys: Any,
     name = schema_ref.rsplit("/", 1)[-1]
     if name == "NamespaceCreate":
         return _create_example(body, keys, instance)
-    if name != "NamespacePatch" or not ({"labels", "annotations"} & set(body)):
+    if name == "MetadataPut":
+        # The whole set: the recorded one when this instance takes it, else the instance's own example of one.
+        if not keys.validate(body.get("labels") or {}, body.get("annotations") or {}, operator=False):
+            return body
+        return {**body, "labels": metadata_put_example(keys, "label"), "annotations": metadata_put_example(keys, "annotation")}
+    if name not in ("NamespacePatch", "MetadataPatch") or not ({"labels", "annotations"} & set(body)):
         return body
     if not keys.validate(body.get("labels") or {}, body.get("annotations") or {}, operator=False, require_governed=False):
         return body

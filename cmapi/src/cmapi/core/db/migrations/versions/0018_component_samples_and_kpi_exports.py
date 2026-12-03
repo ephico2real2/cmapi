@@ -13,8 +13,8 @@ for the 30-day KPIs"; "a monthly report from the database covers the rest by clu
 computed from. A value that could not be measured is NULL, never 0. The primary key makes a second run of the same month a
 no-op (the job inserts with ON CONFLICT DO NOTHING).
 
-Revision ID: 0016
-Revises: 0015
+Revision ID: 0018
+Revises: 0017
 Create Date: 2026-12-02
 """
 from __future__ import annotations
@@ -23,8 +23,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision = "0016"
-down_revision = "0015"
+revision = "0018"
+down_revision = "0017"
 branch_labels = None
 depends_on = None
 

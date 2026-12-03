@@ -22,6 +22,10 @@ ACTIONS: dict[str, str] = {
     "webhook-not-configured": "Nothing is lost: the worker polls each pull request. To turn the receiver on, create Secret "
                               "`cmapi-git-webhook` with the key `secret` and restart the API (docs/13), or remove the webhook "
                               "from the Git host.",
+    "webhook-token-invalid": "Set the header `Authorization: Bearer $cmapi-token` on the cluster's Argo CD Notifications webhook "
+                             "service, with `cmapi-token` in argocd-notifications-secret equal to the cluster's key of Secret "
+                             "`cmapi-argocd-webhook` (docs/13, \"Argo CD Notifications\"), and `clusterId` in the body naming that "
+                             "cluster. Nothing is lost meanwhile: the worker polls the cluster.",
     "environment-forbidden": "Use an environment that your roles permit, or ask for a role that permits this one.",
     "cluster-not-found": "Use a cluster ID from `GET /api/v1/clusters`.",
     "object-not-found": "Check the identifier. The object does not exist, or this instance does not serve it.",
@@ -93,6 +97,13 @@ ACTIONS: dict[str, str] = {
                            "for 15 minutes and serves one create.",
     "placement-mismatch": "Send the create to the cluster that the placement chose, with the same environment and "
                           "team label (metadata-keys.yaml `teamKey`, `cmapi.net/team` by default), and no more CPU or memory than it holds, or place again for this target.",
+    "recommendation-not-found": "Use an ID from `GET /api/v1/clusters/{clusterId}/analysis/recommendations` or the namespace's "
+                                "analysis, on the same cluster and namespace. While the cluster is in its shadow period only "
+                                "platform leads see its recommendations.",
+    "recommendation-not-open": "Read the namespace's analysis again: the recommendation was applied, dismissed, superseded or "
+                               "expired. The open one, when there is one, is its `recommendation`.",
+    "recommendation-stale": "The namespace's quota changed since the recommendation was made, so it is superseded. The next "
+                            "daily sweep makes a new one if the verdict still holds.",
     "environment-not-served": "Send the request to the instance that serves the environment: `instanceUrl` is its API and "
                               "`portalUrl` its portal. Each is left out when this instance's directory does not name one.",
     "cluster-not-writable": "Choose a cluster that takes writes, or ask the platform team to add this cluster to `clusters.yaml`.",
@@ -100,6 +111,11 @@ ACTIONS: dict[str, str] = {
     "reserved-namespace": "Use a name that matches no reserved pattern.",
     "invalid-namespace-name": "Use a DNS-1123 label: lower-case letters, digits and `-`, at most 63 characters.",
     "operation-template-unknown": "Use one of the templates that `templates` lists.",
+    "config-invalid": "Correct each file that `problems` names, in the ConfigMap that holds the instance's configuration, then "
+                      "reload again. The running configuration is unchanged until then.",
+    "reload-needs-restart": "Start the pods again (`kubectl rollout restart` of the API and the worker): a change to a file that "
+                            "`files` names takes effect only at a start. The chart does it on any change of the ConfigMap.",
+    "tier-not-found": "Use a tier that `GET /api/v1/tiers` lists for the environment. `detail` names the tiers of the catalog.",
     "no-change": "Do nothing. The object already has the values of the request.",
     "identity-incomplete": "Ask the identity team. The token does not have a claim that cmapi requires, for example `employee_id`.",
     "unknown-user": "Use the employee ID of an enabled user.",
@@ -141,6 +157,10 @@ ACTIONS: dict[str, str] = {
     "rate-limited": "Wait for the number of seconds in `Retry-After`, then send the request again.",
     "idp-unavailable": "Try again after the seconds in `retryAfter`. cmapi cannot read Keycloak's signing keys.",
     "cluster-unreachable": "Try again later. The cluster did not answer.",
+    "read-unavailable": "Read `state`. `loading`: cmapi is listing the kind; try again in a few seconds. `forbidden`: the "
+                        "cluster's cmapi-reader may not list the kind in `kind`; the cluster's baseline must grant it list and "
+                        "watch. `not-served`: the cluster has no such kind (an OpenShift kind on plain Kubernetes), and "
+                        "trying again does not change it.",
     "capacity-service-unavailable": "Try again later. The capacity service did not answer.",
     "token-issuer-unavailable": "Try again later. If it persists, ask the platform team: the issuer's token on the hub may have "
                                 "expired (its renewal logs `cluster_token_renew_failed`), the hub could not be read, or the "

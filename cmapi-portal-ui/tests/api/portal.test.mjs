@@ -2450,7 +2450,9 @@ try {
   // A dev namespace on the small tier with no open request: its change to medium raises CPU, so the platform group approves.
   const target = named.find((r) => r.env === "dev" && r.tier === "small" && !r.openRequest);
   const locked = named.find((r) => r.openRequest);
-  const patches = (r = target) => api.state.seen.filter((c) => c.method === "PATCH" && c.path === `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}`);
+  // A tier is the namespace's PATCH, and custom sizes the PATCH of its quota (story #22): each is a change of the namespace.
+  const patches = (r = target) => api.state.seen.filter((c) => c.method === "PATCH"
+    && [`/api/v1/clusters/${r.clusterId}/namespaces/${r.name}`, `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}/quota`].includes(c.path));
   const changeCard = (page) => panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: /^Change quota · / }) });
   const manage = async (page, r) => {
     await openQuotas(page, `#quotas?ns=${encodeURIComponent(`${r.clusterId}/${r.name}`)}`);
@@ -2468,10 +2470,10 @@ try {
   await check("12 Quotas change: the plan's checks and approval, then a submit of exactly the planned body with If-Match and an Idempotency-Key; the same size plans nothing", async () => {
     const { context, page, errors } = await quotaFresh();
     await manage(page, target);
-    // The etag that GET /api/v1/clusters/{cluster_id}/namespaces/{ns} gave the page.
+    // The etag that GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota gave the page.
     const etag = api.state.etags.get(`${target.clusterId}/${target.name}`);
     assert.match(etag, /^[0-9a-f]{16}$/);
-    assert.match(await panel(page).innerText(), new RegExp(`GET /api/v1/clusters/${target.clusterId}/namespaces/${target.name} · ETag ${etag} · ResourceQuota and LimitRange for tier small live in the namespace folder in Git\\.`));
+    assert.match(await panel(page).innerText(), new RegExp(`GET /api/v1/clusters/${target.clusterId}/namespaces/${target.name}/quota · ETag ${etag} · ResourceQuota and LimitRange for tier small live in the namespace folder in Git\\.`));
     const detail = panel(page).locator("table[aria-label=ResourceQuota] tbody tr");
     assert.deepEqual(await detail.evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim()))), [
       ["requests.cpu", `${one(num(target.cpu[0]))} cores`, "8 cores", `${Math.round(num(target.cpu[0]) / 8 * 100)}%`],
@@ -2517,6 +2519,47 @@ try {
     await context.close();
   });
 
+  await check("Quota controls use the two write grants in the namespace's environment", async () => {
+    // A named tier is the namespace's PATCH (namespaces:write) and custom sizes the quota's (quotas:write): a grant held only
+    // in another environment offers nothing here (docs/14, "environments"; review of #908, M6).
+    for (const quotaOnly of [false, true]) {
+      const row = { ...target, tier: "custom" };
+      const { context, page } = await quotaFresh({ quotas: [row] });
+      const me = SAMPLES.operations.core_me.response.body;
+      const read = ["objects:read", "clusters:read"];
+      const roles = [
+        { role: "local", permissions: [...read, quotaOnly ? "quotas:write" : "namespaces:write"], environments: [row.env] },
+        { role: "elsewhere", permissions: [quotaOnly ? "namespaces:write" : "quotas:write"], environments: ["rnd"] }
+      ];
+      api.state.answers.push({ route: "GET /api/v1/me", status: 200,
+        body: { ...me, access: { roles, permissions: [...read, "quotas:write", "namespaces:write"] } } });
+      await manage(page, row);
+      // Since main's #884 the form group is a group named "New size" too, around the toggle group: wait for one of them.
+      const choices = changeCard(page).getByRole("group", { name: "New size" });
+      await choices.first().waitFor();
+      assert.equal(await choices.getByRole("button", { name: /^custom/ }).count(), Number(quotaOnly));
+      assert.equal(await choices.getByRole("button", { name: /^medium/ }).count(), Number(!quotaOnly));
+      assert.equal(await changeCard(page).getByLabel("requests.cpu (cores)").count(), Number(quotaOnly));
+      await context.close();
+    }
+  });
+
+  await check("An explicit named tier move can drop overrides even at the same size", async () => {
+    // D2: a custom namespace whose sizes equal a named tier moves to it with the namespace PATCH and `tier` (review of #908, M8).
+    const row = { ...target, tier: "custom" };
+    const { page, context } = await quotaFresh({ quotas: [row] });
+    await manage(page, row);
+    const before = patches(row).length;
+    await planOf(page, "small");
+    // The stand-in's record of the call (as check 12 reads it): the browser's request object may hold no body to read.
+    await changeCard(page).locator(".pf-v6-c-alert").first().waitFor();
+    const sent = patches(row).slice(before).filter((c) => c.query.dryRun === "true");
+    assert.equal(sent.length, 1, "the named move is planned, not taken for no change");
+    assert.equal(sent[0].path, `/api/v1/clusters/${row.clusterId}/namespaces/${row.name}`);
+    assert.deepEqual(sent[0].body, { tier: "small", justification: null });
+    await context.close();
+  });
+
   await check("12 Quotas change: custom sizes within the catalog's bounds; a lock opens its request; a viewer has no change form", async () => {
     {
       const { context, page, errors } = await quotaFresh();
@@ -2534,7 +2577,8 @@ try {
       await mem.fill("24");
       await planOf(page);
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "approval" }).waitFor();
-      assert.deepEqual(patches().at(-1).body, { tier: "custom", quota: { "requests.cpu": "12", "requests.memory": "24Gi" }, justification: null });
+      assert.equal(patches().at(-1).path, `/api/v1/clusters/${target.clusterId}/namespaces/${target.name}/quota`, "custom sizes are the PATCH of the quota");
+      assert.deepEqual(patches().at(-1).body, { hard: { "requests.cpu": "12", "requests.memory": "24Gi" }, justification: null });
       assert.deepEqual(errors, []);
       await context.close();
     }
@@ -2768,7 +2812,7 @@ try {
     const { context, page, errors } = await quotaFresh();
     expectedStatus = [412];
     const where = `${target.clusterId}/${target.name}`;
-    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${where.replace("/", "/namespaces/")}`).length;
+    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${where.replace("/", "/namespaces/")}/quota`).length;
     const until = async (ok, why) => {
       const end = Date.now() + 5000;
       while (!ok()) {
@@ -3143,7 +3187,7 @@ try {
     const kv = (await detail.locator(".pf-v6-c-description-list__group").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
     assert.deepEqual(kv, [`Expires ${dayOf(dated.expiresAt)} (${dated.expiresAt})`, `Days left ${dated.daysLeft}`, `Created ${dayOf(dated.created)}`, `Lifetime ${dated.lifetimeDays} of 180 days`,
       dated.noticesSent ? `Notices sent ${dated.noticesSent} of 3 (14, 7, 1 days)` : "Notices sent none yet", "After grace delete request (expired-namespace), then an operator confirms the prune"]);
-    assert.match(await detail.innerText(), new RegExp(`GET /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name} · ETag ${etag} · the date lives in Git as cmapi.net/expires-at`));
+    assert.match(await detail.innerText(), new RegExp(`GET /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration · ETag ${etag} · the date lives in Git as cmapi.net/expires-at`));
     assert.deepEqual((await expCard(page).getByRole("group", { name: "Action" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")),
       ["Extend 7 days +7", "Extend 14 days +14", "Extend 30 days +30, the most per step", "Make permanent adds approver-platform"]);
     // Submit with no plan plans first and writes nothing; the next Submit sends the plan that is on the page.
@@ -3219,7 +3263,7 @@ try {
     const { context, page, errors } = await expFresh();
     expectedStatus = [412];
     const where = `${dated.clusterId}/${dated.name}`;
-    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}`).length;
+    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration`).length;
     const until = async (ok, why) => {
       const end = Date.now() + 5000;
       while (!ok()) {
@@ -3448,7 +3492,7 @@ try {
     // The portal's own words, each in MOCKUP-CONTRACT.md.
     const ADDED = ["Plan change", "Planning…", "If-Match matches the current ETag", "The plan writes", /^cmapi\.net\/expires-at: \d{4}-\d{2}-\d{2}$/, "no cmapi.net/expires-at", "adds approver-platform",
       /^at most 30 days from today$/, /^-\d+ \(grace over\)$/, /^[0-9a-f]{16}$/, /^GET \/api\/v1\/expirations\?[\w=&-]+ · paged and searched like Quotas · today is [A-Z][a-z]{2} \d{1,2}\.$/,
-      /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · ETag [0-9a-f]{16} · the date lives in Git as cmapi\.net\/expires-at; this list reads it from the watch cache\.$/,
+      /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/expiration · ETag [0-9a-f]{16} · the date lives in Git as cmapi\.net\/expires-at; this list reads it from the watch cache\.$/,
       /^Every namespace on the nonprod instance that has, or could have, an expiry date\. Expiry is optional and prod never has it\. Extend in steps of up to 30 days, up to 180 days from creation; past that, or to make a namespace permanent, approver-platform approves\. Notices go out at 14, 7 and 1 days, a 7-day grace follows the date, and then cmapi opens a delete request that an operator confirms\.$/,
       /^dev change: 0 from approver-platform; threshold expirationBeyondLimits: \+1 approver-platform\. Nothing reaches Git until they approve\.$/, /^dev change: 0 from approver-platform\. The bot PR merges when CI passes\.$/,
       /^nonprod · never expires$/, /^req-\d{8}-\d+ holds this namespace in cmapi\. One open request per namespace, so another change waits until it closes\.$/, "Open at current step", "rnd", "dev", "nonprod", "approver-platform", "Search input", "Reset", "Used of hard"];
@@ -3666,8 +3710,7 @@ try {
       // The mockup's recommendation (docs/03 phase 6, #12), its cmapi-capacity footnote and its 02:00 sweep: not built (#310).
       const MOCKUP_ONLY = ["Recommendation", "Use this size", "/quota · ETag",
         "Read live from", "'s Thanos by cmapi-capacity for this plan; cached 10 minutes and not stored. Cluster headroom comes from the 17:00 snapshot, committed quota and reservations, with no Thanos call.",
-        "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit.",
-        "A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly (PATCH …/namespaces/{ns}/quota)."];
+        "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit."];
       const fromMockup = mockupBlock("isQuotas", "isExpiration").filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...fleet.flatMap((r) => [r.name, r.clusterId, r.env, r.tier, r.openRequest, verdictText(r), r.verdictReason].filter(Boolean)), "rnd", "dev", "nonprod", "small", "medium", "large", "custom", "CRC", "pay", "zzz", "ledger",
         ...SAMPLES.operations.namespaces_update_namespace.response.body.approval.reasons, "approver-platform", "dev-change", "pending_approval", locked.openRequest];
@@ -3675,7 +3718,7 @@ try {
       // A letter button is matched whole: as a known text, each letter would erase every other text from the check.
       const FROM_LOGIC = [/^\d+$/, /^[a-z]$/, /^\d+(\.\d+)? \/ \d+( cores| Gi)?$/, /^\d+(\.\d+)?( cores| Gi)?$/, /^\d+%$/, /^\d+–\d+ of \d+( \(filtered from \d+\))? · (A–Z|most used first|most urgent first)$/, /^GET \/api\/v1\/quotas\?/,
         /^[A-Z]: \d+ namespaces?$/, /^\d+ cores · \d+Gi( · current)?$/, /^[a-z-]+ on [A-Z_]+$/, /^(dev|rnd) · tier [a-z]+ · ResourceQuota [a-z-]+-quota · read from the watch cache, current to the second$/,
-        /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · ETag [0-9a-f]{16} · ResourceQuota and LimitRange for tier [a-z]+ live in the namespace folder in Git\.$/, /^Change quota · [a-z-]+$/, /^(dev|rnd) · [A-Z_]+$/,
+        /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/quota · ETag [0-9a-f]{16} · ResourceQuota and LimitRange for tier [a-z]+ live in the namespace folder in Git\.$/, /^Change quota · [a-z-]+$/, /^(dev|rnd) · [A-Z_]+$/,
         /^202 Accepted · req-\d{8}-\d{4} · pending_approval$/, /^quotas-nonprod-\d{4}-\d{2}-\d{2}\.csv · \d+ rows$/, /^GET \/api\/v1\/quotas:export streams every row matching the current filters, not only this page, in the current sort order\. Capped at 10,000 rows and recorded in the audit log\.$/,
         /^Change in progress: req-\d{8}-\d+$/, /^[✓!✕]$/, /^\d+(\.\d+)? → \d+(\.\d+)?$/, /^[a-z]+ in \[rnd, dev\]$/, /^[0-9a-f]{16}$/, /^\d+ approvals? in cmapi from /, /^No namespace matches "[a-z]+"\.$/, /^matching "[a-z]+" ✕$/];
       const LOGIC = ["requests.cpu", "requests.memory", "pods", "requests.cpu used of hard", "requests.memory used of hard", "pods used of hard", "Selected", "Manage", "All", "Name A–Z", "% used", "Needs attention", "Near limit ≥ 80%", "Open request", "Quota tight", "Oversized", "Idle", "set cpu and memory", "cpu (cores)", "memory (Gi)", "New quota vs 14-day peak", "Environment served", "If-Match matches the current ETag",
@@ -3686,7 +3729,6 @@ try {
         "Quota status from the watch cache, verdicts from the daily usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit.",
         /^From the usage sweep of \d{4}-\d{2}-\d{2}\.$/, "Insufficient data", "insufficient data", NO_SOURCE,
         /^Read live from [A-Z_]+'s Thanos for this plan; cached 10 minutes and not stored\. Cluster headroom comes from the watch cache's committed quota, with no Thanos call\.$/,
-        "A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly, in the same PATCH.",
         /^req-\d{8}-\d+ holds this namespace in cmapi\. cmapi holds one open request per namespace, so another change is refused with 409 change-pending until this one closes\.$/,
         /^dev change: 0 from approver-platform; threshold quotaIncreasePct > 100: \+1 approver-platform\. Nothing reaches Git until they approve\. Self-approval is allowed in dev\.$/,
         /^GET \/api\/v1\/quotas:export(\?[a-zA-Z=&-]+)? streams every row/, /^(name,clusterId|[a-z-]+,CRC,|… \d+ more rows)/, /^\{|^"|^\}|^\]|^\[/, "Used of hard", "Action"];
