@@ -44,9 +44,9 @@ grants = DocumentedRouter(SA_GRANTS, prefix=PREFIX, version=__version__, group=G
 scc_grants = DocumentedRouter(SCC_GRANTS, prefix=PREFIX, version=__version__, group=GROUP,
                        description="A ServiceAccount's SCCs: a RoleBinding to the cluster's system:openshift:scc:<name> "
                                    "ClusterRole for an allowlisted SCC. cmapi never creates or changes an SCC.")
-metadata = DocumentedRouter(METADATA, prefix=PREFIX, version=__version__, group=GROUP,
-                            description="The labels and annotations of a ServiceAccount that cmapi manages, by the same key "
-                                        "classes and rules as a namespace's.")
+metadata = DocumentedRouter(METADATA, prefix=PREFIX, version=__version__, group="Namespaces and metadata",
+                            description="Read labels and annotations on namespaces and ServiceAccounts, compare their "
+                                        "cluster and Git values, and update them through a change request.")
 
 ServiceAccountName = Annotated[str, Path(description="The ServiceAccount's name in that namespace.",
                                          examples=["payments-deployer"])]

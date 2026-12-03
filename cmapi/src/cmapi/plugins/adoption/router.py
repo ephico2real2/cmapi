@@ -151,7 +151,7 @@ def adopt(cluster_id: ClusterId, ns: NamespaceName, body: AdoptBody | None = Non
     if annotations:
         raw["annotations"] = annotations
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, ADOPT_PERMISSION)       # today's grant in the request's environment (#908, N3)
     if replay:
         return replay
     with refusals(c, who, cluster_id, ns, "adopt", dry_run=dry_run, plugin="adoption"):

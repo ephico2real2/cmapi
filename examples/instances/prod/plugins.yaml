@@ -1,8 +1,8 @@
 # Source: docs/02-technical-design-v2.md, "Plugin architecture"
 # examples/instances/prod/plugins.yaml: deployed as config/plugins.yaml on the prod instance. allowedEnvironments: [prod].
 # The file is optional: without it, each built-in plugin is enabled. The names are the plugins of this build (docs/08).
-enabled: [namespaces, tiers, directory, quotas, expiration, policies, capacity, adoption, sa-tokens, serviceaccounts,
-          sa-grants, scc-grants, metadata, rbac_read, identity_read, sync]
+enabled: [namespaces, tiers, directory, quotas, metadata, expiration, policies, capacity, adoption, rbac_read, identity_read,
+          sync, sa-tokens, serviceaccounts, sa-grants, scc-grants]
 # An override stops the writes of an enabled plugin in one served environment of this instance. The reads stay.
 # No self-service ServiceAccount tokens in prod (docs/02's own example; #24's boundary review, finding B): issuance is direct,
 # with no approval, so this profile ships it off. A site that wants it in prod removes the line, applies the issuer's

@@ -2,7 +2,7 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 92 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 89 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
 The map is held to the contract by a test. The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -22,9 +22,9 @@ The map is held to the contract by a test. The portal that calls these endpoints
 | Actions in the mockup | 64 |
 | Actions that make no call | 16 |
 | Endpoints that the actions need | 26 |
-| Endpoints built, in `openapi.json` | 21 |
+| Endpoints built, in `openapi.json` | 24 |
 | Endpoints built, not in `openapi.json` (`/docs`, `/redoc`) | 2 |
-| Endpoints not built | 3 |
+| Endpoints not built | 0 |
 
 ## How to read the figures
 
@@ -97,9 +97,9 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 40 | Quotas | Back to the first page | `GET /api/v1/quotas` | built | 4 | After a 400 `invalid-cursor`. |
 | 41 | Quotas | Type in the search box | `GET /api/v1/quotas:suggest` | built | 4 | After two characters. |
 | 42 | Quotas | Export CSV | `GET /api/v1/quotas:export` | built | 4 |  |
-| 43 | Quotas | Manage (row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | not built | 4 | The built `GET …/namespaces/{ns}` also returns an ETag, but the mockup names `…/quota`. |
-| 44 | Quotas | Plan change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>not built | 4 | The design sends a tier to the namespace PATCH with `?dryRun=true` and a custom size to `…/quota`. That Plan change is a dry run is inferred. The portal sends both to the namespace PATCH (`tier: custom` with `quota` for a custom size) and calls no `…/quota` route. |
-| 45 | Quotas | Submit change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>not built | 4 | The design sends a tier to the namespace PATCH and a custom size to `…/quota`. The portal sends both to the namespace PATCH, with `If-Match` and an `Idempotency-Key`. It also sends the protection label of an operator (`cmapi.net/protected`, #366) in the same PATCH. |
+| 43 | Quotas | Manage (row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built | 4 | The quota in Git and on the cluster, with the namespace's ETag (story #22). The portal also reads `GET …/namespaces/{ns}` for the protection (#366). |
+| 44 | Quotas | Plan change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>built | 4 | The design sends a tier to the namespace PATCH with `?dryRun=true` and a custom size to `…/quota`, and so does the portal (story #22). That Plan change is a dry run is inferred. |
+| 45 | Quotas | Submit change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>built | 4 | The design sends a tier to the namespace PATCH and a custom size to `…/quota`, and so does the portal (story #22), with `If-Match` and an `Idempotency-Key`. It also sends the protection label of an operator (`cmapi.net/protected`, #366) in the same PATCH. |
 | 46 | Quotas | Open at current step (namespace with an open request) | `GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events` | built<br>built | 4 | Shown when a request is open on the namespace. |
 | 47 | Quotas | Close (export preview) | None | No endpoint | 4 | It hides the preview. |
 | 48 | Quotas | Use this size | None | No endpoint | 4 | It fills the form from the recommendation. The recommendations are built in embedded mode (#29): `GET .../analysis/recommendations` and a namespace's `analysis` give them; no portal screen reads them yet. |
@@ -109,7 +109,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 52 | Expiration | Search box | `GET /api/v1/expirations` | built | 5 | With `q=`. The design's parameter list had no search parameter; the API takes `q` as GET /api/v1/quotas does (#318). |
 | 53 | Expiration | Env chips | `GET /api/v1/expirations` | built | 5 | With `env=`. |
 | 54 | Expiration | Previous and Next | `GET /api/v1/expirations` | built | 5 | With `?cursor=`. |
-| 55 | Expiration | Manage (row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration` | not built | 5 |  |
+| 55 | Expiration | Manage (row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration` | built | 5 | The date in Git with the namespace's ETag, which the expiry writes send (story #25). |
 | 56 | Expiration | Submit: Request make permanent | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:makePermanent` | built | 5 |  |
 | 57 | Expiration | Submit: Set expiry | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:set` | built | 5 |  |
 | 58 | Expiration | Submit: Extend | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:extend` | built | 5 |  |
@@ -131,7 +131,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 71 operations of `openapi.json`:
+The mockup has no action for these 78 operations of `openapi.json`:
 
 - `GET /api/v1/me`, `GET /api/v1/version`, `GET /api/v1/clusters`
 - `POST /api/v1/clusters/{id}:probe`: recheck a held cluster import (#397); the mockup has no probe action
@@ -144,6 +144,9 @@ The mockup has no action for these 71 operations of `openapi.json`:
 - `GET /api/v1/clusters/{cluster_id}/capacity` and `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`: one cluster's stored snapshot, and a run now (#21)
 - `GET /api/v1/clusters/{cluster_id}/adoption/candidates`, `GET /api/v1/clusters/{cluster_id}/adoption/skipped` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: story #26. Main.dc.html has no adoption screen; the portal's Adopt view calls them, from its own mockup, mockup-adopt.html in docs/reviews/2026-11-14-issue-26-adoption/
 - `POST /api/v1/operations`, `GET /api/v1/operations`, `GET /api/v1/operations/{operation_id}` and `POST /api/v1/operations/{operation_id}:cancel`: story #26, criterion 3 (the built-in operations engine). The mockup has no Operations view, so no portal screen calls them yet; a screen needs an approved mockup first
+- `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota`: the whole set of sizable values (story #22); the mockup's change is the PATCH
+- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`, `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` and `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`: a custom namespace's container limits (story #22); the mockup has no limits form
+- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata`, `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata`: one namespace's labels and annotations (Epic #481); the portal's Namespaces tab changes them with the namespace PATCH
 - `POST /api/v1/webhooks/git`: the Git host's webhook (#783). The host calls it, never a person, so no portal action ever will
 - `GET /api/v1/capacity/history`, `GET /api/v1/capacity/forecast`, `POST /api/v1/capacity:check`, `GET /api/v1/capacity/reports` and `GET /api/v1/clusters/{cluster_id}/capacity/history`: capacity over time, the advisory check and the stored rebalance and backtest reports (#27, #29)
 - `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`, `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`, `GET /api/v1/clusters/{cluster_id}/analysis/recommendations` and `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run`: the usage analysis (#27). Main.dc.html shows a namespace's 14-day usage only as the plan's internal read of cmapi-capacity (its quota-change dialog), and has no action for these routes
@@ -169,7 +172,7 @@ PORTAL (dashed: not on the API)
 CMAPI
   cmapi-api (built): core/auth.py, routers/requests.py, plugins/namespaces, routers/admin.py, core/pipeline.py,
     plugins/quotas and tiers, core/validate, plugins/directory, core/registry.py, routers/me and health
-    not built: routes for one namespace's expiry read, capacity snapshots, placement, metadata,
+    not built: capacity snapshots, placement,
     service accounts, grants, tokens, the Argo CD webhook (operations: built, #26, with no portal action; the Git webhook: built,
     #783, called by the Git host)
     ------> Keycloak (JWKS, admin API)
@@ -268,12 +271,12 @@ Quotas tab
     - - proposed - -> GET /api/v1/quotas:export [built]
     behind: plugins/quotas (built)
   Manage (row)
-    - - proposed - -> GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota [not built]
-    behind: Quota routes (not built)
+    - - proposed - -> GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota [built]
+    behind: plugins/quotas (built)
   Plan change, Submit change
-    - - proposed - -> PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota [not built]
+    - - proposed - -> PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota [built]
     - - proposed - -> PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns} [built]
-    behind: Quota routes (not built); plugins/namespaces (built)
+    behind: plugins/quotas (built); plugins/namespaces (built)
   Open at current step (locked)
     - - proposed - -> GET /api/v1/requests/{request_id} [built]
     - - proposed - -> GET /api/v1/requests/{request_id}/events [built]
@@ -289,8 +292,8 @@ Expiration tab
     - - proposed - -> GET /api/v1/expirations [built]
     behind: plugins/expiration (built): the watch cache and rules.py
   Manage (row)
-    - - proposed - -> GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration [not built]
-    behind: one namespace's expiry, expire_check (not built)
+    - - proposed - -> GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration [built]
+    behind: plugins/expiration (built): the date in Git under the namespace's ETag
   Submit: Request make permanent
     - - proposed - -> POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:makePermanent [built]
     behind: plugins/namespaces (built): plan from Git under If-Match

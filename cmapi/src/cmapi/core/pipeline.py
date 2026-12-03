@@ -340,14 +340,21 @@ class Pipeline:
 
     # ---- plan a create or update
     def plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
-                       if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None) -> Plan:
+                       if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
+                       plugin: str = "namespaces", permission: str | None = None) -> Plan:
         """`submitted_by`: the client that sends the request for `who`, when it is not `who` (an operation's step: `who` is
         the person who started the run and `submitted_by` is svc-cmapi-workflows, docs/02 rule 4). `who` is checked as on
         their own request: the permission, the identity rules (requester_for) and the approval rules. The approval rules
-        are also decided for the sender, and the request must satisfy both (ApprovalRules.decide; design.md, D3)."""
+        are also decided for the sender, and the request must satisfy both (ApprovalRules.decide; design.md, D3).
+
+        `plugin` and `permission`: a sub-resource of the namespace (`.../quota`, `.../limitrange`, `.../metadata`) plans its
+        change as a namespace update, checked by its own plugin's switch (plugins.yaml) and its route's permission in the
+        cluster's environment, and its request names its plugin, which the approval rules match on (`match.plugin`). The
+        body keys that only they send: `sizes` and `replaceSizes` (quota), `replaceLimits` and a null limit (limitrange),
+        and `replaceMetadata` (metadata). Left out, the namespace plugin and the action's own permission."""
         try:
             return self._plan_namespace(who, cluster_id, body, action=action, if_match=if_match, reason=reason,
-                                        submitted_by=submitted_by)
+                                        submitted_by=submitted_by, plugin=plugin, permission=permission)
         except Problem as exc:
             count_refusal(exc)
             raise
@@ -370,6 +377,7 @@ class Pipeline:
 
     def _plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
                         if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
+                        plugin: str = "namespaces", permission: str | None = None,
                         system: Requester | None = None, extra_facts: Mapping[str, Any] | None = None) -> Plan:
         """`system`: the requester of a request that cmapi opens itself (plan_rightsizing), checked for no role and resolved
         through no directory; `extra_facts`: what the approval rules read beside the plan's own facts."""
@@ -378,8 +386,8 @@ class Pipeline:
         self.check_env_served(env)
         ns = body["namespace"]
         if system is None:
-            self.cfg.roles.require(who, "namespaces:create" if action == "create" else "namespaces:write", env)
-        self.check_plugin_offered("namespaces", env)
+            self.cfg.roles.require(who, permission or ("namespaces:create" if action == "create" else "namespaces:write"), env)
+        self.check_plugin_offered(plugin, env)
         cache = self.registry.cache(cluster_id)
         if action == "create":
             check_name(ns, self.reserved)
@@ -410,6 +418,10 @@ class Pipeline:
             check_if_match(if_match, etag, "change")
         cur_l, cur_a = self._kept_metadata(prev_ns, "label"), self._kept_metadata(prev_ns, "annotation")
         labels, anns = dict(body.get("labels") or {}), dict(body.get("annotations") or {})
+        if body.get("replaceMetadata"):
+            # PUT .../metadata: the keys of the governed and team set that the body leaves out are removed, as if it sent null.
+            labels = {**self.cfg.metadata.put_removals("label", cur_l, labels), **labels}
+            anns = {**self.cfg.metadata.put_removals("annotation", cur_a, anns), **anns}
         sent = {"label": dict(labels), "annotation": dict(anns)}
         # The request's target: cmapi fills each value.from key of metadata-keys.yaml from it, never from the body.
         sources = {"namespace": ns, "environment": env, "cluster": cluster_id, "instance": self.cfg.name}
@@ -428,6 +440,10 @@ class Pipeline:
             labels, anns = filled["label"], filled["annotation"]
         labels = self.cfg.metadata.merge_patch(cur_l, labels)
         anns = self.cfg.metadata.merge_patch(cur_a, anns)
+        if plugin == "metadata" and refusal is None and labels == cur_l and anns == cur_a:
+            # A write of .../metadata changes metadata. With none changed, a plan would still render an outdated tier again
+            # (#710) and be a request of the metadata plugin that changes only the quota.
+            raise Problem.unprocessable("no-change", "The request changes no label or annotation")
 
         try:
             old_tier = (prev_ns or {}).get("metadata", {}).get("labels", {}).get("cmapi.net/tier")
@@ -435,19 +451,35 @@ class Pipeline:
             quotas = objects_of(prev_files, "ResourceQuota")
             old_rq = own_quota(quotas, ns)
             old_quota = _hard(old_rq)
+            custom_before = bool(old_tier) and self.cfg.tiers.resolve(env, old_tier).custom
             tier = body.get("tier") or old_tier or "small"
             quota, limits = body.get("quota"), body.get("limitRange")
+            sent_named = bool(body.get("tier"))
+            sizing = body.get("sizes") is not None
+            held_limits = objects_of(prev_files, "LimitRange") if custom_before else []
+            held_sizes = old_quota or {}
+            if sizing:
+                if len(quotas) > 1:
+                    raise several_quotas(ns, quotas, kept=quotas_kept(quotas, ns))
+                # PUT or PATCH .../quota: the sizable values, the whole set or merged over Git's, decide the tier.
+                # Merged over the bounds that Git's quota enforces: a quota that bounds CPU by `cpu`, alone or tighter than
+                # its `requests.cpu` (an adopted one), keeps that bound when the request names another key (binding_hard).
+                held_sizes = binding_hard(old_quota)
+                tier, quota = self._sized_tier(env, body["sizes"], replace=bool(body.get("replaceSizes")),
+                                               held=held_sizes, custom_before=custom_before, quota_doc=old_rq,
+                                               limit_ranges=held_limits)
+                sent_named = True
             # A change that sends a tier to a namespace whose Namespace has no tier label moves it too; only the default
             # ("small", for a change that sends none) does not. A create is not a move (its documented answers have no such 409).
-            moved = action != "create" and tier != old_tier and (old_tier is not None or bool(body.get("tier")))
+            moved = action != "create" and tier != old_tier and (old_tier is not None or sent_named)
             # D9 (#250): "Any other request, a change of a label for example, leaves every object unchanged", so a change that
             # sends no quota, tier move or limits keeps every ResourceQuota and LimitRange when none of the quotas is cmapi's
             # <ns>-quota, a lone one too. With several, the plan cannot tell which one a request means, and when none is
-            # cmapi's own it keeps them all, so a change of the quota, the tier or (then) the limits is refused.
-            changes_quota = action == "create" or bool(quota) or moved or bool(limits)
-            custom_before = bool(old_tier) and self.cfg.tiers.resolve(env, old_tier).custom
+            # cmapi's own it keeps them all, so a change of the quota, the tier or (then) the limits is refused. A PUT of the
+            # limits that sends none still changes them: it removes every override.
+            changes_quota = action == "create" or sizing or bool(quota) or moved or bool(limits) or bool(body.get("replaceLimits"))
             quotas_held = quotas_kept(quotas, ns, changes_quota=changes_quota, existing_custom=custom_before)
-            if len(quotas) > 1 and (quota or moved or (quotas_held and limits)):
+            if len(quotas) > 1 and (quota or moved or (quotas_held and (limits or body.get("replaceLimits")))):
                 raise several_quotas(ns, quotas, kept=quotas_held)
             # A change that sends no expiry keeps the date that Git holds, also where expiration is off now (#479).
             kept = date.fromisoformat(old_exp) if old_exp and action != "create" else None
@@ -477,15 +509,20 @@ class Pipeline:
                     expires = p.new_date
                 exp_facts = p.facts()
             resolved = self.cfg.tiers.resolve(env, tier)
+            if "replaceLimits" in body and not resolved.custom:
+                # PUT or PATCH .../limitrange, an empty one too: a named tier has no override to set or remove, and the
+                # empty PUT would otherwise count as a change of the limits and render over an adopted quota.
+                raise TierError("limits-with-named-tier", f"Tier {tier} fixes its container limits", tier=tier)
             # The custom values that Git holds: the sizable keys, and each key that the objects name as beyond the tier.
             # A change merges the request over them, key by key, so a change of one label keeps the approved sizes (#214).
             approved: dict[str, str] = {}
-            if custom_before and old_quota:
-                approved = {**{k: v for k, v in old_quota.items() if k in self.cfg.tiers.sizable},
-                            **self.cfg.tiers.rendered_overrides(old_rq, objects_of(prev_files, "LimitRange"))}
+            if custom_before:
+                approved = {**{k: v for k, v in held_sizes.items() if k in self.cfg.tiers.sizable},
+                            **self.cfg.tiers.rendered_overrides(old_rq, held_limits)}
             if resolved.custom and custom_before:
                 quota = {**{k: v for k, v in approved.items() if not k.startswith("limitRange.")}, **(quota or {})}
-                limits = _merge_limits(approved, limits)
+                # A PUT of the limits replaces the overrides: what it leaves out goes back to the tier's value.
+                limits = _merge_limits({} if body.get("replaceLimits") else approved, limits)
             if quotas_held:
                 # Nothing of the tier is rendered (manifests.quotas_kept), so the plan has no quota or limits to size or check.
                 hard, limit_range = {}, {}
@@ -527,6 +564,8 @@ class Pipeline:
         if action != "create":
             metadata_diff = self.cfg.metadata.metadata_diff(metadata_of(prev_ns), metadata_of(namespace_doc(files)), sent)
             findings = [*findings, *self._environment_moved(cluster_id, ns, prev_ns, env)]
+        if plugin == "metadata":
+            findings = [*findings, *self._beside_metadata(cluster_id, ns, changes)]
         if action == "update" and (reason is None or submitted_by is not None):
             # A PATCH, whose body can add a key: the expiry calls (reason expiration:...) cannot, so they get no finding. An
             # operation's request is decided as its starter's own PATCH would be, so it carries the finding, and the warning
@@ -560,7 +599,7 @@ class Pipeline:
             # between requests, and a change can move only pods, limits, or another quota resource.
             if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):
                 usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)
-        facts = {"plugin": "namespaces", "action": action, "environment": env, "namespace": ns, "clusterId": cluster_id,
+        facts = {"plugin": plugin, "action": action, "environment": env, "namespace": ns, "clusterId": cluster_id,
                  "team": self.cfg.metadata.team_of(labels), "tier": tier, "capacity": cap.status, "capacityFresh": cap.fresh,
                  "automated": requester.automated, "requesterClient": who.client_id if who.kind == "service" else None,
                  "clusterLabels": dict(st.policy.labels), "warnings": [f.message for f in findings], "reason": reason,
@@ -595,7 +634,7 @@ class Pipeline:
             facts.update({k: v for k, v in extra_facts.items() if k not in facts})
         requirement = self._decide(facts)
         beyond_view = self.beyond_view(facts, beyond)
-        return Plan(cluster_id, ns, env, action, "namespaces", spec, files, prev_files, changes, requirement, cap, facts,
+        return Plan(cluster_id, ns, env, action, plugin, spec, files, prev_files, changes, requirement, cap, facts,
                     requester, findings, base_sha, reason=reason, etag=etag, warnings=[f.message for f in findings],
                     beyond_tier=beyond_view, metadata=metadata_view, metadata_diff=metadata_diff, usage=usage_view, hold=hold,
                     placement_id=placement_id)
@@ -626,6 +665,23 @@ class Pipeline:
                                                               "asks for. Place again for this tier.")
         return pid
 
+    def _sized_tier(self, env: str, sizes: Mapping[str, str], *, replace: bool, held: Mapping[str, str], custom_before: bool,
+                    quota_doc: Mapping[str, Any] | None, limit_ranges: list[dict[str, Any]]) -> tuple[str, dict[str, str] | None]:
+        """The tier and the custom quota of PUT or PATCH .../quota (docs/02, Tiers: "PATCH or PUT .../quota | normalise(env,
+        hard) | The named tier when the values equal one exactly, otherwise custom"). PUT sends every sizable value; PATCH is
+        a JSON Merge Patch (RFC 7396) of them over the sizable values of the quota that Git holds (#710: a change is sized
+        from Git, never from the catalog). A named tier takes no values of its own, so its quota is None; the custom tier
+        takes the values, which quota_for checks against the bounds, with the values that Git holds as approved (#214).
+
+        A custom namespace with approved values beyond its tier (rendered_overrides) stays custom when its sizes equal a
+        named tier: the move would drop each override (docs/02, "A change to a named tier drops each override"), which a
+        call of the quota does not ask for. A move to a named tier is the namespace PATCH with `tier`."""
+        sizable = self.cfg.tiers.sizable
+        merged = dict(sizes) if replace else {**{k: v for k, v in held.items() if k in sizable}, **sizes}
+        overrides = self.cfg.tiers.rendered_overrides(quota_doc, limit_ranges) if custom_before else {}
+        tier = self.cfg.tiers.tier_for_sizes(env, merged, keep_custom=bool(overrides))
+        return tier, merged if self.cfg.tiers.resolve(env, tier).custom else None
+
     def _kept_metadata(self, prev_ns: Mapping[str, Any] | None, kind: str) -> dict[str, str]:
         """The keys of one kind that Git holds and a change merges its patch over: every key but a system one, which the
         renderer writes again from the spec. An operator-only key (cmapi.net/protected) is kept, so a change that does not
@@ -643,6 +699,22 @@ class Pipeline:
             return []
         return [Finding("cmapi", "environment_moved", folder(cluster_id, ns) + "namespace.yaml",
                         f"Git holds the environment {held} and the cluster is now {env}: this change writes {env}",
+                        "warning")]
+
+    def _beside_metadata(self, cluster_id: str, ns: str, changes: Mapping[str, str]) -> list[Finding]:
+        """A warning when a write of .../metadata changes a file beside namespace.yaml: every plan renders the folder again,
+        so the quota and the limits of a tier-outdated namespace change with the label (#710). docs/02, "Changing a tier":
+        "the approval rules apply as for any quota change". A policy that auto-approves the metadata plugin by its key
+        classes (the reference team-metadata, in every environment) reads nothing of the quota; the warning stops it
+        (ApprovalRules._auto, the `warnings` guard), and the environment's own approval decides (review of #908)."""
+        namespace_file = folder(cluster_id, ns) + "namespace.yaml"
+        others = sorted(path for path in changes if path != namespace_file)
+        if not others:
+            return []
+        names = ", ".join(path.removeprefix(folder(cluster_id, ns)) for path in others)
+        return [Finding("cmapi", "objects_rendered_again", others[0],
+                        f"This change of labels or annotations also changes {names}: the plan renders the namespace's other "
+                        "objects again, such as the quota of a tier that the catalog changed. No auto-approval covers it",
                         "warning")]
 
     def _held_key_findings(self, cluster_id: str, sources: Mapping[str, str], labels: Mapping[str, str],
@@ -1443,8 +1515,15 @@ def _hard(doc: Mapping[str, Any] | None) -> dict[str, str] | None:
 
 
 def _merge_limits(approved: Mapping[str, str], asked: Mapping[str, Any] | None) -> dict[str, dict[str, dict[str, str]]] | None:
-    """The request's limitRange over the approved limit values of the namespace, as the nested object that a request sends."""
-    flat = {**{k: v for k, v in approved.items() if k.startswith("limitRange.")}, **flatten_limits(asked)}
+    """The request's limitRange over the approved limit values of the namespace, as the nested object that a request sends.
+    A value of null (PATCH .../limitrange, a JSON Merge Patch, RFC 7396 section 2) removes the override, so the key takes the
+    tier's value again; flatten_limits would write it as the text "None"."""
+    removed = {f"limitRange.{kind}.{part}.{res}" for kind, parts in (asked or {}).items() for part, vals in parts.items()
+               for res, v in vals.items() if v is None}
+    present = {kind: {part: {res: v for res, v in vals.items() if v is not None} for part, vals in parts.items()}
+               for kind, parts in (asked or {}).items()}
+    flat = {**{k: v for k, v in approved.items() if k.startswith("limitRange.") and k not in removed},
+            **flatten_limits(present)}
     out: dict[str, dict[str, dict[str, str]]] = {}
     for key, value in flat.items():
         kind, part, res = key.removeprefix("limitRange.").split(".", 2)

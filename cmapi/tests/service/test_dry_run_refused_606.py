@@ -86,6 +86,13 @@ def test_every_write_without_a_dry_run_refuses_one(world):
             guarded.append(route.path_format)
             assert "refuse_dry_run" in calls, f"{route.path_format} takes no dryRun and does not refuse one"
             assert "dry-run-not-supported" in declared, f"{route.path_format} does not declare 400 dry-run-not-supported"
+    # The namespace writes, the adoption of one namespace (story #26), POST /api/v1/capacity:place (#21): its dryRun ranks and
+    # holds nothing, and the writes of a namespace's quota, limits and metadata (stories #22, #25: three paths, each with PUT
+    # and PATCH, one route each), which are namespace changes and preview as the namespace PATCH does.
+    assert len(planned) == 23, (planned, guarded)
+    subresources = {f"/api/v1/clusters/{{cluster_id}}/namespaces/{{ns}}/{p}" for p in ("quota", "limitrange", "metadata")}
+    assert subresources <= set(planned), planned
+    assert {"/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", "/api/v1/capacity:place"} <= set(planned), planned
     # The namespace writes, the adoption of one namespace (story #26), and POST /api/v1/capacity:place (#21): its dryRun
     # ranks and holds nothing. Recommendation apply (#29) previews the namespace PATCH through the pipeline.
     # Story #23: all eight ServiceAccount, grant, SCC grant and metadata writes also plan a dry run.
@@ -95,7 +102,7 @@ def test_every_write_without_a_dry_run_refuses_one(world):
                       f"{sa}/{{sa}}/metadata", f"{sa}/{{sa}}/metadata"]  # PATCH and PUT share a path.
     assert sorted(path for path in planned if path.startswith(sa)) == sorted(access_planned), planned
     recommendation = "/api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}"
-    assert len(planned) == 17, (planned, guarded)
+    assert len(planned) == 23, (planned, guarded)
     assert {"/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", "/api/v1/capacity:place",
             f"{recommendation}:apply"} <= set(planned), planned
     # Dismiss (#29), sweep-run and capacity-check (#27) have no dryRun, even though capacity-check only reads.

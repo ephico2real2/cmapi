@@ -71,7 +71,9 @@ class Requirement:
 BEYOND_FACTS = frozenset({"beyondTier", "beyondTierKeys", "networkExposure"})
 FIXED_GUARDS = ("delete", "beyond-tier", "rules-added-approvers", "capacity", "warnings", "team-allowance", "rebuilt")
 ADOPTION = "adoption"                                    # the plugin of an adoption request (story #26)
-CAPACITY_PLUGINS = frozenset({"namespaces", "quotas"})   # their creates and changes need "fits" on fresh data
+# Their creates and changes need "fits" on fresh data. Every plan of a namespace's change renders its tier again, so a change
+# of the metadata of a tier-outdated namespace can raise its quota too (#710): its plugin is here as well.
+CAPACITY_PLUGINS = frozenset({"namespaces", "quotas", "metadata"})
 POLICY_GUARDS = {
     "noOpenRequest": lambda f: not f.get("openRequestOnNamespace", False),
     "notProtected": lambda f: not f.get("protected", False),
