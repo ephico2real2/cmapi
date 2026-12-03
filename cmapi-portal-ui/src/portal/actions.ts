@@ -10,16 +10,21 @@
 // Nothing here is an authority: the API checks every call again, and the dialog shows its answer. tests/api/direct.test.mjs
 // holds each quoted refusal to the service's source, so a change of the API's words fails a test here.
 import type { ChangeRequest, Me, RequestEvent } from "../api/hooks";
+import { PERMISSION } from "../api/permissions.generated";
 import { grantsIn, operatorIn } from "./access";
 
 export type ActionKey = "cancel" | "retry" | "revert" | "prune";
 
-/** The label, the route's permission and the states of each action (core/lifecycle.py: the transitions of cancel, retry and revert). */
+/**
+ * The label, the route's permission and the states of each action (core/lifecycle.py: the transitions of cancel, retry and
+ * revert). The permission is the contract's (x-cmapi-permission, src/api/permissions.generated.ts), so a route whose
+ * permission changes in the API changes here with the generated file.
+ */
 export const ACTIONS: Record<ActionKey, { label: string; permission: string; states: readonly ChangeRequest["status"][] }> = {
-  cancel: { label: "Cancel", permission: "requests:cancel", states: ["pending_approval", "approved", "pr_open"] },
-  retry: { label: "Retry", permission: "requests:retry", states: ["failed", "merge_failed", "sync_failed"] },
-  revert: { label: "Revert", permission: "requests:retry", states: ["sync_failed"] },
-  prune: { label: "Confirm prune", permission: "operations:run", states: ["awaiting_prune"] }
+  cancel: { label: "Cancel", permission: PERMISSION["POST /api/v1/requests/{request_id}:cancel"], states: ["pending_approval", "approved", "pr_open"] },
+  retry: { label: "Retry", permission: PERMISSION["POST /api/v1/requests/{request_id}:retry"], states: ["failed", "merge_failed", "sync_failed"] },
+  revert: { label: "Revert", permission: PERMISSION["POST /api/v1/requests/{request_id}:revert"], states: ["sync_failed"] },
+  prune: { label: "Confirm prune", permission: PERMISSION["POST /api/v1/admin/prune:confirm"], states: ["awaiting_prune"] }
 };
 export const ACTION_KEYS: readonly ActionKey[] = ["cancel", "retry", "revert", "prune"];
 
@@ -121,7 +126,7 @@ export function offerOf(key: ActionKey, r: ChangeRequest, me: Me): Offer {
   }
   const why: Record<ActionKey, string> = {
     cancel: requester === me.username ? "your request" : "as an operator",
-    retry: `requests:retry in ${r.env}`,
+    retry: `${ACTIONS.retry.permission} in ${r.env}`,
     revert: "opens a request that restores the folder",
     prune: "apply delivery: this call is the confirmation"
   };
@@ -152,7 +157,7 @@ export function stepOf(key: ActionKey, r: ChangeRequest, me: Me): Step {
     return {
       title: `Cancel ${id}?`, confirmLabel: "Cancel request", keepLabel: "Keep request", danger: false, typeToConfirm: null,
       lede: `This withdraws the request. ${r.status === "pr_open" ? `Its pull request ${pr} is closed and its branch deleted. ` : "Nothing is in Git yet, so nothing there changes. "}The namespace's lock and any capacity hold are released at once. A cancelled request cannot be resumed: to make the change later, ask for it again.`,
-      rows: [call(`POST /api/v1/requests/${id}:cancel`), { k: "Permission", v: `requests:cancel in ${r.env}${mine ? ", as the requester" : ", as an operator (namespaces:protect)"}` }]
+      rows: [call(`POST /api/v1/requests/${id}:cancel`), { k: "Permission", v: `${ACTIONS.cancel.permission} in ${r.env}${mine ? ", as the requester" : ", as an operator (namespaces:protect)"}` }]
     };
   }
   if (key === "retry") {
@@ -163,19 +168,19 @@ export function stepOf(key: ActionKey, r: ChangeRequest, me: Me): Step {
       : r.mergeSha ? "Watches the sync again. Use it once the cause is fixed: nothing in Git changes, and the request keeps the namespace's lock."
       : "Applies the pull request's head again.";
     return { title: `Retry ${id}?`, confirmLabel: "Retry", keepLabel: "Not now", danger: false, typeToConfirm: null, lede: what,
-      rows: [call(`POST /api/v1/requests/${id}:retry`), { k: "Permission", v: `requests:retry in ${r.env}` }] };
+      rows: [call(`POST /api/v1/requests/${id}:retry`), { k: "Permission", v: `${ACTIONS.retry.permission} in ${r.env}` }] };
   }
   if (key === "revert") {
     return {
       title: `Revert ${id}?`, confirmLabel: "Revert request", keepLabel: "Keep request", danger: false, typeToConfirm: null,
       lede: `This marks ${id} reverted and opens a new request that restores clusters/${r.clusterId}/namespaces/${r.namespace}/ as it was before the plan, through the same approval rules. You are the submitter of that new request, so where self-approval is off you cannot approve it. Nothing changes on the cluster until the new request is approved, merged and synced.`,
-      rows: [call(`POST /api/v1/requests/${id}:revert`), { k: "Permission", v: `requests:retry in ${r.env}` }, { k: "The new request", v: "opened by the worker; the event revert_opened names it" }]
+      rows: [call(`POST /api/v1/requests/${id}:revert`), { k: "Permission", v: `${ACTIONS.revert.permission} in ${r.env}` }, { k: "The new request", v: "opened by the worker; the event revert_opened names it" }]
     };
   }
   return {
     title: `Confirm the prune of ${r.namespace}?`, confirmLabel: "Confirm prune", keepLabel: "Not now", danger: true, typeToConfirm: r.namespace,
     lede: `This lets cmapi delete ${r.namespace} from ${r.clusterId}, with every object and PersistentVolumeClaim in it. In apply delivery this call is the confirmation: the worker deletes the namespace, and a read that finds it gone ends the request. It cannot be undone.`,
-    rows: [call(`POST /api/v1/admin/prune:confirm · ${JSON.stringify({ namespace: r.namespace, clusterId: r.clusterId })}`), { k: "Permission", v: `operations:run in ${r.env}` },
+    rows: [call(`POST /api/v1/admin/prune:confirm · ${JSON.stringify({ namespace: r.namespace, clusterId: r.clusterId })}`), { k: "Permission", v: `${ACTIONS.prune.permission} in ${r.env}` },
       { k: "Delete", v: `${id} · approved and merged` }]
   };
 }

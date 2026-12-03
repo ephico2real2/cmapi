@@ -45,7 +45,7 @@ async function fresh({ user = "requester", items = sixtyOne, mode = "ok", width 
   Object.assign(api.state, { mode, items, delayMs: 0, hold: null, seen: [], answers: [], lose: new Set(), keys: new Map(), created: 0, clusters, namespaces,
     tiers: SAMPLES.operations.tiers_tiers.response.body, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(), kpi,
     expirations, never, today: SAMPLES.operations.expiration_expirations.response.body.today, metadataKeys, protection: new Map(), policies, rejections, capacity, notModified: 0, usage,
-    placement: null, placements: new Map(), placed: 0, reverts: new Set() });
+    placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set() });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -3370,6 +3370,408 @@ try {
         assert.deepEqual(findings, [], `${width} ${theme}`);
       }
     }
+  });
+
+  // The review of #922 (reviewer 1): where focus goes after each confirmation, the answer that stays on the page when its row
+  // leaves the list, each state of a call (sending, no answer, 403, 401) and each refusal the API gives after the page offered
+  // the action. Each expectation is written from MOCKUP-CONTRACT.md ("After the call the page shows the API's answer"), the
+  // service's words, and the WAI-ARIA APG's Dialog (Modal) pattern, read 2026-12-03
+  // (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/): "When a dialog opens, focus moves to an element inside the
+  // dialog", and "When a dialog closes, focus returns to the element that invoked the dialog unless either: The invoking
+  // element no longer exists. Then, focus is set on another element that provides logical work flow."
+  const focusOf = (page) => page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return "body";
+    return `${el.tagName.toLowerCase()}:${el.getAttribute("aria-label") ?? el.textContent.replace(/\s+/g, " ").trim()}`;
+  });
+  // While a Modal is open PatternFly hides the page under it from the accessibility tree, so a locator by role finds nothing
+  // there: these read the page under the dialog by its markup.
+  const under = (page) => page.locator("[role=tabpanel]");
+  const rowUnder = (page, id) => under(page).locator("table[aria-label=Requests] tbody tr").filter({ hasText: id });
+  const focusInDialog = (page) => page.evaluate(() => Boolean(document.activeElement?.closest("[role=dialog]")));
+  const statusOf = (page, text) => dialog(page).locator("[role=status] .pf-v6-c-alert").filter({ hasText: text });
+  const held = (match) => {
+    let release;
+    api.state.hold = { match, until: new Promise((resolve) => { release = resolve; }) };
+    return () => { api.state.hold = null; release(); };
+  };
+
+  await check("150-A1 focus, Requests: into the confirmation; back to the row's menu; to the row's next step when the answer removed the menu", async () => {
+    {
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).waitFor();
+      assert.equal(await focusInDialog(page), true, "Requests: focus is in the confirmation");
+      await dialog(page).getByRole("button", { name: "Keep request" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), `button:Actions on ${pendingReq.requestId}`, "Keep: back to the row's menu");
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      await rowUnder(page, pendingReq.requestId).getByText("cancelled", { exact: true }).waitFor();
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      // A cancelled request has no menu: the invoking element no longer exists.
+      assert.equal(await kebab(page, pendingReq.requestId).count(), 0);
+      assert.equal(await focusOf(page), "button:Open at current step", "the menu is gone: focus is on the row's next step, not lost");
+      assert.equal(await page.evaluate(() => document.activeElement.closest("tr").innerText.split(/\s+/)[0]), pendingReq.requestId, "in the row of the request that was cancelled");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-A2 focus, Workflow: into the confirmation; back to the action's button; to the actions' heading when the answer removed the button", async () => {
+    {
+      const { context, page, errors } = await fresh({ user: "operator", items: [failedReq] });
+      await open(page, `#workflow?request=${failedReq.requestId}`);
+      await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+      await dialog(page).waitFor();
+      assert.equal(await focusInDialog(page), true, "Workflow: focus is in the confirmation");
+      await dialog(page).getByRole("button", { name: "Not now" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), `button:Retry ${failedReq.requestId}`, "Not now: back to the action's button");
+      await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+      await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
+      await statusOf(page, `200 OK · ${failedReq.requestId} · retry queued`).waitFor();
+      await under(page).getByText(/^The request is approved now\./).waitFor();
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await actCard(page).getByRole("button", { name: /^Retry / }).count(), 0, "an approved request has no Retry");
+      assert.equal(await focusOf(page), "h3:Actions on this request", "the button is gone: focus is on the actions' heading, not lost");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-A3 focus, Delete namespace: into the confirmation; back to Delete namespace; to the request it opened when the answer removed the button", async () => {
+    {
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      assert.equal(await focusInDialog(page), true, "Quotas: focus is in the confirmation");
+      await dialog(page).getByRole("button", { name: "Keep namespace" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), "button:Delete namespace", "Keep: back to Delete namespace");
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await statusOf(page, /202 Accepted · req-/).waitFor();
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await deleteCard(page).getByText(/Delete requested · req-\d{8}-\d{4} · pending_approval$/).waitFor();
+      assert.equal(await focusOf(page), "button:Open at current step", "Delete namespace is gone: focus is on the request it opened");
+      assert.equal(await page.evaluate(() => /^Delete namespace · /.test(document.activeElement.closest(".pf-v6-c-card").querySelector("h2, h3").innerText)), true, "in the Delete namespace card");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-B Requests: the API's answer stays on the page when the request leaves the list it was picked from", async () => {
+    const other = requestWith(pendingReq, { requestId: "req-20261202-0109", namespace: "tills-dev", status: "pending_approval", events: [ev("plan_needs_approval", "pending_approval")] });
+    for (const items of [[pendingReq], [pendingReq, other]]) {
+      const { context, page, errors } = await fresh({ items });
+      await open(page, "#requests?state=open");
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      // The list of open requests is read again after the answer, and the cancelled request is no longer in it.
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      await rowUnder(page, pendingReq.requestId).waitFor({ state: "detached" });
+      await settle(page);
+      assert.equal(await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).count(), 1, `the answer is still shown (${items.length} open)`);
+      assert.match(await dialog(page).getByRole("heading").first().innerText(), new RegExp(`Cancel ${pendingReq.requestId}\\?`));
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), "input:Find a request", "its row is gone: focus is on the list's search, not lost");
+      if (items.length > 1) {
+        // The row that moved up has its own menu, for its own request.
+        await kebab(page, other.requestId).click();
+        await page.getByRole("menuitem").first().click();
+        await dialog(page).getByRole("heading", { name: `Cancel ${other.requestId}?` }).waitFor();
+      }
+      assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 1);
+      assert.equal(actionPosts(`/api/v1/requests/${other.requestId}:cancel`).length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-E each state of a call: sending once however often it is confirmed, no answer, a 5xx, a 403, and a 401 renewed or ended", async () => {
+    const route = `POST /api/v1/requests/${pendingReq.requestId}:cancel`;
+    const path = `/api/v1/requests/${pendingReq.requestId}:cancel`;
+    const ask = async (page) => {
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).waitFor();
+    };
+    {
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      // Sending: the call is held, the button says so, and more confirmations send nothing.
+      const release = held((c) => c.method === "POST" && c.path === path);
+      const go = dialog(page).getByRole("button", { name: "Cancel request" });
+      await go.dblclick();
+      await dialog(page).locator(".pf-v6-c-modal-box__footer .pf-m-in-progress").waitFor();
+      await go.click({ force: true });
+      assert.equal(actionPosts(path).length, 1, "one :cancel while the first is in flight");
+      assert.equal(await dialog(page).locator("[role=status] .pf-v6-c-alert").count(), 0, "no answer is shown before the API's");
+      release();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.equal(actionPosts(path).length, 1, "one :cancel");
+      assert.equal(await dialog(page).getByRole("button", { name: "Cancel request" }).count(), 0, "a done action cannot be confirmed again");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // No answer, then a 5xx: neither is the API's decision, and the same call can be confirmed again.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      await page.route(`**${path}`, (call) => call.abort("connectionfailed"));
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, "No answer").waitFor();
+      assert.match(await statusOf(page, "No answer").innerText(), /The network did not answer\. Nothing is known to have changed: confirm again to send the same call\./);
+      assert.equal(actionPosts(path).length, 0, "the call never reached the API");
+      await page.unroute(`**${path}`);
+      api.state.answers.push({ route, status: 503, body: { type: "https://cmapi.ephico2real.com/problems/git-unavailable", title: "git unavailable", status: 503, code: "git-unavailable", detail: "The Git host did not answer." } });
+      expectedStatus = [503];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, "No answer").filter({ hasText: "The Git host did not answer." }).waitFor();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.deepEqual(errors.filter((e) => !/net::ERR_CONNECTION_FAILED/.test(e)), []);
+      await context.close();
+    }
+    {
+      // A 403: the roles changed after /me was read. The API's words, and nothing is cancelled.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      api.state.answers.push({ route, status: 403, body: { ...SAMPLES.problems.forbidden.response.body, detail: "Missing permission requests:cancel: no role in your token grants it (roles: ['cmapi-viewer'])" } });
+      expectedStatus = [403];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, "403 forbidden · not cancelled").waitFor();
+      assert.match(await dialog(page).innerText(), /Missing permission requests:cancel: no role in your token grants it \(roles: \['cmapi-viewer'\]\)/);
+      assert.equal(await dialog(page).getByRole("button", { name: "Cancel request" }).count(), 0, "a refusal is not sent again");
+      await closeOf(page).click();
+      await reqRow(page, pendingReq.requestId).getByText("pending_approval", { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A 401 for a token that just ended: one renewal, the same call again, and the request is cancelled one time.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      api.state.refuseOnce.clear();
+      api.state.mode = "expire-once";
+      expectedStatus = [401];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.equal(actionPosts(path).length, 2, "the refused call and the same call again");
+      assert.equal(api.state.items.find((r) => r.requestId === pendingReq.requestId).events.filter((e) => e.event === "cancel").length, 1, "cancelled one time");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // The session ended: the page asks for sign-in, and the dialog does not stay over it.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      api.state.mode = "always401";
+      issuer.state.sessions = false;
+      issuer.state.user = null;
+      expectedStatus = [401, 400];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await page.getByRole("heading", { name: "Sign-in did not complete." }).waitFor();
+      assert.equal(await dialog(page).count(), 0, "no dialog over the sign-in page");
+      assert.equal(await page.locator(".pf-v6-c-backdrop").count(), 0, "and no backdrop");
+      assert.equal(actionPosts(path).length, 1, "the call is not sent again without a session");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-F each refusal the API gives after the page offered the action: its status, its code and its words, announced, and nothing sent again", async () => {
+    const refusedWith = async ({ items, hash, pick, confirm, type, route, status, code, detail, title }) => {
+      const { context, page, errors } = await fresh({ user: "operator", items });
+      await open(page, hash);
+      await pick(page);
+      if (type) await dialog(page).getByLabel(`Type ${type} to confirm`).fill(type);
+      api.state.answers.push({ route, status, body: { type: `https://cmapi.ephico2real.com/problems/${code}`, title: code.replace(/-/g, " "), status, code, detail } });
+      expectedStatus = [status];
+      await dialog(page).getByRole("button", { name: confirm, exact: true }).click();
+      await statusOf(page, title).waitFor();
+      assert.match(await statusOf(page, title).innerText(), new RegExp(detail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${title}: the API's detail`);
+      assert.match(await dialog(page).locator("pre, code").first().innerText(), new RegExp(`HTTP ${status} · application/problem\\+json[\\s\\S]*"code": "${code}"`));
+      assert.equal(await dialog(page).getByRole("button", { name: confirm, exact: true }).count(), 0, `${title}: a refusal is not sent again`);
+      assert.equal(api.state.seen.filter((c) => `${c.method} ${c.path}` === route).length, 1, `${title}: one call`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    };
+    const onWorkflow = (r, name) => async (page) => {
+      await actCard(page).getByRole("button", { name: `${name} ${r.requestId}` }).click();
+      await dialog(page).waitFor();
+    };
+    const mine = requestWith(pendingReq, { requestId: "req-20261202-0110", status: "pr_open", events: [ev("plan_needs_approval", "pending_approval"), ev("pr_opened", "pr_open", "cmapi-bot")] });
+    // Cancel: an apply started after the page read the request (routers/requests.py cancel).
+    await refusedWith({ items: [mine], hash: `#workflow?request=${mine.requestId}`, pick: onWorkflow(mine, "Cancel"), confirm: "Cancel request",
+      route: `POST /api/v1/requests/${mine.requestId}:cancel`, status: 409, code: "invalid-transition",
+      detail: `${mine.requestId}: an apply has started, so the cluster may be ahead of main; it can no longer be cancelled`, title: "409 invalid-transition · not cancelled" });
+    // Retry from failed: the cluster can no longer take the hold (routers/requests.py retry, 422 capacity-exceeded).
+    await refusedWith({ items: [failedReq], hash: `#workflow?request=${failedReq.requestId}`, pick: onWorkflow(failedReq, "Retry"), confirm: "Retry",
+      route: `POST /api/v1/requests/${failedReq.requestId}:retry`, status: 422, code: "capacity-exceeded",
+      detail: "CRC cannot take carts-dev: requests.cpu would be 104% of what the cluster can give", title: "422 capacity-exceeded · not retried" });
+    // Revert: another operator queued it first (routers/requests.py revert).
+    await refusedWith({ items: [syncFailedReq], hash: `#workflow?request=${syncFailedReq.requestId}`, pick: onWorkflow(syncFailedReq, "Revert"), confirm: "Revert request",
+      route: `POST /api/v1/requests/${syncFailedReq.requestId}:revert`, status: 409, code: "invalid-transition",
+      detail: `A revert of ${syncFailedReq.requestId} is already queued`, title: "409 invalid-transition · not queued" });
+    // Confirm prune: the delete ended meanwhile (routers/admin.py prune_confirm).
+    await refusedWith({ items: [pruneReq], hash: `#workflow?request=${pruneReq.requestId}`, pick: onWorkflow(pruneReq, "Confirm prune"), confirm: "Confirm prune", type: pruneReq.namespace,
+      route: "POST /api/v1/admin/prune:confirm", status: 409, code: "nothing-to-prune",
+      detail: `No delete of ${pruneReq.namespace} is awaiting a prune`, title: "409 nothing-to-prune · nothing confirmed" });
+  });
+
+  await check("150-G1 Delete namespace: a 412 is said, the namespace read again and the delete planned again at the new etag; one DELETE however often it is confirmed", async () => {
+    const at = `${deleteTarget.clusterId}/${deleteTarget.name}`;
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    {
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      const first = api.state.etags.get(at);
+      // Git moved after the plan the person read: the folder has another etag now (RFC 9110, 13.1.1; docs/04, If-Match).
+      const second = "feedfacefeedface";
+      api.state.etags.set(at, second);
+      expectedStatus = [412];
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await statusOf(page, "412 precondition-failed · not deleted").waitFor();
+      assert.match(await statusOf(page, "412 precondition-failed · not deleted").innerText(), /The namespace changed in Git since you read it\. Nothing was sent to Git\. The namespace was read again and the delete planned again: check the plan, then confirm again\./);
+      assert.equal(api.state.created, 0, "nothing was opened");
+      // The new plan is of the namespace now, and the next delete carries that etag and a key of its own.
+      await dialog(page).getByText(second, { exact: true }).waitFor();
+      assert.deepEqual(deletes(deleteTarget).filter((c) => c.query.dryRun === "true").map((c) => c.ifMatch), [`"${first}"`, `"${second}"`], "planned again at the etag read again");
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).dblclick();
+      await statusOf(page, /202 Accepted · req-/).waitFor();
+      assert.equal(await statusOf(page, "412 precondition-failed").count(), 0, "the old refusal is gone with the new answer");
+      assert.deepEqual(real().map((c) => c.ifMatch), [`"${first}"`, `"${second}"`], "one delete at each etag: the double click sent one");
+      assert.notEqual(real()[0].key, real()[1].key, "a delete at another etag is another call");
+      assert.equal(api.state.created, 1, "the API made one request");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-G2 Delete namespace: a 409 change-pending is announced, and the card then says who holds the namespace", async () => {
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    {
+      // Another request took the namespace after the dry run (the dry run skips the lock): the API's 409, announced, and the
+      // card then says who holds the namespace instead of offering the delete again.
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      api.state.quotas = api.state.quotas.map((r) => (r.clusterId === deleteTarget.clusterId && r.name === deleteTarget.name ? { ...r, openRequest: "req-20261202-0997" } : r));
+      expectedStatus = [409];
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await statusOf(page, "409 change-pending · not deleted").waitFor();
+      assert.match(await statusOf(page, "409 change-pending · not deleted").innerText(), new RegExp(`req-20261202-0997 holds ${deleteTarget.name}`));
+      await dialog(page).getByRole("button", { name: "Keep namespace" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await deleteCard(page).getByText("Not offered: a request holds the namespace").waitFor();
+      assert.match((await deleteCard(page).innerText()).replace(/\s+/g, " "), new RegExp(`The API answers 409 change-pending: "req-20261202-0997 holds ${deleteTarget.name}"\\.`));
+      assert.equal(await deleteCard(page).getByRole("button", { name: "Delete namespace" }).count(), 0, "not offered again while it is held");
+      assert.notEqual(await focusOf(page), "body", "Delete namespace is gone: focus is not lost");
+      assert.equal(real().length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-G3 Delete namespace: each state of the dry run: planning, no plan with Try again, and a refusal in the API's words; no delete can be sent without a plan", async () => {
+    const route = `DELETE /api/v1/clusters/${deleteTarget.clusterId}/namespaces/${deleteTarget.name}`;
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    const go = (page) => dialog(page).getByRole("button", { name: "Delete namespace" });
+    {
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      // Planning: the dry run is held, the dialog says so, and Delete namespace is off.
+      const release = held((c) => c.method === "DELETE" && c.query.dryRun === "true");
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("Planning…", { exact: true }).waitFor();
+      assert.equal(await go(page).isDisabled(), true, "no delete before its plan");
+      // The API could not plan (a 5xx): said, with Try again, and still no delete.
+      api.state.answers.push({ route, status: 503, body: { type: "https://cmapi.ephico2real.com/problems/git-unavailable", title: "git unavailable", status: 503, code: "git-unavailable", detail: "The Git host did not answer." } });
+      expectedStatus = [503];
+      release();
+      await dialog(page).getByText("The plan did not complete.").waitFor();
+      assert.match(await dialog(page).innerText(), /The Git host did not answer\./);
+      assert.equal(await go(page).isDisabled(), true, "no delete without a plan");
+      await dialog(page).getByRole("button", { name: "Try again" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      assert.equal(await go(page).isDisabled(), false);
+      assert.equal(real().length, 0, "nothing but dry runs was sent");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // The namespace was protected after the card read it: the dry run makes the delete's checks (422), and nothing can be sent.
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).waitFor();
+      api.state.protection = new Map([[`${deleteTarget.clusterId}/${deleteTarget.name}`, ["cmapi.net/protected=true"]]]);
+      expectedStatus = [422];
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("Refused: namespace-protected").waitFor();
+      assert.match(await dialog(page).innerText(), /Protected namespaces cannot be deleted/);
+      assert.equal(await go(page).isDisabled(), true, "a refused plan sends no delete");
+      assert.equal(real().length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-H a lost answer: the call may have been done, so its refusal when sent again is not read as \"not done\", and the page says the state now", async () => {
+    // :cancel, :retry, :revert and prune:confirm take no Idempotency-Key (docs/04), so the API cannot replay a call it already did.
+    for (const [user, r, pickName, confirm, route, refusal, state] of [
+      ["requester", pendingReq, "Cancel", "Cancel request", `POST /api/v1/requests/${pendingReq.requestId}:cancel`, "cancel is not allowed in state cancelled", "cancelled"],
+      ["operator", failedReq, "Retry", "Retry", `POST /api/v1/requests/${failedReq.requestId}:retry`, "retry is not allowed in state approved", "approved"]]) {
+      const { context, page, errors } = await fresh({ user, items: [r] });
+      await open(page, `#workflow?request=${r.requestId}`);
+      await actCard(page).getByRole("button", { name: `${pickName} ${r.requestId}` }).click();
+      // The API does the call, and its answer is cut on the way back.
+      api.state.cut.add(route);
+      await dialog(page).getByRole("button", { name: confirm, exact: true }).click();
+      await statusOf(page, "No answer").waitFor();
+      assert.equal(api.state.items.find((x) => x.requestId === r.requestId).status, state, "the API did it");
+      api.state.cut.clear();
+      expectedStatus = [409];
+      await dialog(page).getByRole("button", { name: confirm, exact: true }).click();
+      const said = statusOf(page, "409 invalid-transition");
+      await said.getByText(`The request is ${state} now.`, { exact: false }).waitFor();
+      const text = (await said.innerText()).replace(/\s+/g, " ");
+      assert.match(text, /409 invalid-transition · the call before this one may have done it/, "the title does not say it was not done");
+      assert.doesNotMatch(text, /not cancelled|not retried/, "nothing says the request was not changed");
+      assert.ok(text.includes(`${refusal}. The answer of the call before this one was lost, so the API may have done it then. The request is ${state} now.`), text);
+      assert.deepEqual(errors.filter((e) => !/net::ERR_(CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING|EMPTY_RESPONSE|CONNECTION_RESET)/.test(e)), []);
+      await context.close();
+    }
+    // A first refusal keeps the mockup's words, with the state the request is in now under them.
+    const { context, page, errors } = await fresh({ user: "operator", items: [failedReq] });
+    await open(page, `#workflow?request=${failedReq.requestId}`);
+    await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+    api.state.answers.push({ route: `POST /api/v1/requests/${failedReq.requestId}:retry`, status: 409, body: problem409("change-pending", `req-20261202-0999 holds ${failedReq.namespace}`) });
+    expectedStatus = [409];
+    await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
+    await statusOf(page, "409 change-pending · not retried").getByText(`req-20261202-0999 holds ${failedReq.namespace}. The request is failed now.`).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
   });
 
   // Portal slice 4a (#318): the Expiration tab. The fleet is 40 namespaces of the stand-in in dev and rnd, over every state,

@@ -19,7 +19,8 @@ registerHooks({
     }
   }
 });
-const { cancelMark, deliveryOf, forbiddenText, offerOf, offersOf, stepOf } = await import("../../src/portal/actions.ts");
+const { ACTIONS, cancelMark, deliveryOf, forbiddenText, offerOf, offersOf, stepOf } = await import("../../src/portal/actions.ts");
+const { PERMISSION } = await import("../../src/api/permissions.generated.ts");
 const { eventView } = await import("../../src/portal/eventView.ts");
 const { EVENT_LABELS } = await import("../../src/portal/eventLabels.generated.ts");
 const { SAMPLES } = await import("./standin.mjs");
@@ -125,6 +126,22 @@ check("150-S every refusal the portal quotes is still in the service's source", 
     "Your roles grant {permission} only in ", "Missing permission {permission}: no role in your token grants it ", "(roles: {sorted(who.roles) or 'none'})",
     "A revert of {request_id} is already queued"]) {
     assert.ok(source.includes(text), `the service no longer says: ${text}`);
+  }
+});
+
+check("150-K the permission of each action is the contract's (permissions.generated.ts), not a text typed in the portal", () => {
+  const ROUTES = { cancel: "POST /api/v1/requests/{request_id}:cancel", retry: "POST /api/v1/requests/{request_id}:retry",
+    revert: "POST /api/v1/requests/{request_id}:revert", prune: "POST /api/v1/admin/prune:confirm" };
+  for (const [key, route] of Object.entries(ROUTES)) assert.equal(ACTIONS[key].permission, PERMISSION[route], `${key}: the permission of ${route}`);
+  // A permission written as text keeps its old value when the API's changes: each one is read from the generated table.
+  const portal = join(repo, "cmapi-portal-ui", "src", "portal");
+  const typed = /["'`](?:requests|operations|namespaces):[a-z]+(?=["'` ])/g;
+  // The words of a sentence may name a permission that another rule of the API holds: the operator's (authz.py is_operator).
+  const SAID = new Set(["namespaces:protect"]);
+  for (const file of ["actions.ts", "DeleteNamespace.tsx"]) {
+    const code = readFileSync(join(portal, file), "utf8").split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join("\n");
+    const found = [...new Set((code.match(typed) ?? []).map((m) => m.slice(1)))].filter((p) => !SAID.has(p));
+    assert.deepEqual(found, [], `${file} types a permission that permissions.generated.ts holds`);
   }
 });
 

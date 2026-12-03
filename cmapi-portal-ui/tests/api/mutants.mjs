@@ -378,6 +378,17 @@ const MUTANTS = [
   ["the delete's dry run deletes", "src/api/hooks.ts", `header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal`, `header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: false } }, signal`, "portal", "150-D Delete namespace: the dry run"],
   ["no If-Match on the delete", "src/api/hooks.ts", `header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }`, `header: { "Idempotency-Key": key } }`, "portal", "150-D Delete namespace: the dry run"],
   ["an event shows its name, not its label", "src/portal/eventView.ts", `return known ? { label: known.label,`, `return known ? { label: name,`, "portal", "840-E"],
+  // The review of #922: focus after a confirmation, the answer that outlives its row, the delete's 412 and 409, a lost answer.
+  ["#922 focus is lost when the answer removed the action's control", "src/portal/focus.ts", `next()?.focus();`, ``, "portal", "150-A1"],
+  ["#922 a row's confirmation goes when its row leaves the list", "src/portal/RequestsTab.tsx", `{picked && person && <ActionDialog action={picked.action}`, `{picked && person && result.state === "ok" && result.data.items.some((r) => r.requestId === picked.request.requestId) && <ActionDialog action={picked.action}`, "portal", "150-B"],
+  ["#922 a row is its position, so the menu in focus becomes the next request's", "src/portal/RequestsTab.tsx", `rowKey={(r) => r.requestId}`, ``, "portal", "150-B"],
+  ["#922 no answer is not said", "src/portal/RequestActions.tsx", `{run.state === "error" && <Callout tone="bad" title="No answer">`, `{false && <Callout tone="bad" title="No answer">`, "portal", "150-E"],
+  ["#922 a refusal can be confirmed again", "src/portal/RequestActions.tsx", `const asking = run.state !== "ok" && run.state !== "refused";`, `const asking = run.state !== "ok";`, "portal", "150-F"],
+  ["#922 the delete's 412 is not said", "src/portal/DeleteNamespace.tsx", `{submit.state === "refused" && (outdated(submit)`, `{submit.state === "refused" && !outdated(submit) && (outdated(submit)`, "portal", "150-G1"],
+  ["#922 a namespace that a request took is offered a delete again", "src/portal/DeleteNamespace.tsx", `useEffect(() => { if (held) reread(); }, [held]);`, ``, "portal", "150-G2"],
+  ["#922 a refusal after a lost answer reads as not done", "src/portal/RequestActions.tsx", `if (run.state === "error") setLost(true);`, ``, "portal", "150-H"],
+  ["#922 a refusal does not say the request's state now", "src/portal/RequestActions.tsx", `const now = useRequest(run.state === "refused" ? request.requestId : undefined);`, `const now = useRequest(undefined);`, "portal", "150-H"],
+  ["#922 an action's permission is typed in the portal", "src/portal/actions.ts", `cancel: { label: "Cancel", permission: PERMISSION["POST /api/v1/requests/{request_id}:cancel"],`, `cancel: { label: "Cancel", permission: "requests:cancel",`, "actions", "150-K"],
 ];
 
 const SUITE_TIMEOUT_MS = 240_000;

@@ -978,6 +978,12 @@ export function apiHandler({ issuer, portalOrigin }) {
     placement: null, placements: new Map(), placed: 0,
     /** The requests whose :revert is queued: a second caller is refused (routers/requests.py revert, uq_jobs_pending). */
     reverts: new Set(),
+    /**
+     * Routes whose 2xx answer is cut after its headers: the API did the work and the caller never reads the answer. Unlike
+     * `lose` (the socket closed before a byte), Chrome does not send such a call again by itself (it re-sends a request on a
+     * reused connection that closed before any answer), so the page is seen to deal with the lost answer.
+     */
+    cut: new Set(),
     deletePlan: SAMPLES.operations["namespaces_delete_namespace:dryRun"].response.body,
     deleted: SAMPLES.operations.namespaces_delete_namespace.response.body
   };
@@ -1017,6 +1023,11 @@ export function apiHandler({ issuer, portalOrigin }) {
     const answer = next >= 0 ? state.answers.splice(next, 1)[0] : null;
     const ok = (value, status = 200) => {
       if (state.lose.has(route)) return req.socket.destroy();
+      if (state.cut.has(route)) {
+        res.writeHead(status, { ...cors, "content-type": "application/json", "content-length": String(Buffer.byteLength(JSON.stringify(value))) });
+        res.flushHeaders();
+        return void setTimeout(() => req.socket.destroy(), 20);
+      }
       res.writeHead(status, { ...cors, "content-type": "application/json" });
       res.end(JSON.stringify(value));
     };

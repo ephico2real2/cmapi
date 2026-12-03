@@ -6,16 +6,21 @@ import { Alert, AlertActionLink, Button, Modal, ModalBody, ModalFooter, ModalHea
 import { useEffect, useRef, useState } from "react";
 import { useDeleteNamespace, useDeletePlan } from "../api/hooks";
 import type { ChangeRequest, Me, NamespaceView, Outcome, Plan, PlannedDelete } from "../api/hooks";
+import { PERMISSION } from "../api/permissions.generated";
 import { Callout, Checks, Code, KV, Panel, Pill, Small } from "../components/ui";
 import { grantsIn } from "./access";
 import { excerptOf, forbiddenText, NOT_DONE } from "./actions";
+import { useFocusAfterDialog } from "./focus";
 import { policyOf } from "./format";
 import { MARK } from "./plan";
 
-const WRITE = "namespaces:write";
+/** The delete's permission, from the contract (x-cmapi-permission). */
+const WRITE = PERMISSION["DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}"];
 /** The answers that say the etag is not the folder's now (docs/04, If-Match): read the namespace again and plan again. */
 const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
 const outdated = (o: Outcome<unknown>): boolean => o.state === "refused" && PRECONDITION.has(o.code);
+/** What the delete was refused with: "412 precondition-failed · not deleted". */
+const refusedTitle = (o: { status: number; code: string }): string => `${o.status} ${o.code} · ${NOT_DONE.delete}`;
 
 interface Props {
   view: NamespaceView;
@@ -44,15 +49,19 @@ export function DeleteNamespace({ view, env, me, lock, reread, onOpen }: Props) 
   const [open, setOpen] = useState(false);
   const [sent, setSent] = useState<ChangeRequest | null>(null);
   const refusal = sent ? null : refusalOf({ view, env, me, lock });
+  // After the answer the "Delete namespace" button is gone: focus goes to the request it opened, or to why it is not offered now.
+  const opened = useRef<HTMLButtonElement>(null);
+  const notOffered = useRef<HTMLDivElement>(null);
+  useFocusAfterDialog(open, () => opened.current ?? notOffered.current);
   return (
     <Panel title={`Delete namespace · ${view.name}`} pill={<Pill>{`${env} · ${view.clusterId}`}</Pill>}>
       <Small>Opens a delete request. Nothing is removed until it is approved, merged, and an operator confirms the prune.</Small>
-      {refusal && <Callout tone={refusal.tone} title={refusal.title}>{refusal.text}</Callout>}
+      {refusal && <div ref={notOffered} tabIndex={-1}><Callout tone={refusal.tone} title={refusal.title}>{refusal.text}</Callout></div>}
       {sent && (
         <Callout tone="info" title={`Delete requested · ${sent.requestId} · ${sent.status}`}>
           <Stack hasGutter>
             <span>{`Until it ends, this request holds ${view.name}: another change is refused with 409 change-pending. It can be cancelled until its pull request merges.`}</span>
-            <div><Button variant="secondary" size="sm" onClick={() => onOpen(sent.requestId)}>Open at current step</Button></div>
+            <div><Button ref={opened} variant="secondary" size="sm" onClick={() => onOpen(sent.requestId)}>Open at current step</Button></div>
           </Stack>
         </Callout>
       )}
@@ -83,6 +92,10 @@ function DeleteDialog({ target, env, me, reread, onClose, onOpen }: { target: Pl
   if (key.current?.of !== of) key.current = { key: crypto.randomUUID(), of };
   const stale = outdated(plan) || outdated(submit);
   useEffect(() => { if (stale) reread(); }, [stale]);
+  // A 409 change-pending says a request took the namespace after it was read: read it again, so the card names that request
+  // instead of offering the delete again.
+  const held = submit.state === "refused" && submit.code === "change-pending";
+  useEffect(() => { if (held) reread(); }, [held]);
   const planned = plan.state === "ok" ? plan.data : null;
   const done = submit.state === "ok" ? submit.data : null;
   const ns = target.ns, cluster = target.clusterId;
@@ -130,9 +143,13 @@ function DeleteDialog({ target, env, me, reread, onClose, onOpen }: { target: Pl
                 <div><Button variant="secondary" size="sm" onClick={() => { onClose(done); onOpen(done.requestId); }}>Open at current step</Button></div>
               </Stack>
             )}
+            {/* Each answer is in this live region, so a screen reader says a refusal as it says the 202. A 412 or 428 is an answer too
+                (MOCKUP-CONTRACT.md: "After the call the page shows the API's answer"): the plan above is then of the namespace read again. */}
+            {submit.state === "refused" && (outdated(submit)
+              ? <Callout tone="warn" title={refusedTitle(submit)}>{`${submit.detail}. Nothing was sent to Git. The namespace was read again and the delete planned again: check the plan, then confirm again.`}</Callout>
+              : <Callout tone="bad" title={refusedTitle(submit)}>{submit.detail}</Callout>)}
+            {submit.state === "error" && <Callout tone="bad" title="Not submitted">{`${submit.cause} Submit again: the same request is sent, and the API makes it at most once.`}</Callout>}
           </div>
-          {submit.state === "refused" && !outdated(submit) && <Callout tone="bad" title={`${submit.status} ${submit.code} · ${NOT_DONE.delete}`}>{submit.detail}</Callout>}
-          {submit.state === "error" && <Callout tone="bad" title="Not submitted">{`${submit.cause} Submit again: the same request is sent, and the API makes it at most once.`}</Callout>}
         </Stack>
       </ModalBody>
       <ModalFooter>

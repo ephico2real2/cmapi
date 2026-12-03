@@ -8,18 +8,19 @@ import {
 import type { MenuToggleElement } from "@patternfly/react-core";
 import { CheckCircleIcon, MinusCircleIcon } from "@patternfly/react-icons";
 import RhUiEllipsisVerticalFillIcon from "@patternfly/react-icons/dist/esm/icons/rh-ui-ellipsis-vertical-fill-icon";
-import { useState } from "react";
-import { useRequestAction } from "../api/hooks";
+import { useId, useState } from "react";
+import { useRequest, useRequestAction } from "../api/hooks";
 import type { ChangeRequest, Me } from "../api/hooks";
 import { Callout, Code, KV, Small } from "../components/ui";
 import { doneOf, excerptOf, NOT_DONE, offersOf, problemText, stepOf } from "./actions";
 import type { ActionKey, Offer } from "./actions";
+import { useFocusAfterDialog } from "./focus";
 
 /**
  * The action picked, with the request as it was when the person picked it: the request is read again after the answer, and the
  * dialog keeps describing the call that was confirmed.
  */
-interface Picked {
+export interface Picked {
   action: ActionKey;
   request: ChangeRequest;
 }
@@ -28,9 +29,12 @@ interface Picked {
 export function ActionsOnRequest({ request, me }: { request: ChangeRequest; me: Me }) {
   const [picked, setPicked] = useState<Picked | null>(null);
   const offers = offersOf(request, me);
+  const headingId = useId();
+  // The heading takes focus (tabIndex -1) when the answer removed the action's button: the list under it says what is offered now.
+  useFocusAfterDialog(picked !== null, () => document.getElementById(headingId));
   return (
     <>
-      <Title headingLevel="h3" size="md">Actions on this request</Title>
+      <Title headingLevel="h3" size="md" id={headingId} tabIndex={-1}>Actions on this request</Title>
       <Small>{`The request is ${request.status} now. What ${me.username} is offered, and why the rest is not:`}</Small>
       <List isPlain aria-label="Actions on this request">
         {offers.map((o) => (
@@ -46,41 +50,50 @@ export function ActionsOnRequest({ request, me }: { request: ChangeRequest; me: 
   );
 }
 
-/** The Requests tab's row menu (D5): only the actions the person may take now; none, and there is no menu. */
-export function RowActions({ request, me }: { request: ChangeRequest; me: Me }) {
+/**
+ * The Requests tab's row menu (D5): only the actions the person may take now; none, and there is no menu. The confirmation
+ * it opens belongs to the tab (`onPick`), not to the row: the answer can take the row out of the list (a cancelled request
+ * under the Open filter), and the dialog that shows the API's answer must not go with it.
+ */
+export function RowActions({ request, me, onPick }: { request: ChangeRequest; me: Me; onPick: (picked: Picked) => void }) {
   const [open, setOpen] = useState(false);
-  const [picked, setPicked] = useState<Picked | null>(null);
   const offered: Offer[] = offersOf(request, me).filter((o) => o.offered);
-  // A dialog stays open after its answer, though the request it moved may offer nothing any more.
-  if (!offered.length && !picked) return null;
+  if (!offered.length) return null;
   return (
-    <>
-      {offered.length > 0 && <Dropdown
-        isOpen={open}
-        onSelect={() => setOpen(false)}
-        onOpenChange={(isOpen) => setOpen(isOpen)}
-        shouldFocusToggleOnSelect
-        popperProps={{ position: "right" }}
-        toggle={(ref: React.Ref<MenuToggleElement>) => (
-          <MenuToggle ref={ref} variant="plain" aria-label={`Actions on ${request.requestId}`} isExpanded={open} onClick={() => setOpen(!open)}
-            icon={<RhUiEllipsisVerticalFillIcon />} />
-        )}
-      >
-        <DropdownList>
-          {offered.map((o) => (
-            <DropdownItem key={o.key} value={o.key} isDanger={o.key === "prune"} description={o.why} onClick={() => setPicked({ action: o.key, request })}>{o.label}</DropdownItem>
-          ))}
-        </DropdownList>
-      </Dropdown>}
-      {picked && <ActionDialog action={picked.action} request={picked.request} me={me} onClose={() => setPicked(null)} />}
-    </>
+    <Dropdown
+      isOpen={open}
+      onSelect={() => setOpen(false)}
+      onOpenChange={(isOpen) => setOpen(isOpen)}
+      shouldFocusToggleOnSelect
+      popperProps={{ position: "right" }}
+      toggle={(ref: React.Ref<MenuToggleElement>) => (
+        <MenuToggle ref={ref} variant="plain" aria-label={`Actions on ${request.requestId}`} isExpanded={open} onClick={() => setOpen(!open)}
+          icon={<RhUiEllipsisVerticalFillIcon />} />
+      )}
+    >
+      <DropdownList>
+        {offered.map((o) => (
+          <DropdownItem key={o.key} value={o.key} isDanger={o.key === "prune"} description={o.why} onClick={() => onPick({ action: o.key, request })}>{o.label}</DropdownItem>
+        ))}
+      </DropdownList>
+    </Dropdown>
   );
 }
+
+/** The API's detail as it is, or with the sentences after it: "a. b. c." */
+const said = (parts: (string | false)[]): string => {
+  const sentences = parts.filter((part) => part !== false);
+  return sentences.length > 1 ? `${sentences.map((sentence) => sentence.replace(/\.$/, "")).join(". ")}.` : sentences[0] ?? "";
+};
 
 /**
  * The confirmation step built into the page (no window.confirm), then the API's answer. Nothing is sent until the person
  * confirms; Confirm prune also waits for the namespace's name (D4). A refusal (4xx) is the API's decision and is shown with its
  * code and detail; no answer, or a 5xx, leaves the step open so the same call can be sent again.
+ *
+ * These calls take no Idempotency-Key (docs/04), so a call whose answer was lost may still have been done, and the same call
+ * sent again is then refused by the state the first one made (409). The page cannot say "not cancelled" of that: it says the
+ * earlier call may have done it. Under every refusal it reads the request again and says the state it is in now.
  */
 export function ActionDialog({ action, request, me, onClose }: { action: ActionKey; request: ChangeRequest; me: Me; onClose: () => void }) {
   const step = stepOf(action, request, me);
@@ -89,8 +102,12 @@ export function ActionDialog({ action, request, me, onClose }: { action: ActionK
   const locked = step.typeToConfirm !== null && typed !== step.typeToConfirm;
   const titleId = `act-${action}-title`;
   const asking = run.state !== "ok" && run.state !== "refused";
+  // Whether a call of this confirmation got no answer: what a later refusal means depends on it.
+  const [lost, setLost] = useState(false);
+  const now = useRequest(run.state === "refused" ? request.requestId : undefined);
   const confirm = () => {
     if (locked || run.state === "sending") return;
+    if (run.state === "error") setLost(true);
     run.run(action, request).catch(() => undefined);
   };
   return (
@@ -114,7 +131,9 @@ export function ActionDialog({ action, request, me, onClose }: { action: ActionK
             )}
             {run.state === "refused" && (
               <Stack hasGutter>
-                <Callout tone="bad" title={`${run.status} ${run.code} · ${NOT_DONE[action]}`}>{run.detail}</Callout>
+                <Callout tone={lost ? "warn" : "bad"} title={`${run.status} ${run.code} · ${lost ? "the call before this one may have done it" : NOT_DONE[action]}`}>
+                  {said([run.detail, lost && "The answer of the call before this one was lost, so the API may have done it then", now.state === "ok" && `The request is ${now.data.status} now`])}
+                </Callout>
                 <Code text={problemText(run)} />
               </Stack>
             )}
