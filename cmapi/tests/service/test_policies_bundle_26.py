@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from test_flow import auth
-from test_policies_302 import BOT_RND, get, kyverno, ns_report, pick, put_ns, result, sync  # noqa: F401  (kyverno is a fixture)
+from test_policies_302 import BOT_RND, RESULTS, get, kyverno, ns_report, pick, put_ns, result, sync  # noqa: F401  (kyverno is a fixture)
 
 BUNDLE = "/api/v1/policies"
 
@@ -131,6 +131,8 @@ def test_missing_policy_readiness_keeps_the_total_unknown(kyverno):
     view = get(client, keys, BUNDLE)
     assert _policy(view, name)["clusters"][0]["ready"] is None
     assert view["clusters"][0]["bundle"]["ready"] is None
+    legacy = get(client, keys, RESULTS)["clusters"][0]["bundle"]
+    assert legacy["ready"] == legacy["live"] - 1
 
 
 def test_absent_policy_api_is_a_known_empty_inventory(kyverno):
@@ -152,6 +154,8 @@ def test_policy_without_a_render_digest_has_unknown_current_total(kyverno, monke
     view = get(client, keys, BUNDLE)
     assert _policy(view, name)["clusters"][0]["current"] is None
     assert view["clusters"][0]["bundle"]["current"] is None
+    legacy = get(client, keys, RESULTS)["clusters"][0]["bundle"]
+    assert legacy["current"] == legacy["live"]
 
 
 def test_retired_report_cache_cannot_start_a_watch_after_probe(kyverno, monkeypatch):

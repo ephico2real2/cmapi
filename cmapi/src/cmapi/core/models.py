@@ -882,8 +882,8 @@ class PolicyHidden(Api):
 class PolicyBundleView(Api):
     expected: int = Field(description="The policies of the bundle for the cluster's environment", examples=[31])
     live: int = Field(description="Of those, the ones on the cluster", examples=[31])
-    current: int | None = Field(description="Live policies matching the rendered digest, or null when a render lacks a digest", examples=[31])
-    ready: int | None = Field(description="The number reporting ready, or null while any live policy lacks readiness", examples=[31])
+    current: int = Field(description="Of those, the ones whose `cmapi.net/policy-digest` is the render's", examples=[31])
+    ready: int = Field(description="Of those, the ones whose `status.conditionStatus.ready` is true", examples=[31])
     missing: list[str] = Field(description="Bundle policies that are not on the cluster (at most 20 names)", examples=[[]])
     differing: list[str] = Field(description="Bundle policies whose digest on the cluster is not the render's (at most 20)",
                                  examples=[[]])
@@ -891,6 +891,11 @@ class PolicyBundleView(Api):
                                                   "environment's mode (at most 20)", examples=[[]])
     actions_differ_total: int = Field(description="How many rendered policies on the cluster have other `validationActions` "
                                                   "than the mode's: `actionsDiffer` names 20 at most", examples=[0])
+
+
+class PolicyBundleReadinessView(PolicyBundleView):
+    current: int | None = Field(description="Live policies matching the rendered digest, or null when a render lacks a digest", examples=[31])
+    ready: int | None = Field(description="The number reporting ready, or null while any live policy lacks readiness", examples=[31])
 
 
 class PolicyBundleHashes(Api):
@@ -935,6 +940,11 @@ class PolicyCluster(Api):
                                         examples=[None])
     dropped: int | None = Field(description="Rows past the cap, counted in `counts` and not listed. Null when the counts are null",
                                 examples=[0])
+
+
+class PolicyBundleCluster(PolicyCluster):
+    bundle: PolicyBundleReadinessView | None = Field(description="The bundle on the cluster against the render. Null when "
+                                                                 "the policies are not read", examples=[None])
 
 
 class PolicyCheck(Api):
@@ -1035,7 +1045,7 @@ class BundlePolicyView(PolicySummary):
 class PolicyBundlePage(Api):
     policy: Policy = Field(description="The engine, the pinned Kyverno version and each environment's mode: the `policy` object "
                                        "of GET /api/v1/admin/integrations")
-    clusters: list[PolicyCluster] = Field(description="Each cluster in scope: its bundle's version against the render "
+    clusters: list[PolicyBundleCluster] = Field(description="Each cluster in scope: its bundle's version against the render "
                                                       "(`hashes`, `hashState`), its policies' readiness (`bundle`) and the state "
                                                       "of its reports, as GET /api/v1/policies/results gives them")
     policies: list[BundlePolicyView] = Field(description="Each policy of the bundles of the environments in scope, by name, with "

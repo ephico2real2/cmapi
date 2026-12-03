@@ -107,7 +107,7 @@ def bundle(cluster_id: ClusterFilter = None, env: EnvFilter = None,
                 continue
             if (cluster_id or st.cluster_id) != st.cluster_id or (env or cenv) != cenv:
                 continue
-            view, rows, counts, live = _cluster(c, st, cenv, None)
+            view, rows, counts, live = _cluster(c, st, cenv, None, nullable_totals=True)
             clusters.append(view)
             if c.cfg.policy.mode_for(cenv) == "off":
                 continue
@@ -134,7 +134,7 @@ def bundle(cluster_id: ClusterFilter = None, env: EnvFilter = None,
             cenv = st.environment
             if cenv is not None and c.cfg.roles.allowed(who, "objects:read", cenv) \
                     and (cluster_id or st.cluster_id) == st.cluster_id and (env or cenv) == cenv:
-                clusters.append(_cluster(c, st, cenv, None)[0])
+                clusters.append(_cluster(c, st, cenv, None, nullable_totals=True)[0])
     out = []
     for name in sorted(policies):
         p = policies[name]
@@ -174,7 +174,8 @@ def hash_state(state: str, rendered: str | None, live: str | None, git: str | No
     return "drift"
 
 
-def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str) -> tuple[dict[str, Any] | None, list[str], bool]:
+def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str, *,
+                 nullable_totals: bool) -> tuple[dict[str, Any] | None, list[str], bool]:
     """(the bundle on the cluster against the render, the live validationActions, drift)."""
     live = snap.policies
     if live is None:
@@ -184,17 +185,18 @@ def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str) 
     differing = [n for n in on if bundle[n].digest and live[n].digest != bundle[n].digest]
     want = ACTIONS.get(mode, [])
     actions_differ = [n for n in on if bundle[n].generated and list(live[n].actions) != want]
-    current = None if any(not bundle[n].digest for n in on) else len(on) - len(differing)
+    current = None if nullable_totals and any(not bundle[n].digest for n in on) else len(on) - len(differing)
     readiness = [live[n].ready for n in on]
     view = {"expected": len(bundle), "live": len(on), "current": current,
-            "ready": None if None in readiness else readiness.count(True), "missing": missing[:NAMES_MAX], "differing": differing[:NAMES_MAX],
+            "ready": None if nullable_totals and None in readiness else readiness.count(True),
+            "missing": missing[:NAMES_MAX], "differing": differing[:NAMES_MAX],
             "actionsDiffer": actions_differ[:NAMES_MAX], "actionsDifferTotal": len(actions_differ)}
     actions = sorted({a for n in on for a in live[n].actions})
     return view, actions, bool(missing or differing or actions_differ)
 
 
-def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
-             ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, int]], Mapping[str, LivePolicy] | None]:
+def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None, *,
+             nullable_totals: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, int]], Mapping[str, LivePolicy] | None]:
     """One cluster's view, its listed rows, the counts of each policy that runs on it (following `namespace`), and the
     policies on the cluster from the same read of its cache (None when they are not read); no policy has counts from a
     cluster whose state leaves them unknown."""
@@ -268,7 +270,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None
                          "resource": {"apiVersion": api_version, "kind": kind, "name": name}, "policy": row.policy,
                          "rule": (check or {}).get("rule") or row.rule, "kyvernoRule": row.rule, "result": row.result,
                          "message": row.message, "process": row.process, "source": row.source, "observedAt": row.at})
-    bundle_view, actions, drift = _bundle_view(bundle, snap, mode)
+    bundle_view, actions, drift = _bundle_view(bundle, snap, mode, nullable_totals=nullable_totals)
     view.update(liveActions=actions, asOf=_iso(snap.as_of), bundle=bundle_view, counts=counts, hidden=hidden,
                 dropped=snap.dropped)
     if snap.stale:
