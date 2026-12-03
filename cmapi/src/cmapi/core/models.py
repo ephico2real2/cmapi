@@ -404,6 +404,45 @@ class AdoptionList(Api):
                        examples=["cmapi.net/adopt"])
 
 
+class AdoptionScanBody(RequestBody):
+    namespaces: list[DnsLabel] | None = Field(default=None, max_length=200,
+                                              description="Only these candidates, by name. Left out: every candidate of the "
+                                                          "cluster, by name. A name that is not a candidate is listed with its "
+                                                          "refusal, `namespace-not-adoptable` and its `rule`",
+                                              examples=[["abc-rnd"]])
+    justification: str | None = Field(default=None, description="Why the namespaces are adopted: each request carries it",
+                                      examples=["Bring the platform team's namespaces under cmapi"])
+
+
+class AdoptionScanProblem(Api):
+    code: str = Field(description="The problem code that `POST .../namespaces/{ns}:adopt` would answer", examples=["namespace-not-adoptable"])
+    detail: str = Field(description="Its detail", examples=["abc-rnd is not a candidate for adoption: it is managed"])
+
+
+class AdoptionScanItem(Api):
+    namespace: str = Field(description="The namespace", examples=["abc-rnd"])
+    outcome: Literal["planned", "requested", "refused"] = Field(
+        description="`planned`: the dry run's plan, nothing opened. `requested`: its adoption request is open (or was, for a "
+                    "scan sent again with the same Idempotency-Key). `refused`: the plan was refused, and `problem` says why",
+        examples=["planned"])
+    request_id: str | None = Field(description="The adoption request, when one is open", examples=[None])
+    status: str | None = Field(description="That request's status", examples=[None])
+    plan_hash: str | None = Field(description="The plan's hash, as the dry run of `:adopt` gives it", examples=["9f2c..."])
+    findings: int | None = Field(description="How many findings the plan has: each difference from the instance's rules, which "
+                                             "the adoption keeps and reports", examples=[2])
+    approval: ApprovalView | None = Field(description="The approval that the adoption needs", examples=[None])
+    problem: AdoptionScanProblem | None = Field(description="Why it was refused; null otherwise", examples=[None])
+
+
+class AdoptionScanView(Api):
+    cluster_id: str = Field(description="The cluster scanned", examples=["CRC"])
+    dry_run: bool = Field(description="True when nothing was opened: the default", examples=[True])
+    candidates: int = Field(description="The candidates of the cluster, or the names asked for", examples=[3])
+    items: list[AdoptionScanItem] = Field(description="Each namespace planned in this call, by name")
+    not_scanned: list[str] = Field(description="The candidates past the most that one call plans (25): send them in `namespaces` "
+                                               "in another call", examples=[[]])
+
+
 class NamespaceCreate(RequestBody):
     namespace: DnsLabel = Field(description="Namespace name: DNS-1123, not reserved", examples=["payments-dev"])
     tier: str = Field(default="small", description="A tier from the catalog, or custom", examples=["small"])
@@ -1087,6 +1126,11 @@ class PolicyBundleView(Api):
                                                   "than the mode's: `actionsDiffer` names 20 at most", examples=[0])
 
 
+class PolicyBundleReadinessView(PolicyBundleView):
+    current: int | None = Field(description="Live policies matching the rendered digest, or null when a render lacks a digest", examples=[31])
+    ready: int | None = Field(description="The number reporting ready, or null while any live policy lacks readiness", examples=[31])
+
+
 class PolicyBundleHashes(Api):
     rendered: str | None = Field(description="Version 1 SHA-256 of the generated policies rendered for this environment. "
                                              "Null for an empty render.", examples=[None])
@@ -1129,6 +1173,11 @@ class PolicyCluster(Api):
                                         examples=[None])
     dropped: int | None = Field(description="Rows past the cap, counted in `counts` and not listed. Null when the counts are null",
                                 examples=[0])
+
+
+class PolicyBundleCluster(PolicyCluster):
+    bundle: PolicyBundleReadinessView | None = Field(description="The bundle on the cluster against the render. Null when "
+                                                                 "the policies are not read", examples=[None])
 
 
 class PolicyCheck(Api):
@@ -1188,6 +1237,52 @@ class PolicyResultPage(Api):
     items: list[PolicyResultRow] = Field(description="One page of fail, warn and error results on managed namespaces")
     page: PageInfo = Field(description="Paging")
     letters: dict[str, int] = Field(description="Rows per first letter of the namespace", examples=[{"O": 1}])
+
+
+class PolicyOnCluster(Api):
+    cluster_id: str = Field(description="A cluster of the policy's environment, in the caller's scope", examples=["CRC"])
+    live: bool | None = Field(description="Whether the policy is on the cluster. Null when the cluster's policies are not read "
+                                          "(its `state` in `clusters` says why)", examples=[True])
+    current: bool | None = Field(description="Whether its `cmapi.net/policy-digest` on the cluster is the render's: the cluster "
+                                             "runs this instance's version of the policy. Null when the policy is not on the "
+                                             "cluster, or is hand-written and has no digest", examples=[True])
+    ready: bool | None = Field(description="Kyverno's `status.conditionStatus.ready` of the policy on the cluster. Null when it "
+                                           "is not on the cluster or Kyverno has not said", examples=[True])
+    actions: list[str] = Field(description="Its `validationActions` on the cluster; empty when it is not there",
+                               examples=[["Audit", "Warn"]])
+
+
+class PolicyFailingResource(Api):
+    cluster_id: str = Field(description="Cluster", examples=["CRC"])
+    namespace: str = Field(description="The managed namespace: the resource's, or the Namespace itself", examples=["orders-dev"])
+    resource: PolicyResource = Field(description="The resource that the policy failed on")
+    result: Literal["fail", "warn", "error"] = Field(description="The verdict: `fail`, `warn` (an unscored failure) or `error` "
+                                                                 "(Kyverno could not evaluate it)", examples=["fail"])
+    message: str = Field(description="Kyverno's message, at most 300 characters",
+                         examples=["the label keys other.example/x are not declared in metadata-keys.yaml"])
+    observed_at: datetime | None = Field(description="The result's timestamp", examples=["2026-11-17T17:58:40Z"])
+
+
+class BundlePolicyView(PolicySummary):
+    digest: str | None = Field(description="`cmapi.net/policy-digest` of the render: the version of the policy that this instance "
+                                           "holds. Null for a hand-written policy", examples=["9b1f0c4e7a2d5b83"])
+    clusters: list[PolicyOnCluster] = Field(description="Each cluster in scope whose environment's bundle has the policy, with "
+                                                        "the policy's version and readiness there")
+    failing: list[PolicyFailingResource] = Field(description="The resources on managed namespaces that the policy fails, warns "
+                                                             "or errors on, by cluster, namespace, kind and name: at most 20, "
+                                                             "and `failingTotal` counts them all")
+    failing_total: int | None = Field(description="The fail, warn and error results of the policy on the clusters in scope that "
+                                                  "have counts. Null, never zero, when none of them has counts", examples=[1])
+
+
+class PolicyBundlePage(Api):
+    policy: Policy = Field(description="The engine, the pinned Kyverno version and each environment's mode: the `policy` object "
+                                       "of GET /api/v1/admin/integrations")
+    clusters: list[PolicyBundleCluster] = Field(description="Each cluster in scope: its bundle's version against the render "
+                                                      "(`hashes`, `hashState`), its policies' readiness (`bundle`) and the state "
+                                                      "of its reports, as GET /api/v1/policies/results gives them")
+    policies: list[BundlePolicyView] = Field(description="Each policy of the bundles of the environments in scope, by name, with "
+                                                         "its version, its readiness on each cluster and the resources it fails")
 
 
 class RejectionFinding(Api):
@@ -1940,6 +2035,52 @@ class TierCatalogView(BaseModel):
     sizable: list[str] = Field(description="Quota keys a request may size", examples=[["requests.cpu", "requests.memory", "pods"]])
     overridable: list[str] = Field(default_factory=list, description="More keys that a custom-tier request can change: a quota key, or limitRange.<kind>.<part>.<resource>. A value that differs from the tier needs the beyond-tier approval", examples=[["requests.storage", "limitRange.container.max.cpu"]])
     environments: dict[str, Any] = Field(description="Per environment: tiers, custom bounds, and storageLimitRange.enabled: whether cmapi renders the storage LimitRange <ns>-limits-storage and takes limitRange.pvc.* values (off unless tiers.yaml turns it on)", examples=[{"dev": {"tiers": [], "custom": {}, "storageLimitRange": {"enabled": False}}}])
+
+
+class TierValues(Api):
+    name: str = Field(description="The tier's name", examples=["small"])
+    order: int = Field(description="Its place among the tiers, smallest first", examples=[1])
+    description: str = Field(description="What it is for", examples=["Small team namespace"])
+    custom: bool = Field(description="True for the custom tier, whose sizable values come from each approved request",
+                         examples=[False])
+    hash: str = Field(description="The resolved tier's hash: what a namespace rendered from it now carries as "
+                                  "`cmapi.net/tier-hash`", examples=["5e1f2a9c0b3d"])
+    quota: dict[str, str] = Field(description="The quota it renders. For the custom tier, only the keys that are not sizable",
+                                  examples=[{"requests.cpu": "4", "requests.memory": "8Gi", "pods": "20"}])
+    limit_range: dict[str, Any] = Field(description="The LimitRange values it renders, by item type and part",
+                                        examples=[{"container": {"default": {"cpu": "500m", "memory": "512Mi"}}}])
+
+
+class TierView(Api):
+    name: str = Field(description="The tier", examples=["small"])
+    catalog_hash: str = Field(description="The catalog's hash, as GET /api/v1/tiers gives it", examples=["dec3e603bf8d"])
+    environments: dict[str, TierValues] = Field(description="The tier resolved in each environment asked for that offers it: "
+                                                            "the catalog's defaults, the tier and the environment's override, "
+                                                            "merged key by key")
+
+
+class TierNamespaceRow(Api):
+    name: str = Field(description="Namespace", examples=["payments-dev"])
+    cluster_id: str = Field(description="Cluster", examples=["CRC"])
+    env: str = Field(description="Its environment (`cmapi.net/env`)", examples=["dev"])
+    team: str | None = Field(description="Team, from the label that metadata-keys.yaml names in `teamKey`", examples=["payments"])
+    rendered_hash: str | None = Field(description="`cmapi.net/tier-hash` of its ResourceQuota on the cluster: the catalog it was "
+                                                  "rendered from. Null when it has no quota of cmapi's rendering",
+                                      examples=["5e1f2a9c0b3d"])
+    current_hash: str | None = Field(description="The hash of the tier in its environment now. Null when the environment no "
+                                                 "longer offers the tier", examples=["5e1f2a9c0b3d"])
+    state: Literal["current", "outdated"] | None = Field(
+        description="The observed quota compared with the offered tier. Null until the quota is listed or when there "
+                    "is no applicable quota or offered tier to compare.", examples=["current"])
+    open_request: str | None = Field(description="The open request that holds the namespace", examples=[None])
+
+
+class TierNamespacePage(Api):
+    items: list[TierNamespaceRow] = Field(description="One page, by name")
+    page: PageInfo = Field(description="Paging")
+    letters: dict[str, int] = Field(description="Rows per first letter", examples=[{"P": 3}])
+    facets: dict[str, int] = Field(description="Over the other filters: how many are `current` and how many `outdated`",
+                                   examples=[{"current": 3, "outdated": 1}])
 
 
 class MetadataKeysView(Api):

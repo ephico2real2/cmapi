@@ -1,5 +1,6 @@
-"""POST /api/v1/webhooks/git: the Git host's webhook (#783). core/webhooks.py holds the verification, the de-duplication and
-its sources; this module is the route.
+"""POST /api/v1/webhooks/git: the Git host's webhook (#783), and POST /api/v1/webhooks/argocd: a cluster's Argo CD Notifications
+(#26). core/webhooks.py and core/argocd_webhook.py hold the verification, the de-duplication and their sources; this module
+is the routes.
 
 The Git host is not a person and holds no token, so the route has no sign-in and no rate limit bucket (main.py mounts it beside
 the version, outside the token check). The delivery's HMAC signature, with the secret that the host and this instance share, is
@@ -18,6 +19,7 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import Depends, Header, Request
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -25,7 +27,9 @@ from cmapi.core.context import AppContext
 from cmapi.core.docs import CORE, DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.models import Api
-from cmapi.core.observability import WEBHOOK_DELIVERIES, log
+from cmapi.core.argocd_webhook import Notification, Receipt as ArgoReceipt, Unauthorized, authenticate, parse, tokens
+from cmapi.core.argocd_webhook import receive as receive_argocd
+from cmapi.core.observability import ARGOCD_DELIVERIES, RATE_LIMITED, WEBHOOK_DELIVERIES, log
 from cmapi.core.webhooks import RECEIVERS, Receipt, receive
 from cmapi.routers import ctx
 
@@ -139,3 +143,110 @@ async def git_webhook(request: Request, c: AppContext = Depends(ctx), signature:
 def _receive(c: AppContext, d: Any) -> Receipt:
     with c.db.session() as s:
         return receive(s, d, c.git.repository)
+
+
+# --------------------------------------------------------------------------- Argo CD Notifications
+
+class ArgoCdReceipt(Api):
+    delivery_id: str = Field(description="The notification's identity: `sha256:` and the SHA-256 of its body. Argo CD sends no "
+                                         "delivery ID, and its retries resend the same body",
+                             examples=["sha256:5f0c3a6e1b7d49c28e0a9f4b6d2c1e8a7b3f5d9c0e2a4b6c8d1f3e5a7b9c0d2e"])
+    outcome: str = Field(description="`queued`: the read of each request in `requestIds` runs now. `duplicate`: this notification "
+                                     "was received before, and nothing is done again. `ignored`: nothing to do, and `reason` says "
+                                     "why", examples=["queued"])
+    request_ids: list[str] = Field(description="The merged requests whose read of the cluster runs now", examples=[["req-20261202-0001"]])
+    reason: str = Field(description="What was done, or why nothing was",
+                        examples=["ns-payments-dev Succeeded Synced Healthy at 0a1b2c3d: the read of req-20261202-0001 runs now"])
+
+
+class ArgoCdNotification(HostPayload):
+    """The body that the cluster's Argo CD Notifications template sends (docs/13, "Argo CD Notifications"), with the content type
+    application/json. cmapi reads these fields; any other the template adds is ignored. The body is read as bytes: the token is
+    checked first, and the body's SHA-256 is the notification's identity."""
+    cluster_id: str = Field(alias="clusterId", description="The cluster whose Argo CD sends the notification: the key of its token "
+                                                           "in Secret cmapi-argocd-webhook", examples=["CRC"])
+    application: str = Field(description="`{{.app.metadata.name}}`: the Application that synced", examples=["ns-payments-dev"])
+    revision: str | None = Field(default=None, description="`{{.app.status.operationState.syncResult.revision}}`",
+                                 examples=["0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"])
+    phase: str | None = Field(default=None, description="`{{.app.status.operationState.phase}}`", examples=["Succeeded"])
+    finished_at: str | None = Field(default=None, alias="finishedAt",
+                                    description="`{{.app.status.operationState.finishedAt}}`: two syncs of one revision differ by it",
+                                    examples=["2026-12-02T10:00:00Z"])
+    sync_status: str | None = Field(default=None, alias="syncStatus", description="`{{.app.status.sync.status}}`",
+                                    examples=["Synced"])
+    health_status: str | None = Field(default=None, alias="healthStatus", description="`{{.app.status.health.status}}`",
+                                      examples=["Healthy"])
+
+
+CLUSTER_BEARER = HTTPBearer(scheme_name="ArgoClusterBearer", auto_error=False,
+                            description="The token of the sending cluster from cmapi-argocd-webhook")
+
+
+async def authenticated_cluster(c: AppContext = Depends(ctx),
+                                credential: HTTPAuthorizationCredentials | None = Depends(CLUSTER_BEARER)) -> str:
+    """Identify the sender and charge its cluster bucket before acquiring a notification body."""
+    known = await run_in_threadpool(tokens, c.settings.argocd_webhook_tokens_dir)
+    if not known:
+        ARGOCD_DELIVERIES.labels("off").inc()
+        raise Problem(404, "webhook-not-configured", "This instance has no token in Secret cmapi-argocd-webhook, so its Argo CD "
+                                                     "receiver is off; the worker polls each cluster instead")
+    try:
+        cluster_id = authenticate(known, f"Bearer {credential.credentials}" if credential else None)
+    except Unauthorized:
+        ARGOCD_DELIVERIES.labels("refused").inc()
+        log.warning("argocd_webhook_refused", code="webhook-token-invalid")
+        raise Problem(401, "webhook-token-invalid", "Authorization is missing, or its bearer token is not one cluster's token in "
+                                                    "Secret cmapi-argocd-webhook") from None
+    refusal = c.webhook_limiter.take("write", cluster_id)
+    if refusal is not None:
+        RATE_LIMITED.labels("write").inc()
+        raise refusal.problem()
+    return cluster_id
+
+
+@router.read("/argocd", method="POST", permission=None, response_model=ArgoCdReceipt,
+             summary="Receive a notification of a cluster's Argo CD",
+             returns="The notification is received: `outcome` says what it did. Each 2xx tells Argo CD that it arrived.",
+             problems=["webhook-token-invalid", "webhook-not-configured", "validation-failed"], raw_body=ArgoCdNotification)
+async def argocd_webhook(request: Request, c: AppContext = Depends(ctx),
+                         cluster_id: str = Depends(authenticated_cluster)) -> ArgoCdReceipt:
+    """A cluster's Argo CD Notifications calls this when an Application syncs; no person calls it. It needs no person's token:
+    the cluster's own bearer token, from Secret `cmapi-argocd-webhook` (one key per cluster ID), says that the cluster's Argo CD
+    sent it, and is checked before the body is read. A missing or unknown token is 401 `webhook-token-invalid`, and so is a
+    body whose `clusterId` is not the token's cluster. With no token in the Secret, or none mounted, the receiver is off: 404
+    `webhook-not-configured`.
+
+    A notification never changes a request. It moves the waiting read of each merged request (and each one awaiting its
+    prune) that the notified Application delivers to now, and the worker reads the cluster as it does on every poll, so
+    polling stays the fallback. A notification is identified by the SHA-256 of its body: the same body again, as Argo CD's
+    retry sends it, is answered 200 `duplicate` and does nothing. docs/13, "Argo CD Notifications", has the service, the
+    trigger and the template."""
+    body = await request.body()
+    try:
+        n = parse(body)
+    except Problem as p:
+        ARGOCD_DELIVERIES.labels("refused").inc()
+        log.warning("argocd_webhook_refused", code=p.code, cluster_id=cluster_id)
+        raise
+    if n.cluster_id != cluster_id:
+        # A cluster's token speaks for that cluster only: a body that names another is not this cluster's to send.
+        ARGOCD_DELIVERIES.labels("refused").inc()
+        log.warning("argocd_webhook_refused", code="webhook-token-invalid", cluster_id=cluster_id, named=n.cluster_id)
+        raise Problem(401, "webhook-token-invalid", f"The bearer token is cluster {cluster_id}'s, and the notification names "
+                                                    f"{n.cluster_id}: each cluster sends its own")
+    receipt = await run_in_threadpool(_receive_argocd, c, n)
+    ARGOCD_DELIVERIES.labels(receipt.outcome).inc()
+    log.info("argocd_webhook", delivery=receipt.delivery_id, cluster_id=n.cluster_id, application=n.application,
+             outcome=receipt.outcome, request_ids=list(receipt.request_ids), reason=receipt.reason)
+    return ArgoCdReceipt(delivery_id=receipt.delivery_id, outcome=receipt.outcome, request_ids=list(receipt.request_ids),
+                         reason=receipt.reason)
+
+
+def _receive_argocd(c: AppContext, n: Notification) -> ArgoReceipt:
+    policy = c.registry.policies.get(n.cluster_id)
+    mode = (policy.delivery if policy else None) or c.delivery.mode
+    template = c.delivery.argocd_root_application
+    if policy is None or mode == "apply" or (mode == "gitops" and c.delivery.signal == "flux"):
+        template = None
+    with c.db.session() as s:
+        return receive_argocd(s, n, template=template)

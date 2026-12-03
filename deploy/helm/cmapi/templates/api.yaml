@@ -66,6 +66,9 @@ spec:
             # The Git host's webhook secret (#783): optional; without the Secret the receiver answers 404 and the worker polls.
             - name: CMAPI_GIT_WEBHOOK_SECRET
               valueFrom: {secretKeyRef: {name: {{ .Values.git.webhook.secretName }}, key: secret, optional: true}}
+            # Argo CD Notifications' per-cluster tokens (#26): one key per cluster ID; optional, without it the receiver is off.
+            - name: CMAPI_ARGOCD_WEBHOOK_TOKENS_DIR
+              value: /etc/cmapi/argocd-webhook
             {{- include "cmapi.commonEnv" . | nindent 12 }}
           ports:
             - {name: http, containerPort: 8080}
@@ -87,7 +90,10 @@ spec:
           securityContext: {{- toYaml .Values.containerSecurityContext | nindent 12 }}
           resources: {{- toYaml .Values.api.resources | nindent 12 }}
           volumeMounts: {{- include "cmapi.commonVolumeMounts" . | nindent 12 }}
+            - {name: argocd-webhook, mountPath: /etc/cmapi/argocd-webhook, readOnly: true}
       volumes: {{- include "cmapi.commonVolumes" . | nindent 8 }}
+        - name: argocd-webhook
+          secret: {secretName: cmapi-argocd-webhook, optional: true}
 ---
 apiVersion: v1
 kind: Service

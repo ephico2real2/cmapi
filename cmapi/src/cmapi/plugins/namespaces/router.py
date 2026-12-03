@@ -110,18 +110,23 @@ def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any],
         return request_view(repo, row)
 
 
+def _record_submission(s, c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any],
+                       justification: str | None) -> dict:
+    repo, jobs = RequestRepo(s), JobRepo(s)
+    row = c.pipeline.submit(who, plan, repo, jobs, idempotency_key=key, body_fingerprint=fingerprint(body),
+                            justification=justification)
+    # Kyverno's warnings on this plan, beside cmapi's refusals on the Policies tab (#302).
+    record_warned(s, c, plan, row.request_id)
+    AuditRepo(s).record(who, f"namespace.{plan.action}", f"{plan.cluster_id}/{plan.namespace}",
+                        {"requestId": row.request_id, "status": row.status})
+    return request_view(repo, row)
+
+
 def _submit(c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any], justification: str | None) -> dict:
     try:
         # 429 rate-limited for the team before the request is recorded, and its token back if none is recorded (#689)
         with team_request(c, who, plan.facts.get("team")), c.db.session() as s:
-            repo, jobs = RequestRepo(s), JobRepo(s)
-            row = c.pipeline.submit(who, plan, repo, jobs, idempotency_key=key, body_fingerprint=fingerprint(body),
-                                    justification=justification)
-            # Kyverno's warnings on this plan, beside cmapi's refusals on the Policies tab (#302).
-            record_warned(s, c, plan, row.request_id)
-            AuditRepo(s).record(who, f"namespace.{plan.action}", f"{plan.cluster_id}/{plan.namespace}",
-                                {"requestId": row.request_id, "status": row.status})
-            return request_view(repo, row)
+            return _record_submission(s, c, who, plan, key, body, justification)
     except Problem as exc:
         # Lost a race to the same key: the winner's commit is visible now, and its request is this caller's answer. So
         # for the team's 429: a retry that missed the winner at its first lookup gets the winner, not a wait (#695 review).

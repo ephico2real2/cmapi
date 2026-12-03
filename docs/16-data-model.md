@@ -21,10 +21,11 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 | `capacity_reservations` | The CPU and memory that one open request holds on its cluster until its quota is live (#62; docs/02, Placement, "Reservations") | `POST /api/v1/capacity:place` for a placement's 15-minute hold (#21, `plugins/capacity/placement.py`); `Pipeline.submit` through `SimulatedCapacity.reserve` (`core/capacity_backend.py`), under the cluster's advisory lock; `RequestRepo.move` releases a hold as the request leaves a holding state, takes it again on a `:retry` into one, and moves its expiry on at each step between | The capacity check of every plan, dry run, submit, last approval and `:retry` (`SimulatedCapacity.check`), and placement |
 | `operations` | One run of an operation template on the built-in engine: its parameters, its phase, who started it, and its report once it ends (#26, migration `0013`) | `POST /api/v1/operations` (`routers/operations.py`, `start`); the scheduler of the engine (`advance`, `core/operations.py`) moves its phase and writes its report; `:cancel` records who stopped it | `GET /api/v1/operations` and `GET /api/v1/operations/{operation_id}`; the scheduler |
 | `operation_steps` | One step of a run, or one item of a fan-out step: its phase, its failed attempts, its outputs (a request it opened) and its last error (#26, `0013`) | The scheduler creates and starts each row (`advance`), and the job `operation_step` records what the step did (`run_step`, `core/operations.py`) | The same, and `GET /api/v1/operations/{operation_id}` |
-| `webhook_deliveries` | One delivery of the Git host's webhook, by its delivery ID, with what it did (#783) | `POST /api/v1/webhooks/git` (`core/webhooks.py`, `receive`), in the transaction that moves the request's waiting PR check or merge recheck to now; deleted after 7 days by the job `webhook_prune` | The same route, which finds a delivery ID it received before and does nothing again |
+| `webhook_deliveries` | One delivery of the Git host's webhook, by its delivery ID, with what it did (#783); and one notification of a cluster's Argo CD Notifications, provider `argocd`, by the SHA-256 of its body, since Argo CD sends no delivery ID (#26) | `POST /api/v1/webhooks/git` (`core/webhooks.py`, `receive`), in the transaction that moves the request's waiting PR check or merge recheck to now; `POST /api/v1/webhooks/argocd` (`core/argocd_webhook.py`, `receive`), in the transaction that moves the waiting reads to now, the first request moved in `request_id`; deleted after 7 days by the job `webhook_prune` | The same routes, which find a delivery they received before and do nothing again |
 | `capacity_snapshots` | One scope (the cluster, a zone or a node role) of one cluster's capacity at the end of one snapshot interval (#21; docs/02, "Stored capacity") | The worker job `capacity_snapshot` (`jobs/capacity_snapshot.py`, `capacity/snapshots.py`), every capacity.yaml `snapshotInterval`, and on `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`; it deletes the rows past 13 months | Placement (freshness, zones, the 14-day p95 of use), `GET /api/v1/clusters/{clusterId}/capacity` and `GET /api/v1/capacity` |
 | `recommendations` | One rightsizing recommendation for one namespace: the size it has, the size it should have, what that frees, the evidence and its state (#29; docs/03, "Recommendations and rightsizing"; migration `0016`) | After each complete usage sweep, in its transaction (`recommend_cluster`, `capacity/advice.py`); `:apply` and `:dismiss` (`plugins/capacity/router.py`) and the weekly rightsizing loop (`capacity/rightsizing.py`) move it; deleted after 13 months unless open | `GET .../namespaces/{ns}/analysis`, `GET .../analysis/namespaces`, `GET .../analysis/recommendations`, the weekly loop |
 | `capacity_reports` | One stored report of one kind and period: the weekly rebalance report or the 30-day placement backtest (#29, `0016`) | The worker jobs `capacity_weekly` and `placement_backtest` (`capacity/reports.py`, `ReportRepo.put`); deleted after 13 months | `GET /api/v1/capacity/reports` |
+| `adoption_scans` | One adoption scan per caller and `Idempotency-Key`, with its selected candidates and saved items (migration `0017`) | `POST /api/v1/clusters/{cluster_id}/adoption:scan` | The same route reads the selection and saved items when the caller retries |
 
 ## Relations
 
@@ -163,10 +164,12 @@ One row is one event of one request. `idx_request_events_request` serves the rea
 
 | Column | What it holds |
 |---|---|
-| `event` | The name of the event: a lifecycle event (`plan_needs_approval`, `plan_auto_approved`, `approved`, `rejected`, `cancel`, `approval_timeout`, `pr_opened`, `pr_failed`, `base_changed`, `applied`, `merge_failed`, `merged`, `synced`, `prune_pending`, `prune_confirmed`, `sync_timeout`, `retry`, `revert`) or a note that a handler wrote: `rebuilt` (the request was restored from its bot branch), `adoption-plan-stale` (the adoption no longer matches the plan), `adoption-label-removed` (the opt-in label was removed), `approval`, `error`, `prune_confirm`, `revert_requested`, `revert_opened`, `revert_partial` (#616: the paths of a delete that its revert does not restore, with the commit that holds them), `revert_noop`, `pr_closed`, `ci`, `ci_wait`, `head_moved`, and since #286 `branch_pushed`, `branch_refused`, `branch_kept`, `branch_deleted`, `merge_check`, `apply_started`, `merge_verified`, `merge_failed` (the note), `merge_retries_spent`, `pr_reopened`, `sync_wait`, `argocd`, `applied`, `refused`, `prune_waiting`, `pruned`, since #818 `pr_retargeted` (the PR's base, or the branch it was merged into, is not the default branch; `detail` holds `base`, and `merge_sha` for a merge), since #783 `git_webhook` (by `git-webhook`: a delivery of the Git host moved the waiting PR check or merge recheck to now; `detail` holds `delivery`, `event` and `action`), since #858 `merge_started` (before any apply, committed before the merge request to the Git host; `detail.head` is the head merged; from then on the request is never cancelled or failed for spent attempts) and `merge_unconfirmed` (by `worker`: the merge job's attempts ran out with no read of the PR; the request stays `pr_open` and the `merge_recheck` job reads the PR), and since #751 `sync_differences` (at `syncTimeout`: every difference between the full approved plan and the cluster in `detail.differences`, each `{object, field, plan, live, removal}`, and the deliverer's signal in `detail.signal`) |
+| `event` | The name of the event: a lifecycle event (`plan_needs_approval`, `plan_auto_approved`, `approved`, `rejected`, `cancel`, `approval_timeout`, `pr_opened`, `pr_failed`, `base_changed`, `applied`, `merge_failed`, `merged`, `synced`, `prune_pending`, `prune_confirmed`, `sync_timeout`, `retry`, `revert`) or a note that a handler wrote: `rebuilt` (the request was restored from its bot branch), `adoption-plan-stale` (the adoption no longer matches the plan), `adoption-label-removed` (the opt-in label was removed), `approval`, `error`, `prune_confirm`, `revert_requested`, `revert_opened`, `revert_partial` (#616: the paths of a delete that its revert does not restore, with the commit that holds them), `revert_noop`, `pr_closed`, `ci`, `ci_wait`, `head_moved`, and since #286 `branch_pushed`, `branch_refused`, `branch_kept`, `branch_deleted`, `merge_check`, `apply_started`, `merge_verified`, `merge_failed` (the note), `merge_retries_spent`, `pr_reopened`, `sync_wait`, `argocd`, `applied`, `refused`, `prune_waiting`, `pruned`, since #818 `pr_retargeted` (the PR's base, or the branch it was merged into, is not the default branch; `detail` holds `base`, and `merge_sha` for a merge), `argocd_webhook`, since #783 `git_webhook` (by `git-webhook`: a delivery of the Git host moved the waiting PR check or merge recheck to now; `detail` holds `delivery`, `event` and `action`), since #858 `merge_started` (before any apply, committed before the merge request to the Git host; `detail.head` is the head merged; from then on the request is never cancelled or failed for spent attempts) and `merge_unconfirmed` (by `worker`: the merge job's attempts ran out with no read of the PR; the request stays `pr_open` and the `merge_recheck` job reads the PR), and since #751 `sync_differences` (at `syncTimeout`: every difference between the full approved plan and the cluster in `detail.differences`, each `{object, field, plan, live, removal}`, and the deliverer's signal in `detail.signal`) |
 | `status` | The status of the request after the event |
 | `by` | A username, or `worker`, `ci`, `cmapi-bot`, `argocd` or `cmapi-deliverer` |
 | `note`, `detail` | A text, and optional JSON |
+
+`POST /api/v1/webhooks/argocd` writes `argocd_webhook` for each request whose waiting cluster read it brings forward (#26).
 
 `core/lifecycle.py` also defines `plan_failed`, but no code writes it. The rebuild note comes from `core/rebuild.py`. The adoption notes come from `jobs/delivery.py`.
 
@@ -317,7 +320,7 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0015` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0016`. Tables: 19.
+Migration head: `0017`. Tables: 20.
 
 ### `admin_switches`
 
@@ -331,6 +334,22 @@ Migration head: `0016`. Tables: 19.
 | Constraint or index | Kind | Definition |
 |---|---|---|
 | `admin_switches_pkey` | Primary key | `PRIMARY KEY (name)` |
+
+### `adoption_scans`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `caller` | varchar(100) | no |  |
+| `key` | varchar(100) | no |  |
+| `fingerprint` | varchar(64) | no |  |
+| `candidates` | jsonb | no |  |
+| `items` | jsonb | no | `'{}'::jsonb` |
+| `created_at` | timestamptz | no | `now()` |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `adoption_scans_pkey` | Primary key | `PRIMARY KEY (caller, key)` |
+| `ix_adoption_scans_created_at` | Index | `btree (created_at)` |
 
 ### `analysis_sweeps`
 

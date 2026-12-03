@@ -992,6 +992,70 @@ the API started without the Secret (step 2). Each delivery is logged as `git_web
 `PATCH repos/$CMAPI_CONFIG_REPO/hooks/<id>/config` in the same way. Deliveries signed with the old value between the two are
 refused 403 and are redelivered from the host's Recent Deliveries; polling covers them meanwhile.
 
+## Argo CD Notifications (optional, #26)
+
+The worker reads each merged request's cluster every `delivery.pollInterval`. `POST /api/v1/webhooks/argocd` makes that read run
+at once when a cluster's Argo CD reports a sync. Polling stays the fallback, so it is optional; the per-cluster `syncSignal:
+notify` that would lengthen the poll is #767 and not built. Argo CD Notifications signs nothing: its webhook service sends the
+template's body with configured headers (Argo CD docs, "Webhook", read 2026-12-02: "`headers` - optional, the headers to pass
+along with the webhook"). So each cluster has its own bearer token: a key of Secret `cmapi-argocd-webhook` in cmapi's namespace,
+named by the cluster ID, and the same value in that cluster's `argocd-notifications-secret`. The API mounts the Secret as a
+folder (`CMAPI_ARGOCD_WEBHOOK_TOKENS_DIR`, `deploy/manifests/components/cmapi/20-api.yaml`) and reads it at each notification,
+so a rotated token needs no restart; with no Secret the receiver answers 404 `webhook-not-configured`.
+
+```bash
+( set -euo pipefail
+  CLUSTER=CRC                     # the cluster ID, as GET /api/v1/clusters gives it
+  # 1. Run in the CRC example context. Keep both token values out of process arguments.
+  umask 077
+  token_dir=$(mktemp -d)
+  trap 'rm -rf -- "$token_dir"' EXIT
+  python3 -c 'import secrets; print(secrets.token_urlsafe(32), end="")' > "$token_dir/token"
+  oc create secret generic cmapi-argocd-webhook -n cmapi --from-file="$CLUSTER=$token_dir/token" \
+    --dry-run=client -o json | oc apply --server-side --field-manager="cmapi-webhook-$CLUSTER" -f -
+  python3 -c 'import json,sys; json.dump({"stringData": {"cmapi-token": sys.stdin.read()}}, sys.stdout)' \
+    < "$token_dir/token" > "$token_dir/patch.json"
+  oc patch secret argocd-notifications-secret -n openshift-gitops --type merge --patch-file="$token_dir/patch.json"
+  # 2. The service, the template and the trigger, in the same Argo CD's argocd-notifications-cm.
+  oc apply --server-side --field-manager=cmapi-notifications -n openshift-gitops -f - <<YAML
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: argocd-notifications-cm}
+data:
+  service.webhook.cmapi: |
+    url: $CMAPI_PUBLIC_URL
+    headers:
+    - {name: Authorization, value: Bearer \$cmapi-token}
+    - {name: Content-Type, value: application/json}
+  template.cmapi-sync: |
+    webhook:
+      cmapi:
+        method: POST
+        path: /api/v1/webhooks/argocd
+        body: |
+          {"clusterId": "$CLUSTER", "application": "{{.app.metadata.name}}",
+           "revision": "{{.app.status.operationState.syncResult.revision}}", "phase": "{{.app.status.operationState.phase}}",
+           "finishedAt": "{{.app.status.operationState.finishedAt}}", "syncStatus": "{{.app.status.sync.status}}",
+           "healthStatus": "{{.app.status.health.status}}"}
+  trigger.on-cmapi-sync: |
+    - when: app.status.operationState != nil and app.status.operationState.phase in ['Succeeded', 'Failed', 'Error']
+      send: [cmapi-sync]
+YAML
+  # 3. The subscription, on the root Application that cmapi reads (integrations.yaml delivery.argocd.rootApplication).
+  oc annotate application cluster-configs-crc -n openshift-gitops --overwrite \
+    notifications.argoproj.io/subscribe.on-cmapi-sync.cmapi=""
+)
+```
+
+The `cmapi-notifications` field manager owns the three notification entries it applies. The body must name the cluster whose token it sends: a token of one
+cluster for another is 401 `webhook-token-invalid`. Argo CD retries a 5xx with the same body ("The webhook service will
+automatically retry the request if it fails due to network errors or if the server returns a 5xx status code", the same page),
+and cmapi acts on one body once: the answer to a retry is 200 `duplicate`.
+
+**Check it.** Sync the root Application. The API logs `argocd_webhook` with `outcome` `queued` when a merged request was waiting,
+or `ignored`; `cmapi_argocd_webhook_deliveries_total{outcome}` counts them. Not proven on CRC: the service test drives it
+(`cmapi/tests/service/test_argocd_webhook_26.py`).
+
 ## Trying it without CRC
 
 `deploy/kind-test.sh` runs the components on a `cmapi-test` kind cluster on Podman, and the tests in `.github/workflows/ci.yml`, job `manifests`, hold the rest. Never run a kind cluster during a CRC step: `preflight` stops on one, and `deploy/kind-import/down.sh` deletes the long-lived one (above).
