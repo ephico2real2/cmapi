@@ -21,7 +21,9 @@ PUBLIC = {("GET", "/api/v1/version"), ("GET", "/healthz"), ("GET", "/readyz"), (
           # The page of a problem type: a caller with no token gets `unauthenticated`, and its type must resolve for that caller (#182).
           ("GET", "/problems"), ("GET", "/problems/{code}"),
           # The Git host's webhook (#783): the host holds no token; the delivery's HMAC signature is its authentication.
-          ("POST", "/api/v1/webhooks/git")}
+          ("POST", "/api/v1/webhooks/git"),
+          # Argo CD Notifications (#26): no person's token; the per-cluster bearer token of Secret cmapi-argocd-webhook.
+          ("POST", "/api/v1/webhooks/argocd")}
 
 
 def closure_permission(route):

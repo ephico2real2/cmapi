@@ -1,7 +1,8 @@
-"""Admin routes: prune confirmation, the auto-approval kill switch, integrations, the plugins, the Git log, KPIs."""
+"""Admin routes: prune confirmation, the reload of the rules, the auto-approval kill switch, integrations, the plugins, the Git
+log, KPIs."""
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import Depends, Request
 from pydantic import Field
@@ -67,6 +68,23 @@ class PluginList(Api):
     configured: bool = Field(description="False when the instance has no `plugins.yaml`: each built-in plugin is then enabled",
                              examples=[True])
     items: list[PluginRow] = Field(description="The core parts, then each built-in plugin, enabled or not")
+
+
+class ReloadView(Api):
+    outcome: Literal["reloaded", "unchanged"] = Field(description="`reloaded`: the files changed and the new rules run in this "
+                                                                 "process now. `unchanged`: the files are the running ones",
+                                                     examples=["reloaded"])
+    changed: list[str] = Field(description="The files that changed since the running configuration was loaded",
+                               examples=[["tiers.yaml"]])
+    hashes: dict[str, str | None] = Field(description="Each config file's content hash, as this process reads it now; null for an "
+                                                      "absent file. Every pod reports the hash it runs as cmapi_config_info",
+                                          examples=[{"tiers.yaml": "5e1f2a9c0b3d4e6f"}])
+    reloaded_files: list[str] = Field(description="The files a reload replaces; a change to any other needs a restart",
+                                      examples=[["approval-rules.yaml", "tiers.yaml", "expiration.yaml", "authz-roles.yaml",
+                                                 "adoption.yaml"]])
+    others_within_seconds: int = Field(description="The local watch interval. Projection delay and running jobs "
+                                                   "can delay convergence.",
+                                       examples=[30])
 
 
 class KpiRow(Api):
@@ -138,6 +156,41 @@ def prune_confirm(body: PruneConfirm, who: Identity = Depends(require("operation
         AuditRepo(s).record(who, "prune.confirm", f"{row.cluster_id}/{row.namespace}", {"requestId": row.request_id})
         jobs.enqueue("prune", request_id=row.request_id, cluster_id=row.cluster_id)
         return request_view(repo, row)
+
+
+@router.write("/reload", summary="Reload the instance's rules", permission="admin:reload", response_model=ReloadView,
+              status_code=200, returns="The files reloaded, or unchanged, with each file's hash.",
+              problems=["config-invalid", "reload-needs-restart"])
+def reload(who: Identity = Depends(require("admin:reload")), c: AppContext = Depends(ctx)) -> dict:
+    """Reads the instance's config files again and puts the new rules in place in this process, with no restart. Every file
+    is checked together, as the start checks them, and the running configuration is replaced only when all pass: otherwise
+    422 `config-invalid` names each problem, and nothing changes.
+
+    A reload replaces approval-rules.yaml, tiers.yaml, expiration.yaml, authz-roles.yaml and adoption.yaml, and renders the
+    Kyverno bundle again from them. A change to any other file (instance.yaml, metadata-keys.yaml, plugins.yaml,
+    clusters.yaml, integrations.yaml, capacity.yaml, analysis.yaml, placement.yaml) needs a restart: 409
+    `reload-needs-restart` names it, and nothing changes.
+
+    The API process that answers reloads now. Other processes poll their mounted files at 30-second intervals,
+    and workers check between jobs. A request that is
+    being planned keeps the rules it started with."""
+    from cmapi.core.reload import RELOADED, WATCH_SECONDS, ReloadRefused
+    try:
+        result = c.reloader.reload(trigger=f"api:{who.username}")
+    except ReloadRefused as exc:
+        with c.db.session() as s:
+            AuditRepo(s).record(who, "config.reload", c.cfg.name, {"outcome": "refused", "restart": exc.restart,
+                                                                   "problems": exc.problems[:20]})
+        if exc.restart:
+            raise Problem.conflict("reload-needs-restart", f"{', '.join(exc.restart)} changed: a reload replaces only "
+                                   f"{', '.join(RELOADED)}. Nothing was reloaded; start the pods again",
+                                   files=exc.restart) from None
+        raise Problem(422, "config-invalid", "The configuration files are not valid, and the running configuration stays: "
+                                             + "; ".join(exc.problems)[:400], extra={"problems": exc.problems[:50]}) from None
+    with c.db.session() as s:
+        AuditRepo(s).record(who, "config.reload", c.cfg.name, {"outcome": result.outcome, "changed": result.changed})
+    return {"outcome": result.outcome, "changed": result.changed, "hashes": result.hashes, "reloadedFiles": list(RELOADED),
+            "othersWithinSeconds": WATCH_SECONDS}
 
 
 @router.write("/auto-approval:pause", summary="Pause auto-approval",

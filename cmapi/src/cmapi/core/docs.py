@@ -54,6 +54,9 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "invalid-transition": (409, "cancel is not allowed in state merged"),
     "already-approved": (409, "This person already approved the request"),
     "self-approval": (409, "Requesters cannot approve their own request here"),
+    "tier-not-found": (404, "No tier named xlarge in the catalog: the tiers are custom, large, medium, small"),
+    "reload-needs-restart": (409, "clusters.yaml changed: a reload replaces only approval-rules.yaml, tiers.yaml, expiration.yaml, "
+                                  "authz-roles.yaml and adoption.yaml. Nothing was reloaded; start the pods again"),
     "nothing-to-prune": (409, "No delete of payments-dev is awaiting a prune"),
     # The two below are returned by no operation: the daily expire_check holds the expiry delete with them, and the log line
     # expiry_delete_held names them (jobs/expire_check.py, core/pipeline.py check_prune_confirm; #263). Registered so that
@@ -94,6 +97,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "reserved-namespace": (422, "kube-tools is reserved"),
     "invalid-namespace-name": (422, "Not a DNS-1123 label"),
     "no-change": (422, "The request changes nothing"),
+    "config-invalid": (422, "The configuration files are not valid, and the running configuration stays: tiers.yaml: tier medium: "
+                            "requests.cpu is not above small's"),
     "operation-template-unknown": (422, "No operation template 'tier-rerender'; this build has ['cluster-onboard', "
                                         "'rebuild-verify', 'reconcile', 'tiers-rerender']"),
     "adoption-key-held": (422, "abc-rnd already has the label company.net/lob: an adoption keeps each key it finds as it is. "
@@ -125,6 +130,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                        "webhook secret"),
     "webhook-not-configured": (404, "This instance has no Git webhook secret, so its receiver is off; the worker polls the pull "
                                     "requests instead"),
+    "webhook-token-invalid": (401, "Authorization is missing, or its bearer token is not one cluster's token in Secret "
+                                   "cmapi-argocd-webhook"),
     "precondition-required": (428, "If-Match is required on a change"),
     "idempotency-key-required": (400, "Idempotency-Key header is required on writes"),
     "invalid-cursor": (400, "The cursor is not valid"),
@@ -250,6 +257,8 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
     "grant-exists": {"grant": "payments-deployer-edit"},
+    "config-invalid": {"problems": ["tiers.yaml: tier medium: requests.cpu is not above small's"]},
+    "reload-needs-restart": {"files": ["clusters.yaml"]},
     "operation-template-unknown": {"templates": ["cluster-onboard", "rebuild-verify", "reconcile", "tiers-rerender"]},
     # the instance that serves qa, from instance.yaml directory (core/config.py environment_not_served, #671)
     "environment-not-served": {"instanceUrl": "https://cmapi-staging.ephico2real.com",
@@ -590,7 +599,9 @@ def _example_of(schema: dict[str, Any], components: dict[str, Any], depth: int =
 def sample_request(method: str, path: str, op: dict[str, Any], components: dict[str, Any], base_url: str) -> dict[str, Any]:
     """The request a curl sample makes: method, url, headers and body, with each parameter at its documented example."""
     url, query, headers = path, [], []
-    if op.get("security"):
+    if op.get("security") == [{"ArgoClusterBearer": []}]:
+        headers.append(("Authorization", "Bearer $CMAPI_ARGOCD_TOKEN"))
+    elif op.get("security"):
         headers.append(("Authorization", "Bearer $TOKEN"))
     for p in op.get("parameters") or ():
         example = p["example"] if "example" in p else _example_of(p.get("schema") or {}, components)
@@ -635,6 +646,9 @@ def curl_sample(request: dict[str, Any]) -> str:
         target = shlex.quote(url)
     parts = ["curl", "-X", request["method"], target]
     for name, value in request["headers"]:
+        if (name, value) == ("Authorization", "Bearer $CMAPI_ARGOCD_TOKEN"):
+            parts += ["-H", '@"$CMAPI_ARGOCD_HEADER_FILE"']
+            continue
         header = f"{name}: {value}"
         parts += ["-H", f'"{header}"' if "$TOKEN" in value else shlex.quote(header)]
     if request["body"] is not None:
@@ -1056,7 +1070,7 @@ def _document_token_problems(spec: dict[str, Any]) -> None:
     The check is a dependency of the whole router (main.py, api_app), so the document's `security` says which operations."""
     for ops in spec["paths"].values():
         for op in ops.values():
-            if isinstance(op, dict) and op.get("security"):
+            if isinstance(op, dict) and op.get("security") and op["security"] != [{"ArgoClusterBearer": []}]:
                 add_problem(op, "unauthenticated")
                 add_problem(op, "idp-unavailable")
 

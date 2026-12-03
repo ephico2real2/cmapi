@@ -22,6 +22,10 @@ ACTIONS: dict[str, str] = {
     "webhook-not-configured": "Nothing is lost: the worker polls each pull request. To turn the receiver on, create Secret "
                               "`cmapi-git-webhook` with the key `secret` and restart the API (docs/13), or remove the webhook "
                               "from the Git host.",
+    "webhook-token-invalid": "Set the header `Authorization: Bearer $cmapi-token` on the cluster's Argo CD Notifications webhook "
+                             "service, with `cmapi-token` in argocd-notifications-secret equal to the cluster's key of Secret "
+                             "`cmapi-argocd-webhook` (docs/13, \"Argo CD Notifications\"), and `clusterId` in the body naming that "
+                             "cluster. Nothing is lost meanwhile: the worker polls the cluster.",
     "environment-forbidden": "Use an environment that your roles permit, or ask for a role that permits this one.",
     "cluster-not-found": "Use a cluster ID from `GET /api/v1/clusters`.",
     "object-not-found": "Check the identifier. The object does not exist, or this instance does not serve it.",
@@ -107,6 +111,11 @@ ACTIONS: dict[str, str] = {
     "reserved-namespace": "Use a name that matches no reserved pattern.",
     "invalid-namespace-name": "Use a DNS-1123 label: lower-case letters, digits and `-`, at most 63 characters.",
     "operation-template-unknown": "Use one of the templates that `templates` lists.",
+    "config-invalid": "Correct each file that `problems` names, in the ConfigMap that holds the instance's configuration, then "
+                      "reload again. The running configuration is unchanged until then.",
+    "reload-needs-restart": "Start the pods again (`kubectl rollout restart` of the API and the worker): a change to a file that "
+                            "`files` names takes effect only at a start. The chart does it on any change of the ConfigMap.",
+    "tier-not-found": "Use a tier that `GET /api/v1/tiers` lists for the environment. `detail` names the tiers of the catalog.",
     "no-change": "Do nothing. The object already has the values of the request.",
     "identity-incomplete": "Ask the identity team. The token does not have a claim that cmapi requires, for example `employee_id`.",
     "unknown-user": "Use the employee ID of an enabled user.",

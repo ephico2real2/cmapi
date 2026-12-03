@@ -531,7 +531,8 @@ def fresh_db(database: Database) -> Database:
         # The usage tables of #310, the operations tables of #26 and the Git webhook's deliveries of #783 are truncated where the
         # migrations made them: a run of an older src (the before-run of a fix) migrates to its own head, without them.
         usage = [t for t in ("analysis_sweeps", "namespace_verdicts", "capacity_snapshots", "capacity_reservations",
-                             "operation_steps", "operations", "webhook_deliveries", "recommendations", "capacity_reports")
+                             "operation_steps", "operations", "webhook_deliveries", "adoption_scans",
+                             "recommendations", "capacity_reports")
                  if c.execute(text("SELECT to_regclass(:t)"), {"t": t}).scalar() is not None]
         c.execute(text("TRUNCATE change_requests, request_events, approvals, jobs, audit_events, admin_switches, "
                        "approval_notifications, expiration_notices, policy_rejections"

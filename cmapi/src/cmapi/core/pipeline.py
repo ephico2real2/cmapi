@@ -864,15 +864,16 @@ class Pipeline:
         return out
 
     def plan_adoption(self, who: Identity, cluster_id: str, ns: str, *, own_application: str | None,
+                      permission: str = ADOPT_PERMISSION,
                       labels: Mapping[str, str] | None = None, annotations: Mapping[str, str] | None = None) -> Plan:
         try:
             return self._plan_adoption(who, cluster_id, ns, own_application=own_application, labels=labels,
-                                       annotations=annotations)
+                                       annotations=annotations, permission=permission)
         except Problem as exc:
             count_refusal(exc)
             raise
 
-    def _plan_adoption(self, who: Identity, cluster_id: str, ns: str, *, own_application: str | None,
+    def _plan_adoption(self, who: Identity, cluster_id: str, ns: str, *, permission: str, own_application: str | None,
                        labels: Mapping[str, str] | None = None, annotations: Mapping[str, str] | None = None) -> Plan:
         """The plan of one adoption: the live objects as they are (D3), cmapi's system keys (D4), tier custom (D5), one file
         for each object (D8), and each difference from the rules as a finding, never a change (D6, D17). The rendered
@@ -888,7 +889,7 @@ class Pipeline:
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
-        self.cfg.roles.require(who, ADOPT_PERMISSION, env)
+        self.cfg.roles.require(who, permission, env)
         self.check_plugin_offered(ADOPTION_PLUGIN, env)
         if not is_label(ns):
             raise Problem(404, "object-not-found", f"{ns!r} is not a namespace name")

@@ -115,6 +115,10 @@ spec:
             # worker polls; deploy/secrets.sh --git-webhook writes it once, and docs/13 sets the same value on the host.
             - name: CMAPI_GIT_WEBHOOK_SECRET
               valueFrom: {secretKeyRef: {name: cmapi-git-webhook, key: secret, optional: true}}
+            # Argo CD Notifications' per-cluster tokens (#26): Secret cmapi-argocd-webhook, one key per cluster ID, mounted below.
+            # Optional: with no Secret the folder is empty and POST /api/v1/webhooks/argocd answers 404; the worker polls.
+            - name: CMAPI_ARGOCD_WEBHOOK_TOKENS_DIR
+              value: /etc/cmapi/argocd-webhook
             - name: CMAPI_CA_BUNDLE
               value: /etc/cmapi/ca/ca-bundle.crt
             - name: REQUESTS_CA_BUNDLE
@@ -158,6 +162,7 @@ spec:
             - {name: trust, mountPath: /etc/cmapi/ca, readOnly: true}
             - {name: trusted-ca-injected, mountPath: /etc/cmapi/trusted-ca/injected, readOnly: true}
             - {name: trusted-ca-operator, mountPath: /etc/cmapi/trusted-ca/operator, readOnly: true}
+            - {name: argocd-webhook, mountPath: /etc/cmapi/argocd-webhook, readOnly: true}
       volumes:
         - name: config
           configMap: {name: cmapi-config}
@@ -165,6 +170,9 @@ spec:
         # has none, and cmapi-cluster-ca exists only where an operator made it (docs/18, "Cluster trust").
         - name: trusted-ca-injected
           configMap: {name: cmapi-trusted-ca, optional: true}
+        # Read at each notification, never through subPath, so a rotated token applies with no restart (core/argocd_webhook.py).
+        - name: argocd-webhook
+          secret: {secretName: cmapi-argocd-webhook, optional: true}
         - name: trusted-ca-operator
           configMap: {name: cmapi-cluster-ca, optional: true, items: [{key: ca-bundle.crt, path: ca-bundle.crt}]}
         - name: trust

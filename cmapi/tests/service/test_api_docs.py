@@ -193,8 +193,11 @@ def _curl(source: str) -> tuple[str, str, dict[str, str], str | None]:
     method, url, headers, body, i = words[2], words[3], {}, None, 4
     while i < len(words):
         if words[i] == "-H":
-            name, _, value = words[i + 1].partition(": ")
-            headers[name] = value
+            if words[i + 1] == "@$CMAPI_ARGOCD_HEADER_FILE":
+                headers["Authorization"] = "Bearer sample-cluster"
+            else:
+                name, _, value = words[i + 1].partition(": ")
+                headers[name] = value
         elif words[i] == "-d":
             body = words[i + 1]
         else:
@@ -203,11 +206,13 @@ def _curl(source: str) -> tuple[str, str, dict[str, str], str | None]:
     return method, url, headers, body
 
 
-def test_each_operation_has_one_curl_sample_that_the_app_accepts(world):
+def test_each_operation_has_one_curl_sample_that_the_app_accepts(world, tmp_path, monkeypatch):
     client, ctx, _, _, _, keys = world
     spec = client.get("/openapi.json").json()
     server = spec["servers"][0]["url"]
     token = keys.token("ada", roles=["cmapi-admin"], groups=["/cmapi/app-cmapi-rbac-platform"])
+    (tmp_path / "CRC").write_text("sample-cluster")
+    monkeypatch.setattr(ctx.settings, "argocd_webhook_tokens_dir", tmp_path)
     count = 0
     for method, path, op in operations(spec):
         samples = op.get("x-codeSamples")
@@ -219,7 +224,9 @@ def test_each_operation_has_one_curl_sample_that_the_app_accepts(world):
         for header in ("Idempotency-Key", "If-Match"):
             # A write is refused without them; a read's If-Match is an optional condition (#590), not in its sample.
             assert (header in headers) == (header in names and method != "get"), f"{method} {path}: {header}"
-        if "Authorization" in headers:
+        if op.get("security") == [{"ArgoClusterBearer": []}]:
+            assert headers["Authorization"] == "Bearer sample-cluster"
+        elif "Authorization" in headers:
             assert headers["Authorization"] == "Bearer $TOKEN"
             headers["Authorization"] = f"Bearer {token}"
         if "Idempotency-Key" in headers:

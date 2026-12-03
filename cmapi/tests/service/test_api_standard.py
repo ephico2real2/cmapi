@@ -43,12 +43,15 @@ FASTAPI_DEFAULT = "Successful Response"
 MEDIA_TYPES = ("application/json", "text/csv")
 SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
-VERBS = {"Adopt", "Apply", "Approve", "Cancel", "Change", "Check", "Confirm", "Create", "Delete", "Dismiss",
-         "Export", "Extend", "Get", "Give", "Grant", "List", "Pause", "Place", "Probe", "Receive", "Reject",
-         "Remove", "Replace", "Resume", "Retry", "Revert", "Run", "Search", "Start"}  # Place, Run: #21; Receive: #783; Apply, Check, Dismiss: #27, #29; Grant, Replace: #23
+VERBS = {"Adopt", "Apply", "Approve", "Cancel", "Change", "Check", "Confirm", "Create", "Delete", "Dismiss", "Export",
+         "Extend", "Get", "Give", "Grant", "List", "Pause", "Place", "Probe", "Receive", "Reject", "Reload", "Remove", "Replace", "Resume",
+         "Retry", "Revert", "Run", "Scan", "Search", "Start"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26; Apply, Check, Dismiss: #27, #29; Grant, Replace: #23
 # Replace: a PUT of a namespace's sub-resource (RFC 9110, 9.3.4)
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
+# S3: the operations outside the token check whose 401 is their own bearer credential, not the sign-in's: Argo CD Notifications
+# sends a per-cluster bearer token, and RFC 6750, section 3.1, answers an invalid one with 401 (core/argocd_webhook.py, #26).
+OWN_BEARER = {("post", "/api/v1/webhooks/argocd"): {"webhook-token-invalid"}}
 # S7: the reads that answer 304 to a matching If-None-Match (routers/me.py, plugins/capacity/router.py).
 CONDITIONAL_READS = {("get", "/api/v1/metadata-keys"), ("get", "/api/v1/capacity")}
 # S10: the headers that a write is refused without, so a sample that "runs as written" carries them even where the
@@ -134,7 +137,11 @@ def check_permission(method: str, path: str, op: Op, spec: dict) -> list[str]:
     for requirement in op.get("security") or ():
         out.extend(f"names the security scheme {name}, which the document does not define"
                    for name in requirement if name not in schemes)
-    if secured and permission is None and (method, path) not in TOKEN_ONLY:
+    own_bearer = (method, path) in OWN_BEARER
+    if own_bearer:
+        if op.get("security") != [{"ArgoClusterBearer": []}] or schemes.get("ArgoClusterBearer", {}).get("scheme") != "bearer":
+            out.append("the cluster webhook needs its own HTTP bearer credential")
+    if secured and permission is None and (method, path) not in TOKEN_ONLY and not own_bearer:
         out.append("takes a token and names no x-cmapi-permission")
     codes = {s: set(((r.get("content") or {}).get("application/problem+json") or {}).get("examples") or ())
              for s, r in op["responses"].items()}
@@ -145,7 +152,10 @@ def check_permission(method: str, path: str, op: Op, spec: dict) -> list[str]:
             out.append(f"description does not end with **Requires** `{permission}`.")
         if "forbidden" not in codes.get("403", set()):
             out.append("needs a permission and has no 403 forbidden")
-    if secured:
+    if own_bearer:
+        if codes.get("401") != OWN_BEARER[(method, path)]:
+            out.append("missing the cluster credential's 401 webhook-token-invalid")
+    elif secured:
         for status, code in (("401", "unauthenticated"), ("503", "idp-unavailable")):
             if code not in codes.get(status, set()):
                 out.append(f"takes a token and has no {status} {code}, which the token check answers")
@@ -313,7 +323,8 @@ def check_curl_sample(method: str, path: str, op: Op, spec: dict) -> list[str]:
     url = words[3] if len(words) > 3 else ""
     if words[:3] != ["curl", "-X", method.upper()] or not url.split("?")[0].endswith(expected):
         out.append(f"curl sample is not a {method.upper()} of {expected}: {source[:120]}")
-    if ('"Authorization: Bearer $TOKEN"' in source) != bool(op.get("security")):
+    token = '@"$CMAPI_ARGOCD_HEADER_FILE"' if (method, path) in OWN_BEARER else '"Authorization: Bearer $TOKEN"'
+    if (token in source) != bool(op.get("security")):
         out.append("curl sample's token does not match the security scheme")
     headers = {header.partition(":")[0] for header in _after(words, "-H")}
     for p in op.get("parameters") or ():
@@ -551,7 +562,7 @@ def test_the_token_checks_503_example_is_the_answer_of_the_token_check(spec):
     with pytest.raises(Problem) as refusal:
         Jwks("issuer", "https://keycloak.test/certs", fetch=unreachable).key("a-key-it-never-saw")
     for _, path, op in operations(spec):
-        if op.get("security"):
+        if op.get("security") and op["security"] != [{"ArgoClusterBearer": []}]:
             assert op["responses"]["503"]["content"]["application/problem+json"]["examples"]["idp-unavailable"]["value"] == \
                 refusal.value.body(), path
 

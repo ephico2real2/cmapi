@@ -25,7 +25,7 @@ from cmapi.core.git import HostGitProvider, make_provider
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory, split_issuer
 from cmapi.core.listquery import Lister, Sorts, severity
-from cmapi.core.observability import AUTO_PAUSED, CONFIG_INFO, POLICY_MODE, VALIDATOR_WAIT
+from cmapi.core.observability import AUTO_PAUSED, POLICY_MODE, VALIDATOR_WAIT
 from cmapi.core.operations import Operations
 from cmapi.core.pipeline import Pipeline
 from cmapi.core.placement import PlacementSettings
@@ -38,15 +38,21 @@ from cmapi.core.validate import CliValidator, ValidatorSlots
 from cmapi.settings import Settings
 
 
+@dataclass(frozen=True)
+class Rules:
+    cfg: InstanceConfig
+    pipeline: Pipeline
+    bundle: PolicyBundle
+
+
 @dataclass
 class AppContext:
     settings: Settings
-    cfg: InstanceConfig
+    rules: Rules
     db: Database
     auth: Authenticator
     registry: ClusterRegistry
     git: HostGitProvider
-    pipeline: Pipeline
     directory: CachedDirectory | None
     lister: Lister
     delivery: DeliveryConfig
@@ -55,15 +61,28 @@ class AppContext:
     capacity: CapacitySettings
     issuer: str
     audience: str
-    bundle: PolicyBundle | None = None                      # the policies of the bundle, by environment (#302)
     deliverer_factory: Callable[[str], Any] | None = None   # tests inject a fake cluster write client
     limiter: RateLimiter = field(default_factory=RateLimiter)   # instance.yaml http.rateLimits, this process's buckets (#689)
+    webhook_limiter: RateLimiter = field(default_factory=RateLimiter)
     usage: UsageSource = field(default_factory=NoUsage)         # capacity.yaml usage.source: live 14-day usage (#310)
     analysis: AnalysisSettings = field(default_factory=lambda: AnalysisSettings(None, set()))   # analysis.yaml thresholds
     placement: PlacementSettings = field(default_factory=lambda: PlacementSettings(None))   # placement.yaml (#21)
     # integrations.yaml `operations`, the templates of this build and the engine (#26). A value integrations.yaml cannot hold
     # stops the start; an engine with no adapter in this build answers 503 operations-engine-unavailable at POST.
     operations: Operations = field(default_factory=lambda: Operations.from_integrations(None))
+    reloader: Any = None                # core/reload.py Reloader: POST /admin/reload and the watch of the config files
+
+    @property
+    def cfg(self) -> InstanceConfig:
+        return self.rules.cfg
+
+    @property
+    def pipeline(self) -> Pipeline:
+        return self.rules.pipeline
+
+    @property
+    def bundle(self) -> PolicyBundle:
+        return self.rules.bundle
 
     def auto_paused(self, session: Any = None) -> bool:
         """Whether an admin paused auto-approval. With `session`, read in the caller's transaction: pipeline.submit holds a
@@ -117,7 +136,17 @@ def _http_for_directory(verify: str | bool):
 
 
 def build_context(settings: Settings, *, start_registry: bool = True, import_source: ImportSource | None = None) -> AppContext:
-    cfg = load_instance(settings.config_dir, settings.metadata_keys_path)
+    from cmapi.core.reload import Reloader, config_snapshot, publish_config_hash
+
+    with config_snapshot(settings.config_dir, settings.metadata_keys_path) as (directory, hashes):
+        ctx = _build_context(settings, directory, start_registry, import_source)
+    ctx.reloader = Reloader(ctx, hashes)
+    publish_config_hash(hashes)
+    return ctx
+
+
+def _build_context(settings: Settings, config_dir: Path, start_registry: bool, import_source: ImportSource | None) -> AppContext:
+    cfg = load_instance(config_dir, config_dir / "metadata-keys.yaml")
     inst = cfg.raw_instance["instance"]
     ident = inst.get("identity") or {}
     has_directory = ident.get("directory", "keycloak") == "keycloak" and bool(settings.directory_client_secret)
@@ -134,32 +163,37 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
     auth = Authenticator(issuer, audience, Jwks(issuer, jwks_url, verify=settings.verify, store=DbKeyStore(db)),
                          leeway=settings.oidc_leeway_seconds,
                          legacy_token_type=bool(inst["auth"].get("acceptLegacyTokenType", False)))
-    CONFIG_INFO.labels("|".join(f"{k}={v}" for k, v in sorted(cfg.hashes.items()))[:200]).set(1)
 
     # The Kyverno bundle from this instance's own configuration (#212), so plan time always checks what it configures, and
     # the Policies tab reads each cluster's reports against the same policies (#302).
-    bundle = render_bundle(cfg.tiers, cfg.metadata, cfg.policy, cfg.allowed_environments, cfg.name, cfg.adoption.label,
-                           cfg.adoption.value)
+    bundle = _render(cfg)
     policy_bundle = PolicyBundle(bundle, policies_dir=settings.policies_dir)
+    running: list[AppContext] = []          # the context, once built: a reload replaces its bundle (core/reload.py)
 
     def reports_for(st: ClusterState, client: KubeClient) -> ReportCache | None:
-        """A report cache for a cluster whose environment runs Kyverno; none with engine none or mode off (no call at all)."""
+        """A report cache for a cluster whose environment runs Kyverno; none with engine none or mode off (no call at all).
+        The bundle is the running one, which a reload of tiers.yaml renders again."""
         env = st.environment
         if env is None or cfg.policy.mode_for(env) == "off":
             return None
-        return ReportCache(client, policy_bundle.for_environment(env), max_rows=cfg.policy.max_results_per_cluster)
+        current = running[0].bundle if running else policy_bundle
+        return ReportCache(client, current.for_environment(env), max_rows=cfg.policy.max_results_per_cluster)
 
-    capacity_cfg = _yaml(settings.config_dir / "capacity.yaml")
+    def reports_changed(st: ClusterState) -> bool:
+        current = running[0].bundle if running else policy_bundle
+        return st.reports is not None and st.reports.bundle.keys() != current.for_environment(st.environment).keys()
+
+    capacity_cfg = _yaml(config_dir / "capacity.yaml")
     capacity_settings = CapacitySettings(capacity_cfg)
-    analysis = AnalysisSettings(_yaml(settings.config_dir / "analysis.yaml"), cfg.allowed_environments)
-    placement = PlacementSettings(_yaml(settings.config_dir / "placement.yaml"))
+    analysis = AnalysisSettings(_yaml(config_dir / "analysis.yaml"), cfg.allowed_environments)
+    placement = PlacementSettings(_yaml(config_dir / "placement.yaml"))
 
     def nodes_for(st: ClusterState, client: KubeClient) -> NodeCache:
         """The nodes of every connected cluster, for its allocatable (#302): a cluster without the grant answers 403, which
         is the node part's `forbidden` state, and the commitment against a simulated size is still known."""
         return NodeCache(client, capacity_settings.count_taints)
 
-    policies = load_policies(settings.config_dir / "clusters.yaml", cfg.allowed_environments, cfg.cluster_tokens)
+    policies = load_policies(config_dir / "clusters.yaml", cfg.allowed_environments, cfg.cluster_tokens)
     if import_source is None:
         if settings.imports_dir:
             import_source = DirImportSource(settings.imports_dir)
@@ -170,7 +204,7 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
     # CMAPI_CA_BUNDLE is Keycloak's trust (and Git's default) and no longer a cluster's.
     registry = ClusterRegistry(policies, import_source, trusted_ca_file=settings.trusted_ca_file,
                                insecure_environments=cfg.cluster_tls.insecure_environments,
-                               start_caches=start_registry, reports_factory=reports_for,
+                               start_caches=start_registry, reports_factory=reports_for, reports_changed=reports_changed,
                                # Only the API reads allocatable (GET /api/v1/capacity): the worker opens no Node watch.
                                nodes_factory=nodes_for if settings.component == "api" else None,
                                # With live usage, each import check names a missing grant of the reader's for it (#724).
@@ -190,11 +224,8 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
                         username=g.get("username"), commit_email=g.get("commitEmail"), host_checks=bool(g.get("hostChecks", True)),
                         post_status=bool(g.get("postStatus", False)), ci_workflow=g.get("ciWorkflow"),
                         size_limit=settings.git_workdir_limit_bytes)
-    validator = CliValidator(settings.policies_dir, schema_location=os.environ.get("CMAPI_KUBECONFORM_SCHEMAS") or None,
-                             kubernetes_version=os.environ.get("CMAPI_KUBERNETES_VERSION") or None,
-                             policy=cfg.policy, environments=cfg.allowed_environments, bundle=bundle,
-                             slots=ValidatorSlots(settings.validator_concurrency, settings.validator_queue,
-                                                  settings.validator_wait_seconds, on_wait=VALIDATOR_WAIT.observe))
+    validator = _validator(settings, cfg, bundle, ValidatorSlots(settings.validator_concurrency, settings.validator_queue,
+                                                                 settings.validator_wait_seconds, on_wait=VALIDATOR_WAIT.observe))
     for env, mode in cfg.policy.modes(cfg.allowed_environments).items():
         POLICY_MODE.labels(env, mode).set(1)
     capacity = SimulatedCapacity(registry, capacity_settings, db)   # db: the holds of open requests (#62)
@@ -208,19 +239,53 @@ def build_context(settings: Settings, *, start_registry: bool = True, import_sou
                                                            settings.directory_client_secret,
                                                            _http_for_directory(settings.verify)),
                                     ttl_seconds=int(ident.get("cacheSeconds", 900)))
-    integrations = _yaml(settings.config_dir / "integrations.yaml")
-    ctx = AppContext(settings=settings, cfg=cfg, db=db, auth=auth, registry=registry, git=git,
-                     pipeline=None, directory=directory,  # type: ignore[arg-type]
+    integrations = _yaml(config_dir / "integrations.yaml")
+    reserved = (inst.get("namespaces") or {}).get("reservedPatterns") or []
+    pipeline = Pipeline(cfg, registry, git, validator, capacity, directory, reserved,
+                        auto_paused=lambda session=None: ctx.auto_paused(session), usage=usage)
+    ctx = AppContext(settings=settings, rules=Rules(cfg, pipeline, policy_bundle), db=db, auth=auth, registry=registry, git=git,
+                     directory=directory,
                      lister=Lister(settings.cursor_key.encode() or b"unset-cursor-key",
                                    Sorts({"used": lambda r: r["used"], "severity": lambda r: severity(r["used"], r.get("verdict")),
                                           "newest": lambda r: r.get("_created", 0.0),
                                           # GET .../analysis/namespaces (#27): risk 3, waste 2, info 1, ok 0, high first
                                           "worst": lambda r: r.get("_worst", 0)})),
                      delivery=DeliveryConfig.from_integrations(integrations), integrations=integrations,
-                     capacity_cfg=capacity_cfg, capacity=capacity_settings, issuer=issuer, audience=audience, bundle=policy_bundle,
-                     limiter=RateLimiter(limits=dict(cfg.rate_limits)), usage=usage, analysis=analysis,
+                     capacity_cfg=capacity_cfg, capacity=capacity_settings, issuer=issuer, audience=audience,
+                     limiter=RateLimiter(limits=dict(cfg.rate_limits)),
+                     webhook_limiter=RateLimiter(limits=dict(cfg.rate_limits)), usage=usage, analysis=analysis,
                      placement=placement, operations=Operations.from_integrations(integrations))
-    reserved = (inst.get("namespaces") or {}).get("reservedPatterns") or []
-    ctx.pipeline = Pipeline(cfg, registry, git, validator, capacity, directory, reserved, auto_paused=ctx.auto_paused,
-                            usage=usage)
+    running.append(ctx)
     return ctx
+
+
+def _render(cfg: InstanceConfig) -> dict[str, str]:
+    """The Kyverno bundle from this instance's own configuration (#212)."""
+    return render_bundle(cfg.tiers, cfg.metadata, cfg.policy, cfg.allowed_environments, cfg.name, cfg.adoption.label,
+                         cfg.adoption.value)
+
+
+def _validator(settings: Settings, cfg: InstanceConfig, bundle: dict[str, str], slots: Any) -> Any:
+    return CliValidator(settings.policies_dir, schema_location=os.environ.get("CMAPI_KUBECONFORM_SCHEMAS") or None,
+                        kubernetes_version=os.environ.get("CMAPI_KUBERNETES_VERSION") or None,
+                        policy=cfg.policy, environments=cfg.allowed_environments, bundle=bundle, slots=slots)
+
+
+def build_rules(ctx: AppContext, config_dir: Path) -> Rules:
+    """core/reload.py's swap: load every file and check it as the start does, then put the new rules in place of the running
+    ones. Raises ConfigError and changes nothing when a file is not valid. Only the files that core/reload.py reloads may
+    differ from the start's (it refuses the others first), so what instance.yaml configures (the Git host, the sign-in, the
+    policy engine, the clusters) is the start's and is kept.
+
+    The pipeline, validator and bundle are built before publishing one Rules reference. The cached request dependency
+    keeps that generation through authorization and submission. The validator's slots are the running
+    ones, so its bound per pod holds across a reload (#708)."""
+    settings = ctx.settings
+    cfg = load_instance(config_dir, config_dir / "metadata-keys.yaml")          # ConfigError: nothing replaced
+    bundle = _render(cfg)
+    old = ctx.pipeline
+    validator = _validator(settings, cfg, bundle, getattr(old.validator, "slots", None))
+    pipeline = Pipeline(cfg, old.registry, old.git, validator, old.capacity, old.directory, old.reserved,
+                        auto_paused=ctx.auto_paused, usage=old.usage)
+    policy_bundle = PolicyBundle(bundle, policies_dir=settings.policies_dir)
+    return Rules(cfg, pipeline, policy_bundle)
