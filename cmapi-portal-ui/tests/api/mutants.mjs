@@ -370,7 +370,10 @@ const MUTANTS = [
   ["SA-24 Issue token where plugins.yaml turns sa-tokens off", "src/portal/ServiceAccountsCard.tsx", `!!tokens?.enabled && !tokens.disabledEnvironments.includes(env)`, `true`, "portal", "23-P"],
   ["SA-23 the portal's own checks are skipped", "src/portal/ServiceAccountsCard.tsx", `if (local.length) { setChecked(null); return; }`, ``, "portal", "23-C"],
   ["SA-23 Submit is on before a check", "src/portal/ServiceAccountsCard.tsx", `confirm: { label: "Submit request", danger: false, locked: !planOk,`, `confirm: { label: "Submit request", danger: false, locked: false,`, "portal", "23-C"],
-  ["SA-23 Submit stays on after a change", "src/portal/ServiceAccountsCard.tsx", `const isOfForm = checked !== null && JSON.stringify(checked) === fingerprint;`, `const isOfForm = checked !== null || plan.state === "ok";`, "portal", "23-C"],
+  // Two guards turn Submit off after a change: an edit forgets the checked write, and a plan counts only for the write it checked.
+  // A mutant of the second alone is equivalent on every path a person takes (run 1: it survived), so this one breaks the first.
+  ["SA-23 a change keeps the last check", "src/portal/ServiceAccountsCard.tsx", `(v: T) => { set(v); setChecked(null); setAsked(false); setSubmitted(null); };`, `(v: T) => { set(v); setAsked(false); setSubmitted(null); };`, "portal", "23-C"],
+  ["SA-23 Check runs before the governed keys load", "src/portal/ServiceAccountsCard.tsx", `if (act.key === "create" && rules.state !== "ok") return;`, ``, "portal", "23-C"],
   ["SA-23 a new Idempotency-Key for each submit", "src/portal/ServiceAccountsCard.tsx", `if (held.current?.write !== fingerprint) held.current =`, `held.current =`, "portal", "23-R"],
   ["SA-23 a refusal hides its errors (the allowlist)", "src/portal/ServiceAccountsCard.tsx", `const errorsText = (errors: ProblemItem[]): string => (errors.length ?`, `const errorsText = (errors: ProblemItem[]): string => (false ?`, "portal", "23-G"],
   ["SA-23 admin's risk is not said", "src/portal/ServiceAccountsCard.tsx", `admin ? check("warn", "admin: its risk", ADMIN_RISK) :`, `false ? check("warn", "admin: its risk", ADMIN_RISK) :`, "portal", "23-G"],

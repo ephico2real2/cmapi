@@ -3258,9 +3258,23 @@ try {
     await saOpen(page);
     const create = saCard(page).getByRole("button", { name: "Create service account" });
     assert.equal(await create.getAttribute("aria-expanded"), "false");
+    // Check waits for the instance's governed keys: a create checked before they load would send a body without them.
+    const rulesHeld = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === "/api/v1/metadata-keys", until: rulesHeld.promise };
     await create.click();
-    assert.equal(await create.getAttribute("aria-expanded"), "true");
     assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-name", "the focus starts in Name");
+    await saPanel(page).getByRole("status").filter({ hasText: "Loading the form…" }).waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0, "no check before the rules load");
+    api.state.hold = null;
+    rulesHeld.resolve();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("");
+    await page.locator("#sa-name").focus();
+    assert.equal(await create.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-name", "Name has the focus");
     const submit = saPanel(page).getByRole("button", { name: "Submit request" });
     const status = saPanel(page).locator("#sa-act-status");
     assert.equal(await ariaDisabled(submit), "true");
@@ -3603,7 +3617,8 @@ try {
     await saMenu(page, deployer, "Issue token");
     await saTok(page).getByRole("button", { name: "Issue token" }).click();
     await saTok(page).getByText("422 token-issuer-not-bound · no token issued").waitFor();
-    assert.match(await saTok(page).innerText(), /does not list .* for the token issuer yet \(annotation cmapi\.net\/token-serviceaccounts\): the namespace's next change delivers the list/);
+    // The alert itself says the API's words (the problem's body below it says them too, so the panel's text alone proves nothing).
+    assert.match(await saTok(page).locator(".pf-v6-c-alert.pf-m-danger").innerText(), /does not list .* for the token issuer yet \(annotation cmapi\.net\/token-serviceaccounts\): the namespace's next change delivers the list/);
     await saTok(page).getByRole("button", { name: "Close" }).click();
     api.state.tokenMode = "unavailable";
     await saMenu(page, deployer, "Issue token");

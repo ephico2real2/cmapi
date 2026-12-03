@@ -320,6 +320,8 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
   const errorOf = (field: string) => (asked ? local.find((l) => l.field === field)?.text : undefined);
 
   const onCheck = () => {
+    // A create needs the instance's governed keys first: a check before they load would send a body without them.
+    if (act.key === "create" && rules.state !== "ok") return;
     setAsked(true);
     setSubmitted(null);
     if (local.length) { setChecked(null); return; }
