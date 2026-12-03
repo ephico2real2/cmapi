@@ -109,11 +109,13 @@ class KindLib(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
             self.assertTrue(deleted.exists(), done.stdout + done.stderr)
 
-    def test_kind_up_uses_the_archived_images_by_their_local_digests(self):
-        done = self.bash("""
+    # The stubs of a kind node for kind_up with CMAPI_KIND_IMAGE_DIR. $2 is the provider (empty: none named), $3 how many
+    # times the CRI does not know a new name yet. Every command run in the node is written to $T/node.
+    ARCHIVES = """
             NAME=cmapi-restore
             CMAPI_KIND_IMAGE_DIR="$T/download dir"
-            KIND_EXPERIMENTAL_PROVIDER=docker
+            if [ -n "$2" ]; then KIND_EXPERIMENTAL_PROVIDER=$2; else unset KIND_EXPERIMENTAL_PROVIDER; fi
+            unknown=$3
             repo=ghcr.io/ephico2real2
             IMAGE=$repo/cmapi:pr-abc
             PORTAL_IMAGE=$repo/cmapi-portal:pr-abc
@@ -127,21 +129,50 @@ class KindLib(unittest.TestCase):
             }
             k() { echo "kind-$NAME"; }
             fetch() { :; }
-            docker() {
+            sleep() { :; }
+            node() {
                 [[ $1 == exec && $2 == "$NAME-control-plane" ]] || return 1
                 shift 2
+                echo "$*" >>"$T/node"
                 case "$*" in
-                    'ctr -n k8s.io images ls') printf '%s manifest %s\n' "$repo/cmapi:pr-abc" "$a" "$repo/cmapi-portal:pr-abc" "$b";;
-                    "ctr -n k8s.io images tag --force $repo/cmapi:pr-abc $repo/cmapi@$a"|"crictl inspecti $repo/cmapi@$a") ;;
-                    "ctr -n k8s.io images tag --force $repo/cmapi-portal:pr-abc $repo/cmapi-portal@$b"|"crictl inspecti $repo/cmapi-portal@$b") ;;
+                    'ctr -n k8s.io images ls') printf 'REF TYPE DIGEST SIZE PLATFORMS LABELS\n'
+                        printf '%s application/vnd.oci.image.manifest.v1+json %s 100.0 MiB linux/amd64 -\n' "$repo/cmapi:pr-abc" "$a" "$repo/cmapi-portal:pr-abc" "$b";;
+                    "ctr -n k8s.io images tag --force $repo/cmapi:pr-abc $repo/cmapi@$a") ;;
+                    "ctr -n k8s.io images tag --force $repo/cmapi-portal:pr-abc $repo/cmapi-portal@$b") ;;
+                    "crictl inspecti $repo/cmapi@$a"|"crictl inspecti $repo/cmapi-portal@$b")
+                        # Known only once its name was tagged, and after $unknown answers of "no such image".
+                        grep -qxF "ctr -n k8s.io images tag --force ${3%@*}:pr-abc $3" "$T/node" || return 1
+                        [ "$(grep -cxF "$*" "$T/node")" -gt "$unknown" ];;
                     *) return 1;;
                 esac
             }
+            docker() { [ "${KIND_EXPERIMENTAL_PROVIDER:-docker}" = docker ] && node "$@"; }
+            podman() { [ "${KIND_EXPERIMENTAL_PROVIDER:-docker}" = podman ] && node "$@"; }
+    """
+
+    def test_kind_up_uses_the_archived_images_by_their_local_digests(self):
+        for provider in ("", "docker", "podman"):
+            with self.subTest(provider=provider):
+                done = self.bash(self.ARCHIVES + """
             kind_up
             [[ $IMAGE == "$repo/cmapi@$a" && $PORTAL_IMAGE == "$repo/cmapi-portal@$b" ]]
             [[ $(cat "$T/loaded") == "$(printf '%s/%s.tar\n' "$CMAPI_KIND_IMAGE_DIR" cmapi "$CMAPI_KIND_IMAGE_DIR" cmapi-portal)" ]]
-        """)
+            # Each digest name is tagged in the node, then asked of the CRI: without both, the kubelet would pull it from GHCR.
+            for ref in "cmapi:pr-abc $repo/cmapi@$a" "cmapi-portal:pr-abc $repo/cmapi-portal@$b"; do
+                grep -qxF "ctr -n k8s.io images tag --force $repo/${ref% *} ${ref#* }" "$T/node"
+                grep -qxF "crictl inspecti ${ref#* }" "$T/node"
+            done
+                """, provider, "0")
+                self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_kind_up_waits_for_the_cri_to_learn_the_digest_name(self):
+        done = self.bash(self.ARCHIVES + 'kind_up\n[[ $IMAGE == "$repo/cmapi@$a" && $PORTAL_IMAGE == "$repo/cmapi-portal@$b" ]]', "docker", "2")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_kind_up_stops_when_the_cri_never_resolves_the_digest_name(self):
+        done = self.bash(self.ARCHIVES + 'kind_up', "docker", "99")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("does not resolve ghcr.io/ephico2real2/cmapi@sha256:" + "a" * 64, done.stderr)
 
     def answers(self, status: str) -> int:
         return self.bash('status=$2\nsleep() { :; }\n'

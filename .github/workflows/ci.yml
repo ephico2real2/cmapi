@@ -578,9 +578,11 @@ jobs:
     # One Helm chart per component under helm/ (#28; helm/README.md): helm lint, the charts against the plain manifests object by
     # object (helm/tests/compare-plain.py), kubeconform on every site and profile, and on kind the five charts installed as two
     # instances, then a database backed up, destroyed and restored (deploy/tests/restore-test.sh).
-    needs: images-pr
-    # On push the PR build is skipped. On a PR require both image exports to succeed.
-    if: "!cancelled() && (github.event_name == 'push' || needs.images-pr.result == 'success')"
+    needs: [images-pr, images]
+    # A pull request requires its two image exports. A push to main waits for the images job and installs that commit's own
+    # images, so the configuration and the code under test are one commit on both paths (#926). Where the images job does
+    # not run (a push to a fork's main), it is skipped and the lookup below falls back to the history.
+    if: "!cancelled() && ((github.event_name == 'push' && (needs.images.result == 'success' || needs.images.result == 'skipped')) || needs.images-pr.result == 'success')"
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -647,11 +649,15 @@ jobs:
           echo "IMAGE=ghcr.io/ephico2real2/cmapi:pr-$COMMIT" >>"$GITHUB_ENV"
           echo "PORTAL_IMAGE=ghcr.io/ephico2real2/cmapi-portal:pr-$COMMIT" >>"$GITHUB_ENV"
           echo "CMAPI_KIND_IMAGE_DIR=$RUNNER_TEMP/pr-images" >>"$GITHUB_ENV"
-      - name: The images, by digest, of the newest main commit that has both
+      - name: The images, by digest, of this commit on GHCR
         if: github.event_name == 'push'
+        env:
+          BUILT: ${{ needs.images.result }}
         run: |
-          # HEAD^1 is the base branch on a pull request's merge commit, and the commit before this one on a push to main.
-          python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n 40 HEAD^1) | tee -a "$GITHUB_ENV"
+          # After the images job, this commit alone: a missing image fails the step, no older one stands in. Where that job
+          # was skipped, the newest commit of the first-parent history that has both.
+          if [ "$BUILT" = success ]; then count=1; else count=40; fi
+          python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n "$count" HEAD) | tee -a "$GITHUB_ENV"
       - name: The charts on kind, two instances
         env:
           CMAPI_KIND_NAME: cmapi-charts

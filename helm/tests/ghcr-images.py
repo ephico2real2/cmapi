@@ -4,7 +4,8 @@
     ghcr-images.py <commit> [<commit> ...]        (newest first, as `git log --format=%h --abbrev=10` lists them)
 
 The images job pushes ghcr.io/ephico2real2/cmapi and cmapi-portal from each main commit, tagged sha-<10-hex commit>.
-On push, the current commit's images may still be building, so charts takes the newest prior commit that has both.
+On push, charts runs after that job and gives this script the pushed commit alone. Where that job is skipped (a fork),
+charts gives the first-parent history, and this script takes the newest commit that has both.
 This script asks the registry with an anonymous pull token (the packages are public) and prints three lines,
 COMMIT=, IMAGE= and PORTAL_IMAGE=, for $GITHUB_ENV. The digest is the registry's own Docker-Content-Digest of the tag. Exit 1
 when no commit given has both images.

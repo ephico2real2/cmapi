@@ -71,7 +71,8 @@ for entry in matrix:
           f"images-pr: {name} is exported locally with the tested commit tag")
 upload = next(s for s in pr_steps if s.get("uses", "").startswith("actions/upload-artifact@"))
 check(all(pr_steps.index(build) < pr_steps.index(upload) for build in pr_builds)
-      and set(upload["with"]["path"].splitlines()) == set(archive_paths),
+      and set(upload["with"]["path"].splitlines()) == set(archive_paths)
+      and upload["with"].get("if-no-files-found") == "error" and "if" not in upload and "continue-on-error" not in upload,
       "images-pr uploads both Docker archives together after both builds")
 bw = build_step(isteps).get("with", {})
 check(bw.get("outputs") == "type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true"
@@ -253,27 +254,34 @@ for path, runtime_user, paths, more, wrote in (
 for name in ("charts", "sdk"):
     shell = ((ci["jobs"][name].get("defaults") or {}).get("run") or {}).get("shell")
     check(shell == "bash", f"{name}: the shell is named, so each step runs with pipefail (with none named it is bash -e): {shell}")
-# #926: the push can run with its PR-only dependency skipped. A PR requires that build to succeed.
+# #926: on each event one of the two image jobs is skipped. A PR requires its build to succeed; a push requires the published
+# images, or their job skipped (a fork).
 chart_job = ci["jobs"]["charts"]
 chart_steps = chart_job["steps"]
-check(chart_job.get("needs") == "images-pr"
-      and chart_job.get("if") == "!cancelled() && (github.event_name == 'push' || needs.images-pr.result == 'success')",
-      "charts waits for the PR build on pull requests and runs on pushes")
+check(chart_job.get("needs") == ["images-pr", "images"]
+      and chart_job.get("if") == "!cancelled() && ((github.event_name == 'push' && (needs.images.result == 'success' || "
+                                 "needs.images.result == 'skipped')) || needs.images-pr.result == 'success')",
+      "charts waits for the PR build on pull requests and for the published images on pushes")
 download = next(s for s in chart_steps if s.get("uses", "").startswith("actions/download-artifact@"))
 select = next(s for s in chart_steps if "CMAPI_KIND_IMAGE_DIR=" in s.get("run", ""))
 pr_event = "github.event_name == 'pull_request'"
-check(download.get("if") == select.get("if") == pr_event and download["with"]["name"] == upload["with"]["name"]
-      and download["with"]["path"] == "${{ runner.temp }}/pr-images"
+# The whole of each step, not a part of it: download-artifact with a run-id, a repository or a github-token reads another run's
+# artifact, and a line added to the selection can name another image or unset the archive directory.
+check(download.get("if") == select.get("if") == pr_event
+      and download["with"] == {"name": upload["with"]["name"], "path": "${{ runner.temp }}/pr-images"}
       and pr.get("outputs", {}).get("commit") == "${{ steps.meta.outputs.commit }}"
-      and select.get("env", {}).get("COMMIT") == "${{ needs.images-pr.outputs.commit }}"
-      and all(f'echo "{line}" >>"$GITHUB_ENV"' in select["run"] for line in
+      and select.get("env") == {"COMMIT": "${{ needs.images-pr.outputs.commit }}"}
+      and sorted(select["run"].splitlines()) == sorted(f'echo "{line}" >>"$GITHUB_ENV"' for line in
               ("CMAPI_KIND_IMAGE_DIR=$RUNNER_TEMP/pr-images", "COMMIT=$COMMIT", "IMAGE=ghcr.io/ephico2real2/cmapi:pr-$COMMIT",
                "PORTAL_IMAGE=ghcr.io/ephico2real2/cmapi-portal:pr-$COMMIT")),
-      "charts selects the downloaded archives and their commit tags only on a PR")
+      "charts selects the downloaded archives and their commit tags only on a PR, and nothing else")
 lookup = [s for s in chart_steps if "ghcr-images.py" in s.get("run", "")]
+lookup_run = [line.strip() for line in lookup[0]["run"].splitlines() if not line.strip().startswith("#")] if lookup else []
 check(len(lookup) == 1 and lookup[0].get("if") == "github.event_name == 'push'"
-      and 'python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n 40 HEAD^1) | tee -a "$GITHUB_ENV"' in lookup[0]["run"],
-      "pushes select the GHCR digests from main history")
+      and lookup[0].get("env") == {"BUILT": "${{ needs.images.result }}"}
+      and lookup_run == ['if [ "$BUILT" = success ]; then count=1; else count=40; fi',
+                         'python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n "$count" HEAD) | tee -a "$GITHUB_ENV"'],
+      "a push installs the images of its own commit once they are published, and of the history only where they are not built")
 for script in ("helm/tests/kind-charts.sh", "deploy/tests/restore-test.sh"):
     run = next(s for s in chart_steps if s.get("run", "").startswith(script))
     check("if" not in run and run["run"] == f'{script} "$IMAGE" "$PORTAL_IMAGE" "$COMMIT"'

@@ -51,8 +51,13 @@ load_pr_image() {
   [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "ERROR: no manifest digest for $tag in $NAME" >&2; return 1; }
   ref="${tag%:*}@$digest"
   "${node[@]}" ctr -n k8s.io images tag --force "$tag" "$ref" >&2 || return 1
-  "${node[@]}" crictl inspecti "$ref" >/dev/null || return 1
-  echo "$ref"
+  # containerd's CRI plugin adds the name when it handles the ImageCreate event, after ctr has returned
+  # (internal/cri/server/events.go): ask until it answers, 10 times, 1 s apart.
+  for _ in 1 2 3 4 5 6 7 8 9 10; do
+    if "${node[@]}" crictl inspecti "$ref" >/dev/null 2>&1; then echo "$ref"; return 0; fi
+    sleep 1
+  done
+  echo "ERROR: the CRI of $NAME does not resolve $ref" >&2; return 1
 }
 
 kind_up() {
