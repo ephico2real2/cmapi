@@ -25,7 +25,7 @@ from fastapi import Depends, Query
 
 from cmapi import __version__
 from cmapi.core.clients.kube import WatchCache
-from cmapi.core.clients.policyreports import LISTED, VERDICTS, LivePolicy, Snapshot
+from cmapi.core.clients.policyreports import LISTED, VERDICTS, LivePolicy
 from cmapi.core.context import AppContext
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
@@ -107,7 +107,7 @@ def bundle(cluster_id: ClusterFilter = None, env: EnvFilter = None,
                 continue
             if (cluster_id or st.cluster_id) != st.cluster_id or (env or cenv) != cenv:
                 continue
-            view, rows, counts, live = _cluster(c, st, cenv, None, nullable_totals=True)
+            view, rows, counts, live = _cluster(c, st, cenv, None, bundle_inventory=True)
             clusters.append(view)
             if c.cfg.policy.mode_for(cenv) == "off":
                 continue
@@ -134,7 +134,7 @@ def bundle(cluster_id: ClusterFilter = None, env: EnvFilter = None,
             cenv = st.environment
             if cenv is not None and c.cfg.roles.allowed(who, "objects:read", cenv) \
                     and (cluster_id or st.cluster_id) == st.cluster_id and (env or cenv) == cenv:
-                clusters.append(_cluster(c, st, cenv, None, nullable_totals=True)[0])
+                clusters.append(_cluster(c, st, cenv, None, bundle_inventory=True)[0])
     out = []
     for name in sorted(policies):
         p = policies[name]
@@ -174,10 +174,9 @@ def hash_state(state: str, rendered: str | None, live: str | None, git: str | No
     return "drift"
 
 
-def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str, *,
+def _bundle_view(bundle: Mapping[str, BundlePolicy], live: Mapping[str, LivePolicy] | None, mode: str, *,
                  nullable_totals: bool) -> tuple[dict[str, Any] | None, list[str], bool]:
     """(the bundle on the cluster against the render, the live validationActions, drift)."""
-    live = snap.policies
     if live is None:
         return None, [], False
     on = sorted(n for n in bundle if n in live)
@@ -196,7 +195,7 @@ def _bundle_view(bundle: Mapping[str, BundlePolicy], snap: Snapshot, mode: str, 
 
 
 def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None, *,
-             nullable_totals: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, int]], Mapping[str, LivePolicy] | None]:
+             bundle_inventory: bool = False) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, dict[str, int]], Mapping[str, LivePolicy] | None]:
     """One cluster's view, its listed rows, the counts of each policy that runs on it (following `namespace`), and the
     policies on the cluster from the same read of its cache (None when they are not read); no policy has counts from a
     cluster whose state leaves them unknown."""
@@ -238,13 +237,18 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None, *
         # Which namespaces cmapi manages is not known yet: every result would read as unmanaged.
         return unknown("loading", "the namespaces are being listed")
 
-    if snap.policies is None:
-        return unknown("loading", "the cluster policies have not been observed")
-    managed, live = _managed(cache), snap.policies
+    live = snap.policies
+    if live is None:
+        if snap.policies_served is not False:
+            return unknown("loading", "the cluster policies have not been observed")
+        # Discovery establishes an empty bundle inventory. Results compare only a successful policy list.
+        if bundle_inventory:
+            live = {}
+    managed = _managed(cache)
     counts, hidden = _empty(), {"unmanaged": 0, "otherPolicies": 0, "stale": 0}
     # A policy of the bundle that runs on this cluster has known counts here, zero until a result says otherwise; one that
     # is not on the cluster has none, so the caller never reads a zero for it from this cluster.
-    per_policy: dict[str, dict[str, int]] = {n: _empty() for n in bundle if n in live}
+    per_policy: dict[str, dict[str, int]] = {n: _empty() for n in bundle if live is None or n in live}
     rows: list[dict[str, Any]] = []
     for rep in snap.reports:
         in_scope = rep.namespace is not None and rep.namespace in managed
@@ -253,7 +257,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None, *
                 hidden["unmanaged"] += n
             elif policy not in bundle:
                 hidden["otherPolicies"] += n
-            elif policy not in live:
+            elif live is not None and policy not in live:
                 hidden["stale"] += n
             else:
                 counts[verdict] += n
@@ -263,14 +267,14 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None, *
             continue
         api_version, kind, name = rep.resource
         for row in rep.rows:
-            if row.policy not in live:
+            if live is not None and row.policy not in live:
                 continue
             check = bundle[row.policy].check
             rows.append({"clusterId": st.cluster_id, "env": env, "mode": mode, "namespace": rep.namespace,
                          "resource": {"apiVersion": api_version, "kind": kind, "name": name}, "policy": row.policy,
                          "rule": (check or {}).get("rule") or row.rule, "kyvernoRule": row.rule, "result": row.result,
                          "message": row.message, "process": row.process, "source": row.source, "observedAt": row.at})
-    bundle_view, actions, drift = _bundle_view(bundle, snap, mode, nullable_totals=nullable_totals)
+    bundle_view, actions, drift = _bundle_view(bundle, live, mode, nullable_totals=bundle_inventory)
     view.update(liveActions=actions, asOf=_iso(snap.as_of), bundle=bundle_view, counts=counts, hidden=hidden,
                 dropped=snap.dropped)
     if snap.stale:
@@ -278,7 +282,7 @@ def _cluster(c: AppContext, st: ClusterState, env: str, namespace: str | None, *
     elif snap.dropped:
         view.update(state="capped", stateDetail=f"{snap.dropped} rows past policy.reports.maxResultsPerCluster "
                                                 f"({c.cfg.policy.max_results_per_cluster}) are counted and not listed")
-    elif drift:
+    elif drift and live is not None:
         # The totals, not the lengths of the name lists, which stop at NAMES_MAX.
         b = bundle_view or {}
         differing = sum(1 for n in bundle if n in live and bundle[n].digest and live[n].digest != bundle[n].digest)
