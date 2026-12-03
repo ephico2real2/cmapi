@@ -491,6 +491,7 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert data == {"apiUrl": "https://kubernetes.default.svc", "token": token, "caData": CA, "insecure": "false"}
     calls = (tmp_path / "log").read_text()
     assert "oc apply --server-side -f examples/baseline/cmapi-reader-rbac.yaml" in calls
+    assert "oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml" in calls      # the token issuer (#24)
     # #724: the binding the earlier baseline shipped goes after its replacement is applied, and nothing else is deleted.
     deletes = [line for line in calls.splitlines() if line.startswith("oc delete")]
     assert deletes == ["oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"]
@@ -574,6 +575,7 @@ def test_each_rule_of_the_policy_is_really_a_rule():
     exprs = [v["expression"] for v in _vap()["validations"]]
     joined = " ".join(exprs)
     assert "true ||" not in joined
+    assert 'object.roleRef.name == "cmapi-issuer"' in joined and 's.name == "cmapi-issuer"' in joined  # the issuer alone (#24)
     assert 'object.roleRef.name == "cmapi-token-issuer"' in joined and 's.namespace == "cmapi-system"' in joined
     assert "variables.newLabels.all(k" in joined and "!k.matches(variables.reservedKey)" in joined
 

@@ -9,6 +9,10 @@ and `ghcr.io/ephico2real2/cmapi-portal@sha256:DIGEST` for the front door), and t
 `CMAPI_PORTAL_CONFIG_CHECKSUM`, in the front door's). A copy with any of them left in fails the render. Argo CD reads the rendered copy as a recursive directory (the deployment design, `docs/reviews/2026-11-05-deployment-design.md`);
 the `argocd.argoproj.io/sync-wave` annotations order it there and mean nothing to `kubectl`.
 
+The charts under [`helm/`](../../helm/README.md), one per component (#28), follow these files: `helm/values/<site>.yaml` is
+generated from `environments/<site>/`, and `helm/tests/compare-plain.py` fails when `helm template` and `render.sh` differ in
+any object. A change here is made here first, then in the chart that renders it.
+
 | Folder | What | Applied by |
 |---|---|---|
 | `components/database-cnpg/` | CloudNativePG `Cluster` `cmapi-db` (omit it for an existing PostgreSQL: `docs/12-existing-postgresql.md`) | Argo CD, or a person on kind |

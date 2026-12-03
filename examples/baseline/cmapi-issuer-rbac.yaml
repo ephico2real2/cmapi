@@ -1,0 +1,81 @@
+# Source: docs/02-technical-design-v2.md, "The token issuer" (sa-tokens, #24)
+# Applied to every cluster by the cluster-baseline process, not by cmapi, beside cmapi-reader-rbac.yaml.
+# The issuer is an identity of its own: the reader's token, which every read uses, never mints a workload's token.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: cmapi-issuer, namespace: cmapi-system}
+---
+# What the issuer may mint, whoever holds its token (#24, review finding A). RBAC below can only say "every ServiceAccount of a
+# bound namespace"; this policy narrows the issuer to the ServiceAccounts that the namespace's folder in Git declares, which
+# cmapi renders, sorted and comma-separated, into the Namespace's annotation cmapi.net/token-serviceaccounts, and to tokens of
+# at most one day (cmapi's own ceiling, core/cluster_tokens.py MAX_WORKLOAD_TOKEN_SECONDS). It matches the issuer alone: the
+# kubelet's and every other caller's TokenRequests are not evaluated. Its own renewal in cmapi-system is left to the Role
+# cmapi-issuer-renew and the clusterTokens policy (docs/18).
+# In this order on purpose: oc apply creates the objects as listed, so the policy is there before the grant it narrows.
+# A TokenRequest passes validating admission (kubernetes release-1.31, pkg/registry/core/serviceaccount/storage/token.go,
+# "call static validation, then validating admission"), with request.name the ServiceAccount's name.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: cmapi-issuer-declared-only}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [serviceaccounts/token]
+  matchConditions:
+    - name: only-the-issuer
+      expression: request.userInfo.username == "system:serviceaccount:cmapi-system:cmapi-issuer"
+  variables:
+    - name: ownRenewal
+      expression: request.namespace == "cmapi-system" && request.name == "cmapi-issuer"
+    - name: annotations
+      expression: 'has(namespaceObject.metadata.annotations) ? namespaceObject.metadata.annotations : {}'
+    - name: declared
+      expression: >-
+        "cmapi.net/token-serviceaccounts" in variables.annotations
+        && request.name in variables.annotations["cmapi.net/token-serviceaccounts"].split(",")
+  validations:
+    - expression: variables.ownRenewal || variables.declared
+      reason: Forbidden
+      message: cmapi-issuer may only issue a token for a ServiceAccount that the namespace's annotation cmapi.net/token-serviceaccounts lists
+    - expression: variables.ownRenewal || (has(object.spec.expirationSeconds) && object.spec.expirationSeconds <= 86400)
+      reason: Forbidden
+      message: cmapi-issuer may only issue a workload token of at most 86400 seconds
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: cmapi-issuer-declared-only}
+spec:
+  policyName: cmapi-issuer-declared-only
+  validationActions: [Deny]
+---
+# Bound only in the namespaces cmapi manages, by the RoleBinding cmapi-issuer that cmapi renders into each one's folder
+# (token-issuer-rolebinding.yaml). Never bind it cluster-wide: that would let the issuer mint a token for any ServiceAccount,
+# a system one included.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: cmapi-issuer}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    verbs: [create]
+---
+# The issuer renews its own hub import (the worker's token_renew), as the reader does with cmapi-reader-renew.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: cmapi-issuer-renew, namespace: cmapi-system}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts/token]
+    resourceNames: [cmapi-issuer]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cmapi-issuer-renew, namespace: cmapi-system}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cmapi-issuer-renew}
+subjects:
+  - {kind: ServiceAccount, name: cmapi-issuer, namespace: cmapi-system}

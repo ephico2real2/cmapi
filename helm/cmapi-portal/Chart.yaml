@@ -1,0 +1,11 @@
+apiVersion: v2
+name: cmapi-portal
+description: >-
+  The front door of a cmapi instance (#226): nginx in the cmapi-portal image serves the portal at /, the standalone mockup on its
+  own host, and proxies the API's paths to the API pods, on one origin. Its Service, Deployment, ConfigMap cmapi-portal-config,
+  the NetworkPolicy that admits only the router, and on OpenShift its two Routes.
+type: application
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/ephico2real2/cmapi
+sources: [https://github.com/ephico2real2/cmapi/tree/main/deploy/manifests/components/portal]

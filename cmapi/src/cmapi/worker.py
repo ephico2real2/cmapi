@@ -146,6 +146,16 @@ class Worker:
                 self._record_failure(job_id, kind, request_id, attempts, generation, err)
             except LeaseLost as lost:                                 # a stale worker records no failure either
                 log.warning("lease_lost", job=job_id, kind=kind, request_id=request_id, worker=self.worker_id, detail=str(lost)[:200])
+            except Exception as record_error:
+                detail = f"{type(record_error).__name__}: {record_error}"
+                log.error("job_failure_recording_failed", job=job_id, kind=kind, error=detail[:300])
+                delay = BACKOFF[min(attempts, len(BACKOFF)) - 1]
+                # Recording rolled back. Release only this claim, even if another worker has since reclaimed it.
+                with self.ctx.db.session() as s:
+                    s.execute(update(JobRow).where(JobRow.job_id == job_id, JobRow.locked_by == self.worker_id,
+                                                   JobRow.lease_generation == generation, JobRow.done_at.is_(None))
+                              .values(locked_until=None, run_after=utcnow() + timedelta(seconds=delay),
+                                      last_error=f"{err}; failure recording: {detail}"[:2000]))
         finally:
             finished.set()
         return True
@@ -160,7 +170,7 @@ class Worker:
                 if kind == STEP_JOB:
                     job_gave_up(self.ctx, s, job.payload or {}, err)    # the step's row ends Error, and its run with it (#26)
                 if request_id and kind not in RECURRING:
-                    row = repo.get(request_id)
+                    row = repo.get_for_update(request_id)
                     repo.event(row, "error", "worker", err[:300])
                     why = f"{kind} failed after {attempts} attempts: {err[:120]}"
                     # Once an apply started, the cluster may be ahead of main; once a merge was sent, main may hold the change
@@ -195,7 +205,7 @@ class Worker:
             else:
                 jobs.retry(job, err, BACKOFF[min(attempts, len(BACKOFF)) - 1])
                 if request_id:
-                    repo.event(repo.get(request_id), "error", "worker", f"{kind}: {err[:200]}; retrying")
+                    repo.event(repo.get_for_update(request_id), "error", "worker", f"{kind}: {err[:200]}; retrying")
 
     def loop(self) -> None:
         last_gauges = 0.0

@@ -1,0 +1,10 @@
+apiVersion: v2
+name: cmapi-worker
+description: >-
+  The cmapi worker: its ServiceAccount, its metrics Service, its grant to patch existing cluster imports, and the Deployment
+  (migrations as an initContainer). Needs cmapi-instance, installed first with the same values file.
+type: application
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/ephico2real2/cmapi
+sources: [https://github.com/ephico2real2/cmapi/tree/main/deploy/manifests/components/cmapi]

@@ -1,0 +1,35 @@
+# The nonprod instance's profile (rnd, dev): replicas, disruption budgets, database size and backups. Layer it over the site's
+# file, which holds the configuration: -f helm/values/<site>.yaml -f helm/values/nonprod.yaml (helm/README.md). Every chart reads
+# only its own keys, so all five take the same two files.
+#
+# Sizes are the plain manifests' requests and limits; the load test (#92) is what measures them.
+api:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+worker:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+portal:
+  replicas: 2
+  podDisruptionBudget: {enabled: true}
+database:
+  # One instance: nonprod's recovery is the restore (docs/22-backup-and-restore.md), within docs/01's hour.
+  instances: 1
+  storage: {size: 5Gi}
+  parameters:
+    # Pools of 5 plus 5 overflow: 2 api and 2 worker pods, and one surge pod each during a rollout, is 60; room for the migrate
+    # containers and an operator's session.
+    max_connections: "80"
+    shared_buffers: 64MB
+  backup:
+    enabled: true
+    # Each instance its own bucket, so one instance's credential reaches no other's backups. The Secret cmapi-backup-s3
+    # (ACCESS_KEY_ID, ACCESS_SECRET_KEY) is the site's to write. A site on S3-compatible storage adds endpointURL (and endpointCA).
+    objectStore:
+      destinationPath: s3://cmapi-backups-nonprod/
+      s3Credentials:
+        accessKeyId: {name: cmapi-backup-s3, key: ACCESS_KEY_ID}
+        secretAccessKey: {name: cmapi-backup-s3, key: ACCESS_SECRET_KEY}
+      wal: {compression: gzip}
+      data: {compression: gzip}
+    retentionPolicy: 14d

@@ -15,7 +15,7 @@ roles:
   cmapi-onboarding: {}      # viewer + namespaces:create, requests:cancel. Create only: no change or delete.
                             # A person's role: it makes no one an automation account (#841)
   cmapi-automation: {}      # the bot role: onboarding's permissions, for bots' service accounts only (#841)
-  cmapi-requester: {}       # onboarding + namespaces:write, quotas:write, serviceaccounts:write, grants:write, requests:cancel
+  cmapi-requester: {}       # onboarding + namespaces:write, quotas:write, serviceaccounts:write, serviceaccounts:token, grants:write, requests:cancel
   cmapi-approver: {}        # viewer + requests:approve, requests:reject
   cmapi-operator: {}        # requester + requests:retry, adoption:write, reports:read, operations:run, namespaces:protect
   cmapi-admin: {}           # operator + config:write, clusters:onboard, admin:reload, approvals:pause

@@ -1,0 +1,38 @@
+.......................F..                                               [100%]
+=================================== FAILURES ===================================
+_________ test_swagger_ui_is_served_with_the_settings_of_the_standard __________
+
+bundles = PosixPath('/private/var/folders/fg/jr6hdz6962516sgpfclbrvqw0000gn/T/pytest-of-olasumbo/pytest-4325/test_swagger_ui_is_served_with0/static')
+test_config = PosixPath('/private/var/folders/fg/jr6hdz6962516sgpfclbrvqw0000gn/T/pytest-of-olasumbo/pytest-4325/config0')
+fresh_db = <cmapi.core.db.Database object at 0x10d073d70>
+keys = <conftest.Keys object at 0x10d0c2750>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x11084edb0>
+
+    def test_swagger_ui_is_served_with_the_settings_of_the_standard(bundles, test_config, fresh_db, keys, monkeypatch):
+        """docs/reviews/2026-11-20-issue-479/implementation_plan.md, 3.1: the x- fields and the rule keywords shown, the request
+        time shown, tags open and operations closed, the models one level deep and a model three, and Try it out off until
+        chosen. Each is the documented option of https://swagger.io/docs/open-source-tools/swagger-ui/usage/configuration/."""
+        with build_world(test_config, keys, monkeypatch) as (client, *_):
+            params = swagger_parameters(client.get("/docs").text)
+        expected = {"persistAuthorization": True, "showExtensions": True, "showCommonExtensions": True,
+                    "displayRequestDuration": True, "docExpansion": "list", "defaultModelsExpandDepth": 1,
+                    "defaultModelExpandDepth": 3, "tryItOutEnabled": False,
+                    "requestSnippetsEnabled": True, "requestSnippets": {"defaultExpanded": False}}
+>       assert {k: params.get(k) for k in expected} == expected
+E       AssertionError: assert {'persistAuth...n': True, ...} == {'persistAuth...n': True, ...}
+E         
+E         Omitting 8 identical items, use -vv to show
+E         Differing items:
+E         {'requestSnippetsEnabled': None} != {'requestSnippetsEnabled': True}
+E         {'requestSnippets': None} != {'requestSnippets': {'defaultExpanded': False}}
+E         Use -v to get more diff
+
+tests/service/test_api_docs.py:478: AssertionError
+----------------------------- Captured stdout call -----------------------------
+{"cluster_id": "CRC", "mode": "trusted", "previous": null, "server_name": null, "event": "cluster_tls_mode", "level": "info", "timestamp": "2026-12-02T16:29:26.593098Z"}
+{"instance": "nonprod", "issuer": "https://keycloak.test/realms/cmapi", "audience": "cmapi-nonprod", "version": "0.2.0", "commit": "unknown", "clusters": {"CRC": "connected"}, "plugins": ["namespaces", "tiers", "directory", "quotas", "expiration", "policies", "capacity", "adoption"], "plugins_file": false, "event": "startup", "level": "info", "timestamp": "2026-12-02T16:29:28.543504Z"}
+{"client_ids": ["svc-payments-ci"], "detail": "no entry in identity.clientOwners: no person is refused as the owner of these clients; any other client is named when it first sends onBehalfOf", "event": "client_without_owners", "level": "warning", "timestamp": "2026-12-02T16:29:28.667053Z"}
+{"method": "GET", "route": "/docs", "status": 200, "caller_sub": null, "client": null, "ms": 4.2, "event": "http", "request_id": "8f0fe627685a4870", "level": "info", "timestamp": "2026-12-02T16:29:28.675359Z"}
+=========================== short test summary info ============================
+FAILED tests/service/test_api_docs.py::test_swagger_ui_is_served_with_the_settings_of_the_standard
+1 failed, 25 passed in 162.80s (0:02:42)

@@ -6,7 +6,9 @@
 # api, worker and front door Ready, every database connection (api, worker, both migrate containers) on verify-full TLS and
 # refusing a CA that does not cover the server, /readyz 200, /api/v1/version naming the built commit, directly and through the
 # front door, the mockup on its own host, no restart after the rollout, a changed cmapi-env restarting the api and the worker
-# and a changed cmapi-portal-config the front door, and the secrets cases. Every
+# and a changed cmapi-portal-config the front door, the token issuer's admission policy (#24: the issuer, impersonated, mints for a
+# listed ServiceAccount, is refused an unlisted one and a token over a day, and its own renewal and other callers pass), and the
+# secrets cases. Every
 # kubectl call carries an explicit --kubeconfig (KIND_TEST_KUBECONFIG, default ./.cmapi-test.kubeconfig, git-ignored). KIND_TEST_KEEP=true keeps
 # the cluster; otherwise it is deleted by name at the end. The NetworkPolicies are proved too: an unlabelled pod is refused both
 # 8080 ports. On podman-kind a NetworkPolicy can break DNS; the run then fails, unless KIND_TEST_WITHOUT_NETPOL=true, which
@@ -260,6 +262,51 @@ pod=$(k -n cmapi get pod -l app.kubernetes.io/component=portal -o jsonpath='{.it
 served=$(k -n cmapi exec "$pod" -c portal -- cat /usr/share/nginx/html/portal/config.json)
 case "$served" in *'"displayName": "Non-production (changed)"'*) ;; *) echo "ERROR: $pod serves the old config.json after the change" >&2; exit 1;; esac
 say "replaced: $before; the new pods read CMAPI_LOG_LEVEL=DEBUG, and the front door serves the changed config.json"
+
+# The token issuer's admission policy (#24, the review's finding A): RBAC grants the issuer every ServiceAccount of a namespace
+# that binds it; cmapi-issuer-declared-only holds it to the names the Namespace's cmapi.net/token-serviceaccounts lists, and to
+# a day. Measured as the issuer, by impersonation. No token is printed: each one goes to /dev/null, and only the refusal is read.
+say "the token issuer's policy: a listed ServiceAccount minted, an unlisted one and one over a day refused"
+ISSUER=system:serviceaccount:cmapi-system:cmapi-issuer
+k apply -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {name: cmapi-system}
+YAML
+k apply --server-side -f "$HERE/../examples/baseline/cmapi-issuer-rbac.yaml" >/dev/null
+k apply -f - >/dev/null <<'YAML'
+apiVersion: v1
+kind: Namespace
+metadata: {name: issuer-proof, annotations: {cmapi.net/token-serviceaccounts: listed}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: listed, namespace: issuer-proof}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: unlisted, namespace: issuer-proof}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: cmapi-issuer, namespace: issuer-proof}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cmapi-issuer}
+subjects: [{kind: ServiceAccount, name: cmapi-issuer, namespace: cmapi-system}]
+YAML
+issue() { k create token "$1" -n "$2" --duration="$3" --as="$ISSUER" >/dev/null 2>"$T/issue.err"; }
+refused() { # <what>: the last issue() was refused by the policy, not by anything else
+  grep -q "cmapi-issuer-declared-only" "$T/issue.err" || { echo "ERROR: $1 was refused, but not by cmapi-issuer-declared-only: $(cat "$T/issue.err")" >&2; exit 1; }
+}
+issue listed issuer-proof 1h || { echo "ERROR: the issuer could not mint for a listed ServiceAccount: $(cat "$T/issue.err")" >&2; exit 1; }
+if issue unlisted issuer-proof 1h; then echo "ERROR: the issuer minted for a ServiceAccount its Namespace does not list" >&2; exit 1; fi
+refused "an unlisted ServiceAccount"
+if issue listed issuer-proof 25h; then echo "ERROR: the issuer minted a workload token of more than 86400 seconds" >&2; exit 1; fi
+refused "a token over a day"
+issue cmapi-issuer cmapi-system 48h || { echo "ERROR: the policy refused the issuer's own renewal: $(cat "$T/issue.err")" >&2; exit 1; }
+k create token unlisted -n issuer-proof --duration=1h >/dev/null 2>"$T/issue.err" \
+  || { echo "ERROR: the policy stood in the way of a caller that is not the issuer: $(cat "$T/issue.err")" >&2; exit 1; }
+k delete namespace issuer-proof --wait=false >/dev/null
+say "the issuer: listed minted; unlisted and 25h refused by cmapi-issuer-declared-only; its own renewal and the cluster admin untouched"
 
 say "secrets cases"
 "$HERE/secrets-test.sh" "kubectl --kubeconfig=$KC"
