@@ -681,6 +681,28 @@ The full suites, one at a time: `npm test` in `cmapi-portal-ui/` exit 0 in 1075 
 19.3 s of its 90 s limit, 668 2.0 s; direct 46 of 46; parity 103 states, 16,825 strings, none missing), and `npm test` in
 `tests/portal/` exit 0 in 23 s. Not run on CRC in this change.
 
+## The Service accounts card (#23, #24)
+
+Measured on 2026-12-03 on this Mac, against the built portal (`dist/`), the stand-in issuer and the stand-in API, and the demo
+build against the mockup. The stand-in answers `GET .../serviceaccounts` with each kind of ServiceAccount (`serviceAccountsOf`:
+the platform's three, one made by hand, two of cmapi's with their grants), and the writes as `plugins/serviceaccounts/router.py`
+and `core/access_plan.py` plan them: the dry run, the Idempotency-Key and its replay, `If-Match` on a removal (428, 412), the
+refusals of each write (reserved, existing, Metadata refused, not on the allowlist with the list named, an unsafe Role, a grant
+that exists), the lock (409 change-pending), and the token of `plugins/sa_tokens/router.py` (no key, no dry run,
+`Cache-Control: no-store`, its 422s and 503). Stage: built-mocked. It does not prove the deployed product.
+
+| Check | Command, in `cmapi-portal-ui/` | Result |
+|---|---|---|
+| The list, cell by cell | check "23-L" | one `GET .../serviceaccounts` and no read per ServiceAccount (D1); the six rows in the mockup's words and tones; `other` reads "by hand" (#920); a ✕ only on cmapi's grants; the menu's four items in the mockup's order, in the document's body |
+| The list's states | check "23-S" | "Loading the service accounts…", the empty sentence, a 403 with its detail and no action, a 503 `cluster-unreachable` as an error with Try again (never an empty list), and a 401 renewed once |
+| What is offered | check "23-P" | a viewer: read only, the 403's code, no control; a requester limited to rnd: no card and no call on a dev namespace; a held namespace: no change, Issue token still offered; sa-tokens off in dev: no Issue token, and the foot says why |
+| Create | checks "23-C" and "23-R" | the portal's own checks send nothing; the dry run has no key and no If-Match; Submit `aria-disabled` until a check passes and again after a change; one write for a double click, with the checked body; the four refusals of the dry run with the API's problem; 409 change-pending and a lost answer at submit, one Idempotency-Key throughout |
+| Grants and SCC grants | checks "23-G" and "23-U" | off the allowlist, the allowlist named (D2); admin with its risk and 2 approvals; an unsafe Role; a grant that exists; anyuid with 2 approvals; the bodies `{kind, name}` and `{scc}` |
+| Removals and the delete | checks "23-D" and "23-E" | each plans at once with `If-Match`; the delete in the danger style with no typed name; each confirm with `If-Match` and a key; a 412 reads the list again and plans on the new etag, the stale etag sent once, the same key |
+| The token | checks "24-T", "24-C" and "24-R" | four presets, 1 hour by default (D3); no key and no dry run; the token once, read-only, the focus on the answer; Copy writes it, or says the browser refused (`NotAllowedError`, or no Clipboard API); it is in no storage, address or console line, and gone from the page after Done or another panel; the 422s in the API's words, a 503 with Try again |
+| The keyboard | check "23-K" | Enter opens the menu with the first item focused, arrows move, Escape closes it and gives the focus back, Enter on an item opens its panel with the focus in it |
+| The parity of the demo | `node tests/parity.test.mjs` | 147 states (31 of them the card's walk), 30,057 strings compared: none missing, none that differ, none added; layout at 1440, 820 and 390 px and axe on every tab |
+
 ## What testing found
 
 | Found by | Problem | Fix |
