@@ -2,7 +2,8 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 63 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`. The list of built endpoints is `cmapi/contract/openapi.json`, which has 64 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+origin/main
 
 The map is held to the contract by a test. The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -131,15 +132,16 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 42 operations of `openapi.json`:
+The mockup has no action for these 43 operations of `openapi.json`:
+origin/main
 
 - `GET /api/v1/me`, `GET /api/v1/version`, `GET /api/v1/clusters`
 - `POST /api/v1/clusters/{id}:probe`: recheck a held cluster import (#397); the mockup has no probe action
-- `GET /api/v1/clusters/{cluster_id}/namespaces`, and `GET` and `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`
+- `GET /api/v1/clusters/{cluster_id}/namespaces`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}` and `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`
 - `GET /api/v1/requests/{request_id}/approval-status`
-- `POST /api/v1/requests/{request_id}:cancel`, `:retry` and `:revert`
+- `POST /api/v1/requests/{request_id}:cancel`, `POST /api/v1/requests/{request_id}:retry` and `POST /api/v1/requests/{request_id}:revert`
 - `GET /api/v1/directory/users` and `GET /api/v1/directory/users/{username}`
-- `GET /api/v1/admin/auto-approval`, and `POST /api/v1/admin/auto-approval:pause` and `:resume`
+- `GET /api/v1/admin/auto-approval`, and `POST /api/v1/admin/auto-approval:pause` and `POST /api/v1/admin/auto-approval:resume`
 - `GET /api/v1/admin/git-log`, `GET /api/v1/admin/integrations`, `POST /api/v1/admin/prune:confirm`, `GET /api/v1/admin/plugins`
 - `GET /api/v1/clusters/{cluster_id}/capacity` and `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`: one cluster's stored snapshot, and a run now (#21)
 - `GET /api/v1/clusters/{cluster_id}/adoption/candidates`, `GET /api/v1/clusters/{cluster_id}/adoption/skipped` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: story #26. Main.dc.html has no adoption screen; the portal's Adopt view calls them, from its own mockup, mockup-adopt.html in docs/reviews/2026-11-14-issue-26-adoption/
@@ -147,7 +149,9 @@ The mockup has no action for these 42 operations of `openapi.json`:
 - `POST /api/v1/webhooks/git`: the Git host's webhook (#783). The host calls it, never a person, so no portal action ever will
 - `GET /api/v1/capacity/history`, `GET /api/v1/capacity/forecast`, `POST /api/v1/capacity:check`, `GET /api/v1/capacity/reports` and `GET /api/v1/clusters/{cluster_id}/capacity/history`: capacity over time, the advisory check and the stored rebalance and backtest reports (#27, #29)
 - `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`, `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`, `GET /api/v1/clusters/{cluster_id}/analysis/recommendations` and `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run`: the usage analysis (#27). Main.dc.html shows a namespace's 14-day usage only as the plan's internal read of cmapi-capacity (its quota-change dialog), and has no action for these routes
-- `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` and `:dismiss`: rightsizing (#29). Main.dc.html's quota detail shows a recommendation with "Use this size", which fills the quota change form and calls neither route
+- `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss`: rightsizing (#29). Main.dc.html's quota detail shows a recommendation with "Use this size", which fills the quota change form and calls neither route
+- `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens`: story #24, a ServiceAccount's token. The mockup has no service account screen, so no portal action calls it yet; a screen needs an approved mockup first
+origin/main
 
 ## Text twins
 

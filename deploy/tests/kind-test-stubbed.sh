@@ -101,6 +101,10 @@ one "direct API access is open"                       nonzero KT_NP_API=connecte
 one "direct front door access is open"                nonzero KT_NP_FRONT=connected
 one "exec fails instead of probing"                   nonzero KT_NP_EXEC_RC=1
 one "the allowed front-door to API connection fails"  nonzero KT_NP_ALLOWED_RC=1
+one "the issuer cannot mint for a listed ServiceAccount" nonzero KT_ISSUER_LISTED_RC=1
+one "the issuer mints for an unlisted ServiceAccount"  nonzero KT_ISSUER_UNLISTED_RC=0
+one "the issuer mints a token over a day"              nonzero KT_ISSUER_LONG_RC=0
+one "a token over a day refused, not by the policy"    nonzero 'KT_ISSUER_LONG_REASON=Unauthorized'
 one "all good, and both images loaded and rendered"    0
 case "$LAST_LOG" in *"podman save -o "*"localhost/cmapi:dev"*"podman save -o "*"localhost/cmapi-portal:dev"*) ;; *) echo "WRONG: the two images were not both loaded"; fails=$((fails+1));; esac
 "$KT_REAL_SLEEP" 0.5

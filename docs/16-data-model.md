@@ -200,7 +200,7 @@ One row is one unit of work. The worker claims a due row with `FOR UPDATE SKIP L
 
 ### `audit_events`
 
-One row is one action by one caller: `action` is for example `namespace.create`, `request.approve`, `request.reject`, `request.cancel`, `request.retry`, `request.revert`, `prune.confirm`, `auto-approval.pause`, `auto-approval.resume` or `quotas.export`. `target` is the object (`<cluster>/<namespace>`, a request ID, `instance`, or `csv` for the export). Each write route calls `AuditRepo.record`, and so does the CSV export of the quota list, which is a read route. No route reads the rows yet.
+One row is one action by one caller: `action` is for example `namespace.create`, `request.approve`, `request.reject`, `request.cancel`, `request.retry`, `request.revert`, `prune.confirm`, `auto-approval.pause`, `auto-approval.resume`, `quotas.export` or `serviceaccount.token`. `target` is the object (`<cluster>/<namespace>`, `<cluster>/<namespace>/<serviceAccount>` for a token, a request ID, `instance`, or `csv` for the export). Each write route calls `AuditRepo.record`, and so does the CSV export of the quota list, which is a read route. A token's row (#24) holds in `detail` the requested seconds, the granted `expiresAt`, the `audiences` and the token's `jti` as `credentialId`, never the token, and is committed before the token is returned. No route reads the rows yet.
 
 ### `jwks_keys`, `admin_switches`
 

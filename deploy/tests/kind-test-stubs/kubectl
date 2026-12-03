@@ -3,6 +3,14 @@
 echo "kubectl $*" >>"$KT_LOG"
 a=" $* "
 case "$a" in
+  # The token issuer's policy (#24): the API server's refusal of an unlisted name and of a token over a day, as the issuer.
+  *" create token unlisted -n issuer-proof "*"--as=system:serviceaccount:cmapi-system:cmapi-issuer"*)
+    [ "${KT_ISSUER_UNLISTED_RC:-1}" = 0 ] && exit 0
+    echo "error: failed to create token: serviceaccounts \"unlisted\" is forbidden: ValidatingAdmissionPolicy 'cmapi-issuer-declared-only' with binding 'cmapi-issuer-declared-only' denied request" >&2; exit 1;;
+  *" create token listed -n issuer-proof --duration=25h "*)
+    [ "${KT_ISSUER_LONG_RC:-1}" = 0 ] && exit 0
+    echo "error: failed to create token: ${KT_ISSUER_LONG_REASON:-ValidatingAdmissionPolicy 'cmapi-issuer-declared-only' with binding 'cmapi-issuer-declared-only' denied request}" >&2; exit 1;;
+  *" create token listed -n issuer-proof "*) exit "${KT_ISSUER_LISTED_RC:-0}";;
   *" exec cmapi-np-check -- python3 "*)
     [ "${KT_NP_EXEC_RC:-0}" = 0 ] || { echo "Forbidden" >&2; exit "$KT_NP_EXEC_RC"; }
     case "${!#}" in 10.0.0.1) echo "${KT_NP_API:-dropped}";; *) echo "${KT_NP_FRONT:-dropped}";; esac;;

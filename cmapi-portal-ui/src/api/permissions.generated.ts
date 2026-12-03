@@ -52,6 +52,7 @@ export const PERMISSION = {
   "POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:set": "namespaces:write",
   "POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply": "quotas:write",
   "POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss": "quotas:write",
+  "POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens": "serviceaccounts:token",
   "POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt": "namespaces:write",
   "POST /api/v1/clusters/{id}:probe": "operations:run",
   "POST /api/v1/operations": "operations:run",
