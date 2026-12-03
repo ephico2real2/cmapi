@@ -88,7 +88,13 @@ def test_every_write_without_a_dry_run_refuses_one(world):
             assert "dry-run-not-supported" in declared, f"{route.path_format} does not declare 400 dry-run-not-supported"
     # The namespace writes, the adoption of one namespace (story #26), and POST /api/v1/capacity:place (#21): its dryRun
     # ranks and holds nothing.
-    assert len(planned) == 8, (planned, guarded)
+    # Story #23: all eight ServiceAccount, grant, SCC grant and metadata writes also plan a dry run.
+    sa = "/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts"
+    access_planned = [sa, f"{sa}/{{sa}}", f"{sa}/{{sa}}/grants", f"{sa}/{{sa}}/grants/{{grant}}",
+                      f"{sa}/{{sa}}/scc", f"{sa}/{{sa}}/scc/{{scc}}",
+                      f"{sa}/{{sa}}/metadata", f"{sa}/{{sa}}/metadata"]  # PATCH and PUT share a path.
+    assert sorted(path for path in planned if path.startswith(sa)) == sorted(access_planned), planned
+    assert len(planned) == 16, (planned, guarded)
     assert {"/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", "/api/v1/capacity:place"} <= set(planned), planned
     assert "/api/v1/requests/{request_id}:approve" in guarded, (planned, guarded)
 
