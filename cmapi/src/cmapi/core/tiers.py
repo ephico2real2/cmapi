@@ -731,13 +731,33 @@ class TierCatalog:
     def normalise(self, env: str, hard: Mapping[str, str]) -> tuple[str, dict[str, str]]:
         """PATCH .../quota sends sizable values only. Equal to a named tier -> that tier;
         otherwise custom, checked against the bounds."""
-        named = self.match(env, hard)
+        tier = self.tier_for_sizes(env, hard)
+        return tier, self.quota_for(env, tier, hard if self.resolve(env, tier).custom else None)
+
+    def tier_for_sizes(self, env: str, sizes: Mapping[str, str], *, keep_custom: bool = False) -> str:
+        """The tier that a quota of exactly these sizable values is on (docs/02, Tiers: "PATCH or PUT .../quota takes the
+        sizable keys only", and normalise gives "the named tier when the values equal one exactly, otherwise custom").
+
+        `sizes` names every sizable key and no other: quota-key-not-sizable and custom-quota-required otherwise, the codes of
+        a custom quota (quota_for). `keep_custom`: the namespace holds approved values beyond its custom tier, which a named
+        tier would drop (rendered_overrides), so equal sizes keep it custom; a request moves it to a named tier with `tier`.
+        The bounds are not checked here: quota_for checks them, with the values that Git holds as approved."""
+        not_sizable = sorted(set(sizes) - set(self.sizable))
+        if not_sizable:
+            raise TierError("quota-key-not-sizable", f"A quota of this call names only {self.sizable}",
+                            keys=not_sizable, sizable=self.sizable, overridable=self.overridable_quota)
+        missing = [k for k in self.sizable if k not in sizes]
+        if missing:
+            raise TierError("custom-quota-required", "A quota names every sizable key", missing=missing)
+        for value in sizes.values():
+            requested_qty(value)                  # 422 validation-failed for a value that is not a quantity, before match
+        named = None if keep_custom else self.match(env, sizes)
         if named:
-            return named, self.quota_for(env, named)
+            return named
         custom = next((r.name for r in self.offered(env) if r.custom), None)
         if custom is None:
-            raise TierError("tier-not-offered", f"Custom quotas are not offered in {env}")
-        return custom, self.quota_for(env, custom, hard)
+            raise TierError("tier-not-offered", f"Custom quotas are not offered in {env}", offered=[r.name for r in self.offered(env)])
+        return custom
 
     def lowered(self, current_hard: Mapping[str, str], new_hard: Mapping[str, str]) -> list[str]:
         """The sizable keys whose bound a change lowers: the new quota holds the key, with a smaller value than Git's, or

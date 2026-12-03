@@ -161,7 +161,9 @@ def test_the_document_says_how_each_form_is_read(world):
     # The writes' If-Match. A conditional read's is optional and lets `*` hold (#590, test_read_preconditions_590_593.py).
     params = [p for path in spec["paths"].values() for method, op in path.items() if isinstance(op, dict) and method != "get"
               for p in op.get("parameters", []) if p.get("name") == "If-Match"]
-    assert len(params) == 6, "PATCH, DELETE, :extend, :set, :makePermanent and a recommendation's :apply (#29) take If-Match"
+    # The six writes of a namespace's sub-resources take the same parameter (stories #22, #25: core/docs.py IF_MATCH_OPERATIONS).
+    assert len(params) == 12, "PATCH, DELETE, :extend, :set, :makePermanent and PUT and PATCH of .../quota, .../limitrange " \
+                              "and .../metadata, and a recommendation's :apply (#29) take If-Match"
     schemas = spec["components"]["schemas"]
     for description in [p["description"] for p in params] + [schemas[s]["properties"]["etag"]["description"]
                                                                for s in ("NamespaceView", "PlanView")]:

@@ -909,7 +909,7 @@ A `when` line reads these facts. The names are fixed in the code. An unknown nam
 | `usage` | On a change of an existing namespace's quota: `ok`, `insufficient-data` (no usage source, or under 80% of the window's samples) or `unavailable` (Thanos did not answer, or the cluster's import check found the reader without its own Thanos grants, #724). The shipped rule adds approver-platform on `usage == "unavailable"`. If the active policy has no matching usage threshold that adds that group, the planner supplies one platform slot (#310) | `plan_usage`, `capacity/usage.py` |
 | `capacity`, `capacityFresh` | `fits`, `warn`, `exceeded` or `unknown`, and whether the data is fresh. `unknown`, not fresh, when the cluster has neither `simulatedCapacity` nor fresh counted node allocatable, no watch cache, ResourceQuotas not listed yet, ResourceQuota reads refused (401 or 403), or a ResourceQuota watch with no good read for 30 minutes (#393). What is committed comes from the cluster's quota ledger: per namespace the smallest unscoped managed quota, scoped quotas left out (#302). The check adds the capacity that open requests hold (`capacity_reservations`, #62): each request with an increase holds it from submit until it leaves the holding states, and a hold stops counting once the ledger shows its quota. Submit checks again under the cluster's lock and takes the hold in the same transaction, so a request that fit when planned but not beside a hold taken since is refused (`exceeded`) or decided on the new answer; the last `:approve` and a `:retry` from `failed` check again and answer 422 `capacity-exceeded` when the request no longer fits | `core/capacity_backend.py`, `core/capacity_ledger.py` |
 | `namespaceAgeDays`, `pods`, `pvcs`, `protected` | The namespace for a delete | `Pipeline.plan_delete` |
-| `keyClasses`, `sensitiveKeyChanged` | The classes of the changed keys, and a change of a `sensitiveKeys` key | `MetadataKeys.change_facts` |
+| `keyClasses`, `sensitiveKeyChanged` | The classes of the changed keys, and a change of a `sensitiveKeys` key. A changed key that no rule admits as that label or annotation, or in that spelling (`x-cmapi-edit` `removable`: a request can only remove it), adds `disallowed`, so a policy with `match.keyClasses: [team]` does not cover its removal | `MetadataKeys.change_facts` |
 | `expirationAction`, `expirationBeyondLimits` | The expiry change, and whether it is past `maxLifetimeDays` or is `:makePermanent` | `plugins/expiration/rules.py` |
 | `beyondTier` | A custom-tier value differs from the tier | `Pipeline.plan_namespace` |
 | `beyondTierKeys` | The keys that differ | `Pipeline.plan_namespace` |
@@ -966,7 +966,7 @@ The first enabled policy that matches the request decides. When a guard stops th
 | `beyond-tier` | The request has a value beyond the tier, and the policy lacks `match.beyondTier: true` |
 | `rules-added-approvers` | A namespace pattern or a threshold added an approver |
 | `capacity` | A create or a change of a namespace or quota lacks the capacity answer `fits` on fresh data |
-| `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode) |
+| `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode). A write of `.../metadata` that also changes another file of the folder has cmapi's own `objects_rendered_again`: the plan renders the quota of a tier-outdated namespace again (#710), and that change is approved as a quota change, not by a metadata policy |
 | `team-allowance` | The team reached `maxPerTeamPerDay` |
 
 The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`.
@@ -1036,7 +1036,7 @@ Optional. The code is `cmapi/src/cmapi/core/plugins.py`. The chart does not moun
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `expiration`, `policies`, `capacity`, `adoption`, `rbac_read`, `identity_read`, `sync` and `sa-tokens` (#24). With no file, `core/plugins.py` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
+| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `metadata`, `expiration`, `policies`, `capacity`, `adoption`, `rbac_read`, `identity_read`, `sync` and `sa-tokens` (#24). With no file, `core/plugins.py:49`, `core/plugins.py` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
 | `overrides.<instance>.<env>.disabled` | list of plugin names | None | Stops the writes of an enabled plugin in one environment of one instance. The reads stay. The write answers 422 `plugin-disabled` |
 
 The loader checks only the block of its own instance. Each of these mistakes stops the start:
@@ -1046,7 +1046,7 @@ The loader checks only the block of its own instance. Each of these mistakes sto
 - An unknown key.
 - An override that changes nothing: the plugin is not enabled, or it has no write.
 
-Four plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`) and `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override). An override stops only these. `GET /api/v1/admin/plugins` shows the state.
+Six plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`), `quotas` (stories #22 and #25: `PUT` and `PATCH .../namespaces/{ns}/quota` and `.../limitrange`), `metadata` (`PATCH` and `PUT .../namespaces/{ns}/metadata`) and `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override). An override stops only these. The writes of `quotas` and `metadata` are changes of a namespace: an override of `namespaces` does not stop them, and one of `quotas` or `metadata` stops only its own. `GET /api/v1/admin/plugins` shows the state.
 
 ---
 

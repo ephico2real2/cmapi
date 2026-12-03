@@ -446,6 +446,12 @@ def test_the_requester_a_rebuilt_commit_names_cannot_decide_it(rules):
     assert led.approve(person("amy", groups={"/cmapi/app-cmapi-rbac-approver-prod"}, **APPROVER))
 
 
+def test_team_metadata_policy_requires_fresh_capacity(rules):
+    request = facts(plugin="metadata", action="update", keyClasses=["team"], capacityFresh=False)
+    result = rules.decide(request)
+    assert result.auto is None and result.auto_fallback == "capacity"
+
+
 def test_rightsizing_facts_can_be_named_by_an_approval_rule():
     """D7 of the capacity stream (#29): "The approval rules decide the request with the facts rightsizing,
     rightsizingDirection and rightsizingRiskVerdict". A threshold's `when` is refused at the start unless it knows the name."""

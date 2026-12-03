@@ -150,7 +150,9 @@ def test_the_document_marks_if_match_required_on_the_five_writes(world):
     spec = client.get("/openapi.json").json()
     ns = spec["paths"][NS_PATH]
     expected = [(NS_PATH, "patch"), (NS_PATH, "delete"),
-                *[(f"{NS_PATH}/expiration:{op}", "post") for op in ("extend", "set", "makePermanent")]]
+                *[(f"{NS_PATH}/expiration:{op}", "post") for op in ("extend", "set", "makePermanent")],
+                # The writes of a namespace's quota, limits and metadata (stories #22, #25), each a change of the namespace.
+                *[(f"{NS_PATH}/{sub}", method) for sub in ("quota", "limitrange", "metadata") for method in ("put", "patch")]]
     # #29: apply opens a namespace PATCH through the pipeline and requires the namespace's If-Match.
     expected.append((f"{NS_PATH}/recommendations/{{rid}}:apply", "post"))
     for path, method in expected:
