@@ -61,4 +61,4 @@ database is never removed by an uninstall. Restoring it is [docs/22-backup-and-r
 | `tests/kind-charts.sh` | On kind, two instances side by side (the kind site in `cmapi`, the staging profile in `cmapi-staging`), each with its own database and Secrets: ready, `/readyz` 200, the version through the front door; a `helm upgrade` of a value restarts the pods that read it; `helm uninstall` keeps the database | CI job `charts`; on this Mac with `KIND_EXPERIMENTAL_PROVIDER=podman CMAPI_KIND_WITHOUT_NETPOL=true` |
 | `../deploy/tests/restore-test.sh` | A database backed up, destroyed and restored, with the instance answering on it after | CI job `charts`; on this Mac as above |
 
-The images of the kind runs come from GHCR by digest (`tests/ghcr-images.py`): no image is built for them.
+On pull requests, both kind runs load the two images built by `images-pr` and install them by their local manifest digests. On pushes to `main`, `tests/ghcr-images.py` selects the newest prior main commit with both images on GHCR and supplies their digests.

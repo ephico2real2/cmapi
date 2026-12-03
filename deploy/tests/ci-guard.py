@@ -52,11 +52,27 @@ check(images.get("if") == publish_if, "only a main push in the upstream reposito
 pr = ci["jobs"].get("images-pr", {})
 check(pr.get("if") == "github.event_name == 'pull_request'" and "permissions" not in pr, "PR builds inherit contents: read")
 matrix = (images.get("strategy") or {}).get("matrix", {}).get("include", [])
-check({entry["name"] for entry in matrix} == {"cmapi", "cmapi-portal"} and pr.get("strategy") == images.get("strategy"), "PR and publisher build both images")
+check({entry["name"] for entry in matrix} == {"cmapi", "cmapi-portal"}, "publisher builds both images")
 def build_step(steps):
     return next((s for s in steps if s.get("uses", "").startswith("docker/build-push-action@")), {})
-pr_build = build_step(pr.get("steps", [])).get("with", {})
-check(pr_build.get("push") is False and "outputs" not in pr_build, "PR builds have no registry export")
+pr_steps = pr.get("steps", [])
+pr_builds = [s for s in pr_steps if s.get("uses", "").startswith("docker/build-push-action@")]
+tag_suffix = ":pr-${{ steps.meta.outputs.commit }}"
+archive_paths = []
+check(len(pr_builds) == len(matrix), "PR exports one archive per published image")
+for entry in matrix:
+    name = entry["name"]
+    archive = "${{ runner.temp }}/" + name + ".tar"
+    archive_paths.append(archive)
+    pr_build = next((s["with"] for s in pr_builds if s["with"].get("file") == entry["file"]), {})
+    check(pr_build.get("context") == entry["context"] and pr_build.get("platforms") == "linux/amd64"
+          and pr_build.get("tags") == f"ghcr.io/ephico2real2/{name}{tag_suffix}"
+          and pr_build.get("push") is False and pr_build.get("outputs") == f"type=docker,dest={archive}",
+          f"images-pr: {name} is exported locally with the tested commit tag")
+upload = next(s for s in pr_steps if s.get("uses", "").startswith("actions/upload-artifact@"))
+check(all(pr_steps.index(build) < pr_steps.index(upload) for build in pr_builds)
+      and set(upload["with"]["path"].splitlines()) == set(archive_paths),
+      "images-pr uploads both Docker archives together after both builds")
 bw = build_step(isteps).get("with", {})
 check(bw.get("outputs") == "type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true"
       and "tags" not in bw, "the build exports by digest before making a deployable tag")
@@ -125,8 +141,6 @@ check(re.search(r"--no-index \.\s*&&\s*\\\n\s*pip check &&", containerfile) is n
 # #663: BuildKit retries no 4xx when it pulls a FROM image, and a 401 from registry.redhat.io stopped images-pr. Every job that
 # builds an image first fetches its FROM images with deploy/base-images.py (retries with a doubling wait, each blob checked by
 # digest), and its build reads them from that layout. No job builds an image any other way.
-def base_step(steps):
-    return next((s for s in steps if "deploy/base-images.py" in s.get("run", "")), {})
 builders = sorted(n for n, j in ci["jobs"].items() if build_step(j.get("steps", [])))
 check(builders == ["front-door", "images", "images-pr"], f"the jobs that build an image: {builders}")
 other_builds = [n for n, j in ci["jobs"].items() for s in j.get("steps", [])
@@ -134,18 +148,20 @@ other_builds = [n for n, j in ci["jobs"].items() for s in j.get("steps", [])
 check(not other_builds, f"no job builds an image outside docker/build-push-action: {other_builds}")
 for name in builders:
     bsteps = ci["jobs"][name]["steps"]
-    base, build = base_step(bsteps), build_step(bsteps)
-    bwith = build.get("with") or {}
-    m = re.search(r'^contexts=\$\(python3 deploy/base-images\.py --containerfile "\$FILE" --layout "\$RUNNER_TEMP/base-images" '
-                  r'--platform (\S+) --attempts (\d+) --delay (\d+(?:\.\d+)?)\)\n'
-                  r"printf 'contexts<<CONTEXTS\\n%s\\nCONTEXTS\\n' \"\$contexts\" >>\"\$GITHUB_OUTPUT\"\n?$", base.get("run", ""))
-    check(bool(m) and base.get("id") == "base" and int(m[2]) >= 3 and float(m[3]) > 0 and bsteps.index(base) < bsteps.index(build),
-          f"{name}: the base images are fetched before the build, with at least 3 attempts and a growing wait")
-    check(bool(m) and m[1] == bwith.get("platforms") and (base.get("env") or {}).get("FILE") == bwith.get("file"),
-          f"{name}: they are fetched for the build's own Containerfile and platform")
-    check(bwith.get("build-contexts") == "${{ steps.base.outputs.contexts }}", f"{name}: the build reads its base images from that layout")
-    # BUILDKIT_SYNTAX, like a `# syntax=` line (which base-images.py refuses), makes BuildKit pull a frontend image itself.
-    check("BUILDKIT_SYNTAX" not in str(bwith.get("build-args", "")), f"{name}: the build names no frontend image to pull")
+    for build in (s for s in bsteps if s.get("uses", "").startswith("docker/build-push-action@")):
+        base = next((s for s in bsteps if "deploy/base-images.py" in s.get("run", "")
+                     and s.get("env", {}).get("FILE") == build["with"]["file"]), {})
+        bwith = build.get("with") or {}
+        m = re.search(r'^contexts=\$\(python3 deploy/base-images\.py --containerfile "\$FILE" --layout "\$RUNNER_TEMP/base-images(?:/\$FILE)?" '
+                      r'--platform (\S+) --attempts (\d+) --delay (\d+(?:\.\d+)?)\)\n'
+                      r"printf 'contexts<<CONTEXTS\\n%s\\nCONTEXTS\\n' \"\$contexts\" >>\"\$GITHUB_OUTPUT\"\n?$", base.get("run", ""))
+        check(bool(m) and int(m[2]) >= 3 and float(m[3]) > 0 and bsteps.index(base) < bsteps.index(build),
+              f"{name}: the base images are fetched before the build, with at least 3 attempts and a growing wait")
+        check(bool(m) and m[1] == bwith.get("platforms") and (base.get("env") or {}).get("FILE") == bwith.get("file"),
+              f"{name}: they are fetched for the build's own Containerfile and platform")
+        check(base.get("id") and bwith.get("build-contexts") == "${{ steps." + base["id"] + ".outputs.contexts }}", f"{name}: the build reads its base images from that layout")
+        # BUILDKIT_SYNTAX, like a `# syntax=` line (which base-images.py refuses), makes BuildKit pull a frontend image itself.
+        check("BUILDKIT_SYNTAX" not in str(bwith.get("build-args", "")), f"{name}: the build names no frontend image to pull")
 # Its two skopeo commands, exactly: no flag that turns off TLS or a check, and the copy to oci: keeps the registry's bytes.
 # And the one place that runs them adds nothing to them.
 base_code = code_of("deploy/base-images.py")
@@ -237,6 +253,33 @@ for path, runtime_user, paths, more, wrote in (
 for name in ("charts", "sdk"):
     shell = ((ci["jobs"][name].get("defaults") or {}).get("run") or {}).get("shell")
     check(shell == "bash", f"{name}: the shell is named, so each step runs with pipefail (with none named it is bash -e): {shell}")
+# #926: the push can run with its PR-only dependency skipped. A PR requires that build to succeed.
+chart_job = ci["jobs"]["charts"]
+chart_steps = chart_job["steps"]
+check(chart_job.get("needs") == "images-pr"
+      and chart_job.get("if") == "!cancelled() && (github.event_name == 'push' || needs.images-pr.result == 'success')",
+      "charts waits for the PR build on pull requests and runs on pushes")
+download = next(s for s in chart_steps if s.get("uses", "").startswith("actions/download-artifact@"))
+select = next(s for s in chart_steps if "CMAPI_KIND_IMAGE_DIR=" in s.get("run", ""))
+pr_event = "github.event_name == 'pull_request'"
+check(download.get("if") == select.get("if") == pr_event and download["with"]["name"] == upload["with"]["name"]
+      and download["with"]["path"] == "${{ runner.temp }}/pr-images"
+      and pr.get("outputs", {}).get("commit") == "${{ steps.meta.outputs.commit }}"
+      and select.get("env", {}).get("COMMIT") == "${{ needs.images-pr.outputs.commit }}"
+      and all(f'echo "{line}" >>"$GITHUB_ENV"' in select["run"] for line in
+              ("CMAPI_KIND_IMAGE_DIR=$RUNNER_TEMP/pr-images", "COMMIT=$COMMIT", "IMAGE=ghcr.io/ephico2real2/cmapi:pr-$COMMIT",
+               "PORTAL_IMAGE=ghcr.io/ephico2real2/cmapi-portal:pr-$COMMIT")),
+      "charts selects the downloaded archives and their commit tags only on a PR")
+lookup = [s for s in chart_steps if "ghcr-images.py" in s.get("run", "")]
+check(len(lookup) == 1 and lookup[0].get("if") == "github.event_name == 'push'"
+      and 'python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n 40 HEAD^1) | tee -a "$GITHUB_ENV"' in lookup[0]["run"],
+      "pushes select the GHCR digests from main history")
+for script in ("helm/tests/kind-charts.sh", "deploy/tests/restore-test.sh"):
+    run = next(s for s in chart_steps if s.get("run", "").startswith(script))
+    check("if" not in run and run["run"] == f'{script} "$IMAGE" "$PORTAL_IMAGE" "$COMMIT"'
+          and chart_steps.index(download) < chart_steps.index(select) < chart_steps.index(run)
+          and lookup and chart_steps.index(lookup[0]) < chart_steps.index(run),
+          f"both event paths run {script} with the selected images and commit")
 cruns = "\n".join(s.get("run", "") for s in ci["jobs"]["charts"]["steps"])
 cdownloads = [out for out, _ in re.findall(r"curl -fsSL --retry \d+ -o (\S+) (\S+)", cruns)]
 unverified = [out for out in cdownloads if not re.search(r'echo "[0-9a-f]{64}  ' + re.escape(out) + r'" \| sha256sum -c -', cruns)]

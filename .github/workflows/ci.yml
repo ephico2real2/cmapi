@@ -225,7 +225,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    strategy: &image_strategy
+    strategy:
       fail-fast: false
       matrix:
         include:
@@ -236,7 +236,7 @@ jobs:
           - name: cmapi-portal
             file: cmapi-portal-ui/Containerfile
             context: .
-    env: &image_env
+    env:
       IMAGE: ghcr.io/ephico2real2/${{ matrix.name }}
     steps:
       - &image_checkout
@@ -255,10 +255,9 @@ jobs:
           echo "$IMAGE:sha-$commit, version $version"
       - &image_buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - &image_base
-        # The FROM images, fetched before the build with retries and checked by digest; the build reads them from the layout
-        # and asks no registry for them (#663, deploy/base-images.py).
-        name: The base images
+      # The FROM images, fetched before the build with retries and checked by digest; the build reads them from the layout
+      # and asks no registry for them (#663, deploy/base-images.py).
+      - name: The base images
         id: base
         env:
           FILE: ${{ matrix.file }}
@@ -329,23 +328,63 @@ jobs:
   images-pr:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    strategy: *image_strategy
-    env: *image_env
+    outputs:
+      commit: ${{ steps.meta.outputs.commit }}
+    env:
+      IMAGE: cmapi
     steps:
       - *image_checkout
       - *image_meta
       - *image_buildx
-      - *image_base
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      # Docker: "As each job is isolated in its own runner, you can't use your built image between jobs".
+      # Export both single-platform builds on this runner so charts can download one artifact.
+      # https://docs.docker.com/build/ci/github-actions/share-image-jobs/
+      - name: The cmapi base images
+        id: base
+        env:
+          FILE: cmapi/Containerfile
+        run: &pr_base_contexts |
+          contexts=$(python3 deploy/base-images.py --containerfile "$FILE" --layout "$RUNNER_TEMP/base-images/$FILE" --platform linux/amd64 --attempts 5 --delay 2)
+          printf 'contexts<<CONTEXTS\n%s\nCONTEXTS\n' "$contexts" >>"$GITHUB_OUTPUT"
+      - name: Export cmapi
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
+          context: cmapi
+          file: cmapi/Containerfile
           build-contexts: ${{ steps.base.outputs.contexts }}
           platforms: linux/amd64
           build-args: *image_args
+          tags: ghcr.io/ephico2real2/cmapi:pr-${{ steps.meta.outputs.commit }}
+          outputs: type=docker,dest=${{ runner.temp }}/cmapi.tar
           push: false
           provenance: false
           sbom: false
+      - name: The portal base images
+        id: portal_base
+        env:
+          FILE: cmapi-portal-ui/Containerfile
+        run: *pr_base_contexts
+      - name: Export cmapi-portal
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: cmapi-portal-ui/Containerfile
+          build-contexts: ${{ steps.portal_base.outputs.contexts }}
+          platforms: linux/amd64
+          build-args: *image_args
+          tags: ghcr.io/ephico2real2/cmapi-portal:pr-${{ steps.meta.outputs.commit }}
+          outputs: type=docker,dest=${{ runner.temp }}/cmapi-portal.tar
+          push: false
+          provenance: false
+          sbom: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-images
+          path: |
+            ${{ runner.temp }}/cmapi.tar
+            ${{ runner.temp }}/cmapi-portal.tar
+          retention-days: 1
+          if-no-files-found: error
 
   api-contract:
     # The API contract gates (docs/01 "API documentation"). Gate 1 (#143): Spectral lints cmapi/contract/openapi.json with cmapi's
@@ -538,8 +577,10 @@ jobs:
   charts:
     # One Helm chart per component under helm/ (#28; helm/README.md): helm lint, the charts against the plain manifests object by
     # object (helm/tests/compare-plain.py), kubeconform on every site and profile, and on kind the five charts installed as two
-    # instances, then a database backed up, destroyed and restored (deploy/tests/restore-test.sh). The images are from GHCR by
-    # digest, the newest main commit that has both: a pull request builds none.
+    # instances, then a database backed up, destroyed and restored (deploy/tests/restore-test.sh).
+    needs: images-pr
+    # On push the PR build is skipped. On a PR require both image exports to succeed.
+    if: "!cancelled() && (github.event_name == 'push' || needs.images-pr.result == 'success')"
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -591,7 +632,23 @@ jobs:
         run: |
           helm/tests/render-all.sh "$RUNNER_TEMP/charts"
           kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" "$RUNNER_TEMP/charts"
+      - name: Download the PR images
+        if: github.event_name == 'pull_request'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pr-images
+          path: ${{ runner.temp }}/pr-images
+      - name: Select the PR images
+        if: github.event_name == 'pull_request'
+        env:
+          COMMIT: ${{ needs.images-pr.outputs.commit }}
+        run: |
+          echo "COMMIT=$COMMIT" >>"$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/ephico2real2/cmapi:pr-$COMMIT" >>"$GITHUB_ENV"
+          echo "PORTAL_IMAGE=ghcr.io/ephico2real2/cmapi-portal:pr-$COMMIT" >>"$GITHUB_ENV"
+          echo "CMAPI_KIND_IMAGE_DIR=$RUNNER_TEMP/pr-images" >>"$GITHUB_ENV"
       - name: The images, by digest, of the newest main commit that has both
+        if: github.event_name == 'push'
         run: |
           # HEAD^1 is the base branch on a pull request's merge commit, and the commit before this one on a push to main.
           python helm/tests/ghcr-images.py $(git log --first-parent --format=%h --abbrev=10 -n 40 HEAD^1) | tee -a "$GITHUB_ENV"

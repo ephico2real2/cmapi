@@ -109,6 +109,40 @@ class KindLib(unittest.TestCase):
             self.assertNotEqual(done.returncode, 0)
             self.assertTrue(deleted.exists(), done.stdout + done.stderr)
 
+    def test_kind_up_uses_the_archived_images_by_their_local_digests(self):
+        done = self.bash("""
+            NAME=cmapi-restore
+            CMAPI_KIND_IMAGE_DIR="$T/download dir"
+            KIND_EXPERIMENTAL_PROVIDER=docker
+            repo=ghcr.io/ephico2real2
+            IMAGE=$repo/cmapi:pr-abc
+            PORTAL_IMAGE=$repo/cmapi-portal:pr-abc
+            a=sha256:$(printf 'a%.0s' {1..64})
+            b=sha256:$(printf 'b%.0s' {1..64})
+            kind() {
+                if [ "$1" = load ]; then
+                    [[ $2 == image-archive && $4 == --name && $5 == "$NAME" ]] || return 1
+                    echo "$3" >>"$T/loaded"
+                fi
+            }
+            k() { echo "kind-$NAME"; }
+            fetch() { :; }
+            docker() {
+                [[ $1 == exec && $2 == "$NAME-control-plane" ]] || return 1
+                shift 2
+                case "$*" in
+                    'ctr -n k8s.io images ls') printf '%s manifest %s\n' "$repo/cmapi:pr-abc" "$a" "$repo/cmapi-portal:pr-abc" "$b";;
+                    "ctr -n k8s.io images tag --force $repo/cmapi:pr-abc $repo/cmapi@$a"|"crictl inspecti $repo/cmapi@$a") ;;
+                    "ctr -n k8s.io images tag --force $repo/cmapi-portal:pr-abc $repo/cmapi-portal@$b"|"crictl inspecti $repo/cmapi-portal@$b") ;;
+                    *) return 1;;
+                esac
+            }
+            kind_up
+            [[ $IMAGE == "$repo/cmapi@$a" && $PORTAL_IMAGE == "$repo/cmapi-portal@$b" ]]
+            [[ $(cat "$T/loaded") == "$(printf '%s/%s.tar\n' "$CMAPI_KIND_IMAGE_DIR" cmapi "$CMAPI_KIND_IMAGE_DIR" cmapi-portal)" ]]
+        """)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def answers(self, status: str) -> int:
         return self.bash('status=$2\nsleep() { :; }\n'
                          'http_get() { if [ "$2" = cmapi-api ]; then echo 200; else printf \'%s\\n\' \'{"commit":"abc"}\' "$status"; fi; }\n'
