@@ -35,6 +35,9 @@ export type NamespaceView = components["schemas"]["NamespaceView"];
 export type NamespaceList = components["schemas"]["NamespaceList"];
 export type NamespaceListQuery = NonNullable<operations["namespaces_list_namespaces"]["parameters"]["query"]>;
 export type NamespacePatch = components["schemas"]["NamespacePatch"];
+export type QuotaView = components["schemas"]["QuotaView"];
+export type QuotaPatch = components["schemas"]["QuotaPatch"];
+export type ExpirationView = components["schemas"]["ExpirationView"];
 export type KpiView = components["schemas"]["KpiView"];
 export type ExpirationPage = components["schemas"]["ExpirationPage"];
 export type ExpirationRow = components["schemas"]["ExpirationRow"];
@@ -428,6 +431,42 @@ export function useNamespace(clusterId: string, ns: string): Result<NamespaceVie
 }
 
 /**
+ * GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota (story #22): the namespace's ResourceQuota in Git and on the cluster,
+ * with the ETag that a change of it sends as If-Match. The Quotas detail reads it, as the mockup's footnote names it.
+ */
+export function useQuota(clusterId: string, ns: string): Result<QuotaView> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["quota", clusterId, ns],
+    enabled: clusterId !== "" && ns !== "",
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET("/api/v1/clusters/{cluster_id}/namespaces/{ns}/quota", { params: { path: { cluster_id: clusterId, ns } }, signal });
+      if (!data) throw problemOf(response, error);
+      return data;
+    }
+  });
+  return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+/**
+ * GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration (story #25): the date in Git that the expiry writes act on, its
+ * notices and the ETag that they send as If-Match. The Expiration detail reads it, as the mockup's footnote names it.
+ */
+export function useExpiration(clusterId: string, ns: string): Result<ExpirationView> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["expiration", clusterId, ns],
+    enabled: clusterId !== "" && ns !== "",
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET("/api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration", { params: { path: { cluster_id: clusterId, ns } }, signal });
+      if (!data) throw problemOf(response, error);
+      return data;
+    }
+  });
+  return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+/**
  * GET /api/v1/clusters/{cluster_id}/namespaces with the lookup's parameters (#481 design section 4.4): the Namespaces tab's
  * mnemonic chips and its type-ahead. A new text is a new query; Query cancels the call that it replaces through the signal,
  * so a slow answer for an old text never shows. An empty cluster asks nothing.
@@ -446,13 +485,14 @@ export function useNamespaceList(clusterId: string, params: NamespaceListQuery, 
   return { ...resultOf(query), reload: () => void query.refetch() };
 }
 
-/** One change of a namespace as the person planned it: where, the etag it was read at, and the body. */
-export interface PlannedChange {
-  clusterId: string;
-  ns: string;
-  etag: string;
-  body: NamespacePatch;
-}
+/**
+ * One change of a namespace as the person planned it: where, the etag it was read at, and the body. The body of the namespace's
+ * own PATCH, or of the PATCH of its quota (`target: "quota"`, stories #22 and #25): custom sizes go to `.../quota`, which takes
+ * the sizable values and puts the namespace on the tier that they equal, as the mockup's size hint says.
+ */
+export type PlannedChange =
+  | { clusterId: string; ns: string; etag: string; target?: "namespace"; body: NamespacePatch }
+  | { clusterId: string; ns: string; etag: string; target: "quota"; body: QuotaPatch };
 
 /** An etag as If-Match sends it: a quoted entity tag (RFC 9110, section 8.8.3). The API gives it unquoted in the body. */
 const ifMatchOf = (etag: string): string => (etag.startsWith("\"") ? etag : `"${etag}"`);
@@ -461,6 +501,17 @@ const ifMatchOf = (etag: string): string => (etag.startsWith("\"") ? etag : `"${
  * PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}?dryRun=true: the plan of a change, its capacity check and the
  * approval that would apply. It writes nothing and needs no Idempotency-Key, so it is a read for Query, keyed on the change.
  */
+/** The PATCH of one planned change, as a dry run or as the write: If-Match always, the Idempotency-Key on the write only. */
+async function patchOf(api: Api, change: PlannedChange, opts: { dryRun?: true; key?: string; signal?: AbortSignal }) {
+  const path = { cluster_id: change.clusterId, ns: change.ns };
+  const header = { "If-Match": ifMatchOf(change.etag), ...(opts.key ? { "Idempotency-Key": opts.key } : {}) };
+  const query = opts.dryRun ? { dryRun: true } : undefined;
+  const init = { params: { path, query, header }, signal: opts.signal };
+  return change.target === "quota"
+    ? api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/quota", { ...init, body: change.body })
+    : api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", { ...init, body: change.body });
+}
+
 export function usePatchPlan(change: PlannedChange | null): Outcome<Plan> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
@@ -470,10 +521,7 @@ export function usePatchPlan(change: PlannedChange | null): Outcome<Plan> & { re
     gcTime: 0,
     enabled: change !== null,
     queryFn: async ({ signal }) => {
-      const { clusterId, ns, etag, body } = change!;
-      const { data, error, response } = await api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
-        params: { path: { cluster_id: clusterId, ns }, query: { dryRun: true }, header: { "If-Match": ifMatchOf(etag) } }, body, signal
-      });
+      const { data, error, response } = await patchOf(api, change!, { dryRun: true, signal });
       if (!data) throw problemOf(response, error);
       // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
       if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
@@ -495,10 +543,7 @@ export function useSubmitPatch(): Outcome<ChangeRequest> & { submit: (change: Pl
   const client = useQueryClient();
   const mutation = useMutation({
     mutationFn: async ({ change, key }: { change: PlannedChange; key: string }) => {
-      const { clusterId, ns, etag, body } = change;
-      const { data, error, response } = await api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
-        params: { path: { cluster_id: clusterId, ns }, header: { "Idempotency-Key": key, "If-Match": ifMatchOf(etag) } }, body
-      });
+      const { data, error, response } = await patchOf(api, change, { key });
       if (!data) throw problemOf(response, error);
       return data as ChangeRequest;
     },
@@ -507,6 +552,7 @@ export function useSubmitPatch(): Outcome<ChangeRequest> & { submit: (change: Pl
       void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
       void client.invalidateQueries({ queryKey: ["quotas"], refetchType: "none" });
       void client.invalidateQueries({ queryKey: ["namespace", change.clusterId, change.ns], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["quota", change.clusterId, change.ns], refetchType: "none" });
     }
   });
   const send = useOneAtATime(mutation.mutateAsync);
@@ -808,6 +854,7 @@ export function useSubmitExpiry(): Outcome<ChangeRequest> & { submit: (change: P
       void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
       void client.invalidateQueries({ queryKey: ["expirations"], refetchType: "none" });
       void client.invalidateQueries({ queryKey: ["namespace", change.clusterId, change.ns], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["expiration", change.clusterId, change.ns], refetchType: "none" });
     }
   });
   const send = useOneAtATime(mutation.mutateAsync);

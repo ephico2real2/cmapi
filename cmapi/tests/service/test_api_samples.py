@@ -254,6 +254,84 @@ def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
     assert approved.status_code == 200, approved.text
     run_jobs(ctx)
 
+    # ---- one namespace's sub-resources (stories #22 and #25): each read, then a write of each, planned or requested
+    def reread() -> str:
+        for kind in ("Namespace", "ResourceQuota", "LimitRange"):
+            ctx.registry.cache("CRC")._list(kind)
+        return client.get(f"{base}/payments-dev", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()["etag"]
+
+    def settle(r) -> None:
+        """Approve the request as its rule asks, by approver-platform people, and run the worker to synced."""
+        rid = r.json()["requestId"]
+        for approver in ("amy", "pat", "pia"):
+            status = client.get(f"/api/v1/requests/{rid}", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()
+            if status["status"] != "pending_approval":
+                break
+            client.post(f"/api/v1/requests/{rid}:approve", json={}, headers={"Authorization": f"Bearer {keys.token(approver, **AMY)}"})
+        run_jobs(ctx)
+        done = client.get(f"/api/v1/requests/{rid}", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()
+        assert done["status"] == "synced", done["status"]
+
+    sub = f"{base}/payments-dev"
+    etag = reread()
+    rec.call("quotas_get_quota", "GET", f"{sub}/quota", ola)
+    rec.call("quotas_get_limitrange", "GET", f"{sub}/limitrange", ola)
+    rec.call("metadata_get_metadata", "GET", f"{sub}/metadata", ola)
+    rec.call("quotas_put_quota:dryRun", "PUT", f"{sub}/quota?dryRun=true", ola,
+             json_body={"hard": {"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"}}, headers={"If-Match": f'"{etag}"'})
+    rec.call("quotas_patch_quota:dryRun", "PATCH", f"{sub}/quota?dryRun=true", ola, json_body={"hard": {"pods": "220"}},
+             headers={"If-Match": f'"{etag}"'})
+    sized = rec.call("quotas_patch_quota", "PATCH", f"{sub}/quota", ola,
+                     json_body={"hard": {"pods": "220"}, "justification": "More pods for the load test"},
+                     headers={"If-Match": f'"{etag}"'}, key=True)
+    assert sized.status_code == 202, sized.text
+    settle(sized)
+    etag = reread()
+    resized = rec.call("quotas_put_quota", "PUT", f"{sub}/quota", ola,
+                       json_body={"hard": {"requests.cpu": "30", "requests.memory": "64Gi", "pods": "220"},
+                                  "justification": "Two cores back after the load test"},
+                       headers={"If-Match": f'"{etag}"'}, key=True)
+    assert resized.status_code == 202, resized.text
+    settle(resized)
+    etag = reread()
+    rec.call("quotas_put_limitrange:dryRun", "PUT", f"{sub}/limitrange?dryRun=true", ola,
+             json_body={"limitRange": {"container": {"max": {"cpu": "4", "memory": "8Gi"}}}}, headers={"If-Match": f'"{etag}"'})
+    rec.call("quotas_patch_limitrange:dryRun", "PATCH", f"{sub}/limitrange?dryRun=true", ola,
+             json_body={"limitRange": {"container": {"max": {"cpu": "4"}}}}, headers={"If-Match": f'"{etag}"'})
+    limited = rec.call("quotas_patch_limitrange", "PATCH", f"{sub}/limitrange", ola,
+                       json_body={"limitRange": {"container": {"max": {"cpu": "4"}}}, "justification": "Batch jobs need 4 cores"},
+                       headers={"If-Match": f'"{etag}"'}, key=True)
+    assert limited.status_code == 202, limited.text
+    settle(limited)
+    etag = reread()
+    relimited = rec.call("quotas_put_limitrange", "PUT", f"{sub}/limitrange", ola,
+                         json_body={"limitRange": {"container": {"max": {"cpu": "4", "memory": "8Gi"}}},
+                                    "justification": "Batch jobs need 8Gi too"},
+                         headers={"If-Match": f'"{etag}"'}, key=True)
+    assert relimited.status_code == 202, relimited.text
+    settle(relimited)
+    etag = reread()
+    rec.call("metadata_put_metadata:dryRun", "PUT", f"{sub}/metadata?dryRun=true", ola,
+             json_body={"labels": {"cmapi.net/team": "payments"},
+                        "annotations": {"cmapi.net/team-dl": "payments-team@ephico2real.com"}}, headers={"If-Match": f'"{etag}"'})
+    rec.call("metadata_patch_metadata:dryRun", "PATCH", f"{sub}/metadata?dryRun=true", ola,
+             json_body={"labels": {"app.ephico2real.com/component": "api"}}, headers={"If-Match": f'"{etag}"'})
+    tagged = rec.call("metadata_patch_metadata", "PATCH", f"{sub}/metadata", ola,
+                      json_body={"labels": {"app.ephico2real.com/component": "api"}, "justification": "Name the component"},
+                      headers={"If-Match": f'"{etag}"'}, key=True)
+    assert tagged.status_code == 202 and tagged.json()["plugin"] == "metadata", tagged.text
+    settle(tagged)
+    etag = reread()
+    # The whole set: the keys that Git holds and one more. Leaving one out would remove it (cost-center is read again below).
+    replaced = rec.call("metadata_put_metadata", "PUT", f"{sub}/metadata", ola,
+                        json_body={"labels": {"cmapi.net/team": "payments", "cmapi.net/cost-center": "cc-4410",
+                                              "app.ephico2real.com/component": "api", "app.ephico2real.com/owner": "payments"},
+                                   "annotations": {"cmapi.net/team-dl": "payments-team@ephico2real.com"},
+                                   "justification": "Name the owner"},
+                        headers={"If-Match": f'"{etag}"'}, key=True)
+    assert replaced.status_code == 202, replaced.text
+    settle(replaced)
+
     # ---- a namespace with an expiry, and an extension of it; then a request that is rejected, and one that its requester cancels
     from datetime import date, timedelta
     from cmapi.plugins.expiration.rules import utc_today
@@ -264,6 +342,8 @@ def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
         client.post(f"/api/v1/requests/{sprint.json()['requestId']}:approve", json={}, headers={"Authorization": f"Bearer {keys.token('amy', **AMY)}"})
     run_jobs(ctx)
     etag = client.get(f"{base}/sprint-dev", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()["etag"]
+    ctx.registry.cache("CRC")._list("Namespace")
+    rec.call("expiration_get_expiration", "GET", f"{base}/sprint-dev/expiration", ola)
     ext = rec.call("namespaces_extend", "POST", f"{base}/sprint-dev/expiration:extend", ola, json_body={"days": 7, "justification": "Another sprint"},
                    headers={"If-Match": f'"{etag}"'}, key=True)
     assert ext.status_code == 202, ext.text

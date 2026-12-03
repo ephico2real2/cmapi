@@ -771,6 +771,16 @@ def metadata_patch_example(keys: Any, kind: str) -> dict[str, str] | None:
     return None
 
 
+def metadata_put_example(keys: Any, kind: str) -> dict[str, str]:
+    """What PUT .../metadata sends for one kind: each key that a request names (x-cmapi-edit `required` or `optional`) and
+    that has an example, then allowOther.example. A key that cmapi fills in or that starts or ends the name is left out: a
+    PUT keeps it (MetadataKeys.replaced_by_put), and its value depends on the namespace."""
+    out = {key: str(rule.example) for key, rule in keys.rules[kind].items()
+           if keys.replaced_by_put(kind, key) and rule.example is not None}
+    out.update(keys.allow_other[kind].example)
+    return out
+
+
 def metadata_merge_patch(keys: Any) -> dict[str, dict[str, str | None]]:
     """The labels and annotations of a merge patch that this instance accepts (#485): the first key with an example is
     removed (null), and the next key of the other kind, or another of the same, is set. The keys are the instance's own:
@@ -843,18 +853,29 @@ def namespace_description(keys: Any) -> str | None:
 
 def _document_metadata(spec: dict[str, Any], keys: Any, instance: InstanceFacts | None = None) -> None:
     """The labels and annotations of NamespaceCreate and NamespacePatch are this instance's keys and rules, as schema
-    (MetadataKeys.json_schema, #328) and in words beside it, with examples that this instance accepts (#334)."""
+    (MetadataKeys.json_schema, #328) and in words beside it, with examples that this instance accepts (#334). So are those of
+    MetadataPatch, a merge patch as NamespacePatch's, and of MetadataPut, the whole set: the create's schema without its
+    `required`, since a PUT keeps the keys that cmapi fills in or that start the name when it leaves them out."""
     schemas = spec.get("components", {}).get("schemas", {})
     create = schemas.get("NamespaceCreate") or {}
     names = (create.get("properties") or {}).get("namespace", {}).get("examples") or ["payments-dev"]
     environment = instance.environment if instance else None
     sources = example_sources(example_namespace(keys, names[0], environment), instance)
     _document_plan_metadata(schemas, keys, sources)
-    for name, op, prefix in (("NamespaceCreate", "create", ""), ("NamespacePatch", "patch", "Merge patch; null removes a key. ")):
+    for name, op, prefix in (("NamespaceCreate", "create", ""), ("NamespacePatch", "patch", "Merge patch; null removes a key. "),
+                             ("MetadataPatch", "patch", "Merge patch; null removes a key. "),
+                             ("MetadataPut", "put", "The whole governed and team set: a key that Git holds and this "
+                                                    "leaves out is removed. ")):
         model = schemas.get(name) or {}
         props = model.get("properties") or {}
         for field, kind in (("labels", "label"), ("annotations", "annotation")):
             if field not in props:
+                continue
+            if op == "put":
+                schema = {k: v for k, v in keys.json_schema(kind, "create").items() if k not in ("required", "x-cmapi-team-key")}
+                props[field] = {**schema, "title": props[field].get("title", field.capitalize()),
+                                "description": prefix + metadata_description(keys, kind),
+                                "examples": [metadata_put_example(keys, kind)]}
                 continue
             schema = keys.json_schema(kind, op)
             words = {"title": props[field].get("title", field.capitalize()),
@@ -1084,7 +1105,10 @@ def _document_retry_after(spec: dict[str, Any]) -> None:
 # The five writes whose route requires If-Match (plugins/namespaces/router.py): the change, the delete and the three
 # expiry writes. Recommendation apply (#29) opens the same namespace change through the pipeline. A create takes none.
 IF_MATCH_OPERATIONS = frozenset({"namespaces_update_namespace", "namespaces_delete_namespace", "namespaces_extend",
-                                 "namespaces_set_expiry", "namespaces_make_permanent", "capacity_apply_recommendation"})
+                                 "namespaces_set_expiry", "namespaces_make_permanent", "capacity_apply_recommendation",
+                                 # the writes of a namespace's sub-resources (stories #22 and #25), each a change of it
+                                 "quotas_put_quota", "quotas_patch_quota", "quotas_put_limitrange",
+                                 "quotas_patch_limitrange", "metadata_patch_metadata", "metadata_put_metadata"})
 
 
 def _document_if_match_required(spec: dict[str, Any]) -> None:
@@ -1178,7 +1202,12 @@ def _with_instance_metadata(body: dict[str, Any], schema_ref: str, keys: Any,
     name = schema_ref.rsplit("/", 1)[-1]
     if name == "NamespaceCreate":
         return _create_example(body, keys, instance)
-    if name != "NamespacePatch" or not ({"labels", "annotations"} & set(body)):
+    if name == "MetadataPut":
+        # The whole set: the recorded one when this instance takes it, else the instance's own example of one.
+        if not keys.validate(body.get("labels") or {}, body.get("annotations") or {}, operator=False):
+            return body
+        return {**body, "labels": metadata_put_example(keys, "label"), "annotations": metadata_put_example(keys, "annotation")}
+    if name not in ("NamespacePatch", "MetadataPatch") or not ({"labels", "annotations"} & set(body)):
         return body
     if not keys.validate(body.get("labels") or {}, body.get("annotations") or {}, operator=False, require_governed=False):
         return body

@@ -1,5 +1,28 @@
 {
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|337-357": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|331-351": [
+  "        want = (m.get(\"clusterSelector\") or {}).get(\"matchLabels\", {})",
+  "        labels = f.get(\"clusterLabels\", {})",
+  "        return all(labels.get(k) == v for k, v in want.items())",
+  "",
+  "",
+  "# ---------------------------------------------------------------------------- the ledger",
+  "",
+  "",
+  "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
+  "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
+  "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
+  "    before it reads a request's ledger, so a caller who can decide nothing costs no read (#840).",
+  "",
+  "    permitted and automated are as in ApprovalLedger.approve().\"\"\"",
+  "    permission = f\"requests:{verb}\"",
+  "    ok = permitted if permitted is not None else permission in builtin_permissions(person)",
+  "    if not ok:",
+  "        return Problem.forbidden(f\"Missing permission {permission} for this environment\")",
+  "    # A decision is a person's own (docs/01, \"Approval of record\": \"take the approver's own token\"). A service takes part",
+  "    # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).",
+  "    if person.kind == \"service\" or (automated if automated is not None else is_automated(person)):"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|339-359": [
   "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
   "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
   "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
@@ -23,6 +46,15 @@
   "    return None"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|384-390": [
+  "        \"\"\"The ledger of one request, with no approval yet: None when its requirement has no slot.",
+  "",
+  "        record is the request's stored requester record (Requester.record). Who filed it for someone else (`submittedBySub`)",
+  "        is a second identity on the request, and the owners of the service client that filed it are a third (#789, stored",
+  "        when it was filed): under a no-self-approval rule none of them may decide it. An operation's step holds two owner",
+  "        snapshots, its sender's and its starter's client's, and the ledger refuses both. The service (RequestRepo.ledger) and",
+  "        the local reference app (examples/local/app.py) both build their ledgers here, so the two hold the same rule (#809).\"\"\""
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|386-392": [
   "        record is the request's stored requester record (Requester.record). Who filed it for someone else (`submittedBySub`)",
   "        is a second identity on the request, and the owners of the service client that filed it are a third (#789, stored",
   "        when it was filed): under a no-self-approval rule none of them may decide it. An operation's step holds two owner",
@@ -32,6 +64,15 @@
   "            return None"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|392-398": [
+  "            return None",
+  "        record = record or {}",
+  "        owners = [] if requirement.self_approval else \\",
+  "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
+  "        return cls(requirement, requester_sub=requester_sub,",
+  "                   operation_starter_sub=None if requirement.self_approval else record.get(\"submittedBySub\"),",
+  "                   client_owner_subs=frozenset(sub for o in owners for sub in o.get(\"subs\", ())),"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|394-400": [
   "        owners = [] if requirement.self_approval else \\",
   "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
   "        return cls(requirement, requester_sub=requester_sub,",
@@ -41,21 +82,50 @@
   "                   named_requester=named_requester)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-443": [
+  "",
+  "    def approve(self, approver: Identity, *, permitted: bool | None = None, relay: Identity | None = None,",
+  "                relay_permitted: bool | None = None, comment: str = \"\", automated: bool | None = None) -> bool:",
+  "        \"\"\"approver is the eligible person; relay is the channel client (approvals:relay) if any."
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|442-445": [
   "                relay_permitted: bool | None = None, comment: str = \"\", automated: bool | None = None) -> bool:",
   "        \"\"\"approver is the eligible person; relay is the channel client (approvals:relay) if any.",
   "",
   "        permitted / relay_permitted: whether the instance's role policy grants requests:approve (in"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|445-445": [
+  "        permitted / relay_permitted: whether the instance's role policy grants requests:approve (in"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|448-451": [
+  "        back to the default roles. A service client, or a token that names no person, is refused whatever it says (#811).",
+  "        \"\"\"",
+  "        if relay is not None:",
+  "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|450-453": [
   "        if relay is not None:",
   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
   "            if not ok:",
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|451-451": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|453-453": [
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|471-482": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|465-476": [
+  "        eligible rejection ends the request. Who may reject is who may approve. The group is one that remaining() names when",
+  "        the person is in one, because a rejection moves no approval; otherwise it is the group their approval would have",
+  "        counted for.\"\"\"",
+  "        entry = {\"sub\": rejecter.sub, \"username\": rejecter.username, \"groups\": frozenset(rejecter.groups)}",
+  "        seat = self._eligible(rejecter, \"reject\", permitted, entry, automated)",
+  "        still_open = [r[\"group\"] for r in self.remaining() if self.requirement.token_group(r[\"group\"]) in rejecter.groups]",
+  "        return still_open[0] if still_open else self._seats()[seat]",
+  "",
+  "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
+  "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
+  "",
+  "        GET /api/v1/requests?approver=me asks it of each pending request, so the list holds only what :approve accepts"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|473-484": [
   "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
   "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
   "",
@@ -69,7 +139,36 @@
   "            return False",
   "        return True"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|484-510": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|478-504": [
+  "        approve(). The entry is approve()'s without its comment and relay, which no check reads.\"\"\"",
+  "        entry = {\"sub\": person.sub, \"username\": person.username, \"groups\": frozenset(person.groups)}",
+  "        try:",
+  "            self._eligible(person, \"approve\", permitted, entry, automated)",
+  "        except Problem:",
+  "            return False",
+  "        return True",
+  "",
+  "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
+  "                  automated: bool | None = None) -> int:",
+  "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
+  "",
+  "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could",
+  "        count now may veto the request, and a person decides a request once.\"\"\"",
+  "        refusal = decider_refusal(person, verb, permitted, automated)",
+  "        if refusal is not None:",
+  "            raise refusal",
+  "        if person.sub in {e[\"sub\"] for e in self.entries}:",
+  "            raise Problem.conflict(\"already-approved\", \"This person already approved the request\"",
+  "                                   + (\"\" if verb == \"approve\" else \", and a person decides a request once\"))",
+  "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
+  "                or person.sub == self.operation_starter_sub:",
+  "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")",
+  "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
+  "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
+  "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))",
+  "        if self.named_requester is not None and person.username == self.named_requester:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|486-512": [
   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
   "                  automated: bool | None = None) -> int:",
   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
@@ -99,21 +198,41 @@
   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|488-490": [
+  "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
+  "",
+  "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|490-492": [
   "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could",
   "        count now may veto the request, and a person decides a request once.\"\"\"",
   "        refusal = decider_refusal(person, verb, permitted, automated)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|491-493": [
+  "        count now may veto the request, and a person decides a request once.\"\"\"",
+  "        refusal = decider_refusal(person, verb, permitted, automated)",
+  "        if refusal is not None:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|493-495": [
   "        if refusal is not None:",
   "            raise refusal",
   "        if person.sub in {e[\"sub\"] for e in self.entries}:"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|496-498": [
+  "            raise Problem.conflict(\"already-approved\", \"This person already approved the request\"",
+  "                                   + (\"\" if verb == \"approve\" else \", and a person decides a request once\"))",
+  "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|498-500": [
   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
   "                or person.sub == self.operation_starter_sub:",
   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|499-501": [
+  "                or person.sub == self.operation_starter_sub:",
+  "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")",
+  "        if person.sub == self.requester_sub and not self.requirement.self_approval:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|501-503": [
   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
@@ -587,12 +706,18 @@
   "database with the request. Claims come from the cmapi-identity client scope (employee_id,",
   "middle_name) and the standard OIDC claims."
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|76-76": [
+  ""
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|77-82": [
   "    def record(self) -> dict[str, Any]:",
   "        \"\"\"What change_requests stores about the requester (database only, never Git).\"\"\"",
   "        return {\"sub\": self.sub, \"username\": self.username, \"email\": self.email,",
   "                \"givenName\": self.given_name, \"middleName\": self.middle_name,",
   "                \"familyName\": self.family_name, \"employeeId\": self.employee_id,",
+  "                \"kind\": self.kind, \"clientId\": self.client_id}"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|82-82": [
   "                \"kind\": self.kind, \"clientId\": self.client_id}"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|84-107": [
@@ -621,6 +746,17 @@
   "            named=bool(str(claims.get(\"preferred_username\") or \"\").strip()),",
   "        )"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|86-86": [
+  "        username = claims.get(\"preferred_username\", claims[\"sub\"])"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|87-89": [
+  "        service = username.startswith(\"service-account-\")",
+  "        reserved = reserved_name(claims[\"sub\"], username.removeprefix(\"service-account-\"))",
+  "        if reserved is not None:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|90-90": [
+  "            raise Problem(401, \"unauthenticated\", f\"The identity {reserved} is cmapi's own and no token may carry it\")"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/identity/claims.py|91-91": [
   "        roles = claims.get(\"resource_access\", {}).get(audience, {}).get(\"roles\", [])"
  ],
@@ -641,7 +777,19 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1032-1032": [
+  "            cap = self.capacity.reserve_check(repo.s, plan.cluster_id, plan.env, plan.hold, placement_id=plan.placement_id)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1057-1057": [
+  "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1111-1111": [
+  "        old, new = metadata_of(prev_ns), metadata_of(target_ns)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1158-1158": [
+  "            # TierError: the bounds of a custom tier, as a body's sizes take them (TierCatalog.render)."
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1183-1183": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|206-213": [
@@ -654,26 +802,44 @@
   "            raise directory_unavailable(exc) from exc",
   "        return self.with_client_owners(requester, warn=bool(on_behalf_of))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|387-387": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|367-367": [
+  "        behind it, so no role is checked, and no person is kept from approving it. `if_match`: the folder's ETag that the loop"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|373-373": [
+  "                                        extra_facts=facts)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|395-395": [
   "        direct = system if system is not None else self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|401-401": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|409-409": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|703-703": [
+  "                        \"warning\")]"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|750-750": [
+  "            self.cfg.metadata.check(labels, annotations, **kw)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|775-775": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|795-795": [
-  "    def plan_adoption(self, who: Identity, cluster_id: str, ns: str, *, own_application: str | None,"
+  "        requester = Requester(person=EXPIRY_REQUESTER, caller=EXPIRY_REQUESTER, automated=True)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|820-820": [
+  "            if expires_at is not None:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|867-867": [
+  "    def plan_adoption(self, who: Identity, cluster_id: str, ns: str, *, own_application: str | None,"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|892-892": [
   "        self.check_env_served(env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|960-960": [
-  "            cap = self.capacity.reserve_check(repo.s, plan.cluster_id, plan.env, plan.hold, placement_id=plan.placement_id)"
+  "        if shown:"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|985-985": [
-  "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
+  "        for f in findings:"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|123-123": [
   "    \"expiration-not-allowed\": \"Do not set an expiration here. The environment does not permit one.\","
@@ -747,16 +913,34 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/adoption/router.py|61-61": [
   "    if env is None:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|115-115": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|119-119": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|196-196": [
-  "    namespaces; `limit` caps the answer. `total` counts every match before the cap, and `facets.mnemonics` the"
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/reads.py|52-58": [
+  "    env = c.registry.get(cluster_id).environment",
+  "    if env is not None:",
+  "        c.cfg.roles.require(who, \"objects:read\", env)",
+  "    elif not c.cfg.roles.allowed(who, \"objects:read\", \"\"):",
+  "        raise Problem.forbidden(f\"{cluster_id} has no clusters.yaml entry, so it is in no environment: your roles grant \"",
+  "                                \"objects:read only in some environments, and only a role that is not limited reads it\",",
+  "                                code=\"environment-forbidden\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|237-237": [
-  "    change can add, with the one value of a key that cmapi fills in or that starts the name (#732, #739). `sync` compares Git with the live namespace (#481): `pending` while a request holds it,"
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|201-201": [
+  "def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemonic = None, limit: SearchLimit = None,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|63-63": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|206-206": [
+  "    The lookup after a cluster is chosen (#481): `q` matches the name, the team label and the app label, names that"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|242-242": [
+  "    desired state, from the same read as the etag. Its `edits` give `x-cmapi-edit` of each key of Git that"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|246-246": [
+  "    `GET /api/v1/metadata-keys`. Its `missingKeys` list each declared key that Git lacks, as an adopted namespace may, which a"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|70-70": [
+  "        env = st.policy.environment if st.policy else None"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|71-71": [
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/__init__.py|54-58": [
@@ -1326,7 +1510,7 @@
  "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|264-264": [
   "    q = select(ExpirationNoticeRow.namespace, ExpirationNoticeRow.expires_at, ExpirationNoticeRow.threshold_days) \\"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/plugins/expiration/router.py|90-90": [
+ "docs/16-data-model.md|cmapi/src/cmapi/plugins/expiration/router.py|94-94": [
   "        q = (select(ExpirationNoticeRow.cluster_id, ExpirationNoticeRow.namespace, ExpirationNoticeRow.expires_at,"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/retention.py|29-29": [
@@ -1845,7 +2029,17 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|556-563": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|573-580": [
+  "            # keeps auto-approval from applying to it as it does to the PATCH.",
+  "            findings = [*findings, *self._held_key_findings(cluster_id, sources, labels, anns)]",
+  "        # Every change is sized from the quota that Git holds and the cluster enforces, never from the catalog (#710). A",
+  "        # namespace rendered from an older catalog is tier-outdated, and the change that renders it again is \"an ordinary",
+  "        # update request: the plan diff shows old and new values, increases go through the capacity check and reserve the",
+  "        # delta, [...] and the approval rules apply as for any quota change\" (docs/02, \"Changing a tier\"). A label change",
+  "        # renders the tier too, so a catalog that grew since must not reach Git as a raise of zero. A create has nothing in",
+  "        # Git; a custom value that Git holds was approved, so no bound is checked again (#214). A short name (`cpu`, `memory`)"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|595-602": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1856,6 +2050,32 @@
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|758-768": [
+  "    def _decide(self, facts: Mapping[str, Any], team_auto_today: int = 0, session: Any = None) -> Requirement:",
+  "        \"\"\"`session`: the transaction to read the auto-approval switch in, when the caller holds one (submit, the revert job).\"\"\"",
+  "        # Refused here, before the rules, so the answer names the instance that serves the environment (#671). The revert job",
+  "        # reaches this with an environment from a stored request, which a later configuration may no longer serve.",
+  "        if facts[\"environment\"] not in self.cfg.allowed_environments:",
+  "            raise environment_not_served(self.cfg, facts[\"environment\"])",
+  "        req = self.cfg.approvals.decide(facts, paused=bool(self.auto_paused(session)), team_auto_today=team_auto_today)",
+  "        if req.auto_fallback:",
+  "            AUTO_FALLBACKS.labels(req.auto_fallback).inc()",
+  "        return req",
+  ""
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|783-793": [
+  "        PR and held by Argo CD for an operator's prune confirmation. Its requester is cmapi itself (EXPIRY_REQUESTER), not a",
+  "        person: no token stands behind it, so no role is checked, and no person is kept from approving it.",
+  "",
+  "        Refused, so the check holds it and tries the next day, when expiration is off in the environment (prod is always",
+  "        off) or when Git's `cmapi.net/expires-at` is not the date the check acted on (412 precondition-failed): the date moved",
+  "        after the read.\"\"\"",
+  "        st = self.registry.writable(cluster_id)",
+  "        env = st.policy.environment",
+  "        self.check_env_served(env)",
+  "        self.check_plugin_offered(\"namespaces\", env)",
+  "        if not self.cfg.expiration.allows(env):"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|830-840": [
   "                 \"protected\": self.cfg.approvals.is_protected(labels), \"namespaceAgeDays\": age_days,",
   "                 \"pods\": pods, \"pvcs\": pvcs, \"reason\": reason, \"clusterLabels\": dict(st.policy.labels),",
   "                 **(extra_facts or {})}",
@@ -1868,7 +2088,7 @@
   "    # ---- plan an adoption (story #26, docs/reviews/2026-11-14-issue-26-adoption)",
   "    def live_objects(self, cluster_id: str, ns: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|783-793": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|855-865": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

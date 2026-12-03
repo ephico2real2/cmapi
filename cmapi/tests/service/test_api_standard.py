@@ -44,8 +44,9 @@ MEDIA_TYPES = ("application/json", "text/csv")
 SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
 VERBS = {"Adopt", "Apply", "Approve", "Cancel", "Change", "Check", "Confirm", "Create", "Delete", "Dismiss", "Export",
-         "Extend", "Get", "Give", "List", "Pause", "Place", "Probe", "Receive", "Reject", "Reload", "Remove", "Resume",
+         "Extend", "Get", "Give", "List", "Pause", "Place", "Probe", "Receive", "Reject", "Reload", "Remove", "Replace", "Resume",
          "Retry", "Revert", "Run", "Scan", "Search", "Start"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26; Apply, Check, Dismiss: #27, #29
+# Replace: a PUT of a namespace's sub-resource (RFC 9110, 9.3.4)
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
 # S3: the operations outside the token check whose 401 is their own bearer credential, not the sign-in's: Argo CD Notifications
@@ -433,7 +434,7 @@ def test_the_document_keeps_what_each_route_declares(declared, spec):
         if name in ("HTTPValidationError", "ValidationError"):
             continue            # FastAPI's 422, which the problem validation-failed replaces (_document_validation_problem)
         for field, prop in (model.get("properties") or {}).items():
-            if name in ("NamespaceCreate", "NamespacePatch") and field in ("labels", "annotations"):
+            if name in ("NamespaceCreate", "NamespacePatch", "MetadataPatch", "MetadataPut") and field in ("labels", "annotations"):
                 continue        # the instance's metadata-keys.yaml writes these two (the next test)
             mine = spec["components"]["schemas"].get(name, {}).get("properties", {}).get(field, {})
             lost = [k for k, v in prop.items() if k not in ("examples", "description", "title") and mine.get(k) != v]
