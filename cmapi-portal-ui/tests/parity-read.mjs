@@ -32,18 +32,19 @@ function mockText() {
   return text + [...root.querySelectorAll("input, textarea")].filter((el) => !el.closest("[data-proposed]")).map((el) => el.value).join(" ");
 }
 
-// The page is #root and each open list that one of its comboboxes controls: PatternFly's Popper puts the list in
-// document.body, outside #root, so that no card clips it (#535). The same lookup runs in each function below.
+// The page is #root and each open list that one of its comboboxes controls, and each open menu that one of its menu buttons
+// controls: PatternFly's Popper puts the list and the menu in document.body, outside #root, so that no card or scroll box
+// clips it (#535, and the Service accounts card's kebab menus of #23). The same lookup runs in each function below.
 function pageText() {
   const root = document.getElementById("root");
-  const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
+  const lists = [...root.querySelectorAll("[role=combobox][aria-controls], [aria-haspopup][aria-expanded=true][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
   const values = [...root.querySelectorAll("input, textarea")].map((el) => el.value);
   return [root, ...lists].map((el) => el.textContent).join("") + values.join(" ");
 }
 
 function pageStrings() {
   const root = document.getElementById("root");
-  const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
+  const lists = [...root.querySelectorAll("[role=combobox][aria-controls], [aria-haspopup][aria-expanded=true][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
   const found = new Set();
   for (const el of [root, ...lists]) {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
@@ -56,7 +57,7 @@ function pageStrings() {
 function readPage({ rootSelector, mock }) {
   const squeezeText = (text) => text.replace(/\s+/g, "");
   const root = document.querySelector(rootSelector);
-  const lists = [...root.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
+  const lists = [...root.querySelectorAll("[role=combobox][aria-controls], [aria-haspopup][aria-expanded=true][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls"))).filter((list) => list && !root.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
   // On the mockup's side, nothing in a data-proposed region counts.
   const built = (el) => !mock || !el.closest("[data-proposed]");
   const all = (selector) => [root, ...lists].flatMap((el) => [...el.querySelectorAll(selector)]).filter(built);
@@ -68,7 +69,10 @@ function readPage({ rootSelector, mock }) {
     return squeezeText(text);
   };
   const values = all("input, textarea, select").map((el) => el.value);
-  const tables = all("table").map((table) => [...table.querySelectorAll("tbody tr")].filter(built).map((row) => [...row.children].filter(built).map(textOf)));
+  // The mockup opens a row's kebab menu in a row of its own under it (tr.menurow), where PatternFly appends its Dropdown to
+  // the body: the menu's words are compared as text, its row is not a row of the table (MOCKUP-CONTRACT.md, #23).
+  const tables = all("table").map((table) => [...table.querySelectorAll("tbody tr")].filter(built).filter((row) => !mock || !row.classList.contains("menurow"))
+    .map((row) => [...row.children].filter(built).map(textOf)));
   const TONES = mock
     ? [["ok", "success"], ["warn", "warning"], ["bad", "danger"], ["info", "info"]]
     : [["pf-m-success", "success"], ["pf-m-warning", "warning"], ["pf-m-danger", "danger"], ["pf-m-info", "info"]];

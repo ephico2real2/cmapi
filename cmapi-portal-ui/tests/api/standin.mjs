@@ -931,6 +931,33 @@ const bodyOf = (req) => new Promise((resolve) => {
  * `namespaces` (#484) holds the Namespaces tab's namespaces: the lookup, the read with Git and sync, and the change with
  * If-Match (428, 412), the metadata refusal, no-change, the dry run's metadataDiff and the lock (409 change-pending).
  */
+/** access.yaml's default allowlists (docs/05): view, edit and admin (the owner, 2026-12-02), nonroot-v2 and anyuid. */
+export const SA_ALLOW = { clusterRoles: ["view", "edit", "admin"], sccs: ["nonroot-v2", "anyuid"] };
+/** The Roles of each namespace, as the plan reads them live, with why one may not be granted (core/access.py, unsafe_rules). */
+export const SA_ROLES = { "secret-reader": [], "config-editor": [], "rbac-manager": ["it may create/delete/patch/update rolebindings"] };
+
+/**
+ * The ServiceAccounts of a namespace, as GET .../serviceaccounts answers for it: OpenShift's three (default, builder and deployer,
+ * with the RoleBindings it makes), two that cmapi made for the team with their grants, and one made by hand. The grant names
+ * are core/access.py's: <sa>-<role> for a ClusterRole, <sa>-role-<role> for a Role, <sa>-scc-<scc> for an SCC.
+ */
+export function serviceAccountsOf({ name: ns, team = "payments" }) {
+  const view = SAMPLES.operations.serviceaccounts_list_serviceaccounts.response.body.items;
+  const managed = view.find((s) => s.managedBy === "cmapi"), other = view.find((s) => s.managedBy === "other");
+  const grant = (sa, kind, role, managedGrant, name = kind === "ClusterRole" ? `${sa}-${role}` : `${sa}-role-${role}`) => ({ name, kind, role, managed: managedGrant, onCluster: true, inGit: managedGrant });
+  const scc = (sa, s) => ({ name: `${sa}-scc-${s}`, scc: s, managed: true, onCluster: true, inGit: true });
+  const platform = (name, grants) => ({ ...other, name, managedBy: "platform", grants, sccs: [] });
+  const mine = (name, grants, sccs, onCluster = true) => ({ ...managed, name, labels: { ...managed.labels, "cmapi.net/team": team }, onCluster, grants, sccs });
+  return [
+    platform("builder", [grant("builder", "ClusterRole", "system:image-builder", false, "system:image-builders")]),
+    { ...other, name: "ci-runner", grants: [grant("ci-runner", "ClusterRole", "admin", false, "ci-runner-admin")], sccs: [] },
+    platform("default", []),
+    platform("deployer", [grant("deployer", "ClusterRole", "system:deployer", false, "system:deployers")]),
+    mine(`${team}-batch`, [grant(`${team}-batch`, "ClusterRole", "view", true)], [scc(`${team}-batch`, "nonroot-v2")]),
+    mine(`${team}-deployer`, [grant(`${team}-deployer`, "ClusterRole", "edit", true)], [])
+  ];
+}
+
 export function apiHandler({ issuer, portalOrigin }) {
   const recorded = SAMPLES.operations.requests_list_requests.response.body;
   const created = SAMPLES.operations.namespaces_create_namespace.response.body;
@@ -975,7 +1002,13 @@ export function apiHandler({ issuer, portalOrigin }) {
      * POST /api/v1/capacity:place (#303): `placement` ranks an ask, `(ask) => ({ ranked, excluded })`, or null for the
      * default; `placements` holds each placement made, by id, until a create claims it; `placed` counts them.
      */
-    placement: null, placements: new Map(), placed: 0
+    placement: null, placements: new Map(), placed: 0,
+    /**
+     * #23 and #24: "cluster/namespace" → its ServiceAccounts (serviceAccountsOf when absent); the environment's allowlists
+     * (access.yaml) and the Roles a namespace holds, with why each may not be granted; GET /api/v1/admin/plugins; each token
+     * issued, so a test can look for it where it must not be; and `saMode` / `tokenMode` for the refusals of the cluster.
+     */
+    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok"
   };
   const problem = (res, body, cors) => {
     res.writeHead(body.status, { ...cors, "content-type": "application/problem+json" });
@@ -986,7 +1019,7 @@ export function apiHandler({ issuer, portalOrigin }) {
     const url = new URL(req.url, "http://api");
     // The API allows the portal's origin and no other, and takes no cookie. The headers are cmapi/src/cmapi/core/cors.py's.
     const cors = { "access-control-allow-origin": portalOrigin(), "access-control-allow-headers": "authorization, content-type, idempotency-key, if-match",
-      "access-control-allow-methods": "GET, POST, PATCH", "access-control-expose-headers": "etag", vary: "origin" };
+      "access-control-allow-methods": "GET, POST, PATCH, DELETE", "access-control-expose-headers": "etag", vary: "origin" };
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors);
       return res.end();
@@ -1485,7 +1518,9 @@ export function apiHandler({ issuer, portalOrigin }) {
         res.writeHead(200, { ...cors, "content-type": "application/json", etag: `"${etag}"` });
         // protectedBy: the entries of protected.labels that the labels in Git match (cmapi/src/cmapi/plugins/namespaces/router.py).
         const protectedBy = state.protection.get(`${clusterId}/${ns}`) ?? [];
-        return res.end(JSON.stringify({ ...view, name: ns, clusterId, env: row.env, team: row.team, tier: row.tier, etag, openRequest: row.openRequest ?? null,
+        // The team in Git is the row's too, as the live label: the Service accounts card fills its create form from Git (#23).
+        const git = view.git && { ...view.git, labels: { ...view.git.labels, "cmapi.net/team": row.team } };
+        return res.end(JSON.stringify({ ...view, git, name: ns, clusterId, env: row.env, team: row.team, tier: row.tier, etag, openRequest: row.openRequest ?? null,
           expiresAt: row.expiresAt ?? null, protected: protectedBy.length > 0, protectedBy,
           labels: { ...view.labels, "cmapi.net/cluster-id": clusterId, "cmapi.net/env": row.env, "cmapi.net/team": row.team, "cmapi.net/tier": row.tier } }));
       }
@@ -1537,6 +1572,165 @@ export function apiHandler({ issuer, portalOrigin }) {
       const request = requestWith(state.updated, { requestId, namespace: ns, status: pending ? "pending_approval" : "approved", pr: null, mergeSha: null,
         events: [{ at: now, by: user.username, event: pending ? "plan_needs_approval" : "plan_auto_approved", note: "", status: pending ? "pending_approval" : "approved" }] });
       Object.assign(request, { clusterId, approval, justification: asked.justification ?? null });
+      state.items = [request, ...state.items];
+      state.quotas = state.quotas.map((r) => (r === row ? { ...r, openRequest: requestId } : r));
+      state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });
+      return ok(request, 202);
+    }
+    // #23 and #24: a namespace's ServiceAccounts with their grants, the writes of each (plugins/serviceaccounts/router.py and
+    // core/access_plan.py: a dry run, then a request with an Idempotency-Key; If-Match on a removal), and a token
+    // (plugins/sa_tokens/router.py: no key, no dry run, Cache-Control: no-store). GET /api/v1/admin/plugins says where
+    // sa-tokens is off.
+    if (url.pathname === "/api/v1/admin/plugins") {
+      const denied = lacks("clusters:read");
+      if (denied) return problem(res, denied, cors);
+      return ok(state.plugins);
+    }
+    const saPath = /^\/api\/v1\/clusters\/([^/]+)\/namespaces\/([^/:]+)\/serviceaccounts(?:\/([^/]+)(?:\/(grants|scc|tokens)(?:\/([^/]+))?)?)?$/.exec(url.pathname);
+    if (saPath) {
+      const [, clusterId, ns, sa, what, item] = saPath.map((x) => (x === undefined ? x : decodeURIComponent(x)));
+      const row = state.quotas.find((r) => r.clusterId === clusterId && r.name === ns);
+      const env = row?.env ?? "dev";
+      // core/authz.py require(): the permission, then its environment (403 environment-forbidden outside a role's).
+      const needs = (permission) => lacks(permission) ?? (ROLE_ENVIRONMENTS[user.role] && !ROLE_ENVIRONMENTS[user.role].includes(env)
+        ? refuse(403, "environment-forbidden", `Your roles grant ${permission} only in ${JSON.stringify(ROLE_ENVIRONMENTS[user.role]).replaceAll('"', "'").replaceAll(",", ", ")}, not ${env}`) : null);
+      const permission = what === "tokens" ? "serviceaccounts:token" : req.method === "GET" ? "objects:read" : what ? "grants:write" : "serviceaccounts:write";
+      const denied = needs(permission);
+      if (denied) return problem(res, denied, cors);
+      if (!row) return problem(res, refuse(404, "object-not-found", `${ns} is not managed on ${clusterId}`), cors);
+      if (state.saMode === "unreachable") return problem(res, { ...refuse(503, "cluster-unreachable", `Cannot list the ServiceAccounts of ${ns} on ${clusterId}: connection refused`), retryAfter: 30 }, cors);
+      if (state.saMode === "error500") return problem(res, refuse(500, "internal-error", "The database did not answer."), cors);
+      const where = `${clusterId}/${ns}`;
+      const etag = state.etags.get(where) ?? createHash("sha256").update(where).digest("hex").slice(0, 16);
+      state.etags.set(where, etag);
+      if (!state.serviceAccounts.has(where)) state.serviceAccounts.set(where, serviceAccountsOf(row));
+      const items = state.serviceAccounts.get(where).map((s) => ({ ...s, clusterId, namespace: ns, etag }));
+      const one = sa ? items.find((s) => s.name === sa) : null;
+      if (req.method === "GET" && !sa) return ok({ items });
+      if (req.method === "GET") return what || !one ? problem(res, refuse(404, "object-not-found", `${sa} is not a ServiceAccount of ${ns} on ${clusterId} or in Git`), cors) : ok(one);
+
+      if (what === "tokens") {
+        if (req.method !== "POST") return problem(res, refuse(405, "method-not-allowed", "POST only"), cors);
+        const off = state.plugins.items.find((p) => p.name === "sa-tokens");
+        if (!off?.enabled || off.disabledEnvironments.includes(env)) return problem(res, refuse(422, "plugin-disabled", `The sa-tokens plugin takes no writes in ${env} on the nonprod instance`), cors);
+        if (!one?.managed) return problem(res, refuse(422, "serviceaccount-not-managed", `${sa} is not a ServiceAccount that cmapi manages in ${ns}: the namespace's folder in Git does not declare it`), cors);
+        // TokenRequestBody: expirationSeconds 600 to 86400; audiences 1 to 10 distinct, each 1 to 253 visible ASCII characters.
+        const seconds = body?.expirationSeconds ?? 3600, audiences = body?.audiences ?? null;
+        const invalid = (field, message, code) => problem(res, { ...SAMPLES.problems["validation-failed"].response.body, detail: `The request is not valid: ${field}: ${message}`, errors: [{ field, message, code }] }, cors);
+        if (!Number.isInteger(seconds) || seconds < 600 || seconds > 86400) return invalid("body.expirationSeconds", "Input should be between 600 and 86400", "less_than_equal");
+        if (audiences !== null) {
+          const bad = audiences.findIndex((a) => typeof a !== "string" || a.length < 1 || a.length > 253 || !/^[!-~]+$/.test(a));
+          if (bad >= 0) return invalid(`body.audiences.${bad}`, "String should match pattern '^[!-~]+$'", "string_pattern_mismatch");
+          if (audiences.length < 1 || audiences.length > 10) return invalid("body.audiences", `List should have at most 10 items after validation, not ${audiences.length}`, "too_long");
+          if (new Set(audiences).size !== audiences.length) return invalid("body", "Value error, audiences must be distinct", "value_error");
+        }
+        if (state.tokenMode === "not-bound") return problem(res, refuse(422, "token-issuer-not-bound", `${ns} on ${clusterId} does not list ${sa} for the token issuer yet (annotation cmapi.net/token-serviceaccounts): the namespace's next change delivers the list`), cors);
+        if (state.tokenMode === "unavailable") return problem(res, { ...refuse(503, "token-issuer-unavailable", `${clusterId} refused the token issuer's TokenRequest (HTTP 500)`), retryAfter: 30 }, cors);
+        // Not a JWT and not a recorded value: a token that no fixture holds, so a test finds it only where the page put it.
+        const token = `standin-token-${randomBytes(18).toString("hex")}`;
+        state.tokens.push(token);
+        if (state.lose.has(route)) return req.socket.destroy();
+        res.writeHead(200, { ...cors, "content-type": "application/json", "cache-control": "no-store" });
+        return res.end(JSON.stringify({ clusterId, namespace: ns, serviceAccount: sa, token, expiresAt: new Date(Date.now() + seconds * 1000).toISOString().slice(0, 19) + "Z",
+          audiences: audiences ?? ["https://kubernetes.default.svc"] }));
+      }
+
+      const dry = url.searchParams.get("dryRun") === "true";
+      const removal = req.method === "DELETE";
+      const op = removal ? (what === "grants" ? "ungrant" : what === "scc" ? "unscc" : "delete") : (what === "grants" ? "grant" : what === "scc" ? "scc" : "create");
+      // plugins/serviceaccounts/router.py _raw: the fingerprint holds the body, the cluster, the namespace, the route and the path.
+      const print = fingerprint({ ...(body ?? {}), clusterId, namespace: ns, route: op, ...(sa ? { serviceAccount: sa } : {}), ...(item ? { item } : {}) });
+      if (!dry && !call.key) return problem(res, SAMPLES.problems["idempotency-key-required"].response.body, cors);
+      const held = dry ? null : state.keys.get(`${user.sub} ${call.key}`);
+      if (held) {
+        if (held.fingerprint !== print) return problem(res, replayRefused(held), cors);
+        if (removal && preconditionMissing(call.ifMatch)) return problem(res, SAMPLES.problems["precondition-required"].response.body, cors);
+        return replayed(held);
+      }
+      if (removal) {
+        if (preconditionMissing(call.ifMatch)) return problem(res, SAMPLES.problems["precondition-required"].response.body, cors);
+        if (call.ifMatch.replace(/^"|"$/g, "") !== etag) return problem(res, { ...SAMPLES.problems["precondition-failed"].response.body, etag }, cors);
+      }
+      const base = `clusters/${clusterId}/namespaces/${ns}/`;
+      const swap = (text, name) => text.replaceAll("clusters/CRC/", `clusters/${clusterId}/`).replaceAll("payments-dev", ns).replaceAll("CRC", clusterId).replaceAll("payments-deployer", name);
+      const pickSample = (op) => SAMPLES.operations[op].response.body;
+      let plan, plugin, action = removal ? "remove" : "create";
+      if (op === "create") {
+        plugin = "serviceaccounts";
+        const name = String(body?.name ?? "");
+        if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/.test(name) || name.length > 253)
+          return problem(res, refuse(422, "validation-failed", `'${name}' is not a ServiceAccount name: a DNS-1123 subdomain of at most 253 characters`), cors);
+        if (["default", "builder", "deployer"].includes(name)) return problem(res, SAMPLES.problems["reserved-serviceaccount"].response.body, cors);
+        const same = items.find((s) => s.name === name);
+        if (same?.managed) return problem(res, refuse(409, "serviceaccount-exists", `${name} is already a ServiceAccount of ${ns} in Git`), cors);
+        if (same) return problem(res, refuse(409, "serviceaccount-exists-unmanaged", `${name} already exists in ${ns} on ${clusterId} and cmapi does not manage it`), cors);
+        // core/metadata.py check(): each required governed key, each by its rule (the instance's GET /api/v1/metadata-keys).
+        const errors = [];
+        for (const [kind, map] of [["label", "labels"], ["annotation", "annotations"]]) {
+          const rules = state.metadataKeys[map];
+          for (const key of rules.required ?? []) if (!body?.[map]?.[key]) errors.push({ code: "missing_required_key", key, kind, detail: rules.properties[key]["x-cmapi-rule"] ?? "required" });
+          for (const [key, value] of Object.entries(body?.[map] ?? {})) {
+            const rule = rules.properties[key];
+            if (rule?.pattern && !new RegExp(rule.pattern).test(value)) errors.push({ code: rule["x-cmapi-format"] === "email-in-domains" ? "invalid-team-dl" : "invalid_value", key, kind, detail: rule["x-cmapi-rule"] });
+          }
+        }
+        if (errors.length) return problem(res, { ...SAMPLES.problems["policy-violation"].response.body, errors }, cors);
+        const sample = pickSample("serviceaccounts_create_serviceaccount:dryRun");
+        const files = Object.fromEntries(Object.entries(sample.files).map(([p, text]) => [swap(p, name), swap(text, name)]));
+        const meta = (map) => Object.fromEntries(Object.entries(body?.[map] ?? {}).map(([k, v]) => [k, { source: "request", value: v }]));
+        plan = { ...sample, files, changes: Object.fromEntries(Object.entries(sample.changes).map(([p, s]) => [swap(p, name), s])), metadata: { namespace: ns, labels: meta("labels"), annotations: meta("annotations") } };
+      } else {
+        if (!one?.managed) return problem(res, refuse(404, "object-not-found", `${sa} is not a ServiceAccount that cmapi manages in ${ns} on ${clusterId}`), cors);
+        if (op === "grant") {
+          plugin = "sa-grants";
+          const kind = body?.kind, role = String(body?.name ?? "");
+          if (!["ClusterRole", "Role"].includes(kind) || !role || /[/%\s]/.test(role)) return problem(res, refuse(422, "validation-failed", `'${role}' is not a ${kind} name`), cors);
+          if (kind === "ClusterRole" && !state.saAllow.clusterRoles.includes(role))
+            return problem(res, { ...SAMPLES.problems["policy-violation"].response.body, detail: `ClusterRole ${role} is not on the ${env} allowlist`,
+              errors: [{ code: "not_allowlisted", field: "name", detail: `the ClusterRoles a ServiceAccount may get in ${env} are ${JSON.stringify(state.saAllow.clusterRoles).replaceAll('"', "'").replaceAll(",", ", ")}` }] }, cors);
+          if (kind === "Role" && !(role in state.saRoles)) return problem(res, { ...SAMPLES.problems["policy-violation"].response.body, detail: `Role ${role} is not on ${clusterId}`, errors: [{ code: "role_not_found", field: "name", detail: `no Role ${role} in ${ns}` }] }, cors);
+          if (kind === "Role" && state.saRoles[role].length) return problem(res, { ...SAMPLES.problems["policy-violation"].response.body, detail: `Role ${role} cannot be granted to a ServiceAccount`, errors: state.saRoles[role].map((detail) => ({ code: "role_unsafe", field: "name", detail })) }, cors);
+          const had = one.grants.find((g) => g.kind === kind && g.role === role);
+          if (had) return problem(res, { ...refuse(409, "grant-exists", `${sa} already has ${kind} ${role} through RoleBinding ${had.name}`), grant: had.name }, cors);
+          const sample = pickSample("sa_grants_create_grant:dryRun");
+          const binding = kind === "ClusterRole" ? `${sa}-${role}` : `${sa}-role-${role}`;
+          plan = { ...sample, approval: role === "admin" && kind === "ClusterRole" ? sample.approval : pickSample("sa_grants_create_grant").approval,
+            changes: { [`${base}rolebindings.yaml`]: "added" }, files: { [`${base}rolebindings.yaml`]: swap(sample.files["clusters/CRC/namespaces/payments-dev/rolebindings.yaml"], sa).replace("payments-deployer-admin", binding).replace(`${sa}-admin`, binding).replace("kind: ClusterRole\n  name: admin", `kind: ${kind}\n  name: ${role}`) } };
+        } else if (op === "scc") {
+          plugin = "scc-grants";
+          const scc = String(body?.scc ?? "");
+          if (!/^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$/.test(scc)) return problem(res, refuse(422, "validation-failed", `'${scc}' is not an SCC name`), cors);
+          if (!state.saAllow.sccs.includes(scc)) return problem(res, { ...SAMPLES.problems["policy-violation"].response.body, detail: `SCC ${scc} is not on the ${env} allowlist`,
+            errors: [{ code: "not_allowlisted", field: "scc", detail: `the SCCs a ServiceAccount may get in ${env} are ${JSON.stringify(state.saAllow.sccs).replaceAll('"', "'").replaceAll(",", ", ")}` }] }, cors);
+          const had = one.sccs.find((g) => g.scc === scc);
+          if (had) return problem(res, { ...refuse(409, "grant-exists", `${sa} already has ClusterRole system:openshift:scc:${scc} through RoleBinding ${had.name}`), grant: had.name }, cors);
+          const sample = pickSample("scc_grants_create_scc_grant:dryRun");
+          plan = { ...sample, approval: scc === "anyuid" ? sample.approval : pickSample("sa_grants_create_grant").approval, changes: { [`${base}rolebindings.yaml`]: "added" },
+            files: { [`${base}rolebindings.yaml`]: `apiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata:\n  name: ${sa}-scc-${scc}\n  namespace: ${ns}\nroleRef:\n  apiGroup: rbac.authorization.k8s.io\n  kind: ClusterRole\n  name: system:openshift:scc:${scc}\nsubjects:\n- kind: ServiceAccount\n  name: ${sa}\n  namespace: ${ns}\n` } };
+        } else if (op === "delete") {
+          plugin = "serviceaccounts";
+          const sample = pickSample("serviceaccounts_delete_serviceaccount:dryRun");
+          // access_plan.delete_service_account: a binding written by hand that also names it is kept, and said.
+          const kept = one.grants.filter((g) => !g.managed).map((g) => ({ source: "cmapi", rule: "binding-kept", path: `${base}rolebindings.yaml`,
+            message: `RoleBinding ${g.name} also names ${sa}: cmapi did not write it, and keeps it as Git holds it`, severity: "warning", kyvernoRule: null }));
+          plan = { ...sample, findings: kept, changes: { [`${base}namespace.yaml`]: "changed", [`${base}serviceaccounts.yaml`]: "changed", ...(one.grants.some((g) => g.managed) || one.sccs.some((g) => g.managed) ? { [`${base}rolebindings.yaml`]: "changed" } : {}) }, files: {} };
+        } else {
+          plugin = op === "ungrant" ? "sa-grants" : "scc-grants";
+          const found = op === "ungrant" ? one.grants.find((g) => g.name === item && g.managed) : one.sccs.find((g) => g.scc === item && g.managed);
+          if (!found) return problem(res, refuse(404, "object-not-found", `${item} is not a grant that cmapi made for ${sa} in ${ns}`), cors);
+          const sample = pickSample(op === "ungrant" ? "sa_grants_delete_grant:dryRun" : "scc_grants_delete_scc_grant:dryRun");
+          plan = { ...sample, changes: { [`${base}rolebindings.yaml`]: "changed" }, files: {} };
+        }
+      }
+      if (dry) return ok({ ...plan, etag, capacity: { ...plan.capacity, source: plugin } });
+      // core/db/repo.py: one open request for each namespace.
+      if (row.openRequest) return problem(res, refuse(409, "change-pending", `${row.openRequest} holds ${ns}`), cors);
+      const now = new Date().toISOString();
+      const requestId = `req-${now.slice(0, 10).replaceAll("-", "")}-9${String(++state.created).padStart(3, "0")}`;
+      const pending = plan.approval.slots.length > 0;
+      const request = requestWith(SAMPLES.operations.serviceaccounts_create_serviceaccount.response.body, { requestId, namespace: ns, status: pending ? "pending_approval" : "approved", pr: null, mergeSha: null,
+        events: [{ at: now, by: user.username, event: pending ? "plan_needs_approval" : "plan_auto_approved", note: "", status: pending ? "pending_approval" : "approved" }] });
+      Object.assign(request, { clusterId, env, plugin, action, approval: { ...plan.approval, remaining: plan.approval.slots.map((s) => ({ group: s.group, needed: s.count })) }, justification: body?.justification ?? null });
       state.items = [request, ...state.items];
       state.quotas = state.quotas.map((r) => (r === row ? { ...r, openRequest: requestId } : r));
       state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });
