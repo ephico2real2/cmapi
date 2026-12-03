@@ -1,6 +1,7 @@
-// The Approvals tab on GET /api/v1/requests?status=pending_approval&approver=me, with :approve and :reject.
-// The words are the mockup's (mockups/portal/Main.dc.html, isApprovals). The API decides who may approve: the page
-// shows its refusal, such as 409 self-approval, and never decides that itself.
+// The Approvals tab on GET /api/v1/requests?status=pending_approval&approver=me, with :approve and :reject, and the
+// "Recently decided" card on GET /api/v1/requests?decidedSince=7d (#304). The words are the mockup's
+// (mockups/portal/Main.dc.html, isApprovals and APV_RECENT). The API decides who may approve: the page shows its refusal,
+// such as 409 self-approval, and never decides that itself.
 import { ActionGroup, Alert, AlertActionLink, Button, EmptyState, EmptyStateBody, FormGroup, Grid, GridItem, List, ListItem, Skeleton, Stack, TextArea } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import { useState } from "react";
@@ -13,12 +14,15 @@ import { countsOf, groupsOf, whenOf } from "./format";
 import type { TabProps } from "./route";
 
 const LIMIT = 25;
+// The window and the length of the "Recently decided" card: the decisions of the last week, newest first.
+const RECENT = { decidedSince: "7d", limit: 10 } as const;
 const MARK = { pass: "✓", warn: "!", fail: "✕" } as const;
 type Verdict = "approved" | "rejected";
 
 export function ApprovalsTab({ config, open }: TabProps) {
   const me = useMe();
   const pending = useRequests({ status: "pending_approval", approver: "me", limit: LIMIT });
+  const recent = useRequests(RECENT);
   // Each decision made here, with the request as the API answered it. The card stays, with its callout, until the tab
   // is left: the list is not read again at once, so the decision does not vanish from under the person who made it.
   const [decided, setDecided] = useState<Record<string, { verdict: Verdict; request: ChangeRequest; comment: string }>>({});
@@ -64,9 +68,44 @@ export function ApprovalsTab({ config, open }: TabProps) {
           <Small>Small and medium rnd and dev namespaces are auto-approved by baseline-rnd-namespace, and expired namespaces by expired-namespace. Anything else waits here.</Small>
         </Panel>
       )}
+      <Panel title="Recently decided">
+        {recent.state === "loading" && <span role="status">Loading the recent decisions…</span>}
+        {(recent.state === "error" || recent.state === "forbidden") && (
+          <Alert variant="danger" isInline title="The recent decisions did not load." actionLinks={<AlertActionLink onClick={recent.reload}>Try again</AlertActionLink>}>
+            {recent.state === "error" ? recent.cause : recent.detail}
+          </Alert>
+        )}
+        {recent.state === "ok" && me.state === "ok" && (recent.data.items.length
+          ? <KV rows={recent.data.items.map((r) => ({ k: r.requestId, v: decisionOf(r, me.data.identity.username) }))} />
+          : <Small>No request was decided in the last 7 days.</Small>)}
+      </Panel>
     </Stack>
   );
 }
+
+/** Where a decided request went, in the mockup's APV_RECENT form: "payments-rnd create · auto: baseline-rnd-namespace · bot
+ *  PR #413 in CI", "ledger-prod limitrange change · approved by you · synced". Who decided is the request's decision event. */
+export function decisionOf(r: ChangeRequest, me: string): string {
+  const decision = r.events.find((e) => e.event === "approved" || e.event === "rejected" || e.event === "plan_auto_approved");
+  const by = (name: string) => (name === me ? "you" : name);
+  const auto = r.approval?.auto;
+  const how = auto?.startsWith("auto:") ? `auto: ${auto.slice(5)}`
+    : auto === "none-required" ? "no approval needed"
+    : decision?.event === "rejected" ? `rejected by ${by(decision.by)}`
+    : `approved by ${(r.approval?.approvals ?? []).map((a) => by(a.username)).join(", ") || (decision ? by(decision.by) : "—")}`;
+  return [`${r.namespace} ${r.action}`, how, WHERE[r.status]?.(r) ?? r.status.replace(/_/g, " ")].filter(Boolean).join(" · ");
+}
+
+/** Where the request is now, in the mockup's words; a rejection needs none beyond who rejected it. */
+const WHERE: Partial<Record<ChangeRequest["status"], (r: ChangeRequest) => string>> = {
+  approved: () => "the bot PR opens next",
+  pr_open: (r) => (r.pr ? `bot PR #${r.pr.number} in CI` : "bot PR opening"),
+  applied: (r) => (r.pr ? `applied, bot PR #${r.pr.number} merging` : "applied"),
+  merged: () => "merged, waiting for the sync",
+  awaiting_prune: () => "awaiting prune confirmation",
+  synced: () => "synced",
+  rejected: () => ""
+};
 
 interface CardProps {
   request: ChangeRequest;

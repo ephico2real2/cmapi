@@ -2,7 +2,7 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`, with the rows of the later mockup rounds added from the file at `b8228655` and the round of 2026-12-03 (rows 65 on). The list of built endpoints is `cmapi/contract/openapi.json`, which has 95 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`, with the rows of the later mockup rounds added from the file at `b8228655` and the round of 2026-12-03 (rows 65 on). The list of built endpoints is `cmapi/contract/openapi.json`, which has 99 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
 The map is held to the contract by a test. A row whose note starts "Proposed (#N)" is an action of a mockup round marked `data-proposed`: approved or awaiting approval, and not built in the portal, which does not call its endpoint yet (`cmapi-portal-ui/MOCKUP-CONTRACT.md`, "Proposed in the mockup, not built"). The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -19,10 +19,10 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 | Item | Count |
 |---|---|
 | Tabs in the mockup | 12, and the page frame: 9 built, and Clusters, Access and Admin proposed (2026-12-03) |
-| Actions in the mockup | 119 |
+| Actions in the mockup | 121 |
 | Actions that make no call | 21 |
-| Endpoints that the actions need | 97 |
-| Endpoints built, in `openapi.json` | 88 |
+| Endpoints that the actions need | 101 |
+| Endpoints built, in `openapi.json` | 92 |
 | Endpoints built, not in `openapi.json` (`/docs`, `/redoc`) | 2 |
 | Endpoints not built | 7 |
 
@@ -176,6 +176,8 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 117 | Admin | Open (operation row) | `GET /api/v1/operations/{operation_id}` | built | — | Proposed (#26). |
 | 118 | Admin | Cancel operation | `POST /api/v1/operations/{operation_id}:cancel` | built | — | Proposed (#26). |
 | 119 | Every proposed confirmation | Cancel, Not now, Close, and "Mockup only" switches | None | No endpoint | — | Proposed. In the browser; "Mockup only" switches the sample answer. |
+| 120 | KPIs | Reports card (open the tab) | `GET /api/v1/reports/kpis`<br>`GET /api/v1/reports/namespaces`<br>`GET /api/v1/reports/quota-efficiency`<br>`GET /api/v1/reports/unmanaged-namespaces` | built<br>built<br>built<br>built | — | Proposed (#27): the monthly KPI export, the namespaces created in 30 days, the quota efficiency and the unmanaged namespaces by cluster. `reports:read`. |
+| 121 | KPIs | Reports: month chips | `GET /api/v1/reports/kpis` | built | — | Proposed (#27). With `month=`. |
 
 ## Actions with no endpoint in the design
 

@@ -1160,7 +1160,8 @@ def add_recorded_examples(spec: dict[str, Any], samples: dict[str, Any], metadat
     """Put the recorded samples into the document as examples, so Swagger UI, ReDoc and docs/04 show the same payloads.
 
     A success goes in as the media type's `example`. A recorded problem replaces the synthesized example of its code.
-    The dry run of a write is keyed `<operationId>:dryRun` and fills that operation's 200.
+    The dry run of a write is keyed `<operationId>:dryRun` and fills that operation's 200. Another call of an operation is
+    keyed `<operationId>:<what it shows>`: docs/04 shows it, and it fills no example here.
 
     The service suite records on the reference metadata-keys.yaml. `metadata` is this instance's: the create body's
     namespace, labels and annotations are this instance's examples (#479, A6), and a recorded patch body whose labels
@@ -1171,7 +1172,9 @@ def add_recorded_examples(spec: dict[str, Any], samples: dict[str, Any], metadat
              if isinstance(op, dict) and "operationId" in op}
     for key, sample in samples.get("operations", {}).items():
         op = by_id.get(key.split(":")[0])
-        if op is None:
+        if op is None or (":" in key and not key.endswith(":dryRun")):
+            # Another recorded call of the same operation, such as `requests_list_requests:decidedSince`: docs/04 shows it
+            # beside the first, and the document keeps the first as the operation's example.
             continue
         request, response = sample["request"], sample["response"]
         body_content = ((op.get("requestBody") or {}).get("content") or {}).get("application/json")
