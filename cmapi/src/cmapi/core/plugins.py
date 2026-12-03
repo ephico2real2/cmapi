@@ -39,6 +39,11 @@ BUILT_IN: dict[str, str] = {
     "sa-grants": "cmapi.plugins.serviceaccounts.router:grants",
     "scc-grants": "cmapi.plugins.serviceaccounts.router:scc_grants",
     "metadata": "cmapi.plugins.serviceaccounts.router:metadata",
+    # The live reads of story #15: docs/02's rbac-read, identity-read and sync. A name is the plugin's module and the start of
+    # each operationId, which the API lint wants in lower case with underscores (contract/spectral, cmapi-operation-id-of-plugin).
+    "rbac_read": "cmapi.plugins.rbac_read:router",
+    "identity_read": "cmapi.plugins.identity_read:router",
+    "sync": "cmapi.plugins.sync:router",
     "sa-tokens": "cmapi.plugins.sa_tokens.router:router",
 }
 # The built-in plugins with a write, which is what an override stops. tests/service/test_plugins_switch.py holds this to the routers.

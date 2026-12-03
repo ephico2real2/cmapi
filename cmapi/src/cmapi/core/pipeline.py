@@ -36,7 +36,7 @@ from cmapi.core.etag import if_match_tags
 from cmapi.core.git.base import GitUnavailable, HostGitProvider, NotUtf8
 from cmapi.core.git.workspace import BRANCH_PREFIX
 from cmapi.core.identity.checks import Requester, add_client_owners, public_record, resolve_requester, sends_as_client
-from cmapi.core.identity.claims import EXPIRY_NAME, Identity, automation_roles_of, label_value_of
+from cmapi.core.identity.claims import EXPIRY_NAME, RIGHTSIZING_NAME, Identity, automation_roles_of, label_value_of
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.lifecycle import Event as E
@@ -60,6 +60,8 @@ REBUILD_REASON = "rebuild"           # the reason of a request rebuilt from its 
 PR_CLOCK_MARGIN = timedelta(hours=1)
 # The requester of the delete that expire_check opens after an expiry's grace: cmapi itself, never a person's identity.
 EXPIRY_REQUESTER = Identity(sub=EXPIRY_NAME, username=EXPIRY_NAME, kind="service", client_id="cmapi-worker")
+# The requester of a rightsizing decrease that the opted-in weekly loop opens (#29): cmapi itself, as for the expiry delete.
+RIGHTSIZING_REQUESTER = Identity(sub=RIGHTSIZING_NAME, username=RIGHTSIZING_NAME, kind="service", client_id="cmapi-worker")
 
 
 @dataclass
@@ -350,19 +352,39 @@ class Pipeline:
             count_refusal(exc)
             raise
 
+    def plan_rightsizing(self, cluster_id: str, ns: str, body: Mapping[str, Any], *, if_match: str,
+                         facts: Mapping[str, Any]) -> Plan:
+        """The quota decrease that the opted-in weekly rightsizing loop opens (#29; docs/03, "From recommendation to change",
+        step 3): the normal change plan, decided by the approval rules with the recommendation's facts beside the plan's own,
+        and delivered by a bot PR. Its requester is cmapi itself (RIGHTSIZING_REQUESTER), not a person: no token stands
+        behind it, so no role is checked, and no person is kept from approving it. `if_match`: the folder's ETag that the loop
+        read with the quota it compared against the recommendation."""
+        requester = Requester(person=RIGHTSIZING_REQUESTER, caller=RIGHTSIZING_REQUESTER, automated=True)
+        try:
+            return self._plan_namespace(RIGHTSIZING_REQUESTER, cluster_id, {**body, "namespace": ns, "clusterId": cluster_id},
+                                        action="update", if_match=if_match, reason="rightsizing", system=requester,
+                                        extra_facts=facts)
+        except Problem as exc:
+            count_refusal(exc)
+            raise
+
     def _plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
-                        if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None) -> Plan:
+                        if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
+                        system: Requester | None = None, extra_facts: Mapping[str, Any] | None = None) -> Plan:
+        """`system`: the requester of a request that cmapi opens itself (plan_rightsizing), checked for no role and resolved
+        through no directory; `extra_facts`: what the approval rules read beside the plan's own facts."""
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
         ns = body["namespace"]
-        self.cfg.roles.require(who, "namespaces:create" if action == "create" else "namespaces:write", env)
+        if system is None:
+            self.cfg.roles.require(who, "namespaces:create" if action == "create" else "namespaces:write", env)
         self.check_plugin_offered("namespaces", env)
         cache = self.registry.cache(cluster_id)
         if action == "create":
             check_name(ns, self.reserved)
             check_not_unmanaged(ns, cache.namespace(ns))
-        direct = self.requester_for(who, body.get("onBehalfOf"))
+        direct = system if system is not None else self.requester_for(who, body.get("onBehalfOf"))
         requester = direct
         if submitted_by:
             # The starter's own request would refuse the owners of the starter's client, so the step's request refuses
@@ -568,6 +590,9 @@ class Pipeline:
                                              "reason": None}
             facts["requesterClient"] = submitted_by.client_id
         facts.update({"beyondTier": bool(beyond), "beyondTierKeys": sorted(beyond), "networkExposure": bool(raised)})
+        if extra_facts:
+            # A system request's own facts never replace the plan's (rightsizing's are its own names, docs/03).
+            facts.update({k: v for k, v in extra_facts.items() if k not in facts})
         requirement = self._decide(facts)
         beyond_view = self.beyond_view(facts, beyond)
         return Plan(cluster_id, ns, env, action, "namespaces", spec, files, prev_files, changes, requirement, cap, facts,

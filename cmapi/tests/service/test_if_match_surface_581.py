@@ -145,7 +145,7 @@ def _if_match_params(spec: dict, writes_only: bool = False) -> list[dict]:
 
 
 def test_the_document_marks_if_match_required_on_the_five_writes(world):
-    """#586 and story #23: namespace and access removals/metadata require If-Match; creates take none."""
+    """#586, #23 and #29: namespace writes, access removals/metadata and recommendation apply require If-Match; creates take none."""
     client, *_ = world
     spec = client.get("/openapi.json").json()
     ns = spec["paths"][NS_PATH]
@@ -155,6 +155,8 @@ def test_the_document_marks_if_match_required_on_the_five_writes(world):
     sa = f"{NS_PATH}/serviceaccounts/{{sa}}"
     expected += [(sa, "delete"), (f"{sa}/grants/{{grant}}", "delete"), (f"{sa}/scc/{{scc}}", "delete"),
                  (f"{sa}/metadata", "patch"), (f"{sa}/metadata", "put")]
+    # #29: apply opens a namespace PATCH through the pipeline and requires the namespace's If-Match.
+    expected.append((f"{NS_PATH}/recommendations/{{rid}}:apply", "post"))
     for path, method in expected:
         params = [p for p in spec["paths"][path][method]["parameters"] if p["name"] == "If-Match"]
         assert len(params) == 1, (path, method)

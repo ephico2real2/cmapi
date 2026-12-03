@@ -211,11 +211,13 @@ def test_a_raw_quota_key_is_checked_against_the_bound_the_site_gives_it(bounded_
 @pytest.mark.parametrize("path", ["deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml", "deploy/kind-import/reader.yaml"])
 def test_the_reader_may_list_each_kind_the_adoption_plan_counts_and_no_more(path):
     """D2: the plan reports how many ServiceAccounts and RoleBindings stay unmanaged. Without `list` the count is null on
-    every plan (run 46). The code only lists them, so the reader gets `list` alone on each (least privilege)."""
+    every plan (run 46). The code lists them and gets neither, so the reader has no `get` on either (least privilege). The
+    access cache of the live reads (story #15, core/clients/access.py) also watches RoleBindings, so they take `watch` too."""
     role = next(d for d in yaml.safe_load_all((ROOT / path).read_text()) if d and d["kind"] == "ClusterRole")
     granted = {(g, r, v) for rule in role["rules"] for g in rule["apiGroups"] for r in rule["resources"] for v in rule["verbs"]}
+    used = {"ServiceAccount": {"list"}, "RoleBinding": {"list", "watch"}}
     for kind in UNADOPTED_KINDS:
         url = RESOURCES[kind][0]                       # /api/v1/<plural> or /apis/<group>/<version>/<plural>
         group = "" if url.startswith("/api/") else url.split("/")[2]
         plural = url.rsplit("/", 1)[1]
-        assert {v for g, r, v in granted if (g, r) == (group, plural)} == {"list"}, (kind, path)
+        assert {v for g, r, v in granted if (g, r) == (group, plural)} == used[kind], (kind, path)

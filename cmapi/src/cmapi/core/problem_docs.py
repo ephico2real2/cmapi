@@ -93,6 +93,13 @@ ACTIONS: dict[str, str] = {
                            "for 15 minutes and serves one create.",
     "placement-mismatch": "Send the create to the cluster that the placement chose, with the same environment and "
                           "team label (metadata-keys.yaml `teamKey`, `cmapi.net/team` by default), and no more CPU or memory than it holds, or place again for this target.",
+    "recommendation-not-found": "Use an ID from `GET /api/v1/clusters/{clusterId}/analysis/recommendations` or the namespace's "
+                                "analysis, on the same cluster and namespace. While the cluster is in its shadow period only "
+                                "platform leads see its recommendations.",
+    "recommendation-not-open": "Read the namespace's analysis again: the recommendation was applied, dismissed, superseded or "
+                               "expired. The open one, when there is one, is its `recommendation`.",
+    "recommendation-stale": "The namespace's quota changed since the recommendation was made, so it is superseded. The next "
+                            "daily sweep makes a new one if the verdict still holds.",
     "environment-not-served": "Send the request to the instance that serves the environment: `instanceUrl` is its API and "
                               "`portalUrl` its portal. Each is left out when this instance's directory does not name one.",
     "cluster-not-writable": "Choose a cluster that takes writes, or ask the platform team to add this cluster to `clusters.yaml`.",
@@ -148,6 +155,10 @@ ACTIONS: dict[str, str] = {
     "rate-limited": "Wait for the number of seconds in `Retry-After`, then send the request again.",
     "idp-unavailable": "Try again after the seconds in `retryAfter`. cmapi cannot read Keycloak's signing keys.",
     "cluster-unreachable": "Try again later. The cluster did not answer.",
+    "read-unavailable": "Read `state`. `loading`: cmapi is listing the kind; try again in a few seconds. `forbidden`: the "
+                        "cluster's cmapi-reader may not list the kind in `kind`; the cluster's baseline must grant it list and "
+                        "watch. `not-served`: the cluster has no such kind (an OpenShift kind on plain Kubernetes), and "
+                        "trying again does not change it.",
     "capacity-service-unavailable": "Try again later. The capacity service did not answer.",
     "token-issuer-unavailable": "Try again later. If it persists, ask the platform team: the issuer's token on the hub may have "
                                 "expired (its renewal logs `cluster_token_renew_failed`), the hub could not be read, or the "

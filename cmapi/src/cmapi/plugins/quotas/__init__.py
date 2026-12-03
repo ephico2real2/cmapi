@@ -12,7 +12,7 @@ from fastapi import Depends, Query, Request
 from fastapi.responses import StreamingResponse
 
 from cmapi import __version__
-from cmapi.capacity.sweep import VerdictRepo, row_verdict
+from cmapi.capacity.sweep import LEAD_PERMISSION, VerdictRepo, row_verdict, shadow_until
 from cmapi.capacity.verdicts import VERDICTS
 from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo, RequestRepo
@@ -57,10 +57,15 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
     with c.db.session() as s:
         open_map = RequestRepo(s).open_namespaces()
         verdicts = VerdictRepo(s).latest() if c.usage.configured else {}
+        first = VerdictRepo(s).first_days() if c.usage.configured else {}
     for st in c.registry.connected():
         env = st.policy.environment if st.policy else None
         if env is None or not c.cfg.roles.allowed(who, "objects:read", env):
             continue
+        # docs/03, "Shadow period": a cluster's verdicts reach teams 30 days after its first sweep; platform leads
+        # (reports:read) see them from the first day.
+        until = shadow_until(first.get(st.cluster_id), c.analysis.shadow_days)
+        hidden = until if until is not None and not c.cfg.roles.allowed(who, LEAD_PERMISSION, env) else None
         cache = st.cache                    # once: the registry clears it when the cluster drops, after `connected()` (#402)
         if cache is None:
             continue
@@ -88,7 +93,7 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
                          "expiresAt": ann.get("cmapi.net/expires-at"), "tierHash": tier_hash,
                          "tierOutdated": bool(tier and env and c.cfg.tiers.is_outdated(env, tier, tier_hash)),
                          "openRequest": open_map.get((st.cluster_id, m["name"])),
-                         **row_verdict(verdicts.get((st.cluster_id, m["name"])), c.usage.configured)})
+                         **row_verdict(verdicts.get((st.cluster_id, m["name"])), c.usage.configured, hidden)})
     return rows
 
 

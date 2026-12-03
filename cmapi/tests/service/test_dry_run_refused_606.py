@@ -87,15 +87,20 @@ def test_every_write_without_a_dry_run_refuses_one(world):
             assert "refuse_dry_run" in calls, f"{route.path_format} takes no dryRun and does not refuse one"
             assert "dry-run-not-supported" in declared, f"{route.path_format} does not declare 400 dry-run-not-supported"
     # The namespace writes, the adoption of one namespace (story #26), and POST /api/v1/capacity:place (#21): its dryRun
-    # ranks and holds nothing.
+    # ranks and holds nothing. Recommendation apply (#29) previews the namespace PATCH through the pipeline.
     # Story #23: all eight ServiceAccount, grant, SCC grant and metadata writes also plan a dry run.
     sa = "/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts"
     access_planned = [sa, f"{sa}/{{sa}}", f"{sa}/{{sa}}/grants", f"{sa}/{{sa}}/grants/{{grant}}",
                       f"{sa}/{{sa}}/scc", f"{sa}/{{sa}}/scc/{{scc}}",
                       f"{sa}/{{sa}}/metadata", f"{sa}/{{sa}}/metadata"]  # PATCH and PUT share a path.
     assert sorted(path for path in planned if path.startswith(sa)) == sorted(access_planned), planned
-    assert len(planned) == 16, (planned, guarded)
-    assert {"/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", "/api/v1/capacity:place"} <= set(planned), planned
+    recommendation = "/api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}"
+    assert len(planned) == 17, (planned, guarded)
+    assert {"/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", "/api/v1/capacity:place",
+            f"{recommendation}:apply"} <= set(planned), planned
+    # Dismiss (#29), sweep-run and capacity-check (#27) have no dryRun, even though capacity-check only reads.
+    assert {f"{recommendation}:dismiss", "/api/v1/clusters/{cluster_id}/analysis/sweeps:run",
+            "/api/v1/capacity:check"} <= set(guarded), guarded
     assert "/api/v1/requests/{request_id}:approve" in guarded, (planned, guarded)
 
 

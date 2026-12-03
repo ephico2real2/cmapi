@@ -162,7 +162,8 @@ def test_the_document_says_how_each_form_is_read(world):
     params = [p for path in spec["paths"].values() for method, op in path.items() if isinstance(op, dict) and method != "get"
               for p in op.get("parameters", []) if p.get("name") == "If-Match"]
     # Story #23 adds three removals and ServiceAccount metadata PATCH/PUT to the five namespace writes.
-    assert len(params) == 10, "five namespace writes and five ServiceAccount/grant/metadata writes take If-Match"
+    # Recommendation apply (#29) also takes the namespace's If-Match.
+    assert len(params) == 11, "five namespace writes, five ServiceAccount/grant/metadata writes and recommendation :apply take If-Match"
     schemas = spec["components"]["schemas"]
     for description in [p["description"] for p in params] + [schemas[s]["properties"]["etag"]["description"]
                                                                for s in ("NamespaceView", "PlanView")]:

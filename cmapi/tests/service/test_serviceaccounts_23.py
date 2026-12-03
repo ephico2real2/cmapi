@@ -476,7 +476,8 @@ def test_each_write_needs_its_permission(sa_world):
 @pytest.mark.parametrize("path", ["deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml", "deploy/kind-import/reader.yaml"])
 def test_the_reader_may_get_each_role_a_grant_reads_and_no_more(path):
     """A grant reads its Role or ClusterRole by name through the reader (access_plan._role), and a ServiceAccount create lists
-    the namespace's ServiceAccounts. Without get the plan is 503, never "no role"; the code never lists or watches roles."""
+    the namespace's ServiceAccounts. Without get the plan is 503, never "no role". The live RBAC reads of story #15 list and
+    watch the same roles (test_live_reads_15), so the reader holds exactly get, list and watch on them."""
     from pathlib import Path
 
     from cmapi.core.clients.kube import RESOURCES
@@ -485,7 +486,7 @@ def test_the_reader_may_get_each_role_a_grant_reads_and_no_more(path):
     granted = {(g, r, v) for rule in role["rules"] for g in rule["apiGroups"] for r in rule["resources"] for v in rule["verbs"]}
     for kind in ("Role", "ClusterRole"):
         plural = RESOURCES[kind][0].rsplit("/", 1)[1]
-        assert {v for g, r, v in granted if (g, r) == ("rbac.authorization.k8s.io", plural)} == {"get"}, (kind, path)
+        assert {v for g, r, v in granted if (g, r) == ("rbac.authorization.k8s.io", plural)} == {"get", "list", "watch"}, (kind, path)
     assert ("", "serviceaccounts", "list") in granted
 
 

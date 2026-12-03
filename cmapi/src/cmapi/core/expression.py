@@ -25,6 +25,7 @@ _CMP = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Gt: operator.gt, ast.Gt
 # Every fact a planner may put on a request. Adding one here is a code change, on purpose.
 KNOWN_FACTS = frozenset({
     "plugin", "action", "environment", "reason", "namespace", "clusterId", "team", "tier",
+    "rightsizing", "rightsizingDirection", "rightsizingRiskVerdict",
     "tierChange", "quotaIncreasePct", "requestToPeakRatio", "capacity", "capacityFresh",
     "quotaBelowRequested", "namespaceAgeDays", "pods", "pvcs", "keyClasses",
     "expirationAction", "expirationBeyondLimits",
