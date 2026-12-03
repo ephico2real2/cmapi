@@ -9598,7 +9598,7 @@ export interface operations {
                      * @example {
                      *       "paused": true,
                      *       "reason": "incident 1234",
-                     *       "setAt": "2026-12-03T04:46:16.662528+00:00",
+                     *       "setAt": "2026-12-03T04:56:57.885005+00:00",
                      *       "setBy": "ada"
                      *     }
                      */
@@ -9730,7 +9730,7 @@ export interface operations {
                      * @example {
                      *       "paused": false,
                      *       "reason": "incident 1234 closed",
-                     *       "setAt": "2026-12-03T04:46:16.631908+00:00",
+                     *       "setAt": "2026-12-03T04:56:57.861761+00:00",
                      *       "setBy": "ada"
                      *     }
                      */
@@ -10062,7 +10062,7 @@ export interface operations {
                      *           "cpuThrottledPeriods": null,
                      *           "cpuThrottledSeconds": null,
                      *           "cpuUsageSeconds": null,
-                     *           "measuredAt": 1796273173.460196,
+                     *           "measuredAt": 1796273814.683008,
                      *           "memoryBytes": null,
                      *           "memoryLimitBytes": null
                      *         }
@@ -10073,7 +10073,7 @@ export interface operations {
                      *         "oldestTransactionSeconds": 0,
                      *         "poolInUse": 0,
                      *         "poolSize": 5,
-                     *         "sizeBytes": 10763287,
+                     *         "sizeBytes": 10779671,
                      *         "walBytes": 83886080
                      *       },
                      *       "instance": "nonprod",
@@ -10085,7 +10085,7 @@ export interface operations {
                      *           "target": "under 10 min",
                      *           "targetStatus": "proposed",
                      *           "unit": "seconds",
-                     *           "value": 0.339503
+                     *           "value": 0.349849
                      *         },
                      *         {
                      *           "id": "lead-time-approved-p90",
@@ -10441,7 +10441,7 @@ export interface operations {
                      *       "approval": {
                      *         "approvals": [
                      *           {
-                     *             "at": "2026-12-03T04:46:18.270632Z",
+                     *             "at": "2026-12-03T04:56:59.484241Z",
                      *             "comment": "",
                      *             "relayedBy": null,
                      *             "sub": "sub-amy",
@@ -10468,81 +10468,81 @@ export interface operations {
                      *       "baseSha": "5b2e75c6b39a8a0d3ce8fb28ca3c2819b5e4a16e",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:18.167933Z",
+                     *       "createdAt": "2026-12-03T04:56:59.383920Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:18.187739Z",
+                     *           "at": "2026-12-03T04:56:59.402068Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.295680Z",
+                     *           "at": "2026-12-03T04:56:59.506614Z",
                      *           "by": "amy",
                      *           "event": "approval",
                      *           "note": "",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.312218Z",
+                     *           "at": "2026-12-03T04:56:59.521485Z",
                      *           "by": "amy",
                      *           "event": "approved",
                      *           "note": "approval count met",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.410122Z",
+                     *           "at": "2026-12-03T04:56:59.613505Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261203-0008 at 2227ac51 on 5b2e75c6 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.499098Z",
+                     *           "at": "2026-12-03T04:56:59.695768Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261203-0008 #7",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.544013Z",
+                     *           "at": "2026-12-03T04:56:59.733151Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.599972Z",
+                     *           "at": "2026-12-03T04:56:59.780328Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merge_started",
                      *           "note": "merging 2227ac51 into main",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.613743Z",
+                     *           "at": "2026-12-03T04:56:59.792831Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 2227ac51; the folder at it is the plan's",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.628668Z",
+                     *           "at": "2026-12-03T04:56:59.806631Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 2227ac51",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.693055Z",
+                     *           "at": "2026-12-03T04:56:59.865985Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "prune_pending",
                      *           "note": "Prune=confirm: waiting for an operator to confirm the prune",
                      *           "status": "awaiting_prune"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:18.809387Z",
+                     *           "at": "2026-12-03T04:56:59.976060Z",
                      *           "by": "opal",
                      *           "event": "prune_confirm",
                      *           "note": "operator confirmed the prune",
@@ -10592,7 +10592,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "awaiting_prune",
-                     *       "updatedAt": "2026-12-03T04:46:18.686331Z"
+                     *       "updatedAt": "2026-12-03T04:56:59.859448Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -10741,7 +10741,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:00Z",
+                     *           "asOf": "2026-12-03T04:57:00Z",
                      *           "basis": "simulated",
                      *           "boundBy": "cpu",
                      *           "clusterId": "CRC",
@@ -11193,7 +11193,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "from": "2026-11-26T04:46:25.608398Z",
+                     *       "from": "2026-11-26T04:57:07.009089Z",
                      *       "groupBy": [
                      *         "environment"
                      *       ],
@@ -11243,7 +11243,7 @@ export interface operations {
                      *       ],
                      *       "hiddenClusters": 0,
                      *       "resolution": "1d",
-                     *       "to": "2026-12-03T04:46:25.608398Z"
+                     *       "to": "2026-12-03T04:57:07.009089Z"
                      *     }
                      */
                     "application/json": components["schemas"]["FleetCapacityHistory"];
@@ -11373,15 +11373,15 @@ export interface operations {
                      *                 "clusterId": "CRC",
                      *                 "environment": "dev",
                      *                 "observations": 0,
-                     *                 "placedAt": "2026-12-03T04:46:24.258248+00:00",
-                     *                 "placementId": "pl-20261203-96c187e9",
+                     *                 "placedAt": "2026-12-03T04:57:05.678298+00:00",
+                     *                 "placementId": "pl-20261203-490b66a6",
                      *                 "replayedFirst": "CRC",
                      *                 "team": "billing"
                      *               }
                      *             ],
                      *             "to": "2026-12-03"
                      *           },
-                     *           "createdAt": "2026-12-03T04:46:25.840993Z",
+                     *           "createdAt": "2026-12-03T04:57:07.240931Z",
                      *           "periodEnd": "2026-12-03",
                      *           "periodStart": "2026-11-03",
                      *           "summary": {
@@ -11670,7 +11670,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "asOf": "2026-12-03T04:46:24Z",
+                     *       "asOf": "2026-12-03T04:57:05Z",
                      *       "clusterId": null,
                      *       "excluded": [],
                      *       "expiresAt": null,
@@ -11732,11 +11732,11 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "asOf": "2026-12-03T04:46:24Z",
+                     *       "asOf": "2026-12-03T04:57:05Z",
                      *       "clusterId": "CRC",
                      *       "excluded": [],
-                     *       "expiresAt": "2026-12-03T05:01:24.258248Z",
-                     *       "placementId": "pl-20261203-96c187e9",
+                     *       "expiresAt": "2026-12-03T05:12:05.678298Z",
+                     *       "placementId": "pl-20261203-490b66a6",
                      *       "ranked": [
                      *         {
                      *           "basis": "simulated",
@@ -11889,7 +11889,7 @@ export interface operations {
                      * @example {
                      *       "items": [
                      *         {
-                     *           "checkedAt": "2026-12-03T04:46:10.668167Z",
+                     *           "checkedAt": "2026-12-03T04:56:51.748762Z",
                      *           "clusterId": "CRC",
                      *           "environment": "dev",
                      *           "findingDetails": [],
@@ -11898,11 +11898,11 @@ export interface operations {
                      *           "labels": {
                      *             "region": "us-central"
                      *           },
-                     *           "lastProbeAt": "2026-12-03T04:46:10.668167Z",
+                     *           "lastProbeAt": "2026-12-03T04:56:51.748762Z",
                      *           "secretName": "cmapi-cluster-crc",
                      *           "serverVersion": "v1.35.6-fake",
                      *           "status": "connected",
-                     *           "statusSince": "2026-12-03T04:46:10.668167Z",
+                     *           "statusSince": "2026-12-03T04:56:51.748762Z",
                      *           "tokenExpiresAt": null,
                      *           "trust": {
                      *             "downgrade": false,
@@ -11995,7 +11995,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-03T04:46:11.520268Z",
+                     *       "checkedAt": "2026-12-03T04:56:52.741313Z",
                      *       "clusterId": "CRC",
                      *       "environment": "dev",
                      *       "findingDetails": [],
@@ -12004,11 +12004,11 @@ export interface operations {
                      *       "labels": {
                      *         "region": "us-central"
                      *       },
-                     *       "lastProbeAt": "2026-12-03T04:46:11.520268Z",
+                     *       "lastProbeAt": "2026-12-03T04:56:52.741313Z",
                      *       "secretName": "cmapi-cluster-crc",
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-03T04:46:10.668167Z",
+                     *       "statusSince": "2026-12-03T04:56:51.748762Z",
                      *       "tokenExpiresAt": null,
                      *       "trust": {
                      *         "downgrade": false,
@@ -12458,7 +12458,7 @@ export interface operations {
                      *           "kind": "waste",
                      *           "name": "payments-dev",
                      *           "reason": "Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%. Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.",
-                     *           "recommendationId": "b48c95a4-628d-4c21-8fe7-001c4bdfdbb0",
+                     *           "recommendationId": "36d78337-e7ef-4662-b781-e404bb404d5d",
                      *           "resources": [
                      *             "cpu",
                      *             "memory"
@@ -12631,7 +12631,7 @@ export interface operations {
                      *           "evidence": {
                      *             "coverage": 1,
                      *             "environment": "dev",
-                     *             "evaluatedAt": "2026-12-03T04:46:24.623571+00:00",
+                     *             "evaluatedAt": "2026-12-03T04:57:06.039781+00:00",
                      *             "figures": {
                      *               "cpu": {
                      *                 "mean": 0.3,
@@ -12678,7 +12678,7 @@ export interface operations {
                      *               "quota": 34359738368
                      *             }
                      *           },
-                     *           "id": "b48c95a4-628d-4c21-8fe7-001c4bdfdbb0",
+                     *           "id": "36d78337-e7ef-4662-b781-e404bb404d5d",
                      *           "namespace": "payments-dev",
                      *           "notifiedOn": null,
                      *           "optedIn": false,
@@ -12700,7 +12700,7 @@ export interface operations {
                      *           },
                      *           "requestId": null,
                      *           "state": "open",
-                     *           "stateAt": "2026-12-03T04:46:24.648439Z",
+                     *           "stateAt": "2026-12-03T04:57:06.063818Z",
                      *           "stateBy": null,
                      *           "workloads": null
                      *         }
@@ -13105,7 +13105,7 @@ export interface operations {
                      * @example {
                      *       "clusterId": "CRC",
                      *       "env": "dev",
-                     *       "from": "2026-11-26T04:46:25.539836Z",
+                     *       "from": "2026-11-26T04:57:06.939041Z",
                      *       "intervalSeconds": 1800,
                      *       "points": [
                      *         {
@@ -13151,7 +13151,7 @@ export interface operations {
                      *       ],
                      *       "resolution": "1h",
                      *       "scope": "cluster",
-                     *       "to": "2026-12-03T04:46:25.539836Z"
+                     *       "to": "2026-12-03T04:57:06.939041Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ClusterCapacityHistory"];
@@ -13395,8 +13395,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211786Z",
-                     *           "cacheAgeSeconds": 0.2,
+                     *           "asOf": "2026-12-03T04:57:11.732392Z",
+                     *           "cacheAgeSeconds": 0.3,
                      *           "detail": null,
                      *           "kind": "ClusterRoleBinding",
                      *           "state": "ok"
@@ -13577,7 +13577,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211746Z",
+                     *           "asOf": "2026-12-03T04:57:11.732354Z",
                      *           "cacheAgeSeconds": 0.2,
                      *           "detail": null,
                      *           "kind": "ClusterRole",
@@ -13753,8 +13753,8 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211926Z",
-                     *           "cacheAgeSeconds": 0.5,
+                     *           "asOf": "2026-12-03T04:57:11.732528Z",
+                     *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -13921,7 +13921,7 @@ export interface operations {
                      * @example {
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211926Z",
+                     *           "asOf": "2026-12-03T04:57:11.732528Z",
                      *           "cacheAgeSeconds": 0.6,
                      *           "detail": null,
                      *           "kind": "Group",
@@ -14061,36 +14061,36 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211691Z",
-                     *           "cacheAgeSeconds": 0.7,
+                     *           "asOf": "2026-12-03T04:57:11.732297Z",
+                     *           "cacheAgeSeconds": 0.8,
                      *           "detail": null,
                      *           "kind": "RoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211786Z",
-                     *           "cacheAgeSeconds": 0.7,
+                     *           "asOf": "2026-12-03T04:57:11.732392Z",
+                     *           "cacheAgeSeconds": 0.8,
                      *           "detail": null,
                      *           "kind": "ClusterRoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211561Z",
-                     *           "cacheAgeSeconds": 0.7,
+                     *           "asOf": "2026-12-03T04:57:11.732171Z",
+                     *           "cacheAgeSeconds": 0.8,
                      *           "detail": null,
                      *           "kind": "Role",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211746Z",
-                     *           "cacheAgeSeconds": 0.7,
+                     *           "asOf": "2026-12-03T04:57:11.732354Z",
+                     *           "cacheAgeSeconds": 0.8,
                      *           "detail": null,
                      *           "kind": "ClusterRole",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211845Z",
-                     *           "cacheAgeSeconds": 0.7,
+                     *           "asOf": "2026-12-03T04:57:11.732451Z",
+                     *           "cacheAgeSeconds": 0.8,
                      *           "detail": null,
                      *           "kind": "SecurityContextConstraints",
                      *           "state": "ok"
@@ -14301,12 +14301,12 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-03T04:46:11.520268Z",
+                     *       "checkedAt": "2026-12-03T04:56:52.741313Z",
                      *       "clusterId": "CRC",
                      *       "findings": [],
                      *       "healthy": true,
                      *       "nodes": {
-                     *         "asOf": "2026-12-03T04:46:23.678628Z",
+                     *         "asOf": "2026-12-03T04:57:05.102903Z",
                      *         "cordoned": 0,
                      *         "detail": null,
                      *         "notReady": 0,
@@ -14316,25 +14316,25 @@ export interface operations {
                      *       },
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-03T04:46:10.668167Z",
+                     *       "statusSince": "2026-12-03T04:56:51.748762Z",
                      *       "watches": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:27.393568Z",
-                     *           "cacheAgeSeconds": 2.7,
+                     *           "asOf": "2026-12-03T04:57:08.850838Z",
+                     *           "cacheAgeSeconds": 2.8,
                      *           "detail": null,
                      *           "kind": "Namespace",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:24.524740Z",
-                     *           "cacheAgeSeconds": 5.6,
+                     *           "asOf": "2026-12-03T04:57:05.941798Z",
+                     *           "cacheAgeSeconds": 5.7,
                      *           "detail": null,
                      *           "kind": "ResourceQuota",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:10.667657Z",
-                     *           "cacheAgeSeconds": 19.4,
+                     *           "asOf": "2026-12-03T04:56:51.748263Z",
+                     *           "cacheAgeSeconds": 19.9,
                      *           "detail": null,
                      *           "kind": "LimitRange",
                      *           "state": "ok"
@@ -14778,11 +14778,11 @@ export interface operations {
                      *       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:12.336553Z",
+                     *       "createdAt": "2026-12-03T04:56:53.565431Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:12.383612Z",
+                     *           "at": "2026-12-03T04:56:53.611752Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
@@ -14826,7 +14826,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-03T04:46:12.259635Z"
+                     *       "updatedAt": "2026-12-03T04:56:53.493118Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -15373,11 +15373,11 @@ export interface operations {
                      *       "baseSha": "5b2e75c6b39a8a0d3ce8fb28ca3c2819b5e4a16e",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:18.167933Z",
+                     *       "createdAt": "2026-12-03T04:56:59.383920Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:18.187739Z",
+                     *           "at": "2026-12-03T04:56:59.402068Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -15421,7 +15421,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-03T04:46:18.067888Z"
+                     *       "updatedAt": "2026-12-03T04:56:59.287880Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -15757,11 +15757,11 @@ export interface operations {
                      *       "baseSha": "019b0008ea7539a675e1e7704a387f4caafa049a",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:13.816412Z",
+                     *       "createdAt": "2026-12-03T04:56:55.051347Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:13.899278Z",
+                     *           "at": "2026-12-03T04:56:55.133110Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -15805,7 +15805,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-03T04:46:13.777405Z"
+                     *       "updatedAt": "2026-12-03T04:56:55.016335Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -16042,7 +16042,7 @@ export interface operations {
                      *         "evidence": {
                      *           "coverage": 1,
                      *           "environment": "dev",
-                     *           "evaluatedAt": "2026-12-03T04:46:24.623571+00:00",
+                     *           "evaluatedAt": "2026-12-03T04:57:06.039781+00:00",
                      *           "figures": {
                      *             "cpu": {
                      *               "mean": 0.3,
@@ -16089,7 +16089,7 @@ export interface operations {
                      *             "quota": 34359738368
                      *           }
                      *         },
-                     *         "id": "b48c95a4-628d-4c21-8fe7-001c4bdfdbb0",
+                     *         "id": "36d78337-e7ef-4662-b781-e404bb404d5d",
                      *         "namespace": "payments-dev",
                      *         "notifiedOn": null,
                      *         "optedIn": false,
@@ -16111,7 +16111,7 @@ export interface operations {
                      *         },
                      *         "requestId": null,
                      *         "state": "open",
-                     *         "stateAt": "2026-12-03T04:46:24.648439Z",
+                     *         "stateAt": "2026-12-03T04:57:06.063818Z",
                      *         "stateBy": null,
                      *         "workloads": null
                      *       },
@@ -16275,7 +16275,7 @@ export interface operations {
                      *       "gitCommit": "fef5469ceacbf05b1f755303ab1342089f014b15",
                      *       "namespace": "payments-dev",
                      *       "openRequest": null,
-                     *       "readAt": "2026-12-03T04:46:31.120803Z",
+                     *       "readAt": "2026-12-03T04:57:12.654063Z",
                      *       "state": "in-sync"
                      *     }
                      */
@@ -16521,11 +16521,11 @@ export interface operations {
                      *       "baseSha": "c6fcb9d9a0be85901a459d8d3ddfaa1f56752b26",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:15.526509Z",
+                     *       "createdAt": "2026-12-03T04:56:56.774607Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:15.604336Z",
+                     *           "at": "2026-12-03T04:56:56.846759Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -16569,7 +16569,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-03T04:46:15.484469Z"
+                     *       "updatedAt": "2026-12-03T04:56:56.731747Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -16889,11 +16889,11 @@ export interface operations {
                      *       "baseSha": "2c4424b096dd2d813318e13dd60a1e4c7932b1c5",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:23.178029Z",
+                     *       "createdAt": "2026-12-03T04:57:04.609710Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:23.253037Z",
+                     *           "at": "2026-12-03T04:57:04.684330Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
@@ -16937,7 +16937,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-03T04:46:23.132833Z"
+                     *       "updatedAt": "2026-12-03T04:57:04.569550Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -17234,11 +17234,11 @@ export interface operations {
                      *       "baseSha": "27bf70ee4308a6d5cf940906d3214ef31e495e0b",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:22.170500Z",
+                     *       "createdAt": "2026-12-03T04:57:03.576654Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:22.244885Z",
+                     *           "at": "2026-12-03T04:57:03.651342Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -17282,7 +17282,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-03T04:46:22.125159Z"
+                     *       "updatedAt": "2026-12-03T04:57:03.536217Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -17566,7 +17566,7 @@ export interface operations {
                      *           "peak": 500,
                      *           "quota": 32000
                      *         },
-                     *         "evaluatedAt": "2026-12-03T04:46:25.344635+00:00",
+                     *         "evaluatedAt": "2026-12-03T04:57:06.734758+00:00",
                      *         "memory": {
                      *           "avg7d": 1073741824,
                      *           "newOverPeak": 21.33,
@@ -17614,11 +17614,11 @@ export interface operations {
                      *       "baseSha": "5ab2dc6770e823c152a7fd31d0b1a9add8e0d683",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:32.023818Z",
+                     *       "createdAt": "2026-12-03T04:57:13.514496Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:32.100147Z",
+                     *           "at": "2026-12-03T04:57:13.594887Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "none-required",
@@ -17633,7 +17633,7 @@ export interface operations {
                      *         "clusters/CRC/namespaces/payments-dev/token-issuer-rolebinding.yaml": "unchanged"
                      *       },
                      *       "instance": "nonprod",
-                     *       "justification": "Agreed with the team — Rightsizing recommendation b48c95a4-628d-4c21-8fe7-001c4bdfdbb0 of 2026-12-03 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 32 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
+                     *       "justification": "Agreed with the team — Rightsizing recommendation 36d78337-e7ef-4662-b781-e404bb404d5d of 2026-12-03 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 32 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
                      *       "links": {
                      *         "events": "/api/v1/requests/req-20261203-0017/events",
                      *         "self": "/api/v1/requests/req-20261203-0017"
@@ -17662,7 +17662,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-03T04:46:31.979859Z"
+                     *       "updatedAt": "2026-12-03T04:57:13.479911Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -17885,7 +17885,7 @@ export interface operations {
                      *       "evidence": {
                      *         "coverage": 1,
                      *         "environment": "dev",
-                     *         "evaluatedAt": "2026-12-03T04:46:32.719994+00:00",
+                     *         "evaluatedAt": "2026-12-03T04:57:14.259517+00:00",
                      *         "figures": {
                      *           "cpu": {
                      *             "mean": 0.3,
@@ -17931,7 +17931,7 @@ export interface operations {
                      *           "quota": 8589934592
                      *         }
                      *       },
-                     *       "id": "b1002a5f-e9f0-48a2-a3f2-b9d85e5dd583",
+                     *       "id": "0e3b7b9e-c3a9-4119-875b-1e6bb6f54c90",
                      *       "namespace": "audit-dev",
                      *       "notifiedOn": null,
                      *       "optedIn": false,
@@ -17953,7 +17953,7 @@ export interface operations {
                      *       },
                      *       "requestId": null,
                      *       "state": "dismissed",
-                     *       "stateAt": "2026-12-03T04:46:32.986377Z",
+                     *       "stateAt": "2026-12-03T04:57:14.525097Z",
                      *       "stateBy": "ola",
                      *       "workloads": null
                      *     }
@@ -18116,7 +18116,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211691Z",
+                     *           "asOf": "2026-12-03T04:57:11.732297Z",
                      *           "cacheAgeSeconds": 0.1,
                      *           "detail": null,
                      *           "kind": "RoleBinding",
@@ -18341,7 +18341,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211561Z",
+                     *           "asOf": "2026-12-03T04:57:11.732171Z",
                      *           "cacheAgeSeconds": 0.1,
                      *           "detail": null,
                      *           "kind": "Role",
@@ -18530,7 +18530,7 @@ export interface operations {
                      *         "https://vault.ephico2real.com"
                      *       ],
                      *       "clusterId": "CRC",
-                     *       "expiresAt": "2026-12-03T05:46:31Z",
+                     *       "expiresAt": "2026-12-03T05:57:12Z",
                      *       "namespace": "audit-dev",
                      *       "serviceAccount": "ci-deployer",
                      *       "token": "fake-sa-token-for-the-recorded-sample"
@@ -18713,7 +18713,7 @@ export interface operations {
                      *         "requested": 4000
                      *       },
                      *       "environment": "dev",
-                     *       "evaluatedAt": "2026-12-03T04:46:24.801563Z",
+                     *       "evaluatedAt": "2026-12-03T04:57:06.214604Z",
                      *       "memory": {
                      *         "limits": 12884901888,
                      *         "mean": 1073741824,
@@ -19224,11 +19224,11 @@ export interface operations {
                      *         ]
                      *       },
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:28.571256Z",
+                     *       "createdAt": "2026-12-03T04:57:10.110065Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:28.599086Z",
+                     *           "at": "2026-12-03T04:57:10.138479Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 3)]",
@@ -19271,7 +19271,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "pending_approval",
-                     *       "updatedAt": "2026-12-03T04:46:28.479248Z"
+                     *       "updatedAt": "2026-12-03T04:57:10.023426Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -19443,7 +19443,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211845Z",
+                     *           "asOf": "2026-12-03T04:57:11.732451Z",
                      *           "cacheAgeSeconds": 0.3,
                      *           "detail": null,
                      *           "kind": "SecurityContextConstraints",
@@ -19641,7 +19641,7 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "detail": "delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does",
                      *       "mode": "apply",
-                     *       "readAt": "2026-12-03T04:46:31.007575Z",
+                     *       "readAt": "2026-12-03T04:57:12.550329Z",
                      *       "state": "not-applicable"
                      *     }
                      */
@@ -19762,14 +19762,14 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211886Z",
+                     *           "asOf": "2026-12-03T04:57:11.732490Z",
                      *           "cacheAgeSeconds": 0.4,
                      *           "detail": null,
                      *           "kind": "User",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211926Z",
+                     *           "asOf": "2026-12-03T04:57:11.732528Z",
                      *           "cacheAgeSeconds": 0.4,
                      *           "detail": null,
                      *           "kind": "Group",
@@ -19941,15 +19941,15 @@ export interface operations {
                      * @example {
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211886Z",
-                     *           "cacheAgeSeconds": 0.4,
+                     *           "asOf": "2026-12-03T04:57:11.732490Z",
+                     *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "User",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211926Z",
-                     *           "cacheAgeSeconds": 0.4,
+                     *           "asOf": "2026-12-03T04:57:11.732528Z",
+                     *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "Group",
                      *           "state": "ok"
@@ -20091,42 +20091,42 @@ export interface operations {
                      *       "clusterId": "CRC",
                      *       "coverage": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211691Z",
+                     *           "asOf": "2026-12-03T04:57:11.732297Z",
                      *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "RoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211786Z",
+                     *           "asOf": "2026-12-03T04:57:11.732392Z",
                      *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "ClusterRoleBinding",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211561Z",
+                     *           "asOf": "2026-12-03T04:57:11.732171Z",
                      *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "Role",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211746Z",
+                     *           "asOf": "2026-12-03T04:57:11.732354Z",
                      *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "ClusterRole",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211845Z",
+                     *           "asOf": "2026-12-03T04:57:11.732451Z",
                      *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "SecurityContextConstraints",
                      *           "state": "ok"
                      *         },
                      *         {
-                     *           "asOf": "2026-12-03T04:46:30.211926Z",
+                     *           "asOf": "2026-12-03T04:57:11.732528Z",
                      *           "cacheAgeSeconds": 0.5,
                      *           "detail": null,
                      *           "kind": "Group",
@@ -20362,7 +20362,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "checkedAt": "2026-12-03T04:46:11.520268Z",
+                     *       "checkedAt": "2026-12-03T04:56:52.741313Z",
                      *       "clusterId": "CRC",
                      *       "environment": "dev",
                      *       "findingDetails": [],
@@ -20371,11 +20371,11 @@ export interface operations {
                      *       "labels": {
                      *         "region": "us-central"
                      *       },
-                     *       "lastProbeAt": "2026-12-03T04:46:11.520268Z",
+                     *       "lastProbeAt": "2026-12-03T04:56:52.741313Z",
                      *       "secretName": "cmapi-cluster-crc",
                      *       "serverVersion": "v1.35.6-fake",
                      *       "status": "connected",
-                     *       "statusSince": "2026-12-03T04:46:10.668167Z",
+                     *       "statusSince": "2026-12-03T04:56:51.748762Z",
                      *       "tokenExpiresAt": null,
                      *       "trust": {
                      *         "downgrade": false,
@@ -21441,10 +21441,10 @@ export interface operations {
                      *           ],
                      *           "finishedAt": null,
                      *           "links": {
-                     *             "cancel": "/api/v1/operations/op-20261203-f1c38781:cancel",
-                     *             "self": "/api/v1/operations/op-20261203-f1c38781"
+                     *             "cancel": "/api/v1/operations/op-20261203-c1eca751:cancel",
+                     *             "self": "/api/v1/operations/op-20261203-c1eca751"
                      *           },
-                     *           "operationId": "op-20261203-f1c38781",
+                     *           "operationId": "op-20261203-c1eca751",
                      *           "parameters": {
                      *             "batchSize": 20,
                      *             "environments": [
@@ -21461,8 +21461,8 @@ export interface operations {
                      *             },
                      *             "total": 1
                      *           },
-                     *           "runName": "op-20261203-f1c38781",
-                     *           "startedAt": "2026-12-03T04:46:28.804012Z",
+                     *           "runName": "op-20261203-c1eca751",
+                     *           "startedAt": "2026-12-03T04:57:10.348723Z",
                      *           "startedBy": "opal",
                      *           "template": "tiers-rerender"
                      *         }
@@ -21610,10 +21610,10 @@ export interface operations {
                      *       ],
                      *       "finishedAt": null,
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261203-f1c38781:cancel",
-                     *         "self": "/api/v1/operations/op-20261203-f1c38781"
+                     *         "cancel": "/api/v1/operations/op-20261203-c1eca751:cancel",
+                     *         "self": "/api/v1/operations/op-20261203-c1eca751"
                      *       },
-                     *       "operationId": "op-20261203-f1c38781",
+                     *       "operationId": "op-20261203-c1eca751",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -21631,8 +21631,8 @@ export interface operations {
                      *         "total": 1
                      *       },
                      *       "report": null,
-                     *       "runName": "op-20261203-f1c38781",
-                     *       "startedAt": "2026-12-03T04:46:28.804012Z",
+                     *       "runName": "op-20261203-c1eca751",
+                     *       "startedAt": "2026-12-03T04:57:10.348723Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
@@ -21643,7 +21643,7 @@ export interface operations {
                      *           "lastError": null,
                      *           "outputs": null,
                      *           "phase": "Running",
-                     *           "startedAt": "2026-12-03T04:46:28.724138Z",
+                     *           "startedAt": "2026-12-03T04:57:10.276455Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -21796,18 +21796,18 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "cancelRequestedAt": "2026-12-03T04:46:28.899784Z",
+                     *       "cancelRequestedAt": "2026-12-03T04:57:10.451339Z",
                      *       "cancelRequestedBy": "opal",
                      *       "engine": "builtin",
                      *       "environments": [
                      *         "dev"
                      *       ],
-                     *       "finishedAt": "2026-12-03T04:46:29.136078Z",
+                     *       "finishedAt": "2026-12-03T04:57:10.671579Z",
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261203-f1c38781:cancel",
-                     *         "self": "/api/v1/operations/op-20261203-f1c38781"
+                     *         "cancel": "/api/v1/operations/op-20261203-c1eca751:cancel",
+                     *         "self": "/api/v1/operations/op-20261203-c1eca751"
                      *       },
-                     *       "operationId": "op-20261203-f1c38781",
+                     *       "operationId": "op-20261203-c1eca751",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -21835,21 +21835,21 @@ export interface operations {
                      *           }
                      *         ]
                      *       },
-                     *       "runName": "op-20261203-f1c38781",
-                     *       "startedAt": "2026-12-03T04:46:28.804012Z",
+                     *       "runName": "op-20261203-c1eca751",
+                     *       "startedAt": "2026-12-03T04:57:10.348723Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
                      *           "attempts": 0,
                      *           "clusterId": "",
-                     *           "finishedAt": "2026-12-03T04:46:29.114271Z",
+                     *           "finishedAt": "2026-12-03T04:57:10.650804Z",
                      *           "item": "",
                      *           "lastError": null,
                      *           "outputs": {
                      *             "note": "stopped by opal"
                      *           },
                      *           "phase": "Stopped",
-                     *           "startedAt": "2026-12-03T04:46:28.724138Z",
+                     *           "startedAt": "2026-12-03T04:57:10.276455Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -21963,7 +21963,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "cancelRequestedAt": "2026-12-03T04:46:28.899784Z",
+                     *       "cancelRequestedAt": "2026-12-03T04:57:10.451339Z",
                      *       "cancelRequestedBy": "opal",
                      *       "engine": "builtin",
                      *       "environments": [
@@ -21971,10 +21971,10 @@ export interface operations {
                      *       ],
                      *       "finishedAt": null,
                      *       "links": {
-                     *         "cancel": "/api/v1/operations/op-20261203-f1c38781:cancel",
-                     *         "self": "/api/v1/operations/op-20261203-f1c38781"
+                     *         "cancel": "/api/v1/operations/op-20261203-c1eca751:cancel",
+                     *         "self": "/api/v1/operations/op-20261203-c1eca751"
                      *       },
-                     *       "operationId": "op-20261203-f1c38781",
+                     *       "operationId": "op-20261203-c1eca751",
                      *       "parameters": {
                      *         "batchSize": 20,
                      *         "environments": [
@@ -21992,8 +21992,8 @@ export interface operations {
                      *         "total": 1
                      *       },
                      *       "report": null,
-                     *       "runName": "op-20261203-f1c38781",
-                     *       "startedAt": "2026-12-03T04:46:28.804012Z",
+                     *       "runName": "op-20261203-c1eca751",
+                     *       "startedAt": "2026-12-03T04:57:10.348723Z",
                      *       "startedBy": "opal",
                      *       "steps": [
                      *         {
@@ -22004,7 +22004,7 @@ export interface operations {
                      *           "lastError": null,
                      *           "outputs": null,
                      *           "phase": "Running",
-                     *           "startedAt": "2026-12-03T04:46:28.724138Z",
+                     *           "startedAt": "2026-12-03T04:57:10.276455Z",
                      *           "step": "select-outdated"
                      *         }
                      *       ],
@@ -22162,7 +22162,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "from": "2026-11-26T04:46:23.594873Z",
+                     *       "from": "2026-11-26T04:57:05.022323Z",
                      *       "items": [
                      *         {
                      *           "action": "create",
@@ -22181,9 +22181,9 @@ export interface operations {
                      *               "source": "cmapi"
                      *             }
                      *           ],
-                     *           "firstAt": "2026-12-03T04:46:20.601742Z",
+                     *           "firstAt": "2026-12-03T04:57:01.800502Z",
                      *           "id": "rej-2",
-                     *           "lastAt": "2026-12-03T04:46:20.601742Z",
+                     *           "lastAt": "2026-12-03T04:57:01.800502Z",
                      *           "namespace": "kube-tools",
                      *           "outcome": "refused",
                      *           "plugin": "namespaces",
@@ -22209,9 +22209,9 @@ export interface operations {
                      *               "source": "cmapi"
                      *             }
                      *           ],
-                     *           "firstAt": "2026-12-03T04:46:17.265695Z",
+                     *           "firstAt": "2026-12-03T04:56:58.482978Z",
                      *           "id": "rej-1",
-                     *           "lastAt": "2026-12-03T04:46:17.265695Z",
+                     *           "lastAt": "2026-12-03T04:56:58.482978Z",
                      *           "namespace": "search-dev",
                      *           "outcome": "refused",
                      *           "plugin": "namespaces",
@@ -22360,7 +22360,7 @@ export interface operations {
                      * @example {
                      *       "clusters": [
                      *         {
-                     *           "asOf": "2026-12-03T04:46:23.470211Z",
+                     *           "asOf": "2026-12-03T04:57:04.901900Z",
                      *           "bundle": {
                      *             "actionsDiffer": [],
                      *             "actionsDifferTotal": 0,
@@ -23655,11 +23655,11 @@ export interface operations {
                      *           "baseSha": "019b0008ea7539a675e1e7704a387f4caafa049a",
                      *           "beyondTier": null,
                      *           "clusterId": "CRC",
-                     *           "createdAt": "2026-12-03T04:46:13.816412Z",
+                     *           "createdAt": "2026-12-03T04:56:55.051347Z",
                      *           "env": "dev",
                      *           "events": [
                      *             {
-                     *               "at": "2026-12-03T04:46:13.899278Z",
+                     *               "at": "2026-12-03T04:56:55.133110Z",
                      *               "by": "ola",
                      *               "event": "plan_needs_approval",
                      *               "note": "waiting for [('approver-platform', 1)]",
@@ -23703,7 +23703,7 @@ export interface operations {
                      *             "submittedByClient": null
                      *           },
                      *           "status": "pending_approval",
-                     *           "updatedAt": "2026-12-03T04:46:13.777405Z"
+                     *           "updatedAt": "2026-12-03T04:56:55.016335Z"
                      *         }
                      *       ],
                      *       "letters": {
@@ -23844,67 +23844,67 @@ export interface operations {
                      *       "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:12.336553Z",
+                     *       "createdAt": "2026-12-03T04:56:53.565431Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:12.383612Z",
+                     *           "at": "2026-12-03T04:56:53.611752Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.472070Z",
+                     *           "at": "2026-12-03T04:56:53.709370Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261203-0001 at 019b0008 on aaaaaaaa (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.525380Z",
+                     *           "at": "2026-12-03T04:56:53.760337Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261203-0001 #1",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.566834Z",
+                     *           "at": "2026-12-03T04:56:53.801117Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.657376Z",
+                     *           "at": "2026-12-03T04:56:53.899711Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "apply_started",
                      *           "note": "applying 019b0008 before the merge",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.719982Z",
+                     *           "at": "2026-12-03T04:56:53.962085Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "applied",
                      *           "note": "5 objects from cmapi/CRC/req-20261203-0001 at 019b0008, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.772545Z",
+                     *           "at": "2026-12-03T04:56:54.009712Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 019b0008; the folder at it is the plan's",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.787704Z",
+                     *           "at": "2026-12-03T04:56:54.022836Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 019b0008",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.805769Z",
+                     *           "at": "2026-12-03T04:56:54.038437Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "synced",
                      *           "note": "applied and confirmed by a read before the merge",
@@ -23954,7 +23954,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "synced",
-                     *       "updatedAt": "2026-12-03T04:46:12.683483Z"
+                     *       "updatedAt": "2026-12-03T04:56:53.922191Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -24179,63 +24179,63 @@ export interface operations {
                      * @example {
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:12.383612Z",
+                     *           "at": "2026-12-03T04:56:53.611752Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.472070Z",
+                     *           "at": "2026-12-03T04:56:53.709370Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261203-0001 at 019b0008 on aaaaaaaa (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.525380Z",
+                     *           "at": "2026-12-03T04:56:53.760337Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261203-0001 #1",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.566834Z",
+                     *           "at": "2026-12-03T04:56:53.801117Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.657376Z",
+                     *           "at": "2026-12-03T04:56:53.899711Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "apply_started",
                      *           "note": "applying 019b0008 before the merge",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.719982Z",
+                     *           "at": "2026-12-03T04:56:53.962085Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "applied",
                      *           "note": "5 objects from cmapi/CRC/req-20261203-0001 at 019b0008, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.772545Z",
+                     *           "at": "2026-12-03T04:56:54.009712Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 019b0008; the folder at it is the plan's",
                      *           "status": "applied"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.787704Z",
+                     *           "at": "2026-12-03T04:56:54.022836Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 019b0008",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:12.805769Z",
+                     *           "at": "2026-12-03T04:56:54.038437Z",
                      *           "by": "cmapi-deliverer",
                      *           "event": "synced",
                      *           "note": "applied and confirmed by a read before the merge",
@@ -24366,7 +24366,7 @@ export interface operations {
                      *       "approval": {
                      *         "approvals": [
                      *           {
-                     *             "at": "2026-12-03T04:46:14.085398Z",
+                     *             "at": "2026-12-03T04:56:55.349617Z",
                      *             "comment": "sizing reviewed",
                      *             "relayedBy": null,
                      *             "sub": "sub-amy",
@@ -24394,25 +24394,25 @@ export interface operations {
                      *       "baseSha": "019b0008ea7539a675e1e7704a387f4caafa049a",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:13.816412Z",
+                     *       "createdAt": "2026-12-03T04:56:55.051347Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:13.899278Z",
+                     *           "at": "2026-12-03T04:56:55.133110Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:14.113916Z",
+                     *           "at": "2026-12-03T04:56:55.379146Z",
                      *           "by": "amy",
                      *           "event": "approval",
                      *           "note": "sizing reviewed",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:14.136794Z",
+                     *           "at": "2026-12-03T04:56:55.403773Z",
                      *           "by": "amy",
                      *           "event": "approved",
                      *           "note": "approval count met",
@@ -24456,7 +24456,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-03T04:46:14.012968Z"
+                     *       "updatedAt": "2026-12-03T04:56:55.284874Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -24633,18 +24633,18 @@ export interface operations {
                      *       "baseSha": "2227ac516c8c8f8f54bd270baaeb25a789eac03a",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:16.170918Z",
+                     *       "createdAt": "2026-12-03T04:56:57.397934Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:16.201447Z",
+                     *           "at": "2026-12-03T04:56:57.428796Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:16.580569Z",
+                     *           "at": "2026-12-03T04:56:57.803458Z",
                      *           "by": "ola",
                      *           "event": "cancel",
                      *           "note": "",
@@ -24688,7 +24688,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "cancelled",
-                     *       "updatedAt": "2026-12-03T04:46:16.458930Z"
+                     *       "updatedAt": "2026-12-03T04:56:57.687144Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -24861,18 +24861,18 @@ export interface operations {
                      *       "baseSha": "2227ac516c8c8f8f54bd270baaeb25a789eac03a",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:16.328777Z",
+                     *       "createdAt": "2026-12-03T04:56:57.553349Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:16.362164Z",
+                     *           "at": "2026-12-03T04:56:57.583819Z",
                      *           "by": "ola",
                      *           "event": "plan_needs_approval",
                      *           "note": "waiting for [('approver-platform', 1)]",
                      *           "status": "pending_approval"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:16.480033Z",
+                     *           "at": "2026-12-03T04:56:57.705069Z",
                      *           "by": "amy",
                      *           "event": "rejected",
                      *           "note": "Use the medium tier",
@@ -24916,7 +24916,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "rejected",
-                     *       "updatedAt": "2026-12-03T04:46:16.358245Z"
+                     *       "updatedAt": "2026-12-03T04:56:57.588156Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -25083,67 +25083,67 @@ export interface operations {
                      *       "baseSha": "2227ac516c8c8f8f54bd270baaeb25a789eac03a",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:17.013443Z",
+                     *       "createdAt": "2026-12-03T04:56:58.230901Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:17.047863Z",
+                     *           "at": "2026-12-03T04:56:58.265740Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.115815Z",
+                     *           "at": "2026-12-03T04:56:58.333671Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261203-0007 at 5b2e75c6 on 2227ac51 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.164166Z",
+                     *           "at": "2026-12-03T04:56:58.380787Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261203-0007 #5",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.275615Z",
+                     *           "at": "2026-12-03T04:56:58.491287Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: fail",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.295687Z",
+                     *           "at": "2026-12-03T04:56:58.508445Z",
                      *           "by": "ci",
                      *           "event": "head_moved",
                      *           "note": "PR head moved from 5b2e75c6 to b4917730 after approval",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.311058Z",
+                     *           "at": "2026-12-03T04:56:58.524203Z",
                      *           "by": "ci",
                      *           "event": "pr_failed",
                      *           "note": "checks failed",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.311118Z",
+                     *           "at": "2026-12-03T04:56:58.524272Z",
                      *           "by": "worker",
                      *           "event": "pr_closed",
                      *           "note": "#5: its checks failed; the request is failed and may be retried",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.353691Z",
+                     *           "at": "2026-12-03T04:56:58.564412Z",
                      *           "by": "worker",
                      *           "event": "branch_deleted",
                      *           "note": "cmapi/CRC/req-20261203-0007 at b4917730",
                      *           "status": "failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:17.455054Z",
+                     *           "at": "2026-12-03T04:56:58.661846Z",
                      *           "by": "opal",
                      *           "event": "retry",
                      *           "note": "retry requested",
@@ -25193,7 +25193,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "approved",
-                     *       "updatedAt": "2026-12-03T04:46:17.335171Z"
+                     *       "updatedAt": "2026-12-03T04:56:58.546937Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
@@ -25347,67 +25347,67 @@ export interface operations {
                      *       "baseSha": "2227ac516c8c8f8f54bd270baaeb25a789eac03a",
                      *       "beyondTier": null,
                      *       "clusterId": "CRC",
-                     *       "createdAt": "2026-12-03T04:46:18.999056Z",
+                     *       "createdAt": "2026-12-03T04:57:00.146137Z",
                      *       "env": "dev",
                      *       "events": [
                      *         {
-                     *           "at": "2026-12-03T04:46:19.034889Z",
+                     *           "at": "2026-12-03T04:57:00.176735Z",
                      *           "by": "ola",
                      *           "event": "plan_auto_approved",
                      *           "note": "auto:baseline-rnd-namespace",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.151456Z",
+                     *           "at": "2026-12-03T04:57:00.282601Z",
                      *           "by": "cmapi-bot",
                      *           "event": "branch_pushed",
                      *           "note": "cmapi/CRC/req-20261203-0009 at 571ea0f3 on 2227ac51 (created)",
                      *           "status": "approved"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.215678Z",
+                     *           "at": "2026-12-03T04:57:00.339748Z",
                      *           "by": "cmapi-bot",
                      *           "event": "pr_opened",
                      *           "note": "cmapi/CRC/req-20261203-0009 #8",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.266508Z",
+                     *           "at": "2026-12-03T04:57:00.382933Z",
                      *           "by": "ci",
                      *           "event": "ci",
                      *           "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.326119Z",
+                     *           "at": "2026-12-03T04:57:00.434800Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merge_started",
                      *           "note": "merging 571ea0f3 into main",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.337428Z",
+                     *           "at": "2026-12-03T04:57:00.444873Z",
                      *           "by": "worker",
                      *           "event": "merge_verified",
                      *           "note": "merged 571ea0f3; the folder at it is the plan's",
                      *           "status": "pr_open"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.351454Z",
+                     *           "at": "2026-12-03T04:57:00.456090Z",
                      *           "by": "cmapi-bot",
                      *           "event": "merged",
                      *           "note": "merged 571ea0f3",
                      *           "status": "merged"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.418575Z",
+                     *           "at": "2026-12-03T04:57:00.548060Z",
                      *           "by": "worker",
                      *           "event": "sync_timeout",
                      *           "note": "orders-dev exists on the cluster and cmapi does not manage it; nothing applied",
                      *           "status": "sync_failed"
                      *         },
                      *         {
-                     *           "at": "2026-12-03T04:46:19.622716Z",
+                     *           "at": "2026-12-03T04:57:00.796358Z",
                      *           "by": "opal",
                      *           "event": "revert_requested",
                      *           "note": "",
@@ -25457,7 +25457,7 @@ export interface operations {
                      *         "submittedByClient": null
                      *       },
                      *       "status": "sync_failed",
-                     *       "updatedAt": "2026-12-03T04:46:19.499831Z"
+                     *       "updatedAt": "2026-12-03T04:57:00.678943Z"
                      *     }
                      */
                     "application/json": components["schemas"]["ChangeRequest"];
