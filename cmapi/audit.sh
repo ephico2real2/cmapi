@@ -13,6 +13,7 @@
 #      itself with --no-deps; pip check proves that the lock still satisfies pyproject.toml's pins.
 #   2. the service tests': set 1 plus cmapi[test], as CI's service job installs them.
 #   3. the reference code's: examples/local/requirements.txt, as CI's reference-code job and examples/local/run.sh install it.
+#   4. the SDK generator's: cmapi-sdk/requirements.txt with --require-hashes, as CI's service and sdk jobs install it (#28).
 # Any advisory fails the run. There is no ignore list; adding one (pip-audit --ignore-vuln) is a reviewed change that says
 # why the advisory cannot reach cmapi and when the entry expires.
 set -uo pipefail
@@ -81,6 +82,12 @@ venv examples
 examples=$work/examples/bin/python
 pip_install "$examples" -r "$root/examples/local/requirements.txt" || exit 2
 audit "the reference code's set (examples/local/requirements.txt)" "$examples"
+
+step "4. The SDK generator's set: cmapi-sdk/requirements.txt with --require-hashes"
+venv sdk
+sdk=$work/sdk/bin/python
+pip_install "$sdk" --require-hashes --no-deps --only-binary "$binary" -r "$root/cmapi-sdk/requirements.txt" || exit 2
+audit "the SDK generator's set (cmapi-sdk/requirements.txt)" "$sdk"
 
 if ((${#failed[@]})); then
   printf '\naudit.sh: FAILED\n' >&2

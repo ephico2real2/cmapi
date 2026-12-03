@@ -1,0 +1,29 @@
+images:
+  # ghcr.io/ephico2real2/cmapi-portal@sha256:<64 hex>: by digest only, as deploy/render.sh requires. Required.
+  portal: ""
+
+# The cluster's DNS domain, for the full name of the API's headless Service that nginx resolves.
+clusterDomain: cluster.local
+
+portal:
+  replicas: 1
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 200m, memory: 128Mi}
+  # Required: the instance's one host (the portal at /, the API at /api/v1) and the standalone mockup's host.
+  hosts:
+    portal: ""
+    mockup: ""
+  # Required: the issuer's origin, which the Content-Security-Policy lets the portal and Swagger UI reach.
+  oidcOrigin: ""
+  # Required: the portal's config.json, verbatim (apiUrl, issuer, clientId, audience, instance, environments, otherInstances).
+  configJson: ""
+  # A PodDisruptionBudget of maxUnavailable 1: turn it on with two or more replicas.
+  podDisruptionBudget:
+    enabled: false
+
+routes:
+  # OpenShift's two Routes to the front door, on portal.hosts.
+  enabled: false
+  # The router's wait on the instance's host: above nginx's 124 s on an API path.
+  apiTimeout: 130s

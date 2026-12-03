@@ -120,6 +120,18 @@ ACTIONS: dict[str, str] = {
     "expiration-already-set": "Use `:extend` to move the date that exists.",
     "namespace-protected": "Ask the platform team. A protected namespace is not deleted through the API.",
     "unknown-serviceaccount": "Use the name of a ServiceAccount of this namespace.",
+    "namespace-not-managed": "Issue tokens in a namespace that cmapi manages. Bring this one under cmapi first: an owner labels it "
+                             "`cmapi.net/adopt: \"true\"`, and `POST .../namespaces/{ns}:adopt` adopts it.",
+    "serviceaccount-not-managed": "Request the ServiceAccount through cmapi first, so that the namespace's folder in Git declares it; "
+                                  "then ask for its token again. cmapi issues tokens only for the ServiceAccounts it manages.",
+    "token-issuer-not-imported": "Ask the platform team. The cluster's baseline must apply `examples/baseline/cmapi-issuer-rbac.yaml` "
+                                 "and write the issuer's token to the hub as one Secret labelled "
+                                 "`cmapi.net/secret-type: token-issuer` and `cmapi.net/cluster-id` (docs/02, \"The token issuer\").",
+    "token-issuer-not-bound": "Wait for the namespace's next change to reach the cluster: it delivers the RoleBinding "
+                              "`cmapi-issuer` and the Namespace's list of ServiceAccounts (`cmapi.net/token-serviceaccounts`). A "
+                              "change of a label or an annotation is enough. If both are on the cluster, ask the platform team to "
+                              "check the baseline (`examples/baseline/cmapi-issuer-rbac.yaml`): the ClusterRole `cmapi-issuer` and "
+                              "the policy `cmapi-issuer-declared-only`.",
     "on-behalf-of-not-allowed": "Remove `onBehalfOf`. A person calls as themselves.",
     "on-behalf-of-required": "Name the person in `onBehalfOf`. A service client must say for whom it calls.",
     "not-eligible": "Ask a person of an approving group that the request still needs. Only such a person can approve or reject it.",
@@ -139,6 +151,10 @@ ACTIONS: dict[str, str] = {
     "idp-unavailable": "Try again after the seconds in `retryAfter`. cmapi cannot read Keycloak's signing keys.",
     "cluster-unreachable": "Try again later. The cluster did not answer.",
     "capacity-service-unavailable": "Try again later. The capacity service did not answer.",
+    "token-issuer-unavailable": "Try again later. If it persists, ask the platform team: the issuer's token on the hub may have "
+                                "expired (its renewal logs `cluster_token_renew_failed`), the hub could not be read, or the "
+                                "cluster is read with `insecure: \"true\"`: token issuance needs verified TLS (docs/18, "
+                                "\"Cluster trust\").",
     "git-unavailable": "Try again later. The Git host did not answer.",
     "validator-unavailable": "Try again later. The manifest validator did not start.",
     "operations-engine-unavailable": "Ask the platform team to set integrations.yaml `operations.engine` to an engine this "
