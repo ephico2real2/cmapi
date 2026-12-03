@@ -120,6 +120,21 @@ def test_patch_quota_normalises_to_named_tier_or_custom(cat):
     assert tier == "custom" and hard["requests.cpu"] == "20"
 
 
+def test_sizes_of_a_quota_call_decide_its_tier(cat):
+    """PUT or PATCH .../quota (stories #22, #25): every sizable key and no other; equal to a named tier, that tier, else custom;
+    a namespace with approved overrides stays custom (keep_custom)."""
+    medium = {"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"}
+    assert cat.tier_for_sizes("qa", medium) == "medium"
+    assert cat.tier_for_sizes("qa", {**medium, "requests.cpu": "16000m"}) == "medium"      # one amount, as Kubernetes reads it
+    assert cat.tier_for_sizes("qa", {**medium, "pods": "110"}) == "custom"
+    assert cat.tier_for_sizes("qa", medium, keep_custom=True) == "custom"
+    for sizes, code in (({"requests.cpu": "16", "requests.memory": "32Gi"}, "custom-quota-required"),
+                        ({**medium, "requests.storage": "1Ti"}, "quota-key-not-sizable")):
+        with pytest.raises(TierError) as e:
+            cat.tier_for_sizes("qa", sizes)
+        assert e.value.code == code
+
+
 def test_rightsizing_snaps_within_ten_percent(cat):
     near = {"requests.cpu": "15", "requests.memory": "30Gi", "pods": "95"}
     assert cat.match("uat", near) is None

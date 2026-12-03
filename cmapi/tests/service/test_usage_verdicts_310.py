@@ -312,7 +312,11 @@ def test_two_workers_run_one_sweep_a_day(world, fleet):
         sweeps = s.query(AnalysisSweepRow).all()
         assert [(r.cluster_id, r.status) for r in sweeps] == [("CRC", "complete")]
         pending = s.query(JobRow).filter(JobRow.kind == "usage_sweep", JobRow.done_at.is_(None)).all()
-        assert len(pending) == 1 and pending[0].run_after > datetime.now(timezone.utc) + timedelta(hours=23)
+        # Since #27 the recurring sweep looks every hour, on the hour, for the clusters whose off-peak hour it is; a cluster
+        # swept in the last 20 hours is not due again (capacity/sweep.py, `due`), so one sweep a day still holds.
+        nxt = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        assert len(pending) == 1 and pending[0].payload == {"every": 3600}
+        assert datetime.now(timezone.utc) < pending[0].run_after <= nxt + timedelta(seconds=1)
         done = s.query(JobRow).filter(JobRow.kind == "usage_sweep", JobRow.done_at.is_not(None)).all()
         assert len(done) == 1 and done[0].attempts == 1
 

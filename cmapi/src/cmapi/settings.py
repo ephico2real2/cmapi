@@ -57,6 +57,15 @@ class Settings(BaseSettings):
                                     "POST /api/v1/webhooks/git verifies each delivery's HMAC-SHA256 with it. Empty: the receiver is "
                                     "off and answers 404 webhook-not-configured (#783)")
 
+    argocd_webhook_tokens_dir: Path | None = Field(
+        default=None, description="Secret cmapi-argocd-webhook mounted as a folder: one key per cluster ID, its value the bearer "
+                                  "token that the cluster's Argo CD Notifications sends to POST /api/v1/webhooks/argocd. Unset or "
+                                  "absent: the receiver is off and answers 404 webhook-not-configured (#26)")
+
+    config_watch: bool = Field(default=True, description="The API's watch of its config files: every 30 s it reloads the rules "
+                                                         "when the mounted files changed (core/reload.py). The worker reads "
+                                                         "them between jobs")
+
     cursor_key: str = Field(default="", description="HMAC key signing list cursors; generated per instance")
     link_key: str = Field(default="", description="HMAC key signing email approval links")
 
@@ -71,6 +80,12 @@ class Settings(BaseSettings):
     bind_port: int = 8080
     metrics_port: int = 9090
     worker_poll_seconds: float = 2.0
+    # How often each api and worker process writes its own cgroup sample for GET /api/v1/admin/kpi (#147, #311;
+    # core/component_samples.py). 0 turns the sampler off: the KPIs tab then shows the answering process only, with no rate.
+    # At most 30 (SAMPLE_SECONDS): a reader takes a process with no sample in 90 seconds (STALE_SECONDS) as stopped, so a
+    # process that samples less often would be shown as absent between its samples.
+    component_sample_seconds: float = Field(default=30.0, ge=0, le=30, description="Seconds between this process's cgroup "
+                                            "samples, at most 30; 0 turns them off")
     worker_id: str = Field(default="", description="Pod name; defaults to the hostname")
 
     # The validator's slots (#708; core/validate, ValidatorSlots): one kyverno apply peaked at 151 to 158 MiB RSS and used

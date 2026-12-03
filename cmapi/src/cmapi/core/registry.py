@@ -42,6 +42,7 @@ import httpx
 import yaml
 
 from cmapi.core.capacity_ledger import CapacityLedger
+from cmapi.core.clients.access import AccessCache
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeClient, KubeError, WatchCache, json_object, list_items
 from cmapi.core.clients.nodes import NodeCache
 from cmapi.core.clients.policyreports import ReportCache
@@ -57,6 +58,10 @@ from cmapi.core.tiers import qty
 STATUSES = ("connected", "not-imported", "invalid-secret", "unreachable", "cert-verify-failed", "auth_failed",
             "wrong-identity", "forbidden", "bad-response")
 NO_IMPORT_SECRET = "no import Secret"          # the finding of a not-imported cluster, from the start and from the relist
+# The label value of a cluster's token-issuer import (#24): a Secret beside the reader's import that holds only the issuer's
+# token. Discovery never reads one as a cluster; the sa-tokens plugin reads it when it issues, and token_renew renews it.
+SECRET_TYPE_LABEL, CLUSTER_ID_LABEL = "cmapi.net/secret-type", "cmapi.net/cluster-id"
+ISSUER_SECRET_TYPE = "token-issuer"
 # The reader's reads of the cluster's Thanos Querier for usage.source thanos (#724), each with the grant of the baseline that gives
 # it (examples/baseline/cmapi-reader-rbac.yaml). The Route: capacity/thanos.py's ROUTE_PATH, when clusters.yaml has no thanosUrl.
 # The query: the Querier's kube-rbac-proxy allows get on prometheuses/api "k8s" in openshift-monitoring
@@ -114,6 +119,7 @@ class ClusterState:
     ledger: CapacityLedger | None = None          # fed by `cache`'s hooks: set and cleared with it
     reports: ReportCache | None = None
     nodes: NodeCache | None = None
+    access: AccessCache | None = None             # started by the first read of the cluster's access (`ClusterRegistry.access`)
     token_expires_at: datetime | None = None
     trust: Trust | None = None                    # the mode of the last check that got past the parse; None before or after
     status_since: datetime | None = None
@@ -121,6 +127,9 @@ class ClusterState:
     last_probe_at: datetime | None = None
     # The findings of the usage grants (#724), also in `findings`: while any is here, the cluster's usage is unavailable.
     usage_findings: list[str] = field(default_factory=list)
+    # The apiUrl of the import that the last check connected with, None while not connected: the issuer's TokenRequest goes
+    # to this URL with `trust`, so a token is issued on the cluster that cmapi reads and verified as it is (#24).
+    api_url: str | None = None
 
     @property
     def environment(self) -> str | None:
@@ -402,6 +411,11 @@ class ImportSource:
     """Yields the import Secrets as plain dicts: {name, labels, annotations, data(decoded)}."""
 
     def list(self) -> list[dict[str, Any]]:
+        """The cluster imports: every import Secret but the token-issuer ones."""
+        raise NotImplementedError
+
+    def issuer_imports(self, cluster_id: str | None = None) -> list[dict[str, Any]]:
+        """The token-issuer imports (#24), of one cluster or of all. Read when a token is issued or renewed, never cached."""
         raise NotImplementedError
 
 
@@ -416,13 +430,21 @@ class DirImportSource(ImportSource):
     def __init__(self, directory: Path):
         self.dir = directory
 
-    def list(self) -> list[dict[str, Any]]:
+    def _secrets(self) -> list[dict[str, Any]]:
         out = []
         for p in sorted(self.dir.glob("*.yaml")):
             for doc in yaml.load_all(p.read_text(), Loader=_ImportLoader):
                 if doc and doc.get("kind") == "Secret":
                     out.append(_secret(doc))
         return out
+
+    def list(self) -> list[dict[str, Any]]:
+        # A file here need not carry the secret-type label (local runs and fixtures), so only the issuer's are left out.
+        return [s for s in self._secrets() if not _is_issuer(s)]
+
+    def issuer_imports(self, cluster_id: str | None = None) -> list[dict[str, Any]]:
+        return [s for s in self._secrets() if _is_issuer(s)
+                and (cluster_id is None or s["labels"].get(CLUSTER_ID_LABEL) == cluster_id)]
 
 
 class HubImportSource(ImportSource):
@@ -456,8 +478,19 @@ class HubImportSource(ImportSource):
         """Every import Secret, or an error: `refresh` then keeps the previous set (docs/02 "Discovery"). An answer that is not
         a list of Secrets (not JSON, not an object, no items) is BadResponse, never an empty list that would retire every
         cluster (#421)."""
+        return self._list(f"{SECRET_TYPE_LABEL}=cluster")
+
+    def issuer_imports(self, cluster_id: str | None = None) -> list[dict[str, Any]]:
+        selector = f"{SECRET_TYPE_LABEL}={ISSUER_SECRET_TYPE}"
+        if cluster_id is not None:
+            selector += f",{CLUSTER_ID_LABEL}={cluster_id}"
+        # The selector picks them; the check again keeps a server that ignored it from handing a cluster import back.
+        return [s for s in self._list(selector) if _is_issuer(s)
+                and (cluster_id is None or s["labels"].get(CLUSTER_ID_LABEL) == cluster_id)]
+
+    def _list(self, selector: str) -> list[dict[str, Any]]:
         path = f"/api/v1/namespaces/{self.namespace}/secrets"
-        r = self._request("GET", path, params={"labelSelector": "cmapi.net/secret-type=cluster"})
+        r = self._request("GET", path, params={"labelSelector": selector})
         # The Secrets list holds every import token: its error names no text of the server's.
         return [_secret(s) for s in list_items(json_object(r, path, None), path, r.status_code)]
 
@@ -523,6 +556,10 @@ def _secret(doc: Mapping[str, Any]) -> dict[str, Any]:
             "resourceVersion": meta.get("resourceVersion"), "data": data, "undecodable": undecodable}
 
 
+def _is_issuer(secret: Mapping[str, Any]) -> bool:
+    return secret["labels"].get(SECRET_TYPE_LABEL) == ISSUER_SECRET_TYPE
+
+
 def _mapping(value: Any) -> dict[str, Any]:
     """A field of a Secret that must be a mapping, or {}: CMAPI_IMPORTS_DIR reads YAML no API server validated, and a text
     or a list there must not raise out of `refresh`, outside the net of each cluster (#419)."""
@@ -538,7 +575,7 @@ class ClusterRegistry:
                  client_factory: Callable[..., KubeClient] = KubeClient, start_caches: bool = True,
                  reports_factory: Callable[[ClusterState, KubeClient], ReportCache | None] | None = None,
                  nodes_factory: Callable[[ClusterState, KubeClient], NodeCache | None] | None = None,
-                 usage_grants: bool = False):
+                 usage_grants: bool = False, reports_changed: Callable[[ClusterState], bool] | None = None):
         self.policies = dict(policies)
         self.source, self.relist_seconds = source, relist_seconds
         # CMAPI_TRUSTED_CA_FILE's value for the trusted mode (None reads the variable at each check), and the environments
@@ -547,6 +584,7 @@ class ClusterRegistry:
         self.client_factory, self.start_caches = client_factory, start_caches
         # None, or None from the factory: no report cache for that cluster (engine none, or its environment's mode off).
         self.reports_factory = reports_factory
+        self.reports_changed = reports_changed
         # None, or None from the factory: no node cache for that cluster, so its allocatable is not known.
         self.nodes_factory = nodes_factory
         # True when the instance reads usage from each cluster's Thanos Querier (capacity.yaml usage.source thanos, #724):
@@ -661,6 +699,16 @@ class ClusterRegistry:
                         st.nodes.start()
                 self._fingerprints[cluster_id] = fp
                 adopted = True
+            elif self.reports_changed and self.reports_factory and self.reports_changed(st):
+                # A rules reload can add/remove generated policy names. Reduced reports
+                # discarded rows outside the old bundle, so relist with a fresh watch.
+                replacement = self.reports_factory(st, st.client)
+                if replacement is not None and st.reports is not None:
+                    if self.start_caches:
+                        replacement.start()
+                    previous = st.reports
+                    st.reports = replacement
+                    previous.stop()
             # Cache setup can still fail after the probe. Publish only the completed check.
             return self._set(st, "connected", usage, version, secret, trust, probed=True, usage=usage)
         except Exception as exc:                           # the remote check ran, even if cache setup then failed
@@ -769,6 +817,7 @@ class ClusterRegistry:
             if probed:
                 st.last_probe_at = st.checked_at
             st.secret_name = secret.get("name") if isinstance(secret.get("name"), str) else None
+            st.api_url = secret["data"].get("apiUrl") if status == "connected" else None
             st.token_expires_at = token_expiry(secret)
             lifetime = None
             if st.token_expires_at:
@@ -838,7 +887,7 @@ class ClusterRegistry:
                 if cid not in by_id and st.status != "not-imported":
                     previous_status = st.status
                     st.status, st.findings, st.usage_findings = "not-imported", [NO_IMPORT_SECRET], []
-                    st.secret_name = st.token_expires_at = None
+                    st.secret_name = st.token_expires_at = st.api_url = None
                     set_token_expiry(cid, None)
                     st.status_since = datetime.now(timezone.utc)
                     self._stop_caches(st)
@@ -901,6 +950,9 @@ class ClusterRegistry:
         if st.nodes is not None:
             st.nodes.stop()
             st.nodes = None
+        if st.access is not None:
+            st.access.stop()
+            st.access = None
 
     # ---- questions the API asks
     def get(self, cluster_id: str) -> ClusterState:
@@ -926,12 +978,49 @@ class ClusterRegistry:
             raise Problem.unprocessable("cluster-not-writable", f"writes are off for {cluster_id} in clusters.yaml")
         return st
 
+    def connection(self, cluster_id: str) -> tuple[str, Trust]:
+        """The apiUrl and trust of the import that the cluster's last check connected with: where and how a call that is not
+        the reader's goes (the issuer's TokenRequest, #24). 503 cluster-unreachable while the cluster is not connected."""
+        with self._lock:
+            st = self.get(cluster_id)
+            if st.status != "connected" or st.api_url is None or st.trust is None:
+                raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
+                              extra={"retryAfter": 30})
+            return st.api_url, st.trust
+
     def cache(self, cluster_id: str) -> WatchCache:
         st = self.get(cluster_id)
         cache = st.cache                    # once: `_set` or the relist may clear it between a check and a return (#402)
         if cache is None:
             raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
                           extra={"retryAfter": 30})
+        return cache
+
+    # The longest a first read of a cluster's access waits for its cache's first lists before it answers `loading`.
+    ACCESS_FIRST_WAIT = 8.0
+
+    def access(self, cluster_id: str, kinds: tuple[str, ...]) -> AccessCache:
+        """The cluster's access cache (core/clients/access.py, story #15), started by the first read that needs it, which then
+        waits up to ACCESS_FIRST_WAIT seconds for `kinds` to have an answer. A cluster that is not connected is 503
+        cluster-unreachable, as for `cache`.
+
+        Made under the lock that `_check` and `_set` replace the client under, and made again when the client it was made
+        with is no longer the cluster's: a relist that rotated the token or the trust gives the reads the new client."""
+        with self._lock:
+            st = self.get(cluster_id)
+            client = st.client
+            if client is None or st.status != "connected":
+                raise Problem(503, "cluster-unreachable", f"{cluster_id} is {st.status}: {'; '.join(st.findings)}",
+                              extra={"retryAfter": 30})
+            cache = st.access
+            if cache is not None and cache.client is not client:
+                cache.stop()
+                cache = None
+            if cache is None:
+                cache = st.access = AccessCache(client)
+                if self.start_caches:
+                    cache.start()
+        cache.wait_answered(kinds, self.ACCESS_FIRST_WAIT)
         return cache
 
     def quota_watch(self, cluster_id: str) -> tuple[WatchCache, CapacityLedger | None]:

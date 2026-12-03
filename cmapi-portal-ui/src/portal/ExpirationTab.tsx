@@ -5,7 +5,7 @@ import { ActionGroup, Alert, AlertActionLink, Button, EmptyState, EmptyStateBody
 import { LockIcon } from "@patternfly/react-icons";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { useExpirations, useExpiryPlan, useMe, useNamespace, useSubmitExpiry } from "../api/hooks";
+import { useExpiration, useExpirations, useExpiryPlan, useMe, useSubmitExpiry } from "../api/hooks";
 import type { ChangeRequest, ExpirationPage, ExpirationRow, ExpirationsQuery, ExpiryChange, Outcome, Plan, PlannedExpiry } from "../api/hooks";
 import { PERMISSION } from "../api/permissions.generated";
 import { Callout, Checks, Choices, Code, DataTable, Empty, Filter, Head, KV, Pager, Panel, Pill, Small } from "../components/ui";
@@ -228,7 +228,8 @@ interface DetailProps {
 
 /** The namespace's expiry, and the form that changes it. */
 function Detail({ row, rules, today, canChange, onOpen }: DetailProps) {
-  const ns = useNamespace(row.clusterId, row.name);
+  // GET .../expiration (story #25), as the mockup's footnote names it: the date in Git that a change acts on, and its ETag.
+  const ns = useExpiration(row.clusterId, row.name);
   const etag = ns.state === "ok" ? ns.data.etag : null;
   const [word, tone] = STATE_PILL[row.state];
   const d = row.daysLeft;
@@ -248,8 +249,8 @@ function Detail({ row, rules, today, canChange, onOpen }: DetailProps) {
       <GridItem md={12} lg={6}>
         <Panel title={`${row.name} on ${row.clusterId}`} pill={<Pill tone={tone}>{word}</Pill>}>
           <KV rows={rows} />
-          {ns.state === "error" && <Callout tone="bad" title="The namespace did not load.">{ns.cause}</Callout>}
-          <Small>{`GET /api/v1/clusters/${row.clusterId}/namespaces/${row.name} · ETag ${etag ?? "—"} · the date lives in Git as cmapi.net/expires-at; this list reads it from the watch cache.`}</Small>
+          {ns.state === "error" && <Callout tone="bad" title="The expiry did not load.">{ns.cause}</Callout>}
+          <Small>{`GET /api/v1/clusters/${row.clusterId}/namespaces/${row.name}/expiration · ETag ${etag ?? "—"} · the date lives in Git as cmapi.net/expires-at; this list reads it from the watch cache.`}</Small>
         </Panel>
       </GridItem>
       {canChange && (
@@ -265,7 +266,7 @@ function Detail({ row, rules, today, canChange, onOpen }: DetailProps) {
             ) : row.actions.length === 0 ? (
               <Empty>{`Namespaces in ${row.env ?? "this environment"} cannot carry an expiry date.`}</Empty>
             ) : etag === null ? (
-              ns.state === "loading" ? <span role="status">Loading the namespace…</span> : null
+              ns.state === "loading" ? <span role="status">Loading the expiry…</span> : null
             ) : (
               <ChangeForm row={row} rules={rules ?? NO_RULES} today={today} etag={etag} reread={ns.reload} />
             )}

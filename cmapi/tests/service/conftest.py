@@ -484,6 +484,10 @@ class FakeValidator:
 class OneSecret(ImportSource):
     def __init__(self, cluster_id="CRC"):
         self.cluster_id = cluster_id
+        self.issuers: list[dict[str, Any]] = []     # the token-issuer imports (#24): none unless a test adds one
+
+    def issuer_imports(self, cluster_id=None):
+        return [s for s in self.issuers if cluster_id is None or s["labels"].get("cmapi.net/cluster-id") == cluster_id]
 
     def list(self):
         return [{"name": "cmapi-cluster-crc", "labels": {"cmapi.net/secret-type": "cluster", "cmapi.net/cluster-id": self.cluster_id},
@@ -506,6 +510,9 @@ def test_config(tmp_path_factory) -> Path:
     (d / "capacity.yaml").write_text("overcommit:\n  dev: {cpu: 2.0, memory: 1.25}\n  rnd: {cpu: 2.0, memory: 1.25}\n"
                                      "targets:\n  dev: {commitment: {warn: 0.85, critical: 0.95}}\n  rnd: {commitment: {warn: 0.85, critical: 0.95}}\n")
     (d / "integrations.yaml").write_text("delivery:\n  mode: apply\n  syncTimeout: 30s\nsyncSignal:\n  default: poll\n  pollInterval: 1s\n")
+    # No shadow period on the suite's instance, so the tests of the verdicts read them from the first sweep as before #27; the
+    # shadow period (30 days by default, docs/03) has its own tests in test_capacity_analysis_27_29.py.
+    (d / "analysis.yaml").write_text("shadowDays: 0\n")
     return d
 
 
@@ -521,10 +528,13 @@ def database() -> Database:
 @pytest.fixture
 def fresh_db(database: Database) -> Database:
     with database.engine.begin() as c:
-        # The usage tables of #310, the operations tables of #26 and the Git webhook's deliveries of #783 are truncated where the
+        # The usage tables of #310, the operations tables of #26, the Git webhook's deliveries of #783 and the KPI tables of #147
+        # and #27 are truncated where the
         # migrations made them: a run of an older src (the before-run of a fix) migrates to its own head, without them.
         usage = [t for t in ("analysis_sweeps", "namespace_verdicts", "capacity_snapshots", "capacity_reservations",
-                             "operation_steps", "operations", "webhook_deliveries")
+                             "operation_steps", "operations", "webhook_deliveries", "component_samples", "kpi_exports",
+                             "adoption_scans",
+                             "recommendations", "capacity_reports")
                  if c.execute(text("SELECT to_regclass(:t)"), {"t": t}).scalar() is not None]
         c.execute(text("TRUNCATE change_requests, request_events, approvals, jobs, audit_events, admin_switches, "
                        "approval_notifications, expiration_notices, policy_rejections"
@@ -544,7 +554,7 @@ def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limi
     git, kube, validator = FakeGit(), FakeKube(), FakeValidator()
     monkeypatch.setenv("CMAPI_DATABASE_URL", DB_URL)
     s = Settings(config_dir=config_dir, database_url=DB_URL, git_provider="gitea", git_url="https://git.test/api/v1",
-                 git_token="t", cursor_key="k", link_key="l", metrics_port=0, imports_dir=None,
+                 git_token="t", cursor_key="k", link_key="l", metrics_port=0, imports_dir=None, component_sample_seconds=0,
                  kube_token_file=Path("/nonexistent"), kube_ca_file=Path("/nonexistent"))
     import cmapi.core.context as context_mod
     monkeypatch.setattr(context_mod, "make_provider", lambda *a, **k: git)

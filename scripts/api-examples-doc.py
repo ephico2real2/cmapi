@@ -64,13 +64,18 @@ def render() -> str:
                 permission = op.get("x-cmapi-permission")
                 out += [f"Permission: `{permission}`." if permission else
                         ("Permission: none. A valid token is necessary." if op.get("security") else "Permission: none, and no token."), ""]
+                if op.get("security") == [{"ArgoClusterBearer": []}]:
+                    out += ["Set `CMAPI_ARGOCD_HEADER_FILE` to a mode-0600 file containing the sending cluster’s "
+                            "`Authorization: Bearer <token>` header.", ""]
                 out += block("bash", op["x-codeSamples"][0]["source"])
                 media = op.get("requestBody", {}).get("content", {}).get("application/json", {})
                 for name in ("withExpiry", "mergePatch"):         # named bodies that the recorded request below does not show
                     named = media.get("examples", {}).get(name)
                     if named:
                         out += [named["summary"], ""] + block("json", json.dumps(named["value"], indent=2))
-                for key in (op_id, f"{op_id}:dryRun"):
+                # The call itself, its dry run, then each other recorded call of it, such as `:decidedSince` (#304).
+                others = sorted(k for k in samples["operations"] if k.startswith(f"{op_id}:") and k != f"{op_id}:dryRun")
+                for key in (op_id, f"{op_id}:dryRun", *others):
                     sample = samples["operations"].get(key)
                     if sample is None:
                         continue

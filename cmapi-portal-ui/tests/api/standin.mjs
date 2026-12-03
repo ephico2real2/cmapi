@@ -936,6 +936,8 @@ export function apiHandler({ issuer, portalOrigin }) {
   const created = SAMPLES.operations.namespaces_create_namespace.response.body;
   const state = {
     mode: "ok", items: recorded.items, delayMs: 0, seen: [], refuseOnce: new Set(),
+    /** The requests of GET /api/v1/requests?decidedSince= (#304): each with its decision event. None by default. */
+    decided: [],
     /** A slow answer that the test ends: { match(call), until: Promise }. A matching call waits for `until`, then answers. */
     hold: null,
     clusters: SAMPLES.operations.core_clusters.response.body.items,
@@ -1082,13 +1084,21 @@ export function apiHandler({ issuer, portalOrigin }) {
       if (state.mode === "error500") return problem(res, { type: "https://cmapi.ephico2real.com/problems/internal-error", title: "internal-error", status: 500, code: "internal-error", detail: "The database did not answer." }, cors);
       const q = (url.searchParams.get("q") ?? "").toLowerCase(), group = url.searchParams.get("state"), limit = Number(url.searchParams.get("limit") ?? 50);
       const status = url.searchParams.get("status"), approver = url.searchParams.get("approver") === "me";
+      // decidedSince (#304, routers/requests.py): the requests whose approved, plan_auto_approved or rejected event is in the
+      // window, newest decision first.
+      const since = url.searchParams.get("decidedSince"), days = since === null ? null : /^([1-9][0-9]{0,2})d$/.exec(since)?.[1];
+      if (since !== null && (!days || Number(days) > 395 || approver)) return problem(res, refuse(422, "validation-failed", `decidedSince is 1d to 395d, not '${since}'`), cors);
+      const decidedAt = (r) => r.events.find((e) => ["approved", "plan_auto_approved", "rejected"].includes(e.event))?.at;
+      const after = since === null ? null : Date.now() - Number(days) * 864e5;
       // approver=me: the pending requests that still need an approval from one of the caller's groups.
       const mine = (r) => r.approval?.remaining.some((slot) => user.groups.some((g) => g.endsWith(`-${slot.group}`)));
-      const rows = (state.mode === "empty" ? [] : state.items).filter((r) =>
+      let rows = (state.mode === "empty" ? [] : (since !== null ? state.decided : state.items)).filter((r) =>
         (!q || `${r.requestId} ${r.namespace} ${r.clusterId}`.toLowerCase().includes(q)) && (!group || (group === "open") === OPEN.has(r.status))
-        && (!status || r.status === status) && (!approver || (r.status === "pending_approval" && mine(r))));
+        && (!status || r.status === status) && (!approver || (r.status === "pending_approval" && mine(r)))
+        && (after === null || (decidedAt(r) && Date.parse(decidedAt(r)) >= after)));
+      if (after !== null) rows = rows.sort((a, b) => Date.parse(decidedAt(b)) - Date.parse(decidedAt(a)));
       // The cursor holds the filters that made it. A cursor of other filters is refused, as the list contract says.
-      const filters = JSON.stringify([q, group, limit, status, approver]);
+      const filters = JSON.stringify([q, group, limit, status, approver, since]);
       let start = 0;
       const cursor = url.searchParams.get("cursor");
       if (cursor) {
@@ -1498,14 +1508,37 @@ export function apiHandler({ issuer, portalOrigin }) {
       state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });
       return ok(request, 202);
     }
-    if (nsPath && (req.method === "GET" || req.method === "PATCH")) {
-      const [, clusterId, ns] = nsPath;
-      const denied = lacks(req.method === "GET" ? "objects:read" : "namespaces:write");
+    // One namespace's quota and expiry (stories #22, #25): GET .../quota and .../expiration read the row with the namespace's
+    // etag (plugins/quotas, get_quota; plugins/expiration/router.py, get_expiration), and PATCH .../quota is a custom size,
+    // planned as the namespace's change is (plugins/quotas, patch_quota: the sizes over Git's, on the tier that they equal).
+    const subPath = /^\/api\/v1\/clusters\/([^/]+)\/namespaces\/([^/:]+)\/(quota|expiration)$/.exec(url.pathname);
+    const sub = subPath?.[3] ?? null;
+    if ((nsPath && (req.method === "GET" || req.method === "PATCH")) || (sub && (req.method === "GET" || (sub === "quota" && req.method === "PATCH")))) {
+      const [, clusterId, ns] = nsPath ?? subPath;
+      const denied = lacks(req.method === "GET" ? "objects:read" : sub === "quota" ? "quotas:write" : "namespaces:write");
       if (denied) return problem(res, denied, cors);
-      const row = state.quotas.find((r) => r.clusterId === clusterId && r.name === ns) ?? (req.method === "GET" ? state.expirations.find((r) => r.clusterId === clusterId && r.name === ns) : undefined);
+      const ofQuotas = state.quotas.find((r) => r.clusterId === clusterId && r.name === ns);
+      const ofExpirations = req.method === "GET" ? state.expirations.find((r) => r.clusterId === clusterId && r.name === ns) : undefined;
+      const row = sub === "expiration" ? ofExpirations ?? ofQuotas : ofQuotas ?? ofExpirations;
       if (!row) return problem(res, refuse(404, "object-not-found", `No managed namespace ${ns} on ${clusterId}`), cors);
       const etag = state.etags.get(`${clusterId}/${ns}`) ?? createHash("sha256").update(`${clusterId}/${ns}`).digest("hex").slice(0, 16);
       state.etags.set(`${clusterId}/${ns}`, etag);
+      if (req.method === "GET" && sub === "quota") {
+        const hard = { "requests.cpu": row.cpu[1], "requests.memory": row.memory[1], pods: row.pods[1] };
+        const used = { "requests.cpu": row.cpu[0], "requests.memory": row.memory[0], pods: row.pods[0] };
+        res.writeHead(200, { ...cors, "content-type": "application/json", etag: `"${etag}"` });
+        return res.end(JSON.stringify({ ...SAMPLES.operations.quotas_get_quota.response.body, clusterId, namespace: ns, env: row.env, tier: row.tier,
+          custom: row.tier === "custom", etag, resourceQuota: `${ns}-quota`, resourceQuotas: [{ name: `${ns}-quota`, hard, scoped: false }], hard,
+          beyondTier: [], tierHash: row.tierHash ?? null, tierOutdated: row.tierOutdated ?? false, live: { hard, used, fresh: true },
+          openRequest: row.openRequest ?? null }));
+      }
+      if (req.method === "GET" && sub === "expiration") {
+        res.writeHead(200, { ...cors, "content-type": "application/json", etag: `"${etag}"` });
+        return res.end(JSON.stringify({ ...SAMPLES.operations.expiration_get_expiration.response.body, clusterId, namespace: ns, env: row.env,
+          team: row.team ?? null, etag, expiresAt: row.expiresAt ?? null, liveExpiresAt: row.expiresAt ?? null, created: row.created ?? null,
+          daysLeft: row.daysLeft ?? null, state: row.state ?? "permanent", graceEnds: row.graceEnds ?? null, lifetimeDays: row.lifetimeDays ?? null,
+          notices: [], actions: row.actions ?? [], openRequest: row.openRequest ?? null, today: state.today }));
+      }
       if (req.method === "GET") {
         const view = SAMPLES.operations.namespaces_get_namespace.response.body;
         res.writeHead(200, { ...cors, "content-type": "application/json", etag: `"${etag}"` });
@@ -1519,7 +1552,8 @@ export function apiHandler({ issuer, portalOrigin }) {
       // the stored request even after Git moved; it still needs If-Match, and `*` is 428 (#495, #595).
       const dry = url.searchParams.get("dryRun") === "true";
       if (!dry && !call.key) return problem(res, SAMPLES.problems["idempotency-key-required"].response.body, cors);
-      const print = fingerprint({ ...body, clusterId, namespace: ns });
+      // The route is part of the API's fingerprint (plugins/quotas, _quota_write), so a key of the quota is not one of the namespace.
+      const print = fingerprint({ ...body, clusterId, namespace: ns, ...(sub ? { route: `${sub}:patch` } : {}) });
       const held = dry ? null : state.keys.get(`${user.sub} ${call.key}`);
       if (held) {
         if (held.fingerprint !== print) return problem(res, replayRefused(held), cors);
@@ -1529,27 +1563,29 @@ export function apiHandler({ issuer, portalOrigin }) {
       // cmapi/src/cmapi/core/pipeline.py: If-Match is required, and it must be the folder's etag now (quotes are taken off).
       if (preconditionMissing(call.ifMatch)) return problem(res, SAMPLES.problems["precondition-required"].response.body, cors);
       if (call.ifMatch.replace(/^"|"$/g, "") !== etag) return problem(res, { ...SAMPLES.problems["precondition-failed"].response.body, etag }, cors);
+      // PATCH .../quota sends the custom sizes as `hard`: the namespace's PATCH of `tier: custom` with that quota, for the checks below.
+      const asked = sub === "quota" ? { tier: "custom", quota: body?.hard, justification: body?.justification ?? null } : body;
       const tiers = state.tiers.environments[row.env]?.tiers ?? [];
-      const named = tiers.find((t) => t.name === body?.tier);
-      if (!body || (body.tier !== undefined && !named)) return problem(res, refuse(422, "validation-failed", `${JSON.stringify(body?.tier)} is not a tier of ${row.env}`), cors);
+      const named = tiers.find((t) => t.name === asked?.tier);
+      if (!asked || (asked.tier !== undefined && !named)) return problem(res, refuse(422, "validation-failed", `${JSON.stringify(asked?.tier)} is not a tier of ${row.env}`), cors);
       const bounds = state.tiers.environments[row.env]?.custom;
       for (const k of ["requests.cpu", "requests.memory"]) {
-        const v = body.quota?.[k];
+        const v = asked.quota?.[k];
         if (v === undefined) continue;
         const n = quantity(v), lo = quantity(bounds?.min?.[k]), hi = quantity(bounds?.max?.[k]);
         if (n === null || (lo !== null && n < lo) || (hi !== null && n > hi)) return problem(res, refuse(422, "quota-out-of-bounds", `${k} ${v} is outside ${bounds?.min?.[k]} to ${bounds?.max?.[k]}`), cors);
       }
-      const protection = protectionRefusal(body.labels, state.clusters.find((c) => c.clusterId === clusterId)?.environment);
+      const protection = protectionRefusal(asked.labels, state.clusters.find((c) => c.clusterId === clusterId)?.environment);
       if (protection) return problem(res, protection, cors);
-      const newCpu = quantity(body.quota?.["requests.cpu"] ?? named?.quota?.["requests.cpu"]) ?? 0, hardCpu = quantity(row.cpu[1]) ?? 0;
+      const newCpu = quantity(asked.quota?.["requests.cpu"] ?? named?.quota?.["requests.cpu"]) ?? 0, hardCpu = quantity(row.cpu[1]) ?? 0;
       // A larger CPU quota waits for the platform group (the recorded change); another change needs no approval (the recorded dry run).
       // Removing the protection label is a sensitiveKeys change: one approver-platform (test_protected_366.py, measured).
-      const unprotect = body.labels && PROTECT_KEY in body.labels && body.labels[PROTECT_KEY] === null;
+      const unprotect = asked.labels && PROTECT_KEY in asked.labels && asked.labels[PROTECT_KEY] === null;
       const approval = unprotect ? UNPROTECT_APPROVAL : newCpu > hardCpu ? state.updated.approval : state.planUpdate.approval;
       if (dry) {
         const changes = Object.fromEntries(Object.entries(state.planUpdate.changes).map(([path, what]) => [path.replace(/namespaces\/[^/]+\//, `namespaces/${ns}/`).replaceAll("payments-dev", ns).replace(/^clusters\/[^/]+\//, `clusters/${clusterId}/`), what]));
-        // The live usage of the plan (#310): the recorded dry run's, or the test's `usage` (a function of the body, or an answer).
-        const usage = state.usage === undefined ? state.planUpdate.usage ?? null : typeof state.usage === "function" ? state.usage(body, row) : state.usage;
+        // The live usage of the plan (#310): the recorded dry run's, or the test's `usage` (a function of the asked, or an answer).
+        const usage = state.usage === undefined ? state.planUpdate.usage ?? null : typeof state.usage === "function" ? state.usage(asked, row) : state.usage;
         return ok({ ...state.planUpdate, etag, changes, approval, capacity: { ...state.planUpdate.capacity, clusterId }, usage });
       }
       // cmapi/src/cmapi/core/db/repo.py: one open request for each namespace.
@@ -1559,7 +1595,7 @@ export function apiHandler({ issuer, portalOrigin }) {
       const pending = approval.slots.length > 0;
       const request = requestWith(state.updated, { requestId, namespace: ns, status: pending ? "pending_approval" : "approved", pr: null, mergeSha: null,
         events: [{ at: now, by: user.username, event: pending ? "plan_needs_approval" : "plan_auto_approved", note: "", status: pending ? "pending_approval" : "approved" }] });
-      Object.assign(request, { clusterId, approval, justification: body.justification ?? null });
+      Object.assign(request, { clusterId, approval, justification: asked.justification ?? null });
       state.items = [request, ...state.items];
       state.quotas = state.quotas.map((r) => (r === row ? { ...r, openRequest: requestId } : r));
       state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });

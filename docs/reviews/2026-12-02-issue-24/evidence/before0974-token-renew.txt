@@ -1,0 +1,12 @@
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+             errors=None, newline=None):
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+mode = 'r', buffering = -1, encoding = 'locale', errors = None, newline = None
+             errors=None, newline=None):
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+FAILED tests/service/test_token_renew_398.py::test_documented_baseline_installs_renewal_and_keeps_recovery_commands
+FAILED tests/service/test_token_renew_398.py::test_short_default_grant_uses_the_documented_ten_minute_floor
+FAILED tests/service/test_token_renew_398.py::test_a_due_issuer_import_is_not_renewed_over_unverified_tls
+3 failed, 87 passed in 8.37s

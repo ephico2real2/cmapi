@@ -38,14 +38,14 @@ let expectedStatus = [];
 /** A new browser profile: no session, no storage. */
 async function fresh({ user = "requester", items = sixtyOne, mode = "ok", width = 1440, quotas = SAMPLES.operations.quotas_quotas.response.body.items, kpi = SAMPLES.operations.admin_kpi.response.body,
   expirations = [], never = false, metadataKeys = REFERENCE_KEYS, policies = policyFleet(), rejections = rejectionsFrom(3), capacity = capacityFleet(), namespaces = [],
-  clusters = SAMPLES.operations.core_clusters.response.body.items, usage = undefined } = {}) {
+  clusters = SAMPLES.operations.core_clusters.response.body.items, usage = undefined, decided = [] } = {}) {
   issuer.state.user = user && USERS[user];
   issuer.state.sessions = true;
   issuer.state.lifetime = 300;
   Object.assign(api.state, { mode, items, delayMs: 0, hold: null, seen: [], answers: [], lose: new Set(), keys: new Map(), created: 0, clusters, namespaces,
     tiers: SAMPLES.operations.tiers_tiers.response.body, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(), kpi,
     expirations, never, today: SAMPLES.operations.expiration_expirations.response.body.today, metadataKeys, protection: new Map(), policies, rejections, capacity, notModified: 0, usage,
-    placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set() });
+    placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set(), decided });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -1681,7 +1681,9 @@ try {
     const { context, page, errors } = await fresh({ user: "approver", items: [ola, second] });
     await open(page, "#approvals");
     await cardOf(page, ola.requestId).waitFor();
-    assert.deepEqual(calls("/api/v1/requests")[0].query, { status: "pending_approval", approver: "me", limit: "25" }, "the pending requests that need my groups");
+    assert.deepEqual(calls("/api/v1/requests").map((c) => c.query).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+      [{ decidedSince: "7d", limit: "10" }, { status: "pending_approval", approver: "me", limit: "25" }],
+      "the pending requests that need my groups, and the decisions of the last week (#304)");
     const head = () => panel(page).locator(".pf-v6-c-label").first().innerText();
     assert.equal(await head(), "2 waiting for you");
     const card = cardOf(page, ola.requestId);
@@ -1719,6 +1721,31 @@ try {
     await banner(page).waitFor();
     assert.equal(new URL(page.url()).hash, `#workflow?request=${second.requestId}`);
     assert.match(await banner(page).innerText(), new RegExp(`${second.requestId} finished at step 2 of 2: ${LABEL.rejected}\\.`));
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("10 Approvals: Recently decided is GET /api/v1/requests?decidedSince=7d, newest decision first, in the mockup's form (#304)", async () => {
+    const at = (hours) => new Date(Date.now() - hours * 3600e3).toISOString();
+    const decision = (event, by, hours) => ({ at: at(hours), by, event, note: "", status: event === "rejected" ? "rejected" : "approved" });
+    const auto = { ...requestWith(ola, { requestId: "req-20261202-0001", namespace: "payments-rnd", status: "pr_open", events: [decision("plan_auto_approved", "ola", 30)],
+      pr: { number: 413, url: "https://git.test/pulls/413", branch: "cmapi/CRC/req-20261202-0001", head: "0a1b2c3d" } }),
+      action: "create", approval: { ...ola.approval, auto: "auto:baseline-rnd-namespace", approvals: [] } };
+    const byYou = { ...requestWith(ola, { requestId: "req-20261202-0002", namespace: "ledger-dev", status: "synced", events: [decision("approved", USERS.approver.username, 2)] }),
+      action: "update", approval: { ...ola.approval, auto: null, approvals: [{ username: USERS.approver.username, sub: USERS.approver.sub, at: at(2), comment: "", relayedBy: null }] } };
+    const rejected = { ...requestWith(ola, { requestId: "req-20261202-0003", namespace: "orders-dev", status: "rejected", events: [decision("rejected", "amy", 5)] }),
+      action: "create", approval: { ...ola.approval, auto: null, approvals: [] } };
+    const noneNeeded = { ...requestWith(ola, { requestId: "req-20261202-0004", namespace: "notes-dev", status: "approved", events: [decision("plan_auto_approved", "ola", 40)] }),
+      action: "update", approval: { ...ola.approval, auto: "none-required", approvals: [] } };
+    const { context, page, errors } = await fresh({ user: "approver", items: [], decided: [auto, rejected, byYou, noneNeeded] });
+    await open(page, "#approvals");
+    const card = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Recently decided" }) });
+    await card.getByText(byYou.requestId).waitFor();
+    assert.equal((await card.innerText()).replace(/\s+/g, " "), "Recently decided "
+      + `${byYou.requestId} ledger-dev update · approved by you · synced `
+      + `${rejected.requestId} orders-dev create · rejected by amy `
+      + `${auto.requestId} payments-rnd create · auto: baseline-rnd-namespace · bot PR #413 in CI `
+      + `${noneNeeded.requestId} notes-dev update · no approval needed · the bot PR opens next`);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -2065,8 +2092,8 @@ try {
       await page.reload();
       await panel(page).getByRole("heading", { name: "Nothing waiting for you" }).waitFor();
       shown.push(...await shownText(page));
-      // The mockup's live usage and its notice channels: the API has neither. Recently decided waits for an API filter (#304).
-      const MOCKUP_ONLY = ["Live usage · last 14 days", "Resource", "Now", "7d avg", "p95", "Peak", "Quota", "How approvers were told", "Recently decided"];
+      // The mockup's live usage and its notice channels: the API has neither. Recently decided is the API's since #304.
+      const MOCKUP_ONLY = ["Live usage · last 14 days", "Resource", "Now", "7d avg", "p95", "Peak", "Quota", "How approvers were told"];
       const fromMockup = mockupBlock("isApprovals", "isPolicies").filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...[ola, second, rebuiltOne].flatMap((r) => [r.requestId, r.namespace, r.clusterId, ...r.approval.reasons]), USERS.approver.username,
         // The rebuilt card's rows (MOCKUP-CONTRACT.md, "Approvals"): what the API holds of the rebuild's evidence.
@@ -2083,7 +2110,7 @@ try {
         "Plan hash", "computed from the files = the commit's trailer = the PR body", "Pull request", "lost with the database; not taken from Git",
         "nothing waiting for you", "The request is approved. The worker opens the bot PR now; it merges when CI and the cmapi check pass, and Argo CD applies it.", "Rejected",
         "A reason is required before the request can be rejected.", "Reject", "Confirm reject", "Role cmapi-approver", "Keycloak token", "Not the requester", "requested by ola", "Required",
-        "So far", "none", "rejected", "nonprod", "Use the medium tier"];
+        "So far", "none", "rejected", "nonprod", "Use the medium tier", "No request was decided in the last 7 days."];
       counts.approvals = compare("Approvals", fromMockup, shown, [...data, ...LOGIC, ...LIBRARY], FROM_LOGIC);
       assert.deepEqual(errors, []);
       await context.close();
@@ -2462,7 +2489,9 @@ try {
   // A dev namespace on the small tier with no open request: its change to medium raises CPU, so the platform group approves.
   const target = named.find((r) => r.env === "dev" && r.tier === "small" && !r.openRequest);
   const locked = named.find((r) => r.openRequest);
-  const patches = (r = target) => api.state.seen.filter((c) => c.method === "PATCH" && c.path === `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}`);
+  // A tier is the namespace's PATCH, and custom sizes the PATCH of its quota (story #22): each is a change of the namespace.
+  const patches = (r = target) => api.state.seen.filter((c) => c.method === "PATCH"
+    && [`/api/v1/clusters/${r.clusterId}/namespaces/${r.name}`, `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}/quota`].includes(c.path));
   const changeCard = (page) => panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: /^Change quota · / }) });
   const manage = async (page, r) => {
     await openQuotas(page, `#quotas?ns=${encodeURIComponent(`${r.clusterId}/${r.name}`)}`);
@@ -2480,10 +2509,10 @@ try {
   await check("12 Quotas change: the plan's checks and approval, then a submit of exactly the planned body with If-Match and an Idempotency-Key; the same size plans nothing", async () => {
     const { context, page, errors } = await quotaFresh();
     await manage(page, target);
-    // The etag that GET /api/v1/clusters/{cluster_id}/namespaces/{ns} gave the page.
+    // The etag that GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota gave the page.
     const etag = api.state.etags.get(`${target.clusterId}/${target.name}`);
     assert.match(etag, /^[0-9a-f]{16}$/);
-    assert.match(await panel(page).innerText(), new RegExp(`GET /api/v1/clusters/${target.clusterId}/namespaces/${target.name} · ETag ${etag} · ResourceQuota and LimitRange for tier small live in the namespace folder in Git\\.`));
+    assert.match(await panel(page).innerText(), new RegExp(`GET /api/v1/clusters/${target.clusterId}/namespaces/${target.name}/quota · ETag ${etag} · ResourceQuota and LimitRange for tier small live in the namespace folder in Git\\.`));
     const detail = panel(page).locator("table[aria-label=ResourceQuota] tbody tr");
     assert.deepEqual(await detail.evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim()))), [
       ["requests.cpu", `${one(num(target.cpu[0]))} cores`, "8 cores", `${Math.round(num(target.cpu[0]) / 8 * 100)}%`],
@@ -2529,6 +2558,47 @@ try {
     await context.close();
   });
 
+  await check("Quota controls use the two write grants in the namespace's environment", async () => {
+    // A named tier is the namespace's PATCH (namespaces:write) and custom sizes the quota's (quotas:write): a grant held only
+    // in another environment offers nothing here (docs/14, "environments"; review of #908, M6).
+    for (const quotaOnly of [false, true]) {
+      const row = { ...target, tier: "custom" };
+      const { context, page } = await quotaFresh({ quotas: [row] });
+      const me = SAMPLES.operations.core_me.response.body;
+      const read = ["objects:read", "clusters:read"];
+      const roles = [
+        { role: "local", permissions: [...read, quotaOnly ? "quotas:write" : "namespaces:write"], environments: [row.env] },
+        { role: "elsewhere", permissions: [quotaOnly ? "namespaces:write" : "quotas:write"], environments: ["rnd"] }
+      ];
+      api.state.answers.push({ route: "GET /api/v1/me", status: 200,
+        body: { ...me, access: { roles, permissions: [...read, "quotas:write", "namespaces:write"] } } });
+      await manage(page, row);
+      // Since main's #884 the form group is a group named "New size" too, around the toggle group: wait for one of them.
+      const choices = changeCard(page).getByRole("group", { name: "New size" });
+      await choices.first().waitFor();
+      assert.equal(await choices.getByRole("button", { name: /^custom/ }).count(), Number(quotaOnly));
+      assert.equal(await choices.getByRole("button", { name: /^medium/ }).count(), Number(!quotaOnly));
+      assert.equal(await changeCard(page).getByLabel("requests.cpu (cores)").count(), Number(quotaOnly));
+      await context.close();
+    }
+  });
+
+  await check("An explicit named tier move can drop overrides even at the same size", async () => {
+    // D2: a custom namespace whose sizes equal a named tier moves to it with the namespace PATCH and `tier` (review of #908, M8).
+    const row = { ...target, tier: "custom" };
+    const { page, context } = await quotaFresh({ quotas: [row] });
+    await manage(page, row);
+    const before = patches(row).length;
+    await planOf(page, "small");
+    // The stand-in's record of the call (as check 12 reads it): the browser's request object may hold no body to read.
+    await changeCard(page).locator(".pf-v6-c-alert").first().waitFor();
+    const sent = patches(row).slice(before).filter((c) => c.query.dryRun === "true");
+    assert.equal(sent.length, 1, "the named move is planned, not taken for no change");
+    assert.equal(sent[0].path, `/api/v1/clusters/${row.clusterId}/namespaces/${row.name}`);
+    assert.deepEqual(sent[0].body, { tier: "small", justification: null });
+    await context.close();
+  });
+
   await check("12 Quotas change: custom sizes within the catalog's bounds; a lock opens its request; a viewer has no change form", async () => {
     {
       const { context, page, errors } = await quotaFresh();
@@ -2546,7 +2616,8 @@ try {
       await mem.fill("24");
       await planOf(page);
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "approval" }).waitFor();
-      assert.deepEqual(patches().at(-1).body, { tier: "custom", quota: { "requests.cpu": "12", "requests.memory": "24Gi" }, justification: null });
+      assert.equal(patches().at(-1).path, `/api/v1/clusters/${target.clusterId}/namespaces/${target.name}/quota`, "custom sizes are the PATCH of the quota");
+      assert.deepEqual(patches().at(-1).body, { hard: { "requests.cpu": "12", "requests.memory": "24Gi" }, justification: null });
       assert.deepEqual(errors, []);
       await context.close();
     }
@@ -2780,7 +2851,7 @@ try {
     const { context, page, errors } = await quotaFresh();
     expectedStatus = [412];
     const where = `${target.clusterId}/${target.name}`;
-    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${where.replace("/", "/namespaces/")}`).length;
+    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${where.replace("/", "/namespaces/")}/quota`).length;
     const until = async (ok, why) => {
       const end = Date.now() + 5000;
       while (!ok()) {
@@ -3983,7 +4054,7 @@ try {
     const kv = (await detail.locator(".pf-v6-c-description-list__group").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
     assert.deepEqual(kv, [`Expires ${dayOf(dated.expiresAt)} (${dated.expiresAt})`, `Days left ${dated.daysLeft}`, `Created ${dayOf(dated.created)}`, `Lifetime ${dated.lifetimeDays} of 180 days`,
       dated.noticesSent ? `Notices sent ${dated.noticesSent} of 3 (14, 7, 1 days)` : "Notices sent none yet", "After grace delete request (expired-namespace), then an operator confirms the prune"]);
-    assert.match(await detail.innerText(), new RegExp(`GET /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name} · ETag ${etag} · the date lives in Git as cmapi.net/expires-at`));
+    assert.match(await detail.innerText(), new RegExp(`GET /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration · ETag ${etag} · the date lives in Git as cmapi.net/expires-at`));
     assert.deepEqual((await expCard(page).getByRole("group", { name: "Action" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")),
       ["Extend 7 days +7", "Extend 14 days +14", "Extend 30 days +30, the most per step", "Make permanent adds approver-platform"]);
     // Submit with no plan plans first and writes nothing; the next Submit sends the plan that is on the page.
@@ -4059,7 +4130,7 @@ try {
     const { context, page, errors } = await expFresh();
     expectedStatus = [412];
     const where = `${dated.clusterId}/${dated.name}`;
-    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}`).length;
+    const reads = () => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration`).length;
     const until = async (ok, why) => {
       const end = Date.now() + 5000;
       while (!ok()) {
@@ -4288,7 +4359,7 @@ try {
     // The portal's own words, each in MOCKUP-CONTRACT.md.
     const ADDED = ["Plan change", "Planning…", "If-Match matches the current ETag", "The plan writes", /^cmapi\.net\/expires-at: \d{4}-\d{2}-\d{2}$/, "no cmapi.net/expires-at", "adds approver-platform",
       /^at most 30 days from today$/, /^-\d+ \(grace over\)$/, /^[0-9a-f]{16}$/, /^GET \/api\/v1\/expirations\?[\w=&-]+ · paged and searched like Quotas · today is [A-Z][a-z]{2} \d{1,2}\.$/,
-      /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · ETag [0-9a-f]{16} · the date lives in Git as cmapi\.net\/expires-at; this list reads it from the watch cache\.$/,
+      /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/expiration · ETag [0-9a-f]{16} · the date lives in Git as cmapi\.net\/expires-at; this list reads it from the watch cache\.$/,
       /^Every namespace on the nonprod instance that has, or could have, an expiry date\. Expiry is optional and prod never has it\. Extend in steps of up to 30 days, up to 180 days from creation; past that, or to make a namespace permanent, approver-platform approves\. Notices go out at 14, 7 and 1 days, a 7-day grace follows the date, and then cmapi opens a delete request that an operator confirms\.$/,
       /^dev change: 0 from approver-platform; threshold expirationBeyondLimits: \+1 approver-platform\. Nothing reaches Git until they approve\.$/, /^dev change: 0 from approver-platform\. The bot PR merges when CI passes\.$/,
       /^nonprod · never expires$/, /^req-\d{8}-\d+ holds this namespace in cmapi\. One open request per namespace, so another change waits until it closes\.$/, "Open at current step", "rnd", "dev", "nonprod", "approver-platform", "Search input", "Reset", "Used of hard"];
@@ -4339,33 +4410,68 @@ try {
     console.log(`  ${VIEWS.length} views, 3 widths, 2 themes, ${scans} axe scans`);
   });
 
-  // The KPIs of a pod: the recorded answer with the cgroup figures that a container has (the sample was recorded on macOS).
+  // The KPIs of two pods: the recorded answer with the cgroup figures that containers have (the sample was recorded on macOS),
+  // the api's with a throttling to watch and the worker's within every threshold, both with the rates between two samples (#311).
   const recordedKpi = SAMPLES.operations.admin_kpi.response.body;
-  const podKpi = { ...recordedKpi, components: [{ ...recordedKpi.components[0], memoryBytes: 612 * 2 ** 20, memoryLimitBytes: 2 ** 30, cpuUsageSeconds: 412.6, cpuLimitCores: 2,
-    cpuPeriods: 1000, cpuThrottledPeriods: 16, cpuThrottledSeconds: 0.8, measuredAt: Date.parse("2026-11-15T17:30:12Z") / 1000 }],
+  const measuredAt = Date.parse("2026-11-15T17:30:12Z") / 1000;
+  const podKpi = { ...recordedKpi, components: [
+    { ...recordedKpi.components[0], component: "api", pod: "cmapi-api-7d9f8b6c5-x2k4q", memoryBytes: 612 * 2 ** 20, memoryLimitBytes: 2 ** 30, memoryRatio: 0.6,
+      cpuUsageSeconds: 412.6, cpuLimitCores: 2, cpuCores: 0.82, cpuRatio: 0.41, cpuPeriods: 1000, cpuThrottledPeriods: 16, cpuThrottledSeconds: 0.8,
+      cpuThrottledRatio: 0.016, intervalSeconds: 30, measuredAt },
+    { ...recordedKpi.components[0], component: "worker", pod: "cmapi-worker-5c6d7e8f9-q7r8s", memoryBytes: 300 * 2 ** 20, memoryLimitBytes: 2 ** 30, memoryRatio: 0.29,
+      cpuUsageSeconds: 90, cpuLimitCores: 1, cpuCores: 0.1, cpuRatio: 0.1, cpuPeriods: 500, cpuThrottledPeriods: 0, cpuThrottledSeconds: 0,
+      cpuThrottledRatio: 0, intervalSeconds: null, measuredAt: measuredAt - 4 }],
+    // The API names a component as absent only when no process of it reports: here cmapi-capacity alone.
+    absentComponents: recordedKpi.absentComponents.filter((a) => a.component === "capacity"),
     // The sizes are pinned like the rest: a recorded run's database size and WAL differ from run to run (test_api_samples.py).
     database: { ...recordedKpi.database, connections: 90, sizeBytes: 10117647, walBytes: 80 * 2 ** 20 } };
   const kpiCards = (page) => panel(page).locator(".pf-v6-l-gallery > .pf-v6-c-card").filter({ has: page.locator("h3") }).evaluateAll((cards) => cards.map((c) => c.innerText.replace(/\s+/g, " ").trim()));
-  // The mockup's forms of a KPI value: "6 min", "9.5 h", "84%", and "unavailable" for one that is not measured.
-  const kpiText = (k) => (k.value === null ? "unavailable" : k.unit === "ratio" ? `${one(k.value * 100)}%` : k.value < 60 ? `${one(k.value)} s` : k.value < 3600 ? `${one(k.value / 60)} min` : `${one(k.value / 3600)} h`);
+  // The mockup's forms of a KPI value: "6 min", "9.5 h", "84%", "0", and "unavailable" for one that is not measured.
+  const kpiText = (k) => (k.value === null ? "unavailable" : k.unit === "ratio" ? `${one(k.value * 100)}%` : k.unit === "count" ? one(k.value)
+    : k.value < 60 ? `${one(k.value)} s` : k.value < 3600 ? `${one(k.value / 60)} min` : `${one(k.value / 3600)} h`);
+  // The mockup's kpi() status for the API's result; a value not measured reads "tracked", as the mockup's Backup freshness.
+  const kpiStatus = (k) => ({ "on-target": "on target", "off-target": "off target", tracked: "tracked", "not-measured": "tracked" })[k.result];
+  const kpiCard = (k) => `${k.name} ${kpiStatus(k)} ${kpiText(k)} Target: ${k.target} (${k.targetStatus}) ${k.source}${k.unavailableReason ? ` Unavailable: ${k.unavailableReason}` : ""}`;
 
-  await check("13 KPIs: the operator's tab shows GET /api/v1/admin/kpi: the process, the database, each live KPI; a null is unavailable; the thresholds mark a watch", async () => {
+  await check("13 KPIs: the operator's tab shows GET /api/v1/admin/kpi: each process with its CPU rate, the absent component, the database, every KPI with its result; a null is unavailable; the thresholds mark a watch", async () => {
     const { context, page, errors } = await fresh({ user: "operator", kpi: podKpi });
     await open(page, "#kpis");
     await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
     assert.equal(calls("/api/v1/admin/kpi").length, 1);
+    assert.match(await panel(page).innerText(), /30 days · nonprod/, "the window of the KPIs (#311)");
     const system = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "System status · each component's own cgroup" }) }).first();
-    const api1 = system.locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "cmapi-api" }) });
-    const text = (await api1.innerText()).replace(/\s+/g, " ");
-    assert.match(text, /^watch cmapi-api 412\.6 s of CPU since the container started · limit 2 cores · measured at 17:30:12/);
-    assert.match(text, /Memory 60% · 612 MiB of 1 GiB CPU unavailable Throttled 1\.6% of periods \(limit 1%\) Event-loop lag p99 unavailable watch: throttled 1\.6% > 1%/);
-    const meters = await api1.locator("[role=progressbar]").evaluateAll((bars) => bars.map((b) => b.getAttribute("aria-valuenow")));
-    assert.deepEqual(meters, ["60", "0", "40", "0"], "memory 60%; throttling at four times its share, as the mockup draws it; nothing for what is not measured");
+    const card = (name) => system.locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name }) });
+    const text = (await card("cmapi-api").innerText()).replace(/\s+/g, " ");
+    assert.match(text, /^watch cmapi-api cmapi-api-7d9f8b6c5-x2k4q · rates over the last 30 s · measured at 17:30:12/);
+    assert.match(text, /Memory 60% · 612 MiB of 1 GiB CPU 41% · 0\.82 of 2 cores Throttled 1\.6% of periods \(limit 1%\) Event-loop lag p99 unavailable watch: throttled 1\.6% > 1%/);
+    const meters = await card("cmapi-api").locator("[role=progressbar]").evaluateAll((bars) => bars.map((b) => b.getAttribute("aria-valuenow")));
+    assert.deepEqual(meters, ["60", "41", "40", "0"], "memory 60%, CPU 41%; throttling at four times its share, as the mockup draws it; nothing for what is not measured");
+    assert.match((await card("cmapi-worker").innerText()).replace(/\s+/g, " "), /^healthy cmapi-worker cmapi-worker-5c6d7e8f9-q7r8s · one sample, no rate yet · measured at 17:30:08 .* within every threshold$/);
+    const capacity = (await card("cmapi-capacity").innerText()).replace(/\s+/g, " ");
+    assert.equal(capacity, `unavailable cmapi-capacity ${recordedKpi.absentComponents.find((a) => a.component === "capacity").reason} Memory unavailable CPU unavailable Throttled unavailable Event-loop lag p99 unavailable`);
     const db = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Database · PostgreSQL, schemas cmapi and capacity" }) });
     assert.match((await db.innerText()).replace(/\s+/g, " "), /^watch Database · PostgreSQL, schemas cmapi and capacity Connections 90 of 100 \(max_connections\) Volume unavailable Size 10 MiB · WAL 80 MiB Pools 0 in use of 5 Oldest transaction 0 s Volume trend unavailable Last backup unavailable: no backup tool reports for this database yet \(open question\), so Backup freshness shows unavailable rather than 0 watch: connections 90% > 80%/);
-    assert.match(await system.innerText(), /2 to watch · updated 17:30:12/, "the process and the database are each one to watch");
-    assert.deepEqual(await kpiCards(page), recordedKpi.kpis.map((k) => `${k.name} target ${k.targetStatus} ${kpiText(k)} Target: ${k.target} ${k.source}`), "each live KPI of the API, in its order");
+    assert.match(await system.innerText(), /2 to watch · updated 17:30:12/, "the api process and the database are each one to watch");
+    assert.equal(recordedKpi.kpis.length, 21, "every KPI of docs/17 (#147)");
+    assert.deepEqual(await kpiCards(page), recordedKpi.kpis.map(kpiCard), "each KPI of the API, in its order, with its result");
     assert.ok((await kpiCards(page)).some((c) => c.includes(" unavailable ")), "a KPI with no value reads unavailable, never 0");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("13 KPIs results: on target, off target and tracked are the API's result, in the mockup's words and tones", async () => {
+    const at = (id, value, result) => ({ ...recordedKpi.kpis.find((k) => k.id === id), value, result, unavailableReason: null });
+    const kpis = [at("change-failure-rate", 0.021, "on-target"), at("lead-time-approved-p90", 93600, "off-target"), at("auto-approval-rate", 0.84, "tracked"),
+      at("drift-events", 0, "on-target")];
+    const { context, page, errors } = await fresh({ user: "operator", kpi: { ...podKpi, kpis } });
+    await open(page, "#kpis");
+    await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
+    assert.deepEqual(await kpiCards(page), kpis.map(kpiCard));
+    assert.match((await kpiCards(page))[1], /^Lead time, with approval \(p90\) off target 26 h /);
+    assert.match((await kpiCards(page))[3], /^Drift events \(7 d\) on target 0 /, "a count is a number, never a unit");
+    const tones = await panel(page).locator(".pf-v6-l-gallery > .pf-v6-c-card").filter({ has: page.locator("h3") }).evaluateAll((cards) =>
+      cards.map((c) => c.querySelector(".pf-v6-c-label")?.className.match(/pf-m-(green|orange|blue|grey|red|success|warning|info|danger)/)?.[1] ?? ""));
+    assert.equal(new Set(tones).size, 3, "on target, off target and tracked have three tones");
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -4471,8 +4577,7 @@ try {
       // The mockup's recommendation (docs/03 phase 6, #12), its cmapi-capacity footnote and its 02:00 sweep: not built (#310).
       const MOCKUP_ONLY = ["Recommendation", "Use this size", "/quota · ETag",
         "Read live from", "'s Thanos by cmapi-capacity for this plan; cached 10 minutes and not stored. Cluster headroom comes from the 17:00 snapshot, committed quota and reservations, with no Thanos call.",
-        "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit.",
-        "A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly (PATCH …/namespaces/{ns}/quota)."];
+        "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit."];
       const fromMockup = mockupBlock("isQuotas", "isExpiration").filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...fleet.flatMap((r) => [r.name, r.clusterId, r.env, r.tier, r.openRequest, verdictText(r), r.verdictReason].filter(Boolean)), "rnd", "dev", "nonprod", "small", "medium", "large", "custom", "CRC", "pay", "zzz", "ledger",
         ...SAMPLES.operations.namespaces_update_namespace.response.body.approval.reasons, "approver-platform", "dev-change", "pending_approval", locked.openRequest];
@@ -4480,7 +4585,7 @@ try {
       // A letter button is matched whole: as a known text, each letter would erase every other text from the check.
       const FROM_LOGIC = [/^\d+$/, /^[a-z]$/, /^\d+(\.\d+)? \/ \d+( cores| Gi)?$/, /^\d+(\.\d+)?( cores| Gi)?$/, /^\d+%$/, /^\d+–\d+ of \d+( \(filtered from \d+\))? · (A–Z|most used first|most urgent first)$/, /^GET \/api\/v1\/quotas\?/,
         /^[A-Z]: \d+ namespaces?$/, /^\d+ cores · \d+Gi( · current)?$/, /^[a-z-]+ on [A-Z_]+$/, /^(dev|rnd) · tier [a-z]+ · ResourceQuota [a-z-]+-quota · read from the watch cache, current to the second$/,
-        /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · ETag [0-9a-f]{16} · ResourceQuota and LimitRange for tier [a-z]+ live in the namespace folder in Git\.$/, /^Change quota · [a-z-]+$/, /^(dev|rnd) · [A-Z_]+$/,
+        /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/quota · ETag [0-9a-f]{16} · ResourceQuota and LimitRange for tier [a-z]+ live in the namespace folder in Git\.$/, /^Change quota · [a-z-]+$/, /^(dev|rnd) · [A-Z_]+$/,
         /^202 Accepted · req-\d{8}-\d{4} · pending_approval$/, /^quotas-nonprod-\d{4}-\d{2}-\d{2}\.csv · \d+ rows$/, /^GET \/api\/v1\/quotas:export streams every row matching the current filters, not only this page, in the current sort order\. Capped at 10,000 rows and recorded in the audit log\.$/,
         /^Change in progress: req-\d{8}-\d+$/, /^[✓!✕]$/, /^\d+(\.\d+)? → \d+(\.\d+)?$/, /^[a-z]+ in \[rnd, dev\]$/, /^[0-9a-f]{16}$/, /^\d+ approvals? in cmapi from /, /^No namespace matches "[a-z]+"\.$/, /^matching "[a-z]+" ✕$/,
         // #150: quotaView()'s qdel: its foot, and the refusal of a namespace that a request holds.
@@ -4495,7 +4600,6 @@ try {
         "Quota status from the watch cache, verdicts from the daily usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit.",
         /^From the usage sweep of \d{4}-\d{2}-\d{2}\.$/, "Insufficient data", "insufficient data", NO_SOURCE,
         /^Read live from [A-Z_]+'s Thanos for this plan; cached 10 minutes and not stored\. Cluster headroom comes from the watch cache's committed quota, with no Thanos call\.$/,
-        "A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly, in the same PATCH.",
         /^req-\d{8}-\d+ holds this namespace in cmapi\. cmapi holds one open request per namespace, so another change is refused with 409 change-pending until this one closes\.$/,
         /^dev change: 0 from approver-platform; threshold quotaIncreasePct > 100: \+1 approver-platform\. Nothing reaches Git until they approve\. Self-approval is allowed in dev\.$/,
         /^GET \/api\/v1\/quotas:export(\?[a-zA-Z=&-]+)? streams every row/, /^(name,clusterId|[a-z-]+,CRC,|… \d+ more rows)/, /^\{|^"|^\}|^\]|^\[/, "Used of hard", "Action"];
@@ -4513,22 +4617,25 @@ try {
       const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
       const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<p class="foot">Mockup with example data'));
       const texts = [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
-      // The mockup's 30-day window, its event loop and recording rules, its worker's 30 s measure and its dashboards: the API has none (MOCKUP-CONTRACT.md).
+      // The mockup's event loop and recording rules, its worker's 30 s measure of the database and its dashboards: the API has
+      // none (MOCKUP-CONTRACT.md). The 30-day window is the API's since #311.
       const MOCKUP_ONLY = ["instance's KPI board: first whether cmapi itself has room (each component's memory, CPU, throttling and event loop, and the database), then the service KPIs from the recording rules over the last 30 days. The page and /metrics read the same collectors, so they cannot disagree.",
-        "30 days ·", "Measured every 30 s by the worker that holds the discovery lock (pg_monitor role); volume fill from kubelet_volume_stats through the hub's Thanos. A value nothing reports reads unavailable, never 0.",
+        "Measured every 30 s by the worker that holds the discovery lock (pg_monitor role); volume fill from kubelet_volume_stats through the hub's Thanos. A value nothing reports reads unavailable, never 0.",
         "Dashboards · OpenShift console, Observe › Dashboards (Perses) · eight per instance", "Dashboard", "PersesDashboard", "Shows", "cmapi/",
         "Shipped by the Helm chart as PersesDashboards in the cmapi namespace, reading the hub's Thanos Querier. Sites that use Grafana set dashboards.provider to grafana or both."];
       const fromMockup = texts.filter((t) => !MOCKUP_ONLY.includes(t));
-      const data = ["nonprod", "cmapi-api", ...recordedKpi.kpis.flatMap((k) => [k.name, k.target, k.source, kpiText(k)]), recordedKpi.unavailable];
+      const data = ["nonprod", "cmapi-api", "cmapi-worker", "cmapi-capacity", ...podKpi.absentComponents.map((a) => a.reason),
+        ...recordedKpi.kpis.flatMap((k) => [k.name, k.target, k.source, kpiText(k), ...(k.unavailableReason ? [`Unavailable: ${k.unavailableReason}`] : [])]), recordedKpi.unavailable];
       // The mockup's logic builds these (systemView(), meterOf(), kpi()).
       const FROM_LOGIC = [/^\d+ to watch · updated \d{2}:\d{2}:\d{2}$/, /^all healthy · updated \d{2}:\d{2}:\d{2}$/, /^\d+% · \d+ MiB of \d+(\.\d)? GiB$/, /^\d+\.\d% of periods \(limit \d+%\)$/, /^\d+ of \d+ \(max_connections\)$/,
-        /^watch: [a-z ]+ \d+(\.\d)?% > \d+%(, [a-z ]+ \d+(\.\d)?% > \d+%)*$/, /^Target: /];
+        /^\d+% · \d\.\d\d of \d+(\.\d)? cores$/, /^watch: [a-zA-Z ]+ \d+(\.\d)?% > \d+%(, [a-zA-Z ]+ \d+(\.\d)?% > \d+%)*$/, /^Target: /, /^30 days · /];
       const LOGIC = ["healthy", "watch", "within every threshold", "Memory", "CPU", "Throttled", "Event-loop lag p99", "Connections", "Volume", "unavailable", "Pools", "Oldest transaction", "Volume trend", "Last backup",
-        "unavailable: no backup tool reports for this database yet (open question), so Backup freshness shows unavailable rather than 0", "backup unavailable",
+        "unavailable: no backup tool reports for this database yet (open question), so Backup freshness shows unavailable rather than 0", "backup unavailable", "on target", "off target", "tracked",
         "Thresholds from kpi.thresholds: memory and CPU 80% of the limit, throttling 1% of periods (the saturation signal: a pod can be throttled while CPU still reads as headroom). The black tick on each bar is the threshold."];
       // The portal's own words, each in MOCKUP-CONTRACT.md.
-      const ADDED = ["instance's KPI board: first whether cmapi itself has room (the memory, CPU and throttling of the process that answered, and the database), then the service KPIs that cmapi computes from its database. The page and /metrics read the same collectors, so they cannot disagree.",
-        "Size", /^\d+ MiB · WAL \d+ MiB$/, /^\d+ in use of \d+$/, /^\d+(\.\d)? s$/, /^target (proposed|agreed)$/, /^\d+(\.\d)? s of CPU since the container started · limit \d+ cores · measured at \d{2}:\d{2}:\d{2}$/,
+      const ADDED = ["instance's KPI board: first whether cmapi itself has room (each component's memory, CPU and throttling, and the database), then the service KPIs over the last 30 days. The page and /metrics read the same collectors, so they cannot disagree.",
+        "Size", /^\d+ MiB · WAL \d+ MiB$/, /^\d+ in use of \d+$/, /^\d+(\.\d)? s$/,
+        /^cmapi-[a-z0-9-]+ · (rates over the last \d+(\.\d)? s|one sample, no rate yet) · measured at \d{2}:\d{2}:\d{2}$/,
         "Measured by the process that answered, when the page asked. A value nothing reports reads unavailable, never 0."];
       const strings = [...data, ...LOGIC, ...ADDED].filter((k) => typeof k === "string");
       const patterns = [...FROM_LOGIC, ...ADDED].filter((k) => k instanceof RegExp);

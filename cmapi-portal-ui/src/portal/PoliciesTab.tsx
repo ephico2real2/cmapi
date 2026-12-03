@@ -47,10 +47,11 @@ function whatOf(p: PolicySummary): string {
 function bundleOf(c: PolicyCluster): [string, string] {
   const b = c.bundle;
   if (!b) return ["—", ""];
-  const missing = b.expected - b.live, differ = b.live - b.current;
+  const missing = b.expected - b.live, differ = b.current === null ? null : b.live - b.current;
   const off = [missing && `${missing} missing`, differ && `${differ} differ`,
     b.actionsDifferTotal && `${b.actionsDifferTotal} with other actions`].filter(Boolean);
-  return off.length ? [off.join(", "), "warn"] : ["current", "ok"];
+  if (off.length) return [off.join(", "), "warn"];
+  return differ === null ? ["—", ""] : ["current", "ok"];
 }
 
 /** "audit", or "audit (cluster: Deny)" when the cluster's copies carry other actions than the configured mode's. */
@@ -166,7 +167,7 @@ export function PoliciesTab({ config, params, setParams }: TabProps) {
               cells={(c) => {
                 const [bundle, bundleTone] = bundleOf(c), [word, tone] = STATE[c.state](c);
                 return [c.clusterId, c.env, modeOf(c), bundleTone ? <Pill tone={bundleTone}>{bundle}</Pill> : bundle,
-                  c.bundle ? `${c.bundle.ready} / ${c.bundle.expected}` : "—", count(c.counts?.pass), count(c.counts?.fail),
+                  c.bundle ? `${count(c.bundle.ready)} / ${c.bundle.expected}` : "—", count(c.counts?.pass), count(c.counts?.fail),
                   count(c.counts?.warn), count(c.counts?.error), <Pill tone={tone}>{word}</Pill>];
               }}
             />

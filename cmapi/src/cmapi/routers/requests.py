@@ -2,6 +2,8 @@
 decisions :approve, :reject, :cancel, :retry. Every decision is an audit event."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+
 from fastapi import Depends, Query
 from starlette.convertors import StringConvertor, register_url_convertor
 
@@ -17,6 +19,7 @@ from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
 from cmapi.core.models import ApprovalStatus, ChangeRequest, DecisionBody, RequestEvents, RequestPage
 from cmapi.core.observability import APPROVAL_WAIT
+from cmapi.core.reports import window_days
 from cmapi.core.views import request_view
 from cmapi.routers import Cursor, Limit, RequestId, caller, ctx, require
 
@@ -31,7 +34,8 @@ def _visible_envs(c: AppContext, who: Identity) -> set[str]:
 
 
 @router.read("/requests", summary="List requests",
-             returns="One page of requests, newest first, with the cursors of the pages beside it.",
+             returns="One page of requests, newest first (with decidedSince, the newest decision first), with the cursors "
+                     "of the pages beside it.",
              permission="requests:read", response_model=RequestPage,
              problems=["invalid-cursor", "invalid-limit", "validation-failed"])
 def list_requests(
@@ -54,16 +58,31 @@ def list_requests(
                                          description="Only the requests that this username opened."),
         q: str = Query(default="", examples=["payments"],
                        description="Text that the request ID, the namespace or the cluster ID contains. Case does not matter."),
+        decided_since: str | None = Query(default=None, alias="decidedSince", examples=["7d"],
+                                          description="Only the requests whose approval was decided in the days before now "
+                                                      "(`1d` to `395d`): approved by people, approved by a policy when "
+                                                      "submitted, or rejected. The newest decision first. With "
+                                                      "`approver=me`, or another value, 422 `validation-failed`."),
         limit: Limit = 50,
         cursor: Cursor = None,
         who: Identity = Depends(require("requests:read")), c: AppContext = Depends(ctx)) -> dict:
     """One page of requests in the environments where the caller may read requests, newest first.
-    `approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now."""
+    `approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now. `decidedSince`
+    keeps the requests decided in the window, newest decision first: the Approvals tab's "Recently decided" (#304). Who
+    decided, and how, is the request's `approved`, `plan_auto_approved` or `rejected` event, with `approval`."""
     if state not in (None, "open", "closed"):
         raise Problem.unprocessable("validation-failed", f"state is open or closed, not {state}")
+    decided: dict[str, datetime] | None = None
+    if decided_since is not None:
+        if approver == "me":
+            raise Problem.unprocessable("validation-failed", "approver=me lists pending requests and decidedSince decided ones: "
+                                                             "send one of them")
+        since = datetime.now(timezone.utc) - timedelta(days=window_days(decided_since, "decidedSince"))
     with c.db.session() as s:
         repo = RequestRepo(s)
         envs, wanted, ledgers = _visible_envs(c, who), status, None
+        filters = dict(cluster_id=cluster_id, requested_by=requested_by, open_=None if state is None else state == "open")
+        found = None if decided_since is None else repo.decisions_since(since, status=status, envs=envs, **filters)   # newest decision first
         if approver == "me":
             # :approve's checks of the caller alone (decider_refusal) decide whole environments before anything is read, and
             # the query keeps only the pending requests there, so the 5000-row window holds candidates only (#851).
@@ -73,8 +92,8 @@ def list_requests(
             if status and status != S.PENDING_APPROVAL.value:
                 envs = set()                # only a pending request can be approved, so another status lists none
             wanted = S.PENDING_APPROVAL.value
-        rows = repo.list(status=wanted, cluster_id=cluster_id, requested_by=requested_by, envs=envs,
-                         open_=None if state is None else state == "open")
+        rows = repo.list(status=wanted, envs=envs, **filters) if found is None else [r for r, _ in found]
+        decided = None if found is None else {r.request_id: at for r, at in found}
         if q:
             t = q.lower()
             rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]
@@ -84,10 +103,14 @@ def list_requests(
             rows = [r for r in rows if r.request_id in ledgers
                     and ledgers[r.request_id].can_approve(who, permitted=permitted[r.env], automated=automated)]
         # Page over the bare rows, then view the page only: its ledgers at once, then each row's plan and events.
-        paging = [{"name": r.request_id, "clusterId": r.cluster_id, "_created": r.created_at.timestamp(), "_row": r} for r in rows]
+        # The sort "newest" orders by `_created`: the submit, or the decision with decidedSince.
+        paging = [{"name": r.request_id, "clusterId": r.cluster_id, "_row": r,
+                   "_created": (decided[r.request_id] if decided is not None else r.created_at).timestamp()} for r in rows]
         page = c.lister.page(paging, ListQuery(q="", sort="newest", limit=limit, cursor=cursor,
                                                context={"status": status or "", "state": state or "", "approver": approver or "", "q": q,
-                                                        "clusterId": cluster_id or "", "requestedBy": requested_by or ""}))
+                                                        "clusterId": cluster_id or "", "requestedBy": requested_by or "",
+                                                        # only when sent, so a cursor of the other lists stays valid
+                                                        **({"decidedSince": decided_since} if decided_since else {})}))
         shown = [it["_row"] for it in page["items"]]
         if ledgers is None:
             ledgers = repo.ledgers(shown)

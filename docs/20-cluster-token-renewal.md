@@ -143,10 +143,19 @@ cmapi's 20.
 - **Concurrent writers.** The `resourceVersion` precondition makes the manual fallback safe while the worker runs: the
   later write wins and the other is dropped.
 
+- **The token issuer's import (#24).** The same job renews the token-issuer import of each cluster
+  (`cmapi.net/secret-type: token-issuer`, docs/02, "The token issuer") with the same policy. The issuer renews itself
+  through the Role `cmapi-issuer-renew` (`resourceNames: [cmapi-issuer]`, `examples/baseline/cmapi-issuer-rbac.yaml`), and the
+  TokenRequest goes to the address and trust of the cluster's one reader import, never to a connection of its own. A
+  cluster with no single reader import is a failure with that reason, and so is a cluster whose connection is `insecure`: the
+  issuer's credential, old and new, never crosses unverified TLS (the review of #24, finding E); the reader's renewal keeps the
+  mode its environment allows. The expiry gauge and the alert cover the reader's
+  import only; an expired issuer import shows as 503 `token-issuer-unavailable` on issuance.
+
 ## Failure, alerting and the manual fallback
 
-- **Log events:** `cluster_token_renewed` (`cluster_id`, `expires_at`), `cluster_token_renew_failed` (`cluster_id`,
-  `reason`, `http_status`), `cluster_token_renew_skipped`.
+- **Log events:** `cluster_token_renewed` (`cluster_id`, `identity`, `expires_at`), `cluster_token_renew_failed` (`cluster_id`,
+  `reason`, `http_status`, and `identity` for an issuer import), `cluster_token_renew_skipped`.
 - **Metrics:** `cmapi_cluster_token_renewals_total{cluster_id, outcome}`, `cmapi_cluster_token_expiry_seconds` and
   `cmapi_cluster_token_lifetime_seconds` per cluster.
 - **Alert:** `CmapiClusterTokenExpiring` (critical) fires when a token has at most 10 % of its issued lifetime left

@@ -1,5 +1,6 @@
 """The expiration plugin, read side: GET /expirations, the managed namespaces by expiry, on the one list contract
-(docs/01, Lists and Namespace expiration). The writes are :extend, :set and :makePermanent of the namespaces plugin.
+(docs/01, Lists and Namespace expiration), and GET .../namespaces/{ns}/expiration, one namespace's expiry with the ETag that a
+write sends (story #25). The writes are :extend, :set and :makePermanent of the namespaces plugin.
 
 Where the date is the truth (#318). Git holds the date that cmapi plans from: :extend, :set and :makePermanent read
 `cmapi.net/expires-at` from the namespace folder and are guarded by its etag (If-Match). The list reads the same annotation
@@ -16,7 +17,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Annotated, Any, Callable, Mapping
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Response
 from sqlalchemy import func, select
 
 from cmapi import __version__
@@ -27,10 +28,13 @@ from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity
 from cmapi.core.listquery import Lister, ListQuery, Sorts
-from cmapi.core.models import ExpirationPage
+from cmapi.core.models import ExpirationPage, ExpirationView
 from cmapi.core.observability import log
+from cmapi.core.pipeline import metadata_of
 from cmapi.plugins.expiration.rules import ExpiryInfo, utc_day, utc_today
-from cmapi.routers import Cursor, Limit, ctx, require
+from cmapi.plugins.namespaces.reads import READ_PROBLEMS, read_namespace, send_etag
+from cmapi.plugins.namespaces.router import NAMESPACE_ETAG_HEADER
+from cmapi.routers import ClusterId, Cursor, Limit, NamespaceName, ctx, require
 
 router = DocumentedRouter("expiration", prefix="/api/v1", version=__version__, group="Namespaces and metadata",
                           description="The managed namespaces by expiry: a paged list of each namespace that can expire, with its "
@@ -177,3 +181,50 @@ def expirations(q: Text = "", env: Env = None, cluster_id: ClusterFilter = None,
     page["rules"] = {e: _rules_view(c, e) for e in sorted(envs)}
     page["today"] = day
     return page
+
+
+def _sent_notices(c: AppContext, cluster_id: str, ns: str, expires_at: str) -> list[dict[str, Any]]:
+    """The notices before the date (thresholds 14, 7 and 1, not grace or the delete) that the worker sent for it, oldest
+    first: what `noticesSent` of the list counts, each with its day."""
+    with c.db.session() as s:
+        q = (select(ExpirationNoticeRow.threshold_days, ExpirationNoticeRow.sent_at)
+             .where(ExpirationNoticeRow.cluster_id == cluster_id, ExpirationNoticeRow.namespace == ns,
+                    ExpirationNoticeRow.expires_at == expires_at, ExpirationNoticeRow.ok.is_(True),
+                    ExpirationNoticeRow.threshold_days > 0)
+             .order_by(ExpirationNoticeRow.sent_at, ExpirationNoticeRow.id))
+        return [{"thresholdDays": days, "sentAt": at} for days, at in s.execute(q)]
+
+
+@router.read("/clusters/{cluster_id}/namespaces/{ns}/expiration", summary="Get a namespace's expiry and its ETag",
+             returns="The namespace's expiry date in Git and on the cluster, its state, days left and notices, its "
+                     "environment's rules, the writes it takes, and the ETag that they send in If-Match.",
+             permission="objects:read", response_model=ExpirationView, problems=READ_PROBLEMS,
+             responses={"200": {"headers": NAMESPACE_ETAG_HEADER}})
+def get_expiration(cluster_id: ClusterId, ns: NamespaceName, response: Response,
+                   who: Identity = Depends(require("objects:read")), c: AppContext = Depends(ctx)) -> dict:
+    """One namespace's expiry. `expiresAt` is `cmapi.net/expires-at` in Git, the date that :extend, :set and :makePermanent
+    plan from under the `etag` (and the `ETag` header) that they send as If-Match; `liveExpiresAt` is the cluster's, which
+    GET /api/v1/expirations lists, and the two differ only while a change is on its way. The state, the days left and the
+    grace are counted from `expiresAt` and `today`, the UTC day, as the list counts them. `notices` are the ones that the
+    worker's expire_check sent for this date. Where expiration is off (no entry in expiration.yaml, or enabled: false, such
+    as prod), the namespace is permanent whatever it carries, `rules` is null, and a date kept from before takes
+    :makePermanent only."""
+    read = read_namespace(c, who, cluster_id, ns)
+    day = today()
+    raw = metadata_of(read.git)["annotation"].get("cmapi.net/expires-at")
+    expires = _expires(cluster_id, ns, raw)
+    live_meta = (read.live or {}).get("metadata") or {}
+    created = _created(live_meta)
+    on = read.env is not None and c.cfg.expiration.allows(read.env)
+    rules = c.cfg.expiration.rules(read.env) if on and read.env else None
+    state = c.cfg.expiration.state(ExpiryInfo(ns, read.env or "", created or day, expires), day)
+    send_etag(response, read.etag)
+    return {"clusterId": cluster_id, "namespace": ns, "env": read.env, "team": c.cfg.metadata.team_of(read.labels()),
+            "etag": read.etag, "enabled": on, "expiresAt": raw,
+            "liveExpiresAt": (live_meta.get("annotations") or {}).get("cmapi.net/expires-at"), "created": created,
+            "daysLeft": (expires - day).days if expires else None, "state": state,
+            "graceEnds": expires + timedelta(days=rules.grace_days) if expires and rules else None,
+            "lifetimeDays": (expires - created).days if expires and created else None,
+            "notices": _sent_notices(c, cluster_id, ns, raw) if raw else [],
+            "rules": _rules_view(c, read.env) if rules and read.env else None,
+            "actions": actions_of(on, expires), "openRequest": read.open_request, "today": day}

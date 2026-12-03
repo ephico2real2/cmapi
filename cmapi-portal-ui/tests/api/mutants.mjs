@@ -181,6 +181,12 @@ const MUTANTS = [
   ["a 403 of the KPIs reads as an error", "src/portal/KpisTab.tsx", "if (kpi.state === \"forbidden\") {", "if (false) {", "portal", "13 KPIs states"],
   ["the KPIs' Try again is connected to nothing", "src/portal/KpisTab.tsx", "<AlertActionLink onClick={kpi.reload}>", "<AlertActionLink onClick={() => {}}>", "portal", "13 KPIs states"],
   ["the KPIs tab needs no permission", "src/portal/PortalApp.tsx", "needs: PERMISSION[\"GET /api/v1/admin/kpi\"], panel: KpisTab", "needs: null, panel: KpisTab", "portal", "13 KPIs states"],
+  // #147, #311, #304: each component's CPU rate, the API's result, and the Recently decided card.
+  ["the CPU meter shows the CPU time, not the rate", "src/portal/KpisTab.tsx", "meterOf(\"CPU\", c.cpuCores, c.cpuLimitCores", "meterOf(\"CPU\", c.cpuUsageSeconds, c.cpuLimitCores", "portal", "13 KPIs: the"],
+  ["an absent component has no card", "src/portal/KpisTab.tsx", "return [...sampled, ...absent];", "return sampled;", "portal", "13 KPIs: the"],
+  ["an off-target KPI reads on target", "src/portal/KpisTab.tsx", "\"off-target\": { tone: \"warn\", status: \"off target\" }", "\"off-target\": { tone: \"ok\", status: \"on target\" }", "portal", "13 KPIs results"],
+  ["Recently decided reads another window", "src/portal/ApprovalsTab.tsx", "decidedSince: \"7d\"", "decidedSince: \"30d\"", "portal", "10 Approvals: the requests"],
+  ["Recently decided does not say you", "src/portal/ApprovalsTab.tsx", "(name === me ? \"you\" : name)", "(name)", "portal", "10 Approvals: Recently decided"],
   // Portal slice 4a (#318): the Expiration tab.
   ["a changed Expiration heading", "src/portal/ExpirationTab.tsx", "title=\"Expiration\"", "title=\"Expirations\"", "portal", "6 the Expiration"],
   ["an invented sentence on the Expiration tab", "src/portal/ExpirationTab.tsx", " \u00b7 paged and searched like Quotas \u00b7 today is ", " \u00b7 paged and searched like Quotas, refreshed each minute \u00b7 today is ", "portal", "6 the Expiration"],

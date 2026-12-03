@@ -43,9 +43,12 @@ class Recorder:
         """One call. The token never goes into a sample: the Authorization header is recorded as `Bearer $TOKEN`. `content` is a
         body sent as these bytes, for a call whose headers sign the exact bytes (the Git webhook, #783); it is recorded as JSON."""
         sent = dict(headers or {})
+        if "Authorization" in sent:
+            # A credential the call sends itself (the Argo CD webhook's bearer token): recorded as a placeholder, never its value.
+            sent["Authorization"] = "Bearer $TOKEN"
         if key:
             sent["Idempotency-Key"] = str(uuid.uuid4())
-        real = dict(sent)
+        real = {**sent, **({"Authorization": headers["Authorization"]} if headers and "Authorization" in headers else {})}
         if who is not None:
             real["Authorization"] = f"Bearer {self.keys.token(who[0], **who[1])}"
             sent = {"Authorization": "Bearer $TOKEN", **sent}
@@ -127,16 +130,18 @@ def differences(a: Any, b: Any, path: str = "") -> list[str]:
 
 REQUEST_ID = re.compile(r"req-\d{8}-\d{4}")
 OPERATION_ID = re.compile(r"op-\d{8}-[0-9a-f]{8}")
+RECOMMENDATION_ID = re.compile(r"(?<=/recommendations/)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 def fixed(sample: dict[str, Any]) -> dict[str, Any]:
     """What a sample must keep exactly from one run to the next (#183): the method, the path, the status, the media type and,
     for a problem, its type, title, status and code, and for a create's dry run its metadata: each final value with its source,
     the same at each run (#479, R9). A request ID in the path has the date and a counter, and an operation ID the date and a
-    random part (#26), so each is made neutral.
+    random part (#26), and a recommendation ID is a random UUID (#29), so each is made neutral.
     The other values differ at each run (IDs, times, etags, cursors) and are held by their shape only."""
     request, response = sample["request"], sample["response"]
-    out = {"method": request["method"], "path": OPERATION_ID.sub("op-<id>", REQUEST_ID.sub("req-<id>", request["path"])),
+    path = RECOMMENDATION_ID.sub("<id>", OPERATION_ID.sub("op-<id>", REQUEST_ID.sub("req-<id>", request["path"])))
+    out = {"method": request["method"], "path": path,
            "status": response["status"], "contentType": response["contentType"]}
     if request["method"] == "POST" and request["path"].endswith("/namespaces?dryRun=true") and response["status"] == 200:
         out["metadata"] = response["body"]["metadata"]
@@ -186,8 +191,10 @@ def test_a_changed_status_media_type_method_or_code_fails_the_comparison():
     assert compare(committed, again) == []
 
 
-def test_each_operation_has_a_sample_from_a_run(world):
+def test_each_operation_has_a_sample_from_a_run(world, monkeypatch, tmp_path):
     client, ctx, git, kube, validator, keys = world
+    # The answering process's pod is the machine's host name outside a cluster: the sample names a pod as a cluster would.
+    monkeypatch.setattr("cmapi.core.kpi.pod_name", lambda: "cmapi-api-7d9f8b6c5-x2k4q")
     people = [Person(username="ola", email="ola@ephico2real.com", sub="sub-ola", given_name="Ola", family_name="Adeyemi", employee_id="1001"),
               Person(username="amy", email="amy@ephico2real.com", sub="sub-amy", given_name="Amy", family_name="Lee", employee_id="1002")]
     ctx.directory = ctx.pipeline.directory = CachedDirectory(InMemoryDirectory(people))
@@ -249,6 +256,84 @@ def test_each_operation_has_a_sample_from_a_run(world):
     assert approved.status_code == 200, approved.text
     run_jobs(ctx)
 
+    # ---- one namespace's sub-resources (stories #22 and #25): each read, then a write of each, planned or requested
+    def reread() -> str:
+        for kind in ("Namespace", "ResourceQuota", "LimitRange"):
+            ctx.registry.cache("CRC")._list(kind)
+        return client.get(f"{base}/payments-dev", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()["etag"]
+
+    def settle(r) -> None:
+        """Approve the request as its rule asks, by approver-platform people, and run the worker to synced."""
+        rid = r.json()["requestId"]
+        for approver in ("amy", "pat", "pia"):
+            status = client.get(f"/api/v1/requests/{rid}", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()
+            if status["status"] != "pending_approval":
+                break
+            client.post(f"/api/v1/requests/{rid}:approve", json={}, headers={"Authorization": f"Bearer {keys.token(approver, **AMY)}"})
+        run_jobs(ctx)
+        done = client.get(f"/api/v1/requests/{rid}", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()
+        assert done["status"] == "synced", done["status"]
+
+    sub = f"{base}/payments-dev"
+    etag = reread()
+    rec.call("quotas_get_quota", "GET", f"{sub}/quota", ola)
+    rec.call("quotas_get_limitrange", "GET", f"{sub}/limitrange", ola)
+    rec.call("metadata_get_metadata", "GET", f"{sub}/metadata", ola)
+    rec.call("quotas_put_quota:dryRun", "PUT", f"{sub}/quota?dryRun=true", ola,
+             json_body={"hard": {"requests.cpu": "16", "requests.memory": "32Gi", "pods": "100"}}, headers={"If-Match": f'"{etag}"'})
+    rec.call("quotas_patch_quota:dryRun", "PATCH", f"{sub}/quota?dryRun=true", ola, json_body={"hard": {"pods": "220"}},
+             headers={"If-Match": f'"{etag}"'})
+    sized = rec.call("quotas_patch_quota", "PATCH", f"{sub}/quota", ola,
+                     json_body={"hard": {"pods": "220"}, "justification": "More pods for the load test"},
+                     headers={"If-Match": f'"{etag}"'}, key=True)
+    assert sized.status_code == 202, sized.text
+    settle(sized)
+    etag = reread()
+    resized = rec.call("quotas_put_quota", "PUT", f"{sub}/quota", ola,
+                       json_body={"hard": {"requests.cpu": "30", "requests.memory": "64Gi", "pods": "220"},
+                                  "justification": "Two cores back after the load test"},
+                       headers={"If-Match": f'"{etag}"'}, key=True)
+    assert resized.status_code == 202, resized.text
+    settle(resized)
+    etag = reread()
+    rec.call("quotas_put_limitrange:dryRun", "PUT", f"{sub}/limitrange?dryRun=true", ola,
+             json_body={"limitRange": {"container": {"max": {"cpu": "4", "memory": "8Gi"}}}}, headers={"If-Match": f'"{etag}"'})
+    rec.call("quotas_patch_limitrange:dryRun", "PATCH", f"{sub}/limitrange?dryRun=true", ola,
+             json_body={"limitRange": {"container": {"max": {"cpu": "4"}}}}, headers={"If-Match": f'"{etag}"'})
+    limited = rec.call("quotas_patch_limitrange", "PATCH", f"{sub}/limitrange", ola,
+                       json_body={"limitRange": {"container": {"max": {"cpu": "4"}}}, "justification": "Batch jobs need 4 cores"},
+                       headers={"If-Match": f'"{etag}"'}, key=True)
+    assert limited.status_code == 202, limited.text
+    settle(limited)
+    etag = reread()
+    relimited = rec.call("quotas_put_limitrange", "PUT", f"{sub}/limitrange", ola,
+                         json_body={"limitRange": {"container": {"max": {"cpu": "4", "memory": "8Gi"}}},
+                                    "justification": "Batch jobs need 8Gi too"},
+                         headers={"If-Match": f'"{etag}"'}, key=True)
+    assert relimited.status_code == 202, relimited.text
+    settle(relimited)
+    etag = reread()
+    rec.call("metadata_put_metadata:dryRun", "PUT", f"{sub}/metadata?dryRun=true", ola,
+             json_body={"labels": {"cmapi.net/team": "payments"},
+                        "annotations": {"cmapi.net/team-dl": "payments-team@ephico2real.com"}}, headers={"If-Match": f'"{etag}"'})
+    rec.call("metadata_patch_metadata:dryRun", "PATCH", f"{sub}/metadata?dryRun=true", ola,
+             json_body={"labels": {"app.ephico2real.com/component": "api"}}, headers={"If-Match": f'"{etag}"'})
+    tagged = rec.call("metadata_patch_metadata", "PATCH", f"{sub}/metadata", ola,
+                      json_body={"labels": {"app.ephico2real.com/component": "api"}, "justification": "Name the component"},
+                      headers={"If-Match": f'"{etag}"'}, key=True)
+    assert tagged.status_code == 202 and tagged.json()["plugin"] == "metadata", tagged.text
+    settle(tagged)
+    etag = reread()
+    # The whole set: the keys that Git holds and one more. Leaving one out would remove it (cost-center is read again below).
+    replaced = rec.call("metadata_put_metadata", "PUT", f"{sub}/metadata", ola,
+                        json_body={"labels": {"cmapi.net/team": "payments", "cmapi.net/cost-center": "cc-4410",
+                                              "app.ephico2real.com/component": "api", "app.ephico2real.com/owner": "payments"},
+                                   "annotations": {"cmapi.net/team-dl": "payments-team@ephico2real.com"},
+                                   "justification": "Name the owner"},
+                        headers={"If-Match": f'"{etag}"'}, key=True)
+    assert replaced.status_code == 202, replaced.text
+    settle(replaced)
+
     # ---- a namespace with an expiry, and an extension of it; then a request that is rejected, and one that its requester cancels
     from datetime import date, timedelta
     from cmapi.plugins.expiration.rules import utc_today
@@ -259,6 +344,8 @@ def test_each_operation_has_a_sample_from_a_run(world):
         client.post(f"/api/v1/requests/{sprint.json()['requestId']}:approve", json={}, headers={"Authorization": f"Bearer {keys.token('amy', **AMY)}"})
     run_jobs(ctx)
     etag = client.get(f"{base}/sprint-dev", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()["etag"]
+    ctx.registry.cache("CRC")._list("Namespace")
+    rec.call("expiration_get_expiration", "GET", f"{base}/sprint-dev/expiration", ola)
     ext = rec.call("namespaces_extend", "POST", f"{base}/sprint-dev/expiration:extend", ola, json_body={"days": 7, "justification": "Another sprint"},
                    headers={"If-Match": f'"{etag}"'}, key=True)
     assert ext.status_code == 202, ext.text
@@ -403,6 +490,14 @@ def test_each_operation_has_a_sample_from_a_run(world):
     assert found.status_code == 200 and found.json()["items"], found.text
     refused = rec.call("policies_rejections", "GET", "/api/v1/policies/rejections?since=7d", ola)
     assert refused.status_code == 200 and refused.json()["items"], refused.text
+    bundle = rec.call("policies_bundle", "GET", "/api/v1/policies?clusterId=CRC", ola)
+    assert bundle.status_code == 200 and any(p["failing"] for p in bundle.json()["policies"]), bundle.text
+
+    # ---- one tier and the namespaces on it (docs/02, "Tiers")
+    rec.call("tiers_tier", "GET", "/api/v1/tiers/small?environment=dev", ola)
+    rec.call("tiers_tier", "GET", "/api/v1/tiers/xlarge", ola)                                               # 404 tier-not-found
+    on_tier = rec.call("tiers_tier_namespaces", "GET", "/api/v1/tiers/small/namespaces?limit=25", ola)
+    assert on_tier.status_code == 200 and on_tier.json()["items"], on_tier.text
 
     # ---- capacity (#302): the managed quotas of the namespaces above against CRC's simulated size, with the allocatable of
     # one node as measured on CRC beside it
@@ -430,6 +525,74 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola, json_body=other)                 # 422 mismatch
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola,
              json_body={**other, "placementId": "pl-20260101-00000000"})                                           # 422 not found
+
+    # ---- the reports of story #27: the namespaces made above, a usage sweep's quota efficiency, the namespaces that cmapi does not
+    # manage, the monthly KPI export (last month's, which the run has no request in: each value null), and the requests decided
+    # in the last week (#304)
+    from datetime import datetime, timezone
+    from test_reports_27 import run_jobs_of, seed_sweep
+    rec.call("reports_namespaces", "GET", "/api/v1/reports/namespaces?createdSince=30d&limit=2", opal)
+    seed_sweep(ctx, datetime.now(timezone.utc).date(), {"payments-dev": {"cpu": (0.6, 2.0), "memory": (2**30, 4 * 2**30)},
+                                                        "notes-dev": {"cpu": (None, None), "memory": (None, None)}})
+    rec.call("reports_quota_efficiency_report", "GET", "/api/v1/reports/quota-efficiency", opal)
+    kube.add_unmanaged_namespace("legacy-app")
+    ctx.registry.cache("CRC")._list("Namespace")
+    rec.call("reports_unmanaged", "GET", "/api/v1/reports/unmanaged-namespaces", opal)
+    assert run_jobs_of(ctx, "kpi_export") == 1
+    rec.call("reports_kpi_export", "GET", "/api/v1/reports/kpis", opal)
+    rec.call("requests_list_requests:decidedSince", "GET", "/api/v1/requests?decidedSince=7d&limit=2", opal)
+
+    # ---- usage, analysis and rightsizing (#27, #29): payments-dev judged from a stand-in Thanos (usage_fake), its pods requesting
+    # half of its quota and using far less; its quota last changed 40 days ago, past docs/03's 30 quiet days. Then the
+    # capacity history, forecast and check over the snapshot above, and the stored backtest. The recommendation is applied and
+    # another one dismissed at the end of the walk, where the request it opens holds no namespace that a later step changes.
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from sqlalchemy import update
+    from cmapi.capacity.usage import PromUsage
+    from cmapi.core.db.models import ChangeRequestRow
+    from cmapi.core.db.repo import JobRepo
+    from usage_fake import GiB, Fake, FakeMetrics
+
+    def wasteful(ns: str) -> Fake:
+        """Pods requesting 4 cores and 6 GiB of the small tier's 8 and 16, and using 0.3 cores and 1.5 GiB at most."""
+        held_quota = kube.objects[("ResourceQuota", ns, f"{ns}-quota")]
+        held_quota["status"]["used"].update({"requests.cpu": "4", "requests.memory": "6Gi"})
+        with ctx.db.session() as s:
+            s.execute(update(ChangeRequestRow).where(ChangeRequestRow.namespace == ns)
+                      .values(merged_at=_dt.now(_tz.utc) - _td(days=40)))
+        return Fake(cpu=(0.3, 0.3, 0.3, 0.5, None), memory=(GiB, GiB, GiB, 1.5 * GiB, None),
+                    quota={"cpu": (0.5, 0.0, 0.6), "memory": (0.4, 0.0, 0.5)},
+                    pods={"cpu": (4.0, 8.0), "memory": (6 * GiB, 12 * GiB)})
+
+    before = ctx.usage
+    metrics = FakeMetrics({"payments-dev": wasteful("payments-dev")})
+    ctx.registry.cache("CRC")._list("Namespace")
+    ctx.registry.cache("CRC")._list("ResourceQuota")
+    ctx.usage = ctx.pipeline.usage = PromUsage(metrics)
+    swept = rec.call("capacity_run_sweep_now", "POST", "/api/v1/clusters/CRC/analysis/sweeps:run", opal)
+    assert swept.status_code == 202 and "usage_sweep" in run_jobs(ctx), swept.text
+    rec.call("capacity_namespace_usage", "GET", f"{base}/payments-dev/usage?window=14d", ola)
+    rec.call("capacity_namespace_analysis", "GET", f"{base}/payments-dev/analysis", ola)
+    rec.call("capacity_analysis_namespaces", "GET", "/api/v1/clusters/CRC/analysis/namespaces?kind=waste&limit=25", ola)
+    recos = rec.call("capacity_recommendations", "GET", "/api/v1/clusters/CRC/analysis/recommendations?state=open", ola)
+    assert recos.status_code == 200 and recos.json()["items"], recos.text
+    reco_path = f"{base}/payments-dev/recommendations/{recos.json()['items'][0]['id']}"
+    plan_reco = rec.call("capacity_apply_recommendation:dryRun", "POST", f"{reco_path}:apply?dryRun=true", ola,
+                         headers={"If-Match": f'"{etag_of("payments-dev")}"'})
+    assert plan_reco.status_code == 200, plan_reco.text
+    rec.call("capacity_dismiss_recommendation", "POST", f"{reco_path}:dismiss", ola,
+             json_body={"reason": "Month-end batch needs the headroom", "until": "2026-01-01"})                  # 422 past
+    ctx.usage = ctx.pipeline.usage = before
+    check = rec.call("capacity_capacity_check", "POST", "/api/v1/capacity:check", ola,
+                     json_body={"clusterId": "CRC", "tier": "medium"})
+    assert check.status_code == 200, check.text
+    rec.call("capacity_cluster_capacity_history", "GET", "/api/v1/clusters/CRC/capacity/history?scope=cluster&resolution=1h", ola)
+    rec.call("capacity_fleet_capacity_history", "GET", "/api/v1/capacity/history?groupBy=environment&resolution=1d", ola)
+    rec.call("capacity_capacity_forecast", "GET", "/api/v1/capacity/forecast?groupBy=environment", ola)
+    with ctx.db.session() as s:
+        JobRepo(s).enqueue("placement_backtest")
+    assert "placement_backtest" in run_jobs(ctx)
+    rec.call("capacity_capacity_reports", "GET", "/api/v1/capacity/reports?kind=placement-backtest&limit=1", opal)
 
     # ---- a conditional read's If-Match (#590): a tag that is not the answer's is 412, with the current etag
     rec.call("core_metadata_keys", "GET", "/api/v1/metadata-keys", ola, headers={"If-Match": '"stale"'})       # 412
@@ -495,6 +658,21 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("adoption_adopt", "POST", f"{adopt_url}?dryRun=true", ola,
              json_body={"labels": {"company.net/lob": "other"}})                                         # 422 adoption-key-held
 
+    # ---- the scan of a cluster (#252's admin operation): a dry run by default, then one request for each candidate
+    kube.objects[("Namespace", "", "xyz-rnd")] = {"apiVersion": "v1", "kind": "Namespace", "metadata": {
+        "name": "xyz-rnd", "uid": "uid-xyz", "resourceVersion": "7", "labels": {"cmapi.net/adopt": "true"}}, "status": {"phase": "Active"}}
+    scanned = rec.call("adoption_scan:dryRun", "POST", "/api/v1/clusters/CRC/adoption:scan", opal,
+                       json_body={"namespaces": ["xyz-rnd"]})
+    assert scanned.status_code == 200 and scanned.json()["items"][0]["outcome"] == "planned", scanned.text
+    requested = rec.call("adoption_scan", "POST", "/api/v1/clusters/CRC/adoption:scan?dryRun=false", opal, key=True,
+                         json_body={"namespaces": ["xyz-rnd"], "justification": "Bring the platform's namespaces under cmapi"})
+    assert requested.status_code == 202 and requested.json()["items"][0]["outcome"] == "requested", requested.text
+    rec.call("adoption_scan", "POST", "/api/v1/clusters/CRC/adoption:scan?dryRun=false", opal, json_body={})  # 400 no key
+
+    # ---- the reload of the rules: the files are the running ones; a requester may not reload
+    rec.call("admin_reload", "POST", "/api/v1/admin/reload", admin)
+    rec.call("admin_reload", "POST", "/api/v1/admin/reload", ola)                                              # 403
+
     # ---- operations (story #26, criterion 3): a tiers-rerender started, listed, read and cancelled on the built-in engine
     started = rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
                        json_body={"template": "tiers-rerender", "parameters": {"tier": "small", "environments": ["dev"]}})
@@ -509,6 +687,52 @@ def test_each_operation_has_a_sample_from_a_run(world):
     rec.call("operations_start", "POST", "/api/v1/operations", opal, key=True,
              json_body={"template": "tier-rerender", "parameters": {}})                                  # 422 unknown template
 
+    # ---- the live reads of story #15: one cluster and its health, the RBAC, the users and groups, the sync and a drift
+    from test_live_reads_15 import OCP, seed
+    seed(kube, "crc")
+    c15 = "/api/v1/clusters/CRC"
+    rec.call("core_get_cluster", "GET", c15, ola)
+    rec.call("core_cluster_health", "GET", f"{c15}/health", ola)
+    rec.call("identity_read_get_user", "GET", f"{c15}/users/pdoe", ola)                    # 503 read-unavailable: not OpenShift
+    kube.served_groups |= OCP
+    ctx.registry.access("CRC", ()).sync()
+    rec.call("rbac_read_list_roles", "GET", f"{c15}/namespaces/payments-dev/roles", ola)
+    rec.call("rbac_read_list_rolebindings", "GET", f"{c15}/namespaces/payments-dev/rolebindings", ola)
+    rec.call("rbac_read_list_clusterroles", "GET", f"{c15}/clusterroles?q=admin", ola)
+    rec.call("rbac_read_list_clusterrolebindings", "GET", f"{c15}/clusterrolebindings", ola)
+    rec.call("rbac_read_list_sccs", "GET", f"{c15}/sccs", ola)
+    rec.call("identity_read_list_users", "GET", f"{c15}/users", ola)
+    rec.call("identity_read_get_user", "GET", f"{c15}/users/pdoe", ola)
+    rec.call("identity_read_user_bindings", "GET", f"{c15}/users/pdoe/bindings", ola)
+    rec.call("identity_read_list_groups", "GET", f"{c15}/groups", ola)
+    rec.call("identity_read_get_group", "GET", f"{c15}/groups/payments-admins", ola)
+    rec.call("identity_read_get_group", "GET", f"{c15}/groups/nobody", ola)                  # 404 object-not-found
+    rec.call("identity_read_group_bindings", "GET", f"{c15}/groups/payments-admins/bindings", ola)
+    rec.call("sync_cluster_sync", "GET", f"{c15}/sync", ola)
+    rec.call("sync_namespace_drift", "GET", f"{base}/payments-dev/drift", ola)
+
+    # ---- sa-tokens (#24): a ServiceAccount of audit-dev that cmapi manages, issued for before CRC's token issuer is imported,
+    # then with it, and one on the cluster that cmapi does not manage. The token of the answer is the fake cluster's placeholder.
+    from test_sa_tokens_24 import FakeIssuer, install_issuer
+    assert ("RoleBinding", "audit-dev", "cmapi-issuer") in kube.objects       # delivered with audit-dev's folder
+    git.branches["main"]["clusters/CRC/namespaces/audit-dev/serviceaccounts.yaml"] = (
+        "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: ci-deployer\n  namespace: audit-dev\n")
+    git._sha("main")
+    for sa in ("ci-deployer", "builder"):
+        kube.objects[("ServiceAccount", "audit-dev", sa)] = {"kind": "ServiceAccount", "metadata": {"name": sa, "namespace": "audit-dev"}}
+    # The namespace's list for the issuer, as the folder's next delivery writes it from serviceaccounts.yaml.
+    live = kube.objects[("Namespace", "", "audit-dev")]["metadata"]
+    assert live["annotations"]["cmapi.net/token-serviceaccounts"] == ""          # delivered before the ServiceAccount
+    live["annotations"]["cmapi.net/token-serviceaccounts"] = "ci-deployer"
+    ctx.registry.cache("CRC")._list("Namespace")
+    tokens = f"{base}/audit-dev/serviceaccounts/ci-deployer/tokens"
+    rec.call("sa_tokens_issue_token", "POST", tokens, ola, json_body={"expirationSeconds": 3600})            # 422 no issuer import
+    install_issuer(ctx, FakeIssuer(kube))
+    issued = rec.call("sa_tokens_issue_token", "POST", tokens, ola,
+                      json_body={"expirationSeconds": 3600, "audiences": ["https://vault.ephico2real.com"]})
+    assert issued.status_code == 200 and issued.headers["cache-control"] == "no-store", issued.text
+    rec.call("sa_tokens_issue_token", "POST", f"{base}/audit-dev/serviceaccounts/builder/tokens", ola, json_body={})  # 422 not cmapi's
+
     # ---- the Git host's webhook (#783): off with no secret, a signature that is not the body's, and a delivery that is received
     run = json.dumps({"action": "completed", "repository": {"full_name": git.repository},
                       "workflow_run": {"event": "pull_request", "head_branch": "cmapi/CRC/req-20261201-0001",
@@ -521,6 +745,45 @@ def test_each_operation_has_a_sample_from_a_run(world):
              headers={**delivery, "X-Hub-Signature-256": "sha256=" + "0" * 64})                              # 403 not the body's
     received = rec.call("core_git_webhook", "POST", "/api/v1/webhooks/git", None, content=run, headers=signed)
     assert received.status_code == 200 and received.json()["outcome"] == "ignored", received.text
+
+    # ---- Argo CD Notifications' webhook: off with no token mounted, a token that is not the cluster's, and a notification
+    synced = json.dumps({"clusterId": "CRC", "application": "cluster-configs-crc", "revision": "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567",
+                         "phase": "Succeeded", "finishedAt": "2026-12-02T10:00:00Z", "syncStatus": "Synced",
+                         "healthStatus": "Healthy"}).encode()
+    json_type = {"Content-Type": "application/json"}
+    rec.call("core_argocd_webhook", "POST", "/api/v1/webhooks/argocd", None, content=synced, headers=json_type)   # 404 off
+    tokens = tmp_path / "argocd-webhook"
+    tokens.mkdir()
+    (tokens / "CRC").write_text("sample-argocd-token")
+    ctx.settings.argocd_webhook_tokens_dir = tokens
+    rec.call("core_argocd_webhook", "POST", "/api/v1/webhooks/argocd", None, content=synced,
+             headers={**json_type, "Authorization": "Bearer not-the-token"})                               # 401
+    notified = rec.call("core_argocd_webhook", "POST", "/api/v1/webhooks/argocd", None, content=synced,
+                        headers={**json_type, "Authorization": "Bearer sample-argocd-token"})
+    assert notified.status_code == 200 and notified.json()["outcome"] in ("ignored", "queued"), notified.text
+
+    # ---- the recommendation applied, the change it opens (#29), and another one dismissed: audit-dev judged the same way
+    ctx.usage = ctx.pipeline.usage = PromUsage(metrics)
+    metrics.namespaces["audit-dev"] = wasteful("audit-dev")
+    ctx.registry.cache("CRC")._list("ResourceQuota")
+    applied = rec.call("capacity_apply_recommendation", "POST", f"{reco_path}:apply", ola, key=True,
+                       headers={"If-Match": f'"{etag_of("payments-dev")}"'},
+                       json_body={"justification": "Agreed with the team"})
+    assert applied.status_code == 202, applied.text
+    rec.call("capacity_apply_recommendation", "POST", f"{reco_path}:apply", ola, key=True,
+             headers={"If-Match": f'"{etag_of("payments-dev")}"'})                                              # 409 not open
+    run_jobs(ctx)                                    # the applied change, delivered
+    resweep = client.post("/api/v1/clusters/CRC/analysis/sweeps:run",
+                          headers={"Authorization": f"Bearer {keys.token('opal', **OPAL)}"})
+    assert resweep.status_code == 202 and "usage_sweep" in run_jobs(ctx), resweep.text
+    other = client.get(f"{base}/audit-dev/analysis", headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()
+    assert other["recommendation"] and other["recommendation"]["state"] == "open", other
+    dismissed = rec.call("capacity_dismiss_recommendation", "POST",
+                         f"{base}/audit-dev/recommendations/{other['recommendation']['id']}:dismiss", ola,
+                         json_body={"reason": "Month-end batch needs the headroom",
+                                    "until": (_dt.now(_tz.utc).date() + _td(days=30)).isoformat()})
+    assert dismissed.status_code == 200, dismissed.text
+    ctx.usage = ctx.pipeline.usage = before
 
     data = {"operations": dict(sorted(rec.operations.items())), "problems": dict(sorted(rec.problems.items())),
             "operationProblems": dict(sorted(rec.operation_problems.items()))}

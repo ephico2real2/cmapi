@@ -241,6 +241,20 @@ def test_an_idempotent_replay_keeps_the_supplied_keys(world):
     assert other.status_code == 409 and other.json()["code"] == "idempotency-replay", other.text
 
 
+def test_replaying_an_adoption_checks_todays_environment_grant(world):
+    """N3 of the #908 review: a replay of `:adopt` checks the route's permission (ADOPT_PERMISSION) in the request's
+    environment, as a first call does, so a caller whose roles no longer grant it there gets 403, not the request."""
+    from cmapi.core.authz import RolePolicy
+    client, ctx, git, kube, validator, keys = world
+    owner_sample(kube)
+    h = auth(keys, "ola", **OLA)
+    body = {"justification": "Bring abc-rnd under cmapi", "labels": TEAM}
+    assert client.post(ADOPT, json=body, headers=h).status_code == 202
+    ctx.cfg.roles = RolePolicy({"roles": {"cmapi-requester": {"environments": ["rnd"]}}})
+    again = client.post(ADOPT, json=body, headers=h)
+    assert again.status_code == 403 and again.json()["code"] == "environment-forbidden", again.text
+
+
 # --------------------------------------------------------------------------- derived and prefix keys (company keys)
 
 

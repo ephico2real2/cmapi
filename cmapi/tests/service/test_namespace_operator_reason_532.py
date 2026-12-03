@@ -38,7 +38,8 @@ def test_requester_reads_operator_only_reason_from_namespace_clusters_environmen
     context = SimpleNamespace(
         cfg=SimpleNamespace(name="nonprod", metadata=metadata, roles=roles,
                             approvals=SimpleNamespace(protected_by=lambda labels: [])),
-        registry=SimpleNamespace(get=lambda cluster: SimpleNamespace(policy=SimpleNamespace(environment=environment))),
+        registry=SimpleNamespace(get=lambda cluster: SimpleNamespace(
+            environment=environment, policy=SimpleNamespace(environment=environment))),
         pipeline=SimpleNamespace(_read_folder=lambda cluster, ns: (files, "revision")),
         db=SimpleNamespace(session=lambda: nullcontext(None)),
     )

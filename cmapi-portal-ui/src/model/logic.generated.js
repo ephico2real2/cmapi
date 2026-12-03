@@ -893,6 +893,7 @@ var EVENT_LABELS = [
   ["branch_refused", "Branch refused", "The Git host refused the push of the branch.", "note"],
   ["pr_opened", "Pull request opened", "The bot opened its pull request for the approved plan.", "state change"],
   ["git_webhook", "Git host called cmapi", "A webhook delivery of the Git host made the waiting PR check run now (#783).", "note"],
+  ["argocd_webhook", "Argo CD called cmapi", "A webhook delivery from Argo CD made the waiting cluster read run now.", "note"],
   ["ci", "Checks reported", "The PR's checks: kubeconform, the Kyverno bundle and the cmapi check.", "note"],
   ["ci_wait", "Waiting for checks", "The PR's checks have not all reported yet.", "note"],
   ["head_moved", "PR head moved", "Someone pushed to the PR after approval, so the cmapi check fails it.", "note"],

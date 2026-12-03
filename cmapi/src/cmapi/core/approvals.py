@@ -71,7 +71,9 @@ class Requirement:
 BEYOND_FACTS = frozenset({"beyondTier", "beyondTierKeys", "networkExposure"})
 FIXED_GUARDS = ("delete", "beyond-tier", "rules-added-approvers", "capacity", "warnings", "team-allowance", "rebuilt")
 ADOPTION = "adoption"                                    # the plugin of an adoption request (story #26)
-CAPACITY_PLUGINS = frozenset({"namespaces", "quotas"})   # their creates and changes need "fits" on fresh data
+# Their creates and changes need "fits" on fresh data. Every plan of a namespace's change renders its tier again, so a change
+# of the metadata of a tier-outdated namespace can raise its quota too (#710): its plugin is here as well.
+CAPACITY_PLUGINS = frozenset({"namespaces", "quotas", "metadata"})
 POLICY_GUARDS = {
     "noOpenRequest": lambda f: not f.get("openRequestOnNamespace", False),
     "notProtected": lambda f: not f.get("protected", False),
@@ -237,6 +239,12 @@ class ApprovalRules:
             merged[g] = Slot(g, 1, "An adoption needs an approver")
             reasons.append(f"an adoption, and no rule gives it an approver: +1 {g}")
             added = True
+        if facts.get("rightsizing") and not any(s.count for s in merged.values()):
+            # cmapi's own decrease (the weekly rightsizing loop, #29). docs/03: "Rightsizing decreases may auto-approve: Yes,
+            # by policy". Where a change needs no approver (rnd: `change: 0`), none would decide it and no policy either. So
+            # a person does, unless a policy that names it approves it (_matches). `added` stays False: the policy still can.
+            merged[group] = Slot(group, 1, "A rightsizing decrease needs an approver or its own policy")
+            reasons.append(f"cmapi's rightsizing decrease, and no rule gives it an approver: +1 {group}")
         if facts.get("rebuilt"):
             # A request rebuilt from Git after a database restore (#762). Its approvals were lost with the database and Git
             # carries no authority (docs/01, "Approval of record"), so people decide it again: at least one approver, never a
@@ -306,6 +314,8 @@ class ApprovalRules:
             return False
         if f.get("plugin") == ADOPTION and m.get("plugin") != ADOPTION:
             return False                # D10: auto-approval never covers an adoption unless a policy names the plugin
+        if f.get("rightsizing") and m.get("reason") != "rightsizing":
+            return False                # nor cmapi's rightsizing decrease, unless a policy names its reason (docs/03, #29)
         if not (any_of("actions", f.get("action")) and any_of("environments", f.get("environment"))
                 and any_of("tiers", f.get("tier"))):
             return False
