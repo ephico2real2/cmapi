@@ -1802,7 +1802,7 @@ function capOf(c) {
   var allocC = limC / o[0], allocM = limM / o[1], zones = x.zones.split(" · ");
   var row = function (scope, f) { return [scope, Math.round(allocC * f) + " cores", Math.round((limC - headC) * f) + " cores", Math.round(allocC * f * x.c * 0.55) + " cores", Math.round(allocM * f) + " Gi", Math.round((limM - headM) * f) + " Gi", Math.round(allocM * f * x.m * 0.6) + " Gi"]; };
   return { stale: false, rows: [row("cluster", 1)].concat(zones.map(function (z) { return row("zone us-central-" + z, 1 / zones.length); })),
-    points: [12, 13, 14, 15, 16, 17].map(function (h, k) { var d = (5 - k) * 0.004; return [String(h).padStart(2, "0") + ":00", pct(x.c - d), pct(x.m - d), k === 5 ? "1 of 2 snapshots" : "2 of 2"]; }) };
+    points: [12, 13, 14, 15, 16, 17].map(function (h, k) { var d = (5 - k) * 0.004; return [String(h).padStart(2, "0") + ":00", pct(x.c - d), pct(x.m - d), k === 5 ? "1 of 2" : "2 of 2"]; }) };
 }
 
 // dataset clusterNamespaces: GET /api/v1/clusters/{id}/namespaces?q=&limit=10 → { items: { name; team; tier; env; sync: { state: 'pending'|'unknown' }; openRequest }[]; total }
@@ -3081,7 +3081,8 @@ export class Component extends DCLogic {
         { k: "Operations engine", v: "builtin" }, { k: "Events publisher", v: "none" }, { k: "Policy engine", v: "kyverno · " + me.envs.map(function (e) { return e + ": " + (e === "prod" ? "enforce" : "audit"); }).join(", ") },
         { k: "Clusters", v: clusters.map(function (c) { return c.id + " " + c.m.status; }).join(" · ") }],
       plugins: PLUGINS.map(function (n, i) { var off = n === "sa-tokens" && st.inst === "prod" ? ["prod"] : []; return { cells: cells([n, "0.2.0", i < 4 ? "core" : "plugin", off.length ? pill("off in " + off.join(", "), "warn") : pill("on", "ok")]) }; }),
-      reload: { offered: reload.ok, off: !reload.ok, why: reload.why, start: function () { self.roundStart("ad:reload"); }, files: RELOADABLE.map(function (f) { return { cells: cells([f, "reloads", "619cf28e8f95de4e".slice(0, 4) + strHash(f).slice(0, 8)]) }; }).concat(RESTART_ONLY.map(function (f) { return { cells: cells([f, "needs a restart", strHash(f + "h").slice(0, 12)]) }; })) },
+      // Each file's hash as POST .../admin/reload's hashes give it: 16 hexadecimal characters (sample values).
+      reload: { offered: reload.ok, off: !reload.ok, why: reload.why, start: function () { self.roundStart("ad:reload"); }, files: RELOADABLE.map(function (f, i) { return { cells: cells([f, "reloads", hex(rng(101 + i), 16)]) }; }).concat(RESTART_ONLY.map(function (f, i) { return { cells: cells([f, "needs a restart", hex(rng(211 + i), 16)]) }; })) },
       sw: { paused: sw.paused, tone: sw.paused ? "warn" : "ok", state: sw.paused ? "paused" : "running", text: sw.paused ? "Paused by " + sw.setBy + " at " + when(sw.setAt) + ": " + sw.reason + ". Every request waits for a person." : (sw.setAt ? "Resumed by " + sw.setBy + " at " + when(sw.setAt) + ": " + sw.reason + "." : "Running: approval-rules.yaml's auto-approval policies apply."),
         offered: pause.ok, off: !pause.ok, why: pause.why, label: sw.paused ? "Resume auto-approval" : "Pause auto-approval", start: function () { self.roundStart(sw.paused ? "ad:resume" : "ad:pause", { reason: "" }); } },
       ops: { can: canOps, forbidden: !canOps, forbiddenText: "Operations need operations:run, which " + who.name + "'s roles do not grant (" + who.roles.join(", ") + "). cmapi-operator and cmapi-admin hold it.",
