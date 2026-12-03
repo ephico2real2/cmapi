@@ -71,9 +71,9 @@ export function Head({ title, lede, pill }: { title: string; lede?: ReactNode; p
   );
 }
 
-export function Panel({ title, pill, children }: { title?: ReactNode; pill?: ReactNode; children: ReactNode }) {
+export function Panel({ id, title, pill, children }: { id?: string; title?: ReactNode; pill?: ReactNode; children: ReactNode }) {
   return (
-    <Card isCompact>
+    <Card id={id} isCompact>
       {title && (
         <CardHeader actions={pill ? { actions: pill, hasNoOffset: true } : undefined}>
           <CardTitle component="h2">{title}</CardTitle>

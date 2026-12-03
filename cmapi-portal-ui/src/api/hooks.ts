@@ -1,6 +1,6 @@
 // One typed hook for each endpoint that the portal reads. Server data lives in TanStack Query, not in component state.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import type { Api } from "./client";
 import { fieldsOf, RulesUnreadable } from "../portal/metadataForm";
 import type { MetaForm } from "../portal/metadataForm";
@@ -62,6 +62,14 @@ export type AdoptionList = components["schemas"]["AdoptionList"];
 export type AdoptionStanding = components["schemas"]["AdoptionStanding"];
 export type AdoptBody = components["schemas"]["AdoptBody"];
 export type MissingKey = components["schemas"]["MissingKey"];
+export type ServiceAccountList = components["schemas"]["ServiceAccountList"];
+export type ServiceAccountView = components["schemas"]["ServiceAccountView"];
+export type ServiceAccountCreate = components["schemas"]["ServiceAccountCreate"];
+export type GrantCreate = components["schemas"]["GrantCreate"];
+export type SccGrantCreate = components["schemas"]["SccGrantCreate"];
+export type TokenRequestBody = components["schemas"]["TokenRequestBody"];
+export type ServiceAccountToken = components["schemas"]["ServiceAccountToken"];
+export type PluginList = components["schemas"]["PluginList"];
 
 /** What a section shows for one read. A 401 is not here: the client signs in again and the section never sees it. */
 export type Result<T> =
@@ -646,6 +654,161 @@ export function useSubmitAdoption(): Outcome<ChangeRequest> & { submit: (adoptio
   });
   const send = useOneAtATime(mutation.mutateAsync);
   return { ...outcomeOf(mutation), submit: (adoption, key) => send({ adoption, key }) };
+}
+
+/**
+ * GET .../namespaces/{ns}/serviceaccounts (stories #23 and #24): each ServiceAccount of the namespace, live and in Git, each
+ * with its `grants` and `sccs` from one list of the namespace's RoleBindings (the owner's D1, 2026-12-02: one call), and the
+ * namespace's etag, which a removal sends as If-Match. A cluster that cannot be read is 503 `cluster-unreachable`, never an
+ * empty list, so the card shows the error state.
+ */
+export function useServiceAccounts(clusterId: string, ns: string, enabled = true): Result<ServiceAccountList> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["serviceaccounts", clusterId, ns],
+    enabled: enabled && clusterId !== "" && ns !== "",
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts", { params: { path: { cluster_id: clusterId, ns } }, signal });
+      if (!data) throw problemOf(response, error);
+      return data;
+    }
+  });
+  return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+/**
+ * GET /api/v1/admin/plugins (clusters:read): the plugins this instance mounts and the environments where plugins.yaml stops
+ * one's writes. The Service accounts card reads `sa-tokens` from it, so Issue token is not offered where the API would answer
+ * 422 plugin-disabled. A caller who cannot read it is offered the action, and the API decides.
+ */
+export function usePlugins(enabled = true): Result<PluginList> {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["plugins"],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET("/api/v1/admin/plugins", { signal });
+      if (!data) throw problemOf(response, error);
+      return data;
+    }
+  });
+  return resultOf(query);
+}
+
+/**
+ * One ServiceAccount write as the person asked for it (story #23). A create, a role grant and an SCC grant add an object and
+ * take no If-Match; a removal (a ServiceAccount, a grant or an SCC grant) sends the namespace's etag that it was read at.
+ */
+export type PlannedSaWrite =
+  | { clusterId: string; ns: string; route: "create"; body: ServiceAccountCreate }
+  | { clusterId: string; ns: string; route: "grant"; sa: string; body: GrantCreate }
+  | { clusterId: string; ns: string; route: "scc"; sa: string; body: SccGrantCreate }
+  | { clusterId: string; ns: string; route: "delete"; sa: string; etag: string }
+  | { clusterId: string; ns: string; route: "ungrant"; sa: string; grant: string; etag: string }
+  | { clusterId: string; ns: string; route: "unscc"; sa: string; scc: string; etag: string };
+
+/** The call of one ServiceAccount write, as a dry run or as the write: If-Match on a removal, the Idempotency-Key on the write. */
+async function saWriteOf(api: Api, w: PlannedSaWrite, opts: { dryRun?: true; key?: string; signal?: AbortSignal }) {
+  const query = opts.dryRun ? { dryRun: true } : undefined;
+  const key = opts.key ? { "Idempotency-Key": opts.key } : {};
+  const ns = { cluster_id: w.clusterId, ns: w.ns };
+  switch (w.route) {
+    case "create":
+      return api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts", { params: { path: ns, query, header: key }, body: w.body, signal: opts.signal });
+    case "grant":
+      return api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants", { params: { path: { ...ns, sa: w.sa }, query, header: key }, body: w.body, signal: opts.signal });
+    case "scc":
+      return api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc", { params: { path: { ...ns, sa: w.sa }, query, header: key }, body: w.body, signal: opts.signal });
+    case "delete":
+      return api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}", { params: { path: { ...ns, sa: w.sa }, query, header: { "If-Match": ifMatchOf(w.etag), ...key } }, signal: opts.signal });
+    case "ungrant":
+      return api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}", { params: { path: { ...ns, sa: w.sa, grant: w.grant }, query, header: { "If-Match": ifMatchOf(w.etag), ...key } }, signal: opts.signal });
+    case "unscc":
+      return api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}", { params: { path: { ...ns, sa: w.sa, scc: w.scc }, query, header: { "If-Match": ifMatchOf(w.etag), ...key } }, signal: opts.signal });
+  }
+}
+
+/**
+ * The dry run of a ServiceAccount write (`?dryRun=true`): the plan's files, its approval and its etag. It writes nothing and
+ * takes no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527).
+ */
+export function useSaPlan(w: PlannedSaWrite | null): Outcome<Plan> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["sa-plan", w],
+    staleTime: 0,
+    gcTime: 0,
+    enabled: w !== null,
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await saWriteOf(api, w!, { dryRun: true, signal });
+      if (!data) throw problemOf(response, error);
+      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+      return data as Plan;
+    }
+  });
+  if (w === null) return { state: "idle", reload: () => undefined };
+  // A check in flight is not a pass: Query keeps the last answer in `data` while it asks again.
+  if (query.isFetching) return { state: "sending", reload: () => void query.refetch() };
+  return { ...outcomeOf({ isPending: query.isFetching, isIdle: false, error: query.error, data: query.data }), reload: () => void query.refetch() };
+}
+
+/**
+ * Submits a ServiceAccount write that was checked, with the caller's Idempotency-Key, and a removal with the etag that its plan
+ * was made at. One write at a time. The namespace, its ServiceAccounts and the lists are stale after it.
+ */
+export function useSubmitSa(): Outcome<ChangeRequest> & { submit: (w: PlannedSaWrite, key: string) => Promise<ChangeRequest>; reset: () => void } {
+  const api = useApi();
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: async ({ w, key }: { w: PlannedSaWrite; key: string }) => {
+      const { data, error, response } = await saWriteOf(api, w, { key });
+      if (!data) throw problemOf(response, error);
+      return data as ChangeRequest;
+    },
+    // Read again when shown next, not now: the card keeps its answer on the page, as the mockup's does.
+    onSuccess: (_, { w }) => {
+      void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["quotas"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["namespace", w.clusterId, w.ns], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["serviceaccounts", w.clusterId, w.ns], refetchType: "none" });
+    }
+  });
+  const send = useOneAtATime(mutation.mutateAsync);
+  return { ...outcomeOf(mutation), submit: (w, key) => send({ w, key }), reset: mutation.reset };
+}
+
+/**
+ * POST .../serviceaccounts/{sa}/tokens (story #24): the one direct write of cmapi. Each call issues a new token, so there is
+ * no Idempotency-Key, no dry run and no replay. The answer is a credential: it is held here, in the state of the component
+ * that asked, and nowhere else. It never enters Query's caches (a mutation's data stays in its MutationCache until its gcTime
+ * ends), the address, storage or a log; `discard` drops it, and so does closing the panel, which unmounts its holder.
+ */
+export function useIssueToken(): Outcome<ServiceAccountToken> & {
+  issue: (where: { clusterId: string; ns: string; sa: string }, body: TokenRequestBody) => Promise<void>;
+  discard: () => void;
+} {
+  const api = useApi();
+  const [outcome, setOutcome] = useState<Outcome<ServiceAccountToken>>({ state: "idle" });
+  // One call at a time: a second click while the first is in flight sends nothing, as each call is a new token.
+  const inFlight = useRef(false);
+  const issue = async ({ clusterId, ns, sa }: { clusterId: string; ns: string; sa: string }, body: TokenRequestBody) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setOutcome({ state: "sending" });
+    try {
+      const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens", {
+        params: { path: { cluster_id: clusterId, ns, sa } }, body
+      });
+      if (!data) throw problemOf(response, error);
+      setOutcome({ state: "ok", data });
+    } catch (e) {
+      setOutcome(outcomeOf<ServiceAccountToken>({ isPending: false, isIdle: false, error: e, data: undefined }));
+    } finally {
+      inFlight.current = false;
+    }
+  };
+  return { ...outcome, issue, discard: () => setOutcome({ state: "idle" }) };
 }
 
 /** GET /api/v1/tiers with no environment: the catalog of each environment that the instance serves. */
