@@ -98,9 +98,12 @@ function DeleteDialog({ target, env, me, reread, onClose, onOpen }: { target: Pl
   useEffect(() => { if (held) reread(); }, [held]);
   const planned = plan.state === "ok" ? plan.data : null;
   const done = submit.state === "ok" ? submit.data : null;
+  // A refusal is the API's answer: the delete is not offered again in this dialog, as the card behind it no longer offers it.
+  // Only a 412 or 428 plans it again, at the etag read again, and that is another delete.
+  const refused = submit.state === "refused" && !outdated(submit);
   const ns = target.ns, cluster = target.clusterId;
   const send = () => {
-    if (!planned || submit.state === "sending" || done) return;
+    if (!planned || submit.state === "sending" || done || refused) return;
     submit.submit(target, key.current!.key).catch(() => undefined);
   };
   const files = planned ? Object.keys(planned.changes).map((path) => path.split("/").at(-1)).join(", ") : "";
@@ -153,8 +156,8 @@ function DeleteDialog({ target, env, me, reread, onClose, onOpen }: { target: Pl
         </Stack>
       </ModalBody>
       <ModalFooter>
-        {!done && <Button variant="danger" onClick={send} isDisabled={!planned} isLoading={submit.state === "sending"}>Delete namespace</Button>}
-        <Button variant="link" onClick={() => onClose(done)}>{done ? "Close" : "Keep namespace"}</Button>
+        {!done && !refused && <Button variant="danger" onClick={send} isDisabled={!planned} isLoading={submit.state === "sending"}>Delete namespace</Button>}
+        <Button variant="link" onClick={() => onClose(done)}>{done || refused ? "Close" : "Keep namespace"}</Button>
       </ModalFooter>
     </Modal>
   );

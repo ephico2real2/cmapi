@@ -9,7 +9,7 @@ import type { MenuToggleElement } from "@patternfly/react-core";
 import { CheckCircleIcon, MinusCircleIcon } from "@patternfly/react-icons";
 import RhUiEllipsisVerticalFillIcon from "@patternfly/react-icons/dist/esm/icons/rh-ui-ellipsis-vertical-fill-icon";
 import { useId, useState } from "react";
-import { useRequest, useRequestAction } from "../api/hooks";
+import { useRequestAction, useRequestNow } from "../api/hooks";
 import type { ChangeRequest, Me } from "../api/hooks";
 import { Callout, Code, KV, Small } from "../components/ui";
 import { doneOf, excerptOf, NOT_DONE, offersOf, problemText, stepOf } from "./actions";
@@ -93,7 +93,8 @@ const said = (parts: (string | false)[]): string => {
  *
  * These calls take no Idempotency-Key (docs/04), so a call whose answer was lost may still have been done, and the same call
  * sent again is then refused by the state the first one made (409). The page cannot say "not cancelled" of that: it says the
- * earlier call may have done it. Under every refusal it reads the request again and says the state it is in now.
+ * earlier call may have done it. Under every refusal it reads the request again and says the state it is in now: from a read
+ * of its own after the refusal, never from the cache, which holds the request as it was before the call until it is read again.
  */
 export function ActionDialog({ action, request, me, onClose }: { action: ActionKey; request: ChangeRequest; me: Me; onClose: () => void }) {
   const step = stepOf(action, request, me);
@@ -104,7 +105,7 @@ export function ActionDialog({ action, request, me, onClose }: { action: ActionK
   const asking = run.state !== "ok" && run.state !== "refused";
   // Whether a call of this confirmation got no answer: what a later refusal means depends on it.
   const [lost, setLost] = useState(false);
-  const now = useRequest(run.state === "refused" ? request.requestId : undefined);
+  const now = useRequestNow(run.state === "refused" ? request.requestId : undefined);
   const confirm = () => {
     if (locked || run.state === "sending") return;
     if (run.state === "error") setLost(true);

@@ -387,7 +387,10 @@ const MUTANTS = [
   ["#922 the delete's 412 is not said", "src/portal/DeleteNamespace.tsx", `{submit.state === "refused" && (outdated(submit)`, `{submit.state === "refused" && !outdated(submit) && (outdated(submit)`, "portal", "150-G1"],
   ["#922 a namespace that a request took is offered a delete again", "src/portal/DeleteNamespace.tsx", `useEffect(() => { if (held) reread(); }, [held]);`, ``, "portal", "150-G2"],
   ["#922 a refusal after a lost answer reads as not done", "src/portal/RequestActions.tsx", `if (run.state === "error") setLost(true);`, ``, "portal", "150-H"],
-  ["#922 a refusal does not say the request's state now", "src/portal/RequestActions.tsx", `const now = useRequest(run.state === "refused" ? request.requestId : undefined);`, `const now = useRequest(undefined);`, "portal", "150-H"],
+  ["#922 a refusal does not say the request's state now", "src/portal/RequestActions.tsx", `const now = useRequestNow(run.state === "refused" ? request.requestId : undefined);`, `const now = useRequestNow(undefined);`, "portal", "150-H"],
+  ["#922 the state under a refusal is the cache's, from before the call", "src/api/hooks.ts", `queryKey: ["request", requestId, "now"],`, `queryKey: ["request", requestId],`, "portal", "150-N"],
+  ["#922 a dialog opened again sends the write in flight a second time", "src/api/hooks.ts", `  if (running) return running as Promise<T>;\n`, ``, "portal", "150-I"],
+  ["#922 a delete the API refused is offered again in its dialog", "src/portal/DeleteNamespace.tsx", `{!done && !refused && <Button variant="danger"`, `{!done && <Button variant="danger"`, "portal", "150-J"],
   ["#922 an action's permission is typed in the portal", "src/portal/actions.ts", `cancel: { label: "Cancel", permission: PERMISSION["POST /api/v1/requests/{request_id}:cancel"],`, `cancel: { label: "Cancel", permission: "requests:cancel",`, "actions", "150-K"],
 ];
 

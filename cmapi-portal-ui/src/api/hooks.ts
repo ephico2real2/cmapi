@@ -126,6 +126,21 @@ function useOneAtATime<A, T>(run: (args: A) => Promise<T>): (args: A) => Promise
   return (args) => inFlight.current ?? (inFlight.current = run(args).finally(() => { inFlight.current = null; }));
 }
 
+/**
+ * One write in flight for each target, across the dialogs that send it. useOneAtATime holds one hook; a dialog closed while
+ * its call is in flight unmounts its hook, and the same write confirmed from the dialog opened again must wait for that
+ * answer instead of sending the write a second time: :cancel, :retry, :revert and prune:confirm take no Idempotency-Key, and a
+ * delete from another dialog carries another key, so the API could not tell the second call from a new one.
+ */
+const writesInFlight = new Map<string, Promise<unknown>>();
+function oneInFlight<T>(target: string, send: () => Promise<T>): Promise<T> {
+  const running = writesInFlight.get(target);
+  if (running) return running as Promise<T>;
+  const call = send().finally(() => writesInFlight.delete(target));
+  writesInFlight.set(target, call);
+  return call;
+}
+
 /** GET /api/v1/me: who the caller is and what the roles permit. The portal takes each permission from here. */
 export function useMe(): Result<Me> & { reload: () => void } {
   const api = useApi();
@@ -272,14 +287,32 @@ export function useRequest(requestId: string | undefined): Result<ChangeRequest>
   const query = useQuery({
     queryKey: ["request", requestId],
     enabled: requestId !== undefined,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET("/api/v1/requests/{request_id}", { params: { path: { request_id: requestId! } }, signal });
-      if (!data) throw problemOf(response, error);
-      return data;
-    },
+    queryFn: ({ signal }) => readRequest(api, requestId!, signal),
     refetchInterval: (q) => (q.state.data && OPEN_STATES.has(q.state.data.status) ? FOLLOW_MS : false)
   });
   return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+async function readRequest(api: Api, requestId: string, signal: AbortSignal): Promise<ChangeRequest> {
+  const { data, error, response } = await api.GET("/api/v1/requests/{request_id}", { params: { path: { request_id: requestId } }, signal });
+  if (!data) throw problemOf(response, error);
+  return data;
+}
+
+/**
+ * GET /api/v1/requests/{request_id} once, from the moment the view asks (`requestId` set): the state after an answer. Its
+ * own query, kept by no one after the view (gcTime 0), so it never shows the request as the cache held it before the
+ * answer: useRequest's cached read is from before the call until its read again ends.
+ */
+export function useRequestNow(requestId: string | undefined): Result<ChangeRequest> {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["request", requestId, "now"],
+    enabled: requestId !== undefined,
+    gcTime: 0,
+    queryFn: ({ signal }) => readRequest(api, requestId!, signal)
+  });
+  return resultOf(query);
 }
 
 /** GET /api/v1/requests/{request_id}/events: every state change, oldest first. The Workflow tab's steps. */
@@ -827,15 +860,16 @@ export function useRequestAction(): Outcome<ChangeRequest> & { run: (action: Req
   const api = useApi();
   const client = useQueryClient();
   const mutation = useMutation({
-    mutationFn: async ({ action, r }: { action: RequestAction; r: Pick<ChangeRequest, "requestId" | "namespace" | "clusterId"> }) => {
-      const path = { params: { path: { request_id: r.requestId } } };
-      const { data, error, response } = action === "cancel" ? await api.POST("/api/v1/requests/{request_id}:cancel", path)
-        : action === "retry" ? await api.POST("/api/v1/requests/{request_id}:retry", path)
-        : action === "revert" ? await api.POST("/api/v1/requests/{request_id}:revert", path)
-        : await api.POST("/api/v1/admin/prune:confirm", { body: { namespace: r.namespace, clusterId: r.clusterId } });
-      if (!data) throw problemOf(response, error);
-      return data;
-    },
+    mutationFn: ({ action, r }: { action: RequestAction; r: Pick<ChangeRequest, "requestId" | "namespace" | "clusterId"> }) =>
+      oneInFlight(`${action} ${r.requestId}`, async () => {
+        const path = { params: { path: { request_id: r.requestId } } };
+        const { data, error, response } = action === "cancel" ? await api.POST("/api/v1/requests/{request_id}:cancel", path)
+          : action === "retry" ? await api.POST("/api/v1/requests/{request_id}:retry", path)
+          : action === "revert" ? await api.POST("/api/v1/requests/{request_id}:revert", path)
+          : await api.POST("/api/v1/admin/prune:confirm", { body: { namespace: r.namespace, clusterId: r.clusterId } });
+        if (!data) throw problemOf(response, error);
+        return data;
+      }),
     onSettled: (_, __, { r }) => {
       // A refusal says the request moved on too: read it again either way.
       void client.invalidateQueries({ queryKey: ["requests"] });
@@ -889,14 +923,15 @@ export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target
   const api = useApi();
   const client = useQueryClient();
   const mutation = useMutation({
-    mutationFn: async ({ target, key }: { target: PlannedDelete; key: string }) => {
-      const { clusterId, ns, etag } = target;
-      const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
-        params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }
-      });
-      if (!data) throw problemOf(response, error);
-      return data as ChangeRequest;
-    },
+    mutationFn: ({ target, key }: { target: PlannedDelete; key: string }) =>
+      oneInFlight(`delete ${target.clusterId}/${target.ns}`, async () => {
+        const { clusterId, ns, etag } = target;
+        const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
+          params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }
+        });
+        if (!data) throw problemOf(response, error);
+        return data as ChangeRequest;
+      }),
     // Read again when shown next, not now: the card keeps its answer on the page, as the mockup's does.
     onSuccess: (_, { target }) => {
       void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
