@@ -21,7 +21,9 @@ from cmapi.core.identity.claims import Identity
 _VIEW = {"clusters:read", "objects:read", "capacity:read", "requests:read"}
 # namespaces:create is asking for a new namespace; namespaces:write is changing or deleting one.
 _ONBOARD = _VIEW | {"namespaces:create", "requests:cancel"}
-_REQUEST = _ONBOARD | {"namespaces:write", "quotas:write", "serviceaccounts:write", "grants:write"}
+# serviceaccounts:token issues a token for a ServiceAccount cmapi manages (sa-tokens, #24): its own permission, so an instance
+# can give or take it apart from requesting ServiceAccounts in authz-roles.yaml.
+_REQUEST = _ONBOARD | {"namespaces:write", "quotas:write", "serviceaccounts:write", "grants:write", "serviceaccounts:token"}
 # namespaces:protect is what makes an operator (#366): setting and removing the operator-only labels and annotations of
 # metadata-keys.yaml (cmapi.net/protected), cancelling another person's request and reading employee IDs.
 OPERATOR_PERMISSION = "namespaces:protect"

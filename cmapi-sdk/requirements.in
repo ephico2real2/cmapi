@@ -1,0 +1,5 @@
+# The SDK generator's set (#28): what cmapi-sdk/generate.py runs on. Locked with hashes by cmapi/lock.sh into requirements.txt.
+# openapi-python-client is the generator docs/02 names ("Generated CLI and SDK": "openapi-python-client from /openapi.json");
+# setuptools builds the wheel with no build isolation, so the build reads nothing that is not in the lock.
+openapi-python-client==0.30.0
+setuptools==84.2.1

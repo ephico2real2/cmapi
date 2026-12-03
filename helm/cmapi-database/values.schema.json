@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "cmapi-database values",
+  "type": "object",
+  "required": ["database"],
+  "definitions": {
+    "name": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"}
+  },
+  "properties": {
+    "database": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "instances", "imageName", "storage", "resources", "parameters", "backup", "recovery"],
+      "properties": {
+        "name": {"$ref": "#/definitions/name"},
+        "instances": {"type": "integer", "minimum": 1},
+        "imageName": {"type": "string", "pattern": "^[^@\\s]+@sha256:[0-9a-f]{64}$"},
+        "storage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["size"],
+          "properties": {"size": {"type": "string"}, "storageClass": {"type": "string"}}
+        },
+        "resources": {"type": "object"},
+        "parameters": {"type": "object", "additionalProperties": {"type": ["string", "number"]}},
+        "backup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "objectStore", "retentionPolicy", "schedule", "immediate", "serverName"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "objectStore": {"type": "object"},
+            "retentionPolicy": {"type": "string", "pattern": "^[1-9][0-9]*[dwm]$"},
+            "schedule": {"type": "string", "pattern": "^\\S+( \\S+){5}$"},
+            "immediate": {"type": "boolean"},
+            "serverName": {"anyOf": [{"const": ""}, {"$ref": "#/definitions/name"}]}
+          }
+        },
+        "recovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled", "objectStore", "sourceServerName", "recoveryTarget"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "objectStore": {"type": "string"},
+            "sourceServerName": {"type": "string"},
+            "recoveryTarget": {"type": "object"}
+          }
+        }
+      }
+    }
+  }
+}

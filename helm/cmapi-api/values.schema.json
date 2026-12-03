@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft-07/schema#",
+  "title": "cmapi-api values",
+  "type": "object",
+  "required": ["images", "config", "importsNamespace", "api", "migrate", "monitoring"],
+  "definitions": {
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"type": "object", "required": ["cpu", "memory"]},
+        "limits": {"type": "object", "required": ["cpu", "memory"]}
+      }
+    }
+  },
+  "properties": {
+    "images": {
+      "type": "object",
+      "required": ["cmapi"],
+      "properties": {"cmapi": {"type": "string"}}
+    },
+    "config": {"type": "object"},
+    "importsNamespace": {"type": "string", "pattern": "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$"},
+    "api": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["replicas", "resources", "podDisruptionBudget"],
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1},
+        "resources": {"$ref": "#/definitions/resources"},
+        "podDisruptionBudget": {"type": "object", "additionalProperties": false, "properties": {"enabled": {"type": "boolean"}}}
+      }
+    },
+    "migrate": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {"resources": {"$ref": "#/definitions/resources"}}
+    },
+    "monitoring": {"type": "object", "properties": {"enabled": {"type": "boolean"}}}
+  }
+}

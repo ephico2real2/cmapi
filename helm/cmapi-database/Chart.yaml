@@ -1,0 +1,11 @@
+apiVersion: v2
+name: cmapi-database
+description: >-
+  The PostgreSQL of one cmapi instance: CloudNativePG Cluster cmapi-db and, with backup.enabled, its WAL archive and daily base
+  backup through the Barman Cloud Plugin, or, with recovery.enabled, the same Cluster restored from that archive. Omit this chart
+  for an existing PostgreSQL (docs/12-existing-postgresql.md).
+type: application
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/ephico2real2/cmapi
+sources: [https://github.com/ephico2real2/cmapi/tree/main/deploy/manifests/components/database-cnpg]

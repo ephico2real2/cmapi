@@ -1,0 +1,10 @@
+apiVersion: v2
+name: cmapi-api
+description: >-
+  The cmapi API: its ServiceAccount, the Service cmapi-api, the headless Service cmapi-api-pods that the front door balances
+  over, and the Deployment (migrations as an initContainer). Needs cmapi-instance, installed first with the same values file.
+type: application
+version: 0.1.0
+appVersion: "0.2.0"
+home: https://github.com/ephico2real2/cmapi
+sources: [https://github.com/ephico2real2/cmapi/tree/main/deploy/manifests/components/cmapi]

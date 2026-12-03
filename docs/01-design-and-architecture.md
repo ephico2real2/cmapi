@@ -21,7 +21,7 @@ This document is the entry point and the current source of truth. The [v2 design
 1. **Git is the write path.** API request → plan → approval → PR to cluster-configs → Argo CD on each cluster. Every change has a diff, an approver of record and a revert.
 2. **Reads are live.** Cluster state is read through a read-only cmapi-reader ServiceAccount on each cluster, from a watch cache, never from a copy in the database.
 3. **PostgreSQL holds history, not state.** It stores change requests, approvals, audit, capacity snapshots and usage verdicts. It is never replayed to rebuild a cluster.
-4. **Cluster credentials are read-only.** A cluster is imported by a separate baseline process. The imported token reads; its one write is issuing ServiceAccount tokens in namespaces cmapi manages.
+4. **Cluster credentials are read-only.** A cluster is imported by a separate baseline process. The imported reader token only reads. The one write, issuing ServiceAccount tokens in namespaces cmapi manages, belongs to a separate issuer identity with its own import (#24).
 5. **Policy is checked once, in three places.** The same Kyverno bundle runs at plan time in cmapi, in CI on the PR, and at admission on the cluster.
 6. **Optional parts stay optional.** Argo Workflows, Argo Events, Tekton, Argo CD Notifications and Kafka each improve cmapi when present. cmapi works without any of them.
 7. **Capacity is measured ahead of time.** Placement reads cluster capacity snapshots stored every capacity.snapshotInterval (30 minutes by default). Namespace usage is read live from Thanos only for a quota change on an existing namespace, a scoped usage read, and the daily off-peak sweep.
@@ -38,7 +38,7 @@ These decisions are settled. Every section below honours them.
 | ServiceAccount access | The only access cmapi grants: ServiceAccounts, their RoleBindings and SCC grants. |
 | SA token guardrails | Deferred. Requirement 11 is out of scope for now. |
 | Authentication | Keycloak OIDC with read-only LDAP federation. One realm, ephico2real. |
-| Cluster credentials | Created on every cluster by a separate baseline process and imported automatically. Read-only, except issuing ServiceAccount tokens in managed namespaces. |
+| Cluster credentials | Created on every cluster by a separate baseline process and imported automatically. The reader's is read-only; the token issuer's only issues ServiceAccount tokens in managed namespaces (#24). |
 | Writes | Only through Git. The one direct call is ServiceAccount token issuance (sa-tokens). |
 | Argo Workflows and Events | Optional. cmapi works with or without them, and with or without Tekton, Kafka and Argo CD Notifications. |
 | Thanos on onboarding | Never queried while creating a namespace or setting its first quota. Placement uses stored snapshots. |
@@ -387,7 +387,7 @@ cmapi never logs in to a cluster. The cluster-baseline process creates the cmapi
 
 **Why a separate namespace.** The baseline writer needs create and update on Secrets there. In cmapi's own namespace that grant would expose cmapi's Git and database credentials. cmapi itself has only get, list and watch on cmapi-imports.
 
-**Read-only by design.** The imported token can read namespaces, nodes, quotas, RBAC, SCCs, users, groups, GroupSyncs, Argo CD Applications and Thanos. It changes nothing on the cluster, with one exception below. Writes reach a cluster only through a merged PR and that cluster's Argo CD, and validation runs offline with the Kyverno CLI and kubeconform. The exception is create on serviceaccounts/token for the sa-tokens plugin, granted by a cmapi-token-issuer RoleBinding that Git renders only into namespaces cmapi manages.
+**Read-only by design.** The imported token can read namespaces, nodes, quotas, RBAC, SCCs, users, groups, GroupSyncs, Argo CD Applications and Thanos. It changes nothing on the cluster, with one exception below. Writes reach a cluster only through a merged PR and that cluster's Argo CD, and validation runs offline with the Kyverno CLI and kubeconform. The exception is create on serviceaccounts/token for the sa-tokens plugin, held by a separate identity, the token issuer `cmapi-system/cmapi-issuer`, through a `cmapi-issuer` RoleBinding that Git renders only into namespaces cmapi manages; its token reaches the hub as a second import Secret per cluster (docs/02, "The token issuer", #24). The reserved `cmapi-token-issuer` ClusterRole, which older folders bind to the reader, stays empty.
 
 **Tokens.** TokenRequest tokens live 7 days and are rewritten at 80% of their life by the one writer. cmapi re-reads the token on every client build and alerts at 90% without a replacement.
 
@@ -819,12 +819,13 @@ Everything an instance runs sits on its zone's hub; the table shows one instance
 | Hub | cmapi | Deployment cmapi-capacity | 2 replicas, ClusterIP only, NetworkPolicy, service-CA TLS, PDB |
 | Hub | cmapi | Secrets | Git host credentials (GitHub App or deploy key), database credentials, events HMAC |
 | Hub | cmapi | ConfigMaps | clusters.yaml, approval-rules.yaml, authz-roles.yaml, placement.yaml, capacity.yaml, integrations.yaml, adoption.yaml |
-| Hub | cmapi-imports | Secrets, one per cluster | Written only by the baseline; cmapi has get, list, watch |
+| Hub | cmapi-imports | Secrets: the reader's import and the token issuer's import of each cluster (#24) | Written only by the baseline; cmapi has get, list, watch, and the worker patches a token at renewal |
 | Hub | cmapi-sso | Keycloak (2 instances, Operator) | Route sso.ephico2real.com; external PostgreSQL; shared by all instances |
 | Hub | — | PostgreSQL | Schemas cmapi and capacity; the API role reads capacity but cannot write it |
 | Each cluster | cmapi-system | ServiceAccount cmapi-reader | ClusterRole cmapi-reader, and in openshift-monitoring the Role cluster-monitoring-metrics-api, get on the thanos-querier Route and the grant check, from the baseline |
+| Each cluster | cmapi-system | ServiceAccount cmapi-issuer | ClusterRole cmapi-issuer (create serviceaccounts/token), bound only in managed namespaces by their rendered RoleBinding, and the Role cmapi-issuer-renew for its own token, from the baseline (#24) |
 | Each cluster | Argo CD's namespace | Root Application | Watches only clusters/\<clusterId>; policies/ pinned to a bundle tag |
-| Each cluster | managed namespaces | Namespace, quota, LimitRange, SAs, RoleBindings, cmapi-token-issuer RoleBinding | Rendered by cmapi into Git, applied by Argo CD |
+| Each cluster | managed namespaces | Namespace, quota, LimitRange, SAs, RoleBindings, cmapi-issuer RoleBinding | Rendered by cmapi into Git, applied by Argo CD |
 | Git host | — | cluster-configs | Only the cmapi bot merges under clusters/; branch protection requires CI and the cmapi check (approved request ID, plan hash) |
 | Hub | cmapi | ServiceMonitors (api, worker, capacity), PrometheusRule, PersesDashboards and a PersesDatasource | Needs user workload monitoring and the Cluster Observability Operator; GrafanaDashboards instead or as well when dashboards.provider says so |
 

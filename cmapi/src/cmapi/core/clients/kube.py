@@ -255,7 +255,7 @@ class KubeClient:
             CLUSTER_CALLS.labels(self.cluster_id, "ok" if r.status_code < 400 else str(r.status_code)).inc()
             return r
         # Raising outside the handler also keeps the raw diagnostic out of __context__.
-        raise ClusterUnreachable("reader TokenRequest transport failed")
+        raise ClusterUnreachable("TokenRequest transport failed")
 
     def _object(self, r: httpx.Response, path: str, *, sensitive: bool = False) -> dict[str, Any]:
         """`json_object` with this client's redaction; a sensitive answer's error names no text of the server's."""
@@ -286,14 +286,45 @@ class KubeClient:
         version = self._object(r, "/version").get("gitVersion")
         return version if isinstance(version, str) and version else "?"
 
-    def request_reader_token(self, duration: int) -> tuple[str, str]:
-        path = "/api/v1/namespaces/cmapi-system/serviceaccounts/cmapi-reader/token"
-        r = self._request("POST", path, sensitive=True, json={"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest",
-                                              "spec": {"expirationSeconds": duration}})
+    def request_token(self, namespace: str, name: str, expiration_seconds: int,
+                      audiences: list[str] | None = None) -> IssuedToken:
+        """A TokenRequest (authentication.k8s.io/v1) for the ServiceAccount `namespace/name`, with this client's identity: the
+        reader's or the issuer's renewal of its own import (jobs/token_renew.py), or the issuer's for a workload's
+        ServiceAccount (plugins/sa_tokens). No `audiences`: the field is left out, and the API server issues for its own
+        audiences ("Default unset spec audiences to API server audiences", registry/core/serviceaccount/storage/token.go).
+
+        Both the request and the answer carry a credential (this client's and the new one), so every error here names the
+        status and the path only, never a text of the server's: a proxy can echo either. A 404 that is the API server's
+        NotFound of this ServiceAccount is ServiceAccountMissing; any other refusal is KubeError."""
+        path = f"/api/v1/namespaces/{quote(namespace, safe='')}/serviceaccounts/{quote(name, safe='')}/token"
+        spec: dict[str, Any] = {"expirationSeconds": expiration_seconds}
+        if audiences:
+            spec["audiences"] = list(audiences)
+        r = self._request("POST", path, sensitive=True,
+                          json={"apiVersion": "authentication.k8s.io/v1", "kind": "TokenRequest", "spec": spec})
+        if r.status_code == 404 and self._names_missing(r, path, "serviceaccounts", name):
+            raise ServiceAccountMissing(path)
         if not r.is_success:
-            raise KubeError(r.status_code, path, "reader TokenRequest failed")
+            raise KubeError(r.status_code, path, "TokenRequest failed")
         body = self._object(r, path, sensitive=True)
-        return self._text(body, r, path, "status", "token"), self._text(body, r, path, "status", "expirationTimestamp")
+        spec_out = body.get("spec")
+        issued_for = spec_out.get("audiences") if isinstance(spec_out, Mapping) else None
+        if not (isinstance(issued_for, list) and all(isinstance(a, str) and a for a in issued_for)):
+            issued_for = None
+        return IssuedToken(self._text(body, r, path, "status", "token"),
+                           self._text(body, r, path, "status", "expirationTimestamp"), issued_for)
+
+    @staticmethod
+    def _names_missing(r: httpx.Response, path: str, resource: str, name: str) -> bool:
+        """Whether a 404 is the API server's own NotFound of `resource` `name`: a proxy or a missing API route also answers 404
+        (as get_object reads it). The body is read for these fields only, and an error names none of its text."""
+        try:
+            status = r.json()
+        except (ValueError, RecursionError):
+            return False
+        details = status.get("details") if isinstance(status, Mapping) else None
+        return (isinstance(details, Mapping) and status.get("kind") == "Status" and status.get("reason") == "NotFound"
+                and details.get("kind") == resource and details.get("name") == name)
 
     def whoami(self) -> str:
         """OpenShift's users/~ names the identity; on plain Kubernetes a SelfSubjectReview does."""
@@ -441,6 +472,23 @@ class KubeError(RuntimeError):
     def __init__(self, status: int, path: str, body: str):
         super().__init__(f"{status} on {path}: {body[:300]}")
         self.status, self.path = status, path
+
+
+class ServiceAccountMissing(KubeError):
+    """The API server's NotFound of the ServiceAccount a TokenRequest names (KubeClient.request_token)."""
+
+    def __init__(self, path: str):
+        super().__init__(404, path, "ServiceAccount not found")
+
+
+@dataclass(frozen=True)
+class IssuedToken:
+    """The answer of a TokenRequest: the token, its `status.expirationTimestamp` as the API server wrote it, and the
+    `spec.audiences` it was issued for (the API server echoes the spec it defaulted; None when the answer has no list of
+    names). `repr` leaves the token out, so no log or traceback that prints the value shows it."""
+    token: str = field(repr=False)
+    expires_at: str
+    audiences: list[str] | None
 
 
 @dataclass
