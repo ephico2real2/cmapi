@@ -11,6 +11,8 @@ config: {}
 importsNamespace: cmapi-imports
 
 api:
+  # Optional Secret containing one Argo CD webhook token per cluster ID.
+  argocdWebhookSecretName: cmapi-argocd-webhook
   replicas: 1
   resources:
     requests: {cpu: 100m, memory: 160Mi}

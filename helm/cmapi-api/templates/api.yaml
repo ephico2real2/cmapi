@@ -135,6 +135,8 @@ spec:
             # worker polls.
             - name: CMAPI_GIT_WEBHOOK_SECRET
               valueFrom: {secretKeyRef: {name: cmapi-git-webhook, key: secret, optional: true}}
+            - name: CMAPI_ARGOCD_WEBHOOK_TOKENS_DIR
+              value: /etc/cmapi/argocd-webhook
             - name: CMAPI_CA_BUNDLE
               value: /etc/cmapi/ca/ca-bundle.crt
             - name: REQUESTS_CA_BUNDLE
@@ -173,6 +175,7 @@ spec:
             - {name: trust, mountPath: /etc/cmapi/ca, readOnly: true}
             - {name: trusted-ca-injected, mountPath: /etc/cmapi/trusted-ca/injected, readOnly: true}
             - {name: trusted-ca-operator, mountPath: /etc/cmapi/trusted-ca/operator, readOnly: true}
+            - {name: argocd-webhook, mountPath: /etc/cmapi/argocd-webhook, readOnly: true}
       volumes:
         - name: config
           configMap: {name: cmapi-config}
@@ -180,6 +183,8 @@ spec:
         # where an operator made it (docs/18, "Cluster trust").
         - name: trusted-ca-injected
           configMap: {name: cmapi-trusted-ca, optional: true}
+        - name: argocd-webhook
+          secret: {secretName: {{ .Values.api.argocdWebhookSecretName | quote }}, optional: true}
         - name: trusted-ca-operator
           configMap: {name: cmapi-cluster-ca, optional: true, items: [{key: ca-bundle.crt, path: ca-bundle.crt}]}
         - name: trust
