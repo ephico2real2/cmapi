@@ -27,7 +27,8 @@ from cmapi.capacity.advice import RecommendationRepo                      # noqa
 from cmapi.capacity.usage import PromUsage                                # noqa: E402
 from cmapi.capacity.verdicts import AnalysisSettings                      # noqa: E402
 from cmapi.core.db.models import ChangeRequestRow, RecommendationRow      # noqa: E402
-from cmapi.core.db.repo import RequestRepo, utcnow                        # noqa: E402
+from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow                # noqa: E402
+from cmapi.worker import Worker                                           # noqa: E402
 from test_capacity_analysis_27_29 import WASTEFUL, sweep_now              # noqa: E402
 from test_flow import NS, OLA, auth, run_jobs                             # noqa: E402
 from test_usage_verdicts_310 import relist                                # noqa: E402
@@ -139,3 +140,46 @@ def test_a_refused_apply_keeps_the_decreases_the_run_opened_before_it(world):
     with ctx.db.session() as s:
         assert s.get(RecommendationRow, recos[FIRST]).state == "applied"
         assert s.get(RecommendationRow, recos[SECOND]).state == "open"
+
+
+def test_the_loop_commits_each_recommendation_while_its_job_stays_fenced(world, monkeypatch):
+    """Through the worker: the first decrease is committed before the second's Git read, and the capacity_weekly row stays
+    locked by the fence (jobs/capacity_weekly.py), so no other worker can claim the job (JobRepo.claim, SKIP LOCKED)."""
+    two_recommendations(world)
+    ctx = world[1]
+    with ctx.db.session() as s:
+        s.execute(text("update jobs set done_at = now() where done_at is null"))
+        JobRepo(s).enqueue("capacity_weekly")
+    real, seen = ctx.pipeline.read_folder, {}
+
+    def read_folder(cluster_id, ns):
+        if ns == SECOND:
+            with ctx.db.session() as other:
+                seen["claimable"] = other.execute(text(
+                    "SELECT job_id FROM jobs WHERE kind = 'capacity_weekly' AND done_at IS NULL FOR UPDATE SKIP LOCKED")).all()
+                seen["first"] = other.scalar(text(
+                    "SELECT count(*) FROM change_requests WHERE reason = 'rightsizing' AND namespace = :n"), {"n": FIRST})
+        return real(cluster_id, ns)
+
+    monkeypatch.setattr(ctx.pipeline, "read_folder", read_folder)
+    assert Worker(ctx, "w1").run_one()
+    assert seen == {"claimable": [], "first": 1}, seen
+    assert rightsizing_requests(ctx) == [FIRST, SECOND]
+
+
+def test_a_refused_first_apply_leaves_the_later_recommendations_usable(world):
+    """Session.rollback() expires every instance; the rows read before it load again, and the next decrease is opened."""
+    client, ctx, git, kube, validator, keys = world
+    recos = two_recommendations(world)
+    one = f"/api/v1/clusters/CRC/namespaces/{FIRST}"
+    etag = client.get(one, headers=auth(keys, "ola", **OLA)).json()["etag"]
+    held = client.patch(one, json={"labels": {"cmapi.net/cost-center": "cc-4411"}},
+                        headers={**auth(keys, "ola", **OLA), "If-Match": etag})
+    assert held.status_code == 202, held.text
+    with ctx.db.session() as s:
+        counts = rightsizing.loop(ctx, s)
+    assert (counts["applied"], counts["failed"]) == (1, 1), counts
+    assert rightsizing_requests(ctx) == [SECOND]
+    with ctx.db.session() as s:
+        assert s.get(RecommendationRow, recos[FIRST]).state == "open"
+        assert s.get(RecommendationRow, recos[SECOND]).state == "applied"
