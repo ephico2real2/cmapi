@@ -9,8 +9,9 @@
 //   3. Each edit goes into the draft (withValue), a merge patch over Git; checkDraft checks it as it is typed, by the API's rules.
 //   4. Check (dry run): the form's own problems first; then PATCH .../metadata?dryRun=true with If-Match (usePatchPlan). The
 //      change is labels and annotations only, so it goes to the metadata sub-resource, whose request names the metadata
-//      plugin that approval-rules.yaml can match (team-metadata, #930). The plan's metadataDiff and approval replace the
-//      change box's estimate (changeLines).
+//      plugin that approval-rules.yaml can match (team-metadata, #930). Where plugins.yaml turns the metadata plugin off
+//      (not enabled, or its writes stopped in the namespace's environment), it goes to the namespace PATCH instead, which
+//      takes the same body. The plan's metadataDiff and approval replace the change box's estimate (changeLines).
 //   5. Submit: the plan on the page, with its If-Match and one Idempotency-Key (useSubmitPatch). A 202 shows the request and
 //      reads the namespace again, so the strip says Pending.
 //   6. A 412 reads the namespace again; rebase puts the draft on the new Git and asks about each key that both sides changed.
@@ -27,7 +28,7 @@ import { LockIcon } from "@patternfly/react-icons";
 import { Table, Tbody, Td, Th, Thead, Tr } from "@patternfly/react-table";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { useClusters, useMe, useMetadataKeys, useNamespace, usePatchPlan, useSubmitPatch } from "../api/hooks";
+import { useClusters, useMe, useMetadataKeys, useNamespace, usePatchPlan, usePlugins, useSubmitPatch } from "../api/hooks";
 import type { ChangeRequest, Cluster, Me, MetadataPatch, NamespaceView, PlannedChange } from "../api/hooks";
 import { ApiProblem } from "../api/problem";
 import { PERMISSION } from "../api/permissions.generated";
@@ -51,6 +52,7 @@ import type { TabProps } from "./route";
 // The change is the PATCH of the namespace's metadata (#930), so its permission is that route's.
 const PATCH_METADATA = PERMISSION["PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata"];
 const ADOPT_NAMESPACE = PERMISSION["POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt"];
+const READ_PLUGINS = PERMISSION["GET /api/v1/admin/plugins"];
 /** How long the change waits after the last keystroke before it checks the fields, as the New namespace form (#336, D7). */
 const CHECK_AFTER_MS = 150;
 const NO_ROWS: Record<Kind, ExtraRow[]> = { label: [], annotation: [] };
@@ -209,6 +211,9 @@ function Line({ line, source }: { line: ChangeLine; source?: string }) {
 function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns: string; form: MetaForm; me: Me; open: TabProps["open"] }) {
   const view = useNamespace(cluster.clusterId, ns);
   const data = view.state === "ok" ? view.data : null;
+  // The plugins are read only by a person who may read them: no call that the page would only answer 403 to.
+  const asksPlugins = me.access.permissions.includes(READ_PLUGINS);
+  const plugins = usePlugins(asksPlugins);
   // The Git that the draft was made against, and its ETag: the If-Match of the change.
   const [base, setBase] = useState<{ etag: string; git: Maps } | null>(null);
   const [draft, setDraft] = useState<Draft>({});
@@ -259,6 +264,15 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
 
   const git = base?.git ?? mapsOf(data?.git), live = mapsOf(data);
   const env = cluster.environment;
+  // plugins.yaml can leave the metadata plugin out of `enabled` (.../metadata has no route) or stop its writes in an
+  // environment (422 plugin-disabled), and the namespace PATCH still takes labels and annotations there (core/plugins.py). The
+  // change then goes to the namespace PATCH, as before #930, so the tab stays the labels editor: its request names the
+  // namespaces plugin, and team-metadata, which matches the metadata plugin only, has nothing to approve on that instance. A
+  // caller who cannot read the plugins, or whose read failed, sends the change to .../metadata, and the API decides.
+  const metadataPlugin = plugins.state === "ok" ? plugins.data.items.find((p) => p.name === "metadata") : undefined;
+  const metadataOff = plugins.state === "ok" && !(metadataPlugin?.enabled && !metadataPlugin.disabledEnvironments.includes(env));
+  // Not read yet: the route of the change is not known, so the form waits with the namespace's own read.
+  const pluginsPending = asksPlugins && plugins.state === "loading";
   const canChange = grantsIn(me.access, PATCH_METADATA, env) && data?.git != null;
   // namespaces:protect in this environment, as the Quotas tab's protection control decides it (#366): design section 3, row 4.
   const operator = canChange && operatorIn(me, env);
@@ -303,7 +317,7 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
   if (view.state === "error") {
     return <Alert variant="danger" isInline title="The namespace did not load." actionLinks={<AlertActionLink onClick={view.reload}>Try again</AlertActionLink>}>{view.cause}</Alert>;
   }
-  if (!data || !rows || base === null) return <Stack hasGutter><span role="status">Loading the namespace…</span><Skeleton /><Skeleton /></Stack>;
+  if (!data || !rows || base === null || pluginsPending) return <Stack hasGutter><span role="status">Loading the namespace…</span><Skeleton /><Skeleton /></Stack>;
 
   const errors = result?.rows ?? {};
   // A refusal's items on the fields they name (errorsByField), the others in the status list.
@@ -378,7 +392,10 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
     setNotSent(null);
     // Check on a checked change asks cmapi again: Git, the lock or the capacity can have moved.
     if (planIsOfForm) plan.reload();
-    else setPlanned({ change: { clusterId: cluster.clusterId, ns, etag: base.etag, target: "metadata", body }, draft: draftText });
+    else {
+      const where = { clusterId: cluster.clusterId, ns, etag: base.etag };
+      setPlanned({ change: metadataOff ? { ...where, body } : { ...where, target: "metadata", body }, draft: draftText });
+    }
   };
   /** Step 5: only the plan on the page, of the change as it is now. */
   const onSubmit = (e: FormEvent) => {

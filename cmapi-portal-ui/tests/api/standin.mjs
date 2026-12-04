@@ -1493,7 +1493,9 @@ export function apiHandler({ issuer, portalOrigin }) {
     }
     // PATCH .../metadata (plugins/metadata, patch_metadata, #930): the namespace PATCH with labels and annotations only, whose
     // request names the metadata plugin. The same handler answers both routes; where they differ, `viaMetadata` says so.
-    const metaPath = req.method === "PATCH" ? /^\/api\/v1\/clusters\/([^/]+)\/namespaces\/([^/:]+)\/metadata$/.exec(url.pathname) : null;
+    // core/plugins.py: a plugin that plugins.yaml does not enable has no route (state.plugins, as GET /api/v1/admin/plugins gives it).
+    const metadataPlugin = state.plugins.items.find((p) => p.name === "metadata");
+    const metaPath = req.method === "PATCH" && metadataPlugin?.enabled ? /^\/api\/v1\/clusters\/([^/]+)\/namespaces\/([^/:]+)\/metadata$/.exec(url.pathname) : null;
     const changed = req.method === "PATCH" ? record ?? (metaPath && state.namespaces.find((r) => r.clusterId === metaPath[1] && r.name === metaPath[2])) : null;
     if (changed) {
       // router.py update_namespace (or metadata's patch_metadata), then pipeline.py _plan_namespace, in their order.
@@ -1521,6 +1523,12 @@ export function apiHandler({ issuer, portalOrigin }) {
       }
       const scope = ROLE_ENVIRONMENTS[user.role];
       if (scope && !scope.includes(changed.env)) return problem(res, refuse(403, "environment-forbidden", `Your roles do not cover ${changed.env}`), cors);
+      // pipeline.py check_plugin_offered, after the role and before Git is read: an override stops the metadata plugin's writes
+      // in an environment, its dry runs too, and not the namespace PATCH, which is the namespaces plugin's.
+      if (viaMetadata && metadataPlugin.disabledEnvironments.includes(changed.env)) {
+        return problem(res, { ...refuse(422, "plugin-disabled", `The metadata plugin takes no writes in ${changed.env} on the nonprod instance: plugins.yaml disables it there`),
+          plugin: "metadata", environment: changed.env }, cors);
+      }
       const etag = recordEtag(changed);
       if (preconditionMissing(call.ifMatch)) return problem(res, SAMPLES.problems["precondition-required"].response.body, cors);
       if (call.ifMatch.replace(/^"|"$/g, "") !== etag) return problem(res, { ...SAMPLES.problems["precondition-failed"].response.body, etag }, cors);
@@ -1544,10 +1552,12 @@ export function apiHandler({ issuer, portalOrigin }) {
         return prop["x-cmapi-edit"]?.sensitive && (change.before !== null || !prop["x-cmapi-operator-only"]);
       }));
       // approvals.py _matches and _auto: the reference rule team-metadata covers a request of the metadata plugin whose changed
-      // keys are all team keys (allowOther), when no rule added an approver and the plan has no finding (warnings).
+      // keys are all team keys (allowOther), when no rule added an approver, the plan has no finding (warnings) and, as the
+      // metadata plugin is one of CAPACITY_PLUGINS, its capacity check says "fits" on fresh data.
       const teamOnly = MAPS.every(([kind, map]) => Object.keys(metadataDiff[map]).every((key) => keyClass(state.metadataKeys, kind, key) === "team"));
+      const fits = state.planUpdate.capacity?.status === "fits" && state.planUpdate.capacity.fresh === true;
       const approval = sensitive ? UNPROTECT_APPROVAL
-        : viaMetadata && teamOnly && state.planUpdate.findings.length === 0 ? TEAM_METADATA_APPROVAL : state.planUpdate.approval;
+        : viaMetadata && teamOnly && fits && state.planUpdate.findings.length === 0 ? TEAM_METADATA_APPROVAL : state.planUpdate.approval;
       const path = `clusters/${changed.clusterId}/namespaces/${changed.name}/namespace.yaml`;
       if (dry) return ok({ ...state.planUpdate, etag, changes: { [path]: "changed" }, files: { [path]: yamlOf(changed.name, after) }, approval, metadataDiff, metadata: null,
         capacity: { ...state.planUpdate.capacity, clusterId: changed.clusterId } });

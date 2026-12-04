@@ -511,6 +511,21 @@ def test_the_namespace_patch_of_the_same_team_key_names_its_own_plugin_and_needs
     assert approval["auto"] is None and sum(slot["count"] for slot in approval["slots"]) == 1, approval
 
 
+def test_a_governed_key_through_the_metadata_route_is_not_approved_by_the_team_policy(world):
+    """#930 sends the portal's change to this route, so its other side is held here: cmapi.net/cost-center is declared in
+    extraLabels.keys, so it is a governed key (MetadataKeys.classify), not a team key. Alone or beside a team key it leaves
+    team-metadata (keyClasses: [team]) unmatched, and the environment's approver decides."""
+    _, ctx, _, _, _, _ = world
+    tag = created(world)
+    needs_a_person(ctx)
+    for body in ({"labels": {"cmapi.net/cost-center": "cc-4411"}},
+                 {"labels": {"cmapi.net/cost-center": "cc-4411", **TEAM_KEY["labels"]}}):
+        r = write(world, "PATCH", "metadata", body, tag)
+        assert r.status_code == 200, r.text
+        approval = r.json()["approval"]
+        assert approval["auto"] is None and sum(slot["count"] for slot in approval["slots"]) == 1, (body, approval)
+
+
 def test_a_null_map_in_a_metadata_patch_is_a_map_left_out(world):
     """The contract's own example of MetadataPatch sends `annotations: null` for "no annotations in this patch", as the
     namespace PATCH always read it: it must not come to mean the removal of every annotation."""

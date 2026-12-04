@@ -214,3 +214,44 @@ test("PATCH .../metadata takes labels and annotations only, needs the Idempotenc
   const other = await api.call("PATCH", path, "requester", { body, ifMatch, key: "k-route" });
   assert.deepEqual([other.status, other.body.code], [409, "idempotency-replay"]);
 });
+
+// Review of #930. plugins.yaml can turn the metadata plugin off, and the namespace PATCH still takes labels (cmapi/tests/
+// service/test_plugins_switch.py, "an override of quotas or metadata refuses its own writes and not the namespace change").
+test("PATCH .../metadata follows plugins.yaml: 422 plugin-disabled where an override stops it, no route where it is not enabled; the namespace PATCH stays", async () => {
+  const api = standIn();
+  api.state.metadataKeys = KEYS_479;
+  api.state.namespaces = [namespaceRecord({ name: "abc-ledger-dev", prefix: "abc", team: "ledger" })];
+  const path = "/api/v1/clusters/CRC/namespaces/abc-ledger-dev";
+  const ifMatch = `"${(await api.call("GET", path, "requester")).body.etag}"`;
+  const body = { labels: { "team.company.net/oncall": "alice" } };
+  const withMetadata = (fields) => { api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "metadata" ? { ...p, ...fields } : p)) }; };
+  withMetadata({ disabledEnvironments: ["dev"] });
+  for (const query of ["?dryRun=true", ""]) {
+    const stopped = await api.call("PATCH", `${path}/metadata${query}`, "requester", { body, ifMatch, key: "k-off" });
+    assert.deepEqual([stopped.status, stopped.body.code, stopped.body.plugin, stopped.body.environment], [422, "plugin-disabled", "metadata", "dev"]);
+  }
+  assert.equal((await api.call("PATCH", `${path}?dryRun=true`, "requester", { body, ifMatch })).status, 200, "the namespaces plugin's PATCH still plans");
+  withMetadata({ enabled: false, disabledEnvironments: [] });
+  assert.equal((await api.call("PATCH", `${path}/metadata?dryRun=true`, "requester", { body, ifMatch })).status, 404, "not enabled: no route");
+  assert.equal((await api.call("PATCH", `${path}?dryRun=true`, "requester", { body, ifMatch })).status, 200);
+});
+
+// core/approvals.py _auto: the metadata plugin is one of CAPACITY_PLUGINS, so a policy approves its request only when the
+// plan's capacity check says "fits" on fresh data; otherwise the rules decide (autoFallback "capacity").
+test("PATCH .../metadata: team-metadata does not approve a plan whose capacity is not fresh or does not fit", async () => {
+  const api = standIn();
+  api.state.metadataKeys = KEYS_479;
+  api.state.namespaces = [namespaceRecord({ name: "abc-ledger-dev", prefix: "abc", team: "ledger" })];
+  const path = "/api/v1/clusters/CRC/namespaces/abc-ledger-dev";
+  const ifMatch = `"${(await api.call("GET", path, "requester")).body.etag}"`;
+  const body = { labels: { "team.company.net/oncall": "alice" } };
+  const recorded = api.state.planUpdate;
+  for (const capacity of [{ ...recorded.capacity, fresh: false }, { ...recorded.capacity, status: "tight" }]) {
+    api.state.planUpdate = { ...recorded, capacity };
+    const plan = await api.call("PATCH", `${path}/metadata?dryRun=true`, "requester", { body, ifMatch });
+    assert.equal(plan.status, 200, JSON.stringify(plan.body));
+    assert.equal(plan.body.approval.auto, "none-required", JSON.stringify(capacity));
+  }
+  api.state.planUpdate = recorded;
+  assert.equal((await api.call("PATCH", `${path}/metadata?dryRun=true`, "requester", { body, ifMatch })).body.approval.auto, "auto:team-metadata");
+});

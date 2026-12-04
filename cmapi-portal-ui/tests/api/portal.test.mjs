@@ -7158,6 +7158,35 @@ try {
     await context.close();
   });
 
+  // Review of #930. plugins.yaml can leave the metadata plugin out of `enabled` (no route) or stop its writes in an environment
+  // (422 plugin-disabled), and the namespace PATCH still takes labels there (test_plugins_switch.py). The tab stays the labels
+  // editor: it reads GET /api/v1/admin/plugins and sends the change to the namespace PATCH, as it did before #930.
+  await check("930-P where plugins.yaml turns the metadata plugin off, the change goes to the namespace PATCH, checked and submitted, and nothing to .../metadata", async () => {
+    const OFF = { "stopped in dev by an override": { disabledEnvironments: ["dev"] }, "not enabled": { enabled: false, version: null } };
+    for (const [how, fields] of Object.entries(OFF)) {
+      const { context, page, errors } = await nsFresh();
+      api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "metadata" ? { ...p, ...fields } : p)) };
+      await openNamespace(page);
+      await page.getByLabel("Value of label team.company.net/squad").fill("payments");
+      await page.getByLabel("Justification (required)").fill("The squad moved to payments.");
+      await nsCheck(page).click();
+      await page.locator("#nsx-status").getByText(/The check (passed|failed)/).waitFor();
+      const viaNamespace = () => api.state.seen.filter((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-payments-dev");
+      assert.match(await nsStatus(page), /The check passed \(dry run, 200\)/, `${how}: the check of the namespace PATCH passes`);
+      assert.deepEqual(viaNamespace().map((c) => [c.query.dryRun, c.body]), [["true", { labels: { "team.company.net/squad": "payments" }, annotations: {}, justification: "The squad moved to payments." }]], how);
+      assert.doesNotMatch(await nsStatus(page), /team-metadata/, `${how}: the namespaces plugin's request, which team-metadata does not match`);
+      await nsSubmit(page).click();
+      await panel(page).locator("#nsx-status .pf-v6-c-alert").filter({ hasText: /submitted \(202\)/ }).waitFor();
+      const write = viaNamespace().at(-1);
+      assert.deepEqual([write.query.dryRun, write.ifMatch, /^[0-9a-f-]{36}$/.test(write.key ?? "")], [undefined, viaNamespace()[0].ifMatch, true], `${how}: the write`);
+      const request = api.state.items.find((r) => r.requestId === nsRecord("abc-payments-dev").openRequest.requestId);
+      assert.equal(request.plugin, "namespaces", how);
+      assert.deepEqual(nsPatches(), [], `${how}: nothing went to .../metadata`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
   await check("484-O operator-only keys: changeable with namespaces:protect in the namespace's environment, locked with the API's reason for anyone else", async () => {
     const withProtection = () => { const r = nsRecord("abc-payments-dev"); for (const m of [r.git, r.live]) m.labels["do-not-delete"] = "true"; };
     const REASON = "Needs namespaces:protect in dev. Changing this key needs one more approval.";
