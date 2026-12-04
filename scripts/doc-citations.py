@@ -3,7 +3,9 @@
 
     python scripts/doc-citations.py --check       exit 1 when a cited range is not the text that the lock holds for it
     python scripts/doc-citations.py --relocate    move each citation whose text is now at one other place in its file
-    python scripts/doc-citations.py --write       record the cited text of each citation, after a person read each one
+    python scripts/doc-citations.py --write       record the cited text of each new citation, after a person read each one
+    python scripts/doc-citations.py --write --accept docs/14-authorization.md:188
+                                                  and record the new text of the changed citations of that line, read too
     python scripts/doc-citations.py --list        each citation with the file and the lines that it resolves to
 
 docs/14, docs/15 and docs/16 cite code as `path:line` or `path:start-end`. A change to a cited file moves its lines, and
@@ -13,6 +15,13 @@ the citation then points at other code. docs/citations.lock.json holds, for each
 - Moved: the same text is at one other place in the file. --relocate writes the new line numbers into the document and
   the lock. No person has to read anything, because the cited text is the same.
 - Changed, or at more than one place: a person reads the code and the sentence, corrects the citation, and runs --write.
+
+--write records a citation that the lock does not hold, and drops an entry that no document cites. It never replaces a
+recorded text with another one: the lock is the record of what a person read, and a --write that took whatever a line holds
+now would make a stale citation pass --check (#662, #942: a merge kept both sides' line numbers, the lock was written again,
+and citations of other code passed). A citation whose numbers stay while its text changed is named, and is recorded only
+with --accept and its place in the document (`doc:line`, as --check prints it). A lock that is not JSON, as a merge conflict
+leaves it, stops every mode: take either side's lock, run --relocate, then read what --check still names.
 
 A citation can name a file in short (`authz.py:47`, `core/db/repo.py:112`) or only a line (`:150`, after a citation of the
 same file). A short name is the file of the nearest earlier citation in the document with that ending, or else the one
@@ -120,7 +129,13 @@ def places(root: Path, path: str, text: list[str]) -> list[int]:
 
 def load_lock(root: Path) -> dict[str, list[str]]:
     path = root / LOCK
-    return json.loads(path.read_text()) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        raise CitationError(f"{LOCK} is not JSON ({exc.msg} at line {exc.lineno}; a merge conflict?): take either side's "
+                            "file, run --relocate, then read what --check names") from exc
 
 
 def lock_text(lock: dict[str, list[str]]) -> str:
@@ -241,15 +256,35 @@ def relocate(root: Path) -> tuple[int, list[str]]:
     return moved, left
 
 
-def record(root: Path) -> int:
-    lock = {}
+def record(root: Path, accepted: frozenset[str] = frozenset()) -> tuple[int, list[str]]:
+    """Write the lock: each recorded text that still holds, each new citation, and each changed one whose place in its
+    document (`doc:line`) is in accepted. Returns the count recorded and the new citations, for the person to read.
+
+    A changed citation that is not accepted stops the write, and so does an accepted place with no changed citation: the
+    lock never takes a text that nobody said they read (#942)."""
+    old, lock, new, changed, used = load_lock(root), {}, [], [], set()
     for c in citations(root):
         text = cited_text(root, c)
         if text is None:
             raise CitationError(f"{c.doc}:{c.line}: {c.path} has no line {c.end}")
+        where = f"{c.doc}:{c.line}"
+        cited = f"{where}: `{c.path}:{c.start}{'' if c.end == c.start else f'-{c.end}'}`"
+        if c.key not in old:
+            if c.key not in lock:
+                new.append(cited)
+        elif old[c.key] != text:
+            if where in accepted:
+                used.add(where)
+            else:
+                changed.append(cited)
         lock[c.key] = text
+    problems = [f"{cited} changed since it was recorded: run --relocate; if it still names no other place, read the code and "
+                f"the sentence, correct the citation, then run --write --accept {cited.split(': ')[0]}" for cited in changed]
+    problems += [f"--accept {where}: no changed citation is there" for where in sorted(accepted - used)]
+    if problems:
+        raise CitationError("nothing was written.\n" + "\n".join(f"doc-citations: {p}" for p in problems))
     write_lock(root, lock)
-    return len(lock)
+    return len(lock), new
 
 
 def main(argv: list[str]) -> int:
@@ -258,7 +293,11 @@ def main(argv: list[str]) -> int:
     for name in ("check", "relocate", "write", "list"):
         mode.add_argument(f"--{name}", action="store_true")
     parser.add_argument("--root", default=str(ROOT), help="the repository (the tests give a copy)")
+    parser.add_argument("--accept", action="append", default=[], metavar="DOC:LINE",
+                        help="with --write: record the new text of the changed citations of this line of a document")
     args = parser.parse_args(argv)
+    if args.accept and not args.write:
+        parser.error("--accept goes with --write")
     root = Path(args.root)
     try:
         if (root / PENDING).exists():
@@ -271,7 +310,10 @@ def main(argv: list[str]) -> int:
                 print(f"{c.doc}:{c.line}\t{c.path}:{c.start}-{c.end}")
             return 0
         if args.write:
-            print(f"doc-citations: {record(root)} citations recorded in {LOCK}")
+            count, new = record(root, frozenset(args.accept))
+            for cited in new:
+                print(f"doc-citations: new: {cited}")
+            print(f"doc-citations: {count} citations recorded in {LOCK}, {len(new)} of them new")
             return 0
         if args.relocate:
             moved, left = relocate(root)

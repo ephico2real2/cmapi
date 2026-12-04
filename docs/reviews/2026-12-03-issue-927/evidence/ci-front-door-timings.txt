@@ -1,0 +1,47 @@
+# The browser step of CI's front-door job, from each job's log (gh api repos/ephico2real2/cmapi/actions/jobs/<id>/logs), escape codes stripped.
+
+== run 47113228951, job 144277240005, head b8228655 (95 operations)
+2026-12-03T13:15:04.3158823Z   ok   the portal signs in and lists requests on one origin, with no CSP violation
+2026-12-03T13:15:06.2121107Z   ok   Swagger UI renders the operations, with no CSP violation
+2026-12-03T13:19:13.7702223Z   ok   Swagger UI at 390 px, every operation open: no sideways scroll, each x- value shown whole
+2026-12-03T13:23:18.6567012Z   ok   Swagger UI at 1440 px, every operation open: no sideways scroll, each x- value shown whole
+2026-12-03T13:23:22.0159947Z   ok   ReDoc renders the reference and searches it, with only its logo refused
+2026-12-03T13:23:22.0796264Z   ok   the problem pages render, with no CSP violation
+2026-12-03T13:23:22.2647449Z   ok   the mockup renders on its own host, with no CSP violation
+2026-12-03T13:23:22.2808898Z front door browser checks failed: 0
+
+== run 47124249974, job 144316173225, head e0458e95 (108 operations)
+2026-12-03T14:16:10.1024045Z   ok   the portal signs in and lists requests on one origin, with no CSP violation
+2026-12-03T14:16:13.7776341Z   ok   Swagger UI renders the operations, with no CSP violation
+2026-12-03T14:21:13.7961939Z   FAIL Swagger UI at 390 px, every operation open: no sideways scroll, each x- value shown whole: timed out after 300 s
+2026-12-03T14:26:13.8005695Z   FAIL Swagger UI at 1440 px, every operation open: no sideways scroll, each x- value shown whole: timed out after 300 s
+2026-12-03T14:26:17.7691353Z   ok   ReDoc renders the reference and searches it, with only its logo refused
+2026-12-03T14:26:17.8992433Z   ok   the problem pages render, with no CSP violation
+2026-12-03T14:26:18.1453163Z   ok   the mockup renders on its own host, with no CSP violation
+2026-12-03T14:26:18.2375745Z front door browser checks failed: 2
+
+Each check's time is the gap between its line's timestamp and the previous line's: main 390 px 13:15:06.212 to 13:19:13.770 = 247.6 s; 1440 px to 13:23:18.657 = 244.9 s; #901 390 px 14:16:13.778 to 14:21:13.796 = 300.0 s (limit); 1440 px to 14:26:13.801 = 300.0 s (limit).
+
+== run 47216297780, job 144646590052, PR #939 head ea2d0f9f (main 53725c25 + this change; 99 operations)
+2026-12-03T22:23:05.1077116Z   ok   the portal signs in and lists requests on one origin, with no CSP violation (0.4 s of 60 s)
+2026-12-03T22:23:07.0977325Z   ok   Swagger UI renders the operations, with no CSP violation (2.0 s of 60 s)
+2026-12-03T22:25:37.1256601Z   ok   Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (150.0 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 25.1 s of 270 s)
+2026-12-03T22:28:04.7885449Z   ok   Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (147.7 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 24.8 s of 270 s)
+2026-12-03T22:28:08.1615338Z   ok   ReDoc renders the reference and searches it, with only its logo refused (3.4 s of 60 s)
+2026-12-03T22:28:08.2255553Z   ok   the problem pages render, with no CSP violation (0.1 s of 60 s)
+2026-12-03T22:28:08.3918646Z   ok   the mockup renders on its own host, with no CSP violation (0.2 s of 60 s)
+2026-12-03T22:28:08.4128203Z front door browser checks failed: 0
+
+The new check prints its own time: 390 px 150.0 s, 1440 px 147.7 s, the slowest step capacity (16 operations) 25.1 s and 24.8 s of 270 s.
+
+== run 47236701513, job 144717681282, PR #939 head ceb75f58 (with #940; main 53725c25, 99 operations)
+2026-12-04T00:33:12.9362816Z   ok   the portal signs in and lists requests on one origin, with no CSP violation (0.4 s of 60 s)
+2026-12-04T00:33:15.4658962Z   ok   Swagger UI renders the operations, with no CSP violation (2.5 s of 60 s)
+2026-12-04T00:36:07.0969885Z   ok   Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (171.6 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 28.7 s of 270 s)
+2026-12-04T00:38:57.5092777Z   ok   Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (170.4 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 28.6 s of 270 s)
+2026-12-04T00:39:00.9449152Z   ok   ReDoc renders the reference and searches it, with only its logo refused (3.4 s of 60 s)
+2026-12-04T00:39:01.0189368Z   ok   the problem pages render, with no CSP violation (0.1 s of 60 s)
+2026-12-04T00:39:01.2050158Z   ok   the mockup renders on its own host, with no CSP violation (0.2 s of 60 s)
+2026-12-04T00:39:01.2362543Z front door browser checks failed: 0
+
+390 px 171.6 s, 1440 px 170.4 s; the slowest step capacity 28.7 s and 28.6 s of 270 s.

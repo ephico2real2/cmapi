@@ -1,0 +1,11 @@
+== mutant-no-wrap: test=new contract=main (99 operations) mutant=no-wrap
+== start 2026-12-03T23:03:18Z load { 10.41 11.35 14.76 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (1.6 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (6.5 s of 60 s)
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 390 px, tag admin: the page is 524 px wide in a 390 px window
+  ok   Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (371.0 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 61.3 s of 270 s)
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.2 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 1
+== exit 1 after 434 s; end 2026-12-03T23:10:32Z load { 9.75 12.89 14.73 }

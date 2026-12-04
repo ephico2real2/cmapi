@@ -1,10 +1,9 @@
-"""The metadata plugin: one namespace's labels and annotations, GET, PATCH and PUT .../namespaces/{ns}/metadata (docs/02,
-"Labels and annotations", Endpoints; Epic #481).
+"""The metadata plugin serves namespace and ServiceAccount labels and annotations (docs/02, "Labels and annotations").
+The ServiceAccount module registers its handlers on the shared router. This module adds the namespace handlers.
 
-A write is a namespace change request (Pipeline.plan_namespace) that changes only labels and annotations, checked by the same
+A namespace metadata write is a namespace change request (Pipeline.plan_namespace) checked by the same
 rules as the namespace PATCH (metadata-keys.yaml). Its request names this plugin, so a policy of approval-rules.yaml that
-matches `plugin: metadata` (the reference `team-metadata`) can approve it. The service accounts' metadata of the design
-(.../serviceaccounts/{sa}/metadata) belongs to the service-account plugins, which are not built.
+matches `plugin: metadata` (the reference `team-metadata`) can approve it.
 """
 from __future__ import annotations
 
@@ -12,9 +11,7 @@ from typing import Any
 
 from fastapi import Depends, Response
 
-from cmapi import __version__
 from cmapi.core.context import AppContext
-from cmapi.core.docs import DocumentedRouter
 from cmapi.core.identity.claims import Identity
 from cmapi.core.metadata import KINDS
 from cmapi.core.models import ChangeRequest, MetadataPatch, MetadataPut, MetadataView, PlanView
@@ -22,6 +19,7 @@ from cmapi.core.pipeline import metadata_of
 from cmapi.plugins.namespaces.reads import READ_PROBLEMS, read_namespace, send_etag
 from cmapi.plugins.namespaces.router import (CHANGE_PROBLEMS, NAMESPACE_ETAG_HEADER, ON_BEHALF_PROBLEMS, RENDER_PROBLEMS,
                                              WRITE_PROBLEMS, change_write)
+from cmapi.plugins.serviceaccounts.router import metadata as router
 from cmapi.routers import ClusterId, DryRun, NamespaceName, ctx, idempotency_key, if_match, require
 
 PLUGIN = "metadata"
@@ -34,11 +32,6 @@ WRITE_PROBLEMS_OF_METADATA = (WRITE_PROBLEMS + ON_BEHALF_PROBLEMS + RENDER_PROBL
 OWNERS = {"system": "system", "operatorOnly": "operator", "reserved": "reserved", "governed": "governed", "team": "team",
           "disallowed": "disallowed"}
 FIELDS = {"label": "labels", "annotation": "annotations"}
-
-router = DocumentedRouter(PLUGIN, prefix="/api/v1/clusters/{cluster_id}", version=__version__, group="Namespaces and metadata",
-                          description="The labels and annotations of one namespace: each key with its value on the cluster, "
-                                      "its value in Git and who sets it, and its change through a change request.")
-
 
 def _owner(c: AppContext, kind: str, key: str) -> str:
     """The owner of a key that Git holds. A team key that no rule admits in this spelling is disallowed, as its x-cmapi-edit

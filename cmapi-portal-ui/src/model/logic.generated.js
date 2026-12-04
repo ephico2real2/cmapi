@@ -873,10 +873,10 @@ function rebuiltScenario() {
   return { init: init, steps: steps };
 }
 
-/* ---------- #840: event labels (proposed, mockup only) ----------
+/* ---------- #840: event labels ----------
    Every event name the API writes to a request: the lifecycle events that RequestRepo.insert and .move write
    (core/lifecycle.py, Event) and the notes that RequestRepo.event writes (core/, jobs/, routers/). The Events list shows the
-   label, with the name beside it. tests/portal/logic.test.mjs reads cmapi/src and fails when a name the code writes has no
+   label, with the name under it. The portal reads this table from here (cmapi-portal-ui/scripts/event-labels.mjs). tests/portal/logic.test.mjs reads cmapi/src and fails when a name the code writes has no
    row here. plan_failed is in the lifecycle table but no code writes it: a refused plan stores no request. */
 // dataset eventNames: the portal's own table, keyed by RequestEvent.event of GET /api/v1/requests/{id}/events → EventName[]
 // type EventName = { name: string; label: string; note: string; kind: 'state change'|'note' }
@@ -953,8 +953,7 @@ var MOCK_EVENTS = {
 };
 var EVENT_LABEL = {};
 EVENT_LABELS.forEach(function (e) { EVENT_LABEL[e[0]] = e; });
-/* raw is the line under the label: before + the event's name + after. The Events list marks before and after proposed
-   (#879), and keeps the name itself, which the built Events list already shows. */
+/* raw is the line under the label: before + the event's name + after. */
 function eventView(type) {
   var e = EVENT_LABEL[type];
   var m = MOCK_EVENTS[type];
@@ -965,7 +964,7 @@ function eventView(type) {
   return v;
 }
 
-/* ---------- #150: who is signed in, and what each action needs (proposed, mockup only) ----------
+/* ---------- #150: who is signed in, and what each action needs ----------
    The permissions of docs/14's table that these actions read (cmapi/src/cmapi/core/authz.py). */
 // state who: owner=App type='ola'|'ops'|'vic'|'ada' default='ola' url=none (a mockup-only switch; the portal reads GET /api/v1/me)
 var ROLE_PERMS = {
@@ -1037,7 +1036,7 @@ function offerOf(key, r, p) {
   return { ok: true, why: { cancel: r.requester === p.name ? "your request" : "as an operator", retry: "requests:retry in " + r.env, revert: "opens a request that restores the folder", prune: "apply delivery: this call is the confirmation" }[key] };
 }
 
-/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (proposed, mockup only) ----------
+/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (built: the portal's Service accounts card) ----------
    The routes as the branches feat/23-serviceaccounts and feat/24-sa-tokens build them: plugins/serviceaccounts/router.py,
    core/access_plan.py, core/access.py, and docs/reviews/2026-12-02-issue-24/BOUNDARY.md. */
 // dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → { items: ServiceAccountView[] }, each with its grants
@@ -2332,7 +2331,7 @@ export class Component extends DCLogic {
     return { nx: nx, hasDetail: page.items.length > 0, list: list, detail: detail, change: change, qdel: qdel, qsa: qsa, qAttn: qAttn, qEnvOpts: qEnvOpts, qClusterOpts: qClusterOpts, qTierOpts: qTierOpts, qSortOpts: qSortOpts, qSizeOpts: qSizeOpts, qAz: qAz, qPage: qPage, qSug: qSug, qExp: qExp, qHead: qHead };
   }
 
-  // #23 and #24: the Service accounts section of a namespace's detail (proposed, mockup only). What it offers follows the person
+  // #23 and #24: the Service accounts section of a namespace's detail (built: the portal's Service accounts card). What it offers follows the person
   // signed in (docs/14's permissions), the namespace's lock (one open request per namespace) and the environment's plugins. Each
   // change is checked first (?dryRun=true), then submitted as a request; a token is the one direct call and is shown once.
   saView(me, cur, who, held) {
@@ -2618,8 +2617,9 @@ export class Component extends DCLogic {
     });
     var call = "GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from " + p.name + " (#846, #857).";
     return { items: list, none: list.length === 0, open: open, head: open ? open + " waiting for you" : "nothing waiting for you", recent: APV_RECENT[st.inst].map(function (r) { return { k: r[0], v: r[1] }; }),
-      listFoot: list.length ? call + (hidden.length ? " Waiting, and not yours to decide: " + hidden.join("; ") + "." : "") : "",
-      noneWhy: call + (hidden.length ? " Waiting on this instance, and not yours to decide: " + hidden.join("; ") + ". Your own requests are on the Requests tab, where you can cancel them." : "") };
+      // The call is built in the portal; why each other pending request is not the caller's is not in the API yet (#840).
+      listFoot: list.length ? call : "", listHidden: list.length && hidden.length ? " Waiting, and not yours to decide: " + hidden.join("; ") + "." : "",
+      noneWhy: call, noneHidden: hidden.length ? " Waiting on this instance, and not yours to decide: " + hidden.join("; ") + ". Your own requests are on the Requests tab, where you can cancel them." : "" };
   }
 
   expirationView(me) {
@@ -3226,7 +3226,7 @@ export class Component extends DCLogic {
       nsDry: function () { self.setState({ dry: true }); },
       nsSubmit: function (e) { if (e && e.preventDefault) e.preventDefault(); self.openScn({ nonprod: "rnd-create", staging: "qa-create", prod: "prod-create" }[st.inst]); },
       me: { name: person.name, initial: person.initial, roles: person.roles.slice().reverse().join(" · ") }, whoOpts: whoOpts, reqAct: reqAct,
-      reqActFoot: "Cancel, Retry, Revert and Confirm prune show only where " + person.name + " may take them, each with a confirmation step (proposed, mockup only). Open a request to see why an action is not offered.",
+      reqActFoot: "Cancel, Retry, Revert and Confirm prune show only where " + person.name + " may take them, each with a confirmation step. Open a request to see why an action is not offered.",
       evNames: { open: st.evNamesOpen ? "true" : "false", hidden: !st.evNamesOpen, show: st.evNamesOpen, count: String(EVENT_LABELS.length), toggle: function () { self.setState({ evNamesOpen: !st.evNamesOpen }); },
         rows: EVENT_LABELS.map(function (e) { return { label: e[1], name: e[0], kind: e[3], note: e[2] }; }),
         foot: "Read from cmapi/src on main: RequestRepo.insert and .move write the state changes of core/lifecycle.py, and RequestRepo.event writes the notes. plan_failed is in the lifecycle table, and no code writes it." },

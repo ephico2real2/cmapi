@@ -1,6 +1,6 @@
 // One typed hook for each endpoint that the portal reads. Server data lives in TanStack Query, not in component state.
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useRef } from "react";
+import { createContext, useContext, useRef, useState } from "react";
 import type { Api } from "./client";
 import { fieldsOf, RulesUnreadable } from "../portal/metadataForm";
 import type { MetaForm } from "../portal/metadataForm";
@@ -35,6 +35,7 @@ export type NamespaceView = components["schemas"]["NamespaceView"];
 export type NamespaceList = components["schemas"]["NamespaceList"];
 export type NamespaceListQuery = NonNullable<operations["namespaces_list_namespaces"]["parameters"]["query"]>;
 export type NamespacePatch = components["schemas"]["NamespacePatch"];
+export type MetadataPatch = components["schemas"]["MetadataPatch"];
 export type QuotaView = components["schemas"]["QuotaView"];
 export type QuotaPatch = components["schemas"]["QuotaPatch"];
 export type ExpirationView = components["schemas"]["ExpirationView"];
@@ -62,6 +63,14 @@ export type AdoptionList = components["schemas"]["AdoptionList"];
 export type AdoptionStanding = components["schemas"]["AdoptionStanding"];
 export type AdoptBody = components["schemas"]["AdoptBody"];
 export type MissingKey = components["schemas"]["MissingKey"];
+export type ServiceAccountList = components["schemas"]["ServiceAccountList"];
+export type ServiceAccountView = components["schemas"]["ServiceAccountView"];
+export type ServiceAccountCreate = components["schemas"]["ServiceAccountCreate"];
+export type GrantCreate = components["schemas"]["GrantCreate"];
+export type SccGrantCreate = components["schemas"]["SccGrantCreate"];
+export type TokenRequestBody = components["schemas"]["TokenRequestBody"];
+export type ServiceAccountToken = components["schemas"]["ServiceAccountToken"];
+export type PluginList = components["schemas"]["PluginList"];
 
 /** What a section shows for one read. A 401 is not here: the client signs in again and the section never sees it. */
 export type Result<T> =
@@ -127,6 +136,21 @@ const FOLLOW_MS = 5000;
 function useOneAtATime<A, T>(run: (args: A) => Promise<T>): (args: A) => Promise<T> {
   const inFlight = useRef<Promise<T> | null>(null);
   return (args) => inFlight.current ?? (inFlight.current = run(args).finally(() => { inFlight.current = null; }));
+}
+
+/**
+ * One write in flight for each target, across the dialogs that send it. useOneAtATime holds one hook; a dialog closed while
+ * its call is in flight unmounts its hook, and the same write confirmed from the dialog opened again must wait for that
+ * answer instead of sending the write a second time: :cancel, :retry, :revert and prune:confirm take no Idempotency-Key, and a
+ * delete from another dialog carries another key, so the API could not tell the second call from a new one.
+ */
+const writesInFlight = new Map<string, Promise<unknown>>();
+function oneInFlight<T>(target: string, send: () => Promise<T>): Promise<T> {
+  const running = writesInFlight.get(target);
+  if (running) return running as Promise<T>;
+  const call = send().finally(() => writesInFlight.delete(target));
+  writesInFlight.set(target, call);
+  return call;
 }
 
 /** GET /api/v1/me: who the caller is and what the roles permit. The portal takes each permission from here. */
@@ -275,14 +299,32 @@ export function useRequest(requestId: string | undefined): Result<ChangeRequest>
   const query = useQuery({
     queryKey: ["request", requestId],
     enabled: requestId !== undefined,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET("/api/v1/requests/{request_id}", { params: { path: { request_id: requestId! } }, signal });
-      if (!data) throw problemOf(response, error);
-      return data;
-    },
+    queryFn: ({ signal }) => readRequest(api, requestId!, signal),
     refetchInterval: (q) => (q.state.data && OPEN_STATES.has(q.state.data.status) ? FOLLOW_MS : false)
   });
   return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+async function readRequest(api: Api, requestId: string, signal: AbortSignal): Promise<ChangeRequest> {
+  const { data, error, response } = await api.GET("/api/v1/requests/{request_id}", { params: { path: { request_id: requestId } }, signal });
+  if (!data) throw problemOf(response, error);
+  return data;
+}
+
+/**
+ * GET /api/v1/requests/{request_id} once, from the moment the view asks (`requestId` set): the state after an answer. Its
+ * own query, kept by no one after the view (gcTime 0), so it never shows the request as the cache held it before the
+ * answer: useRequest's cached read is from before the call until its read again ends.
+ */
+export function useRequestNow(requestId: string | undefined): Result<ChangeRequest> {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["request", requestId, "now"],
+    enabled: requestId !== undefined,
+    gcTime: 0,
+    queryFn: ({ signal }) => readRequest(api, requestId!, signal)
+  });
+  return resultOf(query);
 }
 
 /** GET /api/v1/requests/{request_id}/events: every state change, oldest first. The Workflow tab's steps. */
@@ -486,32 +528,40 @@ export function useNamespaceList(clusterId: string, params: NamespaceListQuery, 
 }
 
 /**
- * One change of a namespace as the person planned it: where, the etag it was read at, and the body. The body of the namespace's
- * own PATCH, or of the PATCH of its quota (`target: "quota"`, stories #22 and #25): custom sizes go to `.../quota`, which takes
- * the sizable values and puts the namespace on the tier that they equal, as the mockup's size hint says.
+ * One change of a namespace as the person planned it: where, the etag it was read at, and the body, which names its route.
+ * - The namespace's own PATCH (no target): a tier, a quota or limits, with or without labels and annotations.
+ * - `target: "quota"`, the PATCH of its quota (stories #22 and #25): custom sizes, which put the namespace on the tier that
+ *   they equal, as the mockup's size hint says.
+ * - `target: "metadata"`, the PATCH of its labels and annotations (#930): the body is a merge patch of those two maps only
+ *   (MetadataPatch takes no other field), and its request names the metadata plugin, which approval-rules.yaml can match
+ *   (`team-metadata` in the reference rules). The namespace PATCH of the same maps names the namespaces plugin, which
+ *   `team-metadata` does not match.
  */
 export type PlannedChange =
   | { clusterId: string; ns: string; etag: string; target?: "namespace"; body: NamespacePatch }
-  | { clusterId: string; ns: string; etag: string; target: "quota"; body: QuotaPatch };
+  | { clusterId: string; ns: string; etag: string; target: "quota"; body: QuotaPatch }
+  | { clusterId: string; ns: string; etag: string; target: "metadata"; body: MetadataPatch };
 
 /** An etag as If-Match sends it: a quoted entity tag (RFC 9110, section 8.8.3). The API gives it unquoted in the body. */
 const ifMatchOf = (etag: string): string => (etag.startsWith("\"") ? etag : `"${etag}"`);
 
-/**
- * PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}?dryRun=true: the plan of a change, its capacity check and the
- * approval that would apply. It writes nothing and needs no Idempotency-Key, so it is a read for Query, keyed on the change.
- */
 /** The PATCH of one planned change, as a dry run or as the write: If-Match always, the Idempotency-Key on the write only. */
 async function patchOf(api: Api, change: PlannedChange, opts: { dryRun?: true; key?: string; signal?: AbortSignal }) {
   const path = { cluster_id: change.clusterId, ns: change.ns };
   const header = { "If-Match": ifMatchOf(change.etag), ...(opts.key ? { "Idempotency-Key": opts.key } : {}) };
   const query = opts.dryRun ? { dryRun: true } : undefined;
   const init = { params: { path, query, header }, signal: opts.signal };
-  return change.target === "quota"
-    ? api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/quota", { ...init, body: change.body })
-    : api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", { ...init, body: change.body });
+  switch (change.target) {
+    case "quota": return api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/quota", { ...init, body: change.body });
+    case "metadata": return api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata", { ...init, body: change.body });
+    default: return api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", { ...init, body: change.body });
+  }
 }
 
+/**
+ * The dry run of a planned change (`?dryRun=true` on its route): the plan, its capacity check and the approval that would
+ * apply. It writes nothing and needs no Idempotency-Key, so it is a read for Query, keyed on the change.
+ */
 export function usePatchPlan(change: PlannedChange | null): Outcome<Plan> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
@@ -535,8 +585,8 @@ export function usePatchPlan(change: PlannedChange | null): Outcome<Plan> & { re
 }
 
 /**
- * PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}: submits the change that was planned, with the etag that it was planned
- * at as If-Match and the caller's Idempotency-Key. The namespace and the quota list are stale after it.
+ * Submits the change that was planned, on its route (patchOf), with the etag that it was planned at as If-Match and the
+ * caller's Idempotency-Key. The namespace and the quota list are stale after it.
  */
 export function useSubmitPatch(): Outcome<ChangeRequest> & { submit: (change: PlannedChange, key: string) => Promise<ChangeRequest> } {
   const api = useApi();
@@ -646,6 +696,165 @@ export function useSubmitAdoption(): Outcome<ChangeRequest> & { submit: (adoptio
   });
   const send = useOneAtATime(mutation.mutateAsync);
   return { ...outcomeOf(mutation), submit: (adoption, key) => send({ adoption, key }) };
+}
+
+/**
+ * GET .../namespaces/{ns}/serviceaccounts (stories #23 and #24): each ServiceAccount of the namespace, live and in Git, each
+ * with its `grants` and `sccs` from one list of the namespace's RoleBindings (the owner's D1, 2026-12-02: one call), and the
+ * namespace's etag, which a removal sends as If-Match. A cluster that cannot be read is 503 `cluster-unreachable`, never an
+ * empty list, so the card shows the error state.
+ */
+export function useServiceAccounts(clusterId: string, ns: string, enabled = true): Result<ServiceAccountList> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["serviceaccounts", clusterId, ns],
+    enabled: enabled && clusterId !== "" && ns !== "",
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts", { params: { path: { cluster_id: clusterId, ns } }, signal });
+      if (!data) throw problemOf(response, error);
+      return data;
+    }
+  });
+  return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+/**
+ * GET /api/v1/admin/plugins (clusters:read): the plugins this instance mounts and the environments where plugins.yaml stops
+ * one's writes. The Service accounts card reads `sa-tokens` from it, so Issue token is not offered where the API would answer
+ * 422 plugin-disabled. A caller who cannot read it is offered the action, and the API decides.
+ */
+export function usePlugins(enabled = true): Result<PluginList> {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["plugins"],
+    enabled,
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await api.GET("/api/v1/admin/plugins", { signal });
+      if (!data) throw problemOf(response, error);
+      return data;
+    }
+  });
+  return resultOf(query);
+}
+
+/**
+ * One ServiceAccount write as the person asked for it (story #23). A create, a role grant and an SCC grant add an object and
+ * take no If-Match; a removal (a ServiceAccount, a grant or an SCC grant) sends the namespace's etag that it was read at.
+ */
+export type PlannedSaWrite =
+  | { clusterId: string; ns: string; route: "create"; body: ServiceAccountCreate }
+  | { clusterId: string; ns: string; route: "grant"; sa: string; body: GrantCreate }
+  | { clusterId: string; ns: string; route: "scc"; sa: string; body: SccGrantCreate }
+  | { clusterId: string; ns: string; route: "delete"; sa: string; etag: string }
+  | { clusterId: string; ns: string; route: "ungrant"; sa: string; grant: string; etag: string }
+  | { clusterId: string; ns: string; route: "unscc"; sa: string; scc: string; etag: string };
+
+/** The call of one ServiceAccount write, as a dry run or as the write: If-Match on a removal, the Idempotency-Key on the write. */
+async function saWriteOf(api: Api, w: PlannedSaWrite, opts: { dryRun?: true; key?: string; signal?: AbortSignal }) {
+  const query = opts.dryRun ? { dryRun: true } : undefined;
+  const key = opts.key ? { "Idempotency-Key": opts.key } : {};
+  const ns = { cluster_id: w.clusterId, ns: w.ns };
+  switch (w.route) {
+    case "create":
+      return api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts", { params: { path: ns, query, header: key }, body: w.body, signal: opts.signal });
+    case "grant":
+      return api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants", { params: { path: { ...ns, sa: w.sa }, query, header: key }, body: w.body, signal: opts.signal });
+    case "scc":
+      return api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc", { params: { path: { ...ns, sa: w.sa }, query, header: key }, body: w.body, signal: opts.signal });
+    case "delete":
+      return api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}", { params: { path: { ...ns, sa: w.sa }, query, header: { "If-Match": ifMatchOf(w.etag), ...key } }, signal: opts.signal });
+    case "ungrant":
+      return api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}", { params: { path: { ...ns, sa: w.sa, grant: w.grant }, query, header: { "If-Match": ifMatchOf(w.etag), ...key } }, signal: opts.signal });
+    case "unscc":
+      return api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}", { params: { path: { ...ns, sa: w.sa, scc: w.scc }, query, header: { "If-Match": ifMatchOf(w.etag), ...key } }, signal: opts.signal });
+  }
+}
+
+/**
+ * The dry run of a ServiceAccount write (`?dryRun=true`): the plan's files, its approval and its etag. It writes nothing and
+ * takes no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527).
+ */
+export function useSaPlan(w: PlannedSaWrite | null): Outcome<Plan> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["sa-plan", w],
+    staleTime: 0,
+    gcTime: 0,
+    enabled: w !== null,
+    queryFn: async ({ signal }) => {
+      const { data, error, response } = await saWriteOf(api, w!, { dryRun: true, signal });
+      if (!data) throw problemOf(response, error);
+      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+      return data as Plan;
+    }
+  });
+  if (w === null) return { state: "idle", reload: () => undefined };
+  // A check in flight is not a pass: Query keeps the last answer in `data` while it asks again.
+  if (query.isFetching) return { state: "sending", reload: () => void query.refetch() };
+  return { ...outcomeOf({ isPending: query.isFetching, isIdle: false, error: query.error, data: query.data }), reload: () => void query.refetch() };
+}
+
+/**
+ * Submits a ServiceAccount write that was checked, with the caller's Idempotency-Key, and a removal with the etag that its plan
+ * was made at. One write at a time. The namespace, its ServiceAccounts and the lists are stale after it.
+ */
+export function useSubmitSa(): Outcome<ChangeRequest> & { submit: (w: PlannedSaWrite, key: string) => Promise<ChangeRequest>; reset: () => void } {
+  const api = useApi();
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: async ({ w, key }: { w: PlannedSaWrite; key: string }) => {
+      const { data, error, response } = await saWriteOf(api, w, { key });
+      if (!data) throw problemOf(response, error);
+      return data as ChangeRequest;
+    },
+    // Read again when shown next, not now: the card keeps its answer on the page, as the mockup's does.
+    onSuccess: (_, { w }) => {
+      void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["quotas"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["namespace", w.clusterId, w.ns], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["serviceaccounts", w.clusterId, w.ns], refetchType: "none" });
+    }
+  });
+  const send = useOneAtATime(mutation.mutateAsync);
+  return { ...outcomeOf(mutation), submit: (w, key) => send({ w, key }), reset: mutation.reset };
+}
+
+/**
+ * POST .../serviceaccounts/{sa}/tokens (story #24): the one direct write of cmapi. Each call issues a new token, so there is
+ * no Idempotency-Key, no dry run and no replay. The answer is a credential: it is held here, in the state of the component
+ * that asked, and nowhere else. It never enters Query's caches (a mutation's data stays in its MutationCache until its gcTime
+ * ends), the address, storage or a log; `discard` drops it, and so does closing the panel, which unmounts its holder.
+ */
+export function useIssueToken(): Outcome<ServiceAccountToken> & {
+  issue: (where: { clusterId: string; ns: string; sa: string }, body: TokenRequestBody) => Promise<void>;
+  discard: () => void;
+  /** The body of the call that was sent, and when (Date.now()): the answer is about this call, not about the form. */
+  sent: { body: TokenRequestBody; at: number } | null;
+} {
+  const api = useApi();
+  const [outcome, setOutcome] = useState<Outcome<ServiceAccountToken>>({ state: "idle" });
+  const [sent, setSent] = useState<{ body: TokenRequestBody; at: number } | null>(null);
+  // One call at a time: a second click while the first is in flight sends nothing, as each call is a new token.
+  const inFlight = useRef(false);
+  const issue = async ({ clusterId, ns, sa }: { clusterId: string; ns: string; sa: string }, body: TokenRequestBody) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setOutcome({ state: "sending" });
+    setSent({ body, at: Date.now() });
+    try {
+      const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens", {
+        params: { path: { cluster_id: clusterId, ns, sa } }, body
+      });
+      if (!data) throw problemOf(response, error);
+      setOutcome({ state: "ok", data });
+    } catch (e) {
+      setOutcome(outcomeOf<ServiceAccountToken>({ isPending: false, isIdle: false, error: e, data: undefined }));
+    } finally {
+      inFlight.current = false;
+    }
+  };
+  return { ...outcome, issue, sent, discard: () => { setOutcome({ state: "idle" }); setSent(null); } };
 }
 
 /** GET /api/v1/tiers with no environment: the catalog of each environment that the instance serves. */
@@ -859,4 +1068,100 @@ export function useSubmitExpiry(): Outcome<ChangeRequest> & { submit: (change: P
   });
   const send = useOneAtATime(mutation.mutateAsync);
   return { ...outcomeOf(mutation), submit: (planned, key) => send({ change: planned, key }) };
+}
+
+/** One action on a request (#150): its route and, for Confirm prune, the body that names the delete. */
+export type RequestAction = "cancel" | "retry" | "revert" | "prune";
+
+/**
+ * POST /api/v1/requests/{request_id}:cancel, :retry or :revert, or POST /api/v1/admin/prune:confirm with the namespace and the
+ * cluster of a delete. None takes a body of its own, an Idempotency-Key or a dry run (docs/04): the confirmation step is the page's.
+ * After the answer the request, its events and the lists are read again at once, so every view shows the state the API moved
+ * it to. One call at a time.
+ */
+export function useRequestAction(): Outcome<ChangeRequest> & { run: (action: RequestAction, r: Pick<ChangeRequest, "requestId" | "namespace" | "clusterId">) => Promise<ChangeRequest>; reset: () => void } {
+  const api = useApi();
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: ({ action, r }: { action: RequestAction; r: Pick<ChangeRequest, "requestId" | "namespace" | "clusterId"> }) =>
+      oneInFlight(`${action} ${r.requestId}`, async () => {
+        const path = { params: { path: { request_id: r.requestId } } };
+        const { data, error, response } = action === "cancel" ? await api.POST("/api/v1/requests/{request_id}:cancel", path)
+          : action === "retry" ? await api.POST("/api/v1/requests/{request_id}:retry", path)
+          : action === "revert" ? await api.POST("/api/v1/requests/{request_id}:revert", path)
+          : await api.POST("/api/v1/admin/prune:confirm", { body: { namespace: r.namespace, clusterId: r.clusterId } });
+        if (!data) throw problemOf(response, error);
+        return data;
+      }),
+    onSettled: (_, __, { r }) => {
+      // A refusal says the request moved on too: read it again either way.
+      void client.invalidateQueries({ queryKey: ["requests"] });
+      void client.invalidateQueries({ queryKey: ["request", r.requestId] });
+      void client.invalidateQueries({ queryKey: ["events", r.requestId] });
+    }
+  });
+  const send = useOneAtATime(mutation.mutateAsync);
+  return { ...outcomeOf(mutation), run: (action, r) => send({ action, r }), reset: mutation.reset };
+}
+
+/** A namespace as its delete is planned: where, and the etag it was read at (the If-Match of the delete). */
+export interface PlannedDelete {
+  clusterId: string;
+  ns: string;
+  etag: string;
+}
+
+/**
+ * DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}?dryRun=true with If-Match (#150): the plan of a delete, every file it
+ * removes and the approval it needs. It opens no request and needs no Idempotency-Key, so it is a read for Query.
+ */
+export function useDeletePlan(target: PlannedDelete | null): Outcome<Plan> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["delete-plan", target],
+    // Every dry run asks the server again (#527): Git, the protection labels and the approval rules move.
+    staleTime: 0,
+    gcTime: 0,
+    enabled: target !== null,
+    queryFn: async ({ signal }) => {
+      const { clusterId, ns, etag } = target!;
+      const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
+        params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal
+      });
+      if (!data) throw problemOf(response, error);
+      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+      return data as Plan;
+    }
+  });
+  if (target === null) return { state: "idle", reload: () => undefined };
+  if (query.isFetching) return { state: "sending", reload: () => void query.refetch() };
+  return { ...outcomeOf({ isPending: query.isFetching, isIdle: false, error: query.error, data: query.data }), reload: () => void query.refetch() };
+}
+
+/**
+ * DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}: opens the delete request, with the etag the plan was made at as If-Match
+ * and the caller's Idempotency-Key. The namespace and the lists are stale after it. One call at a time.
+ */
+export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target: PlannedDelete, key: string) => Promise<ChangeRequest> } {
+  const api = useApi();
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: ({ target, key }: { target: PlannedDelete; key: string }) =>
+      oneInFlight(`delete ${target.clusterId}/${target.ns}`, async () => {
+        const { clusterId, ns, etag } = target;
+        const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
+          params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }
+        });
+        if (!data) throw problemOf(response, error);
+        return data as ChangeRequest;
+      }),
+    // Read again when shown next, not now: the card keeps its answer on the page, as the mockup's does.
+    onSuccess: (_, { target }) => {
+      void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["quotas"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["namespace", target.clusterId, target.ns], refetchType: "none" });
+    }
+  });
+  const send = useOneAtATime(mutation.mutateAsync);
+  return { ...outcomeOf(mutation), submit: (target, key) => send({ target, key }) };
 }

@@ -259,7 +259,7 @@ test("#846 approver=me: the requester, the operation starter and a viewer are no
   assert.deepEqual(titles(approvalsFor("nonprod", "ops")), ["req-20261103-b8f2"]);
   // ola requested 3d51 and is not in qa-leads: the API no longer lists it to her (it was listed before #846).
   assert.deepEqual(titles(approvalsFor("staging", "ola")), []);
-  assert.match(approvalsFor("staging", "ola").noneWhy, /req-20261103-3d51 \(409 self-approval: you opened this request\)/);
+  assert.match(approvalsFor("staging", "ola").noneHidden, /req-20261103-3d51 \(409 self-approval: you opened this request\)/);
   for (const instance of INSTANCES) {
     assert.deepEqual(titles(approvalsFor(instance, "vic")), [], `${instance}: a viewer in the group decides nothing`);
     for (const who of ["ola", "ops"]) for (const a of approvalsFor(instance, who).items) assert.ok(a.elig.every((c) => c.s === "pass"), `${instance} ${who} ${a.title}`);

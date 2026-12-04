@@ -48,6 +48,7 @@ cmapi targets **OpenShift 4.18 and later** on the hub and onboarded OpenShift cl
 | `metadata-keys.yaml` | Yes | The process stops. The default path is `<config dir>/metadata-keys.yaml`. `CMAPI_METADATA_KEYS` sets another path (`settings.py`) |
 | `clusters.yaml` | Yes | The process stops (`load_policies`, `core/registry.py`) |
 | `plugins.yaml` | No | Each built-in plugin is enabled (`core/plugins.py`) |
+| `access.yaml` | No | ClusterRoles `view`, `edit`, `admin` (the owner, 2026-12-02); SCCs `nonroot-v2`, `anyuid` (the section "`access.yaml`") |
 | `integrations.yaml`, `capacity.yaml` | No | An empty mapping: each key takes the default of this document (`_yaml`, `core/context.py`) |
 | `analysis.yaml` | No | docs/03's thresholds of the usage verdicts and sizing factors, the shadow period, the off-peak hour and the rightsizing loop (the section "`analysis.yaml`") |
 
@@ -917,7 +918,8 @@ A `when` line reads these facts. The names are fixed in the code. An unknown nam
 | `beyondTierKeys` | The keys that differ | `Pipeline.plan_namespace` |
 | `networkExposure` | The request raises `services.loadbalancers` or `services.nodeports` | `Pipeline.plan_namespace` |
 | `warnings`, `requesterClient`, `automated` | The findings of the validator, the client of a service caller, and whether the caller is automated | `core/pipeline.py` |
-| `clusterRoles` | The cluster roles of a grant | Not set by any built code (#257). `match.clusterRoles` reads it |
+| `clusterRoles` | Always a list on a ServiceAccount request (story #23, #257): the ClusterRole of a role grant or of its removal, the ClusterRoles of the grants a ServiceAccount's removal takes with it, and empty for a Role grant, an SCC grant and a create or metadata change. `match.clusterRoles` reads it | `core/access_plan.py` |
+| `serviceAccount`, `roleKind`, `scc` | A ServiceAccount request (story #23): the ServiceAccount; a role grant's `ClusterRole` or `Role`; the SCC of an SCC grant, or of the grant a revert gives back. The reference files add one approver of approver-platform for `scc == "anyuid" and action != "remove"` (docs/05, "anyuid with platform approval") and for `"admin" in clusterRoles and action != "remove"` (the owner, 2026-12-02) | `core/access_plan.py` |
 | `findingCount`, `trackedElsewhere` | An adoption's findings, all codes together, and whether another Argo CD Application tracks the namespace (always `false` on a request that exists: such a namespace is refused). `findingCount` keeps this meaning: a site rule that reads it is unchanged | `Pipeline.plan_adoption` (story #26) |
 | `actionableFindingCount` | An adoption's findings that a person should judge: every code but the five that state what the adoption does by design, `skipped-key`, `not-adopted`, `adoption-label`, `scoped-only` and `uninterpreted-key` (`INFORMATIONAL_FINDINGS` in `core/adoption.py`), of cmapi's own findings; each finding of the validator counts, whatever its policy is named. A new code counts until it is named there. The reference files add one approver of `approver-platform` for `plugin == "adoption"`, and one more for `actionableFindingCount > 0` (the adoption design's D10). Before #746 that rule read `findingCount > 0`, which every OpenShift namespace met through its server-owned keys; a site that wants the stricter rule keeps it | `Pipeline.plan_adoption` (#746) |
 
@@ -953,7 +955,7 @@ Each item of `autoApproval.policies` has:
 | `match.actions`, `match.environments`, `match.tiers` | list of text | Any | The values that match. `"*"` matches any |
 | `match.reason` | text | Any | The `reason` of the request. `expired` is for the expiry delete |
 | `match.keyClasses` | list of text | Any | The classes that the changed keys can have. All the classes of the request must be in this list |
-| `match.clusterRoles` | list of text | Any | The roles that a service-account grant can have. No built code sets the fact `clusterRoles` (#257), and a request with no roles passes each list, so today this match excludes no request |
+| `match.clusterRoles` | list of text | Any | The ClusterRoles that a ServiceAccount grant can have. It matches only a request whose fact `clusterRoles` is a list that is not empty, each role in this list (#257, story #23): a request with no ClusterRole, such as a Role grant or an SCC grant, never matches a policy that names roles |
 | `match.clusterSelector.matchLabels` | mapping | Any | Labels that the cluster must have |
 | `match.beyondTier` | `true` | Not set | Lets the policy cover a request with a value beyond the tier |
 | `requester.clients` | list of text | Any | The clients that can use the policy |
@@ -974,6 +976,35 @@ The first enabled policy that matches the request decides. When a guard stops th
 The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`.
 
 ---
+
+## `access.yaml`
+
+Optional (story #23; `core/access.py`, `AccessSettings`). What a team may grant its ServiceAccounts. Without the file:
+ClusterRoles `view`, `edit` and `admin` (the owner's decision of 2026-12-02: "we should be able to grant service account edit
+or view or admin role in a namespace"), SCCs `nonroot-v2` and `anyuid`. Each is bound by a RoleBinding in the ServiceAccount's
+own namespace only; nothing binds a ClusterRole cluster-wide. The decisions and their sources are in
+`docs/reviews/2026-12-02-sa/README.md`.
+
+```yaml
+clusterRoles: [view, edit, admin]   # ClusterRoles a RoleBinding in the ServiceAccount's namespace may bind
+sccs: [nonroot-v2, anyuid]       # SCCs, each granted through the cluster's ClusterRole system:openshift:scc:<name>
+environments:                    # optional: an environment's own list replaces the one above
+  prod: {sccs: [nonroot-v2]}
+```
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `clusterRoles` | list of ClusterRole names | `[view, edit, admin]` | A grant of kind `ClusterRole` must name one (422 `policy-violation`, `not_allowlisted`). A ClusterRole of an SCC (`system:openshift:scc:*`) stops the start: an SCC is granted through `sccs` and its own approval fact |
+| `sccs` | list of SCC names | `[nonroot-v2, anyuid]` | An SCC grant must name one (`not_allowlisted`). The cluster must have the SCC's ClusterRole `system:openshift:scc:<name>` granting only `use` on it, as OpenShift ships one for each default SCC (`scc_role_unusable` otherwise) |
+| `environments.<env>.clusterRoles`, `.sccs` | lists | the lists above | One served environment's own list. An environment the instance does not serve stops the start |
+
+Every role a grant binds is also read live, the allowlisted ClusterRoles and any Role of the namespace, and refused
+(`role_unsafe`) when its rules let the ServiceAccount write RBAC objects, escalate or bind a role, impersonate a user or a
+group, or use an SCC. The one exemption is the allowlisted ClusterRole `admin`, whose writes of Roles and RoleBindings are what
+it is ("including the ability to create roles and role bindings within the namespace", Kubernetes RBAC, "User-facing roles");
+an `admin` that also escalates, binds, impersonates a user or a group or uses an SCC is refused, and `cluster-admin` is not on
+the list. Approval stays the gate of what the lists admit: the rules read `clusterRoles`, `roleKind`, `scc` and
+`serviceAccount`, and the reference files add one approver of approver-platform for an `admin` grant, as for anyuid.
 
 ## `adoption.yaml`
 
@@ -1038,7 +1069,7 @@ Optional. The code is `cmapi/src/cmapi/core/plugins.py`. The chart does not moun
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `metadata`, `expiration`, `policies`, `capacity`, `adoption`, `rbac_read`, `identity_read`, `sync` and `sa-tokens` (#24). With no file, `core/plugins.py:49`, `core/plugins.py` enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
+| `enabled` | list of plugin names | Each built-in plugin, which is each key of `BUILT_IN` in `core/plugins.py`: `namespaces`, `tiers`, `directory`, `quotas`, `expiration`, `policies`, `capacity`, `adoption`, `sa-tokens` (#24), and since story #23 `serviceaccounts`, `sa-grants`, `scc-grants` and `metadata`, as well as `rbac_read`, `identity_read` and `sync` (story #15). With no file, `PluginSwitch` (`core/plugins.py:49`, `core/plugins.py`) enables all of them | The plugins whose routes the API mounts. A plugin that is not listed has no route and no line in the API document |
 | `overrides.<instance>.<env>.disabled` | list of plugin names | None | Stops the writes of an enabled plugin in one environment of one instance. The reads stay. The write answers 422 `plugin-disabled` |
 
 The loader checks only the block of its own instance. Each of these mistakes stops the start:
@@ -1048,7 +1079,7 @@ The loader checks only the block of its own instance. Each of these mistakes sto
 - An unknown key.
 - An override that changes nothing: the plugin is not enabled, or it has no write.
 
-Six plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`), `quotas` (stories #22 and #25: `PUT` and `PATCH .../namespaces/{ns}/quota` and `.../limitrange`), `metadata` (`PATCH` and `PUT .../namespaces/{ns}/metadata`) and `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override). An override stops only these. The writes of `quotas` and `metadata` are changes of a namespace: an override of `namespaces` does not stop them, and one of `quotas` or `metadata` stops only its own. `GET /api/v1/admin/plugins` shows the state.
+Nine plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity` (#21: `POST /api/v1/capacity:place` and `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`), `quotas` (stories #22 and #25: `PUT` and `PATCH .../namespaces/{ns}/quota` and `.../limitrange`), `sa-tokens` (#24: `POST .../serviceaccounts/{sa}/tokens`, docs/02's own example of an override), and the four of ServiceAccount access (story #23): `serviceaccounts`, `sa-grants`, `scc-grants` and `metadata`. The `metadata` plugin also writes a namespace's metadata (`PATCH` and `PUT .../namespaces/{ns}/metadata`). An override stops only these. The writes of `quotas` and `metadata` are changes of a namespace: an override of `namespaces` does not stop them, and one of `quotas` or `metadata` stops only its own. `GET /api/v1/admin/plugins` shows the state.
 
 ---
 
@@ -1265,6 +1296,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 | `networkPolicy.enabled`, `.monitoringNamespace` | | `true`, `openshift-user-workload-monitoring` | The network policies |
 | `securityContext`, `containerSecurityContext`, `podDisruptionBudget` | | Restricted | Non-root, no capabilities, the runtime default seccomp profile |
 | `metadata` | mapping | `{}` | `metadata-keys.yaml` as structured values: the whole file, each stanza written out but `liveOnlyKeys` and `teamKey`, which may be left out. Checked by `values.schema.json`. Empty: the chart's file, or `configFiles."metadata-keys.yaml"`. Setting both fails (see "Setting the keys through the Helm values") |
+| `access.clusterRoles`, `access.sccs`, `access.environments` | lists of names; a mapping of an environment to its own two lists | `[view, edit, admin]`, `[nonroot-v2, anyuid]`, `{}` | What a team may grant its ServiceAccounts (story #23), rendered as the instance's `access.yaml`; never from `configFiles`. The same values are the only ClusterRoles the apply-mode deliverer may bind and the admission policy `cmapi-deliverer-managed-only` admits: these ClusterRoles, `system:openshift:scc:<name>` for each SCC, every environment's included (#898). The render fails on `cluster-admin` and on a `system:openshift:scc:` name in a `clusterRoles` list; `values.schema.json` checks the names |
 | `configFiles.<name>` | text | `{}` | The full text of `approval-rules.yaml`, `authz-roles.yaml`, `tiers.yaml`, `expiration.yaml` or `metadata-keys.yaml`, to use in place of the file of the chart. Another name is refused |
 
 A site sets its own values in `deploy/environments/<site>.yaml`, and passes the file with `-f`. The chart refuses an image with no digest, so deploy from `deploy/images.lock.yaml`.

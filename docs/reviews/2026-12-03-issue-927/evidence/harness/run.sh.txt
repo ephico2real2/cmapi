@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# build-927/run.sh <label> <contract: main | path to an openapi.json> <test: new | before | steps | test-mutant> [mutant name]
+# Runs cmapi-portal-ui/tests/front-door.test.mjs (new) or main's copy with timings (before) in wt-927, against the given
+# contract and, optionally, one CSS mutant of cmapi.main's SWAGGER_CSS_TEXT (mutants.py). Every file it changes in the
+# worktree is put back with git before it exits. Output: build-927/runs/<label>.txt.
+set -euo pipefail
+label=$1 contract=$2 which=$3 mutant=${4:-}
+B=/Users/olasumbo/gitRepos/workbench/cmapi/build-927
+W=/Users/olasumbo/gitRepos/workbench/cmapi/wt-927
+# A private venv (Python 3.13.15, cmapi/pyproject.toml's pinned dependencies): the shared venv-merged lost its Python to brew (brew-changes.md).
+PY=/Users/olasumbo/gitRepos/workbench/cmapi/build-927/venv313/bin/python
+mkdir -p "$B/runs"
+out="$B/runs/$label.txt"
+restore() {
+  git -C "$W" checkout -- cmapi/contract/openapi.json cmapi/src/cmapi/main.py
+  rm -f "$W/cmapi-portal-ui/tests/front-door.before-timed.mjs" "$W/cmapi-portal-ui/tests/front-door.test-mutant.mjs" \
+    "$W/cmapi-portal-ui/tests/front-door.after-steps.mjs"
+}
+trap restore EXIT
+[ "$contract" = main ] || cp "$contract" "$W/cmapi/contract/openapi.json"
+test_file=tests/front-door.test.mjs
+if [ "$which" = test-mutant ]; then
+  "$PY" "$B/mutants.py" "$W/cmapi-portal-ui/tests/front-door.test.mjs" "$mutant"
+  test_file=tests/front-door.test-mutant.mjs
+elif [ -n "$mutant" ]; then
+  "$PY" "$B/mutants.py" "$W/cmapi/src/cmapi/main.py" "$mutant"
+fi
+if [ "$which" = before ] || [ "$which" = steps ]; then
+  copy=$([ "$which" = before ] && echo front-door.before-timed.mjs || echo front-door.after-steps.mjs)
+  cp "$B/$copy" "$W/cmapi-portal-ui/tests/$copy"
+  test_file=tests/$copy
+fi
+ops=$(python3 -c 'import json,sys; c=json.load(open(sys.argv[1])); print(sum(1 for i in c["paths"].values() for m in i if m in ("get","put","post","delete","options","head","patch","trace")))' "$W/cmapi/contract/openapi.json")
+{
+  echo "== $label: test=$which contract=$contract ($ops operations) mutant=${mutant:-none}"
+  echo "== start $(date -u +%FT%TZ) load $(sysctl -n vm.loadavg) head $(git -C "$W" rev-parse --short HEAD)"
+} >"$out"
+cd "$W/cmapi-portal-ui"
+start=$(date +%s)
+set +e
+FRONT_DOOR_NGINX="$B/nginx-root/sbin/nginx" FRONT_DOOR_PYTHON="$PY" FRONT_DOOR_STATIC="$B/static" node "$test_file" >>"$out" 2>&1
+code=$?
+set -e
+echo "== exit $code after $(( $(date +%s) - start )) s; end $(date -u +%FT%TZ) load $(sysctl -n vm.loadavg)" >>"$out"
+cat "$out"
+exit $code

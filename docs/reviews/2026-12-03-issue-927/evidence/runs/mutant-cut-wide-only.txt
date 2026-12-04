@@ -1,0 +1,26 @@
+== mutant-cut-wide-only: test=new contract=main (99 operations) mutant=cut-wide-only
+== start 2026-12-03T23:56:27Z load { 8.48 9.79 10.93 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.2 s of 60 s)
+  ok   Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (354.8 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 60.1 s of 270 s)
+  FAIL Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 1440 px, tag admin: an Extensions cell is hidden, cut off, or runs past the page: ["[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https"]
++ actual - expected
+
++ [
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https'
++ ]
+- []
+
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.0 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 1
+== exit 1 after 404 s; end 2026-12-04T00:03:11Z load { 10.78 10.29 10.74 }

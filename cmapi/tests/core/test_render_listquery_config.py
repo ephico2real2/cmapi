@@ -35,8 +35,7 @@ def spec(**kw):
                         "app.ephico2real.com/component": "api"},
                 annotations={"cmapi.net/team-dl": "payments-team@ephico2real.com",
                              "ops.ephico2real.com/pager": "payments-oncall"},
-                expires_at=date(2026, 12, 15), service_accounts=["payments-deployer"],
-                grants=[("payments-deployer", "edit")], scc_grants=[("payments-deployer", "anyuid")])
+                expires_at=date(2026, 12, 15))
     return NamespaceSpec(**{**base, **kw})
 
 
@@ -235,10 +234,27 @@ def test_renderer_satisfies_its_port(renderer):
 
 # ---- regressions from the code review
 def test_removing_the_last_grant_removes_its_file(renderer):
-    prev = renderer.render(spec(), previous=example_folder())
-    got = renderer.render(spec(grants=[], scc_grants=[], request_id="r3"), previous=prev)
+    """The access files are the access plugins' (story #23): their renderer removes a file that holds nothing now."""
+    from dataclasses import replace
+
+    from cmapi.core.access import AccessFolder, render
+    prev = example_folder()
+    before = AccessFolder.read(prev, "payments-dev")
+    got = {**prev, **render(FOLDER, before, replace(before, bindings=[]), prev, request_id="r3", order=dict)}
     assert got[FOLDER + "rolebindings.yaml"] is None
     assert diff_files(prev, got)[FOLDER + "rolebindings.yaml"] == "removed"
+    assert diff_files(prev, got)[FOLDER + "serviceaccounts.yaml"] == "unchanged"
+
+
+def test_a_namespace_change_keeps_the_access_files_as_git_holds_them(renderer):
+    """The namespace renderer no longer rebuilds serviceaccounts.yaml and rolebindings.yaml from names (story #23): their
+    text, a ServiceAccount's own labels and every request ID in them, is kept."""
+    prev = example_folder()
+    prev[FOLDER + "serviceaccounts.yaml"] = prev[FOLDER + "serviceaccounts.yaml"].replace(
+        "cmapi.net/managed: \"true\"", "cmapi.net/managed: \"true\"\n    app.ephico2real.com/component: deployer")
+    got = renderer.render(spec(tier="large", request_id="r4"), previous=prev)
+    for name in ("serviceaccounts.yaml", "rolebindings.yaml"):
+        assert got[FOLDER + name] == prev[FOLDER + name], name
 
 
 def test_caller_cannot_override_system_labels(renderer):
@@ -269,3 +285,22 @@ def test_tier_compare_names_the_approval_fact():
     ch = cat.compare("prod", "large", cat.quota_for("prod", "large"), "small", cat.quota_for("prod", "small"),
                      used={"requests.cpu": "12", "requests.memory": "10Gi", "pods": "30"})
     assert ch.facts() == {"tierChange": "down", "quotaIncreasePct": -75.0, "quotaBelowRequested": True}
+
+
+def test_an_access_edit_writes_an_unchanged_object_back_as_git_holds_it():
+    """A RoleBinding written by hand in rolebindings.yaml is not the request's: removing another grant of the file left it
+    stamped with the request's ID, and with empty labels it never had."""
+    from dataclasses import replace
+    from cmapi.core.access import AccessFolder, render
+    prev = example_folder()
+    path = FOLDER + "rolebindings.yaml"
+    manual = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
+              "metadata": {"name": "manual", "namespace": "payments-dev"},
+              "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
+              "subjects": [{"kind": "Group", "name": "auditors", "apiGroup": "rbac.authorization.k8s.io"}]}
+    prev[path] += "---\n" + yaml.safe_dump(manual)
+    old = AccessFolder.read(prev, "payments-dev")
+    assert len(old.bindings) > 1 and manual in old.bindings
+    new = replace(old, bindings=[manual])
+    result = render(FOLDER, old, new, prev, request_id="req", order=dict)
+    assert yaml.safe_load(result[path]) == manual

@@ -65,6 +65,13 @@ ACTIONS: dict[str, str] = {
                                     "expiry date, and one was opened for this date: one that people rejected or cancelled, or "
                                     "that failed, is not opened again. The namespace stays on the Expiration tab: extend its "
                                     "expiry, or delete it with a request.",
+    "kind-not-written": "No operation of the API returns it: in `delivery.mode: apply` the worker ends the request with it, "
+                        "before it writes anything, when the plan would write or delete an object of a kind that cmapi does not "
+                        "write. The note names the object, which a person added to the namespace's folder in Git. A request "
+                        "that ended `failed`: take the object out of the folder in Git, deliver it another way, and send the "
+                        "request again. A request whose PR a person merged ends `sync_failed` and holds the namespace, and its "
+                        "`:retry` is refused again: `:revert` it, take the object out of the folder in Git, then send a change "
+                        "that differs from what main holds (the same change again is `no-change`).",
     "folder-holds-submodule": "Remove each submodule that `paths` lists from the namespace's folder in Git, then send the delete again. "
                               "A delete removes every file of the folder, and a submodule's removal also changes `.gitmodules`, "
                               "outside the folder.",
@@ -139,6 +146,13 @@ ACTIONS: dict[str, str] = {
                               "change of a label or an annotation is enough. If both are on the cluster, ask the platform team to "
                               "check the baseline (`examples/baseline/cmapi-issuer-rbac.yaml`): the ClusterRole `cmapi-issuer` and "
                               "the policy `cmapi-issuer-declared-only`.",
+    "reserved-serviceaccount": "Use another name. The platform makes default, builder and deployer in every namespace, and "
+                               "its controllers own them.",
+    "serviceaccount-exists": "Use another name, or change the ServiceAccount that exists.",
+    "serviceaccount-exists-unmanaged": "Use another name. A ServiceAccount made outside cmapi stays outside it: delete it on "
+                                       "the cluster first if cmapi is to manage one of that name.",
+    "grant-exists": "Nothing to do: the ServiceAccount has the role already, through the RoleBinding in `grant`. To change "
+                    "it, delete that grant first.",
     "on-behalf-of-not-allowed": "Remove `onBehalfOf`. A person calls as themselves.",
     "on-behalf-of-required": "Name the person in `onBehalfOf`. A service client must say for whom it calls.",
     "not-eligible": "Ask a person of an approving group that the request still needs. Only such a person can approve or reject it.",

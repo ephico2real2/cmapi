@@ -1,0 +1,18 @@
+gate open 17:30:10Z load 14.66
+file://./cmapi-portal-ui/tests/api/mutants-sa.mjs:406
+if (!selected.length) throw new Error(`No mutant matches ${only}`);
+                            ^
+
+Error: No mutant matches a change keeps the last check
+
+Node.js v26.9.0
+file://./cmapi-portal-ui/tests/api/mutants-sa.mjs:406
+if (!selected.length) throw new Error(`No mutant matches ${only}`);
+                            ^
+
+Error: No mutant matches Check runs before the governed keys
+
+Node.js v26.9.0
+ok   SA-24 a refused token hides the API's words - killed: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /does not list .* for the token issuer yet \(annotation cmapi\.net\/tok
+1 mutants, 1 killed, 0 survived, 0 unverified. The source is restored and the portal is built again.
+exit 0

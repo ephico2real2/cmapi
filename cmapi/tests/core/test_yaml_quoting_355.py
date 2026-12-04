@@ -91,7 +91,16 @@ def test_each_yaml11_form_in_a_rendered_namespace_reads_back_as_the_same_string(
     labels = {f"x.ephico2real.com/v{i:02d}": v for i, v in enumerate(FORMS + ORDINARY)}
     annotations = {f"x.ephico2real.com/a{i:02d}": v for i, v in enumerate(FORMS + ORDINARY)}
     names = ["y", "n", "1e3", "089", "0o17", "0x1f", "0b1", "2026-1-2", "123"]
-    files = render(catalog, MetadataKeys.load(SHIPPED), labels, annotations, service_accounts=names)
+    keys = MetadataKeys.load(SHIPPED)
+    files = render(catalog, keys, labels, annotations)
+    # The ServiceAccounts are the access plugins' file since story #23 (core/access.py), written by kube_yaml.dump, as _dump writes.
+    from cmapi.core.access import AccessFolder, render as render_access
+    accounts = [{"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": n, "namespace": "payments-dev",
+                                                                            "labels": {"cmapi.net/managed": "true"}}}
+                for n in names]
+    empty = AccessFolder("payments-dev", [], [])
+    written = render_access("", empty, AccessFolder("payments-dev", accounts, []), {}, request_id="req-1", order=keys.ordered)
+    files["serviceaccounts.yaml"] = written["serviceaccounts.yaml"]
     for name, text in files.items():
         for doc in documents(text):
             got = read(doc)

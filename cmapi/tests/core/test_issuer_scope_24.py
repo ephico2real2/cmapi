@@ -19,8 +19,13 @@ from test_policygen import BASE
 BASELINE = EX / "baseline/cmapi-issuer-rbac.yaml"
 
 
-def namespace_annotations(**kw) -> dict[str, str]:
-    files = renderer().render(spec(tier="small", **kw))
+def namespace_annotations(service_accounts: tuple[str, ...] | list[str] = (), **kw) -> dict[str, str]:
+    """The Namespace the renderer writes for a folder whose serviceaccounts.yaml declares `service_accounts`: since story #23
+    the list is read from that file (core/access.py, declared_service_accounts), which the access plugins write."""
+    namespace = spec(tier="small", **kw).namespace
+    declared = "---\n".join(yaml.safe_dump({"apiVersion": "v1", "kind": "ServiceAccount",
+                                            "metadata": {"name": n, "namespace": namespace}}) for n in service_accounts)
+    files = renderer().render(spec(tier="small", **kw), previous={BASE + "serviceaccounts.yaml": declared} if declared else {})
     return yaml.safe_load(files[BASE + "namespace.yaml"])["metadata"]["annotations"]
 
 

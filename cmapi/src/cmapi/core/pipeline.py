@@ -534,8 +534,7 @@ class Pipeline:
                                  requested_by_email=requester.email, labels=labels, annotations=anns,
                                  quota=quota if resolved.custom else None, limit_range=limits if resolved.custom else None,
                                  approved=approved if resolved.custom else {}, expires_at=expires,
-                                 service_accounts=_service_accounts(prev_files), grants=_grants(prev_files, scc=False),
-                                 scc_grants=_grants(prev_files, scc=True), changes_quota=changes_quota)
+                                 changes_quota=changes_quota)
             files = self.renderer.render(spec, previous=prev_files)
             changes = {p: s for p, s in diff_files(prev_files, files).items() if s != "unchanged"}
             if not changes:
@@ -1153,8 +1152,7 @@ class Pipeline:
                 labels=kept["label"], annotations=kept["annotation"],
                 quota={k: v for k, v in asked.items() if not k.startswith("limitRange.")} or None,
                 limit_range=_merge_limits(asked, None), approved=sizes(prev) if custom and custom_before else {},
-                expires_at=expires_at, service_accounts=_service_accounts(prev), grants=_grants(prev, scc=False),
-                scc_grants=_grants(prev, scc=True), changes_quota=changes_quota)
+                expires_at=expires_at, changes_quota=changes_quota)
             # TierError: the bounds of a custom tier, as a body's sizes take them (TierCatalog.render).
             rendered = self.renderer.render(spec, previous=prev)
         except (TierError, TypeError, ValueError) as exc:
@@ -1532,23 +1530,6 @@ def _merge_limits(approved: Mapping[str, str], asked: Mapping[str, Any] | None) 
         kind, part, res = key.removeprefix("limitRange.").split(".", 2)
         out.setdefault(kind, {}).setdefault(part, {})[res] = value
     return out or None
-
-
-def _service_accounts(prev: Mapping[str, str]) -> list[str]:
-    text = next((t for p, t in prev.items() if p.endswith("serviceaccounts.yaml")), None)
-    return [d["metadata"]["name"] for d in kube_yaml.load_all(text)]
-
-
-def _grants(prev: Mapping[str, str], *, scc: bool) -> list[tuple[str, str]]:
-    text = next((t for p, t in prev.items() if p.endswith("/rolebindings.yaml")), None)
-    out: list[tuple[str, str]] = []
-    for d in kube_yaml.load_all(text):
-        role = d["roleRef"]["name"]
-        sa = d["subjects"][0]["name"]
-        is_scc = role.startswith("system:openshift:scc:")
-        if is_scc == scc:
-            out.append((sa, role.removeprefix("system:openshift:scc:") if scc else role))
-    return out
 
 
 __all__ = ["CMAPI_REFUSALS", "Pipeline", "Plan", "approval_view", "count_refusal", "folder_etag", "fingerprint", "metadata_of",

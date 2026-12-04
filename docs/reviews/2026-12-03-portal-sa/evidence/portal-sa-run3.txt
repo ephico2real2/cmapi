@@ -1,0 +1,21 @@
+gate open 17:24:26Z load 14.34
+ok - 23-C create: the portal's own checks send nothing; Check sends the dry run; Submit is aria-disabled until a check passes and after any change; it sends the checked body with one Idempotency-Key and no If-Match (3.0 s of 90 s)
+ok - 24-R token refusals in the API's words: 422 validation-failed for the audiences, 422 token-issuer-not-bound, 422 plugin-disabled, and a 503 with Try again; no token issued (2.0 s of 90 s)
+  strings of the mockup's Service accounts card compared: 33
+ok - 23-6 the Service accounts card says what the mockup says, and adds only what is listed (2.6 s of 90 s)
+  sa-list: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-list (31.0 s of 90 s)
+  sa-menu: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-menu (48.2 s of 90 s)
+  sa-create-checked: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-create-checked (54.7 s of 90 s)
+  sa-grant-refused: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-grant-refused (43.2 s of 90 s)
+  sa-delete: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-delete (40.9 s of 90 s)
+  sa-token-issued: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-token-issued (44.4 s of 90 s)
+  sa-viewer: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-viewer (31.5 s of 90 s)
+ok - portal on the API: 10 checks, chromium 156.0.8078.4
+exit 0

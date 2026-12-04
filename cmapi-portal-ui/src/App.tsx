@@ -30,7 +30,7 @@ export function App() {
           <Flex alignItems={{ default: "alignItemsCenter" }}>
             <a href={`${v.inst.api}/docs`}>Swagger</a>
             <a href={`${v.inst.api}/redoc`}>ReDoc</a>
-            <Stack><b>ola</b><Small>cmapi-requester · cmapi-approver (Keycloak roles)</Small></Stack>
+            <Stack><b>{v.me.name}</b><Small>{v.me.roles} (Keycloak roles)</Small></Stack>
           </Flex>
         </Flex>
       </MastheadContent>
@@ -41,8 +41,9 @@ export function App() {
     <Page masthead={masthead}>
       <PageSection variant="secondary" padding={{ default: "padding" }}>
         <Flex alignItems={{ default: "alignItemsCenter" }} justifyContent={{ default: "justifyContentSpaceBetween" }}>
-          <FlexItem><Small>Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves.</Small></FlexItem>
+          <FlexItem><Small>Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves. "Signed in as" changes the person, so you can see who is offered each action and what the Approvals tab lists for them.</Small></FlexItem>
           <FlexItem style={{ minWidth: 0 }}><Choices label="Instance" options={v.instOpts} /></FlexItem>
+          <FlexItem style={{ minWidth: 0 }}><Choices label="Signed in as" options={v.whoOpts} /></FlexItem>
         </Flex>
       </PageSection>
       <PageSection>

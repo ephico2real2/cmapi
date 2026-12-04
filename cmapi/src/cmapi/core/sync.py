@@ -30,6 +30,7 @@ from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, 
 from cmapi.core.plan_read import (Difference, Getter, PlanRead, Unreadable, defaulted_limit, read_plan,  # noqa: F401 (the API)
                                   removed_objects)
 from cmapi.core.ports import AppStatus
+from cmapi.core.render.manifests import WRITTEN_KINDS
 
 DeliveryMode = Literal["argocd", "gitops", "apply"]
 MODES: tuple[str, ...] = ("argocd", "gitops", "apply")
@@ -95,6 +96,11 @@ class ApplyRefused(ValueError):
     """A document of the plan that the request may not write. Nothing was written, and no retry can change that."""
 
 
+# The problem type of a plan that writes or removes an object of a kind that cmapi does not write (#924). No operation of the
+# API returns it: apply mode's jobs end the request with it in the note; /problems/kind-not-written documents it.
+KIND_NOT_WRITTEN = "kind-not-written"
+
+
 def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None:
     """Why the request for `namespace` may not write or delete this object, or None when it may.
 
@@ -103,7 +109,9 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     on trust from a document. Kubernetes refuses ".", ".." and a name with "/" or "%" (apimachinery,
     IsValidPathSegmentName), and the HTTP client resolves "..", so serviceaccounts/.. would be the Namespace itself. An
     empty name is the collection: the API server trims the trailing "/" (apiserver requestinfo.go, splitPath)."""
-    if not isinstance(kind, str) or kind not in RESOURCES:
+    # Role and ClusterRole are in RESOURCES for the live read of a grant's role (story #23) only: never written or pruned, and
+    # refused in the words they were refused in before the table held them.
+    if not isinstance(kind, str) or kind not in RESOURCES or kind in ("Role", "ClusterRole"):
         return f"{kind}/{name}: cmapi has no API path for {kind}"
     if ns != namespace:
         return f"{kind}/{name} names namespace {ns}, not the request's {namespace}"
@@ -114,9 +122,71 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     return None
 
 
+def _not_written(kind: Any, name: Any) -> str | None:
+    """Why apply mode may not write or delete an object of this kind, or None when cmapi writes the kind (WRITTEN_KINDS).
+
+    RESOURCES, the client's table of paths, also holds the kinds that cmapi only reads: Pod and PersistentVolumeClaim for
+    capacity, PolicyReport for the policy view, Role for a grant's live rules. A folder is whatever Git holds, so a document of
+    such a kind that a person wrote would be written with the deliverer's identity. The rule is an allowlist, as Argo CD's
+    AppProject `namespaceResourceWhitelist` ("Deny all namespaced-scoped resources from being created, except for ...",
+    argo-cd.readthedocs.io, operator-manual/project.yaml, fetched 2026-12-04)."""
+    if isinstance(kind, str) and kind in WRITTEN_KINDS:      # asked first, so that every refused kind has the code
+        return None
+    # The kind and the name are Git's, of any length, and the PR path keeps 240 characters of the note (jobs/apply.py _stop):
+    # cut here, so that the note always holds the code.
+    what = f"{kind}/{name}"
+    what = what if len(what) <= 120 else what[:117] + "..."
+    return f"{what}: {KIND_NOT_WRITTEN}: cmapi writes only {', '.join(sorted(WRITTEN_KINDS))}"
+
+
+def _api_version(kind: str) -> str:
+    """The apiVersion of the path that the client writes a kind to (RESOURCES): "v1" for /api/v1/..., and
+    "<group>/<version>" for /apis/<group>/<version>/..."""
+    parts = RESOURCES[kind][0].split("/")
+    return parts[2] if parts[1] == "api" else f"{parts[2]}/{parts[3]}"
+
+
+def _other_version(doc: Mapping[str, Any], kind: str, name: Any) -> str | None:
+    """Why the API server would refuse to apply this document, a kind that cmapi writes, or None. The client writes a kind to
+    its path in RESOURCES whatever the document's apiVersion, and the server refuses an apply patch of another version than
+    the endpoint's: "Incorrect version specified in apply patch. Specified patch version: %s, expected: %s" (kubernetes,
+    staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/structuredmerge.go, Apply, fetched 2026-12-04). Asked
+    before the first write, so that such a plan is not applied in part (check_plan). A removal is a DELETE of the path,
+    which reads no body."""
+    expected = _api_version(kind)
+    if doc.get("apiVersion") == expected:
+        return None
+    return f"{kind}/{name}: apiVersion {doc.get('apiVersion')!r} is not {expected}, the version the API server applies {kind} at"
+
+
+def scoped_removals(namespace: str, files: Mapping[str, str | None],
+                    previous: Mapping[str, str | None]) -> tuple[list[tuple[str, str | None, str]], str | None]:
+    """The objects the previous folder holds and the plan does not (removed_objects), and why the first that the request may
+    not delete is refused, or None: an object of a kind that cmapi does not write (_not_written, asked first: #947), or
+    outside the request's namespace (_outside)."""
+    removed = removed_objects(namespace, files, previous)
+    for kind, ns, name in removed:
+        why = _not_written(kind, name) or _outside(namespace, kind, ns, name)
+        if why:
+            return removed, why
+    return removed, None
+
+
+def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, str | None],
+               previous: Mapping[str, str | None]) -> None:
+    """Every write and every removal of a plan, checked before the first write: ApplyRefused, so that a plan that apply mode
+    cannot finish is not applied in part (#924). `writes` is what apply_folder writes, `files` and `previous` what
+    prune_objects compares; each still checks its own on its own."""
+    scoped_documents(writes, namespace)
+    _, why = scoped_removals(namespace, files, previous)
+    if why:
+        raise ApplyRefused(f"nothing applied or pruned: {why}")
+
+
 def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str, Any]]:
     """The documents of a folder that apply writes, the Namespace first, each in the request's namespace. ApplyRefused,
-    before anything is written, when one is not the request's Namespace or an object in it (_outside).
+    before anything is written, when one is of a kind that cmapi does not write (_not_written, #924), is not the request's
+    Namespace or an object in it (_outside), or names another apiVersion than the path it is written to (_other_version).
 
     The renderer keeps each ResourceQuota and LimitRange that is not cmapi's own as Git holds it (D9), so the plan can hold
     a document that a person wrote. A namespaced document that names no namespace is the request's, as the read takes it
@@ -132,10 +202,13 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
         if not isinstance(meta, dict):
             raise ApplyRefused(f"nothing applied: {kind} metadata must be an object")
         if kind == "Namespace":
-            why = None if meta.get("name") == namespace else f"Namespace/{meta.get('name')} is not the request's {namespace}"
+            why = (_other_version(d, kind, namespace) if meta.get("name") == namespace
+                   else f"Namespace/{meta.get('name')} is not the request's {namespace}")
         else:
             ns = meta.get("namespace")          # unset only when missing, null or "", as the API server reads it (checkName)
-            why = _outside(namespace, kind, namespace if ns is None or ns == "" else ns, meta.get("name"))
+            name = meta.get("name")
+            why = (_not_written(kind, name) or _outside(namespace, kind, namespace if ns is None or ns == "" else ns, name)
+                   or _other_version(d, kind, name))
         if why:
             raise ApplyRefused(f"nothing applied: {why}")
         out.append(d if kind == "Namespace" else {**d, "metadata": {**meta, "namespace": namespace}})
@@ -160,13 +233,11 @@ class ApplyDelivery:
         """Delete each object the previous folder holds and the plan does not (removed_objects): per object, so one dropped
         from a file that stays goes too, and one that moved to another file stays (#754). A delete of an object already
         gone is a 404, which the client takes as done, so a :retry prunes again safely. Every removal is checked before the
-        first delete (PruneRefused): each is an object in the request's own namespace (_outside), and each delete uses the
-        request's namespace, never the document's."""
-        removed = removed_objects(namespace, files, previous)
-        for kind, ns, name in removed:
-            why = _outside(namespace, kind, ns, name)
-            if why:
-                raise PruneRefused(f"nothing pruned: {why}")
+        first delete (PruneRefused): each is an object in the request's own namespace (_outside) of a kind that cmapi writes
+        (_not_written, #924), and each delete uses the request's namespace, never the document's."""
+        removed, why = scoped_removals(namespace, files, previous)
+        if why:
+            raise PruneRefused(f"nothing pruned: {why}")
         for kind, _, name in removed:
             self.client.delete(kind, namespace, name)
         return len(removed)

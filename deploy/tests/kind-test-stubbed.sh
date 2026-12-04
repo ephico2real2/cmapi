@@ -16,7 +16,12 @@ cat >"$W/repo/deploy/secrets-test.sh" <<'STUB'
 #!/bin/sh
 exit "${KT_SECRETS_RC:-0}"
 STUB
-chmod +x "$W/repo/deploy/"*.sh
+mkdir -p "$W/repo/deploy/tests"
+cat >"$W/repo/deploy/tests/deliverer-policy-test.sh" <<'STUB'
+#!/bin/sh
+exit "${KT_DELIVERER_RC:-0}"
+STUB
+chmod +x "$W/repo/deploy/"*.sh "$W/repo/deploy/tests/"*.sh
 if [ -z "${KT_CNPG:-}" ]; then
   KT_CNPG=$W/cnpg-1.30.1.yaml
   curl -fsSL --retry 5 "$(sed -n 's/^CNPG_URL=//p' "$SRC/kind-test.sh")" -o "$KT_CNPG" || { echo "ERROR: could not download the CNPG manifest" >&2; exit 1; }
@@ -43,6 +48,7 @@ one "the front door's /healthz is 503"                 nonzero KT_FRONT_HEALTH=5
 one "the API does not answer through the front door"   nonzero 'KT_FRONT_VERSION=<html>502 Bad Gateway</html>'
 one "the front door reaches another commit"            nonzero 'KT_FRONT_VERSION={"commit":"0000000000"}'
 one "the secrets cases fail"                           nonzero KT_SECRETS_RC=1
+one "the deliverer's containment cases fail"           nonzero KT_DELIVERER_RC=1
 one "api never rolls out"                              nonzero KT_API_NEVER=true
 one "DNS proven: migrate cannot resolve, the database pod can" nonzero KT_API_SLOW=true 'KT_PROBE=socket.gaierror: [Errno -2] Name or service not known'
 want_field "DNS failure never removes the policy" no "$LAST_DELETED"

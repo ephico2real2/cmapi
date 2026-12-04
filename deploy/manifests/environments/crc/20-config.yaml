@@ -63,6 +63,13 @@ data:
     # openshift-monitoring, with the reader's token. The owner turned monitoring back on, 2026-11-26; the reader's two grants in
     # openshift-monitoring are in reader/00-cmapi-reader.yaml (docs/13, step 7). The only key that differs from kind's.
     usage: {"source":"thanos"}
+  # What a team may grant its ServiceAccounts (story #23): the chart's default values access.clusterRoles and access.sccs, as
+  # the chart renders them. They are also the only ClusterRoles deliverer/00-cmapi-deliverer.yaml lets the worker bind (#898),
+  # and test_crc_deliverer_is_the_charts holds the two equal: a change here changes both.
+  access.yaml: |
+    clusterRoles: ["view","edit","admin"]
+    sccs: ["nonroot-v2","anyuid"]
+    environments: {}
   approval-rules.yaml: |
     # examples/instances/nonprod/approval-rules.yaml: deployed as config/approval-rules.yaml on the nonprod instance
     # allowedEnvironments: ['rnd', 'dev']. Generated from examples/config/approval-rules.yaml.
@@ -133,6 +140,14 @@ data:
       add: 1
       group: approver-platform
       reason: Expiry beyond limits
+    - when: scc == "anyuid" and action != "remove"   # anyuid given, by a grant or a revert (story #23; docs/05)
+      add: 1
+      group: approver-platform
+      reason: SCC anyuid
+    - when: '"admin" in clusterRoles and action != "remove"'   # an admin grant (the owner, 2026-12-02; story #23)
+      add: 1
+      group: approver-platform
+      reason: ClusterRole admin
     - when: action == "delete" and reason != "expired" and (namespaceAgeDays > 90 or pods > 20 or pvcs > 10)
       add: 1
     protected:

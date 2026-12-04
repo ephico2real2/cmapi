@@ -46,6 +46,10 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "change-pending": (409, "req-20261105-0001 holds payments-dev"),
     "namespace-exists": (409, "payments-dev is already in Git"),
     "namespace-exists-unmanaged": (409, "payments-dev exists on the cluster and is not managed by cmapi"),
+    "serviceaccount-exists": (409, "payments-deployer is already a ServiceAccount of payments-dev in Git"),
+    "serviceaccount-exists-unmanaged": (409, "payments-deployer already exists in payments-dev on CRC and cmapi does not manage "
+                                             "it"),
+    "grant-exists": (409, "payments-deployer already has ClusterRole edit through RoleBinding payments-deployer-edit"),
     "not-pending": (409, "req-20261105-0001 is synced"),
     "invalid-transition": (409, "cancel is not allowed in state merged"),
     "already-approved": (409, "This person already approved the request"),
@@ -61,6 +65,10 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                         "argocd.argoproj.io/sync-options holds Prune=confirm, so Argo CD would prune it "
                                         "without an operator: the expiry delete is held"),
     "expiry-delete-already-opened": (409, "A delete request was opened for the expiry 2026-11-01 of payments-dev"),
+    # Returned by no operation either: apply mode's jobs end a request with it in the note when its plan writes or removes an
+    # object of a kind that cmapi does not write (core/sync.py KIND_NOT_WRITTEN, #924). Registered for /problems/<code>.
+    "kind-not-written": (409, "Pod/web: kind-not-written: cmapi writes only LimitRange, Namespace, ResourceQuota, RoleBinding, "
+                              "ServiceAccount"),
     "folder-holds-submodule": (409, "The folder of payments-dev holds the submodule clusters/CRC/namespaces/payments-dev/vendor"),
     "folder-not-utf8": (409, "The folder of payments-dev holds clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml, whose name is not "
                              "UTF-8: cmapi carries a folder's names and manifests as UTF-8 text. Rename it in Git, then send the "
@@ -115,6 +123,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "token-issuer-not-imported": (422, "No token-issuer import names CRC"),
     "token-issuer-not-bound": (422, "payments-dev on CRC does not list ci-deployer for the token issuer yet (annotation "
                                     "cmapi.net/token-serviceaccounts): the namespace's next change delivers the list"),
+    "reserved-serviceaccount": (422, "builder is made in every namespace by the platform; cmapi does not manage it. Choose "
+                                     "another name"),
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
     "on-behalf-of-required": (422, "A service client must name the person"),
     "not-eligible": (403, "Not in an approving group still needed"),
@@ -250,6 +260,7 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "folder-not-utf8": {"paths": ["clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml"]},
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
+    "grant-exists": {"grant": "payments-deployer-edit"},
     "config-invalid": {"problems": ["tiers.yaml: tier medium: requests.cpu is not above small's"]},
     "reload-needs-restart": {"files": ["clusters.yaml"]},
     "operation-template-unknown": {"templates": ["cluster-onboard", "rebuild-verify", "reconcile", "tiers-rerender"]},
@@ -395,7 +406,7 @@ class DocumentedRouter(APIRouter):
                 raise RuntimeError(f"{self.plugin} {method} {path}: route {fn.__name__} has no docstring")
             if permission:
                 desc += f"\n\n**Requires** `{permission}`."
-            # A plugin's name may hold "-" (sa-tokens, docs/02's plugins.yaml); an operationId is lower case with underscores
+            # A plugin's name may hold "-" (sa-tokens, sa-grants, scc-grants: docs/02's plugins.yaml); an operationId is lower case with underscores
             # (docs/01, "operationId"), the form a generated client's function names take.
             op_id = f"{self.plugin.replace('-', '_')}_{fn.__name__}"
             responses = problem_responses(codes, permission)
@@ -1105,7 +1116,11 @@ def _document_retry_after(spec: dict[str, Any]) -> None:
 # The five writes whose route requires If-Match (plugins/namespaces/router.py): the change, the delete and the three
 # expiry writes. Recommendation apply (#29) opens the same namespace change through the pipeline. A create takes none.
 IF_MATCH_OPERATIONS = frozenset({"namespaces_update_namespace", "namespaces_delete_namespace", "namespaces_extend",
-                                 "namespaces_set_expiry", "namespaces_make_permanent", "capacity_apply_recommendation",
+                                 "namespaces_set_expiry", "namespaces_make_permanent",
+                                 # story #23: a ServiceAccount's delete, a grant's removal, a change of its metadata
+                                 "serviceaccounts_delete_serviceaccount", "sa_grants_delete_grant",
+                                 "scc_grants_delete_scc_grant", "metadata_patch_serviceaccount_metadata",
+                                 "metadata_replace_serviceaccount_metadata", "capacity_apply_recommendation",
                                  # the writes of a namespace's sub-resources (stories #22 and #25), each a change of it
                                  "quotas_put_quota", "quotas_patch_quota", "quotas_put_limitrange",
                                  "quotas_patch_limitrange", "metadata_patch_metadata", "metadata_put_metadata"})

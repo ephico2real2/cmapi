@@ -145,7 +145,7 @@ def _if_match_params(spec: dict, writes_only: bool = False) -> list[dict]:
 
 
 def test_the_document_marks_if_match_required_on_the_five_writes(world):
-    """#586 and #29: the five namespace writes and recommendation apply require If-Match; a create takes none."""
+    """#586, #23 and #29: namespace writes, access removals/metadata and recommendation apply require If-Match; creates take none."""
     client, *_ = world
     spec = client.get("/openapi.json").json()
     ns = spec["paths"][NS_PATH]
@@ -153,6 +153,10 @@ def test_the_document_marks_if_match_required_on_the_five_writes(world):
                 *[(f"{NS_PATH}/expiration:{op}", "post") for op in ("extend", "set", "makePermanent")],
                 # The writes of a namespace's quota, limits and metadata (stories #22, #25), each a change of the namespace.
                 *[(f"{NS_PATH}/{sub}", method) for sub in ("quota", "limitrange", "metadata") for method in ("put", "patch")]]
+    # Story #23: three removals and both ways of changing a ServiceAccount's metadata.
+    sa = f"{NS_PATH}/serviceaccounts/{{sa}}"
+    expected += [(sa, "delete"), (f"{sa}/grants/{{grant}}", "delete"), (f"{sa}/scc/{{scc}}", "delete"),
+                 (f"{sa}/metadata", "patch"), (f"{sa}/metadata", "put")]
     # #29: apply opens a namespace PATCH through the pipeline and requires the namespace's If-Match.
     expected.append((f"{NS_PATH}/recommendations/{{rid}}:apply", "post"))
     for path, method in expected:

@@ -199,9 +199,9 @@ Reads return the live object now; writes return a ChangeRequest at once (202) an
 | quotas | GET, PUT, PATCH /namespaces/{ns}/quota; GET /api/v1/quotas?q=&env=&clusterId=&team=&tier=&verdict=&state=&sort=name\|used\|severity&limit=50&cursor=&startsWith= (one page of namespaces in scope: hard and used for requests.cpu, requests.memory and pods, tier, verdict; with total, cursors, attention counts and letter counts); GET /api/v1/quotas:suggest?q= (up to 10 type-ahead matches); GET /api/v1/quotas:export?format=csv (every matching row) | Read live; write Git |
 | limitranges | GET, PUT, PATCH /namespaces/{ns}/limitrange | Read live; write Git |
 | expiration | GET /namespaces/{ns}/expiration, POST .../expiration:extend, POST .../expiration:makePermanent, POST .../expiration:set, GET /api/v1/expirations?state=expiring\|grace\|pending\_delete\|permanent&within=14d (paged); refused in prod | Read live; write Git |
-| serviceaccounts | GET, POST /namespaces/{ns}/serviceaccounts, GET, DELETE .../{sa} | Read live; write Git |
-| sa-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/grants, DELETE .../grants/{grant} | Read live; write Git |
-| scc-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/scc, DELETE .../scc/{scc} | Read live; write Git |
+| serviceaccounts | GET, POST /namespaces/{ns}/serviceaccounts, GET, DELETE .../{sa}; each listed ServiceAccount carries its grants and SCC grants; built, story #23 | Read live; write Git |
+| sa-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/grants, DELETE .../grants/{grant}: a RoleBinding in the ServiceAccount's namespace to a Role of it or to an allowlisted ClusterRole (`view`, `edit`, `admin` by default; `admin` one more approval), never a ClusterRoleBinding (the owner, 2026-12-02); built, story #23 | Read live; write Git |
+| scc-grants | GET, POST /namespaces/{ns}/serviceaccounts/{sa}/scc, DELETE .../scc/{scc}: a RoleBinding in the ServiceAccount's namespace to `system:openshift:scc:<scc>` for an allowlisted SCC (`nonroot-v2`, `anyuid` by default; `anyuid` one more approval); built, story #23 | Read live; write Git |
 | sa-tokens | POST /namespaces/{ns}/serviceaccounts/{sa}/tokens. Built (#24) | Direct (TokenRequest), by the token issuer |
 | directory | GET /directory/users?q=, GET /directory/users/{username} | Read (DirectoryProvider: Keycloak admin API, cached 15 min); employee ID returned to cmapi-operator and above only |
 | tiers | GET /tiers, GET /tiers/{tier}, GET /tiers/{tier}/namespaces | Read (config/tiers.yaml through core/tiers.py); re-rendering is the tiers-rerender operation. Built (#26): `cmapi/src/cmapi/plugins/tiers/__init__.py` |
@@ -2056,7 +2056,7 @@ At plan time cmapi renders the bundle in memory from its running configuration, 
 
 **The warning guard of auto-approval stays (#342).** With cmapi's checks complete, a Kyverno warning on a body that cmapi passes means Kyverno is stricter than cmapi: a hand-written policy of `/etc/cmapi/policies` that cmapi does not model, or a rendered policy that disagrees with the Python checks, which the agreement tests (#333) must catch. Either way the cluster will report the namespace in its PolicyReport, so a person approves it rather than a policy; the fallback is counted in `cmapi_auto_approval_fallbacks_total{guard="warnings"}`.
 
-Not built here: the bot's pull request when the configuration changes, and the bundle hash in each plan (#244); a PolicyException for each approved beyond-tier value at admission, an owner choice (#242); a policy for each cluster for a key derived from the cluster (#243). The ServiceAccount subject rule, the ClusterRole and SCC allowlists and the protected-namespace delete block are not rendered yet.
+Not built here: the bot's pull request when the configuration changes, and the bundle hash in each plan (#244); a PolicyException for each approved beyond-tier value at admission, an owner choice (#242); a policy for each cluster for a key derived from the cluster (#243). The ServiceAccount subject rule, the ClusterRole and SCC allowlists and the protected-namespace delete block are not rendered yet; cmapi's own checks of the first three are built (story #23, `core/access.py`), and their Kyverno policies are #899.
 
 ## Observability
 
@@ -2305,13 +2305,13 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | routers/admin.py | GET /admin/kpi, POST /admin/reload, /admin/auto-approval:pause and :resume | kpi, config | 1, 2 | Built. /admin/reload (#26): approval-rules, tiers, expiration, authz-roles and adoption.yaml reload all or nothing; a change of any other file is 409 reload-needs-restart (`core/reload.py`) |
 | routers/me.py | GET /me: identity, roles, permissions and their environments | authz, identity | 1 | Specified |
 | plugins/namespaces | POST, GET, PATCH, DELETE …/namespaces\[/{ns}\] | tiers, metadata, identity checks, expiration rules, render, approvals | 2 | Specified (its logic is reference code) |
-| plugins/metadata | GET, PATCH, PUT …/metadata for namespaces and service accounts | metadata | 2 | Specified |
+| plugins/metadata | GET, PATCH, PUT …/metadata for namespaces and service accounts | metadata | 2 | Built for service accounts (story #23: `plugins/serviceaccounts/router.py`, `metadata`); the namespace's routes are specified |
 | plugins/quotas | GET, PUT, PATCH …/quota; GET /quotas, :suggest, :export | tiers.normalise and compare, listquery, CapacityBackend | 3 | Specified |
 | plugins/tiers | GET /tiers, /tiers/{tier}, /tiers/{tier}/namespaces | tiers, listquery | 2 | Built (#26) |
 | plugins/expiration | GET, POST …/expiration, :extend, :set, :makePermanent; GET /expirations | plugins/expiration/rules.py, listquery | 5 | Reference code (rules) |
 | plugins/policies | GET /policies, /policies/results, /policies/rejections | PolicyReportReader, listquery | 5 | Built (#302; GET /policies #26) |
 | plugins/directory | GET /directory/users?q=, /directory/users/{username} | identity | 1 | Specified |
-| plugins/serviceaccounts, sa\_grants, scc\_grants | …/serviceaccounts, /grants, /scc | render (rolebindings.yaml), allowlists | 4 | Specified |
+| plugins/serviceaccounts, sa\_grants, scc\_grants | …/serviceaccounts, /grants, /scc | `core/access.py` (allowlists of `access.yaml`, the live role checks, serviceaccounts.yaml and rolebindings.yaml), `core/access_plan.py` | 4 | Built (story #23, `plugins/serviceaccounts/router.py`); decisions in `docs/reviews/2026-12-02-sa/README.md` |
 | plugins/sa\_tokens | POST …/serviceaccounts/{sa}/tokens (direct TokenRequest) | the token issuer: the issuer import and the cmapi-issuer RoleBinding | 4 | Built (#24) |
 | plugins/rbac\_read, identity\_read | Read-only RBAC, users and groups | clients | 1 | Built (story #15): every endpoint of the catalog, from a watch cache of the cluster's access (`core/clients/access.py`) that the first read starts; Identity, OAuth and GroupSync are not read (docs/reviews/2026-12-02-read) |
 | plugins/adoption | Adoption requests for labelled namespaces | tiers.match, metadata, render | 5 | Specified |
@@ -2524,6 +2524,24 @@ that another manager co-owns. The design, with its primary sources: `docs/review
 `gitops` is the mode for a cluster that has a deliverer; `apply` is for one with none; GitHub Actions never apply, they only
 validate (`docs/reviews/2026-11-27-issue-751/should-cmapi-apply-directly.md`). The default stays `argocd`, so a file that
 names no mode keeps its behaviour.
+
+**What apply mode writes and prunes (#756, #924).** A folder is whatever Git holds, and the renderer keeps some files as Git
+holds them (each ResourceQuota and LimitRange that is not cmapi's own, `serviceaccounts.yaml`, `rolebindings.yaml`) and
+drops each file it does not write. So before the first write the worker checks every document the plan writes and every
+object it removes (`check_plan`, `core/sync.py`): each must be the request's Namespace or an object in the request's
+namespace with a one-segment name, and each must be of a kind that cmapi writes to a folder, `WRITTEN_KINDS`
+(`core/render/manifests.py`): Namespace, ResourceQuota, LimitRange, ServiceAccount and RoleBinding. That set sits beside the
+renderer, built from its tables (`OBJECT_FILE_STEM`, the access plugins' `ACCESS_KINDS`), and is held equal, by `tests/service/test_apply_kind_scope_924.py`, to what a namespace with a
+ServiceAccount and a grant renders and applies and to what the deliverer's ClusterRole may create. The client's table of
+paths (`RESOURCES`) is not that set: it also holds what cmapi only reads (Pod, PersistentVolumeClaim, PolicyReport, Role).
+Each write must also name the apiVersion of the path the client writes its kind to (`v1`, `rbac.authorization.k8s.io/v1`):
+the API server refuses an apply patch of another version ("Incorrect version specified in apply patch", kubernetes
+[`structuredmerge.go`](https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/structuredmerge.go), `Apply`, fetched 2026-12-04), so it is refused before the first write too.
+A plan that breaks any of these rules writes and deletes nothing: the PR path ends `failed`, the merged path `sync_failed`, and the
+note names the object, with `kind-not-written` for a kind (`/problems/kind-not-written`). The rule is an allowlist, as
+Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scoped resources from being created, except for
+..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The
+gitops and argocd modes are unchanged: their deliverer applies the folder with its own grants.
 
 **What the read compares.** The Namespace's labels and annotations that the plan writes, and the absence of each one it
 drops from the previous folder; each ResourceQuota's `spec.hard` in both directions, by value, and its `scopes` and

@@ -2,7 +2,7 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`, with the rows of the later mockup rounds added from the file at `b8228655` and the round of 2026-12-03 (rows 65 on). The list of built endpoints is `cmapi/contract/openapi.json`, which has 99 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`, with the rows of the later mockup rounds added from the file at `b8228655` and the round of 2026-12-03 (rows 65 on). The list of built endpoints is `cmapi/contract/openapi.json`, which has 112 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
 The map is held to the contract by a test. A row whose note starts "Proposed (#N)" is an action of a mockup round marked `data-proposed`: approved or awaiting approval, and not built in the portal, which does not call its endpoint yet (`cmapi-portal-ui/MOCKUP-CONTRACT.md`, "Proposed in the mockup, not built"). The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -22,11 +22,11 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 | Actions in the mockup | 121 |
 | Actions that make no call | 21 |
 | Endpoints that the actions need | 101 |
-| Endpoints built, in `openapi.json` | 92 |
+| Endpoints built, in `openapi.json` | 99 |
 | Endpoints built, not in `openapi.json` (`/docs`, `/redoc`) | 2 |
-| Endpoints not built | 7 |
+| Endpoints not built | 0 |
 
-The 7 endpoints not built are the ServiceAccount routes of #23 that the approved Service accounts card calls (the list, create, delete, and the grant and SCC grant writes): their branch is not merged, so `openapi.json` does not have them yet. The token route of #24 is built.
+Every endpoint that an action needs is built: the ServiceAccount routes of #23 merged in PR #901, and the token route of #24 before it. The proposed regions are portal screens still to build, not missing API routes.
 
 ## How to read the figures
 
@@ -129,13 +129,13 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 70 | Quotas | Delete namespace, after its confirmation | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}` | built | — | Proposed (#150). The confirmation shows the `?dryRun=true` plan; the send carries If-Match and an Idempotency-Key. |
 | 71 | Workflow | Event names (open or close) | None | No endpoint | — | Proposed (#840). The table of event labels, in the browser. |
 | 72 | Page frame, on every | Signed in as | None | No endpoint | — | Proposed (#150). Mockup only: it changes the sample person. The portal reads `GET /api/v1/me` (row of the page frame's load). |
-| 73 | Quotas | Service accounts card (Manage, row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | not built | — | Proposed (#23). Not in `openapi.json` on main: the routes of #23 are not merged. |
-| 74 | Quotas | Create service account: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | not built | — | Proposed (#23). |
-| 75 | Quotas | Add role grant: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants` | not built | — | Proposed (#23). |
-| 76 | Quotas | Add SCC grant: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc` | not built | — | Proposed (#23). |
-| 77 | Quotas | Remove a role grant (✕ on its label) | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}` | not built | — | Proposed (#23). |
-| 78 | Quotas | Remove an SCC grant (✕ on its label) | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}` | not built | — | Proposed (#23). |
-| 79 | Quotas | Delete service account | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}` | not built | — | Proposed (#23). |
+| 73 | Quotas | Service accounts card (Manage, row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | — | Built (#23, #24): the portal's Service accounts card (PR #934) on the routes of PR #901. |
+| 74 | Quotas | Create service account: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | — | Proposed (#23). |
+| 75 | Quotas | Add role grant: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants` | built | — | Proposed (#23). |
+| 76 | Quotas | Add SCC grant: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc` | built | — | Proposed (#23). |
+| 77 | Quotas | Remove a role grant (✕ on its label) | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}` | built | — | Proposed (#23). |
+| 78 | Quotas | Remove an SCC grant (✕ on its label) | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}` | built | — | Proposed (#23). |
+| 79 | Quotas | Delete service account | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}` | built | — | Proposed (#23). |
 | 80 | Quotas | Issue token, shown once with Copy | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens` | built | — | Proposed (#24). No Idempotency-Key and no dry run: a retry is a new token. |
 | 81 | Quotas | A service account's kebab menu (open or close) | None | No endpoint | — | Proposed (#23). In the browser. |
 | 82 | Page frame, on every | Load: who is signed in, and the tabs they may open | `GET /api/v1/me` | built | — | The portal calls it (#204). Its row was missing. |
@@ -190,7 +190,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 7 operations of `openapi.json`, each for the reason given:
+The mockup has no action for these 13 operations of `openapi.json`, each for the reason given:
 
 - `GET /api/v1/requests/{request_id}/approval-status`: the cmapi check in CI asks it whether a request is approved and which plan hash its pull request must carry; a person reads the same on the request itself
 - `POST /api/v1/webhooks/git`: the Git host's webhook (#783). The host calls it, never a person, so no portal action ever will
@@ -198,6 +198,7 @@ The mockup has no action for these 7 operations of `openapi.json`, each for the 
 - `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: one adoption; the portal's Adopt view calls it, from its own approved mockup (docs/reviews/2026-11-14-issue-26-adoption/mockup-adopt.html), and Main.dc.html's Clusters tab proposes the scan of many
 - `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota`: it sets every sizable value at once, for a client that holds the whole set; the Quotas tab's change sends only what changes (its PATCH, and the tier through the namespace PATCH, story #22)
 - `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata`: the portal's Namespaces tab changes labels and annotations, from its own approved mockup (#484), with the namespace PATCH; #930 records that its labels-only change should name the metadata plugin, as PATCH .../metadata does
+- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc`, and `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`, `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`: story #23. The Service accounts card (rows 65 to 77) reads one call for the namespace, each row with its grants and SCC grants (D1), so it needs none of the reads of one ServiceAccount; the approved mockup has no screen for a ServiceAccount's labels and annotations
 
 ## Text twins
 

@@ -239,7 +239,8 @@ def read_plan(get: Getter, namespace: str, files: Mapping[str, str | None], prev
       (`skip_prefixes`) is the cluster's, and left out; argocd.argoproj.io/sync-options, cmapi's prune policy, is not.
     - Each ResourceQuota: spec.hard in both directions by value, spec.scopes and spec.scopeSelector.
     - Each LimitRange: spec.limits item by item, after the API server's defaults (defaulted_limit).
-    - Each ServiceAccount: present. Each RoleBinding: its roleRef and subjects.
+    - Each ServiceAccount: present, with each label and annotation of the plan, as the Namespace's (story #23). Each
+      RoleBinding: its roleRef and subjects.
     - With `child_metadata` (read_unapplied, #813), the labels and annotations of every other object too, as the
       Namespace's are read. The read that ends a request leaves them out, as #751 decided.
     - A planned object marked for deletion (metadata.deletionTimestamp) is a difference, not a match.
@@ -294,7 +295,9 @@ def read_plan(get: Getter, namespace: str, files: Mapping[str, str | None], prev
             # Marked for deletion, a finalizer away from gone (Kubernetes, "Finalizers"): not the object the plan keeps.
             out.append(Difference(obj, "metadata.deletionTimestamp", None, live["metadata"]["deletionTimestamp"]))
         else:
-            if kind == "Namespace" or child_metadata:
+            # A ServiceAccount's labels and annotations are a request's own since story #23 (PATCH .../metadata), so the read
+            # confirms them as it confirms the Namespace's.
+            if kind in ("Namespace", "ServiceAccount") or child_metadata:
                 out += _metadata_differences(obj, doc, before.get(ident), live, skipped)
             if kind == "ResourceQuota":
                 out += _quota_differences(obj, doc, live)
