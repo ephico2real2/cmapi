@@ -96,7 +96,8 @@ Approved mockup (the owner, 2026-12-02), proposed, not built (#150, #840; marked
 - New nonprod scenarios: "Delete → prune confirm · dev" (apply delivery), "Sync failed → retry or revert" and "Rebuilt after a
   restore".
 
-Approved mockup, proposed, not built (#23, #24; marked `data-proposed="23"` and `"24"`):
+Approved mockup (the owner, 2026-12-02), built in the portal (#23, #24; `cmapi-portal-ui/MOCKUP-CONTRACT.md`, "Where the
+portal's Service accounts card differs from the mockup"), so no longer marked `data-proposed`:
 
 - **Service accounts** in the Quotas tab's namespace detail: the namespace's ServiceAccounts with their role and SCC grants,
   each managed row's kebab menu (Add role grant, Add SCC grant, Issue token, Delete service account), Create service account,

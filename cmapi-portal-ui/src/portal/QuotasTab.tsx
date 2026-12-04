@@ -17,6 +17,7 @@ import type { Check, Choice } from "../components/ui";
 import { grantsIn, operatorIn, PROTECT_KEY, PROTECT_VALUE } from "./access";
 import { barOf, countsOf, fmt, GIB, isoDay, policyOf, quantityOf } from "./format";
 import { capacityCheck, capacityLine, MARK, sentence } from "./plan";
+import { ServiceAccountsCard } from "./ServiceAccountsCard";
 import { DeleteNamespace } from "./DeleteNamespace";
 import type { TabProps } from "./route";
 
@@ -306,6 +307,8 @@ export function QuotasTab({ config, params, setParams, open }: TabProps) {
           onOpen={(id) => open("workflow", { request: id })}
         />
       )}
+      {/* The mockup's Service accounts card (#23, #24), under the detail; its Delete namespace card (#150) is not built. */}
+      {shown && <ServiceAccountsCard key={`sa-${keyOf(shown)}`} row={shown} config={config} onOpen={(id) => open("workflow", { request: id })} />}
     </Stack>
   );
 }

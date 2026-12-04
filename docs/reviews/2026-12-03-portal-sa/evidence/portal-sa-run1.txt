@@ -1,0 +1,27 @@
+gate open 16:42:51Z load 14.73
+ok - 23-L the Service accounts card: GET .../serviceaccounts once, each row cell by cell with its grants and SCC grants, the mockup's tones, and other read as by hand (#920) (1.2 s of 90 s)
+ok - 23-S the list's states: loading, empty, a 403 with no action, a 503 cluster-unreachable with Try again, and a 401 renewed once (3.3 s of 90 s)
+ok - 23-P what the card offers follows /me in the namespace's environment, its lock and plugins.yaml: a viewer, a requester limited to rnd, a held namespace, and sa-tokens off (3.7 s of 90 s)
+ok - 23-C create: the portal's own checks send nothing; Check sends the dry run; Submit is aria-disabled until a check passes and after any change; it sends the checked body with one Idempotency-Key and no If-Match (2.3 s of 90 s)
+ok - 23-R create refusals: reserved, existing in Git, existing outside cmapi and Metadata refused as the check failed with the API's problem; 409 change-pending and a lost answer at submit (2.2 s of 90 s)
+ok - 23-G role grants: a ClusterRole off the allowlist is refused with the allowlist named (D2); admin with its risk and one more approval; a Role of the namespace; an unsafe Role; a grant that exists (2.0 s of 90 s)
+ok - 23-U SCC grants: anyuid with one more approval; an SCC off the allowlist refused with the allowlist named; one that exists; the body is {scc} (1.4 s of 90 s)
+ok - 23-D removals: a grant's ✕, an SCC grant's ✕ and Delete service account plan at once with If-Match and show the dry run; Delete is danger, with no typed name; each confirm sends DELETE with If-Match and a key (2.4 s of 90 s)
+ok - 23-E a 412 reads the namespace again and plans the removal on its new etag; the stale etag is never sent again; the confirm keeps its Idempotency-Key (1.3 s of 90 s)
+ok - 24-T Issue token: four presets, 1 hour by default (D3); no key, no dry run; the token once in a read-only field with Copy and the focus on the answer; Done discards it; never in storage, the address, a log or the page after (1.7 s of 90 s)
+ok - 24-C the copy is the browser's to refuse, and the panel says so; the token stays to be selected (1.6 s of 90 s)
+ok - 24-R token refusals in the API's words: 422 validation-failed for the audiences, 422 token-issuer-not-bound, 422 plugin-disabled, and a 503 with Try again; no token issued (2.0 s of 90 s)
+ok - 23-K keyboard: Enter on a kebab opens its menu with the first item focused; arrows move; Escape closes it and gives the focus back; Enter on an item opens its panel with the focus in it (1.1 s of 90 s)
+not ok - 23-6 the Service accounts card says what the mockup says, and adds only what is listed
+locator.waitFor: Error: strict mode violation: locator('#sa-act').getByText(/The check passed/) resolved to 2 elements:
+    1) <h4 class="pf-v6-c-alert__title">…</h4> aka getByRole('heading', { name: 'Warning alert: The check' })
+    2) <span class="pf-v6-c-helper-text__item-text">The check passed. Submit request sends this plan.</span> aka getByText('The check passed. Submit')
+
+Call log:
+[2m  - waiting for locator('#sa-act').getByText(/The check passed/) to be visible[22m
+
+  log: [
+    "  - waiting for locator('#sa-act').getByText(/The check passed/) to be visible"
+  ]
+}
+exit 1

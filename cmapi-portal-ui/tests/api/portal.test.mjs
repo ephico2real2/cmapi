@@ -12,7 +12,7 @@ import { chromium } from "playwright";
 import { checkComboBoxLifecycle } from "../combobox.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, capacityGroups, COMPANY_KEYS, expirationsFrom, KEYS_479, heldPageRows, namespaceRecord, namespacesOfMockup, policyCluster, policyFleet, policyFleetWith, policyRowsFrom, quotaCsv, quotaQueryOf, quotasFrom, quotaSuggest,
-  recordEtag, REFERENCE_KEYS, rejectionsFrom, requestsFrom, requestWith, SAMPLES, servePortal, startApi, startIssuer, syncRecord, USERS } from "./standin.mjs";
+  recordEtag, REFERENCE_KEYS, rejectionsFrom, requestsFrom, requestWith, SA_ALLOW, SA_ROLES, SAMPLES, serviceAccountsOf, servePortal, startApi, startIssuer, syncRecord, USERS } from "./standin.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(app, "test-output", "api");
@@ -45,7 +45,8 @@ async function fresh({ user = "requester", items = sixtyOne, mode = "ok", width 
   Object.assign(api.state, { mode, items, delayMs: 0, hold: null, seen: [], answers: [], lose: new Set(), keys: new Map(), created: 0, clusters, namespaces,
     tiers: SAMPLES.operations.tiers_tiers.response.body, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(), kpi,
     expirations, never, today: SAMPLES.operations.expiration_expirations.response.body.today, metadataKeys, protection: new Map(), policies, rejections, capacity, notModified: 0, usage,
-    placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set(), decided });
+    placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set(), decided,
+    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok", tokenCapSeconds: null });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -146,8 +147,8 @@ function expectedRow(r) {
 const CHECK_TIMEOUT_MS = 90_000;
 const done = [];
 async function check(name, run) {
-  // CHECK=F2 runs only the checks whose name starts with F2.
-  if (process.env.CHECK && !name.startsWith(process.env.CHECK)) return;
+  // CHECK=F2 runs only the checks whose name starts with F2; CHECK=23-,24- those that start with either.
+  if (process.env.CHECK && !process.env.CHECK.split(",").some((prefix) => name.startsWith(prefix))) return;
   let timer;
   const started = performance.now();
   const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`"${name}" did not end in ${CHECK_TIMEOUT_MS / 1000} s`)), CHECK_TIMEOUT_MS); });
@@ -1867,28 +1868,32 @@ try {
 
   // The text of one tab's block of the mockup: each tag out, each {{hole}} a break, and its placeholders and aria-labels.
   // A region marked data-proposed is mockup only, not built (#879), so it is left out here as in tests/parity.test.mjs.
-  const mockupBlock = (from, to) => {
+  // `cut` leaves out a part that has a comparison of its own, from its first text to the end of its last (the Service accounts card).
+  const mockupBlock = (from, to, cut = null) => {
     const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
-    const block = mockup.slice(mockup.indexOf(`<sc-if value="{{${from}}}"`), mockup.indexOf(`<sc-if value="{{${to}}}"`));
+    let block = mockup.slice(mockup.indexOf(`<sc-if value="{{${from}}}"`), mockup.indexOf(`<sc-if value="{{${to}}}"`));
+    if (cut) block = block.slice(0, block.indexOf(cut[0])) + block.slice(block.indexOf(cut[1]) + cut[1].length);
     const attrs = [...block.matchAll(/(?:placeholder|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
     const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
     return [...new Set([...texts, ...attrs])];
   };
   // The tab's text, and the text of each open list that one of its comboboxes controls: the list is in document.body, outside
   // the tab panel, so that no card clips it (#535), and its menu holds it with any footer.
-  const shownText = (page) => panel(page).evaluate((tab) => {
+  // `within` reads one part of the tab, and `without` leaves one out: the Service accounts card has a comparison of its own.
+  const shownText = (page, within = null, without = null) => (within ? page.locator(within) : panel(page)).evaluate((tab, without) => {
     const lists = [...tab.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls")))
       .filter((list) => list && !tab.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
     const found = [];
+    const kept = (el) => !without || !el.closest(without);
     for (const root of [tab, ...lists]) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) found.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
-      root.querySelectorAll("[placeholder]").forEach((el) => found.push(el.getAttribute("placeholder")));
-      root.querySelectorAll("[aria-label]").forEach((el) => found.push(el.getAttribute("aria-label")));
-      root.querySelectorAll("input, textarea, select").forEach((el) => el.value && found.push(el.value));
+      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim() && kept(walker.currentNode.parentElement)) found.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
+      root.querySelectorAll("[placeholder]").forEach((el) => kept(el) && found.push(el.getAttribute("placeholder")));
+      root.querySelectorAll("[aria-label]").forEach((el) => kept(el) && found.push(el.getAttribute("aria-label")));
+      root.querySelectorAll("input, textarea, select").forEach((el) => kept(el) && el.value && found.push(el.value));
     }
     return found;
-  });
+  }, without);
   /** Both directions: each string of the mockup's block is shown (but those listed as mockup only), and each string shown is known. */
   function compare(tab, fromMockup, shown, known, patterns = []) {
     const squeeze = (text) => text.replace(/\s+/g, "");
@@ -3989,6 +3994,999 @@ try {
     await expCard(page).getByRole("button", { name: "Plan change" }).click();
   };
 
+  // Stories #23 and #24: the Service accounts card of the Quotas detail (mockups/portal/Main.dc.html, saView()). The stand-in
+  // answers as plugins/serviceaccounts/router.py, core/access_plan.py and plugins/sa_tokens/router.py do (standin.mjs,
+  // serviceAccountsOf). Each expectation is written from the mockup's forms and the API's contract, not from the page's code.
+  const saTarget = target;
+  const saPath = (r = saTarget) => `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}/serviceaccounts`;
+  const saCalls = (r = saTarget) => api.state.seen.filter((c) => c.path.startsWith(saPath(r)));
+  const saCard = (page) => page.locator("#sa-card");
+  const saPanel = (page) => page.locator("#sa-act");
+  const saTok = (page) => page.locator("#sa-tok");
+  const saTable = (page) => page.locator("table[aria-label='Service accounts']");
+  const saRows = (page) => saTable(page).locator("tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim())));
+  const saOpen = async (page, r = saTarget) => {
+    await manage(page, r);
+    await saTable(page).locator("tbody tr").first().waitFor();
+  };
+  const saMenu = async (page, sa, item) => {
+    await saCard(page).getByRole("button", { name: `Actions for ${sa}` }).click();
+    await page.getByRole("menuitem", { name: new RegExp(`^${item}`) }).click();
+  };
+  const ariaDisabled = (locator) => locator.getAttribute("aria-disabled");
+  const BY_WORD = { cmapi: "cmapi", platform: "the platform", other: "by hand" };
+  // The mockup's row (saView(): view): name, managed by, on cluster, the grants, the SCC grants, and the kebab or why there is none.
+  const expectedSa = (s, { grant = true, del = true, tok = true, lock = null } = {}) => {
+    const mine = s.managedBy === "cmapi", menu = mine && ((grant && !lock) || tok || (del && !lock));
+    return [s.name, BY_WORD[s.managedBy], s.onCluster ? "yes" : "not yet", s.grants.map((g) => `${g.role} · ${g.kind}${s.managedBy === "other" ? " · by hand" : ""}`).join(" ") || "none",
+      s.sccs.map((g) => g.scc).join(" ") || "none", menu ? "" : s.managedBy === "platform" ? "the platform's" : s.managedBy === "other" ? "not cmapi's" : lock ? `held by ${lock}` : "read only"];
+  };
+  const saList = (r = saTarget) => serviceAccountsOf(r);
+  const deployer = `${saTarget.team}-deployer`, batch = `${saTarget.team}-batch`;
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const etagOf = (r = saTarget) => api.state.etags.get(`${r.clusterId}/${r.name}`);
+
+  await check("23-L the Service accounts card: GET .../serviceaccounts once, each row cell by cell with its grants and SCC grants, the mockup's tones, and other read as by hand (#920)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    assert.deepEqual(await saRows(page), saList().map((s) => expectedSa(s)), "the rows of the API's answer, in its order, in the mockup's words");
+    assert.deepEqual(saCalls().map((c) => [c.method, c.path]), [["GET", saPath()]], "one call: each row carries its grants and sccs (D1), no read per ServiceAccount");
+    // The mockup's tones: cmapi ok, the platform plain, by hand warn; a managed grant info, a grant made by hand warn, anyuid warn.
+    const tones = await saTable(page).locator(".pf-v6-c-label").evaluateAll((labels) => labels.map((l) => `${["success", "warning", "danger", "info"].find((t) => l.classList.contains(`pf-m-${t}`)) ?? "grey"}:${l.innerText.trim()}`));
+    assert.deepEqual(tones.filter((t) => /^(success|grey|warning):(cmapi|the platform|by hand)$/.test(t)).length, saList().length, "a Managed by label on each row");
+    for (const want of ["warning:by hand", "success:cmapi", "grey:the platform", "info:edit · ClusterRole", "info:nonroot-v2", "warning:admin · ClusterRole · by hand", "grey:system:deployer · ClusterRole"]) assert.ok(tones.includes(want), `${want} in ${tones}`);
+    // Only a grant that cmapi manages has its ✕, named by what it removes; the platform's and the hand-made ones have none.
+    assert.deepEqual(await saTable(page).getByRole("button", { name: /^Remove / }).evaluateAll((b) => b.map((x) => x.getAttribute("aria-label"))),
+      [`Remove ClusterRole view from ${batch}`, `Remove SCC nonroot-v2 from ${batch}`, `Remove ClusterRole edit from ${deployer}`]);
+    const text = await saCard(page).innerText();
+    assert.match(text, new RegExp(`Service accounts · ${saTarget.name}`));
+    assert.match(text, new RegExp(`GET ${saPath()} \\(objects:read\\): one call, each row with its grants and SCC grants\\. .* A DELETE also sends If-Match: "${etagOf()}"\\.`));
+    assert.match(text, /Issue token: POST …\/serviceaccounts\/\{sa\}\/tokens · serviceaccounts:token in dev · no Idempotency-Key and no dry run/);
+    // The menu of a managed ServiceAccount, in the mockup's order and words, appended to the body (no scroll box clips it).
+    await saCard(page).getByRole("button", { name: `Actions for ${batch}` }).click();
+    const items = await page.getByRole("menuitem").allInnerTexts();
+    assert.deepEqual(items.map((t) => t.replace(/\s+/g, " ").trim()), [`Add role grant a Role of ${saTarget.name}, or a ClusterRole on the dev allowlist`, "Add SCC grant an SCC on the dev allowlist",
+      "Issue token bound and short-lived, shown once · serviceaccounts:token", "Delete service account with its 2 grants, through a request"]);
+    assert.equal(await page.evaluate(() => document.querySelector("[role=menu]")?.closest("#root")), null, "the menu is in the body, outside the table's scroll box");
+    assert.ok(await page.getByRole("menuitem", { name: /^Delete service account/ }).evaluate((el) => !!el.closest(".pf-m-danger")), "Delete service account in the danger style");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-S the list's states: loading, empty, a 403 with no action, a 503 cluster-unreachable with Try again, and a 401 renewed once", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [401, 403, 503];
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === saPath(), until: held.promise };
+    await manage(page, saTarget);
+    await saCard(page).getByRole("status").filter({ hasText: "Loading the service accounts…" }).waitFor();
+    api.state.hold = null;
+    held.resolve();
+    await saTable(page).waitFor();
+    // Empty: no ServiceAccount at all, not even the platform's.
+    api.state.serviceAccounts.set(`${saTarget.clusterId}/${saTarget.name}`, []);
+    await page.reload();
+    await saCard(page).getByText(`No ServiceAccount in ${saTarget.name} on ${saTarget.clusterId} yet.`).waitFor();
+    api.state.serviceAccounts.delete(`${saTarget.clusterId}/${saTarget.name}`);
+    // A 403 of the read itself: no retry, the problem's detail.
+    api.state.answers.push({ route: `GET ${saPath()}`, status: 403, body: { ...SAMPLES.problems.forbidden.response.body, detail: "Your roles grant objects:read only in ['rnd'], not dev", code: "environment-forbidden" } });
+    await page.reload();
+    await saCard(page).getByText("You do not have permission to see the service accounts.").waitFor();
+    assert.match(await saCard(page).innerText(), /Your roles grant objects:read only in \['rnd'\], not dev/);
+    assert.equal(await saCard(page).getByRole("button", { name: "Try again" }).count(), 0);
+    // The cluster does not answer: an error with its detail, never an empty list; Try again reads it again.
+    api.state.saMode = "unreachable";
+    await page.reload();
+    await saCard(page).getByText("The service accounts did not load.").waitFor();
+    assert.match(await saCard(page).innerText(), /Cannot list the ServiceAccounts of .* connection refused/);
+    assert.equal(await saTable(page).count(), 0, "no rows: a cluster that cannot be read is not an empty namespace");
+    api.state.saMode = "ok";
+    await saCard(page).getByRole("button", { name: "Try again" }).click();
+    await saTable(page).waitFor();
+    // A 401: one silent renewal, and the same call again.
+    const before = issuer.state.seen.filter((s) => s.what === "token" && s.grant === "refresh_token").length;
+    api.state.answers.push({ route: `GET ${saPath()}`, status: 401, body: SAMPLES.problems.unauthenticated.response.body });
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).waitFor();
+    await page.reload();
+    await saTable(page).locator("tbody tr").first().waitFor();
+    assert.equal(issuer.state.seen.filter((s) => s.what === "token" && s.grant === "refresh_token").length, before + 1, "one renewal");
+    assert.deepEqual(await saRows(page), saList().map((s) => expectedSa(s)));
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-P what the card offers follows /me in the namespace's environment, its lock and plugins.yaml: a viewer, a requester limited to rnd, a held namespace, and sa-tokens off", async () => {
+    {
+      const { context, page, errors } = await quotaFresh({ user: "viewer" });
+      await saOpen(page);
+      assert.deepEqual(await saRows(page), saList().map((s) => expectedSa(s, { grant: false, del: false, tok: false })), "read only: no kebab");
+      const text = await saCard(page).innerText();
+      assert.match(text, /Read only for cmapi\.viewer/);
+      assert.match(text, /Creating, granting and deleting need serviceaccounts:write or grants:write in dev, and a token needs serviceaccounts:token\. The API answers 403 forbidden\./);
+      assert.match(text, /Issue token needs serviceaccounts:token in dev, which cmapi\.viewer's roles do not grant\./);
+      assert.equal(await saCard(page).getByRole("button", { name: /^(Create service account|Remove )/ }).count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A role limited to rnd reads nothing of a dev namespace's ServiceAccounts, and has the card on an rnd one.
+      const rnd = named.find((r) => r.env === "rnd" && !r.openRequest);
+      const { context, page, errors } = await quotaFresh({ user: "rndRequester" });
+      await manage(page, saTarget);
+      await page.waitForTimeout(300);
+      assert.equal(await saCard(page).count(), 0, "no card without objects:read in dev");
+      assert.equal(saCalls().length, 0, "and no call");
+      await saOpen(page, rnd);
+      assert.equal(await saCard(page).getByRole("button", { name: "Create service account" }).count(), 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A request holds the namespace: no change is offered, and Issue token is (a token is not a change request).
+      const { context, page, errors } = await quotaFresh();
+      await saOpen(page, locked);
+      const text = await saCard(page).innerText();
+      assert.match(text, new RegExp(`Changes not offered: a request holds the namespace`));
+      assert.match(text, new RegExp(`Each change here is a request on ${locked.name}'s folder, and the API answers 409 change-pending: "${locked.openRequest} holds ${locked.name}" until it ends\\. A token is not a change request, so Issue token is still offered\\.`));
+      assert.equal(await saCard(page).getByRole("button", { name: /^(Create service account|Remove )/ }).count(), 0);
+      await saCard(page).getByRole("button", { name: `Actions for ${locked.team}-deployer` }).click();
+      assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Issue token"]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // plugins.yaml turns sa-tokens off in dev: GET /api/v1/admin/plugins says so, and Issue token is not offered there.
+      const { context, page, errors } = await quotaFresh();
+      api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "sa-tokens" ? { ...p, disabledEnvironments: ["dev"] } : p)) };
+      await saOpen(page);
+      assert.match(await saCard(page).innerText(), /Issue token is not offered on the nonprod instance: plugins\.yaml turns sa-tokens off in dev, and the API answers 422 plugin-disabled\./);
+      await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+      assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Add role grant", "Add SCC grant", "Delete service account"]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("23-C create: the portal's own checks send nothing; Check sends the dry run; Submit is aria-disabled until a check passes and after any change; it sends the checked body with one Idempotency-Key and no If-Match", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    const create = saCard(page).getByRole("button", { name: "Create service account" });
+    assert.equal(await create.getAttribute("aria-expanded"), "false");
+    // Check waits for the instance's governed keys: a create checked before they load would send a body without them.
+    const rulesHeld = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === "/api/v1/metadata-keys", until: rulesHeld.promise };
+    await create.click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-name", "the focus starts in Name");
+    await saPanel(page).getByRole("status").filter({ hasText: "Loading the form…" }).waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0, "no check before the rules load");
+    api.state.hold = null;
+    rulesHeld.resolve();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("");
+    await page.locator("#sa-name").focus();
+    assert.equal(await create.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-name", "Name has the focus");
+    const submit = saPanel(page).getByRole("button", { name: "Submit request" });
+    const status = saPanel(page).locator("#sa-act-status");
+    assert.equal(await ariaDisabled(submit), "true");
+    assert.equal(await status.innerText(), "Press Check (dry run) first: Submit request stays off until a check passes.");
+    assert.equal(await submit.getAttribute("aria-describedby"), "sa-act-status");
+    // The governed keys of GET /api/v1/metadata-keys, filled from the namespace in Git.
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    assert.equal(await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").inputValue(), saTarget.team);
+    assert.equal(await saPanel(page).getByLabel("Team DL · annotation cmapi.net/team-dl (required)").inputValue(), "payments-team@ephico2real.com");
+    assert.equal(await saPanel(page).getByLabel("Team DL · annotation cmapi.net/team-dl (required)").getAttribute("type"), "email");
+    // The portal's own checks: nothing is sent.
+    const check1 = saPanel(page).getByRole("button", { name: "Check (dry run)" });
+    await check1.click();
+    await saPanel(page).getByText("The check did not run. Fix these:").waitFor();
+    assert.match(await saPanel(page).innerText(), /Name: enter the ServiceAccount's name\./);
+    assert.equal(await page.locator("#sa-name").getAttribute("aria-invalid"), "true");
+    assert.equal(await status.innerText(), "The check did not pass: change the form and check again.");
+    await page.locator("#sa-name").fill("Bad_Name");
+    await check1.click();
+    await saPanel(page).getByText("Name: 'Bad_Name' is not a ServiceAccount name: a DNS-1123 subdomain of at most 253 characters.").first().waitFor();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").fill("");
+    await page.locator("#sa-name").fill("payments-ci");
+    await check1.click();
+    await saPanel(page).getByText("Team: the label cmapi.net/team is required.").first().waitFor();
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0, "the portal's own checks send nothing");
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").fill(saTarget.team);
+    // The dry run: no key, no If-Match; the plan's checks, its approval and the file it writes.
+    await check1.click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const dry = saCalls().filter((c) => c.method === "POST");
+    assert.equal(dry.length, 1);
+    assert.deepEqual([dry[0].path, dry[0].query, dry[0].key, dry[0].ifMatch], [saPath(), { dryRun: "true" }, null, null]);
+    assert.deepEqual(dry[0].body, { name: "payments-ci", labels: { "cmapi.net/team": saTarget.team }, annotations: { "cmapi.net/team-dl": "payments-team@ephico2real.com" }, justification: null });
+    const text = await saPanel(page).innerText();
+    for (const line of ["Name allowed", "payments-ci: a DNS-1123 subdomain; not default, builder or deployer", "Not in Git, not on the cluster", `the ServiceAccounts of ${saTarget.name} listed live on CRC`,
+      `cmapi.net/team=${saTarget.team} · cmapi.net/team-dl=payments-team@ephico2real.com · cmapi adds cmapi.net/managed, cmapi.net/cluster-id and cmapi.net/instance`, "dev-create: 1 from approver-platform",
+      "1 approval in cmapi from approver-platform. dev create: 1 from approver-platform. Self-approval is allowed in dev. Nothing reaches Git until the count is met.",
+      `From the dry run: clusters/CRC/namespaces/${saTarget.name}/serviceaccounts.yaml (added)`, "name: payments-ci"]) assert.ok(text.includes(line), `the plan shows "${line}"`);
+    assert.equal(await ariaDisabled(submit), null, "Submit is on after a passing check");
+    assert.equal(await status.innerText(), "The check passed. Submit request sends this plan.");
+    // A change of the form turns Submit off again until another check.
+    await page.locator("#sa-why").fill("The payments pipeline deploys with it");
+    assert.equal(await ariaDisabled(submit), "true");
+    assert.equal(await status.innerText(), "Press Check (dry run) first: Submit request stays off until a check passes.");
+    await submit.click({ force: true });
+    assert.equal(saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).length, 0, "an aria-disabled Submit sends nothing");
+    await check1.click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // Submit: the body of the last check, with a new Idempotency-Key and no If-Match. A double click sends one write.
+    await submit.dblclick();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    const writes = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun);
+    assert.equal(writes.length, 1, "one write");
+    assert.match(writes[0].key, UUID);
+    assert.equal(writes[0].ifMatch, null, "a create takes no If-Match");
+    assert.deepEqual(writes[0].body, saCalls().filter((c) => c.query.dryRun).at(-1).body, "exactly the checked body");
+    assert.match(await saPanel(page).innerText(), new RegExp(`The approvers are notified\\. Once approved, the bot's pull request adds it to the namespace's folder, and the read that confirms the cluster ends the request\\. Until then the request holds ${saTarget.name}: another change is refused with 409 change-pending\\.`));
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("#sa-act") !== null && document.activeElement?.getAttribute("role") === "status"), true, "the focus moves to the answer");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).click();
+    await page.waitForURL(/#workflow\?request=req-\d{8}-9\d{3}$/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-R create refusals: reserved, existing in Git, existing outside cmapi and Metadata refused as the check failed with the API's problem; 409 change-pending and a lost answer at submit", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    const checkWith = async (name, team = saTarget.team, dl = "payments-team@ephico2real.com") => {
+      await page.locator("#sa-name").fill(name);
+      await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").fill(team);
+      await saPanel(page).getByLabel("Team DL · annotation cmapi.net/team-dl (required)").fill(dl);
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).locator(".pf-v6-c-alert").filter({ hasText: /The check (failed|passed)/ }).waitFor();
+      return saPanel(page).innerText();
+    };
+    assert.match(await checkWith("default"), /The check failed: 422 reserved-serviceaccount · nothing written[\s\S]*No request was stored and nothing was written to Git\./);
+    assert.match(await checkWith(deployer), new RegExp(`The check failed: 409 serviceaccount-exists · nothing written[\\s\\S]*${deployer} is already a ServiceAccount of ${saTarget.name} in Git\\.`));
+    assert.match(await checkWith("ci-runner"), /The check failed: 409 serviceaccount-exists-unmanaged · nothing written[\s\S]*ci-runner already exists in .* and cmapi does not manage it\./);
+    const metadata = await checkWith("payments-ci", "Bad Team", "ops@example.test");
+    assert.match(metadata, /The check failed: 422 policy-violation · nothing written/);
+    assert.match(metadata, /Metadata refused: cmapi\.net\/team must match \^\[a-z0-9-\]\{2,40\}\$; cmapi\.net\/team-dl an address in \['ephico2real\.com'\]\./);
+    assert.match(metadata, /HTTP 422 · application\/problem\+json/);
+    assert.equal(await ariaDisabled(saPanel(page).getByRole("button", { name: "Submit request" })), "true", "a refused check leaves Submit off");
+    // A request takes the namespace after the check: 409 change-pending, not submitted, and nothing stored.
+    await checkWith("payments-ci");
+    api.state.quotas = api.state.quotas.map((r) => (r.name === saTarget.name && r.clusterId === saTarget.clusterId ? { ...r, openRequest: "req-20261203-0777" } : r));
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText("409 change-pending · not submitted").waitFor();
+    assert.match(await saPanel(page).innerText(), /Another request took the namespace after the check\. Wait for it to end, or cancel it, then submit again\. No request was stored and nothing was written to Git\./);
+    api.state.quotas = api.state.quotas.map((r) => (r.name === saTarget.name && r.clusterId === saTarget.clusterId ? { ...r, openRequest: null } : r));
+    // A lost answer: Not submitted; the same submit sends the same Idempotency-Key, and the API makes one request.
+    api.state.lose.add(`POST ${saPath()}`);
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText("Not submitted").waitFor();
+    assert.match(await saPanel(page).innerText(), /Submit again: the same request is sent, and the API makes it at most once\./);
+    api.state.lose.clear();
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const keys = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).map((c) => c.key);
+    assert.ok(keys.length >= 3 && new Set(keys).size === 1, `one key for the one write: ${keys}`);
+    assert.deepEqual(errors.filter((e) => !/net::ERR_EMPTY_RESPONSE|Failed to fetch|status of 4(09|22)/.test(e)), []);
+    await context.close();
+  });
+
+  await check("23-G role grants: a ClusterRole off the allowlist is refused with the allowlist named (D2); admin with its risk and one more approval; a Role of the namespace; an unsafe Role; a grant that exists", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    await saOpen(page);
+    await saMenu(page, deployer, "Add role grant");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-role", "the focus starts in the role's field");
+    assert.match(await saPanel(page).innerText(), new RegExp(`Grant a role to ${deployer}`));
+    const role = page.locator("#sa-role");
+    const checkRole = async (name) => {
+      await role.fill(name);
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).locator(".pf-v6-c-alert").filter({ hasText: /The check (failed|passed)/ }).waitFor();
+      return saPanel(page).innerText();
+    };
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("Role: enter the name of the ClusterRole.").first().waitFor();
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0);
+    assert.match(await checkRole("cluster-admin"), /The check failed: 422 policy-violation · nothing written[\s\S]*ClusterRole cluster-admin is not on the dev allowlist: the ClusterRoles a ServiceAccount may get in dev are \['view', 'edit', 'admin'\]\./);
+    const admin = await checkRole("admin");
+    // The mockup's "; the drift read reports them" is not said: GET .../drift compares only what Git holds (#935).
+    assert.match(admin, /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git\n/);
+    assert.match(admin, /2 approvals in cmapi from approver-platform\. dev create: 1 from approver-platform; threshold "admin" in clusterRoles and action != "remove": \+1 approver-platform\./);
+    assert.match(admin, new RegExp(`From the dry run: clusters/CRC/namespaces/${saTarget.name}/rolebindings\\.yaml \\(added\\)`));
+    assert.match(await checkRole("edit"), new RegExp(`The check failed: 409 grant-exists · nothing written[\\s\\S]*${deployer} already has ClusterRole edit through RoleBinding ${deployer}-edit\\.`));
+    // A Role of the namespace: the kind's label and hint follow; an unsafe one is refused with why.
+    await saPanel(page).getByRole("group", { name: "Kind of role" }).getByRole("button", { name: /^Role/ }).click();
+    await saPanel(page).getByLabel("Role (required)").waitFor();
+    assert.equal(await role.getAttribute("placeholder"), "e.g. secret-reader");
+    assert.match(await checkRole("rbac-manager"), /The check failed: 422 policy-violation · nothing written[\s\S]*Role rbac-manager cannot be granted to a ServiceAccount: it may create\/delete\/patch\/update rolebindings\./);
+    const reader = await checkRole("secret-reader");
+    assert.match(reader, new RegExp(`A Role of ${saTarget.name}\\s+read live`));
+    assert.match(reader, /Safe to grant, read live\s+it writes no RBAC object, cannot escalate, bind or impersonate, and uses no SCC/);
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const write = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).at(-1);
+    assert.deepEqual([write.path, write.body], [`${saPath()}/${deployer}/grants`, { kind: "Role", name: "secret-reader", justification: null }]);
+    assert.match(write.key, UUID);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-U SCC grants: anyuid with one more approval; an SCC off the allowlist refused with the allowlist named; one that exists; the body is {scc}", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    await saOpen(page);
+    await saMenu(page, batch, "Add SCC grant");
+    const checkScc = async (name) => {
+      await page.locator("#sa-scc").fill(name);
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).locator(".pf-v6-c-alert").filter({ hasText: /The check (failed|passed)/ }).waitFor();
+      return saPanel(page).innerText();
+    };
+    assert.match(await checkScc("privileged"), /The check failed: 422 policy-violation · nothing written[\s\S]*SCC privileged is not on the dev allowlist: the SCCs a ServiceAccount may get in dev are \['nonroot-v2', 'anyuid'\]\./);
+    assert.match(await checkScc("nonroot-v2"), new RegExp(`409 grant-exists[\\s\\S]*${batch} already has ClusterRole system:openshift:scc:nonroot-v2 through RoleBinding ${batch}-scc-nonroot-v2\\.`));
+    const anyuid = await checkScc("anyuid");
+    assert.match(anyuid, /ClusterRole system:openshift:scc:anyuid\s+read live on CRC: only use on anyuid/);
+    assert.match(anyuid, /2 approvals in cmapi from approver-platform/);
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const write = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).at(-1);
+    assert.deepEqual([write.path, write.body], [`${saPath()}/${batch}/scc`, { scc: "anyuid", justification: null }]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-D removals: a grant's ✕, an SCC grant's ✕ and Delete service account plan at once with If-Match and show the dry run; Delete is danger, with no typed name; each confirm sends DELETE with If-Match and a key", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    const etag = etagOf();
+    // A grant's ✕: the dry run with If-Match, at once.
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByRole("heading", { name: `Remove edit from ${deployer}?` }).waitFor();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    let dry = saCalls().filter((c) => c.method === "DELETE").at(-1);
+    assert.deepEqual([dry.path, dry.query, dry.ifMatch, dry.key], [`${saPath()}/${deployer}/grants/${deployer}-edit`, { dryRun: "true" }, `"${etag}"`, null]);
+    let text = await saPanel(page).innerText();
+    for (const line of [`This opens a request that removes RoleBinding ${deployer}-edit: ${deployer} loses ClusterRole edit in ${saTarget.name} once it is approved and delivered. Nothing changes before that.`,
+      "grants:write in dev", `Removes RoleBinding ${deployer}-edit`, `DELETE ${saPath()}/${deployer}/grants/${deployer}-edit?dryRun=true · 200 · no request opened`,
+      `clusters/CRC/namespaces/${saTarget.name}/rolebindings.yaml: ${deployer}-edit`, "No approval needed"]) assert.ok(text.includes(line), `"${line}"`);
+    assert.equal(await ariaDisabled(confirm), null);
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await saPanel(page).count(), 0, "Keep closes it and sends nothing");
+    assert.equal(saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).length, 0);
+    // An SCC grant's ✕: DELETE .../scc/{scc}.
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).click();
+    await saPanel(page).getByRole("button", { name: "Remove SCC grant" }).and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await saPanel(page).getByRole("button", { name: "Remove SCC grant" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const unscc = saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).at(-1);
+    assert.deepEqual([unscc.path, unscc.ifMatch], [`${saPath()}/${batch}/scc/nonroot-v2`, `"${etag}"`]);
+    assert.match(unscc.key, UUID);
+    assert.match(await saPanel(page).innerText(), /Approved at once: the bot's pull request removes it from the namespace's folder/);
+    await context.close();
+
+    // Delete service account: the danger style, the grants that go with it, its tokens, and no typed name.
+    const second = await quotaFresh();
+    await saOpen(second.page);
+    await saMenu(second.page, batch, "Delete service account");
+    const panelOf = saPanel(second.page);
+    await panelOf.getByRole("heading", { name: `Delete ${batch} from ${saTarget.name}?` }).waitFor();
+    assert.equal(await second.page.evaluate(() => document.activeElement?.id), "sa-act", "the focus moves to the confirmation");
+    const del = panelOf.getByRole("button", { name: "Delete service account" });
+    await del.and(second.page.locator(":not([aria-disabled=true])")).waitFor();
+    assert.ok((await del.getAttribute("class")).includes("pf-m-danger"), "the danger style");
+    assert.equal(await panelOf.getByRole("textbox").count(), 0, "no typed name (the owner's rule: that is for irreversible cluster deletes)");
+    text = await panelOf.innerText();
+    for (const line of [`Removes RoleBinding ${batch}-view`, `Removes RoleBinding ${batch}-scc-nonroot-v2`, "every token issued for it stops working",
+      `clusters/CRC/namespaces/${saTarget.name}/serviceaccounts.yaml: ${batch}; rolebindings.yaml: ${batch}-view, ${batch}-scc-nonroot-v2`, "Keep service account"]) assert.ok(text.includes(line), `"${line}"`);
+    await del.click();
+    await panelOf.getByText(/202 Accepted/).waitFor();
+    const gone = saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).at(-1);
+    assert.deepEqual([gone.path, gone.ifMatch, gone.body], [`${saPath()}/${batch}`, `"${etagOf()}"`, null]);
+    assert.match(gone.key, UUID);
+    assert.deepEqual([...errors, ...second.errors], []);
+    await second.context.close();
+  });
+
+  await check("23-E a 412 reads the namespace again and plans the removal on its new etag; the stale etag is never sent again; the confirm keeps its Idempotency-Key", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [412];
+    await saOpen(page);
+    const first = etagOf();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    // Another change reaches the folder: the confirm is refused 412, the list is read again and the removal planned on the new etag.
+    api.state.etags.set(`${saTarget.clusterId}/${saTarget.name}`, "feedfacecafe0412");
+    const reads = saCalls().filter((c) => c.method === "GET").length;
+    await confirm.click();
+    await saPanel(page).getByText("412 precondition-failed · not submitted").waitFor();
+    assert.match(await saPanel(page).innerText(), new RegExp(`Another change reached ${saTarget.name}'s folder after this one was read\\. Read the namespace again and confirm again\\. No request was stored and nothing was written to Git\\.`));
+    await page.waitForFunction(() => document.querySelector("#sa-act")?.innerText.includes("feedfacecafe0412"));
+    assert.ok(saCalls().filter((c) => c.method === "GET").length > reads, "the list is read again");
+    const replanned = saCalls().filter((c) => c.method === "DELETE" && c.query.dryRun).at(-1);
+    assert.equal(replanned.ifMatch, '"feedfacecafe0412"', "planned again on the new etag");
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await confirm.click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const writes = saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun);
+    assert.deepEqual(writes.map((c) => c.ifMatch), [`"${first}"`, '"feedfacecafe0412"'], "the stale etag once, then the new one");
+    assert.equal(new Set(writes.map((c) => c.key)).size, 1, "the same Idempotency-Key: the key belongs to the removal");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-T Issue token: four presets, 1 hour by default (D3); no key, no dry run; the token once in a read-only field with Copy and the focus on the answer; Done discards it; never in storage, the address, a log or the page after", async () => {
+    const { context, page, errors } = await quotaFresh();
+    const logged = [];
+    page.on("console", (m) => logged.push(m.text()));
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: portal.origin });
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("heading", { name: `Issue a token for ${deployer}` }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-tok", "the focus moves to the panel");
+    const lives = saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button");
+    assert.deepEqual((await lives.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["10 min the floor", "1 hour default", "8 hours 28800 s", "24 hours the most"]);
+    assert.deepEqual(await saTok(page).getByRole("group", { name: "Lifetime" }).locator(".pf-m-selected").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0])), ["1 hour"], "1 hour unless you choose");
+    assert.match(await saTok(page).innerText(), new RegExp(`Call\\s+POST ${saPath()}/${deployer}/tokens`));
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(new RegExp(`200 OK · token for ${deployer} · expires \\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z`)).waitFor();
+    const call = saCalls().filter((c) => c.path.endsWith("/tokens"));
+    assert.equal(call.length, 1);
+    assert.deepEqual([call[0].body, call[0].key, call[0].query], [{ expirationSeconds: 3600 }, null, {}], "no Idempotency-Key and no dry run");
+    const token = api.state.tokens.at(-1);
+    const field = saTok(page).getByLabel("Token · shown once");
+    assert.equal(await field.inputValue(), token, "the API's token, in the field");
+    assert.equal(await field.getAttribute("readonly"), "", "read-only");
+    assert.match(await page.evaluate(() => document.activeElement?.innerText ?? ""), /200 OK · token for/, "the focus moves to the answer");
+    assert.match(await saTok(page).innerText(), /Valid for 1 hour, for the cluster's API server\. The issuance is recorded in the audit log without the token\./);
+    assert.match(await saTok(page).innerText(), /"token": "\(the token above: not shown again\)"/);
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    await saTok(page).getByText("Copied to the clipboard.").waitFor();
+    assert.equal(await saTok(page).getByRole("button", { name: "Copied" }).count(), 1);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), token, "the copy is the token");
+    // Kept nowhere: no storage, no address, no log.
+    const kept = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href, title: document.title }));
+    assert.ok(!kept.includes(token), "not in storage or the address");
+    assert.ok(!logged.some((line) => line.includes(token)), "not in the console");
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    assert.equal(await saTok(page).count(), 0);
+    assert.ok(!(await page.content()).includes(token), "Done removes it from the page");
+    // A second token is a new call and a new token, with the lifetime and audiences chosen.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^8 hours/ }).click();
+    await saTok(page).getByLabel("Audiences (optional)").fill("https://vault.example.test, ci");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.deepEqual(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body, { expirationSeconds: 28800, audiences: ["https://vault.example.test", "ci"] });
+    assert.match(await saTok(page).innerText(), /Valid for 8 hours, for https:\/\/vault\.example\.test, ci\./);
+    assert.notEqual(await saTok(page).getByLabel("Token · shown once").inputValue(), token, "a new token");
+    // Another panel drops the token too.
+    const second = api.state.tokens.at(-1);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    assert.ok(!(await page.content()).includes(second), "opening another panel removes it");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-C the copy is the browser's to refuse, and the panel says so; the token stays to be selected", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) }, configurable: true }); });
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    await saTok(page).getByText("This browser did not allow the copy: select the token and copy it yourself.").waitFor();
+    assert.equal(await saTok(page).getByRole("button", { name: "Copy token" }).count(), 1, "the button does not say Copied");
+    assert.equal(await saTok(page).getByLabel("Token · shown once").inputValue(), api.state.tokens.at(-1));
+    // No Clipboard API at all (an insecure context): the same words.
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }); });
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    await saTok(page).getByText("This browser did not allow the copy: select the token and copy it yourself.").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-R token refusals in the API's words: 422 validation-failed for the audiences, 422 token-issuer-not-bound, 422 plugin-disabled, and a 503 with Try again; no token issued", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [422, 503];
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByLabel("Audiences (optional)").fill("vault, vault");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 validation-failed · no token issued").waitFor();
+    assert.match(await saTok(page).innerText(), /Use up to 10 distinct audiences of 1–253 visible ASCII characters each\.[\s\S]*HTTP 422 · application\/problem\+json[\s\S]*audiences must be distinct/);
+    assert.equal(await saTok(page).getByLabel("Token · shown once").count(), 0);
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "not-bound";
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 token-issuer-not-bound · no token issued").waitFor();
+    // The alert itself says the API's words (the problem's body below it says them too, so the panel's text alone proves nothing).
+    assert.match(await saTok(page).locator(".pf-v6-c-alert.pf-m-danger").innerText(), /does not list .* for the token issuer yet \(annotation cmapi\.net\/token-serviceaccounts\): the namespace's next change delivers the list/);
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "unavailable";
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saCard(page).getByText("No token issued.").waitFor();
+    assert.match(await saCard(page).innerText(), /refused the token issuer's TokenRequest \(HTTP 500\)/);
+    api.state.tokenMode = "ok";
+    await saCard(page).getByRole("button", { name: "Try again" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // plugins.yaml turned sa-tokens off after the page read the plugins: the API's 422 plugin-disabled.
+    api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "sa-tokens" ? { ...p, disabledEnvironments: ["dev"] } : p)) };
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 plugin-disabled · no token issued").waitFor();
+    assert.equal(api.state.tokens.length, 1, "one token issued, for the one call that the API answered 200");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-K keyboard: Enter on a kebab opens its menu with the first item focused; arrows move; Escape closes it and gives the focus back; Enter on an item opens its panel with the focus in it", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    const kebab = saCard(page).getByRole("button", { name: `Actions for ${deployer}` });
+    assert.equal(await kebab.getAttribute("aria-haspopup"), "menu");
+    assert.equal(await kebab.getAttribute("aria-expanded"), "false");
+    await kebab.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: /^Add role grant/ }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem");
+    assert.equal(await kebab.getAttribute("aria-expanded"), "true");
+    assert.equal(await kebab.getAttribute("aria-controls"), `sa-menu-${deployer}`);
+    assert.equal(await page.evaluate((id) => !!document.getElementById(id)?.querySelector("[role=menuitem]"), `sa-menu-${deployer}`), true, "aria-controls names the menu");
+    assert.match(await page.evaluate(() => document.activeElement?.innerText ?? ""), /^Add role grant/);
+    await page.keyboard.press("ArrowDown");
+    assert.match(await page.evaluate(() => document.activeElement?.innerText ?? ""), /^Add SCC grant/);
+    await page.keyboard.press("Escape");
+    await page.getByRole("menuitem").first().waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), `Actions for ${deployer}`, "Escape gives the focus back to the kebab");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await saPanel(page).getByRole("heading", { name: `Grant an SCC to ${deployer}` }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-scc");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #934 (reviewer 1). Each of these fails on the pull request's head and passes with its fix, or pins a guard
+  // that no check of the pull request could fail on (tests/api/mutants.mjs, SA-R1).
+  const focusName = (page) => page.evaluate(() => { const el = document.activeElement; return el?.getAttribute("aria-label") || el?.id || el?.innerText?.trim() || el?.tagName; });
+
+  await check("23-F closing a panel gives the focus back to what opened it, and to the card when that is gone (APG: focus returns to the invoking element)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [404, 412];
+    await saOpen(page);
+    // Create service account, then Cancel: the button that opened the form.
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await saPanel(page).count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.innerText?.trim()), "Create service account", "Cancel of the create gives the focus back to Create service account");
+    // A kebab's item, then Cancel: the kebab (its menu item is gone with the menu).
+    await saMenu(page, deployer, "Add role grant");
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Cancel of a grant gives the focus back to the row's kebab");
+    // A grant's ✕, then Keep grant: the ✕.
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await focusName(page), `Remove ClusterRole edit from ${deployer}`, "Keep grant gives the focus back to the grant's ✕");
+    // Delete service account, then Keep service account: the kebab.
+    await saMenu(page, batch, "Delete service account");
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await saPanel(page).getByRole("button", { name: "Keep service account" }).click();
+    assert.equal(await focusName(page), `Actions for ${batch}`, "Keep service account gives the focus back to the row's kebab");
+    // Issue token: Cancel, and Done after a token.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Cancel of a token gives the focus back to the row's kebab");
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Done gives the focus back to the row's kebab");
+    // The trigger is gone: the grant was removed by another change while its confirmation was open. The 412 reads the list
+    // again, the ✕ is no longer on the page, and Keep grant puts the focus on the card, never on <body>.
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove SCC grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    const where = `${saTarget.clusterId}/${saTarget.name}`;
+    api.state.serviceAccounts.set(where, api.state.serviceAccounts.get(where).map((s) => (s.name === batch ? { ...s, sccs: [] } : s)));
+    api.state.etags.set(where, "feedfacecafe0934");
+    await confirm.click();
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).waitFor({ state: "detached" });
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await saPanel(page).count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-card", "with its ✕ gone, the focus goes to the card");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-A a refusal is said in a live region that is on the page before the refusal: a check's, a token's 422 and a token's 503 (WCAG ARIA22, step 1)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [422, 503];
+    await saOpen(page);
+    const LIVE = "[role=status], [role=alert], [aria-live]";
+    // Marks each live region that is on the page now; a message said later must be inside one of them.
+    const mark = (root) => page.evaluate(([sel, live]) => document.querySelectorAll(`${sel} :is(${live})`).forEach((el) => { el.dataset.before = "yes"; }), [root, LIVE]);
+    const regionOf = (text) => page.evaluate(([words, live]) => {
+      const alert = [...document.querySelectorAll("#sa-card .pf-v6-c-alert")].find((el) => el.innerText.includes(words));
+      return alert ? alert.closest(live)?.dataset.before ?? "a region that came with its message, or none" : "no such message";
+    }, [text, LIVE]);
+    await saMenu(page, deployer, "Add role grant");
+    await page.locator("#sa-role").fill("cluster-admin");
+    await mark("#sa-act");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText(/The check failed: 422 policy-violation/).waitFor();
+    assert.equal(await regionOf("The check failed: 422 policy-violation"), "yes", "the check's refusal is in a live region that was there before it");
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    api.state.tokenMode = "not-bound";
+    await saMenu(page, deployer, "Issue token");
+    await mark("#sa-card");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 token-issuer-not-bound · no token issued").waitFor();
+    assert.equal(await regionOf("422 token-issuer-not-bound · no token issued"), "yes", "the token's refusal is in a live region that was there before it");
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "unavailable";
+    await saMenu(page, deployer, "Issue token");
+    await mark("#sa-card");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saCard(page).getByText("No token issued.").waitFor();
+    assert.equal(await regionOf("No token issued."), "yes", "the token's 503 is in a live region that was there before it");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-W a submit in flight: the form takes no change, so its answer is shown; the 202 is never lost", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === saPath() && !call.query.dryRun, until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-act .pf-v6-c-button.pf-m-in-progress") !== null);
+    // The person types on while the API answers: the keys go to the Justification, which must not take them.
+    await page.locator("#sa-why").focus();
+    await page.keyboard.type("late words");
+    await page.locator("#sa-name").focus();
+    await page.keyboard.type("x");
+    api.state.hold = null;
+    held.resolve();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    assert.equal(await page.locator("#sa-why").inputValue(), "", "the Justification took nothing while the submit was in flight");
+    assert.equal(await page.locator("#sa-name").inputValue(), "payments-ci", "nor did Name");
+    assert.equal(saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).length, 1, "one write");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-D Issue token and a removal's confirm send one call on a double click; the token leaves the page with the tab and with the namespace", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    // Each call is a new credential: a double click issues one token, not two.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).dblclick();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.path.endsWith("/tokens")).length, 1, "one token for a double click");
+    assert.equal(api.state.tokens.length, 1);
+    const token = api.state.tokens.at(-1);
+    assert.equal(await saTok(page).getByLabel("Token · shown once").inputValue(), token);
+    // Another tab: the Quotas tab is unmounted, and the token goes with it; coming back does not show it again.
+    await page.getByRole("tab", { name: "Requests" }).click();
+    await page.locator("table[aria-label=Requests]").waitFor();
+    assert.ok(!(await page.content()).includes(token), "a tab change removes the token from the page");
+    await saOpen(page);
+    assert.equal(await saTok(page).count(), 0, "the panel is not open again");
+    assert.ok(!(await page.content()).includes(token), "and the token is not back");
+    // Another namespace: the card of the first is unmounted with its token.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    const second = api.state.tokens.at(-1);
+    const other = named.find((r) => r.env === "dev" && !r.openRequest && r.name !== saTarget.name);
+    await manage(page, other);
+    await saTable(page).locator("tbody tr").first().waitFor();
+    assert.ok(!(await page.content()).includes(second), "choosing another namespace removes the token from the page");
+    const kept = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href, state: history.state }));
+    assert.ok(!kept.includes(token) && !kept.includes(second), "neither token is in storage, the address or the history state");
+    // A removal's confirm: a double click sends one DELETE.
+    await manage(page, saTarget);
+    await saTable(page).locator("tbody tr").first().waitFor();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await confirm.dblclick();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).length, 1, "one DELETE for a double click");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-P while GET /api/v1/admin/plugins is not answered, the card does not say that plugins.yaml turns sa-tokens off", async () => {
+    const { context, page, errors } = await quotaFresh();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === "/api/v1/admin/plugins", until: held.promise };
+    await saOpen(page);
+    await page.waitForFunction(() => document.querySelector("#sa-card")?.innerText.includes("Issue token"));
+    const waiting = await saCard(page).innerText();
+    assert.doesNotMatch(waiting, /plugins\.yaml turns sa-tokens off/, "nothing is said of plugins.yaml before it is read");
+    // Not offered before the answer either: the API may refuse it there.
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+    assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Add role grant", "Add SCC grant", "Delete service account"]);
+    await page.keyboard.press("Escape");
+    api.state.hold = null;
+    held.resolve();
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+    await page.getByRole("menuitem", { name: /^Issue token/ }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #934 (reviewer 2): what reviewer 1's checks leave open. Each fails with reviewer 1's fix alone.
+  await check("23-H a submit in flight: Check (dry run) sends nothing and does not drop the answer; the 202 is shown", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === saPath() && !call.query.dryRun, until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-act .pf-v6-c-button.pf-m-in-progress") !== null);
+    // Check again while the API answers the submit: the answer of the submit must still be the panel's.
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await page.waitForTimeout(300);
+    api.state.hold = null;
+    held.resolve();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    const posts = saCalls().filter((c) => c.method === "POST" && c.path === saPath());
+    assert.equal(posts.filter((c) => c.query.dryRun).length, 1, "no dry run is sent while the submit is in flight");
+    assert.equal(posts.filter((c) => !c.query.dryRun).length, 1, "one write");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-B the panel's Checking… line is said in a live region that is on the page before it (WCAG ARIA22, step 1)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saMenu(page, deployer, "Add SCC grant");
+    await page.locator("#sa-scc").fill("nonroot-v2");
+    const LIVE = "[role=status], [role=alert], [aria-live]";
+    await page.evaluate((live) => document.querySelectorAll(`#sa-act :is(${live})`).forEach((el) => { el.dataset.before = "yes"; }), LIVE);
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.query.dryRun === "true", until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("Checking…").waitFor();
+    const region = await page.evaluate((live) => {
+      const line = [...document.querySelectorAll(`#sa-act :is(${live})`)].find((el) => el.textContent.trim() === "Checking…");
+      return line ? line.closest("[data-before]")?.dataset.before ?? "a region that came with its message" : "no region";
+    }, LIVE);
+    api.state.hold = null;
+    held.resolve();
+    assert.equal(region, "yes", "Checking… is in a live region that was there before it");
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-E the token's words are the call's that was sent and the answer's: a lifetime and audiences changed in flight, and a cluster that grants less (TokenRequestSpec: a client needs to check the expiration)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByLabel("Audiences (optional)").fill("https://vault.example.test");
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === `${saPath()}/${deployer}/tokens`, until: held.promise };
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-tok .pf-v6-c-button.pf-m-in-progress") !== null);
+    // The person changes the form while the API answers: the answer is still about the call that was sent.
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^24 hours/ }).click();
+    await page.locator("#sa-aud").focus();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Backspace");
+    api.state.hold = null;
+    held.resolve();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.deepEqual(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body, { expirationSeconds: 3600, audiences: ["https://vault.example.test"] });
+    const said = async () => (await saTok(page).innerText()).match(/Valid [^\n]*?\. The issuance/)?.[0];
+    assert.equal(await said(), "Valid for 1 hour, for https://vault.example.test. The issuance", "the lifetime and the audience of the token that was issued");
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // The cluster grants less than was asked: the words say so, never the lifetime asked for.
+    api.state.tokenCapSeconds = 3600;
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^8 hours/ }).click();
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.equal(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body.expirationSeconds, 28800);
+    assert.match(await said(), /^Valid until \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \(the cluster granted less than the 8 hours asked\), for the cluster's API server\. The issuance$/,
+      "not the lifetime asked for: the expiry the cluster granted");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // The Service accounts block of the mockup, for the comparison below and to leave out of the Quotas tab's (#23, #24).
+  const SA_FROM = '<sc-if value="{{qsa.canRead}}"', SA_TO = '<p class="foot">{{qsa.tokFoot}}</p>';
+  const saBlock = () => {
+    const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
+    const block = mockup.slice(mockup.indexOf(SA_FROM), mockup.indexOf(SA_TO) + SA_TO.length);
+    const attrs = [...block.matchAll(/(?:placeholder|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
+    const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
+    return [...new Set([...texts, ...attrs])].map((t) => t.replaceAll("&lt;", "<").replaceAll("&gt;", ">"));
+  };
+
+  await check("23-6 the Service accounts card says what the mockup says, and adds only what is listed", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    const shown = [];
+    const take = async () => shown.push(...await shownText(page, "#sa-card"));
+    await saOpen(page);
+    await take();
+    await saCard(page).getByRole("button", { name: `Actions for ${batch}` }).click();
+    shown.push(...(await page.getByRole("menu").allInnerTexts()).flatMap((t) => t.split("\n")));
+    await page.keyboard.press("Escape");
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check did not run. Fix these:").waitFor();
+    await take();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    await take();
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    await take();
+    await saMenu(page, deployer, "Add role grant");
+    await page.locator("#sa-role").fill("cluster-admin");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText(/The check failed/).waitFor();
+    await take();
+    await saMenu(page, deployer, "Add SCC grant");
+    await page.locator("#sa-scc").fill("anyuid");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    await take();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await take();
+    await saMenu(page, batch, "Delete service account");
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await take();
+    await saMenu(page, deployer, "Issue token");
+    await take();
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    // Either answer of the browser: bundled Chromium refuses the copy here, the installed Chrome allows it.
+    await page.waitForFunction(() => !!document.querySelector("#sa-token-copy [role=status]")?.textContent.trim());
+    await take();
+    const token = api.state.tokens.at(-1);
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // The mockup's own controls ("Mockup only: show the …") and its one sample hint; the portal's words are listed below.
+    // The ⋮ and ✕ glyphs are aria-hidden decoration of buttons that aria-label names; PatternFly's icons stand for them.
+    const MOCKUP_ONLY = ["Filled from the namespace. The keys and their rules are this instance's (GET /api/v1/metadata-keys).", "⋮", "✕"];
+    const fromMockup = saBlock().filter((t) => !MOCKUP_ONLY.includes(t));
+    const data = [saTarget.name, saTarget.clusterId, saTarget.team, deployer, batch, "ci-runner", "builder", "default", "deployer", "payments-ci", "payments-team@ephico2real.com", "cluster-admin", "anyuid", token,
+      ...saList().flatMap((s) => [...s.grants.map((g) => g.name), ...s.sccs.map((g) => g.name)])];
+    // The mockup's logic builds these (saView()): titles, ledes, menu lines, checks, approvals, answers and footnotes.
+    const FROM_LOGIC = [/^Service accounts · [a-z-]+$/, /^dev · [A-Z_]+$/, /^Each ServiceAccount of [a-z-]+, read live from [A-Z_]+ beside what Git holds\. /, /^(yes|not yet|the platform's|not cmapi's|read only|cmapi|the platform|by hand)$/,
+      /^[a-z:-]+ · (ClusterRole|Role)( · by hand)?$/, /^a Role of [a-z-]+, or a ClusterRole on the dev allowlist$/, /^an SCC on the dev allowlist$/, /^bound and short-lived, shown once · serviceaccounts:token$/,
+      /^with (its \d+ grants?|no grants), through a request$/, /^Add (role|SCC) grant$/, /^Submit request$/, /^The check did not run\. Fix these:$/, /^Create a service account in [a-z-]+$/, /^Check \(dry run\) asks cmapi for the plan and writes nothing\. /, /^Grant (a role|an SCC) to [a-z-]+$/,
+      /^The RoleBinding gives [a-z-]+ the role in [a-z-]+ only\. /, /^A RoleBinding to the cluster's ClusterRole system:openshift:scc:<name> lets [a-z-]+ run pods under that SCC in [a-z-]+, /,
+      /^(ClusterRole|Role) \(required\)$/, /^e\.g\. (edit|secret-reader)$/, /^Check \(dry run\) says when a ClusterRole is not on the dev allowlist, and names the ones that are\.$/,
+      /^(What runs as it, for example the team's CI pipeline|What the ServiceAccount does with the role|Why the workload needs it, for example a vendor image that runs as a fixed UID)$/,
+      /^Name: enter the ServiceAccount's name\.$/, /^The check (passed|did not pass)/, /^Press Check \(dry run\) first: Submit request stays off until a check passes\.$/,
+      /^(Name allowed|Not in Git, not on the cluster|Labels and annotations|Approval|Subject|ServiceAccount managed by cmapi|Safe to grant, read live|admin: its risk|If-Match matches the ETag|Dry run|Removes)$/,
+      /^[a-z-]+: a DNS-1123 subdomain; not default, builder or deployer$/, /^the ServiceAccounts of [a-z-]+ listed live on [A-Z_]+$/, /^cmapi\.net\/team=.* · cmapi adds cmapi\.net\/managed, cmapi\.net\/cluster-id and cmapi\.net\/instance$/,
+      /^dev-(create|change): (\d+ from approver-platform|none needed)$/, /^On the dev allowlist$/, /^ClusterRole system:openshift:scc:[a-z0-9-]+$/, /^read live on [A-Z_]+: only use on [a-z0-9-]+$/,
+      /^ServiceAccount [a-z-]+ in [a-z-]+ only(: the body has no subject|; the SCC's users and groups are never written)$/, /^access\.yaml (clusterRoles|sccs)$/,
+      /^\d+ approvals? in cmapi from approver-platform/, /^No approval needed$/, /^dev (create|change): /, /^From the dry run: /, /^202 Accepted · req-\d{8}-\d+ · (pending_approval|approved)$/, /^(The approvers are notified|Approved at once)/,
+      /^The check failed: \d{3} [a-z-]+ · nothing written$/, /^No request was stored and nothing was written to Git\. /, /^HTTP \d{3} · application\/(problem\+)?json/, /^Open at current step$/,
+      /^Remove (SCC [a-z0-9-]+|[a-z-]+) from [a-z-]+\?$/, /^This opens a request that removes RoleBinding /, /^(grants|serviceaccounts):write in dev$/, /^cmapi-requester$/, /^No open request on [a-z-]+$/, /^Removes RoleBinding [a-z0-9-]+$/,
+      /^(SCC [a-z0-9-]+|[a-z:-]+ · (ClusterRole|Role))$/, /^DELETE \/api\/v1\/clusters\/.*\?dryRun=true · 200 · no request opened$/, /^clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/(rolebindings|serviceaccounts)\.yaml: /,
+      /^(Remove grant|Remove SCC grant|Keep grant|Delete service account|Keep service account)$/, /^Delete [a-z-]+ from [a-z-]+\?$/, /^This opens a request; nothing is removed now\. /,
+      /^Issue a token for [a-z-]+$/, /^A TokenRequest for [a-z-]+: /, /^(Call|Permission|Audit)$/, /^POST \/api\/v1\/clusters\/.*\/tokens$/, /^serviceaccounts:token in dev \(cmapi-requester\)$/,
+      /^who asked, the ServiceAccount, the expiry and the audiences; never the token$/, /^(10 min|1 hour|8 hours|24 hours|the floor|default|28800 s|the most)$/, /^From 10 minutes to 24 hours; 1 hour unless you choose\. /,
+      /^200 OK · token for [a-z-]+ · expires \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, /^Valid for (10 min|1 hour|8 hours|24 hours), for /, /^(Copy token|Copied|Copied to the clipboard\.|This browser did not allow the copy: select the token and copy it yourself\.)$/,
+      /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/serviceaccounts \(objects:read\): one call, /, /^Issue token: POST …\/serviceaccounts\/\{sa\}\/tokens · serviceaccounts:token in dev · /, /^[✓!✕]$/, /^Actions for [a-z-]+$/,
+      /^Remove (ClusterRole|Role|SCC) [a-z0-9:-]+( [a-z0-9:-]+)? from [a-z-]+$/, /^Kind of role$/, /^(ClusterRole|Role)$/, /^(on the allowlist|of [a-z-]+)$/, /^[a-z0-9-]+$/, /^\{|^"|^\}|^\]|^\[|^(apiVersion|kind|metadata|name|namespace|labels|annotations|roleRef|subjects|apiGroup|- kind|---|cmapi\.net|argocd\.argoproj\.io|app\.)/];
+      // The portal's own words, each in MOCKUP-CONTRACT.md.
+      const ADDED = ["Service accounts", "Team · label cmapi.net/team (required)", "Team DL · annotation cmapi.net/team-dl (required)", /^Filled from the namespace; you can change it\. The same rule as the namespace's (label|annotation)\.$/,
+        "The keys and their rules are this instance's (GET /api/v1/metadata-keys).", "Checking…", /^Team( DL)?: the (label|annotation) cmapi\.net\/team(-dl)? is required\.$/, "Action", "Info alert:", "Success alert:", "Danger alert:", "Warning alert:",
+        /^\d+ approvals? in cmapi from approver-platform\. /, /^[a-z0-9.-]+ already (has|exists)/];
+      const strings = [...data, ...ADDED].filter((k) => typeof k === "string");
+      const patterns = [...FROM_LOGIC, ...ADDED].filter((k) => k instanceof RegExp);
+      const counted = compare("Service accounts", fromMockup, shown, [...strings, ...LIBRARY], patterns);
+      console.log(`  strings of the mockup's Service accounts card compared: ${counted}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+  });
+
+  // One check for each view, as the Quotas views (#508): the card's states at 390, 820 and 1440 px in each theme, with axe.
+  const SA_LAYOUT_VIEWS = [
+    ["sa-list", async (page) => { await saOpen(page); }],
+    ["sa-menu", async (page) => { await saOpen(page); await saCard(page).getByRole("button", { name: `Actions for ${batch}` }).click(); await page.getByRole("menuitem").first().waitFor(); }],
+    ["sa-create-checked", async (page) => {
+      await saOpen(page);
+      await saCard(page).getByRole("button", { name: "Create service account" }).click();
+      await page.locator("#sa-name").fill("payments-ci");
+      await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    }],
+    ["sa-grant-refused", async (page) => {
+      await saOpen(page);
+      await saMenu(page, deployer, "Add role grant");
+      await page.locator("#sa-role").fill("cluster-admin");
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).getByText(/The check failed/).waitFor();
+    }, [422]],
+    ["sa-delete", async (page) => { await saOpen(page); await saMenu(page, batch, "Delete service account"); await saPanel(page).getByText("If-Match matches the ETag").waitFor(); }],
+    ["sa-token-issued", async (page) => {
+      await saOpen(page);
+      await saMenu(page, deployer, "Issue token");
+      await saTok(page).getByRole("button", { name: "Issue token" }).click();
+      await saTok(page).getByText(/200 OK · token for/).waitFor();
+    }],
+    ["sa-viewer", async (page) => { await saOpen(page); }, [], "viewer"]
+  ];
+  for (const [view, reach, statuses = [], user = "requester"] of SA_LAYOUT_VIEWS) {
+    await check(`23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: ${view}`, async () => {
+      let scans = 0;
+      for (const width of [390, 820, 1440]) {
+        const { context, page, errors } = await quotaFresh({ user, width });
+        expectedStatus = statuses;
+        await reach(page);
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate((dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark), theme === "dark");
+          await settle(page);
+          const layout = await page.evaluate(() => {
+            const main = document.querySelector(".pf-v6-c-page__main-container") ?? document.documentElement;
+            return { doc: document.documentElement.scrollWidth - document.documentElement.clientWidth, main: main.scrollWidth - main.clientWidth, text: document.body.innerText };
+          });
+          assert.ok(layout.doc <= 0 && layout.main <= 0, `${view} ${width} ${theme}: no sideways scroll (${layout.doc}, ${layout.main})`);
+          assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${view} ${width} ${theme}: no leftover placeholder`);
+          // The table's own scroll box: a page that does not scroll can still hide a column inside it (at 820 px the names
+          // scrolled out of view after the kebab took the focus), so its rows must fit or stack.
+          const inner = await saTable(page).evaluate((table) => { const box = table.closest(".pf-v6-c-scroll-inner-wrapper") ?? table.parentElement; return box.scrollWidth - box.clientWidth; });
+          assert.ok(inner <= 0, `${view} ${width} ${theme}: the table does not scroll sideways in its box (${inner} px)`);
+          // The card's part that the view is about, in the screenshot: an open panel, else the card.
+          await page.evaluate(() => (document.querySelector("#sa-act, #sa-tok") ?? document.querySelector("#sa-card"))?.scrollIntoView({ block: "start" }));
+          await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
+          if (width !== 820) {
+            const scan = await new AxeBuilder({ page }).analyze();
+            scans++;
+            assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
+          }
+        }
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+      console.log(`  ${view}: 3 widths, 2 themes, ${scans} axe scans`);
+    });
+  }
+
   await check("14 Expiration: the rows of GET /api/v1/expirations cell by cell, most urgent first; the state and env chips, the search and the pages are API parameters", async () => {
     const { context, page, errors } = await expFresh();
     await openExp(page);
@@ -4528,57 +5526,57 @@ try {
       const { context, page, errors } = await quotaFresh();
       const shown = [];
       await manage(page, target);
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // The type-ahead, open with its matches, and with none.
       const box = page.getByRole("combobox", { name: "Find a namespace, team or app" });
       await box.fill("pay");
       await page.locator("#q-sug [role=option]:not([aria-disabled=true])").first().waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await box.fill("zzz");
       await page.getByRole("listbox").getByText('No namespace matches "zzz".').waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await box.press("Escape");
       await box.fill("ledger");
       await panel(page).getByRole("button", { name: "Show all matches" }).click();
       await panel(page).getByRole("button", { name: 'matching "ledger" ✕' }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await panel(page).getByRole("button", { name: 'matching "ledger" ✕' }).click();
       // The export, the plan, a custom size, the same size and the 202.
       await panel(page).getByRole("button", { name: "Export CSV" }).click();
       await panel(page).getByRole("link", { name: "Download" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await panel(page).getByRole("button", { name: "Close" }).click();
       await manage(page, target);
       await planOf(page);
       await changeCard(page).getByText("The new size equals the current quota; pick another tier or custom values.").waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await changeCard(page).getByRole("group", { name: "New size" }).getByRole("button", { name: /^custom/ }).click();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await planOf(page, "medium");
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await changeCard(page).getByRole("button", { name: "Submit change" }).click();
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "202 Accepted" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // A namespace that a request holds, and a stale cursor.
       await manage(page, locked);
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "Change in progress" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       expectedStatus = [400];
       api.state.answers.push({ route: "GET /api/v1/quotas", status: 400, body: { type: "https://cmapi.ephico2real.com/problems/invalid-cursor", title: "invalid-cursor", status: 400, code: "invalid-cursor", detail: "Filters or sort changed" } });
       await page.getByRole("button", { name: "Next ›" }).first().click();
       await panel(page).getByText("This page link is out of date").waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // No namespace matches.
       api.state.mode = "empty";
       await panel(page).getByRole("group", { name: "Env" }).getByRole("button", { name: "dev", exact: true }).click();
       await panel(page).getByText("No namespace on the nonprod instance matches these filters.").waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // The mockup's recommendation (docs/03 phase 6, #12), its cmapi-capacity footnote and its 02:00 sweep: not built (#310).
       const MOCKUP_ONLY = ["Recommendation", "Use this size", "/quota · ETag",
         "Read live from", "'s Thanos by cmapi-capacity for this plan; cached 10 minutes and not stored. Cluster headroom comes from the 17:00 snapshot, committed quota and reservations, with no Thanos call.",
         "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit."];
-      const fromMockup = mockupBlock("isQuotas", "isExpiration").filter((t) => !MOCKUP_ONLY.includes(t));
+      const fromMockup = mockupBlock("isQuotas", "isExpiration", [SA_FROM, SA_TO]).filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...fleet.flatMap((r) => [r.name, r.clusterId, r.env, r.tier, r.openRequest, verdictText(r), r.verdictReason].filter(Boolean)), "rnd", "dev", "nonprod", "small", "medium", "large", "custom", "CRC", "pay", "zzz", "ledger",
         ...SAMPLES.operations.namespaces_update_namespace.response.body.approval.reasons, "approver-platform", "dev-change", "pending_approval", locked.openRequest];
       // The mockup's logic builds these (quotaView()): chips, sizes, range, pager call, detail, change, the 202 and the export.

@@ -258,7 +258,7 @@ dl.kv dd { margin: 0; font-family: "JetBrains Mono", ui-monospace, monospace; fo
 .proposal { display: contents; }
 .proposed { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #efe9fb; color: #5a3fb0; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.02em; text-transform: none; vertical-align: 1px; }
 /* #23 and #24: a namespace's ServiceAccounts, the kebab menu of a row, a grant as a removable label, and a token shown once.
-   Proposed: mockup only. The menu opens in a row of its own under its ServiceAccount, because the table's scroll box would
+   Built in cmapi-portal-ui (MOCKUP-CONTRACT.md, "Where the portal's Service accounts card differs"). The menu opens in a row of its own under its ServiceAccount, because the table's scroll box would
    clip a menu that floats over it (PatternFly puts its menu in the body for the same reason). */
 .kebabbtn { border: 1px solid transparent; background: none; border-radius: 6px; min-width: 36px; min-height: 36px; cursor: pointer; font-size: 1.15rem; line-height: 1; color: #3d4757; }
 .kebabbtn:hover, .kebabbtn[aria-expanded="true"] { border-color: #c9d0db; background: #f6f7fa; }
@@ -800,8 +800,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
           <p class="foot">{{qdel.foot}}</p>
         </div>
         <sc-if value="{{qsa.canRead}}" hint-placeholder-val="{{true}}">
-        <div class="card" data-component="row-list" data-dataset="serviceAccounts" data-proposed="23">
-          <div class="panel-head"><h3 class="lbl">Service accounts · {{qsa.ns}}<span class="proposed">proposed</span></h3><span class="pill">{{qsa.where}}</span></div>
+        <div class="card" data-component="row-list" data-dataset="serviceAccounts">
+          <div class="panel-head"><h3 class="lbl">Service accounts · {{qsa.ns}}</h3><span class="pill">{{qsa.where}}</span></div>
           <p class="muted" style="font-size: 0.86rem">{{qsa.lede}}</p>
           <sc-if value="{{qsa.off}}" hint-placeholder-val="{{false}}"><div class="callout {{qsa.offTone}}"><b>{{qsa.offTitle}}</b><span style="font-size: 0.88rem">{{qsa.offText}}</span></div></sc-if>
           <sc-if value="{{qsa.canCreate}}" hint-placeholder-val="{{true}}"><div class="actions" style="justify-content: flex-start"><button type="button" class="btn primary" aria-expanded="{{qsa.createOpen}}" aria-controls="sa-act" onClick="{{qsa.startCreate}}">Create service account</button></div></sc-if>
@@ -811,12 +811,12 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
               <tbody>
                 <sc-for list="{{qsa.rows}}" as="s" hint-placeholder-count="4">
                   <tr class="{{s.cls}}"><td>{{s.name}}</td><td><span class="pill {{s.mTone}}">{{s.managedBy}}</span></td><td>{{s.on}}</td>
-                    <td><div class="grants"><sc-for list="{{s.grants}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}">✕</button></sc-if></span></sc-for><sc-if value="{{s.noGrants}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
-                    <td><div class="grants"><sc-for list="{{s.sccs}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}">✕</button></sc-if></span></sc-for><sc-if value="{{s.noSccs}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
-                    <td><sc-if value="{{s.hasMenu}}" hint-placeholder-val="{{true}}"><button type="button" class="kebabbtn" aria-label="{{s.menuLabel}}" aria-haspopup="menu" aria-expanded="{{s.menuOpen}}" aria-controls="{{s.menuId}}" onClick="{{s.toggleMenu}}">⋮</button></sc-if><sc-if value="{{s.noMenu}}" hint-placeholder-val="{{false}}"><span class="muted">{{s.noMenuText}}</span></sc-if></td></tr>
+                    <td><div class="grants"><sc-for list="{{s.grants}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}"><span aria-hidden="true">✕</span></button></sc-if></span></sc-for><sc-if value="{{s.noGrants}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
+                    <td><div class="grants"><sc-for list="{{s.sccs}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}"><span aria-hidden="true">✕</span></button></sc-if></span></sc-for><sc-if value="{{s.noSccs}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
+                    <td><sc-if value="{{s.hasMenu}}" hint-placeholder-val="{{true}}"><button type="button" class="kebabbtn" aria-label="{{s.menuLabel}}" aria-haspopup="menu" aria-expanded="{{s.menuOpen}}" aria-controls="{{s.menuId}}" onClick="{{s.toggleMenu}}"><span aria-hidden="true">⋮</span></button></sc-if><sc-if value="{{s.noMenu}}" hint-placeholder-val="{{false}}"><span class="muted">{{s.noMenuText}}</span></sc-if></td></tr>
                   <sc-if value="{{s.showMenu}}" hint-placeholder-val="{{false}}"><tr class="menurow"><td colspan="6"><ul class="kmenu" role="menu" id="{{s.menuId}}" aria-label="{{s.menuLabel}}" onKeyDown="{{s.menuKey}}">
                     <sc-for list="{{s.items}}" as="m" hint-placeholder-count="2"><li role="none"><button type="button" role="menuitem" onClick="{{m.pick}}"><span>{{m.label}}</span><small>{{m.why}}</small></button></li></sc-for>
-                    <sc-if value="{{s.tokenItem}}" hint-placeholder-val="{{false}}"><li role="none" data-proposed="24"><button type="button" role="menuitem" onClick="{{s.tokenPick}}"><span>Issue token<span class="proposed">proposed · #24</span></span><small>{{s.tokenWhy}}</small></button></li></sc-if>
+                    <sc-if value="{{s.tokenItem}}" hint-placeholder-val="{{false}}"><li role="none"><button type="button" role="menuitem" onClick="{{s.tokenPick}}"><span>Issue token</span><small>{{s.tokenWhy}}</small></button></li></sc-if>
                     <sc-if value="{{s.canDelete}}" hint-placeholder-val="{{false}}"><li role="separator" class="sep"></li><li role="none"><button type="button" role="menuitem" class="danger" onClick="{{s.delPick}}"><span>Delete service account</span><small>{{s.delWhy}}</small></button></li></sc-if>
                   </ul></td></tr></sc-if>
                 </sc-for>
@@ -855,8 +855,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
             </section>
           </sc-if>
           <sc-if value="{{qsa.tok.show}}" hint-placeholder-val="{{false}}">
-            <section class="confirm" role="group" aria-labelledby="sa-tok-h" data-proposed="24">
-              <h3 id="sa-tok-h">{{qsa.tok.title}}<span class="proposed">proposed · #24</span></h3>
+            <section class="confirm" role="group" aria-labelledby="sa-tok-h">
+              <h3 id="sa-tok-h">{{qsa.tok.title}}</h3>
               <p style="font-size: 0.88rem">{{qsa.tok.lede}}</p>
               <dl class="kv"><sc-for list="{{qsa.tok.rows}}" as="r" hint-placeholder-count="3"><dt>{{r.k}}</dt><dd>{{r.v}}</dd></sc-for></dl>
               <sc-if value="{{qsa.tok.asking}}" hint-placeholder-val="{{true}}">
@@ -879,7 +879,7 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
             </section>
           </sc-if>
           <p class="foot">{{qsa.foot}}</p>
-          <p class="foot" data-proposed="24">{{qsa.tokFoot}}</p>
+          <p class="foot">{{qsa.tokFoot}}</p>
         </div>
         </sc-if>
         </sc-if>
@@ -2302,7 +2302,7 @@ function offerOf(key, r, p) {
   return { ok: true, why: { cancel: r.requester === p.name ? "your request" : "as an operator", retry: "requests:retry in " + r.env, revert: "opens a request that restores the folder", prune: "apply delivery: this call is the confirmation" }[key] };
 }
 
-/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (proposed, mockup only) ----------
+/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (built: the portal's Service accounts card) ----------
    The routes as the branches feat/23-serviceaccounts and feat/24-sa-tokens build them: plugins/serviceaccounts/router.py,
    core/access_plan.py, core/access.py, and docs/reviews/2026-12-02-issue-24/BOUNDARY.md. */
 // dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → { items: ServiceAccountView[] }, each with its grants
@@ -3331,7 +3331,7 @@ class Component extends DCLogic {
     return { hasDetail: page.items.length > 0, list: list, detail: detail, change: change, qdel: qdel, qsa: qsa, qAttn: qAttn, qEnvOpts: qEnvOpts, qClusterOpts: qClusterOpts, qTierOpts: qTierOpts, qSortOpts: qSortOpts, qSizeOpts: qSizeOpts, qAz: qAz, qPage: qPage, qSug: qSug, qExp: qExp, qHead: qHead };
   }
 
-  // #23 and #24: the Service accounts section of a namespace's detail (proposed, mockup only). What it offers follows the person
+  // #23 and #24: the Service accounts section of a namespace's detail (built: the portal's Service accounts card). What it offers follows the person
   // signed in (docs/14's permissions), the namespace's lock (one open request per namespace) and the environment's plugins. Each
   // change is checked first (?dryRun=true), then submitted as a request; a token is the one direct call and is shown once.
   saView(me, cur, who, held) {
