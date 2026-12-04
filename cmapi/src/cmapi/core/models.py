@@ -1992,7 +1992,8 @@ class DriftDifference(Api):
                        examples=["spec.hard.requests.cpu"])
     git: Any = Field(description="The value in Git; null for absent", examples=["4"])
     live: Any = Field(description="The value on the cluster; null for absent", examples=["8"])
-    removal: bool = Field(description="An object that Git no longer holds and the cluster still has", examples=[False])
+    removal: bool = Field(description="An object that Git no longer holds and the cluster still has: the namespace, or a Role "
+                                      "or RoleBinding labelled cmapi.net/managed", examples=[False])
 
 
 class NamespaceDrift(Api):
@@ -2006,7 +2007,9 @@ class NamespaceDrift(Api):
     compared: str = Field(description="What was compared, in words",
                           examples=["1 Namespace, 1 ResourceQuota and 1 LimitRange match the plan"])
     differences: list[DriftDifference] = Field(description="Each object or value of Git that the cluster does not hold as Git "
-                                                           "holds it", examples=[[]])
+                                                           "holds it, and each Role or RoleBinding of the namespace that Git "
+                                                           "does not hold (live `present`), other than the ones OpenShift makes "
+                                                           "in every namespace", examples=[[]])
     drifted_keys: list[DriftedKey] = Field(description="Each governed, extra or operator-only key of the Namespace whose value "
                                                        "differs, in either direction, leaving out the keys only the cluster "
                                                        "writes (liveOnlyKeys)", examples=[[]])

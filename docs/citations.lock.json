@@ -1247,16 +1247,16 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|212-212": [
   "def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|262-262": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|286-286": [
   "def grant_name(sa: str, kind: str, role: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|268-268": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|292-292": [
   "def scc_grant_name(sa: str, scc: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|316-316": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|340-340": [
   "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|332-332": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|356-356": [
   "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|38-38": [

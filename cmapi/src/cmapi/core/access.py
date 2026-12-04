@@ -254,6 +254,30 @@ def names_subject(binding: Mapping[str, Any], sa: str, namespace: str) -> bool:
     return False
 
 
+# The RoleBindings that OpenShift's controllers make in each namespace: name -> (the ClusterRole it binds, its subjects), as
+# openshift/openshift-controller-manager release-4.18 pkg/authorization/defaultrolebindings/project_policy.go writes them. The
+# image puller's subject is the group of the namespace's ServiceAccounts (k8s.io/apiserver serviceaccount.MakeNamespaceGroupName,
+# "system:serviceaccounts:" + namespace). Each one is "auto-managed by a controller; remove subjects to disable".
+def platform_bindings(namespace: str) -> dict[str, tuple[str, tuple[tuple[str, str, str], ...]]]:
+    return {"system:image-pullers": ("system:image-puller", (("Group", f"system:serviceaccounts:{namespace}", ""),)),
+            "system:image-builders": ("system:image-builder", (("ServiceAccount", "builder", namespace),)),
+            "system:deployers": ("system:deployer", (("ServiceAccount", "deployer", namespace),))}
+
+
+def is_platform_binding(binding: Mapping[str, Any], namespace: str) -> bool:
+    """Whether a RoleBinding is one that OpenShift makes in the namespace (platform_bindings): its name, the ClusterRole it binds
+    and no subject but the controller's. Fewer subjects are the documented way to turn one off; another subject, or another role
+    under the name, is a grant that someone made, and so not the platform's (#935)."""
+    want = platform_bindings(namespace).get(str(_meta(binding).get("name") or ""))
+    ref = binding.get("roleRef") or {}
+    if want is None or ref.get("kind") != "ClusterRole" or ref.get("name") != want[0]:
+        return False
+    subjects = binding.get("subjects") or []
+    return all(isinstance(s, Mapping) and (s.get("kind"), s.get("name"),
+                                           (s.get("namespace") or namespace) if s.get("kind") == "ServiceAccount" else "")
+               in want[1] for s in subjects)
+
+
 def is_scc_binding(binding: Mapping[str, Any]) -> bool:
     ref = binding.get("roleRef") or {}
     return ref.get("kind") == "ClusterRole" and str(ref.get("name") or "").startswith(SCC_ROLE_PREFIX)
