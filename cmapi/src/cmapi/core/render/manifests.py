@@ -34,7 +34,7 @@ from typing import Any, Mapping
 import yaml
 
 from cmapi.core import kube_yaml
-from cmapi.core.access import ACCESS_FILES, declared_service_accounts
+from cmapi.core.access import ACCESS_FILES, ACCESS_KINDS, declared_service_accounts
 from cmapi.core.cluster_tokens import ISSUER_NAME, ISSUER_NAMESPACE, TOKEN_ACCOUNTS_ANNOTATION
 from cmapi.core.errors import Problem
 from cmapi.core.metadata import MetadataKeys
@@ -73,6 +73,12 @@ def folder(cluster_id: str, namespace: str) -> str:
 
 
 OBJECT_FILE_STEM = {"ResourceQuota": "resourcequota", "LimitRange": "limitrange"}
+# The kinds that cmapi writes to a namespace's folder, each from the code that writes it: the Namespace and the token issuer's
+# RoleBinding (render, below), the tier's ResourceQuota and LimitRanges (OBJECT_FILE_STEM; adoption writes the same three) and
+# the access plugins' files (ACCESS_KINDS). Apply mode writes and prunes these alone (core/sync.py, #924); the client's
+# RESOURCES also holds kinds that cmapi only reads. test_apply_kind_scope_924 holds this set equal to what a namespace with a
+# ServiceAccount and a grant renders and applies, and to what the deliverer's ClusterRole may create.
+WRITTEN_KINDS = frozenset({"Namespace", "RoleBinding", *OBJECT_FILE_STEM, *ACCESS_KINDS.values()})
 _NAME_MAX = 255                                  # bytes in a file name on the file systems that a Git checkout uses
 
 

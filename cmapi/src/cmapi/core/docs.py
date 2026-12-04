@@ -65,6 +65,10 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                         "argocd.argoproj.io/sync-options holds Prune=confirm, so Argo CD would prune it "
                                         "without an operator: the expiry delete is held"),
     "expiry-delete-already-opened": (409, "A delete request was opened for the expiry 2026-11-01 of payments-dev"),
+    # Returned by no operation either: apply mode's jobs end a request with it in the note when its plan writes or removes an
+    # object of a kind that cmapi does not write (core/sync.py KIND_NOT_WRITTEN, #924). Registered for /problems/<code>.
+    "kind-not-written": (409, "Pod/web: kind-not-written: cmapi writes only LimitRange, Namespace, ResourceQuota, RoleBinding, "
+                              "ServiceAccount"),
     "folder-holds-submodule": (409, "The folder of payments-dev holds the submodule clusters/CRC/namespaces/payments-dev/vendor"),
     "folder-not-utf8": (409, "The folder of payments-dev holds clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml, whose name is not "
                              "UTF-8: cmapi carries a folder's names and manifests as UTF-8 text. Rename it in Git, then send the "

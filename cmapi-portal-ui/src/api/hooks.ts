@@ -35,6 +35,7 @@ export type NamespaceView = components["schemas"]["NamespaceView"];
 export type NamespaceList = components["schemas"]["NamespaceList"];
 export type NamespaceListQuery = NonNullable<operations["namespaces_list_namespaces"]["parameters"]["query"]>;
 export type NamespacePatch = components["schemas"]["NamespacePatch"];
+export type MetadataPatch = components["schemas"]["MetadataPatch"];
 export type QuotaView = components["schemas"]["QuotaView"];
 export type QuotaPatch = components["schemas"]["QuotaPatch"];
 export type ExpirationView = components["schemas"]["ExpirationView"];
@@ -527,32 +528,40 @@ export function useNamespaceList(clusterId: string, params: NamespaceListQuery, 
 }
 
 /**
- * One change of a namespace as the person planned it: where, the etag it was read at, and the body. The body of the namespace's
- * own PATCH, or of the PATCH of its quota (`target: "quota"`, stories #22 and #25): custom sizes go to `.../quota`, which takes
- * the sizable values and puts the namespace on the tier that they equal, as the mockup's size hint says.
+ * One change of a namespace as the person planned it: where, the etag it was read at, and the body, which names its route.
+ * - The namespace's own PATCH (no target): a tier, a quota or limits, with or without labels and annotations.
+ * - `target: "quota"`, the PATCH of its quota (stories #22 and #25): custom sizes, which put the namespace on the tier that
+ *   they equal, as the mockup's size hint says.
+ * - `target: "metadata"`, the PATCH of its labels and annotations (#930): the body is a merge patch of those two maps only
+ *   (MetadataPatch takes no other field), and its request names the metadata plugin, which approval-rules.yaml can match
+ *   (`team-metadata` in the reference rules). The namespace PATCH of the same maps names the namespaces plugin, which
+ *   `team-metadata` does not match.
  */
 export type PlannedChange =
   | { clusterId: string; ns: string; etag: string; target?: "namespace"; body: NamespacePatch }
-  | { clusterId: string; ns: string; etag: string; target: "quota"; body: QuotaPatch };
+  | { clusterId: string; ns: string; etag: string; target: "quota"; body: QuotaPatch }
+  | { clusterId: string; ns: string; etag: string; target: "metadata"; body: MetadataPatch };
 
 /** An etag as If-Match sends it: a quoted entity tag (RFC 9110, section 8.8.3). The API gives it unquoted in the body. */
 const ifMatchOf = (etag: string): string => (etag.startsWith("\"") ? etag : `"${etag}"`);
 
-/**
- * PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}?dryRun=true: the plan of a change, its capacity check and the
- * approval that would apply. It writes nothing and needs no Idempotency-Key, so it is a read for Query, keyed on the change.
- */
 /** The PATCH of one planned change, as a dry run or as the write: If-Match always, the Idempotency-Key on the write only. */
 async function patchOf(api: Api, change: PlannedChange, opts: { dryRun?: true; key?: string; signal?: AbortSignal }) {
   const path = { cluster_id: change.clusterId, ns: change.ns };
   const header = { "If-Match": ifMatchOf(change.etag), ...(opts.key ? { "Idempotency-Key": opts.key } : {}) };
   const query = opts.dryRun ? { dryRun: true } : undefined;
   const init = { params: { path, query, header }, signal: opts.signal };
-  return change.target === "quota"
-    ? api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/quota", { ...init, body: change.body })
-    : api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", { ...init, body: change.body });
+  switch (change.target) {
+    case "quota": return api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/quota", { ...init, body: change.body });
+    case "metadata": return api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata", { ...init, body: change.body });
+    default: return api.PATCH("/api/v1/clusters/{cluster_id}/namespaces/{ns}", { ...init, body: change.body });
+  }
 }
 
+/**
+ * The dry run of a planned change (`?dryRun=true` on its route): the plan, its capacity check and the approval that would
+ * apply. It writes nothing and needs no Idempotency-Key, so it is a read for Query, keyed on the change.
+ */
 export function usePatchPlan(change: PlannedChange | null): Outcome<Plan> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
@@ -576,8 +585,8 @@ export function usePatchPlan(change: PlannedChange | null): Outcome<Plan> & { re
 }
 
 /**
- * PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}: submits the change that was planned, with the etag that it was planned
- * at as If-Match and the caller's Idempotency-Key. The namespace and the quota list are stale after it.
+ * Submits the change that was planned, on its route (patchOf), with the etag that it was planned at as If-Match and the
+ * caller's Idempotency-Key. The namespace and the quota list are stale after it.
  */
 export function useSubmitPatch(): Outcome<ChangeRequest> & { submit: (change: PlannedChange, key: string) => Promise<ChangeRequest> } {
   const api = useApi();

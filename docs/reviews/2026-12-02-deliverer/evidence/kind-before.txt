@@ -1,0 +1,39 @@
+the worker, with the deliverer's own RBAC (~/gitRepos/workbench/cmapi/feature-push/deliverer/main-deliverer.yaml):
+  FAIL refused: ClusterRole view to a ServiceAccount of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-view" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["bindings"], Verbs:["get" "list" "watch"]}
+{APIGroups:[""], Resources:["configm
+  FAIL refused: ClusterRole edit to a ServiceAccount of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-edit" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["bindings"], Verbs:["get" "list" "watch"]}
+{APIGroups:[""], Resources:["configm
+  FAIL refused: ClusterRole admin to a ServiceAccount of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-admin" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["bindings"], Verbs:["get" "list" "watch"]}
+{APIGroups:[""], Resources:["config
+  FAIL refused: ClusterRole system:openshift:scc:nonroot-v2 to a ServiceAccount of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-system:openshift:scc:nonroot-v2" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:["security.openshift.io"], Resources:["securitycontextconstraints"], 
+  FAIL refused: ClusterRole system:openshift:scc:anyuid to a ServiceAccount of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-system:openshift:scc:anyuid" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:["security.openshift.io"], Resources:["securitycontextconstraints"], Reso
+  FAIL refused: a Role of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-role-team-reader" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["configmaps"], Verbs:["get"]}
+  FAIL refused: a subject with no namespace, which is the binding's: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "app-view-2" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["bindings"], Verbs:["get" "list" "watch"]}
+{APIGroups:[""], Resources:["confi
+  FAIL refused: two ServiceAccounts of the namespace: Error from server (Forbidden): rolebindings.rbac.authorization.k8s.io "two-edit" is forbidden: user "system:serviceaccount:cmapi:cmapi-worker" (groups=["system:serviceaccounts" "system:serviceaccounts:cmapi" "system:authenticated"]) is attempting to grant RBAC permissions not currently held:
+{APIGroups:[""], Resources:["bindings"], Verbs:["get" "list" "watch"]}
+{APIGroups:[""], Resources:["configm
+  ok   admitted: the token issuer's binding
+  ok   refused by rbac: cluster-admin
+  ok   refused by rbac: an SCC that is not allowlisted (privileged)
+  FAIL refused by rbac, not by policy: a ServiceAccount of another namespace
+  FAIL refused by rbac, not by policy: a user
+  FAIL refused by rbac, not by policy: a group
+  FAIL refused by rbac, not by policy: a ServiceAccount of the namespace and a user
+  FAIL refused by rbac, not by policy: no subject
+  FAIL refused by rbac, not by policy: an allowlisted ClusterRole in a namespace that is not managed
+  FAIL refused by rbac, not by policy: a Role in a namespace that is not managed
+  ok   refused by rbac: a ClusterRoleBinding
+the worker given bind on every ClusterRole: the policy alone
+  ok   refused by policy: cluster-admin
+  ok   refused by policy: an SCC that is not allowlisted (privileged)
+  ok   refused by policy: a ClusterRole that is not allowlisted (system:aggregate-to-edit)
+deliverer policy: 15 case(s) wrong
+rc=1

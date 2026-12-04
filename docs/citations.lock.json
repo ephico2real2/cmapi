@@ -419,14 +419,14 @@
   "                       timeout_hours=d[\"timeoutHours\"], reasons=tuple(d[\"reasons\"]), auto=d.get(\"auto\"),",
   "                       auto_fallback=d.get(\"autoFallback\"), group_path=d.get(\"groupPath\", LEGACY_GROUP_PATH))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|403-404": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|407-408": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|409-409": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|413-413": [
   "            x: dict[str, Any] = {\"x-cmapi-permission\": permission, \"x-cmapi-plugin\": self.plugin,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|432-435": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|436-439": [
   "            # A GET answers HEAD on its own route (#605), declared here where the route is made. Since FastAPI 0.137.0 each",
   "            # app that includes this router serves this route object, so HEAD added per app reached the other apps of the",
   "            # process (main.py, _serve_head_with_get; #654 review).",
@@ -654,10 +654,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|892-892": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|149-149": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|156-156": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|150-150": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|157-157": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|29-31": [
@@ -1241,31 +1241,31 @@
   "            - name: CMAPI_REALM_GROUPS",
   "              value: '{\"app-cmapi-rbac-admin\":[\"cmapi-admin\"],\"app-cmapi-rbac-approver-platform\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-prod\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-qa\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-uat\":[\"cmapi-approver\"],\"app-cmapi-rbac-auditor\":[\"cmapi-auditor\"],\"app-cmapi-rbac-onboarding\":[\"cmapi-onboarding\"],\"app-cmapi-rbac-operator\":[\"cmapi-operator\",\"cmapi-approver\"],\"app-cmapi-rbac-requester\":[\"cmapi-requester\"],\"app-cmapi-rbac-viewer\":[\"cmapi-viewer\"]}'"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|161-161": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|171-171": [
   "def unsafe_rules(rules: Any, *, exempt_rbac_writes: bool = False) -> list[str]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|212-212": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|222-222": [
   "def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|262-262": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|272-272": [
   "def grant_name(sa: str, kind: str, role: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|268-268": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|278-278": [
   "def scc_grant_name(sa: str, scc: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|316-316": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|326-326": [
   "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|332-332": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|342-342": [
   "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|38-38": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|40-40": [
   "SCC_ROLE_PREFIX = \"system:openshift:scc:\""
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|42-42": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|44-44": [
   "DEFAULT_CLUSTER_ROLES = (\"view\", \"edit\", \"admin\")"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|47-47": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|49-49": [
   "DEFAULT_SCCS = (\"nonroot-v2\", \"anyuid\")"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|197-197": [
@@ -1981,10 +1981,10 @@
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|193-193": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|262-262": [
   "        app = self.client.get(f\"/apis/argoproj.io/v1alpha1/namespaces/{self.namespace}/applications/{self.application}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|168-168": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|169-169": [
   "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|346-372": [

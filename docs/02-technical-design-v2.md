@@ -2525,6 +2525,24 @@ that another manager co-owns. The design, with its primary sources: `docs/review
 validate (`docs/reviews/2026-11-27-issue-751/should-cmapi-apply-directly.md`). The default stays `argocd`, so a file that
 names no mode keeps its behaviour.
 
+**What apply mode writes and prunes (#756, #924).** A folder is whatever Git holds, and the renderer keeps some files as Git
+holds them (each ResourceQuota and LimitRange that is not cmapi's own, `serviceaccounts.yaml`, `rolebindings.yaml`) and
+drops each file it does not write. So before the first write the worker checks every document the plan writes and every
+object it removes (`check_plan`, `core/sync.py`): each must be the request's Namespace or an object in the request's
+namespace with a one-segment name, and each must be of a kind that cmapi writes to a folder, `WRITTEN_KINDS`
+(`core/render/manifests.py`): Namespace, ResourceQuota, LimitRange, ServiceAccount and RoleBinding. That set sits beside the
+renderer, built from its tables (`OBJECT_FILE_STEM`, the access plugins' `ACCESS_KINDS`), and is held equal, by `tests/service/test_apply_kind_scope_924.py`, to what a namespace with a
+ServiceAccount and a grant renders and applies and to what the deliverer's ClusterRole may create. The client's table of
+paths (`RESOURCES`) is not that set: it also holds what cmapi only reads (Pod, PersistentVolumeClaim, PolicyReport, Role).
+Each write must also name the apiVersion of the path the client writes its kind to (`v1`, `rbac.authorization.k8s.io/v1`):
+the API server refuses an apply patch of another version ("Incorrect version specified in apply patch", kubernetes
+[`structuredmerge.go`](https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/structuredmerge.go), `Apply`, fetched 2026-12-04), so it is refused before the first write too.
+A plan that breaks any of these rules writes and deletes nothing: the PR path ends `failed`, the merged path `sync_failed`, and the
+note names the object, with `kind-not-written` for a kind (`/problems/kind-not-written`). The rule is an allowlist, as
+Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scoped resources from being created, except for
+..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The
+gitops and argocd modes are unchanged: their deliverer applies the folder with its own grants.
+
 **What the read compares.** The Namespace's labels and annotations that the plan writes, and the absence of each one it
 drops from the previous folder; each ResourceQuota's `spec.hard` in both directions, by value, and its `scopes` and
 `scopeSelector`; each LimitRange's `spec.limits` item by item, after the API server's defaults for a Container item

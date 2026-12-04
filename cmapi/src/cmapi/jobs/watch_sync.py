@@ -19,7 +19,7 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable, application_name,
-                             confirmed_by_read, deliverer_signal, not_synced, read_plan)
+                             check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan)
 from cmapi.jobs.delivery import ADOPTION_STALE, adoption_stored, adoption_writes
 
 
@@ -145,6 +145,7 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
                 if live is not None and not _managed(live):
                     # The plan-time check is hours old by now. Server-side apply with force would take it over.
                     return _refuse(repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied")
+            check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
             jobs.fence()
             n = d.apply_folder(writes, row.namespace)
             d.prune_objects(row.namespace, files, previous)
@@ -185,7 +186,7 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
             ok, why = confirmed_by_read(_live(cache.client), row.namespace, files, previous, **_rules(ctx))
             if not ok:
                 raise _NotYet(why)
-    except (ApplyRefused, PruneRefused) as exc:           # nothing written, or applied and nothing deleted
+    except (ApplyRefused, PruneRefused) as exc:           # nothing written (check_plan)
         return _refuse(repo, jobs, row, job, str(exc))
     except (_NotYet, ClusterUnreachable, KubeError, BadResponse, GitUnavailable) as exc:
         # BadResponse: an answer that is not JSON (a proxy's page, #419) is the cluster's answer for now, a wait as an
