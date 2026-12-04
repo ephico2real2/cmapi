@@ -124,9 +124,9 @@ def _issuer_token(c: AppContext, cluster_id: str) -> str:
 
 
 def _declared(files: dict[str, str], ns: str, sa: str) -> bool:
-    """Whether the folder's serviceaccounts.yaml in Git declares the ServiceAccount: the file the renderer writes for the
-    ServiceAccounts cmapi manages, and the one it reads their names from for the Namespace's list (core/pipeline.py,
-    _service_accounts). A ServiceAccount in any other file of the folder is not one cmapi renders, and the cluster's policy
+    """Whether the folder's serviceaccounts.yaml in Git declares the ServiceAccount: the file the access plugins write for the
+    ServiceAccounts cmapi manages (story #23), and the one the Namespace's list is read from (core/access.py,
+    declared_service_accounts). A ServiceAccount in any other file of the folder is not one cmapi renders, and the cluster's policy
     would refuse it. The folder was parsed once already by _read_folder, which refuses a file that is not YAML."""
     for path, text in files.items():
         if path.rpartition("/")[2] != "serviceaccounts.yaml":

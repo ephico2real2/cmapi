@@ -468,7 +468,9 @@ def test_the_reader_may_list_and_watch_each_kind_of_the_access_cache_and_get_non
     for kind in KINDS:
         url = (RESOURCES.get(kind) or LISTED_RESOURCES[kind])[0]
         group, plural = url.split("/")[2], url.rsplit("/", 1)[1]
-        assert {v for g, r, v in granted if (g, r) == (group, plural)} == {"list", "watch"}, (kind, path)
+        # Story #23's grants also get a Role or ClusterRole by name (access_plan._role; test_serviceaccounts_23).
+        extra = {"get"} if kind in ("Role", "ClusterRole") else set()
+        assert {v for g, r, v in granted if (g, r) == (group, plural)} == {"list", "watch"} | extra, (kind, path)
 
 
 # --------------------------------------------------------------------------- the review of PR #907

@@ -22,7 +22,7 @@ hash all cover exactly what Argo CD applies. Rules:
   is unchanged keeps the request ID it already had in Git.
 - cmapi.net/requested-by(-user) are written at create from the token and kept on later changes.
 - Expiry keys are never written for prod (422 expiration-not-allowed).
-- An SCC grant is a RoleBinding to system:openshift:scc:<name>; cmapi never creates an SCC.
+- serviceaccounts.yaml and rolebindings.yaml are the access plugins' (core/access.py): kept here as Git holds them.
 """
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ from typing import Any, Mapping
 import yaml
 
 from cmapi.core import kube_yaml
+from cmapi.core.access import ACCESS_FILES, declared_service_accounts
 from cmapi.core.cluster_tokens import ISSUER_NAME, ISSUER_NAMESPACE, TOKEN_ACCOUNTS_ANNOTATION
 from cmapi.core.errors import Problem
 from cmapi.core.metadata import MetadataKeys
@@ -62,9 +63,6 @@ class NamespaceSpec:
     limit_range: dict[str, dict[str, dict[str, str]]] | None = None   # overridable LimitRange values, custom tier only
     approved: dict[str, str] = field(default_factory=dict)      # the custom values Git holds: not checked against the bounds again
     expires_at: date | None = None
-    service_accounts: list[str] = field(default_factory=list)
-    grants: list[tuple[str, str]] = field(default_factory=list)        # (sa, ClusterRole)
-    scc_grants: list[tuple[str, str]] = field(default_factory=list)    # (sa, scc)
     # The request changes the quota, the tier or the limits, or creates the namespace. False keeps a folder's ResourceQuotas
     # that hold no <ns>-quota, a lone one too (quotas_kept). True by default: a plan stored before #250 renders as it did.
     changes_quota: bool = True
@@ -227,8 +225,9 @@ class ManifestRenderer:
         # The issuer's list is written on every namespace, empty when the folder declares no ServiceAccount: an absent key
         # would leave a value that another writer put on the live namespace in force (server-side apply keeps a field it
         # does not own), and the confirming read compares only the keys the plan writes.
+        # The ServiceAccounts are the access plugins' file (story #23): the list is the names it declares, as Git holds it.
         ann = {**spec.annotations, **derived_ann, "argocd.argoproj.io/sync-options": SYNC_OPTIONS,
-               TOKEN_ACCOUNTS_ANNOTATION: ",".join(sorted(set(spec.service_accounts)))}
+               TOKEN_ACCOUNTS_ANNOTATION: ",".join(declared_service_accounts(previous or {}, spec.namespace))}
         requested_by = old_ann.get("cmapi.net/requested-by", spec.requested_by_email)
         if requested_by:
             ann["cmapi.net/requested-by"] = requested_by
@@ -263,23 +262,6 @@ class ManifestRenderer:
             d["metadata"]["annotations"] = self.keys.ordered(d["metadata"]["annotations"])
             files[object_file(d["kind"], d["metadata"]["name"])] = [d]
 
-        if spec.service_accounts:
-            files["serviceaccounts.yaml"] = [
-                {"apiVersion": "v1", "kind": "ServiceAccount",
-                 "metadata": meta(sa, spec.namespace, dict(common_labels), {})}
-                for sa in sorted(spec.service_accounts)]
-        bindings = []
-        for sa, role in sorted(spec.grants):
-            bindings.append(self._binding(f"{sa}-{role}", spec, sa, role, meta, common_labels))
-        for sa, scc in sorted(spec.scc_grants):
-            bindings.append(self._binding(f"{sa}-scc-{scc}", spec, sa, f"system:openshift:scc:{scc}",
-                                          meta, common_labels))
-        known = set(spec.service_accounts)
-        for sa, _ in [*spec.grants, *spec.scc_grants]:
-            if sa not in known:
-                raise Problem.unprocessable("unknown-serviceaccount", f"{sa} is not a ServiceAccount of {spec.namespace}")
-        if bindings:
-            files["rolebindings.yaml"] = bindings
         files["token-issuer-rolebinding.yaml"] = [{
             "apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
             "metadata": meta(TOKEN_ISSUER["role"], spec.namespace, dict(common_labels), {}),
@@ -295,23 +277,21 @@ class ManifestRenderer:
                     d["metadata"]["annotations"]["cmapi.net/request-id"] = \
                         o["metadata"]["annotations"]["cmapi.net/request-id"]
         out: dict[str, str | None] = {base + name: _dump(docs) for name, docs in files.items()}
+        for name in ACCESS_FILES:
+            # The ServiceAccounts and their grants are the access plugins' (core/access.py, story #23): a change of the
+            # namespace keeps them as Git holds them, labels and request IDs too.
+            if (previous or {}).get(base + name) is not None:
+                out[base + name] = previous[base + name]
         for d in kept:
             # As Git holds it: the same text where the object is already alone in its own file, else the same object
             # written to that file (D8's move of an old-layout file).
             name = object_file(d["kind"], _name(d))
             text = (previous or {}).get(base + name)
             out[base + name] = text if text is not None and prev.get(name) == [d] else _dump([d])
-        for name in prev:                     # the last SA or grant removed, or a file of the old layout: the file goes
+        for name in prev:                     # a file of the old layout: the file goes
             if base + name not in out:
                 out[base + name] = None
         return out
-
-    @staticmethod
-    def _binding(name, spec, sa, role, meta, common_labels) -> dict[str, Any]:
-        return {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
-                "metadata": meta(name, spec.namespace, dict(common_labels), {}),
-                "roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": role},
-                "subjects": [{"kind": "ServiceAccount", "name": sa, "namespace": spec.namespace}]}
 
     def delete(self, cluster_id: str, namespace: str, previous: Mapping[str, str]) -> dict[str, None]:
         """A delete removes the whole folder: every path of previous inside it maps to None. previous is the folder's full

@@ -1,5 +1,28 @@
 {
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|331-351": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|334-354": [
+  "        if clients and f.get(\"requesterClient\") not in clients:",
+  "            return False",
+  "        want = (m.get(\"clusterSelector\") or {}).get(\"matchLabels\", {})",
+  "        labels = f.get(\"clusterLabels\", {})",
+  "        return all(labels.get(k) == v for k, v in want.items())",
+  "",
+  "",
+  "# ---------------------------------------------------------------------------- the ledger",
+  "",
+  "",
+  "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
+  "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
+  "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
+  "    before it reads a request's ledger, so a caller who can decide nothing costs no read (#840).",
+  "",
+  "    permitted and automated are as in ApprovalLedger.approve().\"\"\"",
+  "    permission = f\"requests:{verb}\"",
+  "    ok = permitted if permitted is not None else permission in builtin_permissions(person)",
+  "    if not ok:",
+  "        return Problem.forbidden(f\"Missing permission {permission} for this environment\")",
+  "    # A decision is a person's own (docs/01, \"Approval of record\": \"take the approver's own token\"). A service takes part"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|336-356": [
   "        want = (m.get(\"clusterSelector\") or {}).get(\"matchLabels\", {})",
   "        labels = f.get(\"clusterLabels\", {})",
   "        return all(labels.get(k) == v for k, v in want.items())",
@@ -22,7 +45,30 @@
   "    # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).",
   "    if person.kind == \"service\" or (automated if automated is not None else is_automated(person)):"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|339-359": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|342-362": [
+  "",
+  "",
+  "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
+  "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
+  "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
+  "    before it reads a request's ledger, so a caller who can decide nothing costs no read (#840).",
+  "",
+  "    permitted and automated are as in ApprovalLedger.approve().\"\"\"",
+  "    permission = f\"requests:{verb}\"",
+  "    ok = permitted if permitted is not None else permission in builtin_permissions(person)",
+  "    if not ok:",
+  "        return Problem.forbidden(f\"Missing permission {permission} for this environment\")",
+  "    # A decision is a person's own (docs/01, \"Approval of record\": \"take the approver's own token\"). A service takes part",
+  "    # only as the relay that names the person (approvals:relay), so the one who decides is never a service (#811).",
+  "    if person.kind == \"service\" or (automated if automated is not None else is_automated(person)):",
+  "        return Problem.forbidden(f\"A person decides a request with their own token: {person.username} is a service client \"",
+  "                                 f\"or an automation account, and cannot {verb} it\", code=\"person-required\")",
+  "    # Nor is it a token that names no person (Identity.named): Keycloak's client-credentials token of a client without",
+  "    # the `profile` scope has no preferred_username, so it reads as kind user, with the service account's roles and groups.",
+  "    if not person.named:",
+  "        return Problem.forbidden(f\"A person decides a request with their own token: this token names no person (it has \""
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|344-364": [
   "def decider_refusal(person: Identity, verb: str, permitted: bool | None, automated: bool | None = None) -> Problem | None:",
   "    \"\"\"The first checks of a decision, approve or reject, which read the person and not the request: the problem that every",
   "    request answers them with, or None. ApprovalLedger._eligible starts with them; GET /api/v1/requests?approver=me asks them",
@@ -45,7 +91,7 @@
   "                                 f\"no preferred_username claim), and cannot {verb} it\", code=\"person-required\")",
   "    return None"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|384-390": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|389-395": [
   "        \"\"\"The ledger of one request, with no approval yet: None when its requirement has no slot.",
   "",
   "        record is the request's stored requester record (Requester.record). Who filed it for someone else (`submittedBySub`)",
@@ -54,7 +100,7 @@
   "        snapshots, its sender's and its starter's client's, and the ledger refuses both. The service (RequestRepo.ledger) and",
   "        the local reference app (examples/local/app.py) both build their ledgers here, so the two hold the same rule (#809).\"\"\""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|386-392": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|391-397": [
   "        record is the request's stored requester record (Requester.record). Who filed it for someone else (`submittedBySub`)",
   "        is a second identity on the request, and the owners of the service client that filed it are a third (#789, stored",
   "        when it was filed): under a no-self-approval rule none of them may decide it. An operation's step holds two owner",
@@ -63,7 +109,7 @@
   "        if requirement is None or not requirement.slots:",
   "            return None"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|392-398": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|397-403": [
   "            return None",
   "        record = record or {}",
   "        owners = [] if requirement.self_approval else \\",
@@ -72,7 +118,7 @@
   "                   operation_starter_sub=None if requirement.self_approval else record.get(\"submittedBySub\"),",
   "                   client_owner_subs=frozenset(sub for o in owners for sub in o.get(\"subs\", ())),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|394-400": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|399-405": [
   "        owners = [] if requirement.self_approval else \\",
   "            [record[k] for k in (\"clientOwners\", \"starterClientOwners\") if record.get(k)]",
   "        return cls(requirement, requester_sub=requester_sub,",
@@ -81,37 +127,43 @@
   "                   client_owner_groups=frozenset(group for o in owners for group in o.get(\"groups\", ())),",
   "                   named_requester=named_requester)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|440-443": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|445-448": [
   "",
   "    def approve(self, approver: Identity, *, permitted: bool | None = None, relay: Identity | None = None,",
   "                relay_permitted: bool | None = None, comment: str = \"\", automated: bool | None = None) -> bool:",
   "        \"\"\"approver is the eligible person; relay is the channel client (approvals:relay) if any."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|442-445": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|447-450": [
   "                relay_permitted: bool | None = None, comment: str = \"\", automated: bool | None = None) -> bool:",
   "        \"\"\"approver is the eligible person; relay is the channel client (approvals:relay) if any.",
   "",
   "        permitted / relay_permitted: whether the instance's role policy grants requests:approve (in"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|445-445": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|448-448": [
+  "        \"\"\"approver is the eligible person; relay is the channel client (approvals:relay) if any."
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|450-450": [
   "        permitted / relay_permitted: whether the instance's role policy grants requests:approve (in"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|448-451": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|453-456": [
   "        back to the default roles. A service client, or a token that names no person, is refused whatever it says (#811).",
   "        \"\"\"",
   "        if relay is not None:",
   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|450-453": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|455-458": [
   "        if relay is not None:",
   "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)",
   "            if not ok:",
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|453-453": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|456-456": [
+  "            ok = relay_permitted if relay_permitted is not None else \"approvals:relay\" in builtin_permissions(relay)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|458-458": [
   "                raise Problem.forbidden(\"Relay client lacks approvals:relay\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|463-474": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|468-479": [
   "        permitted: whether the instance's role policy grants requests:reject in this request's environment; None falls back",
   "        to the built-in roles. automated: as in approve(). The rejection fills no slot and is not added to the entries: one",
   "        eligible rejection ends the request. Who may reject is who may approve. The group is one that remaining() names when",
@@ -125,7 +177,7 @@
   "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
   "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|465-476": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|470-481": [
   "        eligible rejection ends the request. Who may reject is who may approve. The group is one that remaining() names when",
   "        the person is in one, because a rejection moves no approval; otherwise it is the group their approval would have",
   "        counted for.\"\"\"",
@@ -139,7 +191,21 @@
   "",
   "        GET /api/v1/requests?approver=me asks it of each pending request, so the list holds only what :approve accepts"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|473-484": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|476-487": [
+  "        return still_open[0] if still_open else self._seats()[seat]",
+  "",
+  "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
+  "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
+  "",
+  "        GET /api/v1/requests?approver=me asks it of each pending request, so the list holds only what :approve accepts",
+  "        (docs/01, \"Approval of record\": it \"lists what a person can approve\"; #840). permitted and automated are as in",
+  "        approve(). The entry is approve()'s without its comment and relay, which no check reads.\"\"\"",
+  "        entry = {\"sub\": person.sub, \"username\": person.username, \"groups\": frozenset(person.groups)}",
+  "        try:",
+  "            self._eligible(person, \"approve\", permitted, entry, automated)",
+  "        except Problem:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|478-489": [
   "    def can_approve(self, person: Identity, *, permitted: bool | None = None, automated: bool | None = None) -> bool:",
   "        \"\"\"Whether approve() would take this person's approval now: approve()'s checks (_eligible), with nothing written.",
   "",
@@ -153,7 +219,36 @@
   "            return False",
   "        return True"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|478-504": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|481-507": [
+  "        GET /api/v1/requests?approver=me asks it of each pending request, so the list holds only what :approve accepts",
+  "        (docs/01, \"Approval of record\": it \"lists what a person can approve\"; #840). permitted and automated are as in",
+  "        approve(). The entry is approve()'s without its comment and relay, which no check reads.\"\"\"",
+  "        entry = {\"sub\": person.sub, \"username\": person.username, \"groups\": frozenset(person.groups)}",
+  "        try:",
+  "            self._eligible(person, \"approve\", permitted, entry, automated)",
+  "        except Problem:",
+  "            return False",
+  "        return True",
+  "",
+  "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
+  "                  automated: bool | None = None) -> int:",
+  "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
+  "",
+  "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could",
+  "        count now may veto the request, and a person decides a request once.\"\"\"",
+  "        refusal = decider_refusal(person, verb, permitted, automated)",
+  "        if refusal is not None:",
+  "            raise refusal",
+  "        if person.sub in {e[\"sub\"] for e in self.entries}:",
+  "            raise Problem.conflict(\"already-approved\", \"This person already approved the request\"",
+  "                                   + (\"\" if verb == \"approve\" else \", and a person decides a request once\"))",
+  "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
+  "                or person.sub == self.operation_starter_sub:",
+  "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")",
+  "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
+  "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\""
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|483-509": [
   "        approve(). The entry is approve()'s without its comment and relay, which no check reads.\"\"\"",
   "        entry = {\"sub\": person.sub, \"username\": person.username, \"groups\": frozenset(person.groups)}",
   "        try:",
@@ -182,7 +277,36 @@
   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))",
   "        if self.named_requester is not None and person.username == self.named_requester:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|486-512": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|489-515": [
+  "        return True",
+  "",
+  "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
+  "                  automated: bool | None = None) -> int:",
+  "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
+  "",
+  "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could",
+  "        count now may veto the request, and a person decides a request once.\"\"\"",
+  "        refusal = decider_refusal(person, verb, permitted, automated)",
+  "        if refusal is not None:",
+  "            raise refusal",
+  "        if person.sub in {e[\"sub\"] for e in self.entries}:",
+  "            raise Problem.conflict(\"already-approved\", \"This person already approved the request\"",
+  "                                   + (\"\" if verb == \"approve\" else \", and a person decides a request once\"))",
+  "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
+  "                or person.sub == self.operation_starter_sub:",
+  "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")",
+  "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
+  "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
+  "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))",
+  "        if self.named_requester is not None and person.username == self.named_requester:",
+  "            raise Problem.conflict(\"self-approval\", f\"This request was rebuilt from Git, whose commit names {person.username} \"",
+  "                                                    f\"as its requester: they cannot {verb} it\")",
+  "        before, after = self._assign(self.entries), self._assign(self.entries + [entry])",
+  "        if len(after) <= len(before):",
+  "            raise Problem.forbidden(f\"Not in an approving group still needed: \"",
+  "                                    f\"{[r['group'] for r in self.remaining()]}\", code=\"not-eligible\")"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|491-517": [
   "    def _eligible(self, person: Identity, verb: str, permitted: bool | None, entry: dict[str, Any],",
   "                  automated: bool | None = None) -> int:",
   "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
@@ -211,42 +335,32 @@
   "        # The person is tried last and the matching grew, so the augmenting path that grew it starts at them: they hold a seat.",
   "        return next(si for si, pi in after.items() if pi == len(self.entries))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|488-490": [
-  "        \"\"\"The checks of a decision, approve or reject, in docs/14's order; returns the seat the person would fill.",
-  "",
-  "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|490-492": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|495-497": [
   "        A rejection takes the checks of an approval (docs/01, \"Approval of record\"; #779): only a person whose approval could",
   "        count now may veto the request, and a person decides a request once.\"\"\"",
   "        refusal = decider_refusal(person, verb, permitted, automated)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|491-493": [
-  "        count now may veto the request, and a person decides a request once.\"\"\"",
-  "        refusal = decider_refusal(person, verb, permitted, automated)",
-  "        if refusal is not None:"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|493-495": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|498-500": [
   "        if refusal is not None:",
   "            raise refusal",
   "        if person.sub in {e[\"sub\"] for e in self.entries}:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|496-498": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|501-503": [
   "            raise Problem.conflict(\"already-approved\", \"This person already approved the request\"",
   "                                   + (\"\" if verb == \"approve\" else \", and a person decides a request once\"))",
   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|498-500": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|503-505": [
   "        if person.sub in self.client_owner_subs or self.client_owner_groups & person.groups \\",
   "                or person.sub == self.operation_starter_sub:",
   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|499-501": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|504-506": [
   "                or person.sub == self.operation_starter_sub:",
   "            raise Problem.conflict(\"self-approval\", f\"The submitter, the operation starter or a client owner cannot {verb}\")",
   "        if person.sub == self.requester_sub and not self.requirement.self_approval:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|501-503": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/approvals.py|506-508": [
   "        if person.sub == self.requester_sub and not self.requirement.self_approval:",
   "            raise Problem.conflict(\"self-approval\", f\"Requesters cannot {verb} their own request here\"",
   "                                   + (\"\" if verb == \"approve\" else \"; :cancel withdraws it\"))"
@@ -524,6 +638,32 @@
   "        if problems:",
   "            raise ValueError(\"; \".join(sorted(set(problems))))"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|293-316": [
+  "        elif t.acquires_reservation or t.after is S.APPROVED:",
+  "            # approved: \"capacity still fits\" (docs/01). A hold that lapsed while the request waited is taken again, so that",
+  "            # the caller's check counts it, and refuses the approval when another request took the room (#725 review).",
+  "            holds.reacquire(row.request_id, hold_term(row.requirement))",
+  "        elif holds_reservation(t.after):",
+  "            holds.rearm(row.request_id, hold_term(row.requirement))",
+  "        self.event(row, event.value, by, note)",
+  "        return t.after",
+  "",
+  "    def ledger(self, row: ChangeRequestRow) -> ApprovalLedger | None:",
+  "        \"\"\"The request's ledger, or None when its requirement has no slot.\"\"\"",
+  "        return self.ledgers([row]).get(row.request_id)",
+  "",
+  "    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:",
+  "        \"\"\"The ledger of each request whose requirement has a slot, by request ID: every ledger the service builds, one or",
+  "        many, is built here (#851). Two statements whatever the number of rows, one for the names that rebuilt requests'",
+  "        commits give (REBUILT_REQUESTER) and one for the approvals, so `approver=me` reads its candidates at once instead of",
+  "        one request at a time. Neither loads `plan`, which holds every rendered file.\"\"\"",
+  "        by_id = {row.request_id: row for row in rows}",
+  "        if not by_id:",
+  "            return {}",
+  "        names = {rid: name for rid, name in self.s.execute(select(ChangeRequestRow.request_id, REBUILT_REQUESTER)",
+  "                                                           .where(ChangeRequestRow.request_id.in_(list(by_id))))}",
+  "        ledgers = {}"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|306-329": [
   "    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:",
   "        \"\"\"The ledger of each request whose requirement has a slot, by request ID: every ledger the service builds, one or",
@@ -561,7 +701,33 @@
   "        return None",
   "    return Requirement(rule=d[\"rule\"], slots=tuple(Slot(**s) for s in d[\"slots\"]), self_approval=d[\"selfApproval\"],"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|384-389": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|385-390": [
+  "        codes = list(problems)",
+  "        if permission is not None:",
+  "            codes = [\"unauthenticated\", \"forbidden\", *codes]",
+  "        # A write without a dry run refuses one (#606), and a write with one refuses it repeated (#607 review). The router's",
+  "        # sign-in (main.py, include_router) runs first, so a call without a token is 401. The guard follows it, before the",
+  "        # endpoint's own dependencies: the permission (403), the Idempotency-Key, If-Match and the action. A body that is not"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|387-394": [
+  "            codes = [\"unauthenticated\", \"forbidden\", *codes]",
+  "        # A write without a dry run refuses one (#606), and a write with one refuses it repeated (#607 review). The router's",
+  "        # sign-in (main.py, include_router) runs first, so a call without a token is 401. The guard follows it, before the",
+  "        # endpoint's own dependencies: the permission (403), the Idempotency-Key, If-Match and the action. A body that is not",
+  "        # JSON is 422 before both, because FastAPI decodes the body before it solves any dependency.",
+  "        guarded = method in WRITE_METHODS and dry_run_model is None",
+  "        single = method in WRITE_METHODS and dry_run_model is not None",
+  "        if guarded:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|388-393": [
+  "        # A write without a dry run refuses one (#606), and a write with one refuses it repeated (#607 review). The router's",
+  "        # sign-in (main.py, include_router) runs first, so a call without a token is 401. The guard follows it, before the",
+  "        # endpoint's own dependencies: the permission (403), the Idempotency-Key, If-Match and the action. A body that is not",
+  "        # JSON is 422 before both, because FastAPI decodes the body before it solves any dependency.",
+  "        guarded = method in WRITE_METHODS and dry_run_model is None",
+  "        single = method in WRITE_METHODS and dry_run_model is not None"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|391-396": [
   "        # JSON is 422 before both, because FastAPI decodes the body before it solves any dependency.",
   "        guarded = method in WRITE_METHODS and dry_run_model is None",
   "        single = method in WRITE_METHODS and dry_run_model is not None",
@@ -569,23 +735,23 @@
   "            codes.append(\"dry-run-not-supported\")",
   "        if single and \"validation-failed\" not in codes:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|390-395": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|396-403": [
+  "        if single and \"validation-failed\" not in codes:",
+  "            codes.append(\"validation-failed\")",
+  "",
+  "        def deco(fn: Callable) -> Callable:",
+  "            desc = inspect.getdoc(fn) or \"\"",
+  "            if not desc:",
+  "                raise RuntimeError(f\"{self.plugin} {method} {path}: route {fn.__name__} has no docstring\")",
+  "            if permission:"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|397-402": [
   "            codes.append(\"validation-failed\")",
   "",
   "        def deco(fn: Callable) -> Callable:",
   "            desc = inspect.getdoc(fn) or \"\"",
   "            if not desc:",
   "                raise RuntimeError(f\"{self.plugin} {method} {path}: route {fn.__name__} has no docstring\")"
- ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|396-403": [
-  "            if permission:",
-  "                desc += f\"\\n\\n**Requires** `{permission}`.\"",
-  "            # A plugin's name may hold \"-\" (sa-tokens, docs/02's plugins.yaml); an operationId is lower case with underscores",
-  "            # (docs/01, \"operationId\"), the form a generated client's function names take.",
-  "            op_id = f\"{self.plugin.replace('-', '_')}_{fn.__name__}\"",
-  "            responses = problem_responses(codes, permission)",
-  "            x: dict[str, Any] = {\"x-cmapi-permission\": permission, \"x-cmapi-plugin\": self.plugin,",
-  "                                 \"x-plugin-version\": self.version, **extra}"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/identity/checks.py|1-22": [
   "\"\"\"Request-time identity checks: who the request is for, and the email-domain rule.",
@@ -791,22 +957,40 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1032-1032": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1030-1030": [
+  "            # A request that no longer fits is refused here and nothing is recorded."
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1031-1031": [
   "            cap = self.capacity.reserve_check(repo.s, plan.cluster_id, plan.env, plan.hold, placement_id=plan.placement_id)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1057-1057": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1055-1055": [
+  "            team=plan.facts.get(\"team\"), plan=plan.stored(), plan_hash=plan_hash(files), base_sha=plan.base_sha,"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1056-1056": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1085-1085": [
-  ""
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1083-1083": [
+  "        write exactly them from the values they state."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1111-1111": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1085-1085": [
+  "        - a create: the name (check_name) and the cluster (check_not_unmanaged), as _plan_namespace;"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1108-1108": [
+  "            return"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1110-1110": [
   "        old, new = metadata_of(prev_ns), metadata_of(target_ns)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1158-1158": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1155-1155": [
+  "                expires_at=expires_at, changes_quota=changes_quota)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1156-1156": [
   "            # TierError: the bounds of a custom tier, as a body's sizes take them (TierCatalog.render)."
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1183-1183": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1180-1180": [
+  "        self.check_env_served(env)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1181-1181": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|206-213": [
@@ -834,34 +1018,46 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|409-409": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|678-678": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|677-677": [
   "        named tier: the move would drop each override (docs/02, \"A change to a named tier drops each override\"), which a"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|703-703": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|702-702": [
   "                        \"warning\")]"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|750-750": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|703-703": [
+  ""
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|749-749": [
   "            self.cfg.metadata.check(labels, annotations, **kw)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|775-775": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|774-774": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|795-795": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|794-794": [
   "        requester = Requester(person=EXPIRY_REQUESTER, caller=EXPIRY_REQUESTER, automated=True)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|820-820": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|819-819": [
   "            if expires_at is not None:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|867-867": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|866-866": [
   "    def plan_adoption(self, who: Identity, cluster_id: str, ns: str, *, own_application: str | None,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|892-892": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|891-891": [
   "        self.check_env_served(env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|960-960": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|892-892": [
+  "        self.cfg.roles.require(who, permission, env)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|958-958": [
+  "        shown = unmanaged_phrase(others)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|959-959": [
   "        if shown:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|985-985": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|983-983": [
+  "        counts: dict[str, int] = {}"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|984-984": [
   "        for f in findings:"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|123-123": [
@@ -870,10 +1066,16 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|124-124": [
   "    \"expiration-limit\": \"Use a date in the limits of the environment, or ask the platform approvers for a longer one.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|142-142": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|140-140": [
+  "                              \"check the baseline (`examples/baseline/cmapi-issuer-rbac.yaml`): the ClusterRole `cmapi-issuer` and \""
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|141-141": [
+  "                              \"the policy `cmapi-issuer-declared-only`.\","
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|149-149": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|143-143": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|150-150": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|29-31": [
@@ -967,21 +1169,27 @@
   "                                code=\"environment-forbidden\")"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|196-196": [
+  "    shown = matched[:limit or SEARCH_LIMIT] if searching else matched"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|199-199": [
   ""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|201-201": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|205-205": [
   "def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemonic = None, limit: SearchLimit = None,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|206-206": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|210-210": [
   "    The lookup after a cluster is chosen (#481): `q` matches the name, the team label and the app label, names that"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|237-237": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|240-240": [
+  "def get_namespace(cluster_id: ClusterId, ns: NamespaceName, response: Response, who: Identity = Depends(require(\"objects:read\")),"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|241-241": [
   "                  c: AppContext = Depends(ctx)) -> dict:"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|242-242": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|246-246": [
   "    desired state, from the same read as the etag. Its `edits` give `x-cmapi-edit` of each key of Git that"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|246-246": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|250-250": [
   "    `GET /api/v1/metadata-keys`. Its `missingKeys` list each declared key that Git lacks, as an adopted namespace may, which a"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|62-62": [
@@ -1021,6 +1229,9 @@
   "        except Problem:",
   "            AUTHZ_DENIED.labels(permission).inc()",
   "            raise"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|154-154": [
+  "    connections: int | None = Field(description=\"Connections to the server, from `pg_stat_activity`\", examples=[8])"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|184-184": [
   "              response_model=ChangeRequest, status_code=200, problems=[\"nothing-to-prune\", \"validation-failed\", \"environment-forbidden\"])"
@@ -1067,11 +1278,20 @@
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|174-174": [
   "        c.cfg.roles.require(who, \"requests:read\", row.env)"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|176-176": [
+  "        approved = row.status in (\"approved\", \"pr_open\", \"applied\", \"merge_failed\", \"merged\", \"awaiting_prune\", \"synced\")"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|199-199": [
   "        c.cfg.roles.require(who, \"requests:approve\", row.env)"
  ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|216-216": [
+  "            jobs.enqueue(\"push_branch\", request_id=request_id, cluster_id=row.cluster_id)"
+ ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|239-239": [
   "        c.cfg.roles.require(who, \"requests:reject\", row.env)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|243-243": [
+  "            raise Problem.conflict(\"not-pending\", f\"{request_id} needs no approval\")"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|266-266": [
   "        c.cfg.roles.require(who, \"requests:cancel\", row.env)"
@@ -1093,6 +1313,24 @@
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|333-333": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|67-75": [
+  "        cursor: Cursor = None,",
+  "        who: Identity = Depends(require(\"requests:read\")), c: AppContext = Depends(ctx)) -> dict:",
+  "    \"\"\"One page of requests in the environments where the caller may read requests, newest first.",
+  "    `approver=me` keeps only the pending requests that `:approve` would take the caller's approval of now. `decidedSince`",
+  "    keeps the requests decided in the window, newest decision first: the Approvals tab's \"Recently decided\" (#304). Who",
+  "    decided, and how, is the request's `approved`, `plan_auto_approved` or `rejected` event, with `approval`.\"\"\"",
+  "    if state not in (None, \"open\", \"closed\"):",
+  "        raise Problem.unprocessable(\"validation-failed\", f\"state is open or closed, not {state}\")",
+  "    decided: dict[str, datetime] | None = None"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|81-85": [
+  "    with c.db.session() as s:",
+  "        repo = RequestRepo(s)",
+  "        envs, wanted, ledgers = _visible_envs(c, who), status, None",
+  "        filters = dict(cluster_id=cluster_id, requested_by=requested_by, open_=None if state is None else state == \"open\")",
+  "        found = None if decided_since is None else repo.decisions_since(since, status=status, envs=envs, **filters)   # newest decision first"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|86-94": [
   "        if approver == \"me\":",
@@ -1500,6 +1738,36 @@
  "docs/15-keycloak-integration.md|deploy/manifests/environments/crc/realm/20-realm-sync.yaml|36-37": [
   "            - name: CMAPI_REALM_GROUPS",
   "              value: '{\"app-cmapi-rbac-admin\":[\"cmapi-admin\"],\"app-cmapi-rbac-approver-platform\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-prod\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-qa\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-uat\":[\"cmapi-approver\"],\"app-cmapi-rbac-auditor\":[\"cmapi-auditor\"],\"app-cmapi-rbac-onboarding\":[\"cmapi-onboarding\"],\"app-cmapi-rbac-operator\":[\"cmapi-operator\",\"cmapi-approver\"],\"app-cmapi-rbac-requester\":[\"cmapi-requester\"],\"app-cmapi-rbac-viewer\":[\"cmapi-viewer\"]}'"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|161-161": [
+  "def unsafe_rules(rules: Any, *, exempt_rbac_writes: bool = False) -> list[str]:"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|212-212": [
+  "def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|262-262": [
+  "def grant_name(sa: str, kind: str, role: str) -> str:"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|268-268": [
+  "def scc_grant_name(sa: str, scc: str) -> str:"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|316-316": [
+  "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|332-332": [
+  "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|38-38": [
+  "SCC_ROLE_PREFIX = \"system:openshift:scc:\""
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|42-42": [
+  "DEFAULT_CLUSTER_ROLES = (\"view\", \"edit\", \"admin\")"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|47-47": [
+  "DEFAULT_SCCS = (\"nonroot-v2\", \"anyuid\")"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|197-197": [
+  "        doc = {\"apiVersion\": \"v1\", \"kind\": \"ServiceAccount\","
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/auth.py|40-40": [
   "    def __init__(self, issuer: str, url: str, *, verify: str | bool = True, lifespan: float = 600.0,"
@@ -1942,12 +2210,36 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/adoption.py|43-43": [
   "UNADOPTED_KINDS = (\"ServiceAccount\", \"RoleBinding\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|172-174": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|150-152": [
+  "",
+  "",
+  "class KubeClient:"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|165-170": [
+  "        elif isinstance(trust, Trust):",
+  "            verify = trust.verify()",
+  "        elif trust:",
+  "            verify = file_context(trust)",
+  "        else:",
+  "            verify = trusted_context()"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|175-177": [
   "        self._monitoring: httpx.Client | None = None    # made on the first monitoring_get (#310)",
   "        self._monitoring_lock = threading.Lock()        # a plan's queries run in parallel: one client, made once",
   "        self._closed = False"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|187-192": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|176-179": [
+  "        self._monitoring_lock = threading.Lock()        # a plan's queries run in parallel: one client, made once",
+  "        self._closed = False",
+  "",
+  "    @staticmethod"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|185-187": [
+  "        (trust._NamedContext); the hook remains for the insecure mode's SNI.\"\"\"",
+  "        def hook(request: httpx.Request) -> None:",
+  "            request.extensions[\"sni_hostname\"] = name"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|190-195": [
   "    def close(self) -> None:",
   "        self._client.close()",
   "        with self._monitoring_lock:",
@@ -1955,16 +2247,42 @@
   "            if self._monitoring is not None:",
   "                self._monitoring.close()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|198-201": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|192-194": [
+  "        with self._monitoring_lock:",
+  "            self._closed = True                     # a query still running for a replaced client makes no new one",
+  "            if self._monitoring is not None:"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|195-195": [
+  "                self._monitoring.close()"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|201-204": [
   "        server's tls-server-name, when the import names one, is left out of the trust. The cluster's trust mode holds",
   "        for its Route as for its API (docs/02, \"TLS: one mode per cluster\"): on OpenShift the reader's caData, its",
   "        ServiceAccount's ca.crt, holds the default ingress CA that signs the Route",
   "        (cluster-kube-controller-manager-operator, manageServiceAccountCABundle: \"include the ca bundle needed to"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|217-217": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|201-206": [
+  "        server's tls-server-name, when the import names one, is left out of the trust. The cluster's trust mode holds",
+  "        for its Route as for its API (docs/02, \"TLS: one mode per cluster\"): on OpenShift the reader's caData, its",
+  "        ServiceAccount's ca.crt, holds the default ingress CA that signs the Route",
+  "        (cluster-kube-controller-manager-operator, manageServiceAccountCABundle: \"include the ca bundle needed to",
+  "        recognize default certificates generated by cluster-ingress-operator\"). A URL that is not https is refused",
+  "        before the token is sent. The answer is read within `timeout` overall and up to MONITORING_MAX_BYTES, so a"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|210-212": [
+  "            require_https(url, \"The Thanos Querier URL\")",
+  "        except ValueError as exc:",
+  "            raise ClusterUnreachable(f\"{self.cluster_id}: {exc}\") from None"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|217-219": [
+  "                verify = self._verify",
+  "                if isinstance(self._trust, Trust) and self._trust.server_name and verify is not False:",
+  "                    verify = replace(self._trust, server_name=None).verify()"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|220-220": [
   "                self._monitoring = httpx.Client(verify=verify, headers={\"Authorization\": self._client.headers[\"Authorization\"]})"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|223-228": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|226-231": [
   "                for chunk in r.iter_bytes():",
   "                    body += chunk",
   "                    if len(body) > MONITORING_MAX_BYTES:",
@@ -1972,17 +2290,21 @@
   "                    if time.monotonic() > deadline:",
   "                        raise ClusterUnreachable(f\"{self.cluster_id}: the Thanos answer took over {timeout:g} seconds\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|232-234": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|235-237": [
   "        except (httpx.HTTPError, httpx.InvalidURL) as exc:",
   "            CLUSTER_CALLS.labels(self.cluster_id, \"error\").inc()",
   "            raise ClusterUnreachable(self.redact(f\"{self.cluster_id}: {type(exc).__name__}: {exc}\")) from exc"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|239-241": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|242-244": [
   "    def redact(self, text: str) -> str:",
   "        \"\"\"`text` without this client's token in any form; the whole text, before anything cuts it (#420).\"\"\"",
   "        return redact(text, self._forms)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|289-315": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|267-268": [
+  "    @staticmethod",
+  "    def _text(body: Mapping[str, Any], r: httpx.Response, path: str, *keys: str) -> str:"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|292-318": [
   "    def request_token(self, namespace: str, name: str, expiration_seconds: int,",
   "                      audiences: list[str] | None = None) -> IssuedToken:",
   "        \"\"\"A TokenRequest (authentication.k8s.io/v1) for the ServiceAccount `namespace/name`, with this client's identity: the",
@@ -2011,7 +2333,52 @@
   "        return IssuedToken(self._text(body, r, path, \"status\", \"token\"),",
   "                           self._text(body, r, path, \"status\", \"expirationTimestamp\"), issued_for)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|329-334": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|307-309": [
+  "                          json={\"apiVersion\": \"authentication.k8s.io/v1\", \"kind\": \"TokenRequest\", \"spec\": spec})",
+  "        if r.status_code == 404 and self._names_missing(r, path, \"serviceaccounts\", name):",
+  "            raise ServiceAccountMissing(path)"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|319-329": [
+  "",
+  "    @staticmethod",
+  "    def _names_missing(r: httpx.Response, path: str, resource: str, name: str) -> bool:",
+  "        \"\"\"Whether a 404 is the API server's own NotFound of `resource` `name`: a proxy or a missing API route also answers 404",
+  "        (as get_object reads it). The body is read for these fields only, and an error names none of its text.\"\"\"",
+  "        try:",
+  "            status = r.json()",
+  "        except (ValueError, RecursionError):",
+  "            return False",
+  "        details = status.get(\"details\") if isinstance(status, Mapping) else None",
+  "        return (isinstance(details, Mapping) and status.get(\"kind\") == \"Status\" and status.get(\"reason\") == \"NotFound\""
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|319-343": [
+  "",
+  "    @staticmethod",
+  "    def _names_missing(r: httpx.Response, path: str, resource: str, name: str) -> bool:",
+  "        \"\"\"Whether a 404 is the API server's own NotFound of `resource` `name`: a proxy or a missing API route also answers 404",
+  "        (as get_object reads it). The body is read for these fields only, and an error names none of its text.\"\"\"",
+  "        try:",
+  "            status = r.json()",
+  "        except (ValueError, RecursionError):",
+  "            return False",
+  "        details = status.get(\"details\") if isinstance(status, Mapping) else None",
+  "        return (isinstance(details, Mapping) and status.get(\"kind\") == \"Status\" and status.get(\"reason\") == \"NotFound\"",
+  "                and details.get(\"kind\") == resource and details.get(\"name\") == name)",
+  "",
+  "    def whoami(self) -> str:",
+  "        \"\"\"OpenShift's users/~ names the identity; on plain Kubernetes a SelfSubjectReview does.\"\"\"",
+  "        path = \"/apis/user.openshift.io/v1/users/~\"",
+  "        r = self._request(\"GET\", path)",
+  "        if r.status_code == 200:",
+  "            return self._text(self._object(r, path), r, path, \"metadata\", \"name\")",
+  "        path = \"/apis/authentication.k8s.io/v1/selfsubjectreviews\"",
+  "        r = self._request(\"POST\", path, json={\"apiVersion\": \"authentication.k8s.io/v1\", \"kind\": \"SelfSubjectReview\"})",
+  "        if r.status_code in (200, 201):",
+  "            return self._text(self._object(r, path), r, path, \"status\", \"userInfo\", \"username\")",
+  "        raise self._error(r.status_code, \"whoami\", r.text)",
+  ""
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|332-337": [
   "    def whoami(self) -> str:",
   "        \"\"\"OpenShift's users/~ names the identity; on plain Kubernetes a SelfSubjectReview does.\"\"\"",
   "        path = \"/apis/user.openshift.io/v1/users/~\"",
@@ -2019,7 +2386,7 @@
   "        if r.status_code == 200:",
   "            return self._text(self._object(r, path), r, path, \"metadata\", \"name\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|341-351": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|344-354": [
   "    def access_review(self, namespace: str, user: str, groups: list[str], attributes: Mapping[str, str]) -> bool | None:",
   "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
   "",
@@ -2032,7 +2399,7 @@
   "        is unknown, not missing; a yes stands. A refusal is KubeError, an answer without a boolean `status.allowed`",
   "        BadResponse.\"\"\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|341-365": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|344-368": [
   "    def access_review(self, namespace: str, user: str, groups: list[str], attributes: Mapping[str, str]) -> bool | None:",
   "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
   "",
@@ -2059,7 +2426,16 @@
   "            return None",
   "        return allowed"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|367-379": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|345-351": [
+  "        \"\"\"Whether `user` with exactly `groups` may do `attributes` in `namespace`, by a LocalSubjectAccessReview (#724).",
+  "",
+  "        The API server judges the spec's user and groups as written (kubernetes pkg/registry/authorization/util/helpers.go,",
+  "        AuthorizationAttributesFrom: `Groups: spec.Groups`), so a group the caller leaves out, system:authenticated, grants",
+  "        nothing here. The namespaced kind needs only `create localsubjectaccessreviews` in that namespace (its API type:",
+  "        \"Having a namespace scoped resource makes it much easier to grant namespace scoped policy that includes permissions",
+  "        checking\"). None when the answer is no with an `evaluationError`: an authorizer failed to decide (\"EvaluationError is"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|370-382": [
   "    def served(self, group_version: str) -> bool:",
   "        \"\"\"Whether the API server serves a group version, from discovery (GET /apis/<group>/<version>).",
   "",
@@ -2075,9 +2451,12 @@
   ""
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|476-476": [
+  "        super().__init__(f\"{status} on {path}: {body[:300]}\")"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|479-479": [
   ""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|513-513": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|516-516": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -2110,7 +2489,27 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|573-580": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|533-540": [
+  "                                 request_id=\"(planned)\", requested_by_user=requester.person.username.lower(),",
+  "                                 requested_by_email=requester.email, labels=labels, annotations=anns,",
+  "                                 quota=quota if resolved.custom else None, limit_range=limits if resolved.custom else None,",
+  "                                 approved=approved if resolved.custom else {}, expires_at=expires,",
+  "                                 changes_quota=changes_quota)",
+  "            files = self.renderer.render(spec, previous=prev_files)",
+  "            changes = {p: s for p, s in diff_files(prev_files, files).items() if s != \"unchanged\"}",
+  "            if not changes:"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|555-562": [
+  "        except Exception as exc:",
+  "            if refusal is None:",
+  "                raise",
+  "            raise refusal from exc",
+  "        if refusal is not None:",
+  "            refusal.extra[\"findings\"] = [f.view() for f in findings]",
+  "            raise refusal",
+  "        refuse_errors(findings)"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|572-579": [
   "            # keeps auto-approval from applying to it as it does to the PATCH.",
   "            findings = [*findings, *self._held_key_findings(cluster_id, sources, labels, anns)]",
   "        # Every change is sized from the quota that Git holds and the cluster enforces, never from the catalog (#710). A",
@@ -2120,7 +2519,7 @@
   "        # renders the tier too, so a catalog that grew since must not reach Git as a raise of zero. A create has nothing in",
   "        # Git; a custom value that Git holds was approved, so no bound is checked again (#214). A short name (`cpu`, `memory`)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|595-602": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|594-601": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -2130,7 +2529,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|758-768": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|757-767": [
   "    def _decide(self, facts: Mapping[str, Any], team_auto_today: int = 0, session: Any = None) -> Requirement:",
   "        \"\"\"`session`: the transaction to read the auto-approval switch in, when the caller holds one (submit, the revert job).\"\"\"",
   "        # Refused here, before the rules, so the answer names the instance that serves the environment (#671). The revert job",
@@ -2143,7 +2542,7 @@
   "        return req",
   ""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|783-793": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|782-792": [
   "        PR and held by Argo CD for an operator's prune confirmation. Its requester is cmapi itself (EXPIRY_REQUESTER), not a",
   "        person: no token stands behind it, so no role is checked, and no person is kept from approving it.",
   "",
@@ -2156,7 +2555,7 @@
   "        self.check_plugin_offered(\"namespaces\", env)",
   "        if not self.cfg.expiration.allows(env):"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|830-840": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|829-839": [
   "                 \"protected\": self.cfg.approvals.is_protected(labels), \"namespaceAgeDays\": age_days,",
   "                 \"pods\": pods, \"pvcs\": pvcs, \"reason\": reason, \"clusterLabels\": dict(st.policy.labels),",
   "                 **(extra_facts or {})}",
@@ -2169,7 +2568,7 @@
   "    # ---- plan an adoption (story #26, docs/reviews/2026-11-14-issue-26-adoption)",
   "    def live_objects(self, cluster_id: str, ns: str) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|855-865": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|854-864": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",
@@ -2247,6 +2646,12 @@
   "QUERY_READ = ({\"verb\": \"get\", \"group\": \"monitoring.coreos.com\", \"resource\": \"prometheuses\", \"subresource\": \"api\", \"name\": \"k8s\"},",
   "              \"get on prometheuses/api k8s (RoleBinding cmapi-reader-metrics-api of Role cluster-monitoring-metrics-api)\")",
   "GRANT_CHECK = \"create localsubjectaccessreviews (Role and RoleBinding cmapi-reader-grant-check)\""
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|738-738": [
+  "        # 5. identity"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|740-740": [
+  "            who = client.whoami()"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|749-749": [
   "        # 6. capability"
@@ -2395,7 +2800,7 @@
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|191-191": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|193-193": [
   "        app = self.client.get(f\"/apis/argoproj.io/v1alpha1/namespaces/{self.namespace}/applications/{self.application}\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|168-168": [
@@ -2429,6 +2834,9 @@
   "        return (\"finding\", f\"platform Prometheus keeps {kept}, less than {MIN_RETENTION_DAYS} days: set prometheusK8s.retention \"",
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|395-395": [
+  "    if client is None:"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|398-398": [
   "        app = ArgoCdSignal(client, ns, name).status(cid)"
@@ -2541,6 +2949,32 @@
   "[ \"$usage_check\" = \"connected \" ] || fail \"cmapi's import check of CRC is not connected without usage findings: $usage_check\"",
   "say \"cmapi's import check finds the reader's own usage grants on CRC: no usage finding\""
  ],
+ "docs/21-usage-from-thanos.md|deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml|29-52": [
+  "rules:",
+  "  - apiGroups: [\"\"]",
+  "    resources: [namespaces, resourcequotas, limitranges]",
+  "    verbs: [get, list, watch]",
+  "  - apiGroups: [\"\"]                      # allocatable, zones and readiness, watched for the Capacity tab (#302, core/clients/nodes.py)",
+  "    resources: [nodes]",
+  "    verbs: [get, list, watch]",
+  "  - apiGroups: [\"\"]                      # counted for the delete thresholds (pods > 20, pvcs > 10)",
+  "    resources: [pods, persistentvolumeclaims]",
+  "    verbs: [list]",
+  "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
+  "    resources: [serviceaccounts]",
+  "    verbs: [list]",
+  "  - apiGroups: [rbac.authorization.k8s.io] # the same count of RoleBindings; list only, as the code never gets or watches them",
+  "    resources: [rolebindings]",
+  "    verbs: [list]",
+  "  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,",
+  "    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name",
+  "    verbs: [get]",
+  "  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,",
+  "  # core/clients/access.py). List and watch; the get of roles above is story #23's.",
+  "  - apiGroups: [rbac.authorization.k8s.io]",
+  "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
+  "    verbs: [list, watch]"
+ ],
  "docs/21-usage-from-thanos.md|deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml|29-57": [
   "rules:",
   "  - apiGroups: [\"\"]",
@@ -2555,8 +2989,14 @@
   "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
   "    resources: [serviceaccounts]",
   "    verbs: [list]",
+  "  - apiGroups: [rbac.authorization.k8s.io] # the same count of RoleBindings; list only, as the code never gets or watches them",
+  "    resources: [rolebindings]",
+  "    verbs: [list]",
+  "  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,",
+  "    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name",
+  "    verbs: [get]",
   "  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,",
-  "  # core/clients/access.py). List and watch only: the code never gets one.",
+  "  # core/clients/access.py). List and watch; the get of roles above is story #23's.",
   "  - apiGroups: [rbac.authorization.k8s.io]",
   "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
   "    verbs: [list, watch]",
@@ -2564,13 +3004,7 @@
   "    resources: [securitycontextconstraints]",
   "    verbs: [list, watch]",
   "  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only",
-  "    resources: [users, groups]",
-  "    verbs: [list, watch]",
-  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)",
-  "    resources: [policyreports, clusterpolicyreports]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)",
-  "    resources: [validatingpolicies]"
+  "    resources: [users, groups]"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|113-127": [
   "apiVersion: rbac.authorization.k8s.io/v1",

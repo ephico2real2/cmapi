@@ -51,9 +51,11 @@ def test_each_namespace_etag_property_says_how_to_use_it_and_shows_a_real_value(
     client, *_ = world
     spec = client.get("/openapi.json").json()
     props = _namespace_etag_schemas(spec)
+    # Story #23: access reads carry folder_etag of the namespace, also on each listed ServiceAccount.
     # The reads of a namespace's quota, limits, metadata and expiry (stories #22, #25) give the namespace's own etag
     # (plugins/namespaces/reads.py, folder_etag), the one their writes send as If-Match.
-    assert set(props) == {"NamespaceView", "PlanView", "QuotaView", "LimitRangeView", "MetadataView", "ExpirationView"}, \
+    assert set(props) == {"NamespaceView", "PlanView", "ServiceAccountView", "GrantList", "SccGrantList",
+                          "ServiceAccountMetadataView", "QuotaView", "LimitRangeView", "MetadataView", "ExpirationView"}, \
         f"a new etag property: check it is the namespace's: {sorted(props)}"
     for name, prop in props.items():
         description = prop.get("description", "")

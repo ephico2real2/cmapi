@@ -44,8 +44,8 @@ MEDIA_TYPES = ("application/json", "text/csv")
 SCALARS = ("string", "integer", "number", "boolean")
 # S1: a summary starts with what the caller does. A new kind of operation adds its verb here.
 VERBS = {"Adopt", "Apply", "Approve", "Cancel", "Change", "Check", "Confirm", "Create", "Delete", "Dismiss", "Export",
-         "Extend", "Get", "Give", "List", "Pause", "Place", "Probe", "Receive", "Reject", "Reload", "Remove", "Replace", "Resume",
-         "Retry", "Revert", "Run", "Scan", "Search", "Start"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26; Apply, Check, Dismiss: #27, #29
+         "Extend", "Get", "Give", "Grant", "List", "Pause", "Place", "Probe", "Receive", "Reject", "Reload", "Remove", "Replace", "Resume",
+         "Retry", "Revert", "Run", "Scan", "Search", "Start"}         # Place, Run: #21; Receive: #783; Reload, Scan: #26; Apply, Check, Dismiss: #27, #29; Grant, Replace: #23
 # Replace: a PUT of a namespace's sub-resource (RFC 9110, 9.3.4)
 # S3: the operations that need a token and no permission (GET /me is how a caller finds out what it may do).
 TOKEN_ONLY = {("get", "/api/v1/me")}
@@ -475,7 +475,7 @@ CREATE_ANSWERS = {
     "413": ["content-too-large"],
     "429": ["rate-limited"],
     "422": ["cluster-not-writable", "environment-not-served", "plugin-disabled", "validation-failed", "policy-violation",
-            "capacity-exceeded", "identity-incomplete", "unknown-user", "unknown-serviceaccount", "reserved-namespace",
+            "capacity-exceeded", "identity-incomplete", "unknown-user", "reserved-namespace",
             "invalid-namespace-name", "expiration-not-allowed", "expiration-in-past", "on-behalf-of-not-allowed",
             "on-behalf-of-required", "placement-not-found", "placement-mismatch"],
     "502": ["git-unavailable"],
@@ -513,7 +513,7 @@ def test_revert_takes_no_namespace_lock_so_it_has_no_change_pending(spec):
 def test_a_delete_renders_nothing_and_names_no_requester(spec):
     """plan_delete runs no validator, no capacity check and no render of a namespace, and sends no onBehalfOf."""
     codes = _codes(spec, "namespaces_delete_namespace", "422") | _codes(spec, "namespaces_delete_namespace", "503")
-    assert codes.isdisjoint({"policy-violation", "capacity-exceeded", "unknown-serviceaccount", "no-change",
+    assert codes.isdisjoint({"policy-violation", "capacity-exceeded", "no-change",
                              "validator-unavailable", "validator-busy", "unknown-user", "on-behalf-of-not-allowed"})
     assert "on-behalf-of-required" in codes
 

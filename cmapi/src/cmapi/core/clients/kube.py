@@ -40,6 +40,9 @@ RESOURCES = {
     "LimitRange": ("/api/v1/limitranges", True),
     "ServiceAccount": ("/api/v1/serviceaccounts", True),
     "RoleBinding": ("/apis/rbac.authorization.k8s.io/v1/rolebindings", True),
+    # The roles a ServiceAccount grant binds, read live before it is planned (core/access.py, story #23)
+    "Role": ("/apis/rbac.authorization.k8s.io/v1/roles", True),
+    "ClusterRole": ("/apis/rbac.authorization.k8s.io/v1/clusterroles", False),
     "Node": ("/api/v1/nodes", False),
     "Pod": ("/api/v1/pods", True),
     "PersistentVolumeClaim": ("/api/v1/persistentvolumeclaims", True),
@@ -415,7 +418,7 @@ class KubeClient:
 
     def get_object(self, kind: str, namespace: str | None, name: str) -> dict[str, Any] | None:
         collection = resource_path(kind, namespace)
-        path = f"{collection}/{name}"
+        path = f"{collection}/{quote(name, safe='')}"
         r = self._request("GET", path)
         if r.status_code == 404:
             # A proxy or a missing API route can also answer 404. Only a named

@@ -21,6 +21,8 @@ file can make:
   shape environment_not_served reads on every refusal (#674);
 - instance.yaml's http.maxRequestBodyBytes is a whole number of bytes, 1 to 2**53 - 1 (core/http_settings.py, #683);
 - adoption.yaml, when the instance has one, names only served environments in its exclusions (core/adoption.py, #26);
+- access.yaml, when the instance has one, names only served environments, ClusterRoles by RBAC name and SCCs by name, and no
+  ClusterRole of an SCC (core/access.py, story #23);
 - instance.yaml's http.rateLimits names only the bucket classes, each with a perMinute and a burst in range (core/ratelimit.py,
   #689).
 
@@ -36,6 +38,7 @@ from pathlib import Path
 from typing import Any, Mapping
 from urllib.parse import urlsplit
 
+from cmapi.core.access import AccessSettings
 from cmapi.core.adoption import AdoptionSettings
 from cmapi.core.approvals import ApprovalRules
 from cmapi.core.authz import DEFAULT_GROUP_PATH, RolePolicy, check_group_path
@@ -74,6 +77,7 @@ class InstanceConfig:
     rate_limits: dict[str, Limit] = field(default_factory=lambda: dict(DEFAULT_RATE_LIMITS))   # `http.rateLimits` (#689)
     adoption: AdoptionSettings = field(default_factory=AdoptionSettings)   # adoption.yaml, optional (story #26)
     client_owners: ClientOwners = field(default_factory=ClientOwners)      # instance.yaml `identity.clientOwners` (#789)
+    access: AccessSettings = field(default_factory=AccessSettings)         # access.yaml, optional (story #23)
 
 
 def environment_not_served(cfg: InstanceConfig, env: str) -> Problem:
@@ -149,6 +153,11 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
     adoption = AdoptionSettings()
     if (d / "adoption.yaml").exists():
         adoption = build("adoption.yaml", lambda r: AdoptionSettings.parse(r, allowed)) or AdoptionSettings()
+    # Optional: without the file docs/05's proposed allowlists hold (ClusterRoles view, edit and admin, the owner's
+    # decision of 2026-12-02; SCCs nonroot-v2 and anyuid).
+    access = AccessSettings()
+    if (d / "access.yaml").exists():
+        access = build("access.yaml", lambda r: AccessSettings.parse(r, allowed)) or AccessSettings()
     if metadata:
         # D3a can leave a skipped key out of Git and on the cluster, where the adoption's findings (held_owned_keys) and
         # D4's replacement check do not see it, and the read after the sync does not compare it. A key that only cmapi or an
@@ -197,7 +206,7 @@ def load_instance(config_dir: str | Path, metadata_keys: str | Path) -> Instance
     if problems:
         raise ConfigError(problems)
     return InstanceConfig(me["name"], allowed, inst, approvals, roles, tiers, expiration, metadata, plugins, hashes, policy,
-                          cluster_tls, cluster_tokens, max_request_body_bytes, rate_limits, adoption, client_owners)
+                          cluster_tls, cluster_tokens, max_request_body_bytes, rate_limits, adoption, client_owners, access)
 
 
 def _directory_problems(directory: Any) -> list[str]:
