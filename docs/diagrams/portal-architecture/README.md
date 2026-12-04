@@ -172,7 +172,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 113 | Admin | Reload rules | `POST /api/v1/admin/reload` | built | — | Proposed (#26). `admin:reload`. |
 | 114 | Admin | Pause auto-approval | `POST /api/v1/admin/auto-approval:pause` | built | — | Proposed (#26). `approvals:pause`, with a reason. |
 | 115 | Admin | Resume auto-approval | `POST /api/v1/admin/auto-approval:resume` | built | — | Proposed (#26). |
-| 116 | Admin | Start an operation (template chips) | `POST /api/v1/operations` | built | — | Proposed (#26). With an Idempotency-Key. |
+| 116 | Admin | Start an operation (template chips) | `POST /api/v1/operations` | built | — | Proposed (#26). With an Idempotency-Key. `reconcile` also needs `approvals:pause`, takes no parameter and pauses auto-approval first. |
 | 117 | Admin | Open (operation row) | `GET /api/v1/operations/{operation_id}` | built | — | Proposed (#26). |
 | 118 | Admin | Cancel operation | `POST /api/v1/operations/{operation_id}:cancel` | built | — | Proposed (#26). |
 | 119 | Every proposed confirmation | Cancel, Not now, Close, and "Mockup only" switches | None | No endpoint | — | Proposed. In the browser; "Mockup only" switches the sample answer. |

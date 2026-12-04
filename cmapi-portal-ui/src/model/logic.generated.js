@@ -1744,7 +1744,7 @@ function pill(t, tone) { return { t: t, tone: tone, pill: true }; }
 //   trust: { source: string; downgrade: boolean; serverName: string|null }; writes: boolean; gitopsPath: string; labels: Record<string, string>; findings: string[] }
 // states clusterList: loading | empty | error | forbidden | success
 // dataset clusterHealth: GET /api/v1/clusters/{id}/health → { healthy: boolean; nodes: { total; notReady; cordoned; tainted; state; detail }; watches: Watch[]; findings: string[] }
-// type Watch = { kind: string; state: 'ok'|'stale'|'unreachable'; cacheAgeSeconds: number|null; asOf: string|null; detail: string|null }
+// type Watch = { kind: string; state: 'ok'|'stale'|'loading'|'forbidden'|'failing'; cacheAgeSeconds: number|null; asOf: string|null; detail: string|null }
 var CL_META = {
   OCP_GF6: { status: "connected", since: "2026-11-01T09:12:40Z", server: "v1.31.4", token: "2026-11-08T17:05:00Z", probe: "2026-11-03T17:30:02Z", nodes: [12, 0, 0, 1], findings: [] },
   OCP_GF7: { status: "unreachable", since: "2026-11-03T15:30:12Z", server: "v1.31.4", token: "2026-11-07T09:00:00Z", probe: "2026-11-03T17:30:02Z", nodes: null, findings: ["GET /version: no answer within 10 s"] },
@@ -1770,8 +1770,8 @@ function clusterView(c) {
 }
 function healthOf(c) {
   var m = c.m, up = m.status === "connected", n = m.nodes;
-  var watch = function (kind, age) { return up ? { kind: kind, state: "ok", age: age + " s", detail: "" } : { kind: kind, state: "unreachable", age: "—", detail: "last event " + when(m.since) }; };
-  return { healthy: up && n && !n[1], nodes: n ? { total: n[0], notReady: n[1], cordoned: n[2], tainted: n[3], state: n[1] ? "warn" : "ok" } : null,
+  var watch = function (kind, age) { return up ? { kind: kind, state: "ok", age: age + " s", detail: "" } : { kind: kind, state: "failing", age: "—", detail: "the last list or watch failed; its items are as of " + when(m.since) }; };
+  return { healthy: up && n && !n[1], nodes: n ? { total: n[0], notReady: n[1], cordoned: n[2], tainted: n[3], state: "ok" } : null,
     watches: [watch("Namespace", 3.5), watch("ResourceQuota", 6.4), watch("LimitRange", 17.3)] };
 }
 
@@ -1806,14 +1806,17 @@ function capOf(c) {
 }
 
 // dataset clusterNamespaces: GET /api/v1/clusters/{id}/namespaces?q=&limit=10 → { items: { name; team; tier; env; sync: { state: 'pending'|'unknown' }; openRequest }[]; total }
-// dataset adoption: GET /api/v1/clusters/{id}/adoption/candidates and /adoption/skipped → { items: { name; team; reason? }[] }
+// dataset adoption: GET /api/v1/clusters/{id}/adoption/candidates and /adoption/skipped (namespaces:write) → { label; total; items: { name; state: 'candidate'|'skipped'|'excluded'|'unlabelled'|'managed';
+//   labelled: boolean; rule: string|null; detail: string; application: string|null; recognised: string[]; missingKeys: { key; kind: 'label'|'annotation'; required: boolean; value: string|null }[]|null }[] }
 // POST /api/v1/clusters/{id}/adoption:scan (dryRun=true by default) → 200 { candidates; dryRun; items: ScanItem[]; notScanned: string[] }; dryRun=false → 202
 // type ScanItem = { namespace: string; outcome: 'planned'|'requested'|'refused'; findings: number; approval: Approval; problem: Problem|null; requestId: string|null; status: string|null }
+// A candidate: its name, the required keys it lacks (missingKeys with required: true), and the findings its plan has in a scan.
+var ADOPT_RECOGNISED = "company.net/provisioner=cluster-configs";
 var ADOPT = {
-  OCP_GF6: { candidates: [["legacy-batch-rnd", "batch", 3], ["xyz-rnd", "xyz", 4], ["ml-sandbox-rnd", "ml", 0]], skipped: [["argo-rollouts-rnd", "tracked-elsewhere: Application platform-addons owns it"], ["team-tools-rnd", "excluded by adoption.yaml"]], refused: { "ml-sandbox-rnd": [409, "namespace-not-adoptable", "ml-sandbox-rnd is terminating", "terminating"] } },
-  OCP_GF8: { candidates: [["ledger-old-rnd", "ledger", 2]], skipped: [], refused: {} },
-  OCP_GF11: { candidates: [["qa-tools", "qa", 5]], skipped: [["openshift-gitops-qa", "excluded by adoption.yaml"]], refused: {} },
-  OCP_GF1: { candidates: [["payments-legacy-prod", "payments", 6]], skipped: [], refused: {} }
+  OCP_GF6: { candidates: [["legacy-batch-rnd", ["cmapi.net/team", "cmapi.net/team-dl"], 3], ["xyz-rnd", ["cmapi.net/team", "cmapi.net/team-dl"], 4], ["ml-sandbox-rnd", ["cmapi.net/team-dl"], 0]], skipped: [["argo-rollouts-rnd", "tracked-elsewhere: Application platform-addons owns it"], ["team-tools-rnd", "excluded by adoption.yaml"]], refused: { "ml-sandbox-rnd": [409, "namespace-not-adoptable", "ml-sandbox-rnd is terminating", "terminating"] } },
+  OCP_GF8: { candidates: [["ledger-old-rnd", ["cmapi.net/team-dl"], 2]], skipped: [], refused: {} },
+  OCP_GF11: { candidates: [["qa-tools", ["cmapi.net/team", "cmapi.net/team-dl"], 5]], skipped: [["openshift-gitops-qa", "excluded by adoption.yaml"]], refused: {} },
+  OCP_GF1: { candidates: [["payments-legacy-prod", [], 6]], skipped: [], refused: {} }
 };
 
 /* #15: live RBAC and identity of a cluster (rbac_read, identity_read), the same sample objects on each cluster. A grant reaches a
@@ -1854,7 +1857,7 @@ function grantsOf(kind, name) {
   var groups = kind === "User" ? ((RB_USERS.filter(function (u) { return u[0] === name; })[0] || [0, 0, 0, []])[3]) : [name];
   var out = [], mine = function (s) { if (kind === "User" && s[0] === "User" && s[1] === name) return { path: "direct", via: null }; var g = s[0] === "Group" && groups.indexOf(s[1]) >= 0; return g ? { path: kind === "User" ? "group" : "direct", via: kind === "User" ? s[1] : null } : null; };
   RB_CRBS.forEach(function (b) { b.subjects.forEach(function (s) { var hit = mine(s); if (!hit) return; out.push({ kind: "ClusterRoleBinding", name: b.name, ns: null, role: "ClusterRole " + b.role, path: hit.path, via: hit.via, by: b.by });
-    if (/^system:openshift:scc:/.test(b.role)) out.push({ kind: "SecurityContextConstraints", name: b.role.split(":").pop(), ns: null, role: "", path: "scc-rbac", via: "ClusterRoleBinding/" + b.name, by: null }); }); });
+    if (/^system:openshift:scc:/.test(b.role)) out.push({ kind: "SecurityContextConstraints", name: b.role.split(":").pop(), ns: null, role: "", path: "scc-rbac", via: "ClusterRoleBinding//" + b.name, by: null }); }); });
   RB_NS.forEach(function (b) { b[4].forEach(function (s) { var hit = mine(s); if (!hit) return; out.push({ kind: "RoleBinding", name: b[1], ns: b[0], role: b[2] + " " + b[3], path: hit.path, via: hit.via, by: b[5] });
     if (/^system:openshift:scc:/.test(b[3])) out.push({ kind: "SecurityContextConstraints", name: b[3].split(":").pop(), ns: b[0], role: "", path: "scc-rbac", via: "RoleBinding/" + b[0] + "/" + b[1], by: null }); }); });
   RB_SCCS.forEach(function (x) {
@@ -1899,7 +1902,7 @@ var BUNDLE = { OCP_GF8: { differing: ["cmapi-quota-rnd-quota-requests-cpu-max", 
 //   cpu: { commitmentNow; commitmentSlopePerDay; daysToWarn; daysToCritical; target: { warn; critical } }; memory: {...} }[] }
 var FORECAST = { rnd: [64, 0.0021, 44, 1.6, 0.0018, 120], dev: [41, 0.0009, 37, 63, 0.0042, 6], qa: [63, 0.0012, 15, 70, 0.0015, 10], uat: [69, 0.0008, 20, 72, 0.0009, 14], prod: [83, 0.0016, 60, 80, 0.0021, 72] };
 // [cpu commitment %, cpu slope a day, history days, memory %, memory slope, -]; days to a line = (line - now) / slope
-// dataset sizeCheck: POST /api/v1/capacity:check { clusterId; tier } or { clusterId; cpu; memory } → { status: 'fits'|'warn'|'exceeded'|'unknown'; commitment: { cpu; memory }; bindingResource; fresh; source; reason }
+// dataset sizeCheck: POST /api/v1/capacity:check { clusterId; tier } or { clusterId; quota } → { status: 'fits'|'warn'|'exceeded'|'unknown'; commitment: { cpu; memory }; bindingResource; fresh; source; reason }
 // dataset reports: GET /api/v1/capacity/reports?kind=placement-backtest|rebalance → { kind; items: { periodStart; periodEnd; createdAt; summary; body }[] } (reports:read)
 var BACKTESTS = { nonprod: [["2026-10-04", "2026-11-03", 142, 0, 3, 0]], staging: [["2026-10-04", "2026-11-03", 37, 0, 0, 0]], prod: [["2026-10-04", "2026-11-03", 58, 0, 2, 1]] };
 // [periodStart, periodEnd, placements, breaches, betterScored, unknown]
@@ -1909,7 +1912,7 @@ var BACKTESTS = { nonprod: [["2026-10-04", "2026-11-03", 142, 0, 3, 0]], staging
 /* #26: the Admin tab. */
 // dataset version: GET /api/v1/version → { component; version; commit }; integrations: GET /api/v1/admin/integrations → { delivery; syncSignal; operations: { engine }; events: { publisher }; policy; clusters: Record<id, status> }
 // dataset plugins: GET /api/v1/admin/plugins → { instance; items: { name; version; core; enabled; disabledEnvironments: string[] }[] }
-var PLUGINS = ["admin", "core", "operations", "requests", "adoption", "capacity", "directory", "expiration", "identity_read", "metadata", "namespaces", "policies", "quotas", "rbac_read", "sa-tokens", "sync", "tiers"];
+var PLUGINS = ["admin", "core", "operations", "requests", "adoption", "capacity", "directory", "expiration", "identity_read", "metadata", "namespaces", "policies", "quotas", "rbac_read", "reports", "sa-tokens", "sync", "tiers"];
 // POST /api/v1/admin/reload → 200 { outcome: 'unchanged'|'reloaded'; reloadedFiles; changed; hashes; othersWithinSeconds }; 409 reload-needs-restart; 422 config-invalid
 var RELOADABLE = ["approval-rules.yaml", "tiers.yaml", "expiration.yaml", "authz-roles.yaml", "adoption.yaml"];
 var RESTART_ONLY = ["instance.yaml", "metadata-keys.yaml", "plugins.yaml", "clusters.yaml", "integrations.yaml", "capacity.yaml", "analysis.yaml", "placement.yaml"];
@@ -1919,15 +1922,17 @@ var RESTART_ONLY = ["instance.yaml", "metadata-keys.yaml", "plugins.yaml", "clus
 var OPERATIONS = {
   nonprod: [
     { id: "op-20261103-0c4f", template: "cluster-onboard", phase: "Running", by: "platform-operator", at: "2026-11-03T17:35:00Z", end: null, params: "cluster-id: OCP_GF9",
-      steps: [["wait-import", "OCP_GF9", "", "Succeeded", 1, "", "connected"], ["preflight", "OCP_GF9", "", "Succeeded", 1, "", "Thanos Route 200, retention 15 days, root Application Synced"], ["propose-registry", "OCP_GF9", "", "Running", 1, "", "waits for the approval of its request"], ["smoke-test", "OCP_GF9", "", "Pending", 0, "", ""]] },
-    { id: "op-20261103-r3c1", template: "reconcile", phase: "Succeeded", by: "platform-operator", at: "2026-11-03T16:20:00Z", end: "2026-11-03T16:21:40Z", params: "since: 2026-11-03T02:05:00Z",
-      steps: [["find-unrecorded", "OCP_GF8", "cmapi/OCP_GF8/req-20261102-7b1e", "Succeeded", 1, "", "1 bot branch the database lacks"], ["rebuild-requests", "OCP_GF8", "req-20261102-7b1e", "Succeeded", 1, "", "rebuilt; pending_approval"]] }
+      steps: [["wait-import", "OCP_GF9", "", "Succeeded", 1, "", "connected"], ["preflight", "OCP_GF9", "", "Succeeded", 1, "", "Thanos Route 200, retention 15 days, root Application Synced"], ["propose-registry", "OCP_GF9", "", "Succeeded", 1, "", "its request is open"], ["wait-request", "OCP_GF9", "", "Running", 1, "", "waits for the approval of its request"], ["smoke-test", "OCP_GF9", "", "Pending", 0, "", ""]] },
+    { id: "op-20261103-r3c1", template: "reconcile", phase: "Succeeded", by: "ada", at: "2026-11-03T16:20:00Z", end: "2026-11-03T16:21:40Z", params: "none",
+      steps: [["pause-auto-approval", "", "", "Succeeded", 1, "", "paused; resumed by ada after the run"], ["find-unrecorded", "OCP_GF8", "cmapi/OCP_GF8/req-20261102-7b1e", "Succeeded", 1, "", "1 bot branch the database lacks"], ["rebuild-requests", "OCP_GF8", "req-20261102-7b1e", "Succeeded", 1, "", "rebuilt; pending_approval"]] }
   ],
   staging: [{ id: "op-20261102-77aa", template: "tiers-rerender", phase: "Succeeded", by: "platform-operator", at: "2026-11-02T09:00:00Z", end: "2026-11-02T09:14:00Z", params: "tier: medium · environments: qa",
-    steps: [["select-outdated", "", "", "Succeeded", 1, "", "3 namespaces"], ["rerender", "OCP_GF11", "ledger-qa", "Succeeded", 1, "", "req-20261102-2a90 synced"]] }],
+    steps: [["select-outdated", "", "", "Succeeded", 1, "", "3 namespaces"], ["rerender-namespace", "OCP_GF11", "ledger-qa", "Succeeded", 1, "", "req-20261102-2a90 synced"]] }],
   prod: []
 };
-var OP_TEMPLATES = { "tiers-rerender": ["tier", "environments"], reconcile: ["since"], "cluster-onboard": ["cluster-id"] };
+// Each template's required parameters, and what its starter needs beside operations:run (cmapi/src/cmapi/ops/templates/*.yaml,
+// docs/14: "reconcile also needs approvals:pause"). tests/portal/logic.test.mjs holds this table to those files.
+var OP_TEMPLATES = { "tiers-rerender": { params: ["tier", "environments"], perms: [] }, reconcile: { params: [], perms: ["approvals:pause"] }, "cluster-onboard": { params: ["cluster-id"], perms: [] } };
 /* #27: the reports (reports:read), in the KPIs tab. */
 // dataset kpiExport: GET /api/v1/reports/kpis?month= → { month; months: string[]; exportedAt; items: { kpiId; name; scope: 'instance'|'cluster'|'team'; scopeValue; unit; value: number|null; samples }[] }
 // dataset nsReport: GET /api/v1/reports/namespaces?createdSince=30d → { total; byEnvironment; byApproval; byTeam; byCluster; items: { namespace; clusterId; environment; team; tier; approval; leadTimeSeconds; createdAt }[]; page }
@@ -2792,7 +2797,8 @@ export class Component extends DCLogic {
       no: function () { return { status: 503, code: "cluster-unreachable", detail: key + " did not answer while the scan read it", extra: { retryAfter: 30 }, text: "No request was opened. Send the same scan again with the same key after the wait." }; } };
     var panel = roundPanel(self, where, where.indexOf("cl:") === 0 ? spec : null);
     var off = function (o) { return { offered: o.ok, off: !o.ok, why: o.why }; };
-    var noData = !ad.candidates.length;
+    // GET .../adoption/candidates and /skipped need namespaces:write (docs/14): without it the API answers 403, so neither list shows.
+    var canAdopt = can(who, "namespaces:write"), noData = !ad.candidates.length;
     return { head: list.length + " clusters · " + attention + " need attention", rows: rows, sel: key,
       title: key + " · " + env, info: info, findings: v.findings.map(function (t) { return { t: t }; }), hasFindings: v.findings.length > 0, nodes: nodes,
       watches: h.watches.map(function (w) { return { cells: cells([w.kind, pill(w.state, w.state === "ok" ? "ok" : "bad"), w.age, w.detail || "—"]) }; }),
@@ -2806,8 +2812,10 @@ export class Component extends DCLogic {
       snap: off(snap), snapStart: function () { self.roundStart("cl:snap:" + key); },
       ns: { q: st.cnsq || "", onType: function (e) { self.setState({ cnsq: e.target.value }); }, rows: nsRows, none: !nsRows.length, range: mine.length ? "1–" + Math.min(10, mine.length) + " of " + mine.length : "0 namespaces",
         call: "GET /api/v1/clusters/" + key + "/namespaces?" + (q ? "q=" + encodeURIComponent(q) + "&" : "") + "limit=10" },
-      adopt: { count: ad.candidates.length + " candidate" + (ad.candidates.length === 1 ? "" : "s") + " · " + ad.skipped.length + " skipped by a rule", candidates: ad.candidates.map(function (x) { return { cells: cells([x[0], x[1], String(x[2])]) }; }), none: noData,
-        some: !noData, skipped: ad.skipped.map(function (x) { return { k: x[0], v: x[1] }; }), hasSkipped: ad.skipped.length > 0, scan: off(scan), canScan: scan.ok && !noData, scanStart: function () { self.roundStart("cl:scan:" + key, { why: "" }); } },
+      adopt: { count: canAdopt ? ad.candidates.length + " candidate" + (ad.candidates.length === 1 ? "" : "s") + " · " + ad.skipped.length + " skipped by a rule" : "not shown",
+        forbidden: !canAdopt, forbiddenText: "The candidates and the skipped namespaces need namespaces:write in " + env + ". The API answers " + forbidden(who, "namespaces:write") + ".",
+        candidates: canAdopt ? ad.candidates.map(function (x) { return { cells: cells([x[0], x[1].join(", ") || "none", ADOPT_RECOGNISED]) }; }) : [], none: canAdopt && noData,
+        some: canAdopt && !noData, skipped: canAdopt ? ad.skipped.map(function (x) { return { k: x[0], v: x[1] }; }) : [], hasSkipped: canAdopt && ad.skipped.length > 0, scan: off(scan), canScan: scan.ok && !noData, scanStart: function () { self.roundStart("cl:scan:" + key, { why: "" }); } },
       at: { probe: where === "cl:probe:" + key, snap: where === "cl:snap:" + key, scan: where === "cl:scan:" + key }, panel: panel };
   }
 
@@ -2946,7 +2954,7 @@ export class Component extends DCLogic {
       confirmLabel: "Start the operation", keepLabel: "Not now",
       ok: function () { return { title: "202 Accepted · op-20261103-5f1e · Running", text: "Its progress is on the Admin tab, under Operations.", body: "HTTP 202 · application/json (excerpt)\n" + J({ operationId: "op-20261103-5f1e", template: "tiers-rerender", phase: "Running", engine: "builtin", parameters: { tier: tier, environments: me.envs, batchSize: 20, maxOpenPerCluster: 5 } }) }; },
       no: function () { return { status: 503, code: "operations-engine-unavailable", detail: "The operations engine of this instance is unreachable", extra: { retryAfter: 30 }, text: "Nothing was started. Requests are not affected." }; },
-      effect: function (f, done) { var m = {}, k; for (k in st.opsStarted) m[k] = st.opsStarted[k]; m[st.inst] = done ? [{ id: "op-20261103-5f1e", template: "tiers-rerender", phase: "Running", by: who.name, at: "2026-11-03T17:44:00Z", end: null, params: "tier: " + tier + " · environments: " + envs, steps: [["select-outdated", "", "", "Succeeded", 1, "", outdated + " namespaces"], ["rerender", "", "", "Running", 1, "", ""]] }] : []; self.setState({ opsStarted: m }); } } : null;
+      effect: function (f, done) { var m = {}, k; for (k in st.opsStarted) m[k] = st.opsStarted[k]; m[st.inst] = done ? [{ id: "op-20261103-5f1e", template: "tiers-rerender", phase: "Running", by: who.name, at: "2026-11-03T17:44:00Z", end: null, params: "tier: " + tier + " · environments: " + envs, steps: [["select-outdated", "", "", "Succeeded", 1, "", outdated + " namespaces"], ["rerender-namespace", "", "", "Running", 1, "", ""]] }] : []; self.setState({ opsStarted: m }); } } : null;
     return { opts: ["small", "medium", "large"].map(function (k) { var on = k === tier; return { label: k, sub: TIERS[k].cpu + " cores · " + TIERS[k].mem, cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { self.setState({ tsel: k, tstate: "all" }); } }; }),
       rows: me.envs.map(function (e) { return { cells: cells([e, T.cpu + " cores", T.mem, String(T.pods), "200Gi", tl[0].join(" / "), tl[1].join(" / "), tl[2].join(" / ")]) }; }),
       states: [["all", "All", all.length], ["outdated", "Outdated", outdated], ["current", "Current", all.length - outdated]].map(function (o) { var on = o[0] === state; return { label: o[1], n: String(o[2]), cls: on ? "on" : "", on: on ? "true" : "false", pick: function () { self.setState({ tstate: o[0] }); } }; }),
@@ -2983,7 +2991,7 @@ export class Component extends DCLogic {
     var chk = st.chk || { cluster: list[0].id, tier: "medium", done: false }, cc = list.filter(function (c) { return c.id === chk.cluster; })[0] || list[0], x = cc.cap, T = TIERS[chk.tier];
     var result = null;
     if (chk.done) {
-      if (x.c == null || x.head === "—") result = { status: "unknown", tone: "", text: cc.id + " has no fresh complete snapshot (" + (x.c == null ? "stale since " + x.snap : "placement off") + "): the check cannot say it fits.", body: { clusterId: cc.id, status: "unknown", fresh: false, reason: x.c == null ? "stale-data" : "placement-disabled" } };
+      if (x.c == null || x.head === "—") result = { status: "unknown", tone: "", text: cc.id + " has no fresh complete snapshot (" + (x.c == null ? "stale since " + x.snap : "placement off") + "): the check cannot say it fits.", body: { clusterId: cc.id, status: "unknown", fresh: false, reason: "no simulatedCapacity, and no fresh allocatable of counted nodes, for this cluster" } };
       else {
         var lc = Number(x.head) / (1 - x.c), lm = Number(x.memHead) / (1 - x.m), ac = (lc - Number(x.head) + T.cpu) / lc, am = (lm - Number(x.memHead) + T.memGi) / lm;
         // core/capacity_backend.py: exceeded past 100% of the limit, warn from the environment's warn line, else fits.
@@ -3063,14 +3071,14 @@ export class Component extends DCLogic {
       no: function () { return { status: 429, code: "rate-limited", detail: "Too many calls: try again in 8 s", extra: { retryAfter: 8 }, text: "Nothing changed. Try again after the wait." }; },
       effect: function (f, done) { var m = {}, k; for (k in st.paused) m[k] = st.paused[k]; m[st.inst] = done ? { paused: pausing, reason: f.reason, setAt: "2026-11-03T17:45:12Z", setBy: who.name } : sw; self.setState({ paused: m }); } }; }
     var tpl = where.indexOf("ad:start:") === 0 ? where.slice(9) : null;
-    if (tpl) spec = { title: "Start " + tpl, lede: { "tiers-rerender": "Renders the outdated namespaces of a tier again, one ordinary request each.", reconcile: "Compares Git's bot branches with the database after a restore and rebuilds the requests it lacks; each asks for its approval again.", "cluster-onboard": "Registers an imported cluster: preflight, the registry change (a request), then a smoke test." }[tpl] + " The run's steps that change a namespace open ordinary requests, which you cannot approve.",
-      rows: [{ k: "Call", v: "POST /api/v1/operations · Idempotency-Key" }, { k: "Permission", v: "operations:run" }],
-      fields: OP_TEMPLATES[tpl].map(function (p) { return { name: p, label: p + " (required)", kind: "text", hint: { tier: "small, medium or large", environments: "comma-separated, of " + me.envs.join(", "), since: "RFC 3339, the time of the backup the database was restored from", "cluster-id": "an imported cluster, for example OCP_GF9" }[p] }; }),
+    if (tpl) spec = { title: "Start " + tpl, lede: { "tiers-rerender": "Renders the outdated namespaces of a tier again, one ordinary request each.", reconcile: "Pauses auto-approval first, then compares Git's bot branches with the database after a restore and rebuilds the requests it lacks; each asks for its approval again. Auto-approval stays paused until an admin resumes it on this tab.", "cluster-onboard": "Registers an imported cluster: preflight, the registry change (a request), then a smoke test." }[tpl] + " The run's steps that change a namespace open ordinary requests, which you cannot approve.",
+      rows: [{ k: "Call", v: "POST /api/v1/operations · Idempotency-Key" }, { k: "Permission", v: "operations:run" + OP_TEMPLATES[tpl].perms.map(function (p) { return " and " + p + " (cmapi-admin)"; }).join("") }],
+      fields: OP_TEMPLATES[tpl].params.map(function (p) { return { name: p, label: p + " (required)", kind: "text", hint: { tier: "small, medium or large", environments: "comma-separated, of " + me.envs.join(", "), "cluster-id": "an imported cluster, for example OCP_GF9" }[p] }; }),
       confirmLabel: "Start the operation", keepLabel: "Cancel",
-      submit: function (f) { return OP_TEMPLATES[tpl].filter(function (p) { return !(f[p] || "").trim(); }).map(function (p) { return p + ": required."; }); },
+      submit: function (f) { return OP_TEMPLATES[tpl].params.filter(function (p) { return !(f[p] || "").trim(); }).map(function (p) { return p + ": required."; }); },
       ok: function (f) { return { title: "202 Accepted · op-20261103-6a20 · Running", text: "Its steps show below as they run.", body: json(202, { operationId: "op-20261103-6a20", template: tpl, phase: "Running", engine: "builtin", parameters: f }) }; },
       no: function () { return { status: 503, code: "operations-engine-unavailable", detail: "The operations engine of this instance is unreachable", extra: { retryAfter: 30 }, text: "Nothing was started. Requests are not affected." }; },
-      effect: function (f, done) { var m = {}, k; for (k in st.opsStarted) m[k] = st.opsStarted[k]; m[st.inst] = done ? [{ id: "op-20261103-6a20", template: tpl, phase: "Running", by: who.name, at: "2026-11-03T17:46:00Z", end: null, params: OP_TEMPLATES[tpl].map(function (p) { return p + ": " + f[p]; }).join(" · "), steps: [[{ reconcile: "find-unrecorded", "cluster-onboard": "wait-import", "tiers-rerender": "select-outdated" }[tpl], "", "", "Running", 1, "", ""]] }] : []; self.setState({ opsStarted: m, opSel: done ? "op-20261103-6a20" : null }); } };
+      effect: function (f, done) { var m = {}, k; for (k in st.opsStarted) m[k] = st.opsStarted[k]; m[st.inst] = done ? [{ id: "op-20261103-6a20", template: tpl, phase: "Running", by: who.name, at: "2026-11-03T17:46:00Z", end: null, params: OP_TEMPLATES[tpl].params.map(function (p) { return p + ": " + f[p]; }).join(" · ") || "none", steps: [[{ reconcile: "pause-auto-approval", "cluster-onboard": "wait-import", "tiers-rerender": "select-outdated" }[tpl], "", "", "Running", 1, "", ""]] }] : []; self.setState({ opsStarted: m, opSel: done ? "op-20261103-6a20" : null }); } };
     if (op && where === "ad:cancel:" + op.id) spec = { title: "Cancel " + op.id + "?", lede: "The run stops after the step it is on. Requests that it opened stay as they are: cancel each one on the Requests tab if it should not go on.", danger: true,
       rows: [{ k: "Call", v: "POST /api/v1/operations/" + op.id + ":cancel" }, { k: "Permission", v: "operations:run" }], confirmLabel: "Cancel operation", keepLabel: "Keep it running",
       ok: function () { return { title: "200 OK · cancel asked", text: "The run stops after its current step; its phase becomes Stopped.", body: json(200, { operationId: op.id, phase: "Running", cancelRequestedAt: "2026-11-03T17:47:30Z", cancelRequestedBy: who.name }) }; },
@@ -3088,9 +3096,12 @@ export class Component extends DCLogic {
       ops: { can: canOps, forbidden: !canOps, forbiddenText: "Operations need operations:run, which " + who.name + "'s roles do not grant (" + who.roles.join(", ") + "). cmapi-operator and cmapi-admin hold it.",
         rows: ops.map(function (o) { var on = o === op; return { cls: on ? "sel" : "", cells: cells([o.id, o.template, pill(o.phase + ((st.cancelReq || {})[o.id] ? " · cancel asked" : ""), { Running: "info", Succeeded: "ok", Failed: "bad", Stopped: "" }[o.phase]), o.by, when(o.at), o.params,
           { t: on ? "Selected" : "Open", btn: true, aria: (on ? "Selected: " : "Open ") + o.id, pick: function () { self.setState({ opSel: o.id, ract: null }); } }]) }; }), none: !ops.length,
-        has: !!op, title: op ? op.id + " · " + op.template : "", steps: op ? op.steps.map(function (s) { return { cells: cells([s[0], s[1] || "—", s[2] || "—", pill(s[3], { Succeeded: "ok", Running: "info", Pending: "", Failed: "bad" }[s[3]]), String(s[4]), s[5] || "—", s[6] || "—"]) }; }) : [],
+        has: !!op, title: op ? op.id + " · " + op.template : "", steps: op ? op.steps.map(function (s) { return { cells: cells([s[0], s[1] || "—", s[2] || "—", pill(s[3], { Succeeded: "ok", Running: "info", Pending: "", Failed: "bad" }[s[3]] || ""), String(s[4]), s[5] || "—", s[6] || "—"]) }; }) : [],
         canCancel: !!op && op.phase === "Running" && !(st.cancelReq || {})[op.id], cancel: function () { self.roundStart("ad:cancel:" + op.id); },
-        templates: Object.keys(OP_TEMPLATES).map(function (t) { return { label: t, pick: function () { var f = {}; OP_TEMPLATES[t].forEach(function (p) { f[p] = ""; }); self.roundStart("ad:start:" + t, f); } }; }) },
+        // A template is offered to a person who holds what it needs beside operations:run; the others keep its chip, off, with the API's 403.
+        templates: Object.keys(OP_TEMPLATES).map(function (t) { var lack = OP_TEMPLATES[t].perms.filter(function (p) { return !can(who, p); }); return { label: t, on: !lack.length, off: lack.length > 0,
+          why: lack.length ? t + " also needs " + lack.join(", ") + ". The API answers " + forbidden(who, lack[0]) + "." : "",
+          pick: function () { if (lack.length) return; var f = {}; OP_TEMPLATES[t].params.forEach(function (p) { f[p] = ""; }); self.roundStart("ad:start:" + t, f); } }; }) },
       gitLog: { can: can(who, "reports:read"), forbidden: !can(who, "reports:read"), lines: GIT_LOG.map(function (l) { return { t: l }; }) },
       at: { reload: where === "ad:reload", sw: where === "ad:pause" || where === "ad:resume", start: where.indexOf("ad:start:") === 0, cancel: where.indexOf("ad:cancel:") === 0 },
       panel: roundPanel(self, where, where.indexOf("ad:") === 0 ? spec : null) };
