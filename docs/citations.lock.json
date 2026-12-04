@@ -726,13 +726,13 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/directory/__init__.py|36-36": [
   "        return {\"items\": [p.public(c.cfg.roles.is_operator(who)) for p in c.directory.search(q)]}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|110-111": [
-  "    \"\"\"Each managed namespace that can expire, in an environment where the caller holds objects:read, and the environments",
-  "    whose expiration is on. Where it is off, only a namespace that kept a date is listed, so it can be made permanent.\"\"\""
- ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|118-119": [
   "        env = st.policy.environment if st.policy else None",
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
+ ],
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|135-136": [
+  "            if not on and expires is None:",
+  "                continue                    # expiration is off here: nothing to show but a kept date"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/reads.py|52-58": [
   "    env = c.registry.get(cluster_id).environment",

@@ -171,7 +171,9 @@ directory provider; Argo CD mode proven against a real Argo CD (none has run).
 **Endpoints not yet wired:** the operations that `docs/01` and `docs/02` name and `cmapi/contract/openapi.json` does not
 have. They are `POST /api/v1/admin/clusters:propose` (#761); `GET /api/v1/analysis/summary`, the fleet aggregate that `docs/02`
 forwards to cmapi-capacity; and three of the Backlog, `GET /api/v1/reports/showback`, `POST /api/v1/changesets` and
-`POST /clusters/{id}/namespaces/{ns}:promote`. Every other operation of the endpoint catalog of `docs/02` is in the contract:
+`POST /clusters/{id}/namespaces/{ns}:promote`. `docs/03` names one more, `GET /api/v1/analysis/apps/{app}`, one app across its
+environments; and its "From recommendation to change" writes `POST /api/v1/analysis/recommendations/{id}:apply` for the route
+that is built under the namespace, `.../namespaces/{ns}/recommendations/{rid}:apply` (the row "Usage analysis" above). Every other operation of the endpoint catalog of `docs/02` is in the contract:
 among them the namespace expiration read, the quota and limit writes and a namespace's metadata (stories #22 and #25); service
 accounts, their grants, SCC grants and metadata (story #23); SA tokens (#24); tiers, operations, admin reload and the adoption
 scan (#26); and the capacity history, the forecast and the reports (#27). `/problems` and `/problems/{code}` are served outside

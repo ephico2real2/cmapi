@@ -260,6 +260,73 @@ def test_the_merge_artefacts_of_a_table_are_found():
     assert any("line 7: the row of line 6 again" in f for f in found)
 
 
+def rows_with_one_lead(text: str) -> list[str]:
+    """A row whose first cell starts as another row's of its table does, up to the first colon or parenthesis. docs/08 names
+    one area in a row ("Caller and clusters: ..."), so a merge that kept both sides leaves the area twice, each side's cell
+    with its own words after the lead; the two cells of `merge_artefacts_in_tables` differ then, and it sees nothing."""
+    found = []
+    for rows in _tables(text):
+        seen: dict[str, int] = {}
+        for number, cells in rows:
+            lead = cells[0].split(":")[0].split(" (")[0]
+            if lead in seen:
+                found.append(f"line {number}: the row of line {seen[lead]} again: {lead[:80]}")
+            seen.setdefault(lead, number)
+    return found
+
+
+@pytest.mark.parametrize("doc", ["docs/08-code-status.md", "docs/15-keycloak-integration.md", "docs/16-data-model.md",
+                                 "docs/21-usage-from-thanos.md"])
+def test_the_other_documents_that_merges_touch_keep_no_merge_artefact_in_a_table(doc):
+    """#942 asked for docs/08 and the cited documents as for docs/14: its two duplicated rows of docs/08 passed every test."""
+    text = (ROOT / doc).read_text()
+    found = merge_artefacts_in_tables(text) + (rows_with_one_lead(text) if doc == "docs/08-code-status.md" else [])
+    assert not found, f"{doc} keeps both sides of a merge: make each one true row\n" + "\n".join(found)
+
+
+def test_two_rows_of_one_area_are_found_when_their_other_cells_differ():
+    """What docs/08 held at 85270eb9, lines 50 to 54: `merge_artefacts_in_tables` passes it, so its pass on docs/08 meant nothing."""
+    table = ("| What | Where | Status |\n|---|---|---|\n"
+             "| Admin: `prune:confirm`, KPIs | `routers/admin.py`, `core/kpi.py`, `core/kpi_catalog.py` | Built; every KPI of docs/17 |\n"
+             "| Caller and clusters: `GET /me`, `GET /clusters`, `GET /metadata-keys` | `routers/me.py:22-91` | Built and tested |\n"
+             "| Admin: `prune:confirm`, KPIs | `routers/admin.py`, `core/kpi.py` | Built; KPIs read the database |\n"
+             "| Caller and clusters: `GET /me`, `GET /clusters`, `GET /clusters/{id}` | `routers/me.py` | Built and tested |\n"
+             "| Tiers, directory, quotas (list, suggest, CSV export) | `plugins/tiers` | Built |\n")
+    assert merge_artefacts_in_tables(table) == []
+    assert rows_with_one_lead(table) == ["line 5: the row of line 3 again: Admin", "line 6: the row of line 4 again: Caller and clusters"]
+
+
+def test_write_keeps_what_was_read_and_takes_a_changed_citation_only_by_name(copy):
+    """#942: after a merge the lock was written again, and each citation was recorded with whatever its line held. --write
+    records what is new; a recorded text that differs now stops it until the person names the line that they read."""
+    lock = copy / "docs/citations.lock.json"
+    before = lock.read_text()
+    (copy / "pkg/code.py").write_text("import os\n" + CODE)                 # every cited line now holds the line above it
+    r = run(copy, "--write")
+    assert r.returncode == 2 and "nothing was written" in r.stderr, r.stdout + r.stderr
+    assert r.stderr.count("changed since it was recorded") == 3 and "--write --accept docs/14-authorization.md:3" in r.stderr
+    assert lock.read_text() == before and run(copy, "--check").returncode == 1
+    r = subprocess.run([sys.executable, str(SCRIPT), "--write", "--accept", "docs/16-data-model.md:1", "--root", str(copy)],
+                       capture_output=True, text=True)
+    assert r.returncode == 2 and "--accept docs/16-data-model.md:1: no changed citation is there" in r.stderr
+    assert lock.read_text() == before
+    r = subprocess.run([sys.executable, str(SCRIPT), "--write", "--accept", "docs/14-authorization.md:3", "--root", str(copy)],
+                       capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert json.loads(lock.read_text())["docs/14-authorization.md|pkg/code.py|6-6"] == ["def two():"]
+    assert run(copy, "--check").returncode == 0
+
+
+def test_a_lock_that_a_merge_left_in_conflict_stops_write_with_what_to_do(copy):
+    lock = copy / "docs/citations.lock.json"
+    conflicted = "<<<<<<< ours\n" + lock.read_text() + "=======\n{}\n>>>>>>> theirs\n"
+    lock.write_text(conflicted)
+    for mode in ("--write", "--check"):
+        r = run(copy, mode)
+        assert r.returncode == 2 and "is not JSON" in r.stderr and "take either side's" in r.stderr, r.stdout + r.stderr
+    assert lock.read_text() == conflicted
+
+
 def test_a_line_of_the_documents_cites_a_range_of_a_file_once():
     """One thing, one citation: a merge that kept both sides cites the same code at the line numbers of each side."""
     by_line: dict[tuple[str, int], list] = {}
@@ -292,7 +359,8 @@ def test_docs_08_says_once_what_is_not_built_and_names_the_endpoints_the_contrac
     named = {_operation(path) for _, path in OPERATION.findall(paragraph)}
     built = named & contract
     assert named and not built, f"docs/08 calls these not wired, and the contract has them: {sorted(built)}"
-    design = {_operation(p) for doc in ("docs/01-design-and-architecture.md", "docs/02-technical-design-v2.md")
+    design = {_operation(p) for doc in ("docs/01-design-and-architecture.md", "docs/02-technical-design-v2.md",
+                                        "docs/03-usage-analysis.md")
               for p in DESIGN_PATH.findall((ROOT / doc).read_text())}
     unsaid = (design - contract) - named
     assert not unsaid, f"the design names these, the contract lacks them, and docs/08 does not say so: {sorted(unsaid)}"
