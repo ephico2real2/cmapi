@@ -1,10 +1,89 @@
 # cmapi: handover and resume
 
-**Resume here.** This top section is the current state, written on 2026-12-03 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
+**Resume here.** This top section is the current state, written on 2026-12-04 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## Resume here: 2026-12-03, 15:00Z
+## Resume here: 2026-12-04, 11:10Z
+
+The drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` (decisions 22 to 24), `workbench/cmapi/localci/` and the portal map; the coordinator checks it. It adds to the 2026-12-03 section below, which is still true for everything it says that this section does not change. Anything the drafter could not read is marked "not verified".
+
+### 1. Where it stands
+
+| Item | State |
+|---|---|
+| `main` | `06568806` (PR #943, merged 2026-12-04T11:03:20Z). Seven PRs merged since the 2026-12-03 section (`git log b8228655..origin/main --first-parent`). `REQUIRED_REVISION` is `"0018"` (`cmapi/src/cmapi/core/db/__init__.py:87`): main needs **migrations 0013 to 0018** (0018 `component_samples` and `kpi_exports`, #909) |
+| CRC | Last recorded run is 48b on `0030e34` (2026-12-01). Not verified since. Nothing built after it has run on CRC |
+| Working mode | Owner decision 23 (2026-12-03): Opus 5.5 at xhigh builds, Fable reviews. It lifts "Codex builds" of houston mayday for those streams |
+| Stories | **8 of 17 closed** (unchanged; read from `gh`: #13, #14, #17, #18, #19, #20, #21, #22 closed, #15, #16, #23 to #29 open). **None may close without the owner's approval and a proof comment** (CLAUDE.md) |
+| Open PRs | **#936** (mockup round, below), **#919** (#898; `UNKNOWN` merge state, last updated 2026-12-02), **#928** (these records) |
+| The contract | `cmapi/contract/openapi.json` on main has **112 operations**; the portal map says the mockup has no action for **80** of them (below) |
+
+### 2. Merged since the 2026-12-03 section (merge order; times are `mergedAt` from `gh`)
+
+The check rollup of each shows 11 successes and 1 skipped job.
+
+| PR | Merge commit, time | What it delivered |
+|---|---|---|
+| #929 (closes #926) | `bc4ecc5c`, 12-03 17:13Z | The `charts` job installs a PR's own images on kind: `images-pr` exports both images as an artifact `pr-images`, `charts` loads them with `kind load image-archive` and refers to them by digest. A push keeps the GHCR lookup. Unblocked #901 |
+| #909 (Part of #27; closes #147, #311, #304, #889) | `53725c25`, 12-03 18:15Z | Reports (`/reports/namespaces`, `quota-efficiency`, `unmanaged-namespaces`, `kpis`), the monthly KPI export job, `GET /admin/kpi`, `GET /requests?decidedSince=`, the portal's KPIs tab and "Recently decided" card. Migration renumbered to **0018**. #889 fixed here |
+| #939 (closes #927, #940; Part of #23) | `a0bf3758`, 12-04 06:48Z | The front-door Swagger UI check opens one tag at a time, each step under a limit from its operations. Before: every operation at once timed out at 300 s with 108 operations (CI run 47124249974) |
+| #922 (closes #150; Part of #840, #18, #19, #20) | `f4350c7c`, 12-04 07:54Z | The portal actions: Cancel, Retry, Revert, Confirm prune, Delete namespace; the event labels; the rebuilt request's card. One `data-proposed="840"` marker stays, for #915 |
+| #901 (Part of #23) | `85270eb9`, 12-04 08:48Z | ServiceAccount routes: `serviceaccounts`, `sa-grants`, `scc-grants` and `metadata` plugins, `access.yaml` allowlists, approval facts `serviceAccount`, `clusterRoles`, `roleKind`, `scc` |
+| #934 (Part of #23, #24; closes #920) | `86f46d95`, 12-04 10:09Z | The portal's Service accounts card: list, create, role and SCC grants, removals, delete, Issue token |
+| #943 (closes #942) | `06568806`, 12-04 11:03Z | One true row and one current citation where merges kept both sides (docs/08, 14, 15, 16, 21); docs/14's citations 274 before, 124 after (PR body) |
+
+### 3. What is open
+
+| Item | State |
+|---|---|
+| **#936** (mockup round, Part of #15, #25, #26, #27, #29; closes #932) | Head `999f9aa1`. CI green on the head (11 successes, 1 skipped). The PR body says 75 of 99 operations had no mockup action, and 7 have none after it, so 92 got a proposed screen; three new tabs (Clusters, Access, Admin). Fable R1 fixes are applied (commit "#936 review fixes (Fable R1)"). **It waits for the owner's approval of the screens** (the four layout questions are answered: decision 24). `gh` shows it **`DIRTY`** against main now: main has moved by seven PRs and the PR's counts (99 operations) are older than main's 112. Not verified: whether the counts and the map need a re-run after the merge of main |
+| **#919** (#898) | Not merged. Needs a review (RBAC and admission code: both reviewers). #898 stays open, sev:high |
+| Fixes in progress (Opus builders, **no PR yet**; not verified on GitHub, from the coordinator's note) | #923 (SA routes: replay permission and unmapped-cluster read rule), **#935 (security)**, #924 (apply scope), #930 (labels-only change goes through the PATCH, so `team-metadata` auto-approval never applies in the portal) |
+
+**Portal map and the contract.** `python3 -c` over `cmapi/contract/openapi.json` on origin/main (`sum(1 for p in d['paths'].values() for m in p if m in ('get','put','post','delete','patch','head','options'))`) gives **112**. `docs/diagrams/portal-architecture/README.md` line 5 says 112, and its section "Built endpoints that no mockup action calls" (line 147) says **80**. Both are the file's own words on main; the test `test_portal_map.py` holds them to the contract.
+
+### 4. Issues filed since #926 (read from `gh issue view`, 2026-12-04)
+
+| # | State | Severity | What |
+|---|---|---|---|
+| #930 | open, no work tag | medium | The Namespaces tab's labels-only change goes through the namespace PATCH, so the team-metadata auto-approval never applies in the portal |
+| #931 | open, Backlog | low | docs/03 names `POST /api/v1/analysis/recommendations/{id}:apply`; the built route is `.../namespaces/{ns}/recommendations/{rid}:apply` |
+| #932 | open (fixed in #936) | low | The portal map had no rows for the #150/#840 and #23/#24 rounds |
+| #933 | open, Backlog | low | front-door test: the Swagger UI width checks read 14 of 224 schema rows (Swagger UI virtualizes past 100) |
+| #935 | open, no work tag | medium, security | The drift read does not report Roles and RoleBindings made outside Git, which the approved admin-grant risk says it does |
+| #937 | open, Backlog | low | `front-door-test.py`: a Homebrew nginx fails `nginx -t` (`mime.types` is looked for at `prefix/conf`) |
+| #938 | open, Backlog | low | The portal check "310 Quotas at 1440 and 390 px" fails in installed Chrome 158 (screenshot protocol error), also on unchanged code |
+| #940 | **closed** 12-04T06:48Z (fixed in #939) | medium | front-door test: "Swagger UI renders the operations" counts `.opblock > 10`, which fails once Swagger UI virtualizes at 150 rows |
+| #941 | open, Backlog | low | Mockup: older accessibility patterns (tablebox not focusable, h1 to h3, empty th, focus to body after a confirmation) and the cluster-onboard sample's `propose-registry` step |
+| #942 | **closed** 12-04T11:03Z (fixed in #943) | medium | docs/08 and docs/14 on main kept both sides' rows and citations after merges |
+| #944 | open, Backlog | low | The KPI placement-accuracy says the 30-day placement backtest is not built, but `jobs/placement_backtest.py` exists (#29) |
+
+Also closed since: **#926** (12-03T17:13:46Z, by #929) and **#927** (12-04T06:48:22Z, by #939). #923 and #924 (medium, Backlog) are the fixes in progress. **The register's "must be 0" row is 10** (regenerated 2026-12-04T11:06Z): #882, #883, #891, #895, #898, #915, #917, #930, #932, #935 have no work tag. The coordinator tags them (the drafter does not change GitHub).
+
+### 5. Owner decisions 22 to 24
+
+The full text is in `workbench/cmapi/decisions/2026-12-01-owner-answers.md`.
+- **22 (2026-12-03): "Use local ci if github ci slow."** Run every job local CI can run (`localci/run-pr.sh`) and the `charts` job's static steps locally. The image jobs need images, which the Mac must not build: read their failed step from the GitHub API.
+- **23 (2026-12-03, after the account switch): "opus 5.5 xhigh to build them in one go and then use fable to review it."** Opus 5.5 at xhigh builds the portal Service accounts card (#23, #24), the mockup round for the built operations with no screen, and #927. Fable reviews each, and #922 and #929.
+- **24 (2026-12-03): the four layout questions of #936, each answered with the recommended option.** (1) Three new tabs: Clusters, Access, Admin. (2) The Quotas detail's recommendation card (Apply, Dismiss with the API's plan and evidence) replaces "Use this size". (3) Labels and annotations are read-only in the Quotas detail; the Namespaces tab is the one editor (#930 moves its labels-only change to PATCH `.../metadata`); `PUT .../quota`, `PATCH`/`PUT .../metadata` and `GET .../approval-status` stay for API clients and CI. (4) The Admin tab is shown to everyone with `clusters:read`, and each card and action is gated by its own permission. The mockup stays light-only (its contract). The mockup PR still needs its review and the owner's approval of the screens before the portal is built.
+
+### 6. Tooling lessons (`workbench/cmapi/localci/`; read from the scripts)
+
+- **`land.sh`** stops (rc 10) after Codex resolves a conflict and saves a combined diff to `resolve-<pr>.diff`. The coordinator reads it, then runs `land.sh` again. Its brief asks for **one true row** where both sides changed a row, never two copies. Cause: #901's landing kept both sides of docs rows (#942, fixed in #943).
+- **`merge-on-green.sh`** stops (exit 3) when a PR turns `DIRTY` after CI, as it already did when it was `DIRTY` before CI. It then does not merge and does not clean up.
+- **`regen-and-test.sh`** regenerates the portal's event labels (`node scripts/event-labels.mjs`) and sets the portal map's "no action for these N operations" count from the contract.
+- **`scripts/doc-citations.py --write`** no longer replaces a recorded text without `--accept DOC:LINE` (#943); an accepted place with no changed citation also stops the write.
+
+### 7. Next, in order
+
+a. Owner: approve or change the #936 screens. Then merge main into #936 (`DIRTY`) and re-run its checks.
+b. Fix #935 (security, medium) and #923; then #924 and #930. Each is a fix-defect with a failing test first.
+c. Review and land #919; then #898 closes.
+d. Tag the ten issues with no work tag.
+e. Story closes need the owner's approval, each with a proof comment. Stories whose last open PRs merged today (#23, #24 portal card) still need the CRC proof: **CRC has not run any of this** (run 49 and after).
+
+## Resume here: 2026-12-03, 15:00Z (superseded by the section above)
 
 The drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies, `workbench/decisions/2026-12-01-owner-answers.md` (decisions 13 to 22), `workbench/localci/` and `workbench/feature-push/RULES.md`. It supersedes the 2026-12-02 11:45Z section below. Every path under `workbench/` is `/Users/olasumbo/gitRepos/workbench/cmapi/`. Every number is from a PR, an issue or git; what could not be read is marked "not verified".
 

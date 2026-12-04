@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-03 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-04 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,50 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-03, 15:00Z
+## Current: 2026-12-04, 11:10Z
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies and the owner's decisions file; the coordinator checks it. Anything it could not read is marked "not verified". It adds to the 2026-12-03 section below.
+
+`main` is `06568806` (PR #943, merged 2026-12-04T11:03:20Z). **Seven PRs merged since the 2026-12-03 section.** The check rollup of each shows 11 successes and 1 skipped job. Main needs **migrations 0013 to 0018** (`REQUIRED_REVISION` is `"0018"`: `component_samples` and `kpi_exports`, #909). The contract on main has **112 operations**, 80 of them with no mockup action (`docs/diagrams/portal-architecture/README.md`, lines 5 and 147; the count of 112 re-read with `python3` over `cmapi/contract/openapi.json`). **Stories:** 8 of 17 closed, as before; none closed since; each needs the owner's approval and a proof comment. No result below ran on CRC.
+
+**Merged 2026-12-03 to 2026-12-04 (7 PRs), in merge order.**
+
+| Area | Issues | PR (merge commit, time) | Proof |
+|---|---|---|---|
+| The `charts` job installs a PR's own images on kind (`images-pr` exports `pr-images`; `kind load image-archive`; images by digest); a push keeps the GHCR lookup | #926 (closes), Part of #28 | #929 (`bc4ecc5c`, 12-03 17:13Z) | CI. Mac, offline: `ci-guard.py` 0 failures with the builder's mutants failing it; `negative-controls.py` OK. The job itself ran on the next PRs |
+| **Reports and KPIs**: `/reports/namespaces`, `quota-efficiency`, `unmanaged-namespaces`, `kpis`, the daily `kpi_export` job, `GET /admin/kpi`, `GET /requests?decidedSince=`, the portal's KPIs tab and "Recently decided" card; **migration 0018**. #889 fixed here | #27 (Part of), #147, #311, #304, #889 | #909 (`53725c25`, 12-03 18:15Z) | CI. Record `docs/reviews/2026-12-02-rep/README.md` (D1 to D11) |
+| The front-door Swagger UI checks open one tag at a time, each under a limit from its operations; the `.opblock > 10` count fixed | #927, #940 (close), Part of #23 | #939 (`a0bf3758`, 12-04 06:48Z) | CI. Before: timeouts at 300 s on PR #901's head (108 operations, CI run 47124249974). Records in `docs/reviews/2026-12-03-issue-927/` |
+| **The portal actions**: Cancel, Retry, Revert, Confirm prune, Delete namespace, the event labels, the rebuilt request's card; one `data-proposed="840"` marker stays (#915) | #150 (closes), #840, #18, #19, #20 (Part of) | #922 (`f4350c7c`, 12-04 07:54Z) | CI. Record `docs/reviews/2026-12-02-portal/README.md` |
+| **#23 ServiceAccounts**: `serviceaccounts`, `sa-grants`, `scc-grants`, `metadata` plugins; `access.yaml` allowlists; approval facts `serviceAccount`, `clusterRoles`, `roleKind`, `scc` | #23 (Part of) | #901 (`85270eb9`, 12-04 08:48Z) | CI. Service tests with fakes (PR body: "Not run on CRC or kind") |
+| **The portal's Service accounts card**: list, create, role and SCC grants, removals, delete, Issue token; the `data-proposed` markers of #23 and #24 removed | #23, #24 (Part of), #920 (closes) | #934 (`86f46d95`, 12-04 10:09Z) | CI. Screenshots in `docs/reviews/2026-12-03-portal-sa/screenshots/` |
+| One true row and one current citation where merges kept both sides (docs/08, 14, 15, 16, 21); docs/14's citations 274 before, 124 after | #942 (closes), Part of #23 | #943 (`06568806`, 12-04 11:03Z) | CI. Docs and `scripts/doc-citations.py` |
+
+**Open PRs (2026-12-04, read from `gh`).**
+
+| PR | Story or issue | State |
+|---|---|---|
+| #936 | Mockup round for #15, #25, #26, #27, #29 (closes #932) | Head `999f9aa1`; CI green. 75 of 99 operations had no mockup action, 7 have none after it, so 92 got a proposed screen; Fable R1 fixes applied. Waits for the owner's approval of the screens (decision 24 answered its four layout questions). `DIRTY` against main now; its counts (99) are older than main's 112 |
+| #919 | #898 deliverer (Closes #898) | Not merged; needs a review (RBAC and admission code) |
+| #928 | Records | This branch |
+
+**Fixes in progress, no PR yet** (Opus builders; from the coordinator's note, not verified on GitHub): #923, **#935 (security)**, #924, #930.
+
+**Issues filed #930 to #944** (read from `gh`, 2026-12-04). #934, #936, #939 and #943 are pull requests, so they are not in this table.
+
+| Severity | State | Issues |
+|---|---|---|
+| Medium | Open, no work tag | #930 (labels-only change goes through the namespace PATCH), #935 (security: the drift read misses Roles and RoleBindings made outside Git) |
+| Medium | Closed | #940 (fixed in #939), #942 (fixed in #943) |
+| Low | Open, Backlog | #931, #933, #937, #938, #941, #944 |
+| Low | Open (fixed in #936 when it merges) | #932 |
+
+Also closed: #926 (High, #929) and #927 (High, #939). Open and unchanged: #898 (High, PR #919), #923 and #924 (Medium, Backlog; fixes in progress). **The register's "must be 0" row is 10** (regenerated 2026-12-04T11:06Z): #882, #883, #891, #895, #898, #915, #917, #930, #932, #935 have no work tag.
+
+**Owner decisions 22 to 24** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`). 22: use local CI when GitHub CI is slow. 23: Opus 5.5 at xhigh builds, Fable reviews (the portal Service accounts card, the mockup round, #927; Fable also reviews #922 and #929). 24: the four #936 answers, each the recommended option: three new tabs (Clusters, Access, Admin); the recommendation card replaces "Use this size"; labels and annotations read-only in the Quotas detail (#930 moves the Namespaces tab to PATCH `.../metadata`); the Admin tab for everyone with `clusters:read`, each card gated by its own permission.
+
+**Tooling** (`workbench/cmapi/localci/`): `land.sh` stops after Codex resolves a conflict and saves `resolve-<pr>.diff` (a combined diff) for the coordinator to read; its brief asks for one true row, never both sides (the cause of #942). `merge-on-green.sh` stops when a PR turns `DIRTY` after CI. `regen-and-test.sh` regenerates the portal's event labels. `scripts/doc-citations.py --write` no longer replaces a recorded text without `--accept DOC:LINE` (#943).
+
+## Previous: 2026-12-03, 15:00Z (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies and the owner's decisions file; the coordinator checks it. Anything it could not read is marked "not verified".
 
