@@ -113,7 +113,10 @@ audit_sh, osv_audit = code_of("cmapi/audit.sh"), code_of("cmapi/audit/osv_audit.
 check('"--vulnerability-service", "osv"' in osv_audit and '"--strict"' in osv_audit and "audit/osv_audit.py" in audit_sh
       and not re.search(r"ignore-vuln|--osv-url|--dry-run|--skip-editable|PIP_AUDIT", audit_sh + osv_audit),
       "the audit asks OSV, strictly, with no ignore list")
-audit_installs = re.findall(r"^pip_install [^\n]*", audit_sh, re.M)
+# Every line of audit.sh that installs, wherever pip_install or pip stands in it (`if pip_install ... &&` too), beside the
+# function itself: its one pip install only passes the caller's arguments on.
+audit_installs = [line.strip() for line in audit_sh.splitlines() if re.search(r"\bpip_install\b|\bpip[0-9.]*\s+(?:-\S+\s+)*install\b", line)
+                  and not line.startswith("pip_install() {") and line.strip() != '"$1" -m pip install --quiet --disable-pip-version-check "${@:2}"']
 check(len([line for line in audit_installs if "--require-hashes --no-deps" in line]) == 5
       and all("--require-hashes" in line or {"--no-deps", "--no-index"} <= set(line.split()) for line in audit_installs)
       and len(re.findall(r'-r "\$root/examples/local/requirements\.txt"', audit_sh)) == 2
@@ -134,17 +137,25 @@ check(bool(venv_body) and '"$here/locked-pip.sh" "$work/$1/bin/python" ||' in ve
 # forms: a hashed lock, wheels only (pip, "Secure installs": "Hashes are required for all dependencies"), or a local package
 # with no dependencies and no index ("install your project using pip and --no-deps"). --no-index also stops a build from
 # fetching its backend, which pip's build isolation would take unhashed from the index.
+# A pip line is found by how pip is run, whatever follows it: `pip --cache-dir X install` has no "pip install" in it, and
+# uvx, pipx and `python -m venv --upgrade-deps` ("the latest version in PyPI", docs.python.org/3/library/venv.html) install
+# too. Such a line is one simple command, `<python> -m pip install ...` or `<python> -m pip check`, with the verb right after
+# pip: a second command behind && or ; would pass on the first one's flags.
 workflows = os.path.dirname(os.path.abspath(path))
+PIP_RUN = r"(?:^|[\s/\"'=(])(?:pip[x0-9.]*|easy_install|uvx?)(?=[\s\"']|$)|setup\.py(?=\s|$)|--upgrade-deps\b"
 def pip_lines(steps):
     code = "\n".join(re.sub(r"\\\n\s*", " ", s.get("run", "")) for s in steps)
     lines = [line.split("#", 1)[0].strip() for line in code.splitlines()]
-    return [line for line in lines if re.search(r"\b(?:pip[x0-9.]*|easy_install)\b(?:\s+-\S+)*\s+(?:install|check)\b|setup\.py\s", line)]
+    return [line for line in lines if re.search(PIP_RUN, line)]
 def pip_form_ok(line):
     words = set(line.split())
-    if re.search(r"://|git\+|\|\||\beasy_install\b|setup\.py|(?:^|\s)(?:-i|--index-url|--extra-index-url|-f|--find-links|"
+    if re.search(r"://|git\+|[;&|`]|\$\(|(?:^|\s)(?:-i|--index-url|--extra-index-url|-f|--find-links|"
                  r"--trusted-host|--no-require-hashes|-U|--upgrade|--pre|-c|--constraint)(?:[=\s]|$)", line):
         return False
-    if re.search(r"\bpip check$", line):
+    command = re.fullmatch(r"\S+ -m pip (check|install \S.*)", line)
+    if not command:
+        return False
+    if command[1] == "check":
         return True
     return ({"--require-hashes", "--no-deps", "--only-binary", ":all:", "-r"} <= words
             or ({"--no-deps", "--no-index"} <= words and "-r" not in words and "--requirement" not in words))
@@ -198,6 +209,18 @@ check("(cd .. && compile examples/local/requirements.in -c cmapi/requirements.tx
       and re.search(r"^uv_version=\d+\.\d+\.\d+$", lock_sh, re.M) and '[[ $(uv --version | cut -d\' \' -f2) == "$uv_version" ]] ||' in lock_sh
       and 'export UV_EXCLUDE_NEWER="${UV_EXCLUDE_NEWER:-14 days}"' in lock_sh,
       "cmapi/lock.sh writes the reference code's lock after the image's and constrained by it, with its one uv and the 14-day cooldown")
+# lock.sh's uv writes every hash the installs trust, so it is installed by hash itself: cmapi/lock-uv.txt pins lock.sh's
+# version with PyPI's SHA-256 of each of its files, and lock.sh names that install, never `pip install uv==...`.
+uv_lock, uv_pin = text_of("cmapi/lock-uv.txt"), re.search(r"^uv_version=(\S+)$", lock_sh, re.M)
+check(bool(uv_pin) and pins("cmapi/lock-uv.txt") == {"uv": uv_pin[1]} and len(re.findall(r"--hash=sha256:[0-9a-f]{64}", uv_lock)) >= 2
+      and lock_sh.count("pip install --require-hashes --no-deps --only-binary :all: -r cmapi/lock-uv.txt") == 1
+      and not re.search(r"pip install (?!--require-hashes --no-deps --only-binary :all: -r cmapi/lock-uv\.txt)", lock_sh),
+      "cmapi/lock.sh's uv is installed by hash: cmapi/lock-uv.txt pins lock.sh's uv version with its SHA-256s, and lock.sh names no other install")
+# examples/local/run.sh (#961): its venv takes the lock by hash with nothing resolved, then pip check, and no other pip. Not
+# wheels only: an Intel Mac has no wheel of cryptography (INSTALL.md 4.1).
+run_pips = [line.strip() for line in code_of("examples/local/run.sh").splitlines() if re.search(PIP_RUN, line)]
+check(run_pips == ['"$STACK/venv/bin/pip" install -q --require-hashes --no-deps -r "$HERE/requirements.txt"', '"$STACK/venv/bin/pip" check'],
+      f"examples/local/run.sh installs the reference code's lock by hash with no dependencies resolved, then pip check, and no other pip: {run_pips}")
 # The image: exactly two installs. The lock by hash, wheels only, nothing resolved; then cmapi itself with the lock's build
 # backend and no index. Any other pip install line fails here. An index or a host needs no check: with --require-hashes pip
 # installs only the files whose SHA-256 the lock holds, wherever they come from (pip, "Secure installs").

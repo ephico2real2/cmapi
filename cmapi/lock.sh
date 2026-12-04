@@ -23,10 +23,13 @@ here=$(cd "$(dirname "$0")" && pwd)
 cd "$here"
 # One uv writes every lock, so a relock changes only what its pins change: 0.13.7, on PyPI 2026-11-03, wrote them all. A newer
 # uv must be at least 14 days old too (the owner's rule), and moves here in a change of its own that relocks (#961).
+# uv writes every hash that the installs then trust, so it is installed by hash itself: cmapi/lock-uv.txt holds PyPI's SHA-256
+# of each file of this version. lock.sh reads only the version that the uv on PATH reports; it cannot check that binary.
 uv_version=0.13.7
-command -v uv >/dev/null || { echo "lock.sh: uv is not installed (pip install 'uv==$uv_version')" >&2; exit 2; }
+uv_install="python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/lock-uv.txt"
+command -v uv >/dev/null || { echo "lock.sh: uv is not installed; in a virtual environment: $uv_install" >&2; exit 2; }
 [[ $(uv --version | cut -d' ' -f2) == "$uv_version" ]] ||
-  { echo "lock.sh: needs uv $uv_version, found $(uv --version) (pip install 'uv==$uv_version')" >&2; exit 2; }
+  { echo "lock.sh: needs uv $uv_version, found $(uv --version); in a virtual environment: $uv_install" >&2; exit 2; }
 export UV_EXCLUDE_NEWER="${UV_EXCLUDE_NEWER:-14 days}"
 compile() {
   uv pip compile --quiet --universal --python-version 3.12 --generate-hashes --custom-compile-command "cmapi/lock.sh" "$@"

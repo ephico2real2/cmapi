@@ -12,6 +12,7 @@ CI, REPORT = ".github/workflows/ci.yml", ".github/workflows/api-contract-report.
 LOCK = "python -m pip install --require-hashes --no-deps --only-binary :all: -r "
 EDITABLE = "python -m pip install --no-deps --no-build-isolation --no-index -e cmapi"
 EX_LOCK = "examples/local/requirements.txt"
+SDK_WHEEL = '-m pip install --no-deps --no-index "$RUNNER_TEMP"/wheels/cmapi_sdk-*.whl'
 MANIFESTS_END = LOCK + "cmapi/requirements.txt\n      - name: Shellcheck"    # the manifests job's Tools step ends here
 
 
@@ -71,6 +72,18 @@ MUTANTS = [
     ("no index but a find-links URL", CI,
      MANIFESTS_END, added("          python -m pip install --no-deps --no-index -f https://example.org/simple requests"),
      "ci.yml: every pip command"),
+    ("an install with an option and its value before the verb", CI,
+     MANIFESTS_END, added('          python -m pip --cache-dir "$RUNNER_TEMP/c" install requests==2.32.3'),
+     "ci.yml: every pip command"),
+    ("a second install behind && on a hashed line (charts)", CI,
+     LOCK + '"$RUNNER_TEMP/pyyaml.txt"', LOCK + '"$RUNNER_TEMP/pyyaml.txt" && python -m pip install requests==2.32.3',
+     "ci.yml: every pip command"),
+    ("a second install behind ; on a line with no dependencies and no index (sdk)", CI,
+     SDK_WHEEL, SDK_WHEEL + "; python -m pip install requests==2.32.3", "ci.yml: every pip command"),
+    ("python -m venv --upgrade-deps, which takes the latest pip from PyPI", CI,
+     MANIFESTS_END, added('          python -m venv --upgrade-deps "$RUNNER_TEMP/v"'), "ci.yml: every pip command"),
+    ("uvx, which resolves", CI,
+     MANIFESTS_END, added("          uvx ruff --version"), "ci.yml: every pip command"),
     ("the report installs cmapi unlocked (#961)", REPORT,
      LOCK + '"$CMAPI_SRC/cmapi/requirements.txt"\n          python -m pip install --no-deps --no-build-isolation --no-index "$CMAPI_SRC/cmapi"',
      'python -m pip install "$CMAPI_SRC/cmapi"', "api-contract-report.yml: every pip command"),
@@ -103,6 +116,20 @@ MUTANTS = [
     ("the audit installs the reference code's set unhashed", "cmapi/audit.sh",
      'pip_install "$examples" --require-hashes --no-deps --only-binary "$binary" -r',
      'pip_install "$examples" -r', "audit.sh installs every set by hash"),
+    ("the audit installs cmapi by resolving it, on its `if pip_install` line", "cmapi/audit.sh",
+     'if pip_install "$image" --no-deps --no-build-isolation --no-index "$work/cmapi" &&',
+     'if pip_install "$image" "$work/cmapi[test]" &&', "audit.sh installs every set by hash"),
+    ("the audit runs one more install, with pip itself", "cmapi/audit.sh",
+     '"$image" -m pip uninstall --quiet --yes cmapi',
+     '"$image" -m pip install --quiet requests\n"$image" -m pip uninstall --quiet --yes cmapi', "audit.sh installs every set by hash"),
+    ("run.sh installs the direct pins and a floating name", "examples/local/run.sh",
+     'install -q --require-hashes --no-deps -r "$HERE/requirements.txt"', 'install -q -r "$HERE/requirements.in" requests',
+     "examples/local/run.sh installs"),
+    ("lock.sh names an unhashed install of uv", "cmapi/lock.sh",
+     'uv_install="python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/lock-uv.txt"',
+     "uv_install=\"pip install 'uv==$uv_version'\"", "cmapi/lock.sh's uv is installed by hash"),
+    ("uv's hashed entry pins another version than lock.sh's", "cmapi/lock-uv.txt",
+     "uv==0.13.7 \\", "uv==0.13.13 \\", "cmapi/lock.sh's uv is installed by hash"),
 ]
 
 
@@ -132,7 +159,7 @@ def main():
             dest = os.path.join(tree, rel)
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             os.symlink(os.path.join(ROOT, rel), dest)
-        for rel in {m[1] for m in MUTANTS} | {"deploy/tests/ci-guard.py", "examples/local/requirements.in"}:
+        for rel in {m[1] for m in MUTANTS} | {"deploy/tests/ci-guard.py", "examples/local/requirements.in", "cmapi/lock-uv.txt"}:
             if not os.path.lexists(os.path.join(tree, rel)):    # a file not committed yet: the working tree's
                 os.symlink(os.path.join(ROOT, rel), os.path.join(tree, rel))
         rc, fails = guard(tree)

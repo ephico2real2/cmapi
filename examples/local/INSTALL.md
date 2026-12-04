@@ -151,9 +151,11 @@ The Python Packaging User Guide says the same, unpinned: "Ensure pip is up to da
 `requirements.txt` is a hashed lock (#961): every package, its dependencies included, at one version with the SHA-256 of
 each of its files, so pip installs exactly those files and resolves nothing. Each package that the image also ships is at the
 image's version. `cmapi/lock.sh` writes it from `requirements.in`, which holds the direct pins, FastAPI and Starlette among
-them (#651); the files are the list, so this page names no version. On an Intel Mac pip builds cryptography from its
-locked source archive, as PyPI has no Intel macOS wheel of it; that build needs Rust and OpenSSL ("Building cryptography on
-macOS", https://cryptography.io/en/latest/installation/). The cmapi modules themselves are not installed. They are imported from `../src` with `PYTHONPATH=../src:.`
+them (#651); the files are the list, so this page names no version. Where PyPI has no wheel, pip builds the package from
+its locked source archive: cryptography on an Intel Mac, which needs Rust and OpenSSL ("Building cryptography on macOS",
+https://cryptography.io/en/latest/installation/), and PyYAML 6.0.2 on Python 3.14. pip installs that build's own tools
+(maturin, cffi and setuptools; setuptools, wheel and Cython) from PyPI unpinned and without hashes, so only a Python 3.11
+to 3.13 on an Apple silicon Mac or Linux installs every file by hash. The cmapi modules themselves are not installed. They are imported from `../src` with `PYTHONPATH=../src:.`
 
 ### 4.2 Keycloak
 
