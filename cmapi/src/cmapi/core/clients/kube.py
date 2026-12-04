@@ -55,8 +55,8 @@ RESOURCES = {
 
 # The kinds that the access cache of the live reads lists and watches (core/clients/access.py, story #15), and nothing else:
 # kind -> (api path for the cluster-wide list, namespaced?). Apart from RESOURCES on purpose. RESOURCES is also the set of kinds
-# that a delivery may write or delete (core/sync.py, `_outside`) and that read_plan gets one object of (jobs/watch_sync.py,
-# `_live`); a kind here is only ever listed and watched by the reader, so adding one changes neither.
+# that read_plan gets one object of (jobs/watch_sync.py, `_live`), and holds the paths of the kinds a delivery writes, which
+# are WRITTEN_KINDS (core/render/manifests.py, #924); a kind here is only ever listed and watched by the reader.
 LISTED_RESOURCES = {
     "Role": ("/apis/rbac.authorization.k8s.io/v1/roles", True),
     "ClusterRole": ("/apis/rbac.authorization.k8s.io/v1/clusterroles", False),

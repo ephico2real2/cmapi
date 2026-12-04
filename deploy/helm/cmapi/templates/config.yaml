@@ -1,6 +1,7 @@
 {{/*
-One ConfigMap holds the instance's files: instance.yaml, clusters.yaml, integrations.yaml and
-capacity.yaml rendered from values; the policy files from the chart's config/ unless the site
+One ConfigMap holds the instance's files: instance.yaml, clusters.yaml, integrations.yaml,
+capacity.yaml and access.yaml rendered from values (access.yaml from the values the deliverer's bind
+and admission policy read too, never from configFiles, #898); the policy files from the chart's config/ unless the site
 overrides one in configFiles. metadata-keys.yaml can also come from the structured value metadata,
 which values.schema.json checks before anything renders (#335). Mounted read-only at /etc/cmapi/config.
 */}}
@@ -68,6 +69,10 @@ data:
 {{- with .Values.capacity.countTaints }}
     countTaints: {{ toJson . }}
 {{- end }}
+  access.yaml: |
+    clusterRoles: {{ toJson .Values.access.clusterRoles }}
+    sccs: {{ toJson .Values.access.sccs }}
+    environments: {{ toJson (.Values.access.environments | default dict) }}
 {{- range $name := list "approval-rules.yaml" "authz-roles.yaml" "tiers.yaml" "expiration.yaml" "metadata-keys.yaml" }}
   {{ $name }}: |
 {{- $override := index $.Values.configFiles $name }}

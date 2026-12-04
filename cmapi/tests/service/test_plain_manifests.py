@@ -375,6 +375,30 @@ def test_crc_deliverer_is_the_charts(tmp_path):
     assert all(p.replace("*", ".*") in vap["validations"][1]["expression"] for p in reserved), "the instance's reserved names are refused at admission too"
 
 
+def test_crc_deliverer_binds_what_crc_access_allows(tmp_path):
+    """#898: CRC's access.yaml is the chart's, rendered from the same values as the deliverer's names, and the plain deliverer
+    may bind exactly its ClusterRoles and the ClusterRoles of its SCCs, besides the token issuer and Roles, and its policy
+    admits the same names. A change to one without the others fails here (and test_crc_deliverer_is_the_charts)."""
+    if shutil.which("helm") is None:
+        pytest.skip("helm")
+    access = yaml.safe_load(config_file("crc", "access.yaml"))
+    r = subprocess.run(["helm", "template", "cmapi", str(CHART), "-n", "cmapi", "-f", str(ROOT / "deploy/environments/crc.yaml"),
+                        "--set", "cmapi.digest=sha256:" + "a" * 64, "--set", "cmapi_portal.digest=sha256:" + "b" * 64,
+                        "--set", "trustedCA.certificates=x"], capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr
+    rendered = charts([d for d in yaml.safe_load_all(r.stdout) if d], "ConfigMap", "cmapi-config")["data"]["access.yaml"]
+    assert access == yaml.safe_load(rendered)
+    assert access["environments"] == {}, "an environment's lists widen the deliverer too; this test reads the top lists only"
+    names = sorted(access["clusterRoles"]) + ["system:openshift:scc:" + s for s in sorted(access["sccs"])]
+    rules = crc("ClusterRole", "cmapi-deliverer")["rules"]
+    bind = [r for r in rules if "bind" in r["verbs"]]
+    assert [r["resourceNames"] for r in bind if r["resources"] == ["clusterroles"]] == [["cmapi-issuer", "cmapi-token-issuer"], names]
+    assert [r for r in bind if r["resources"] != ["clusterroles"]] == [
+        {"apiGroups": ["rbac.authorization.k8s.io"], "resources": ["roles"], "verbs": ["bind"]}]
+    variables = {v["name"]: v["expression"] for v in crc("ValidatingAdmissionPolicy", "cmapi-deliverer-managed-only")["spec"]["variables"]}
+    assert json.loads(variables["grantableClusterRoles"]) == names
+
+
 def test_crc_only_the_worker_holds_a_write():
     """The api's account gets nothing new: the one binding of the deliverer's ClusterRole names the worker."""
     subjects = [s for d in crc_docs() if d["kind"] in ("ClusterRoleBinding", "RoleBinding") for s in d["subjects"]]

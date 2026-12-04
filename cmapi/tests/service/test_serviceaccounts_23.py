@@ -337,6 +337,19 @@ def test_the_allowlists_follow_access_yaml():
             AccessSettings.parse(raw, {"rnd", "dev"})
 
 
+def test_access_yaml_may_not_name_cmapis_own_clusterroles():
+    """cmapi's own ClusterRoles are bound to cmapi's ServiceAccounts alone (#919's review): cmapi-issuer in a team's namespace
+    would let its ServiceAccount create any ServiceAccount's token there, outside the issuer's admission policy. The chart
+    refuses the same names at render (test_review_g_chart.py)."""
+    names = ("cmapi-deliverer", "cmapi-issuer", "cmapi-reader", "cmapi-token-issuer")
+    for name in names:
+        for raw in ({"clusterRoles": ["view", name]}, {"environments": {"dev": {"clusterRoles": [name]}}}):
+            with pytest.raises(ValueError, match=f"{name} is cmapi's own ClusterRole"):
+                AccessSettings.parse(raw, {"rnd", "dev"})
+    from cmapi.core.access import RESERVED_CLUSTER_ROLES
+    assert RESERVED_CLUSTER_ROLES == names
+
+
 def test_the_unsafe_rules_are_the_ones_that_reach_beyond_the_namespace():
     assert unsafe_rules(EDIT) == [] and unsafe_rules(VIEW) == []
     assert unsafe_rules(ADMIN) == ["it may create/delete/patch/update rolebindings/roles"]
@@ -768,7 +781,7 @@ def test_a_role_in_the_folder_is_not_applied_or_pruned():
     from cmapi.core.sync import ApplyRefused, _outside, scoped_documents
     doc = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
            "metadata": {"name": "read-only", "namespace": "dev"}, "rules": []}
-    with pytest.raises(ApplyRefused, match="no API path for Role"):
+    with pytest.raises(ApplyRefused, match="Role/read-only: kind-not-written"):
         scoped_documents({"role.yaml": yaml.safe_dump(doc)}, "dev")
     assert "no API path for Role" in _outside("dev", "Role", "dev", "read-only")            # the prune asks the same question
     assert _outside("dev", "RoleBinding", "dev", "reader") is None
