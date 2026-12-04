@@ -325,7 +325,12 @@ export function Hint({ id, children }: { id?: string; children: ReactNode }) {
 
 // A blank column heading stays blank on screen, as in the mockup; blank names it for a screen reader. busy marks rows that are
 // the last answer's, kept on screen while the next answer loads (WAI-ARIA 1.2 aria-busy: the element is being updated).
-export function DataTable<T>({ label, cols, rows, cells, selected, blank = "Action", busy = false }: { label: string; cols: string[]; rows: T[]; cells: (row: T) => ReactNode[]; selected?: (row: T) => boolean; blank?: string; busy?: boolean }) {
+/**
+ * `rowKey` names a row by what it shows. A table whose rows hold controls with state or focus of their own (a menu) passes
+ * it, so that a control stays with its row when the list is read again and another row takes that place: without it a row
+ * is its position, and the menu that had focus becomes the next request's.
+ */
+export function DataTable<T>({ label, cols, rows, cells, selected, rowKey, blank = "Action", busy = false }: { label: string; cols: string[]; rows: T[]; cells: (row: T) => ReactNode[]; selected?: (row: T) => boolean; rowKey?: (row: T) => string; blank?: string; busy?: boolean }) {
   return (
     <InnerScrollContainer>
       <Table aria-label={label} aria-busy={busy || undefined} variant="compact" gridBreakPoint="grid-md">
@@ -334,7 +339,7 @@ export function DataTable<T>({ label, cols, rows, cells, selected, blank = "Acti
         </Thead>
         <Tbody>
           {rows.map((row, r) => (
-            <Tr key={r} isRowSelected={selected?.(row)}>
+            <Tr key={rowKey ? rowKey(row) : r} isRowSelected={selected?.(row)}>
               {cells(row).map((cell, c) => <Td key={c} dataLabel={cols[c] || undefined}>{cell}</Td>)}
             </Tr>
           ))}

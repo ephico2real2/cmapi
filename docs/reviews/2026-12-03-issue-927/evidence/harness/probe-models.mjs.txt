@@ -1,0 +1,29 @@
+// build-927/probe-models.mjs <docs origin>: what Swagger UI renders of the operations and the Schemas section at 390 px with the page at the top,
+// and after scrolling to the section (measurement only, never committed).
+import { createRequire } from "node:module";
+const require = createRequire("/Users/olasumbo/gitRepos/workbench/cmapi/wt-927/cmapi-portal-ui/package.json");
+const { chromium } = require("playwright");
+const origin = process.argv[2];
+const browser = await chromium.launch();
+const p = await (await browser.newContext({ viewport: { width: 390, height: 900 } })).newPage();
+await p.goto(`${origin}/docs`);
+await p.locator(".opblock").first().waitFor();
+await p.locator("section.models").waitFor();
+const read = () => p.evaluate(() => {
+  const models = document.querySelector("section.models");
+  const scroll = models.querySelector(".models-scroll");
+  return {
+    virtualized: models.classList.contains("models--virtualized"),
+    items: models.querySelectorAll(".models-virtual-item").length,
+    containers: models.querySelectorAll(".model-container").length,
+    scrollBox: scroll ? { overflowY: getComputedStyle(scroll).overflowY, height: scroll.clientHeight, scrollHeight: scroll.scrollHeight } : null,
+    operations: { listed: document.querySelectorAll(".opblock").length, virtualized: !!document.querySelector(".operations-virtual"),
+      tags: document.querySelectorAll("h3.opblock-tag").length },
+    page: { scrollWidth: document.documentElement.scrollWidth, clientWidth: document.documentElement.clientWidth },
+  };
+});
+console.log("at the top:", JSON.stringify(await read()));
+await p.locator("section.models").scrollIntoViewIfNeeded();
+await p.waitForTimeout(1000);
+console.log("scrolled to the section:", JSON.stringify(await read()));
+await browser.close();

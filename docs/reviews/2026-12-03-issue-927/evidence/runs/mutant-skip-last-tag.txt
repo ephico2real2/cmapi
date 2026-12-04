@@ -1,0 +1,121 @@
+== mutant-skip-last-tag: test=test-mutant contract=main (99 operations) mutant=skip-last-tag
+== start 2026-12-04T00:03:11Z load { 10.78 10.29 10.74 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.8 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.5 s of 60 s)
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: the Extensions tables show each x- field of the contract, whole; not shown: ["x-cmapi-plugin \"tiers\"","x-cmapi-plugin \"tiers\"","x-cmapi-plugin \"tiers\"","x-codeSamples [{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers -H \\\"Authorization: Bearer $TOKEN\\\"\"}]","x-codeSamples [{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers/small -H \\\"Authorization: Bearer $TOKEN\\\"\"}]"]; not in the contract: []
++ actual - expected
+... Skipped lines
+
+  [
+    'x-cmapi-media-type "text/csv"',
+    'x-cmapi-permission "admin:reload"',
+    'x-cmapi-permission "adoption:write"',
+    'x-cmapi-permission "approvals:pause"',
+...
+    'x-cmapi-permission "objects:read"',
+-   'x-cmapi-permission "objects:read"',
+-   'x-cmapi-permission "objects:read"',
+-   'x-cmapi-permission "objects:read"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+...
+    'x-cmapi-plugin "sync"',
+-   'x-cmapi-plugin "tiers"',
+-   'x-cmapi-plugin "tiers"',
+-   'x-cmapi-plugin "tiers"',
+    'x-cmapi-rate-limit "export"',
+    'x-cmapi-rate-limit "place"',
+    'x-cmapi-rate-limit "read"',
+    'x-cmapi-rate-limit "read"',
+    'x-cmapi-rate-limit "read"',
+...
+    'x-cmapi-rate-limit "read"',
+-   'x-cmapi-rate-limit "read"',
+-   'x-cmapi-rate-limit "read"',
+-   'x-cmapi-rate-limit "read"',
+    'x-cmapi-rate-limit "suggest"',
+    'x-cmapi-rate-limit "write"',
+    'x-cmapi-rate-limit "write"',
+    'x-cmapi-rate-limit "write"',
+    'x-cmapi-rate-limit "write"',
+...
+    'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/requests/req-20261105-0001/events -H \\"Authorization: Bearer $TOKEN\\""}]',
+-   'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers -H \\"Authorization: Bearer $TOKEN\\""}]',
+-   'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers/small -H \\"Authorization: Bearer $TOKEN\\""}]',
+-   'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers/small/namespaces -H \\"Authorization: Bearer $TOKEN\\""}]',
+    'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/version"}]',
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"annotations\\": {\\"runbook.ephico2real.com/url\\": \\"https://wiki.ephico2real.com/payments/runbook\\"}, \\"justification\\": \\"A smaller size after the load test, with the metadata tidied\\", \\"labels\\": {\\"cmapi.net/cost-center\\": null}, \\"tier\\": \\"medium\\"}'"}]`,
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/limitrange -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"justification\\": \\"Batch jobs need 4 cores\\", \\"limitRange\\": {\\"container\\": {\\"max\\": {\\"cpu\\": \\"4\\"}}}}'"}]`,
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/metadata -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"justification\\": \\"Name the component\\", \\"labels\\": {\\"app.ephico2real.com/component\\": \\"api\\"}}'"}]`,
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/quota -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"hard\\": {\\"pods\\": \\"220\\"}, \\"justification\\": \\"More pods for the load test\\"}'"}]`,
+...
+    'x-plugin-version "0.2.0"',
+-   'x-plugin-version "0.2.0"',
+-   'x-plugin-version "0.2.0"',
+-   'x-plugin-version "0.2.0"'
+  ]
+
+  FAIL Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: the Extensions tables show each x- field of the contract, whole; not shown: ["x-cmapi-plugin \"tiers\"","x-cmapi-plugin \"tiers\"","x-cmapi-plugin \"tiers\"","x-codeSamples [{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers -H \\\"Authorization: Bearer $TOKEN\\\"\"}]","x-codeSamples [{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers/small -H \\\"Authorization: Bearer $TOKEN\\\"\"}]"]; not in the contract: []
++ actual - expected
+... Skipped lines
+
+  [
+    'x-cmapi-media-type "text/csv"',
+    'x-cmapi-permission "admin:reload"',
+    'x-cmapi-permission "adoption:write"',
+    'x-cmapi-permission "approvals:pause"',
+...
+    'x-cmapi-permission "objects:read"',
+-   'x-cmapi-permission "objects:read"',
+-   'x-cmapi-permission "objects:read"',
+-   'x-cmapi-permission "objects:read"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+    'x-cmapi-permission "operations:run"',
+...
+    'x-cmapi-plugin "sync"',
+-   'x-cmapi-plugin "tiers"',
+-   'x-cmapi-plugin "tiers"',
+-   'x-cmapi-plugin "tiers"',
+    'x-cmapi-rate-limit "export"',
+    'x-cmapi-rate-limit "place"',
+    'x-cmapi-rate-limit "read"',
+    'x-cmapi-rate-limit "read"',
+    'x-cmapi-rate-limit "read"',
+...
+    'x-cmapi-rate-limit "read"',
+-   'x-cmapi-rate-limit "read"',
+-   'x-cmapi-rate-limit "read"',
+-   'x-cmapi-rate-limit "read"',
+    'x-cmapi-rate-limit "suggest"',
+    'x-cmapi-rate-limit "write"',
+    'x-cmapi-rate-limit "write"',
+    'x-cmapi-rate-limit "write"',
+    'x-cmapi-rate-limit "write"',
+...
+    'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/requests/req-20261105-0001/events -H \\"Authorization: Bearer $TOKEN\\""}]',
+-   'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers -H \\"Authorization: Bearer $TOKEN\\""}]',
+-   'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers/small -H \\"Authorization: Bearer $TOKEN\\""}]',
+-   'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/tiers/small/namespaces -H \\"Authorization: Bearer $TOKEN\\""}]',
+    'x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/version"}]',
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"annotations\\": {\\"runbook.ephico2real.com/url\\": \\"https://wiki.ephico2real.com/payments/runbook\\"}, \\"justification\\": \\"A smaller size after the load test, with the metadata tidied\\", \\"labels\\": {\\"cmapi.net/cost-center\\": null}, \\"tier\\": \\"medium\\"}'"}]`,
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/limitrange -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"justification\\": \\"Batch jobs need 4 cores\\", \\"limitRange\\": {\\"container\\": {\\"max\\": {\\"cpu\\": \\"4\\"}}}}'"}]`,
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/metadata -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"justification\\": \\"Name the component\\", \\"labels\\": {\\"app.ephico2real.com/component\\": \\"api\\"}}'"}]`,
+    `x-codeSamples [{"label":"curl","lang":"Shell","source":"curl -X PATCH https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/quota -H \\"Authorization: Bearer $TOKEN\\" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: \\"3f9a1c0b7e2d4a68\\"' -H 'Content-Type: application/json' -d '{\\"hard\\": {\\"pods\\": \\"220\\"}, \\"justification\\": \\"More pods for the load test\\"}'"}]`,
+...
+    'x-plugin-version "0.2.0"',
+-   'x-plugin-version "0.2.0"',
+-   'x-plugin-version "0.2.0"',
+-   'x-plugin-version "0.2.0"'
+  ]
+
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.1 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 2
+== exit 1 after 694 s; end 2026-12-04T00:14:45Z load { 10.13 10.19 10.52 }

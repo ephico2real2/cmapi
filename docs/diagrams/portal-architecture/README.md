@@ -2,7 +2,7 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`; rows 65 to 77, the Service accounts card of stories #23 and #24, were read from it at the commit of the pull request that builds the card. The list of built endpoints is `cmapi/contract/openapi.json`, which has 108 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`; rows 65 to 77, the Service accounts card of stories #23 and #24, were read from it at the commit of the pull request that builds the card. The list of built endpoints is `cmapi/contract/openapi.json`, which has 112 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
 The map is held to the contract by a test. The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
@@ -144,7 +144,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 76 operations of `openapi.json`:
+The mockup has no action for these 80 operations of `openapi.json`:
 
 - `GET /api/v1/me`, `GET /api/v1/version`, `GET /api/v1/clusters`
 - `POST /api/v1/clusters/{id}:probe`: recheck a held cluster import (#397); the mockup has no probe action
@@ -169,6 +169,7 @@ The mockup has no action for these 76 operations of `openapi.json`:
 - `GET /api/v1/clusters/{cluster_id}/users`, `GET /api/v1/clusters/{cluster_id}/users/{name}`, `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings`, `GET /api/v1/clusters/{cluster_id}/groups`, `GET /api/v1/clusters/{cluster_id}/groups/{name}` and `GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings`: the live identity reads of story #15
 - `GET /api/v1/clusters/{cluster_id}/sync` and `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`: a cluster's Argo CD sync and a namespace's drift from Git (story #15). The mockup has no screen for these reads yet; a screen needs an approved mockup first
 - `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc`, and `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`, `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`: story #23. The Service accounts card (rows 65 to 77) reads one call for the namespace, each row with its grants and SCC grants (D1), so it needs none of the reads of one ServiceAccount; the approved mockup has no screen for a ServiceAccount's labels and annotations
+- `GET /api/v1/reports/namespaces`, `GET /api/v1/reports/quota-efficiency`, `GET /api/v1/reports/unmanaged-namespaces` and `GET /api/v1/reports/kpis`: story #27's reports and the monthly KPI export. The mockup has no Reports view, so no portal screen calls them yet; a screen needs an approved mockup first
 - `GET /api/v1/policies`: story #26, the policy bundle per cluster; the mockup's Policies tab reads the results and rejections lists, and has no bundle view yet
 - `GET /api/v1/tiers/{tier}` and `GET /api/v1/tiers/{tier}/namespaces`: story #26, one tier and the namespaces it renders; the mockup has no tier detail
 - `POST /api/v1/clusters/{cluster_id}/adoption:scan`: story #26, a scan of a cluster's candidates; the mockup adopts one namespace at a time

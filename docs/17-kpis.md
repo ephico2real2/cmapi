@@ -8,7 +8,7 @@ The owner asked for this review on 2026-11-13: "we need to let OB1 take over the
 
 | Status | Meaning |
 |---|---|
-| `live` | `GET /api/v1/admin/kpi` computes the value from the database, and a test of the service suite holds it. No value is measured on a cluster yet |
+| `live` | `GET /api/v1/admin/kpi` computes the value from the database or the watch caches, and a test of the service suite holds it. No value is measured on a cluster yet |
 | `built` | The code feeds the metric or the figure, and no code computes the KPI from it. The KPI is a query on Prometheus, which is not proven on a cluster |
 | `designed` | No code feeds the source |
 
@@ -22,22 +22,22 @@ Each KPI is measured for one instance. A ratio is a number from 0 to 1. A value 
 |---|---|---|---|---|---|---|---|
 | `lead-time-auto-p90` | Lead time, auto-approved (p90) | How long does a team wait for a change that needs no person? The platform team acts when it grows | 90th percentile of `finished_at - created_at`, for `synced` requests that a policy approved | Database, `change_requests`. Also `cmapi_change_lead_time_seconds{plugin, action, approval="auto"}` | Under 10 min | None | `live` |
 | `lead-time-approved-p90` | Lead time, with approval (p90) | How long does a team wait for a change that people approve? The platform team and the approvers act | The same, for `synced` requests that people approved | Database, `change_requests`. Also the same metric with `approval="human"` | Under 1 business day | None | `live` |
-| `approval-turnaround-p50` | Approval turnaround (p50) | How long does a request wait for its approvers? The approving groups act | Median of `approved_at - created_at`, for requests that people approved | Database, `change_requests`. Also `cmapi_approval_wait_seconds{rule}` | 4 h | `CmapiApprovalBacklog`, designed | `live` |
+| `approval-turnaround-p50` | Approval turnaround (p50) | How long does a request wait for its approvers? The approving groups act | Median of the time from `created_at` to the request's `approved` event, for requests that people approved (#889: `approved_at` moves on a `:retry`) | Database, `change_requests`. Also `cmapi_approval_wait_seconds{rule}` | 4 h | `CmapiApprovalBacklog`, designed | `live` |
 | `approval-turnaround-p90` | Approval turnaround (p90) | The same question, for the slow requests | 90th percentile of the same | The same | 24 h | The same | `live` |
 | `auto-approval-rate` | Auto-approval rate | Do the auto-approval policies do their work? The platform team reviews the guards that stop them | Requests that a policy approved, divided by requests that matched a policy (approved, or stopped by a guard) | Database, `change_requests.requirement` (`auto`, `autoFallback`). Also `cmapi_auto_approvals_total{policy, environment}` and `cmapi_auto_approval_fallbacks_total{guard}` | Tracked, no target | `CmapiAutoApprovalPaused`, shipped | `live` |
-| `change-failure-rate` | Change failure rate | How many changes go wrong after approval? The platform team acts | Requests in `failed`, `sync_failed` or `reverted`, divided by requests with `merged_at` | Database, `change_requests`. Also `cmapi_change_requests_total{plugin, action, environment, status}` | Under 5% | `CmapiSyncStuck`, shipped | `live` |
+| `change-failure-rate` | Change failure rate | How many changes go wrong after approval? The platform team acts | Requests in `failed`, `sync_failed` or `reverted`, divided by requests with `merged_at`. A request that failed before any merge counts too, so it is not a share of the merges | Database, `change_requests`. Also `cmapi_change_requests_total{plugin, action, environment, status}` | Under 5% | `CmapiSyncStuck`, shipped | `live` |
 | `api-availability` | API availability (30 d) | Can callers use the API? The platform team acts on an error budget | 1 minus the requests with status 5xx, divided by all requests with a status other than 4xx | `cmapi_http_requests_total{method, route, status}` | 99.5% in a month | `CmapiHighErrorRate`, shipped | `built` |
 | `system-headroom` | System headroom (p95, 7 d) | Does each cmapi component have room? The platform team raises a limit | Memory used divided by its limit, and CPU used divided by its limit, for each component | `cmapi_process_memory_bytes`, `cmapi_process_memory_limit_bytes`, `cmapi_process_cpu_usage_seconds_total`, `cmapi_process_cpu_limit_cores`, label `component` | Under 80% for each component | `CmapiMemoryNearLimit`, shipped | `built` |
-| `cpu-saturation` | CPU saturation | Does a component hit its CPU limit while use looks low? The platform team raises the limit | Throttled periods divided by periods, for each component | `cmapi_process_cpu_throttled_periods_total`, `cmapi_process_cpu_periods_total`, label `component` | Under 1% of periods | `CmapiCpuThrottled`, shipped | `built` |
+| `cpu-saturation` | CPU saturation | Does a component hit its CPU limit while use looks low? The platform team raises the limit | Throttled periods divided by periods, for each component; the KPI is the highest component | `cmapi_process_cpu_throttled_periods_total`, `cmapi_process_cpu_periods_total`, label `component`. `GET /api/v1/admin/kpi` takes it between each process's last two samples, 30 seconds apart (`component_samples`, #311) | Under 1% of periods | `CmapiCpuThrottled`, shipped | `live` |
 | `self-service-rate` | Self-service rate | Do teams finish their requests without the platform team? The product owner acts | `synced` requests with no approval that counted for the platform group, divided by `synced` requests | Database, `change_requests` and `approvals.counted_for`. The platform group is `defaults.group` of `approval-rules.yaml`. A request with an approval from before migration `0004` is in neither part | Over 80% | None | `live` |
 | `drift-events` | Drift events (7 d) | Does someone change a cluster outside Git? The platform team finds the cause | Count of OutOfSync states with no open request | No metric yet. `cmapi_sync_drift_total{cluster_id}` is the designed name. No code sees an OutOfSync state with no open request, so #172 removed the declared counter: a counter with no sample reads as "no drift". The detection comes with Argo CD (Wave 2) | 0 in a week | `CmapiDriftDetected`, designed | `designed` |
 | `expired-namespaces-cleaned` | Expired namespaces cleaned | Do expired namespaces leave the clusters? The platform team confirms the prunes | Namespaces past the grace period with no delete request, plus deletes that wait for a prune for more than 24 h | The expiration report. The job `expire_check` is not built | 0 | `CmapiPruneStuck`, shipped, for the second part | `designed` |
 | `placement-accuracy` | Placement accuracy | Does placement keep each cluster inside its overcommit limit? The capacity owner acts | Overcommit breaches in the 30-day backtest | `cmapi_placement_backtest_breaches`. `cmapi-capacity` is not built | 0 | None | `designed` |
-| `capacity-freshness` | Capacity freshness | Is each capacity decision made on new data? The platform team acts | Clusters with a snapshot newer than two intervals, divided by clusters | `cmapi_capacity_snapshot_age_seconds{cluster_id}`. Not built | 100% | `CmapiCapacitySnapshotStale`, designed | `designed` |
+| `capacity-freshness` | Capacity freshness | Is each capacity decision made on new data? The platform team acts | Connected clusters of the served environments whose newest complete snapshot is no older than `staleAfterIntervals` snapshot intervals (2 by default), divided by those clusters: placement's freshness rule | Database, `capacity_snapshots` (#21). `cmapi_capacity_snapshot_age_seconds{cluster_id}` is not built | 100% | `CmapiCapacitySnapshotStale`, designed | `live` |
 | `cluster-headroom` | Cluster headroom | Which cluster runs out of quota room? The capacity owner adds capacity | Quota headroom of each cluster, for CPU and for memory | `cmapi_cluster_quota_headroom{cluster_id, environment, region, resource}`. Not built | Above 20% on each cluster, for each resource | `CmapiCapacityTargetBreached`, designed | `designed` |
-| `quota-efficiency` | Quota efficiency (median) | Do namespaces use the quota that they hold? The teams and the capacity owner act | Median of used divided by quota, at the 14-day peak, for each namespace | `namespace_verdicts`. The usage analysis is not built | Over 40% | None | `designed` |
+| `quota-efficiency` | Quota efficiency (median) | Do namespaces use the quota that they hold? The teams and the capacity owner act | Median of used divided by quota, at the 14-day peak, for each namespace: the 14-day usage peak over the quota's hard value, the higher of CPU and memory, from each cluster's latest usage sweep. A namespace with no quota or no usage figure is not counted | Database, `namespace_verdicts` (the daily usage sweep, #310). `GET /api/v1/reports/quota-efficiency` lists each namespace | Over 40% | None | `live` |
 | `capacity-recovered` | Capacity recovered | What do the rightsizing recommendations give back? The product owner reports it | Cores that applied recommendations freed, for each month | `cmapi_recommendations{state}`, `recommendations`. Not built | Tracked, no target | None | `designed` |
-| `managed-coverage` | Managed coverage | How much of each cluster does cmapi manage? The product owner follows adoption | Managed namespaces divided by all namespaces minus the excluded ones, for each cluster | `cmapi_namespaces{cluster_id, state}`, with the states `managed`, `unmanaged` and `excluded` (a reserved name), read from the watch cache at each scrape. The query: `managed / (managed + unmanaged)` | 90% within two quarters of launch | None | `built` |
+| `managed-coverage` | Managed coverage | How much of each cluster does cmapi manage? The product owner follows adoption | Managed namespaces divided by all namespaces minus the excluded ones, for each cluster | `cmapi_namespaces{cluster_id, state}`, with the states `managed`, `unmanaged` and `excluded` (a reserved name), read from the watch cache at each scrape. The query: `managed / (managed + unmanaged)`. `GET /api/v1/admin/kpi` gives the same count for the instance | 90% within two quarters of launch | None | `live` |
 | `import-health` | Import health | Are the cluster credentials rotated in time? The platform team rotates a token | Import tokens rotated before 90% of their life, divided by import tokens | `cmapi_cluster_token_expiry_seconds{cluster_id}` reports seconds remaining when the import has an annotated expiry | 100% | `CmapiClusterTokenExpiring`, designed | `designed` |
 | `database-headroom` | Database headroom | Does the database have room? The platform team acts before it is full | Connections divided by `max_connections`; volume used divided by its size; days until the volume is full | `GET /api/v1/admin/kpi` gives the connections and the size as figures (`database`). The `cmapi_db_*` metrics and the volume figures are not built | Under 80%; more than 90 days | `CmapiDbConnectionsHigh`, `CmapiDbVolumeFilling`, designed | `designed` |
 | `backup-freshness` | Backup freshness | Can the database be restored? The platform team acts on an old backup | Age of the last good backup, and of the last restore test | `cmapi_db_backup_last_success_timestamp_seconds`. Not built | Under 26 h; a restore test each month | `CmapiDbBackupStale`, designed | `designed` |
@@ -87,37 +87,45 @@ What cmapi does not measure, on purpose:
 <!-- markdownlint-disable MD033 -->
 <picture>
   <source srcset="diagrams/kpis/kpis.light.png">
-  <img alt="Seven KPIs are live: the API computes them from the database. Four are built: the code feeds their metrics, and a dashboard query is not proven. Ten are designed. The API serves the live KPIs and the system figures; Prometheus, the dashboards and the alerts are not proven on a cluster." src="diagrams/kpis/kpis.light.png">
+  <img alt="Eleven KPIs are live: the API computes them from the database and the watch caches over 30 days. Two are built: the code feeds their metrics, and a dashboard query is not proven. Eight are designed. The API serves every KPI, each component and the database; the worker exports the KPIs each month. Prometheus, the dashboards and the alerts are not proven on a cluster." src="diagrams/kpis/kpis.light.png">
 </picture>
 <!-- markdownlint-enable MD033 -->
 
 *Solid boxes are built. Dashed boxes are not built or not proven on a cluster.*
 
 ```text
-database (change_requests, approvals) -> GET /api/v1/admin/kpi -> the portal's KPIs tab (#301; proven on a stand-in, not on a cluster)
+database (change_requests, request_events, approvals, namespace_verdicts, capacity_snapshots, component_samples)
+  and the watch caches -> GET /api/v1/admin/kpi, the last 30 days -> the portal's KPIs tab (proven on a stand-in, not on a cluster)
     live: lead-time-auto-p90, lead-time-approved-p90, approval-turnaround-p50, approval-turnaround-p90,
-          auto-approval-rate, self-service-rate, change-failure-rate
-the process's own cgroup, and pg_stat_activity -> the same response: components, database (figures, not KPIs)
+          auto-approval-rate, self-service-rate, change-failure-rate, cpu-saturation, managed-coverage,
+          capacity-freshness, quota-efficiency
+    every other KPI: a row with a null value and its reason (#147)
+each process's own cgroup, every 30 s, and pg_stat_activity -> the same response: components, database (figures, not KPIs)
+worker job kpi_export, daily -> kpi_exports, one row per month, KPI and scope -> GET /api/v1/reports/kpis
 /metrics -> Prometheus (user workload monitoring) -> dashboards and alerts      (not proven on a cluster)
-    built: api-availability, system-headroom, cpu-saturation, managed-coverage
-    designed: the other ten KPIs
+    built: api-availability, system-headroom
+    designed: the other eight KPIs
 ```
 
 ## The API contract
 
-`GET /api/v1/admin/kpi` needs the permission `reports:read`. Its response has a schema in the OpenAPI document (`KpiView`, `KpiRow`, `KpiComponent`, `KpiDatabase`), and `docs/04`, "Get system KPIs", has a recorded sample.
+`GET /api/v1/admin/kpi` needs the permission `reports:read`. Its response has a schema in the OpenAPI document (`KpiView`, `KpiRow`, `KpiThreshold`, `KpiComponent`, `KpiAbsentComponent`, `KpiDatabase`, `KpiWindow`), and `docs/04`, "Get system KPIs", has a recorded sample. The decisions behind this shape, with their sources, are in `docs/reviews/2026-12-02-rep/README.md` (#147, #311).
 
 | Part | Content |
 |---|---|
-| `kpis` | One row for each `live` KPI of the table above: `id`, `name`, `value`, `unit` (`seconds` or `ratio`), `target`, `targetStatus` and `source` |
-| `components` | The process that answered, with its cgroup figures: memory and its limit, CPU use and its limit, CPU periods and throttled periods |
+| `window` | The 30 days before the call (`since`, `until`, `days`): the window of each KPI whose `window` is `30d` |
+| `kpis` | One row for each KPI of the table above, in its order (#147): `id`, `name`, `group`, `value`, `unit` (`seconds`, `ratio` or `count`), `target`, `targetStatus`, `threshold` (the target as a comparison and a figure, null for a tracked KPI), `result` (`on-target`, `off-target`, `tracked` or `not-measured`), `window`, `samples` (the records behind the value), `source` and `unavailableReason`. A KPI that is not `live` has a null value and its reason |
+| `components` | Each api and worker process that sampled its own cgroup in the last 90 seconds: memory and its limit, CPU use and its limit, CPU periods and throttled periods, and, between its last two samples 30 seconds apart, `cpuCores`, `cpuRatio` and `cpuThrottledRatio` (#311). Each process writes its sample to `component_samples` (`CMAPI_COMPONENT_SAMPLE_SECONDS`, docs/18) |
+| `absentComponents` | Each of `api`, `worker` and `capacity` that no process reports, and why. `capacity` is always here in this build: cmapi-capacity is not a process, and its jobs run in the worker |
 | `database` | Pool size and use, connections and `max_connections`, database size, WAL size, the oldest open transaction |
 | `thresholds` | The limits of the watch rules: 80% memory, 80% CPU, 1% throttled periods, 80% database connections, 80% database volume, 26 h backup age |
 
+Each delivery KPI counts a request in the window of the moment that completes its measure: a lead time when the request is synced, an approval turnaround when people approve it (its `approved` event, #889), a change failure when it is merged, or when it finished if it failed before any merge (`failed`, or a `sync_failed` of an apply before the merge), the auto-approval rate when it is submitted. The monthly KPI export (the worker job `kpi_export`, table `kpi_exports`, `GET /api/v1/reports/kpis`) stores the same KPIs for each calendar month, for the instance, each cluster and each team, with the quota efficiency of the month's last usage sweeps. It is computed by the same code, so the export and the API agree on the same records (`cmapi/tests/service/test_reports_27.py`).
+
 Two tests keep this document and the API together (`cmapi/tests/service/test_kpis.py`):
 
-- A KPI with the status `live` in the table above that is not in the response fails the suite.
-- A row in the response whose ID is not `live` in the table fails the suite.
+- The response has each KPI of the table above, in its order, and no other.
+- A KPI is computed exactly when the table above marks it `live`; any other has a null value, `not-measured` and its reason.
 
 ### Why the recorded sample has null CPU and memory
 

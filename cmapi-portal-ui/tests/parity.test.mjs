@@ -261,6 +261,62 @@ await compare("policies a cluster");
 await press(/^Clusters/);
 await compare("policies clusters closed");
 
+// #150, #840: the event names table, the actions with their confirmation steps and answers, and the person switch.
+const who = (name) => both((page, which) => (which === "mock" ? page.locator(".instbar") : page).getByRole("group", { name: "Signed in as" })
+  .getByRole("button", { name: new RegExp(`^${name}`) }).click());
+const has = async (name) => (await mock.page.getByRole("button", { name }).count()) > 0;
+await instance("nonprod");
+await tab("Workflow");
+await press(/^Event names/);
+await compare("workflow event names open");
+await tab("Requests");
+await press(/^Cancel req-/);
+await compare("requests cancel asked");
+await press("Cancel request");
+await compare("requests cancelled");
+await press(/^Mockup only: show the/);
+await compare("requests cancel refused");
+await press(/^Close$/);
+await compare("requests cancel closed");
+await who("platform-operator");
+await compare("requests as the operator");
+for (const action of ["Retry", "Revert"]) {
+  if (!await has(new RegExp(`^${action} req-`))) continue;
+  await press(new RegExp(`^${action} req-`));
+  await compare(`requests ${action} asked`);
+  await press(action === "Retry" ? /^Retry$/ : "Revert request");
+  await compare(`requests ${action} answered`);
+  await press(/^Close$/);
+}
+await tab("Workflow");
+await press(/^Delete → prune confirm/);
+while (!await has(/^Confirm prune req-/) && await mock.page.locator(".controls .btn.primary").isEnabled()) await press("Next step");
+assert.ok(await has(/^Confirm prune req-/), "the delete-prune scenario reaches a step where the operator confirms the prune");
+await press(/^Confirm prune req-/);
+await compare("workflow prune asked");
+assert.equal(await real.page.getByRole("button", { name: "Confirm prune", exact: true }).isDisabled(), true, "Confirm prune is off until the name is typed");
+await both((page) => page.getByLabel(/^Type .+ to confirm$/).fill("x"));
+await compare("workflow prune mistyped");
+const pruned = (await mock.page.getByLabel(/^Type .+ to confirm$/).getAttribute("id")) && /^Type (.+) to confirm$/.exec(await mock.page.locator("label", { hasText: /^Type .+ to confirm$/ }).innerText())[1];
+await both((page) => page.getByLabel(/^Type .+ to confirm$/).fill(pruned));
+await compare("workflow prune typed");
+await press(/^Confirm prune$/);
+await compare("workflow prune confirmed");
+await tab("Quotas");
+await both((page) => page.locator("table tbody tr button").first().click());
+await press(/^Delete namespace$/);
+await compare("quotas delete asked");
+await press(/^Delete namespace$/);
+await compare("quotas delete requested");
+await press(/^Close$/);
+await compare("quotas delete closed");
+await who("vic");
+await compare("quotas as the viewer");
+await tab("Approvals");
+await compare("approvals as the viewer");
+await who("ola");
+await compare("approvals as ola");
+
 // Each failure here is one string the mockup shows that the page does not.
 const failing = results.filter((r) => r.missing.length);
 const unique = [...new Set(failing.flatMap((r) => r.missing))];

@@ -1,0 +1,27 @@
+== mutant-clip-box: test=new contract=main (99 operations) mutant=clip-box
+== start 2026-12-03T23:27:35Z load { 10.82 10.01 11.07 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.9 s of 60 s)
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 390 px, tag admin: these pass the page's right edge, and no box that ends inside the window scrolls to them: ["table. \"FieldValuex-cmapi-permission\"requests:re\"","thead. \"FieldValue\"","tr. \"FieldValue\"","td.col_header \"Value\"","tbody. \"x-cmapi-permission\"requests:read\"x-cmapi\"","tr. \"x-cmapi-permission\"requests:read\"\"","td. \"\"requests:read\"\"","tr. \"x-cmapi-plugin\"admin\"\"","td. \"\"admin\"\"","tr. \"x-cmapi-rate-limit\"read\"\""]
++ actual - expected
+
++ [
++   'table. "FieldValuex-cmapi-permission"requests:re"',
++   'thead. "FieldValue"',
++   'tr. "FieldValue"',
++   'td.col_header "Value"',
++   'tbody. "x-cmapi-permission"requests:read"x-cmapi"',
++   'tr. "x-cmapi-permission"requests:read""',
++   'td. ""requests:read""',
++   'tr. "x-cmapi-plugin"admin""',
++   'td. ""admin""',
++   'tr. "x-cmapi-rate-limit"read""'
++ ]
+- []
+
+  ok   Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (351.5 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 60.0 s of 270 s)
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.1 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 1
+== exit 1 after 400 s; end 2026-12-03T23:34:15Z load { 10.27 10.37 10.81 }

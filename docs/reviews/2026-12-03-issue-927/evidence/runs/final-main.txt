@@ -1,0 +1,11 @@
+== final-main: test=new contract=main (99 operations) mutant=none
+== start 2026-12-04T00:45:11Z load { 11.82 12.10 11.47 } head dc2fc7d1
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.7 s of 60 s)
+  ok   Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (350.6 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 59.4 s of 270 s)
+  ok   Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (348.2 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 59.7 s of 270 s)
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.1 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 0
+== exit 0 after 714 s; end 2026-12-04T00:57:05Z load { 9.73 9.91 10.51 }

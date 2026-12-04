@@ -18,6 +18,13 @@ export function Approvals({ v }: TabProps) {
               <Small>{a.meta}</Small>
               <b>Why it needs approval</b>
               <List>{a.reasons.map((r: any, i: number) => <ListItem key={i}>{r.t}</ListItem>)}</List>
+              {a.isRebuilt && (
+                <>
+                  <Callout tone="warn" title={a.rb.title}>{a.rb.text}</Callout>
+                  <b>What Git still holds · read by the reconcile run</b>
+                  <KV rows={a.rb.rows} />
+                </>
+              )}
               {a.hasUsage && (
                 <>
                   <b>Live usage · last 14 days</b>
@@ -59,7 +66,13 @@ export function Approvals({ v }: TabProps) {
           </GridItem>
         </Grid>
       ))}
-      {apv.none && <Panel title="Nothing waiting for you"><Small>{"Small and medium rnd and dev namespaces are auto-approved by baseline-rnd-namespace, and expired namespaces by expired-namespace. Anything else waits here."}</Small></Panel>}
+      {apv.listFoot && <Small>{apv.listFoot}</Small>}
+      {apv.none && (
+        <Panel title="Nothing waiting for you">
+          <Small>{"Small and medium rnd and dev namespaces are auto-approved by baseline-rnd-namespace, and expired namespaces by expired-namespace. Anything else waits here."}</Small>
+          <Small>{apv.noneWhy}</Small>
+        </Panel>
+      )}
       <Panel title="Recently decided"><KV rows={apv.recent} /></Panel>
     </Stack>
   );

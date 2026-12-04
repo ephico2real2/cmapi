@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# build-927/gate.sh: waits until the one-minute load is under 16 and no other suite runs, then prints the load.
+# A suite is a node or Python process itself (its argv starts with it), never a shell whose arguments name one.
+set -u
+while :; do
+  load=$(sysctl -n vm.loadavg | awk '{print $2}')
+  busy=$(pgrep -f '^(/[^ ]*/)?node (tests/|[^ ]*/tests/)|^(/[^ ]*/)?[Pp]ython[0-9.]* -m pytest' | wc -l | tr -d ' ')
+  if awk -v l="$load" 'BEGIN { exit !(l < 16) }' && [ "$busy" = 0 ]; then
+    echo "gate open: load $load, no other suite, $(date -u +%FT%TZ)"
+    exit 0
+  fi
+  sleep 15
+done

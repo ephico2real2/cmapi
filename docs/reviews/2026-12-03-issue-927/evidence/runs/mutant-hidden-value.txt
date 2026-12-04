@@ -1,0 +1,113 @@
+== mutant-hidden-value: test=new contract=main (99 operations) mutant=hidden-value
+== start 2026-12-03T23:35:39Z load { 10.45 10.50 10.83 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.6 s of 60 s)
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 390 px, tag admin: an Extensions cell is hidden, cut off, or runs past the page: ["\"requests:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"approvals:pause\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\"","\"approvals:pause\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\"","\"reports:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"clusters:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"reports:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"clusters:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"operations:run\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\"","\"admin:reload\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\""]
++ actual - expected
+
++ [
++   '"requests:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"approvals:pause"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"',
++   '"approvals:pause"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"',
++   '"reports:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"clusters:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"reports:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"clusters:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"operations:run"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"',
++   '"admin:reload"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"'
++ ]
+- []
+
+  FAIL Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 1440 px, tag admin: an Extensions cell is hidden, cut off, or runs past the page: ["\"requests:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"approvals:pause\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\"","\"approvals:pause\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\"","\"reports:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"clusters:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"reports:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"clusters:read\"","\"admin\"","\"read\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","\"0.2.0\"","\"operations:run\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\"","\"admin:reload\"","\"admin\"","\"write\"","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X POST https","\"0.2.0\""]
++ actual - expected
+
++ [
++   '"requests:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"approvals:pause"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"',
++   '"approvals:pause"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"',
++   '"reports:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"clusters:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"reports:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"clusters:read"',
++   '"admin"',
++   '"read"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '"0.2.0"',
++   '"operations:run"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"',
++   '"admin:reload"',
++   '"admin"',
++   '"write"',
++   '[{"label":"curl","lang":"Shell","source":"curl -X POST https',
++   '"0.2.0"'
++ ]
+- []
+
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.1 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 2
+== exit 1 after 82 s; end 2026-12-03T23:37:01Z load { 9.37 10.20 10.68 }

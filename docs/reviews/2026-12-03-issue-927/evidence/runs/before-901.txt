@@ -1,0 +1,13 @@
+== before-901: test=before contract=/Users/olasumbo/gitRepos/workbench/cmapi/build-927/openapi-901.json (108 operations) mutant=none
+== start 2026-12-04T00:34:48Z load { 13.58 12.22 11.13 } head ceb75f58
+  ok   the portal signs in and lists requests on one origin, with no CSP violation [measured 0.7 s]
+  ok   Swagger UI renders the operations, with no CSP violation [measured 4.6 s]
+  [measured until failure]
+  FAIL Swagger UI at 390 px, every operation open: no sideways scroll, each x- value shown whole: timed out after 300 s
+  [measured until failure]
+  FAIL Swagger UI at 1440 px, every operation open: no sideways scroll, each x- value shown whole: timed out after 300 s
+  ok   ReDoc renders the reference and searches it, with only its logo refused [measured 4.8 s]
+  ok   the problem pages render, with no CSP violation [measured 0.2 s]
+  ok   the mockup renders on its own host, with no CSP violation [measured 0.7 s]
+front door browser checks failed: 2
+== exit 1 after 615 s; end 2026-12-04T00:45:04Z load { 12.16 12.17 11.49 }
