@@ -186,8 +186,8 @@ A role can have a list of environments. The route checks the permission again wh
 | Route group | Where the environment comes from | Source |
 |---|---|---|
 | Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:389`, `:774`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1181`, #762) |
-| Create or remove a ServiceAccount, a grant or an SCC grant, or change a ServiceAccount's metadata (story #23) | The cluster's environment | `cmapi/src/cmapi/core/access_plan.py`, `_plan_access` |
-| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment; and only a namespace that cmapi manages (its folder is in Git), any other 404 `object-not-found`, since the reader lists every namespace's ServiceAccounts and RoleBindings (the review of #901) | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read`, `_service_accounts` |
+| Create or remove a ServiceAccount, a grant or an SCC grant, or change a ServiceAccount's metadata (story #23) | The cluster's environment. A replay of the request's Idempotency-Key checks the route's permission again, in the request's environment, as the namespace writes do (#923) | `cmapi/src/cmapi/core/access_plan.py`, `_plan_access`; `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_write` |
+| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment, by the rule of a namespace's reads: a cluster with no `clusters.yaml` entry is read only by a role that no environment limits (#923). And only a namespace that cmapi manages (its folder is in Git), any other 404 `object-not-found`, since the reader lists every namespace's ServiceAccounts and RoleBindings (the review of #901) | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read`, `_service_accounts`; `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
 | Read a cluster's RBAC, SCCs, users and groups, its Argo CD sync and a namespace's drift (story #15) | The cluster's environment. A cluster with no clusters.yaml entry has none, and only a role that no environment limits reads it | `cmapi/src/cmapi/core/live_read.py`, `scoped` |
 | Read the namespaces of a cluster | The cluster's environment. A cluster that is imported with no `clusters.yaml` entry has none: only a role that is not limited to environments reads it, and a limited one gets 403 `environment-forbidden` | `cmapi/src/cmapi/plugins/namespaces/router.py:215`, `:255`, `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
 | Read one namespace's quota, limits, metadata or expiry | The cluster's environment, by the same rule | `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
@@ -210,6 +210,12 @@ The delete that the worker's daily `expire_check` opens after an expiry's grace 
 is checked for it. Its requester is `cmapi-expire-check`, a service identity that no person holds
 (`cmapi/src/cmapi/core/pipeline.py`, `plan_expiry_delete`). It is the normal delete request: the approval rules decide it,
 and an operator confirms the prune. Since no person is its requester, no approver is refused as the requester.
+
+**A replay.** A write sent again with the same Idempotency-Key returns the request as it is now, and the plan that checks
+the permission of a first call does not run for it. So the replay checks the route's permission itself, in the request's
+environment, before it answers (`cmapi/src/cmapi/plugins/namespaces/router.py`, `_replay`): every namespace write, the
+adoption and each ServiceAccount, grant, SCC grant and ServiceAccount metadata write (#908, #923). A caller whose roles no
+longer grant the write there gets the 403 of a first call, not the request.
 
 If a role gives the permission in another environment only, the answer is 403 `environment-forbidden`: "Your roles grant namespaces:create only in ['rnd'], not dev" (`authz.py:189-192`). A list does not refuse: it leaves out the rows of the other environments.
 

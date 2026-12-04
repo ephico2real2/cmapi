@@ -1,0 +1,13 @@
+# the fix applied; PostgreSQL 16 cmapi_fp_923; 2026-12-04
+=== tests/service/test_serviceaccounts_authz_923.py (load { 8.85 9.77 10.63 })
+.........                                                                [100%]
+9 passed in 51.09s
+exit 0
+=== tests/service/test_serviceaccounts_23.py (load { 12.76 10.86 10.98 })
+................................                                         [100%]
+32 passed in 116.55s (0:01:56)
+exit 0
+=== tests/service/test_namespace_subresources.py (load { 10.38 10.69 10.90 })
+...................................................                      [100%]
+51 passed in 163.34s (0:02:43)
+exit 0
