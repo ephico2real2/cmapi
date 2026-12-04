@@ -183,11 +183,14 @@ jobs:
         with:
           node-version: '24'
       - name: Install
-        # The image's hashed lock first, as the service job does: pip install -e alone resolves every dependency afresh, and
-        # opentelemetry-api 1.46.0 (2026-12-04) broke FastAPI 0.162.2 that way (#958). cmapi then installs on the lock's pins.
+        # The image's two installs (cmapi/Containerfile): the hashed lock, then cmapi itself with the lock's setuptools and no
+        # index, so nothing is resolved here. pip install -e alone resolves every dependency afresh, and opentelemetry-api 1.46.0
+        # (2026-12-04) broke FastAPI 0.162.2 that way (#958); after the lock it still fetches whatever the lock lacks, and the
+        # build backend (setuptools>=69) from the index. pip check fails the step when the lock does not satisfy pyproject.toml.
         run: |
           python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt
-          python -m pip install -e cmapi
+          python -m pip install --no-deps --no-build-isolation --no-index -e cmapi
+          python -m pip check
           cd cmapi-portal-ui && npm ci && npx playwright install --with-deps chromium
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: The base images
