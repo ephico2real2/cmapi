@@ -31,7 +31,9 @@ from cmapi.core import kube_yaml
 
 SERVICE_ACCOUNTS_FILE = "serviceaccounts.yaml"
 BINDINGS_FILE = "rolebindings.yaml"
-ACCESS_FILES = (SERVICE_ACCOUNTS_FILE, BINDINGS_FILE)
+# The kind of each access file: AccessFolder reads each file for its kind alone, and apply mode writes no other (WRITTEN_KINDS).
+ACCESS_KINDS = {SERVICE_ACCOUNTS_FILE: "ServiceAccount", BINDINGS_FILE: "RoleBinding"}
+ACCESS_FILES = tuple(ACCESS_KINDS)
 RBAC_GROUP = "rbac.authorization.k8s.io"
 # OpenShift ships one ClusterRole for each default SCC, named so, whose one rule is `use` on that SCC
 # (openshift/cluster-kube-apiserver-operator, release-4.18, bindata/bootkube/scc-manifests). An SCC grant binds it.
@@ -281,11 +283,11 @@ class AccessFolder:
 
     @classmethod
     def read(cls, files: Mapping[str, str | None], namespace: str) -> "AccessFolder":
-        def docs(name: str, kind: str) -> list[dict[str, Any]]:
+        def docs(name: str) -> list[dict[str, Any]]:
             text = next((t for p, t in files.items() if p.endswith("/" + name) and t), None)
-            return [d for d in kube_yaml.load_all(text) if isinstance(d, dict) and d.get("kind") == kind]
+            return [d for d in kube_yaml.load_all(text) if isinstance(d, dict) and d.get("kind") == ACCESS_KINDS[name]]
 
-        return cls(namespace, docs(SERVICE_ACCOUNTS_FILE, "ServiceAccount"), docs(BINDINGS_FILE, "RoleBinding"))
+        return cls(namespace, docs(SERVICE_ACCOUNTS_FILE), docs(BINDINGS_FILE))
 
     def service_account(self, name: str) -> dict[str, Any] | None:
         return next((d for d in self.service_accounts if _meta(d).get("name") == name), None)

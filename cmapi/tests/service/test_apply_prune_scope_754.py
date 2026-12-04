@@ -37,8 +37,10 @@ def account(name, namespace=None):
     return {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": name, **({"namespace": namespace} if namespace else {})}}
 
 
-@pytest.mark.parametrize("path", ["pr", "merged"])
-def test_a_removed_object_that_names_another_namespace_is_never_deleted_there(world, path):
+# Since #924 every removal is checked before the first write (core/sync.py check_plan): the PR path ends failed with nothing
+# applied, as a refused write does, where it applied the plan and then ended sync_failed.
+@pytest.mark.parametrize(("path", "ends"), [("pr", "failed"), ("merged", "sync_failed")])
+def test_a_removed_object_that_names_another_namespace_is_never_deleted_there(world, path, ends):
     client, ctx, git, kube, validator, keys = world
     h = auth(keys, "ola", **OLA)
     created = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=h).json()["requestId"]
@@ -59,13 +61,16 @@ def test_a_removed_object_that_names_another_namespace_is_never_deleted_there(wo
     rid = r.json()["requestId"]
     if path == "merged":
         assert run_until_merged(ctx) == "watch_sync"
+    before = len(kube.applied)
     run_jobs(ctx)
 
     assert kube._k("RoleBinding", "other-team", "their-view") in kube.objects, "a delete in another team's namespace"
     assert kube._k("RoleBinding", "payments-dev", "legacy-view") in kube.objects, "refused whole: nothing is deleted"
+    assert kube.applied[before:] == [], "refused whole, before the first write"
     v = status(client, keys, rid)
-    assert v["status"] == "sync_failed", [(e["event"], e["note"]) for e in v["events"]][-3:]
-    assert "RoleBinding/their-view names namespace other-team, not the request's payments-dev" in v["events"][-1]["note"]
+    assert v["status"] == ends, [(e["event"], e["note"]) for e in v["events"]][-3:]
+    assert any("nothing applied or pruned: RoleBinding/their-view names namespace other-team, not the request's payments-dev"
+               in (e["note"] or "") for e in v["events"]), [(e["event"], e["note"]) for e in v["events"]][-3:]
 
 
 @pytest.mark.parametrize(("candidate", "reason"), [

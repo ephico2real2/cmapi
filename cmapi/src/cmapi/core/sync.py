@@ -30,6 +30,7 @@ from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, 
 from cmapi.core.plan_read import (Difference, Getter, PlanRead, Unreadable, defaulted_limit, read_plan,  # noqa: F401 (the API)
                                   removed_objects)
 from cmapi.core.ports import AppStatus
+from cmapi.core.render.manifests import WRITTEN_KINDS
 
 DeliveryMode = Literal["argocd", "gitops", "apply"]
 MODES: tuple[str, ...] = ("argocd", "gitops", "apply")
@@ -95,6 +96,11 @@ class ApplyRefused(ValueError):
     """A document of the plan that the request may not write. Nothing was written, and no retry can change that."""
 
 
+# The problem type of a plan that writes or removes an object of a kind that cmapi does not write (#924). No operation of the
+# API returns it: apply mode's jobs end the request with it in the note; /problems/kind-not-written documents it.
+KIND_NOT_WRITTEN = "kind-not-written"
+
+
 def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None:
     """Why the request for `namespace` may not write or delete this object, or None when it may.
 
@@ -116,9 +122,47 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     return None
 
 
+def _not_written(kind: str, name: Any) -> str | None:
+    """Why apply mode may not write or delete an object of this kind, or None when cmapi writes the kind (WRITTEN_KINDS).
+
+    RESOURCES, the client's table of paths, also holds the kinds that cmapi only reads: Pod and PersistentVolumeClaim for
+    capacity, PolicyReport for the policy view, Role for a grant's live rules. A folder is whatever Git holds, so a document of
+    such a kind that a person wrote would be written with the deliverer's identity. The rule is an allowlist, as Argo CD's
+    AppProject `namespaceResourceWhitelist` ("Deny all namespaced-scoped resources from being created, except for ...",
+    argo-cd.readthedocs.io, operator-manual/project.yaml, fetched 2026-12-04)."""
+    if kind in WRITTEN_KINDS:
+        return None
+    return f"{kind}/{name}: {KIND_NOT_WRITTEN}: cmapi writes only {', '.join(sorted(WRITTEN_KINDS))}"
+
+
+def scoped_removals(namespace: str, files: Mapping[str, str | None],
+                    previous: Mapping[str, str | None]) -> tuple[list[tuple[str, str | None, str]], str | None]:
+    """The objects the previous folder holds and the plan does not (removed_objects), and why the first that the request may
+    not delete is refused, or None: an object outside the request's namespace (_outside), or of a kind that cmapi does not
+    write (_not_written)."""
+    removed = removed_objects(namespace, files, previous)
+    for kind, ns, name in removed:
+        why = _outside(namespace, kind, ns, name) or _not_written(kind, name)
+        if why:
+            return removed, why
+    return removed, None
+
+
+def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, str | None],
+               previous: Mapping[str, str | None]) -> None:
+    """Every write and every removal of a plan, checked before the first write: ApplyRefused, so that a plan that apply mode
+    cannot finish is not applied in part (#924). `writes` is what apply_folder writes, `files` and `previous` what
+    prune_objects compares; each still checks its own on its own."""
+    scoped_documents(writes, namespace)
+    _, why = scoped_removals(namespace, files, previous)
+    if why:
+        raise ApplyRefused(f"nothing applied or pruned: {why}")
+
+
 def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str, Any]]:
     """The documents of a folder that apply writes, the Namespace first, each in the request's namespace. ApplyRefused,
-    before anything is written, when one is not the request's Namespace or an object in it (_outside).
+    before anything is written, when one is not the request's Namespace or an object in it (_outside), or is of a kind that
+    cmapi does not write (_not_written, #924).
 
     The renderer keeps each ResourceQuota and LimitRange that is not cmapi's own as Git holds it (D9), so the plan can hold
     a document that a person wrote. A namespaced document that names no namespace is the request's, as the read takes it
@@ -137,7 +181,8 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
             why = None if meta.get("name") == namespace else f"Namespace/{meta.get('name')} is not the request's {namespace}"
         else:
             ns = meta.get("namespace")          # unset only when missing, null or "", as the API server reads it (checkName)
-            why = _outside(namespace, kind, namespace if ns is None or ns == "" else ns, meta.get("name"))
+            name = meta.get("name")
+            why = _outside(namespace, kind, namespace if ns is None or ns == "" else ns, name) or _not_written(kind, name)
         if why:
             raise ApplyRefused(f"nothing applied: {why}")
         out.append(d if kind == "Namespace" else {**d, "metadata": {**meta, "namespace": namespace}})
@@ -162,13 +207,11 @@ class ApplyDelivery:
         """Delete each object the previous folder holds and the plan does not (removed_objects): per object, so one dropped
         from a file that stays goes too, and one that moved to another file stays (#754). A delete of an object already
         gone is a 404, which the client takes as done, so a :retry prunes again safely. Every removal is checked before the
-        first delete (PruneRefused): each is an object in the request's own namespace (_outside), and each delete uses the
-        request's namespace, never the document's."""
-        removed = removed_objects(namespace, files, previous)
-        for kind, ns, name in removed:
-            why = _outside(namespace, kind, ns, name)
-            if why:
-                raise PruneRefused(f"nothing pruned: {why}")
+        first delete (PruneRefused): each is an object in the request's own namespace (_outside) of a kind that cmapi writes
+        (_not_written, #924), and each delete uses the request's namespace, never the document's."""
+        removed, why = scoped_removals(namespace, files, previous)
+        if why:
+            raise PruneRefused(f"nothing pruned: {why}")
         for kind, _, name in removed:
             self.client.delete(kind, namespace, name)
         return len(removed)
