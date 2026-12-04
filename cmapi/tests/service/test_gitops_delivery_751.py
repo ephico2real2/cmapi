@@ -84,7 +84,7 @@ def test_gitops_nothing_applied_waits_then_fails_naming_the_namespace(world):
     found = detail(ctx, rid, "sync_differences")
     assert {d["object"] for d in found["differences"]} == {
         "Namespace/payments-dev", "ResourceQuota/payments-dev-quota", "LimitRange/payments-dev-limits-cpu",
-        "LimitRange/payments-dev-limits-memory", "RoleBinding/cmapi-token-issuer"}, found
+        "LimitRange/payments-dev-limits-memory", "RoleBinding/cmapi-issuer"}, found
 
 
 def test_gitops_a_missing_label_stays_unconfirmed_then_fails_naming_it(world):
@@ -197,10 +197,10 @@ def test_gitops_a_missing_rolebinding_is_not_synced(world):
     client, ctx, git, kube, validator, keys = world
     rid = merged(client, ctx, keys)
     deliver(git, kube)
-    del kube.objects[("RoleBinding", "payments-dev", "cmapi-token-issuer")]
+    del kube.objects[("RoleBinding", "payments-dev", "cmapi-issuer")]
     run_jobs(ctx, limit=3)
     v = status(client, keys, rid)
-    want = "RoleBinding/cmapi-token-issuer: plan 'present', live absent"
+    want = "RoleBinding/cmapi-issuer: plan 'present', live absent"
     assert v["status"] == "merged" and want in notes(v, "sync_wait")[-1], notes(v)[-2:]
     deliver(git, kube)
     run_jobs(ctx)

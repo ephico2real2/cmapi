@@ -1,0 +1,62 @@
+"""build-927/mutants.py <file> <mutant>: one mutant for front-door.test.mjs's Swagger UI checks (#927).
+
+CSS mutants rewrite SWAGGER_CSS_TEXT in cmapi/src/cmapi/main.py, the stylesheet /docs/swagger.css that the docs stand-in
+serves; run.sh puts main.py back with git. The test mutant writes a copy of the test beside it (front-door.test-mutant.mjs),
+and the working test file is never changed.
+"""
+import sys
+from pathlib import Path
+
+WRAP = """.opblock-section > .table-container > table > tbody > tr > td:last-child {
+  overflow-wrap: anywhere;
+}
+"""
+RESPONSES = """.responses-inner {
+  overflow-x: auto;
+}
+"""
+VALUE = ".opblock-section > .table-container > table"
+# A value cut off inside its cell: a fixed table as wide as its box, the value on one line and clipped. Nothing passes the page.
+CUT = (f"{VALUE} {{ table-layout: fixed; width: 100%; }}\n"
+       f"{VALUE} > tbody > tr > td:last-child {{ white-space: nowrap; overflow: hidden; }}\n")
+
+CSS = {
+    # #556's fix taken out: the x-codeSamples value widens its table and the 390 px page scrolls sideways.
+    "no-wrap": (WRAP, ""),
+    # #558's fix taken out: the Responses table of two operations widens the 390 px page.
+    "no-responses-scroll": (RESPONSES, ""),
+    # The wide table clipped by a box that does not scroll: the page does not scroll, the value is out of reach.
+    "clip-box": (WRAP, ".opblock-section > .table-container { overflow: hidden; }\n"),
+    # Every value cut off in its cell, at both widths.
+    "cut-value": (WRAP, WRAP + CUT),
+    # Every value hidden.
+    "hidden-value": (WRAP, WRAP + f"{VALUE} > tbody > tr > td:last-child {{ visibility: hidden; }}\n"),
+    # Values cut off only in the contract's last tag (Swagger UI's operation ids are operations-<tag>-<operationId>).
+    "cut-last-tag": (WRAP, WRAP + CUT.replace(VALUE, f'[id^="operations-tiers-"] {VALUE}')),
+    # Values cut off only in a window at least 1000 px wide.
+    "cut-wide-only": (WRAP, WRAP + "@media (min-width: 1000px) {\n" + CUT + "}\n"),
+}
+# The test itself: the last tag left unvisited, so its x- rows are never read.
+TEST = {
+    "skip-last-tag": ("for (const tag of tags) {", "for (const tag of tags.slice(0, -1)) {"),
+    # #940: the tags read with every tag still open, as before; past 150 rows Swagger UI lists only the rows in view.
+    "no-close": ("""      open.forEach((h) => h.click());
+      const listed = document.querySelectorAll(".opblock").length;
+      return (open.length + listed === 0 && !document.querySelector(".operations-virtual")) || `${open.length} tags open, ${listed} operations listed`;""",
+                 """      return true;"""),
+}
+
+
+def main() -> None:
+    path, name = Path(sys.argv[1]), sys.argv[2]
+    old, new = (CSS | TEST)[name]
+    text = path.read_text()
+    if text.count(old) != 1:
+        raise SystemExit(f"mutant {name}: the text to replace is in {path} {text.count(old)} times, not once")
+    target = path.with_name("front-door.test-mutant.mjs") if name in TEST else path
+    target.write_text(text.replace(old, new))
+    print(f"mutant {name} written to {target}")
+
+
+if __name__ == "__main__":
+    main()

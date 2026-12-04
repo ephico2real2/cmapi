@@ -87,6 +87,9 @@ def select_outdated(sc: StepContext) -> StepResult:
         if st.status != "connected" or cache is None:
             unread.append(f"{cid} is {st.status}")
             continue
+        if any(cache.state[kind].last_good is None for kind in ("Namespace", "ResourceQuota")):
+            unread.append(f"{cid} has not listed its namespaces and quotas")
+            continue
         clusters.append(cid)
         quotas: dict[str, list[dict[str, Any]]] = {}
         for q in cache.all("ResourceQuota"):

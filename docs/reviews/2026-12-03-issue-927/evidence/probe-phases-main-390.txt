@@ -1,0 +1,6 @@
+390 px admin (first): 9 operations; open 78 ms, first Extensions 30841 ms, all 30841 ms, read 31 ms over 7882 elements, close 83 ms; step 31065 ms
+390 px admin (again): 9 operations; open 327 ms, first Extensions 2 ms, all 2 ms, read 39 ms over 7882 elements, close 81 ms; step 451 ms
+390 px capacity (first): 16 operations; open 81 ms, first Extensions 63195 ms, all 63195 ms, read 140 ms over 14673 elements, close 228 ms; step 63680 ms
+390 px capacity (again): 16 operations; open 1208 ms, first Extensions 2 ms, all 2 ms, read 177 ms over 14673 elements, close 169 ms; step 1559 ms
+390 px sa-tokens (first): 1 operations; open 90 ms, first Extensions 2473 ms, all 2473 ms, read 7 ms over 1384 elements, close 69 ms; step 2654 ms
+390 px sa-tokens (again): 1 operations; open 96 ms, first Extensions 2 ms, all 2 ms, read 6 ms over 1384 elements, close 68 ms; step 173 ms

@@ -1,0 +1,17 @@
+gate open 21:46:47Z load 15.61
+  sa-list: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-list (32.5 s of 90 s)
+  sa-menu: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-menu (33.1 s of 90 s)
+  sa-create-checked: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-create-checked (33.6 s of 90 s)
+  sa-grant-refused: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-grant-refused (31.3 s of 90 s)
+  sa-delete: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-delete (30.7 s of 90 s)
+  sa-token-issued: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-token-issued (29.2 s of 90 s)
+  sa-viewer: 3 widths, 2 themes, 4 axe scans
+ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-viewer (27.6 s of 90 s)
+ok - portal on the API: 7 checks, chromium 156.0.8078.4
+exit 0

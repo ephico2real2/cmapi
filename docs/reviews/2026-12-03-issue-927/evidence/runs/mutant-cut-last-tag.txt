@@ -1,0 +1,29 @@
+== mutant-cut-last-tag: test=new contract=main (99 operations) mutant=cut-last-tag
+== start 2026-12-03T23:37:01Z load { 9.37 10.20 10.68 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (1.9 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.8 s of 60 s)
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 390 px, tag tiers: an Extensions cell is hidden, cut off, or runs past the page: ["[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:"]
++ actual - expected
+
++ [
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:'
++ ]
+- []
+
+  FAIL Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 1440 px, tag tiers: an Extensions cell is hidden, cut off, or runs past the page: ["[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:","[{\"label\":\"curl\",\"lang\":\"Shell\",\"source\":\"curl -X GET https:"]
++ actual - expected
+
++ [
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:',
++   '[{"label":"curl","lang":"Shell","source":"curl -X GET https:'
++ ]
+- []
+
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.2 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 2
+== exit 1 after 743 s; end 2026-12-03T23:49:24Z load { 13.77 13.13 12.30 }

@@ -1,5 +1,7 @@
-import { Button, Card, CardBody, Flex, FlexItem, Gallery, Grid, GridItem, Label, List, ListItem, ProgressStep, ProgressStepper, Stack, Title } from "@patternfly/react-core";
-import { Callout, Checks, Choices, Code, DataTable, Empty, Head, KV, Panel, Pill, Small } from "../components/ui";
+import { Button, Card, CardBody, Flex, FlexItem, Gallery, Grid, GridItem, Icon, Label, List, ListItem, ProgressStep, ProgressStepper, Stack, Title } from "@patternfly/react-core";
+import { CheckCircleIcon, MinusCircleIcon } from "@patternfly/react-icons";
+import { ConfirmStep } from "../components/confirm";
+import { Callout, Checks, Choices, Code, DataTable, Empty, Head, KV, Panel, Pill, Section, Small } from "../components/ui";
 import type { TabProps } from "../model/types";
 
 // The lanes keep one colour across the page, as in the mockup. Its hex values map to PatternFly's label colours.
@@ -94,6 +96,23 @@ export function Workflow({ v }: TabProps) {
           <Stack hasGutter>
             <Panel title={wf.reqHead} pill={<Pill tone={wf.reqPill.tone}>{wf.reqPill.t}</Pill>}>
               <KV rows={wf.reqRows} />
+              {wf.acts.has && (
+                <>
+                  <Title headingLevel="h3" size="md">Actions on this request</Title>
+                  <Small>{wf.acts.caption}</Small>
+                  <List isPlain aria-label="Actions on this request">
+                    {wf.acts.offers.map((o: any) => (
+                      // The mockup's mark is aria-hidden decoration: an icon here, so it adds no text the mockup does not read.
+                      <ListItem key={o.key} icon={o.offered ? <Icon status="success"><CheckCircleIcon /></Icon> : <Icon><MinusCircleIcon /></Icon>}>
+                        {o.offered
+                          ? <Button variant={o.cls === "danger" ? "danger" : "secondary"} size="sm" aria-label={o.aria} onClick={o.pick}>{o.label}</Button>
+                          : <b>{o.label}</b>} <Small>{o.why}</Small>
+                      </ListItem>
+                    ))}
+                  </List>
+                  <ConfirmStep step={wf.acts.panel} id="wf-act-h" />
+                </>
+              )}
             </Panel>
             <Panel title="Events">
               {wf.noEvents && <Empty>No events yet.</Empty>}
@@ -101,8 +120,9 @@ export function Workflow({ v }: TabProps) {
                 {wf.events.map((e: any, i: number) => (
                   <ListItem key={i}>
                     <Small><time>{e.time}</time></Small>
-                    <div><b>{e.type}</b> <Small>· {e.actor}</Small></div>
+                    <div><b>{e.label}</b> <Small>· {e.actor}</Small></div>
                     <Small>{e.msg}</Small>
+                    <Small><span className="cp-mono">{e.raw}</span></Small>
                   </ListItem>
                 ))}
               </List>
@@ -172,6 +192,17 @@ export function Workflow({ v }: TabProps) {
           </Panel>
         </GridItem>
       </Grid>
+
+      <Section title="Event names · what each one means" count={v.evNames.count} open={v.evNames.show} onToggle={v.evNames.toggle}>
+        <Small>{"Every event name the API writes to a request (GET /api/v1/requests/{id}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it."}</Small>
+        <DataTable
+          label="Event names"
+          cols={["Label", "Event name", "Kind", "What it means"]}
+          rows={v.evNames.rows as any[]}
+          cells={(x) => [<b>{x.label}</b>, x.name, x.kind, x.note]}
+        />
+        <Small>{v.evNames.foot}</Small>
+      </Section>
     </Stack>
   );
 }

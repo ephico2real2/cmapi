@@ -1,0 +1,3 @@
+#!/bin/sh
+# build-927: Homebrew nginx in the layout front-door-test.py expects (<prefix>/sbin/nginx and <prefix>/conf/mime.types).
+exec /usr/local/bin/nginx "$@"

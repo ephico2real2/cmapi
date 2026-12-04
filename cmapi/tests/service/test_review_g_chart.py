@@ -86,7 +86,7 @@ def bind_rules(docs):
 
 
 def test_deliverer_binds_only_the_allowlist_and_only_in_managed_namespaces(deviation):
-    """It pinned bind to cmapi-token-issuer alone, until ServiceAccount grants needed more (#898). Now: bind on the token issuer,
+    """It pinned bind to cmapi-token-issuer alone, until ServiceAccount grants needed more (#898). Now: bind on the token issuer's two roles (cmapi-issuer, #24, and the reserved cmapi-token-issuer),
     on exactly the ClusterRoles access.yaml allowlists and the ClusterRoles of its SCCs, and on Roles; nothing else, never with
     an empty resourceNames ("an empty set means that everything is allowed", kubernetes.io RBAC), never cluster-admin, and no
     write of a role or a ClusterRoleBinding. The admission policy holds every RoleBinding to the managed namespaces and to the
@@ -98,7 +98,7 @@ def test_deliverer_binds_only_the_allowlist_and_only_in_managed_namespaces(devia
     on_cluster_roles = [r for r in rules if r["resources"] == ["clusterroles"]]
     assert all(r.get("resourceNames") for r in on_cluster_roles), "a bind rule with no names binds every ClusterRole"
     bound = sorted(n for r in on_cluster_roles for n in r["resourceNames"])
-    assert bound == sorted(["cmapi-token-issuer", *names]) and "cluster-admin" not in bound
+    assert bound == sorted(["cmapi-issuer", "cmapi-token-issuer", *names]) and "cluster-admin" not in bound
     assert [r for r in rules if r["resources"] != ["clusterroles"]] == [{"apiGroups": [RBAC], "resources": ["roles"], "verbs": ["bind"]}]
     writes = [r for r in find(deviation, "ClusterRole", "cmapi-deliverer")[0]["rules"] if r["apiGroups"] in ([RBAC], ["*"])]
     assert {res for r in writes for res in r["resources"]} == {"rolebindings", "clusterroles", "roles"}, "no ClusterRoleBinding"
@@ -124,14 +124,14 @@ def test_an_environments_lists_widen_the_deliverer_and_an_empty_allowlist_leaves
     docs = [d for d in yaml.safe_load_all(r.stdout) if d]
     names = ["admin", "edit", "monitoring-edit", "view", SCC_ROLE + "anyuid", SCC_ROLE + "nonroot-v2", SCC_ROLE + "restricted-v2"]
     assert grantable(docs) == names and json.loads(policy_variables(docs)["grantableClusterRoles"]) == names
-    assert sorted(n for rule in bind_rules(docs) for n in rule.get("resourceNames", [])) == sorted(["cmapi-token-issuer", *names])
+    assert sorted(n for rule in bind_rules(docs) for n in rule.get("resourceNames", [])) == sorted(["cmapi-issuer", "cmapi-token-issuer", *names])
 
     r = render_apply(tmp_path, "access: {clusterRoles: [], sccs: []}\n")
     assert r.returncode == 0, r.stderr
     docs = [d for d in yaml.safe_load_all(r.stdout) if d]
     assert json.loads(policy_variables(docs)["grantableClusterRoles"]) == []
     assert [(rule["resources"], rule.get("resourceNames")) for rule in bind_rules(docs)] == [
-        (["clusterroles"], ["cmapi-token-issuer"]), (["roles"], None)]
+        (["clusterroles"], ["cmapi-issuer", "cmapi-token-issuer"]), (["roles"], None)]
 
 
 @pytest.mark.parametrize("values, said", [

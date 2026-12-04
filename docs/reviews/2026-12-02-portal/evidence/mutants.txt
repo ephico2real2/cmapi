@@ -1,0 +1,15 @@
+ok   an action is offered without its permission - killed: AssertionError [ERR_ASSERTION]: requests:retry is the operator's + actual - expected
+ok   Cancel ignores an apply or merge that started - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+ok   anyone may cancel anyone's request - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+ok   an action is offered in any state - killed: AssertionError [ERR_ASSERTION]: an operator cancels anyone's + actual - expected
+ok   Revert is offered on a request never merged - killed: AssertionError [ERR_ASSERTION]: never merged: no revert + actual - expected
+ok   Confirm prune is offered on an Argo CD cluster - killed: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^CRC delivers through Argo CD, so the prune is confirmed in Argo CD \(
+ok   Confirm prune is on before the name is typed - killed: AssertionError [ERR_ASSERTION]: D4: off before the name is typed 
+ok   Keep sends the action - killed: Timeout 8000ms exceeded.
+ok   the kebab lists actions that are not offered - killed: AssertionError [ERR_ASSERTION]: a finished request has no menu 
+ok   a protected namespace is offered a delete - killed: Timeout 8000ms exceeded.
+ok   a new Idempotency-Key for each delete - killed: Timeout 8000ms exceeded.
+ok   the delete's dry run deletes - killed: Timeout 8000ms exceeded.
+ok   no If-Match on the delete - killed: Timeout 8000ms exceeded.
+ok   an event shows its name, not its label - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   a step is not its event - killed: AssertionError [ERR_ASSERTION]: one step for each event + actual - expected

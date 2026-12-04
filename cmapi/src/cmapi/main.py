@@ -6,6 +6,7 @@ import asyncio
 import html
 import json
 import os
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Mapping
@@ -40,11 +41,13 @@ from cmapi.core.docs import PROBLEMS, URL_VARIABLE, InstanceFacts, api_routes, b
 from cmapi.core.errors import Problem, type_base
 from cmapi.core.etag import etag_of, not_modified
 from cmapi.core.http_settings import too_large
-from cmapi.core.kpi import register_collectors
+from cmapi.core.component_samples import Sampler
+from cmapi.core.kpi import cgroup_figures, register_collectors
 from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import configure_logging, instrument, log, start_metrics
 from cmapi.core.pipeline import UNOWNED_DETAIL
+from cmapi.core.reload import start_watch
 from cmapi.core.tiers import TierError
 from cmapi.routers import EXAMPLE_CLUSTER, admin, health, me, operations, rate_limit, requests, webhooks
 from cmapi.settings import Settings, settings
@@ -238,11 +241,20 @@ def api_app(cfg: InstanceConfig, issuer: str, lifespan: Any = None,
     public_url = cfg.raw_instance["instance"].get("publicUrl") or URL_VARIABLE
     problem_base = type_base(cfg.raw_instance["instance"])
 
+    schema_lock = threading.Lock()
+    expiration_hash = None
+
     def openapi() -> dict[str, Any]:
-        if app.openapi_schema is None:
-            app.openapi_schema = build_openapi(app, plugins, public_url, problem_base, cfg.metadata,
-                                               instance_facts(cfg, cluster_environments))
-        return app.openapi_schema
+        nonlocal expiration_hash
+        with schema_lock:
+            context = getattr(app.state, "ctx", None)
+            current = context.cfg if context else cfg
+            version = current.hashes.get("expiration.yaml")
+            if app.openapi_schema is None or version != expiration_hash:
+                app.openapi_schema = build_openapi(app, plugins, public_url, problem_base, current.metadata,
+                                                   instance_facts(current, cluster_environments))
+                expiration_hash = version
+            return app.openapi_schema
 
     app.openapi = openapi  # type: ignore[method-assign]
     return app, authed
@@ -269,7 +281,18 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                  commit=os.environ.get("CMAPI_GIT_COMMIT", "unknown"), clusters=ctx.registry.status_map(),
                  plugins=list(ctx.cfg.plugins.enabled), plugins_file=ctx.cfg.plugins.configured)
         check_client_owners(ctx)
+        sampler = Sampler(ctx.db, s.component, cgroup_figures, s.component_sample_seconds) \
+            if s.component_sample_seconds > 0 else None
+        if sampler is not None:
+            sampler.start()
+        # The watch of the config files (core/reload.py): this process reloads the rules when its mounted files change.
+        watch_stop = threading.Event()
+        if ctx.reloader is not None and s.config_watch:
+            start_watch(ctx.reloader, watch_stop)
         yield
+        if sampler is not None:
+            sampler.stop()
+        watch_stop.set()
         ctx.shutdown()
 
     docs_cfg = (ctx.cfg.raw_instance["instance"].get("docs") or {})
@@ -469,15 +492,19 @@ def _add_docs(app: FastAPI, ctx: AppContext, docs_cfg: dict[str, Any], authed: A
         app.mount("/static/swagger", ConditionalStaticFiles(directory=str(swagger_dir)), name="swagger")
     if redoc_dir.exists():
         app.mount("/static/redoc", ConditionalStaticFiles(directory=str(redoc_dir)), name="redoc")
-    documents: dict[str, tuple[bytes, str]] = {}
+    documents: dict[str, tuple[dict, bytes, str]] = {}
+    document_lock = threading.Lock()
 
     def document(kind: str) -> tuple[bytes, str]:
         """The document's bytes and its strong ETag (RFC 9110, 8.8.3): a hash of exactly the bytes served."""
-        if kind not in documents:
+        with document_lock:
             spec = app.openapi()
-            body = (json.dumps(spec, separators=(",", ":")) if kind == "json" else yaml.safe_dump(spec, sort_keys=False)).encode()
-            documents[kind] = (body, etag_of(body))
-        return documents[kind]
+            previous = documents.get(kind)
+            if previous is None or previous[0] is not spec:
+                body = (json.dumps(spec, separators=(",", ":")) if kind == "json" else yaml.safe_dump(spec, sort_keys=False)).encode()
+                documents[kind] = (spec, body, etag_of(body))
+            _, body, etag = documents[kind]
+            return body, etag
 
     def serve(kind: str, media_type: str, request: Request) -> Response:
         body, etag = document(kind)

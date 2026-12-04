@@ -1,0 +1,3 @@
+== openapi-152.json
+at the top: {"virtualized":true,"items":14,"containers":0,"scrollBox":{"overflowY":"auto","height":540,"scrollHeight":11731},"operations":{"listed":8,"virtualized":true,"tags":1},"page":{"scrollWidth":390,"clientWidth":390}}
+scrolled to the section: {"virtualized":true,"items":14,"containers":0,"scrollBox":{"overflowY":"auto","height":540,"scrollHeight":11731},"operations":{"listed":7,"virtualized":true,"tags":0},"page":{"scrollWidth":390,"clientWidth":390}}

@@ -1,0 +1,11 @@
+gate open 17:30:29Z load 14.62
+== a changed sentence in the token panel: exit 1
+content parity: 147 states, 30057 strings compared, 1 states with a missing string
+  missing: Copy it now: it is shown once
+structure: 1 states differ
+  service accounts token issued: characters differ: c (281 against 280), i (402 against 400), s (487 against 485), t (428 against 427), e (863 against 862), n (415 against 413), o (393 against 391), w (48 against 47), : (38 against 37), h (180 against 179)
+added by the page: 0
+== the SCC grants column shows the role grants: exit 1
+restored
+demo rebuilt
+exit 0

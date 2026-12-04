@@ -57,6 +57,8 @@ MERGE_CONFLICTS = Counter("cmapi_git_merge_conflicts_total", "Merge checks that 
 # The Git host's webhook (#783): outcome is queued (a waiting PR check or merge recheck runs now), duplicate (a delivery ID seen
 # before), ignored, refused (403, 400 or 422) or off (no secret configured, 404).
 WEBHOOK_DELIVERIES = Counter("cmapi_git_webhook_deliveries_total", "Deliveries of the Git host's webhook", ["outcome"])
+ARGOCD_DELIVERIES = Counter("cmapi_argocd_webhook_deliveries_total", "Notifications of the clusters' Argo CD Notifications",
+                            ["outcome"])
 REQUESTS_IN_STATE = Gauge("cmapi_requests_in_state", "Requests in a state the alerts watch", ["state"])
 GIT_WORKDIR_BYTES = Gauge("cmapi_git_workdir_bytes", "Size of this pod's Git workdir")
 GIT_WORKTREES = Gauge("cmapi_git_worktrees", "Request worktrees in this pod's Git workdir")
@@ -89,6 +91,8 @@ CLUSTER_TLS_INSECURE = Gauge("cmapi_cluster_tls_insecure", "1 while the cluster 
 CLUSTER_CALLS = Counter("cmapi_cluster_api_calls_total", "Cluster API calls", ["cluster_id", "result"])
 OPEN_REQUEST_AGE = Gauge("cmapi_open_change_requests_oldest_age_seconds", "Age of the oldest open request", ["status", "environment"])
 CONFIG_INFO = Gauge("cmapi_config_info", "Hash of the loaded configuration", ["hash"])
+CONFIG_RELOAD_FAILED = Gauge("cmapi_config_reload_failed", "1 while the files on disk differ from the running configuration and "
+                             "cannot be reloaded: not valid, or a file that needs a restart changed", ["file"])
 # cmapi_namespaces is a collector over the watch caches (core/kpi.py). cmapi_sync_drift_total is not declared: no code sees an
 # OutOfSync state with no open request yet, and a counter with no sample reads as "no drift" (#172, docs/17 "Drift events").
 

@@ -1,6 +1,7 @@
 // The KPIs tab on GET /api/v1/admin/kpi (reports:read, the operator and the admin). The words are the mockup's
-// (mockups/portal/Main.dc.html, isKpis, systemView() and KPIS). The API gives the figures of the process that answered,
-// the database and the live KPIs of docs/17-kpis.md; MOCKUP-CONTRACT.md lists what the mockup has and the API does not.
+// (mockups/portal/Main.dc.html, isKpis, systemView() and KPIS). The API gives each process of the instance with its CPU rate,
+// the database, and every KPI of docs/17-kpis.md over the last 30 days with its result against the target (#147, #311);
+// MOCKUP-CONTRACT.md lists what the mockup has and the API does not.
 import { Alert, AlertActionLink, Card, CardBody, CardTitle, EmptyState, EmptyStateBody, Gallery, Skeleton, Stack, Title } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import { useKpi } from "../api/hooks";
@@ -29,34 +30,48 @@ const unmeasured = (label: string, mark: string): MeterView => ({ label, value: 
 /** "612 MiB" or "1.5 GiB": the mockup's sizes. */
 const sizeOf = (bytes: number): string => (bytes >= 1024 * MIB ? `${fmt(bytes / (1024 * MIB))} GiB` : `${Math.round(bytes / MIB)} MiB`);
 
-/** A KPI value in the mockup's forms: "6 min", "9.5 h", "84%", or "unavailable" for a value that is not measured. */
+/** A KPI value in the mockup's forms: "6 min", "9.5 h", "84%", "0", or "unavailable" for a value that is not measured. */
 export function kpiValue(value: number | null, unit: string): string {
   if (value === null) return UNAVAILABLE;
   if (unit === "ratio") return `${fmt(value * 100)}%`;
   if (unit === "seconds") return value < 60 ? `${fmt(value)} s` : value < 3600 ? `${fmt(value / 60)} min` : `${fmt(value / 3600)} h`;
-  return `${fmt(value)} ${unit}`;
+  return fmt(value);                                   // a count: "0", "1"
 }
+
+/** The mockup's kpi() status: on target, off target or tracked. A value that is not measured reads "tracked", as the
+ *  mockup's "Backup freshness · unavailable" does. */
+const RESULT: Record<string, { tone: string; status: string }> = {
+  "on-target": { tone: "ok", status: "on target" }, "off-target": { tone: "warn", status: "off target" },
+  tracked: { tone: "info", status: "tracked" }, "not-measured": { tone: "info", status: "tracked" }
+};
 
 function components(data: KpiView) {
   const th = data.thresholds;
-  return data.components.map((c) => {
+  const sampled = data.components.map((c) => {
     const mem = meterOf("Memory", c.memoryBytes, c.memoryLimitBytes, th.memoryPercent, (pct) => `${Math.round(pct)}% · ${sizeOf(c.memoryBytes!)} of ${sizeOf(c.memoryLimitBytes!)}`);
-    // cpu.stat gives the CPU time since the container started, not a rate: one read cannot say how busy the process is now.
-    const cpu = unmeasured("CPU", `${th.cpuPercent}%`);
-    // Throttling is the saturation signal. The periods count from the container's start; the bar is four times the share, as the mockup's is.
-    const thr = meterOf("Throttled", c.cpuThrottledPeriods, c.cpuPeriods, th.throttledPercent, (pct) => `${pct.toFixed(1)}% of periods (limit ${th.throttledPercent}%)`, 25);
+    // The CPU in use is the change of the cgroup's usage between the process's last two samples (#311).
+    const cpu = meterOf("CPU", c.cpuCores, c.cpuLimitCores, th.cpuPercent, (pct) => `${Math.round(pct)}% · ${c.cpuCores!.toFixed(2)} of ${fmt(c.cpuLimitCores!)} cores`);
+    // Throttling is the saturation signal, between the same two samples; the bar is four times the share, as the mockup's is.
+    const thr = meterOf("Throttled", c.cpuThrottledRatio, c.cpuThrottledRatio === null ? null : 1, th.throttledPercent, (pct) => `${pct.toFixed(1)}% of periods (limit ${th.throttledPercent}%)`, 25);
     const lag = unmeasured("Event-loop lag p99", "40%");
     const overs: string[] = [];
     if (mem.over) overs.push(`memory ${Math.round(mem.pct!)}% > ${th.memoryPercent}%`);
+    if (cpu.over) overs.push(`CPU ${Math.round(cpu.pct!)}% > ${th.cpuPercent}%`);
     if (thr.over) overs.push(`throttled ${thr.pct!.toFixed(1)}% > ${th.throttledPercent}%`);
-    const cpuNote = c.cpuUsageSeconds === null ? "CPU time unavailable" : `${fmt(c.cpuUsageSeconds)} s of CPU since the container started`;
-    const limit = c.cpuLimitCores === null ? "no CPU limit" : `limit ${fmt(c.cpuLimitCores)} cores`;
+    const over = c.intervalSeconds === null ? "one sample, no rate yet" : `rates over the last ${fmt(c.intervalSeconds)} s`;
     return {
-      name: `cmapi-${c.component}`, tone: overs.length ? "warn" : "ok", badge: overs.length ? "watch" : "healthy",
-      meta: `${cpuNote} · ${limit} · measured at ${clockOf(new Date(c.measuredAt * 1000).toISOString())}`,
+      key: `${c.component}/${c.pod}`, name: `cmapi-${c.component}`, tone: overs.length ? "warn" : "ok", badge: overs.length ? "watch" : "healthy",
+      meta: `${c.pod} · ${over} · measured at ${clockOf(new Date(c.measuredAt * 1000).toISOString())}`,
       meters: [mem, cpu, thr, lag], rule: overs.length ? `watch: ${overs.join(", ")}` : "within every threshold", watch: overs.length > 0
     };
   });
+  // A component that no process reports: its card, with every figure unavailable and the API's reason.
+  const absent = data.absentComponents.map((a) => ({
+    key: a.component, name: `cmapi-${a.component}`, tone: "info", badge: UNAVAILABLE, meta: a.reason,
+    meters: [unmeasured("Memory", `${th.memoryPercent}%`), unmeasured("CPU", `${th.cpuPercent}%`), unmeasured("Throttled", `${th.throttledPercent * 25}%`), unmeasured("Event-loop lag p99", "40%")],
+    rule: "", watch: false
+  }));
+  return [...sampled, ...absent];
 }
 
 function database(data: KpiView) {
@@ -85,8 +100,8 @@ export function KpisTab({ config }: TabProps) {
   const head = (
     <Head
       title="KPIs"
-      lede={`The ${instance} instance's KPI board: first whether cmapi itself has room (the memory, CPU and throttling of the process that answered, and the database), then the service KPIs that cmapi computes from its database. The page and /metrics read the same collectors, so they cannot disagree.`}
-      pill={<Pill>{instance}</Pill>}
+      lede={`The ${instance} instance's KPI board: first whether cmapi itself has room (each component's memory, CPU and throttling, and the database), then the service KPIs over the last 30 days. The page and /metrics read the same collectors, so they cannot disagree.`}
+      pill={<Pill>{`30 days · ${instance}`}</Pill>}
     />
   );
   if (kpi.state === "forbidden") {
@@ -118,10 +133,10 @@ export function KpisTab({ config }: TabProps) {
       <Panel title="System status · each component's own cgroup" pill={<Pill tone={watch ? "warn" : "ok"}>{watch ? `${watch} to watch · updated ${updated}` : `all healthy · updated ${updated}`}</Pill>}>
         <Gallery hasGutter minWidths={{ default: "280px" }}>
           {comps.map((c) => (
-            <Panel key={c.name} title={c.name} pill={<Pill tone={c.tone}>{c.badge}</Pill>}>
+            <Panel key={c.key} title={c.name} pill={<Pill tone={c.tone}>{c.badge}</Pill>}>
               <Small>{c.meta}</Small>
               <Meters meters={c.meters} />
-              <Small>{c.rule}</Small>
+              {c.rule && <Small>{c.rule}</Small>}
             </Panel>
           ))}
         </Gallery>
@@ -141,10 +156,11 @@ export function KpisTab({ config }: TabProps) {
             <CardTitle component="h3">{k.name}</CardTitle>
             <CardBody>
               <Stack className="cp-wrap">
-                <div><Pill tone="info">{`target ${k.targetStatus}`}</Pill></div>
+                <div><Pill tone={RESULT[k.result]?.tone ?? "info"}>{RESULT[k.result]?.status ?? k.result}</Pill></div>
                 <Title headingLevel="h4" size="xl">{kpiValue(k.value, k.unit)}</Title>
-                <Small>{`Target: ${k.target}`}</Small>
+                <Small>{`Target: ${k.target} (${k.targetStatus})`}</Small>
                 <Small>{k.source}</Small>
+                {k.unavailableReason && <Small>{`Unavailable: ${k.unavailableReason}`}</Small>}
               </Stack>
             </CardBody>
           </Card>

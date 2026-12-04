@@ -33,11 +33,14 @@ def _recorded(ctx) -> int:
         return s.scalar(select(func.count()).select_from(ChangeRequestRow))
 
 
-def test_each_operation_that_takes_a_token_charges_its_caller_once_from_its_class(world, monkeypatch):
+def test_each_operation_that_takes_a_token_charges_its_caller_once_from_its_class(world, monkeypatch, tmp_path):
     """Reviewer 1's dispatch check, kept as a guard: every operation of the contract, and the HEAD of each GET, takes one
     token of the class that `x-cmapi-rate-limit` names from the token's subject; the routes without a token take none."""
     client, ctx, *_, keys = world
     calls = []
+    (tmp_path / "CRC").write_text("sample-cluster")
+    monkeypatch.setattr(ctx.settings, "argocd_webhook_tokens_dir", tmp_path)
+    monkeypatch.setattr(ctx.webhook_limiter, "take", lambda kind, cluster: calls.append((kind, cluster)))
     monkeypatch.setattr(ctx.limiter, "take", lambda kind, sub: calls.append((kind, sub)))
     headers = auth(keys, "viewer", roles=[], groups=[])
     for template, operations in json.loads(CONTRACT.read_text())["paths"].items():
@@ -48,8 +51,10 @@ def test_each_operation_that_takes_a_token_charges_its_caller_once_from_its_clas
                 template, "read" if op == "get" else "write")
             for method in (op, "head") if op == "get" else (op,):
                 calls.clear()
-                client.request(method, path, headers=headers, json={} if "requestBody" in details else None)
-                expected = [(kind, "sub-viewer")] if details.get("security") else []
+                cluster_auth = details.get("security") == [{"ArgoClusterBearer": []}]
+                sent = {"Authorization": "Bearer sample-cluster"} if cluster_auth else headers
+                client.request(method, path, headers=sent, json={} if "requestBody" in details else None)
+                expected = [(kind, "CRC" if cluster_auth else "sub-viewer")] if details.get("security") else []
                 assert calls == expected, (method, template, calls)
                 assert details.get("x-cmapi-rate-limit") == (kind if expected else None), template
     for path in ["/healthz", "/readyz", "/problems", "/problems/rate-limited", *DOCS_PATHS, "/docs/oauth2-redirect"]:

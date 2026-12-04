@@ -20,6 +20,7 @@ from cmapi.core.pipeline import folder_etag, metadata_of, namespace_doc, require
 from cmapi.core.rejections import record_warned, refusals
 from cmapi.core.render.manifests import folder
 from cmapi.core.views import request_view
+from cmapi.plugins.namespaces.reads import require_read
 from cmapi.plugins.namespaces.state import sync_view
 from cmapi.routers import (ClusterId, DryRun, NamespaceName, caller, ctx, delete_idempotency_key, idempotency_key, if_match,
                            require, team_request)
@@ -39,7 +40,7 @@ WRITE_PROBLEMS = ["cluster-not-found", "cluster-not-writable", "environment-not-
 # A body with onBehalfOf: create and change (resolve_requester). A metadata refusal, team-dl too, is a policy-violation item.
 ON_BEHALF_PROBLEMS = ["unknown-user", "on-behalf-of-not-allowed"]
 # Rendering and checking the new files: every write but a delete, which renders no namespace (plan_delete).
-RENDER_PROBLEMS = ["policy-violation", "capacity-exceeded", "validator-unavailable", "validator-busy", "unknown-serviceaccount"]
+RENDER_PROBLEMS = ["policy-violation", "capacity-exceeded", "validator-unavailable", "validator-busy"]
 # A namespace that exists, changed under If-Match.
 CHANGE_PROBLEMS = ["object-not-found", "precondition-required", "precondition-failed"]
 
@@ -84,7 +85,16 @@ def _idem(key: str | None, dry_run: bool) -> str | None:
     return key
 
 
-def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any]) -> dict | None:
+def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any],
+            permission: str | None = None) -> dict | None:
+    """The caller's request for this Idempotency-Key as it is now, or None when the key is new.
+
+    `permission` is the route's, checked in the request's environment before anything of the request is answered. A replay
+    returns the request's current state (its events, approvals and pull request since the first answer), and the plan that
+    checks the permission of a first call never runs for it. So a caller whose roles no longer grant the write there gets the
+    403 of a first call, not the request (review of #908, H2). Every write route sends its own: change_write, the create,
+    the change and the delete of a namespace, and the adoption (N3). Without it nothing is checked here: _submit's recovery
+    follows a plan that has just checked it."""
     if key is None:
         return None
     with c.db.session() as s:
@@ -92,24 +102,35 @@ def _replay(c: AppContext, who: Identity, key: str | None, body: dict[str, Any])
         row = repo.by_idempotency(who.sub, key)
         if row is None:
             return None
+        if permission:
+            c.cfg.roles.require(who, permission, row.env)
         if row.idempotency_fingerprint != fingerprint(body):
             raise Problem.conflict("idempotency-replay", "Idempotency-Key was used for a different request",
                                    requestId=row.request_id)
         return request_view(repo, row)
 
 
-def _submit(c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any], justification: str | None) -> dict:
+def _record_submission(s, c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any],
+                       justification: str | None, audit: tuple[str, str] | None = None) -> dict:
+    action, target = audit or (f"namespace.{plan.action}", f"{plan.cluster_id}/{plan.namespace}")
+    repo, jobs = RequestRepo(s), JobRepo(s)
+    row = c.pipeline.submit(who, plan, repo, jobs, idempotency_key=key, body_fingerprint=fingerprint(body),
+                            justification=justification)
+    # Kyverno's warnings on this plan, beside cmapi's refusals on the Policies tab (#302).
+    record_warned(s, c, plan, row.request_id)
+    AuditRepo(s).record(who, action, target,
+                        {"requestId": row.request_id, "status": row.status})
+    return request_view(repo, row)
+
+
+def _submit(c: AppContext, who: Identity, plan: Any, key: str | None, body: dict[str, Any], justification: str | None,
+            audit: tuple[str, str] | None = None) -> dict:
+    """Records the plan as a change request, with its audit event: `audit` is (action, target), by default the namespace's
+    (namespace.<action>, <cluster>/<namespace>); a write of another object of the folder names its own (story #23)."""
     try:
         # 429 rate-limited for the team before the request is recorded, and its token back if none is recorded (#689)
         with team_request(c, who, plan.facts.get("team")), c.db.session() as s:
-            repo, jobs = RequestRepo(s), JobRepo(s)
-            row = c.pipeline.submit(who, plan, repo, jobs, idempotency_key=key, body_fingerprint=fingerprint(body),
-                                    justification=justification)
-            # Kyverno's warnings on this plan, beside cmapi's refusals on the Policies tab (#302).
-            record_warned(s, c, plan, row.request_id)
-            AuditRepo(s).record(who, f"namespace.{plan.action}", f"{plan.cluster_id}/{plan.namespace}",
-                                {"requestId": row.request_id, "status": row.status})
-            return request_view(repo, row)
+            return _record_submission(s, c, who, plan, key, body, justification, audit)
     except Problem as exc:
         # Lost a race to the same key: the winner's commit is visible now, and its request is this caller's answer. So
         # for the team's 429: a retry that missed the winner at its first lookup gets the winner, not a wait (#695 review).
@@ -191,9 +212,7 @@ def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemo
     namespaces; `limit` caps the answer. `total` counts every match before the cap, and `facets.mnemonics` the
     namespaces of each mnemonic. Each item's `sync` is `pending` when a request holds it and `unknown` otherwise: the
     list reads no Git, so it compares nothing. With none of the three parameters the list is every namespace by name."""
-    st = c.registry.get(cluster_id)
-    if st.policy:
-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
+    require_read(c, who, cluster_id)
     cache = c.registry.cache(cluster_id)
     live_fresh = not cache.kind_stale("Namespace")[0]
     with c.db.session() as s:
@@ -233,8 +252,7 @@ def get_namespace(cluster_id: ClusterId, ns: NamespaceName, response: Response, 
     `drift` when a governed, extra or operator-only key differs (each in `driftedKeys`), `in-sync` when none does, and
     `unknown` when the cluster's watch is not fresh."""
     st = c.registry.get(cluster_id)
-    if st.policy:
-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
+    require_read(c, who, cluster_id)
     files, _ = c.pipeline._read_folder(cluster_id, ns)
     live, live_fresh = _live_namespace(c, cluster_id, ns)
     if not files and live is None:
@@ -277,7 +295,7 @@ def create_namespace(cluster_id: ClusterId, body: NamespaceCreate,
     raw["expiresAt"] = body.expires_at.isoformat() if body.expires_at else None
     raw["clusterId"] = cluster_id     # in the fingerprint: one key on two clusters is two requests, not a replay
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, "namespaces:create")
     if replay:
         return replay
     with refusals(c, who, cluster_id, raw.get("namespace") or "", "create", dry_run=dry_run):
@@ -336,7 +354,7 @@ def update_namespace(cluster_id: ClusterId, ns: NamespaceName, body: NamespacePa
         if getattr(body, field) is not None:
             raw[field] = getattr(body, field)
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, "namespaces:write")
     if replay:
         require_if_match(etag, "change")              # a replay needs If-Match too, as the first request did (#495)
         return replay
@@ -365,7 +383,7 @@ def delete_namespace(cluster_id: ClusterId, ns: NamespaceName, dry_run: DryRun =
     another request holds the namespace the plan is still 200, and the delete is 409 `change-pending`."""
     raw = {"namespace": ns, "action": "delete", "clusterId": cluster_id}
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, "namespaces:write")
     if replay:
         require_if_match(etag, "delete")              # a replay needs If-Match too (#495)
         return replay
@@ -380,20 +398,27 @@ def delete_namespace(cluster_id: ClusterId, ns: NamespaceName, dry_run: DryRun =
 EXPIRY_PROBLEMS = WRITE_PROBLEMS + RENDER_PROBLEMS + CHANGE_PROBLEMS + ["expiration-not-allowed"]
 
 
-def _expiry_write(c: AppContext, who: Identity, cluster_id: str, raw: dict[str, Any], *, key: str | None, etag: str | None,
-                  dry_run: bool, reason: str, justification: str | None, fingerprinted: dict[str, Any] | None = None):
-    """The one path of :extend, :set and :makePermanent: a namespace update planned from the date in Git, under If-Match.
+def change_write(c: AppContext, who: Identity, cluster_id: str, raw: dict[str, Any], *, key: str | None, etag: str | None,
+                 dry_run: bool, reason: str | None, justification: str | None, fingerprinted: dict[str, Any] | None = None,
+                 plugin: str = "namespaces", permission: str = "namespaces:write", refusal: str | None = None):
+    """The one path of a change of an existing namespace that a route other than its PATCH sends: :extend, :set and
+    :makePermanent, and the writes of its quota, limits and metadata (stories #22, #25). A namespace update planned from
+    Git under If-Match, by the plugin and permission of the route (Pipeline.plan_namespace), then a dry run's plan or a
+    submitted request.
 
     `fingerprinted` is the body that the Idempotency-Key is bound to, when it must differ from what the plan reads: the route
-    is part of :set's fingerprint, so the same key sent to another route is another request, not a replay."""
+    is part of the fingerprint of :set and of the sub-resources' writes, so the same key sent to another route is another
+    request, not a replay. `reason` is the request's (the expiry writes name theirs); `refusal` is the action that a refused
+    plan is recorded under (the reason, else "update")."""
     body = fingerprinted or raw
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, body)
+    replay = _replay(c, who, key, body, permission)
     if replay:
         require_if_match(etag, "change")              # a replay needs If-Match too (#495)
         return replay
-    with refusals(c, who, cluster_id, raw["namespace"], reason, dry_run=dry_run):
-        plan = c.pipeline.plan_namespace(who, cluster_id, raw, action="update", if_match=etag, reason=reason)
+    with refusals(c, who, cluster_id, raw["namespace"], refusal or reason or "update", dry_run=dry_run, plugin=plugin):
+        plan = c.pipeline.plan_namespace(who, cluster_id, raw, action="update", if_match=etag, reason=reason, plugin=plugin,
+                                         permission=permission)
     if dry_run:
         return JSONResponse(PlanView.model_validate(plan.view()).model_dump(by_alias=True), status_code=200)
     return _submit(c, who, plan, key, body, justification)
@@ -418,7 +443,7 @@ def extend(cluster_id: ClusterId, ns: NamespaceName, body: ExtendBody, dry_run: 
             raise Problem.unprocessable("validation-failed", "until is a date, YYYY-MM-DD") from None
     else:
         raise Problem.unprocessable("validation-failed", "Send days or until")
-    return _expiry_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:extend",
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:extend",
                          justification=body.justification)
 
 
@@ -432,7 +457,7 @@ def set_expiry(cluster_id: ClusterId, ns: NamespaceName, body: SetBody, dry_run:
     away. A namespace that has a date is refused with 422 expiration-already-set: use :extend. A normal request: plan,
     approval, bot PR. Needs If-Match. `dryRun=true` answers 200 with the plan and the approval that would apply."""
     raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "expiresAt": body.until.isoformat()}
-    return _expiry_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:set",
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:set",
                          justification=body.justification, fingerprinted={**raw, "route": "expiration:set"})
 
 
@@ -445,5 +470,5 @@ def make_permanent(cluster_id: ClusterId, ns: NamespaceName, body: PermanentBody
     adds an approval from approver-platform (docs/01, Namespace expiration). A namespace with no date is refused with 422
     expiration-not-set. It is taken where expiration is now off too, so a date given while it was on can be removed. A normal request: plan, approval, bot PR. Needs If-Match. `dryRun=true` answers 200 with the plan."""
     raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "makePermanent": True}
-    return _expiry_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:makePermanent",
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason="expiration:makePermanent",
                          justification=body.justification)

@@ -60,21 +60,21 @@ a { color: var(--remote); }
 
 <div class="page">
   <header>
-    <div class="eyebrow">cmapi · KPIs · 2026-11-13</div>
+    <div class="eyebrow">cmapi · KPIs · 2026-12-02</div>
     <h1>Each KPI, its source and where it is shown</h1>
     <p class="lede">docs/17-kpis.md defines 21 KPIs. This figure groups them by what the code does today.</p>
-    <p class="muted">Read from <code>cmapi/src/cmapi/core/kpi.py</code>, <code>core/observability.py</code> and the manifests, at the commit that added docs/17.</p>
+    <p class="muted">Read from <code>cmapi/src/cmapi/core/kpi.py</code>, <code>core/kpi_catalog.py</code>, <code>core/observability.py</code> and the manifests, on 2026-12-02 (story #27, #147, #311).</p>
   </header>
   <section>
     <h2>The KPIs by status</h2>
     <figure>
       <div class="fig-scroll">
-        <svg viewBox="0 0 1100 711" role="img" aria-label="Seven KPIs are live: the API computes them from the database. Four are built: the code feeds their metrics, and a dashboard query is not proven. Ten are designed. The API serves the live KPIs and the system figures; Prometheus, the dashboards and the alerts are not proven on a cluster.">
+        <svg viewBox="0 0 1100 711" role="img" aria-label="Eleven KPIs are live: the API computes them from the database and the watch caches over 30 days. Two are built: the code feeds their metrics, and a dashboard query is not proven. Eight are designed. The API serves every KPI, each component and the database; the worker exports the KPIs each month. Prometheus, the dashboards and the alerts are not proven on a cluster.">
           <defs><marker id="ahk" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker></defs>
           <g font-family="IBM Plex Sans, sans-serif" font-size="12.5" fill="currentColor">
 <g font-family="IBM Plex Mono, monospace" font-size="13" font-weight="600"><rect x="20" y="14" width="290" height="30" rx="6" fill="var(--none-wash)" stroke="var(--none)"/><text x="165" y="34" text-anchor="middle" fill="var(--none)">SOURCE</text><rect x="380" y="14" width="340" height="30" rx="6" fill="var(--remote-wash)" stroke="var(--remote)"/><text x="550" y="34" text-anchor="middle" fill="var(--remote)">KPI  ·  docs/17</text><rect x="790" y="14" width="290" height="30" rx="6" fill="var(--host-wash)" stroke="var(--host)"/><text x="935" y="34" text-anchor="middle" fill="var(--host)">WHERE IT IS SHOWN</text></g>
-<rect x="380" y="70" width="340" height="171" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="394" y="91" font-weight="600">Live: the API computes it</text>
+<rect x="380" y="70" width="340" height="239" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="394" y="91" font-weight="600">Live: the API computes it, 30 days</text>
 <text x="394" y="111" font-family="IBM Plex Mono, monospace" font-size="11.5">lead-time-auto-p90</text>
 <text x="394" y="128" font-family="IBM Plex Mono, monospace" font-size="11.5">lead-time-approved-p90</text>
 <text x="394" y="145" font-family="IBM Plex Mono, monospace" font-size="11.5">approval-turnaround-p50</text>
@@ -82,71 +82,73 @@ a { color: var(--remote); }
 <text x="394" y="179" font-family="IBM Plex Mono, monospace" font-size="11.5">auto-approval-rate</text>
 <text x="394" y="196" font-family="IBM Plex Mono, monospace" font-size="11.5">self-service-rate</text>
 <text x="394" y="213" font-family="IBM Plex Mono, monospace" font-size="11.5">change-failure-rate</text>
-<text x="394" y="231" font-size="11.5" fill="var(--muted)">formulas tested in the service suite</text>
-<rect x="380" y="267" width="340" height="120" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="394" y="288" font-weight="600">Built: the code feeds the metric</text>
-<text x="394" y="308" font-family="IBM Plex Mono, monospace" font-size="11.5">api-availability</text>
-<text x="394" y="325" font-family="IBM Plex Mono, monospace" font-size="11.5">system-headroom</text>
-<text x="394" y="342" font-family="IBM Plex Mono, monospace" font-size="11.5">cpu-saturation</text>
-<text x="394" y="359" font-family="IBM Plex Mono, monospace" font-size="11.5">managed-coverage</text>
-<text x="394" y="377" font-size="11.5" fill="var(--muted)">the KPI query is not proven on a cluster</text>
-<rect x="380" y="413" width="340" height="208" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="394" y="434" font-weight="600">Designed: no code feeds the source</text>
-<text x="394" y="454" font-family="IBM Plex Mono, monospace" font-size="11.5">drift-events</text>
-<text x="394" y="471" font-family="IBM Plex Mono, monospace" font-size="11.5">expired-namespaces-cleaned</text>
-<text x="394" y="488" font-family="IBM Plex Mono, monospace" font-size="11.5">import-health</text>
-<text x="394" y="505" font-family="IBM Plex Mono, monospace" font-size="11.5">placement-accuracy</text>
-<text x="394" y="522" font-family="IBM Plex Mono, monospace" font-size="11.5">capacity-freshness</text>
-<text x="394" y="539" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster-headroom</text>
-<text x="394" y="556" font-family="IBM Plex Mono, monospace" font-size="11.5">quota-efficiency</text>
+<text x="394" y="230" font-family="IBM Plex Mono, monospace" font-size="11.5">cpu-saturation</text>
+<text x="394" y="247" font-family="IBM Plex Mono, monospace" font-size="11.5">managed-coverage</text>
+<text x="394" y="264" font-family="IBM Plex Mono, monospace" font-size="11.5">capacity-freshness</text>
+<text x="394" y="281" font-family="IBM Plex Mono, monospace" font-size="11.5">quota-efficiency</text>
+<text x="394" y="299" font-size="11.5" fill="var(--muted)">formulas tested in the service suite</text>
+<rect x="380" y="335" width="340" height="86" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="394" y="356" font-weight="600">Built: the code feeds the metric</text>
+<text x="394" y="376" font-family="IBM Plex Mono, monospace" font-size="11.5">api-availability</text>
+<text x="394" y="393" font-family="IBM Plex Mono, monospace" font-size="11.5">system-headroom</text>
+<text x="394" y="411" font-size="11.5" fill="var(--muted)">the KPI query is not proven on a cluster</text>
+<rect x="380" y="447" width="340" height="174" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="394" y="468" font-weight="600">Designed: no code feeds the source</text>
+<text x="394" y="488" font-family="IBM Plex Mono, monospace" font-size="11.5">drift-events</text>
+<text x="394" y="505" font-family="IBM Plex Mono, monospace" font-size="11.5">expired-namespaces-cleaned</text>
+<text x="394" y="522" font-family="IBM Plex Mono, monospace" font-size="11.5">import-health</text>
+<text x="394" y="539" font-family="IBM Plex Mono, monospace" font-size="11.5">placement-accuracy</text>
+<text x="394" y="556" font-family="IBM Plex Mono, monospace" font-size="11.5">cluster-headroom</text>
 <text x="394" y="573" font-family="IBM Plex Mono, monospace" font-size="11.5">capacity-recovered</text>
 <text x="394" y="590" font-family="IBM Plex Mono, monospace" font-size="11.5">database-headroom</text>
 <text x="394" y="607" font-family="IBM Plex Mono, monospace" font-size="11.5">backup-freshness</text>
-<rect x="20" y="90" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="34" y="111" font-weight="600">PostgreSQL</text>
-<text x="34" y="129">change_requests and approvals</text>
-<text x="34" y="146" fill="var(--muted)">read at each call of the API</text>
+<rect x="20" y="90" width="290" height="112" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="111" font-weight="600">PostgreSQL and the watch caches</text>
+<text x="34" y="129">change_requests, request_events,</text>
+<text x="34" y="146">namespace_verdicts, capacity_snapshots,</text>
+<text x="34" y="163">component_samples; the namespaces</text>
+<text x="34" y="180" fill="var(--muted)">read at each call of the API</text>
 <polyline points="310,128 376,128" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahk)"/>
-<rect x="20" y="273" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
-<text x="34" y="294" font-weight="600">cmapi_ metrics on /metrics</text>
-<text x="34" y="312">HTTP requests, cgroup figures, namespaces</text>
-<text x="34" y="329" fill="var(--muted)">fed by the api and the worker</text>
-<polyline points="310,311 376,311" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahk)"/>
-<rect x="20" y="453" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="34" y="474" font-weight="600">Not built</text>
-<text x="34" y="492">cmapi-capacity, the usage analysis,</text>
-<text x="34" y="509" fill="var(--muted)">expire_check, backup and volume figures</text>
-<polyline points="310,491 376,491" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
-<text x="318" y="484" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
+<rect x="20" y="341" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="34" y="362" font-weight="600">cmapi_ metrics on /metrics</text>
+<text x="34" y="380">HTTP requests, cgroup figures, namespaces</text>
+<text x="34" y="397" fill="var(--muted)">fed by the api and the worker</text>
+<polyline points="310,379 376,379" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahk)"/>
+<rect x="20" y="487" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="34" y="508" font-weight="600">Not built</text>
+<text x="34" y="526">drift detection, the backtest, recommendations,</text>
+<text x="34" y="543" fill="var(--muted)">token history, backup and volume figures</text>
+<polyline points="310,525 376,525" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
+<text x="318" y="518" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
 <rect x="790" y="70" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
 <text x="804" y="91" font-weight="600">GET /api/v1/admin/kpi</text>
-<text x="804" y="109">kpis, components, database, thresholds</text>
+<text x="804" y="109">every KPI, each component, database</text>
 <text x="804" y="126" fill="var(--muted)">permission reports:read</text>
 <polyline points="720,108 786,108" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahk)"/>
-<rect x="790" y="174" width="290" height="58" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="804" y="195" font-weight="600">The portal&#x27;s KPIs tab</text>
-<text x="804" y="213">calls the API (#301); proven on a stand-in</text>
-<polyline points="935,146 935,170" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
-<text x="943" y="163" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
-<rect x="790" y="267" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="804" y="288" font-weight="600">Prometheus, user workload monitoring</text>
-<text x="804" y="306">ServiceMonitors are in the manifests</text>
-<text x="804" y="323" fill="var(--muted)">no scrape proven: nothing is deployed</text>
-<polyline points="720,305 786,305" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
-<text x="728" y="298" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
-<rect x="790" y="371" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
-<text x="804" y="392" font-weight="600">Alerts and dashboards</text>
-<text x="804" y="410">12 alert rules are in the manifests</text>
-<text x="804" y="427" fill="var(--muted)">none has fired; dashboards are not built</text>
-<polyline points="935,343 935,367" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
-<text x="943" y="360" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
+<rect x="790" y="174" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2"/>
+<text x="804" y="195" font-weight="600">The portal&#x27;s KPIs tab; the monthly</text>
+<text x="804" y="213">export: worker job kpi_export,</text>
+<text x="804" y="230" fill="var(--muted)">GET /api/v1/reports/kpis</text>
+<polyline points="935,146 935,170" fill="none" stroke="currentColor" stroke-width="1.2" marker-end="url(#ahk)"/>
+<rect x="790" y="335" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="804" y="356" font-weight="600">Prometheus, user workload monitoring</text>
+<text x="804" y="374">ServiceMonitors are in the manifests</text>
+<text x="804" y="391" fill="var(--muted)">no scrape proven: nothing is deployed</text>
+<polyline points="720,373 786,373" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
+<text x="728" y="366" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
+<rect x="790" y="439" width="290" height="76" rx="8" fill="var(--surface)" stroke="currentColor" stroke-width="1.2" stroke-dasharray="5 4"/>
+<text x="804" y="460" font-weight="600">Alerts and dashboards</text>
+<text x="804" y="478">12 alert rules are in the manifests</text>
+<text x="804" y="495" fill="var(--muted)">none has fired; dashboards are not built</text>
+<polyline points="935,411 935,435" fill="none" stroke="var(--muted)" stroke-width="1.2" stroke-dasharray="6 5" marker-end="url(#ahk)"/>
+<text x="943" y="428" font-size="11" fill="var(--muted)" text-anchor="start">proposed</text>
 <text x="20" y="657">Solid box = built code with tests. Dashed box = not built, or not proven on a cluster. Dashed arrow = proposed.</text>
-<text x="20" y="676">The API also serves the figures of its own process (cgroup) and of the database. They are figures, not KPIs.</text>
-<text x="20" y="695" fill="var(--host)" font-weight="600">21 KPIs on 2026-11-13: 7 live, 4 built, 10 designed. No KPI value is measured on a cluster yet.</text>
+<text x="20" y="676">The API also serves each process&#x27;s cgroup figures with its CPU rate, and the database&#x27;s. A KPI that is not live is null, with why.</text>
+<text x="20" y="695" fill="var(--host)" font-weight="600">21 KPIs on 2026-12-02: 11 live, 2 built, 8 designed. No KPI value is measured on a cluster yet.</text>
           </g>
         </svg>
       </div>
-      <figcaption>Each KPI has one row in docs/17 with its formula and target. The live KPIs come from the request table, so the API can answer without Prometheus. The built KPIs need a Prometheus query, which waits for the first deployment.</figcaption>
+      <figcaption>Each KPI has one row in docs/17 with its formula and target. The live KPIs come from the database and the watch caches, so the API can answer without Prometheus. The built KPIs need a Prometheus query, which waits for the first deployment.</figcaption>
     </figure>
   </section>
 </div>

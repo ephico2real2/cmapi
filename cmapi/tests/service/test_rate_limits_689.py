@@ -260,7 +260,7 @@ def _limited_operations(app) -> dict[tuple[str, str], str]:
             dep = stack.pop()
             calls.add(getattr(dep.call, "__qualname__", ""))
             stack.extend(dep.dependencies)
-        if "rate_limit.<locals>.limited" in calls:
+        if {"rate_limit.<locals>.limited", "authenticated_cluster"} & calls:
             path = route.original_route.path_format
             for method in route.methods - {"HEAD"}:
                 out[(method.lower(), path)] = rate_class(method, path)

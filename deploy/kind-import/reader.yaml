@@ -33,6 +33,20 @@ rules:
   - apiGroups: [rbac.authorization.k8s.io] # the same count of RoleBindings; list only, as the code never gets or watches them
     resources: [rolebindings]
     verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,
+    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name
+    verbs: [get]
+  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,
+  # core/clients/access.py). List and watch; the get of roles above is story #23's.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
+    verbs: [list, watch]
+  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only
+    resources: [securitycontextconstraints]
+    verbs: [list, watch]
+  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only
+    resources: [users, groups]
+    verbs: [list, watch]
   - apiGroups: [""]                      # the owner's grant of 2026-11-18: the import check's zones, capacity
     resources: [nodes]
     verbs: [get, list, watch]

@@ -1,0 +1,31 @@
+== after-152-390: test=steps contract=/Users/olasumbo/gitRepos/workbench/cmapi/build-927/openapi-152.json (131 operations) mutant=none
+== start 2026-12-04T00:14:45Z load { 10.13 10.19 10.52 } head ea2d0f9f
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  FAIL Swagger UI renders the operations, with no CSP violation: Swagger UI shows the operations of the contract
+    step 390 px admin: 9 operations, 36.6 s
+    step 390 px adoption: 4 operations, 16.0 s
+    step 390 px capacity: 16 operations, 73.4 s
+    step 390 px core: 9 operations, 37.4 s
+    step 390 px directory: 2 operations, 7.4 s
+    step 390 px expiration: 2 operations, 7.5 s
+    step 390 px identity_read: 6 operations, 24.2 s
+    step 390 px metadata: 6 operations, 26.3 s
+    step 390 px namespaces: 8 operations, 37.2 s
+    step 390 px operations: 4 operations, 15.7 s
+    step 390 px policies: 3 operations, 12.7 s
+    step 390 px quotas: 9 operations, 42.2 s
+    step 390 px rbac_read: 5 operations, 20.6 s
+    step 390 px requests: 9 operations, 38.6 s
+    step 390 px sa-grants: 3 operations, 12.4 s
+    step 390 px sa-tokens: 1 operations, 3.7 s
+    step 390 px scc-grants: 3 operations, 12.5 s
+    step 390 px serviceaccounts: 4 operations, 16.9 s
+    step 390 px sync: 2 operations, 7.7 s
+    step 390 px tiers: 3 operations, 11.8 s
+    step 390 px copies: 23 operations, 105.8 s
+  ok   Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (571.6 s of 2655 s; 21 tags, 650 x- rows; the slowest tag copies, 105.8 s of 375 s)
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.2 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 1
+== exit 1 after 587 s; end 2026-12-04T00:24:32Z load { 8.26 9.39 10.00 }

@@ -9,7 +9,8 @@ runs them, and re-enqueues the recurring ones.
   work (push_branch adopts its branch, open_pr its PR, merge a merge the host already made; #286),
   watch_sync is a pure read. A lease that expires because a worker died makes the job claimable again.
 - Between jobs, every GIT_SWEEP_SECONDS, the Git layer's sweeper cleans this pod's workdir (#286): the
-  worker runs one job at a time, so that idle moment is "when no job is running".
+  worker runs one job at a time, so that idle moment is "when no job is running". Every WATCH_SECONDS, also between
+  jobs, the config files are read again and the rules reloaded when they changed (core/reload.py).
 - cmapi_worker_last_loop_timestamp_seconds is the heartbeat the CmapiWorkerNotLooping alert
   watches: a Running pod with a dead loop would otherwise look healthy.
 - SIGTERM: the loop finishes the current job and exits.
@@ -34,9 +35,11 @@ from cmapi.core.db.models import JobRow
 from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow
 from cmapi.core.db.repo import JobRepo, LeaseLost, RequestRepo, oldest_open_ages, utcnow
 from cmapi.core.git.oplog import git_context
-from cmapi.core.kpi import register_collectors
+from cmapi.core.component_samples import Sampler
+from cmapi.core.kpi import cgroup_figures, register_collectors
 from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.operations import STEP_JOB, job_gave_up
+from cmapi.core.reload import WATCH_SECONDS
 from cmapi.core.observability import (JOB_FAILURES, JOBS_PENDING, OPEN_REQUEST_AGE, REQUESTS_IN_STATE, configure_logging, log,
                                       start_metrics)
 from cmapi.jobs import HANDLERS, RECURRING
@@ -210,6 +213,7 @@ class Worker:
     def loop(self) -> None:
         last_gauges = 0.0
         last_sweep = 0.0
+        last_config = time.time()
         recurring_ready = False
         while not self._stop.is_set():
             LAST_LOOP.set_to_current_time()
@@ -229,6 +233,13 @@ class Worker:
                 except Exception as exc:                              # noqa: BLE001 - a sweep that fails is logged and counted
                     log.warning("git_sweep_failed", error=str(exc)[:300])
                 last_sweep = time.time()
+            if time.time() - last_config > WATCH_SECONDS and self.ctx.reloader is not None:
+                # Between jobs, as the sweep: a job plans with one whole set of rules (core/reload.py).
+                try:
+                    self.ctx.reloader.watch_once()
+                except Exception as exc:                              # noqa: BLE001 - the watch is logged, the loop goes on
+                    log.error("config_watch_failed", error=f"{type(exc).__name__}: {exc}"[:300])
+                last_config = time.time()
             if time.time() - last_gauges > 15:
                 try:
                     self.gauges()
@@ -252,7 +263,13 @@ def run(s: Settings | None = None) -> None:
     signal.signal(signal.SIGTERM, worker.stop)
     signal.signal(signal.SIGINT, worker.stop)
     log.info("worker_start", instance=ctx.cfg.name, delivery=ctx.delivery.mode, clusters=ctx.registry.status_map())
+    # The worker's own cgroup figures for GET /api/v1/admin/kpi (#147): a thread, so a long job does not delay a sample.
+    sampler = Sampler(ctx.db, "worker", cgroup_figures, s.component_sample_seconds) if s.component_sample_seconds > 0 else None
+    if sampler is not None:
+        sampler.start()
     worker.loop()
+    if sampler is not None:
+        sampler.stop()
     ctx.shutdown()
 
 

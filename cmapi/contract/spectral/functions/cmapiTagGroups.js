@@ -6,7 +6,8 @@ function operationId(op) {
   if (typeof id !== 'string' || !OPERATION_ID.test(id)) {
     return [{ message: `operationId ${JSON.stringify(id)} is not <plugin>_<function> in lower case with underscores` }];
   }
-  if (typeof plugin !== 'string' || !id.startsWith(`${plugin}_`)) {
+  // A plugin named with "-" (sa-tokens, sa-grants) starts its operationIds with "_" in its place (core/docs.py, DocumentedRouter).
+  if (typeof plugin !== 'string' || !id.startsWith(`${plugin.replaceAll('-', '_')}_`)) {
     return [{ message: `operationId ${id} does not start with its plugin (x-cmapi-plugin: ${JSON.stringify(plugin)})` }];
   }
   return [];

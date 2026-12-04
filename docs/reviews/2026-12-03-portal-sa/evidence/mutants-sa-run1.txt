@@ -1,0 +1,32 @@
+gate open 17:00:18Z load 15.73
+ok   SA-23 other reads as cmapi's (#920) - killed: AssertionError [ERR_ASSERTION]: the rows of the API's answer, in its order, in the mockup's words + actual - expected
+ok   SA-23 the grants and the SCC grants swap columns - killed: AssertionError [ERR_ASSERTION]: the rows of the API's answer, in its order, in the mockup's words + actual - expected
+ok   SA-23 a managed grant has no ✕ - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   SA-23 a grant made by hand can be removed - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   SA-23 the menu is in the table's scroll box - killed: AssertionError [ERR_ASSERTION]: the menu is in the body, outside the table's scroll box + actual - expected
+ok   SA-23 a changed menu word - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   SA-23 the list reads empty when the cluster does not answer - killed: Timeout 8000ms exceeded.
+ok   SA-23 a viewer is offered Create - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+ok   SA-23 Delete is offered while a request holds the namespace - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   SA-24 Issue token where plugins.yaml turns sa-tokens off - killed: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /Issue token is not offered on the nonprod instance: plugins\.yaml turn
+ok   SA-23 the portal's own checks are skipped - killed: AssertionError [ERR_ASSERTION]: the portal's own checks send nothing 
+ok   SA-23 Submit is on before a check - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+FAIL SA-23 Submit stays on after a change - SURVIVED
+ok   SA-23 a new Idempotency-Key for each submit - killed: Timeout 8000ms exceeded.
+ok   SA-23 a refusal hides its errors (the allowlist) - killed: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /The check failed: 422 policy-violation · nothing written[\s\S]*Cluster
+ok   SA-23 admin's risk is not said - killed: AssertionError [ERR_ASSERTION]: The input did not match the regular expression /admin: its risk\s+admin can create Roles and RoleBindings in this name
+ok   SA-23 a grant's removal sends no If-Match - killed: Timeout 8000ms exceeded.
+ok   SA-23 Delete is not in the danger style - killed: AssertionError [ERR_ASSERTION]: the danger style at file://./cmapi-portal-ui/tests/api/portal.test
+ok   SA-23 a 412 does not read the namespace again - killed: Timeout 8000ms exceeded.
+ok   SA-23 a removal's key changes with its etag - killed: AssertionError [ERR_ASSERTION]: the same Idempotency-Key: the key belongs to the removal 
+ok   SA-23 the menu's first item is not focused - killed: Timeout 8000ms exceeded.
+ok   SA-23 an invented sentence in the card - killed: AssertionError [ERR_ASSERTION]: Service accounts: no string that the mockup does not have + actual - expected
+ok   SA-24 the default lifetime is 8 hours - killed: AssertionError [ERR_ASSERTION]: 1 hour unless you choose + actual - expected
+ok   SA-24 a token request sends an Idempotency-Key - killed: AssertionError [ERR_ASSERTION]: no Idempotency-Key and no dry run + actual - expected
+ok   SA-24 the token is written to the console - killed: AssertionError [ERR_ASSERTION]: not in the console at file://./cmapi-portal-ui/tests/api/portal.te
+ok   SA-24 the token is kept in sessionStorage - killed: AssertionError [ERR_ASSERTION]: not in storage or the address at file://./cmapi-portal-ui/tests/ap
+ok   SA-24 Done keeps the token on the page - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+ok   SA-24 the copy always says Copied - killed: Timeout 8000ms exceeded.
+FAIL SA-24 a refused token hides the API's words - SURVIVED
+29 mutants, 27 killed, 2 survived, 0 unverified. The source is restored and the portal is built again.
+exit 1

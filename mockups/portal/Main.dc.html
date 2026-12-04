@@ -258,7 +258,7 @@ dl.kv dd { margin: 0; font-family: "JetBrains Mono", ui-monospace, monospace; fo
 .proposal { display: contents; }
 .proposed { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; background: #efe9fb; color: #5a3fb0; font-size: 0.68rem; font-weight: 600; letter-spacing: 0.02em; text-transform: none; vertical-align: 1px; }
 /* #23 and #24: a namespace's ServiceAccounts, the kebab menu of a row, a grant as a removable label, and a token shown once.
-   Proposed: mockup only. The menu opens in a row of its own under its ServiceAccount, because the table's scroll box would
+   Built in cmapi-portal-ui (MOCKUP-CONTRACT.md, "Where the portal's Service accounts card differs"). The menu opens in a row of its own under its ServiceAccount, because the table's scroll box would
    clip a menu that floats over it (PatternFly puts its menu in the body for the same reason). */
 .kebabbtn { border: 1px solid transparent; background: none; border-radius: 6px; min-width: 36px; min-height: 36px; cursor: pointer; font-size: 1.15rem; line-height: 1; color: #3d4757; }
 .kebabbtn:hover, .kebabbtn[aria-expanded="true"] { border-color: #c9d0db; background: #f6f7fa; }
@@ -316,11 +316,11 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
 
   <div class="instbar">
     <div class="instbar-in">
-      <span class="muted" style="font-size: 0.82rem">Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves.<span data-proposed="150"> "Signed in as" changes the person, so you can see who is offered each action and what the Approvals tab lists for them.</span></span>
+      <span class="muted" style="font-size: 0.82rem">Mockup only: each instance is a separate deployment at its own URL. Switch to see what each one serves. "Signed in as" changes the person, so you can see who is offered each action and what the Approvals tab lists for them.</span>
       <div class="seg" role="group" aria-label="Instance">
         <sc-for list="{{instOpts}}" as="o" hint-placeholder-count="3"><button type="button" class="segbtn {{o.cls}}" aria-pressed="{{o.on}}" onClick="{{o.pick}}"><b>{{o.label}}</b><span>{{o.sub}}</span></button></sc-for>
       </div>
-      <div class="seg" role="group" aria-label="Signed in as" data-proposed="150">
+      <div class="seg" role="group" aria-label="Signed in as">
         <sc-for list="{{whoOpts}}" as="o" hint-placeholder-count="3"><button type="button" class="segbtn {{o.cls}}" aria-pressed="{{o.on}}" onClick="{{o.pick}}"><b>{{o.label}}</b><span>{{o.sub}}</span></button></sc-for>
       </div>
     </div>
@@ -402,8 +402,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
               <dl class="kv">
                 <sc-for list="{{wf.reqRows}}" as="kv" hint-placeholder-count="6"><dt>{{kv.k}}</dt><dd>{{kv.v}}</dd></sc-for>
               </dl>
-              <sc-if value="{{wf.acts.has}}" hint-placeholder-val="{{false}}"><div class="proposal" data-proposed="150">
-                <h3 class="lbl">Actions on this request<span class="proposed">proposed</span></h3>
+              <sc-if value="{{wf.acts.has}}" hint-placeholder-val="{{false}}">
+                <h3 class="lbl">Actions on this request</h3>
                 <p class="foot">{{wf.acts.caption}}</p>
                 <ul class="offers">
                   <sc-for list="{{wf.acts.offers}}" as="o" hint-placeholder-count="4"><li><span class="mark {{o.s}}" aria-hidden="true">{{o.mark}}</span><span><sc-if value="{{o.offered}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn {{o.cls}}" aria-label="{{o.aria}}" onClick="{{o.pick}}">{{o.label}}</button> <span class="muted">{{o.why}}</span></sc-if><sc-if value="{{o.off}}" hint-placeholder-val="{{true}}"><b>{{o.label}}</b> <span class="muted">{{o.why}}</span></sc-if></span></li></sc-for>
@@ -424,14 +424,14 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
                     </sc-if>
                   </section>
                 </sc-if>
-              </div></sc-if>
+              </sc-if>
             </div>
             <div class="card">
               <h3 class="lbl">Events</h3>
               <sc-if value="{{wf.noEvents}}" hint-placeholder-val="{{false}}"><p class="empty">No events yet.</p></sc-if>
               <ol class="events">
                 <sc-for list="{{wf.events}}" as="e" hint-placeholder-count="3">
-                  <li><time>{{e.time}}</time><div><div class="ty {{e.tone}}"><span data-proposed="840">{{e.label}}</span> <span class="muted">· {{e.actor}}</span></div><div class="muted">{{e.msg}}</div><span class="raw"><span data-proposed="840">{{e.before}}</span>{{e.type}}<span data-proposed="840">{{e.after}}</span></span></div></li>
+                  <li><time>{{e.time}}</time><div><div class="ty {{e.tone}}">{{e.label}} <span class="muted">· {{e.actor}}</span></div><div class="muted">{{e.msg}}</div><span class="raw">{{e.raw}}</span></div></li>
                 </sc-for>
               </ol>
             </div>
@@ -495,8 +495,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
           </div>
         </section>
 
-        <div class="card" data-component="row-list" data-dataset="eventNames" data-proposed="840">
-          <div class="sechead"><h3 class="lbl"><button type="button" class="disclose" id="wf-names-toggle" aria-controls="wf-names-content" aria-expanded="{{evNames.open}}" onClick="{{evNames.toggle}}">Event names · what each one means</button><span class="proposed">proposed</span></h3><span class="count">{{evNames.count}}</span></div>
+        <div class="card" data-component="row-list" data-dataset="eventNames">
+          <div class="sechead"><h3 class="lbl"><button type="button" class="disclose" id="wf-names-toggle" aria-controls="wf-names-content" aria-expanded="{{evNames.open}}" onClick="{{evNames.toggle}}">Event names · what each one means</button></h3><span class="count">{{evNames.count}}</span></div>
           <div id="wf-names-content" hidden="{{evNames.hidden}}" role="region" aria-labelledby="wf-names-toggle">
           <sc-if value="{{evNames.show}}" hint-placeholder-val="{{false}}">
             <p class="muted" style="font-size: 0.86rem">Every event name the API writes to a request (GET /api/v1/requests/{id}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it.</p>
@@ -776,8 +776,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
             </sc-if>
           </form>
         </div>
-        <div class="card" data-proposed="150">
-          <div class="panel-head"><h3 class="lbl">Delete namespace · {{qd.ns}}<span class="proposed">proposed</span></h3><span class="pill">{{qd.env}} · {{qd.cluster}}</span></div>
+        <div class="card">
+          <div class="panel-head"><h3 class="lbl">Delete namespace · {{qd.ns}}</h3><span class="pill">{{qd.env}} · {{qd.cluster}}</span></div>
           <p class="muted" style="font-size: 0.86rem">{{qdel.lede}}</p>
           <sc-if value="{{qdel.off}}" hint-placeholder-val="{{false}}"><div class="callout {{qdel.offTone}}"><b>{{qdel.offTitle}}</b><span style="font-size: 0.88rem">{{qdel.offText}}</span></div></sc-if>
           <sc-if value="{{qdel.offered}}" hint-placeholder-val="{{true}}"><div class="actions" style="justify-content: flex-start"><button type="button" class="btn outline-danger" onClick="{{qdel.start}}">Delete namespace</button></div></sc-if>
@@ -800,8 +800,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
           <p class="foot">{{qdel.foot}}</p>
         </div>
         <sc-if value="{{qsa.canRead}}" hint-placeholder-val="{{true}}">
-        <div class="card" data-component="row-list" data-dataset="serviceAccounts" data-proposed="23">
-          <div class="panel-head"><h3 class="lbl">Service accounts · {{qsa.ns}}<span class="proposed">proposed</span></h3><span class="pill">{{qsa.where}}</span></div>
+        <div class="card" data-component="row-list" data-dataset="serviceAccounts">
+          <div class="panel-head"><h3 class="lbl">Service accounts · {{qsa.ns}}</h3><span class="pill">{{qsa.where}}</span></div>
           <p class="muted" style="font-size: 0.86rem">{{qsa.lede}}</p>
           <sc-if value="{{qsa.off}}" hint-placeholder-val="{{false}}"><div class="callout {{qsa.offTone}}"><b>{{qsa.offTitle}}</b><span style="font-size: 0.88rem">{{qsa.offText}}</span></div></sc-if>
           <sc-if value="{{qsa.canCreate}}" hint-placeholder-val="{{true}}"><div class="actions" style="justify-content: flex-start"><button type="button" class="btn primary" aria-expanded="{{qsa.createOpen}}" aria-controls="sa-act" onClick="{{qsa.startCreate}}">Create service account</button></div></sc-if>
@@ -811,12 +811,12 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
               <tbody>
                 <sc-for list="{{qsa.rows}}" as="s" hint-placeholder-count="4">
                   <tr class="{{s.cls}}"><td>{{s.name}}</td><td><span class="pill {{s.mTone}}">{{s.managedBy}}</span></td><td>{{s.on}}</td>
-                    <td><div class="grants"><sc-for list="{{s.grants}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}">✕</button></sc-if></span></sc-for><sc-if value="{{s.noGrants}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
-                    <td><div class="grants"><sc-for list="{{s.sccs}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}">✕</button></sc-if></span></sc-for><sc-if value="{{s.noSccs}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
-                    <td><sc-if value="{{s.hasMenu}}" hint-placeholder-val="{{true}}"><button type="button" class="kebabbtn" aria-label="{{s.menuLabel}}" aria-haspopup="menu" aria-expanded="{{s.menuOpen}}" aria-controls="{{s.menuId}}" onClick="{{s.toggleMenu}}">⋮</button></sc-if><sc-if value="{{s.noMenu}}" hint-placeholder-val="{{false}}"><span class="muted">{{s.noMenuText}}</span></sc-if></td></tr>
+                    <td><div class="grants"><sc-for list="{{s.grants}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}"><span aria-hidden="true">✕</span></button></sc-if></span></sc-for><sc-if value="{{s.noGrants}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
+                    <td><div class="grants"><sc-for list="{{s.sccs}}" as="g" hint-placeholder-count="1"><span class="pill {{g.tone}}">{{g.text}}<sc-if value="{{g.removable}}" hint-placeholder-val="{{false}}"><button type="button" class="pillx" aria-label="{{g.aria}}" onClick="{{g.remove}}"><span aria-hidden="true">✕</span></button></sc-if></span></sc-for><sc-if value="{{s.noSccs}}" hint-placeholder-val="{{false}}"><span class="muted">none</span></sc-if></div></td>
+                    <td><sc-if value="{{s.hasMenu}}" hint-placeholder-val="{{true}}"><button type="button" class="kebabbtn" aria-label="{{s.menuLabel}}" aria-haspopup="menu" aria-expanded="{{s.menuOpen}}" aria-controls="{{s.menuId}}" onClick="{{s.toggleMenu}}"><span aria-hidden="true">⋮</span></button></sc-if><sc-if value="{{s.noMenu}}" hint-placeholder-val="{{false}}"><span class="muted">{{s.noMenuText}}</span></sc-if></td></tr>
                   <sc-if value="{{s.showMenu}}" hint-placeholder-val="{{false}}"><tr class="menurow"><td colspan="6"><ul class="kmenu" role="menu" id="{{s.menuId}}" aria-label="{{s.menuLabel}}" onKeyDown="{{s.menuKey}}">
                     <sc-for list="{{s.items}}" as="m" hint-placeholder-count="2"><li role="none"><button type="button" role="menuitem" onClick="{{m.pick}}"><span>{{m.label}}</span><small>{{m.why}}</small></button></li></sc-for>
-                    <sc-if value="{{s.tokenItem}}" hint-placeholder-val="{{false}}"><li role="none" data-proposed="24"><button type="button" role="menuitem" onClick="{{s.tokenPick}}"><span>Issue token<span class="proposed">proposed · #24</span></span><small>{{s.tokenWhy}}</small></button></li></sc-if>
+                    <sc-if value="{{s.tokenItem}}" hint-placeholder-val="{{false}}"><li role="none"><button type="button" role="menuitem" onClick="{{s.tokenPick}}"><span>Issue token</span><small>{{s.tokenWhy}}</small></button></li></sc-if>
                     <sc-if value="{{s.canDelete}}" hint-placeholder-val="{{false}}"><li role="separator" class="sep"></li><li role="none"><button type="button" role="menuitem" class="danger" onClick="{{s.delPick}}"><span>Delete service account</span><small>{{s.delWhy}}</small></button></li></sc-if>
                   </ul></td></tr></sc-if>
                 </sc-for>
@@ -855,8 +855,8 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
             </section>
           </sc-if>
           <sc-if value="{{qsa.tok.show}}" hint-placeholder-val="{{false}}">
-            <section class="confirm" role="group" aria-labelledby="sa-tok-h" data-proposed="24">
-              <h3 id="sa-tok-h">{{qsa.tok.title}}<span class="proposed">proposed · #24</span></h3>
+            <section class="confirm" role="group" aria-labelledby="sa-tok-h">
+              <h3 id="sa-tok-h">{{qsa.tok.title}}</h3>
               <p style="font-size: 0.88rem">{{qsa.tok.lede}}</p>
               <dl class="kv"><sc-for list="{{qsa.tok.rows}}" as="r" hint-placeholder-count="3"><dt>{{r.k}}</dt><dd>{{r.v}}</dd></sc-for></dl>
               <sc-if value="{{qsa.tok.asking}}" hint-placeholder-val="{{true}}">
@@ -879,7 +879,7 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
             </section>
           </sc-if>
           <p class="foot">{{qsa.foot}}</p>
-          <p class="foot" data-proposed="24">{{qsa.tokFoot}}</p>
+          <p class="foot">{{qsa.tokFoot}}</p>
         </div>
         </sc-if>
         </sc-if>
@@ -993,14 +993,14 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
               <thead><tr><th>Request</th><th>Cluster</th><th>Namespace</th><th>Action</th><th>Status</th><th>Where it is</th><th>Approval</th><th>PR</th><th>Updated</th><th></th></tr></thead>
               <tbody>
                 <sc-for list="{{requests}}" as="r" hint-placeholder-count="2">
-                  <tr><td>{{r.id}}</td><td>{{r.cluster}}</td><td>{{r.ns}}</td><td>{{r.action}}</td><td><span class="pill {{r.tone}}">{{r.status}}</span></td><td><span style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; font-size: 0.84rem">{{r.where}}</span><div class="muted">{{r.whereN}}</div></td><td>{{r.approval}}</td><td>{{r.pr}}</td><td class="muted">{{r.when}}</td><td><div class="rowacts"><button type="button" class="rowbtn" onClick="{{r.open}}">Open at current step</button><sc-for list="{{r.acts}}" as="a" hint-placeholder-count="1"><button type="button" class="rowbtn {{a.cls}}" aria-label="{{a.aria}}" onClick="{{a.pick}}" data-proposed="150">{{a.label}}</button></sc-for></div></td></tr>
+                  <tr><td>{{r.id}}</td><td>{{r.cluster}}</td><td>{{r.ns}}</td><td>{{r.action}}</td><td><span class="pill {{r.tone}}">{{r.status}}</span></td><td><span style="font-family: 'Schibsted Grotesk', system-ui, sans-serif; font-size: 0.84rem">{{r.where}}</span><div class="muted">{{r.whereN}}</div></td><td>{{r.approval}}</td><td>{{r.pr}}</td><td class="muted">{{r.when}}</td><td><div class="rowacts"><button type="button" class="rowbtn" onClick="{{r.open}}">Open at current step</button><sc-for list="{{r.acts}}" as="a" hint-placeholder-count="1"><button type="button" class="rowbtn {{a.cls}}" aria-label="{{a.aria}}" onClick="{{a.pick}}">{{a.label}}</button></sc-for></div></td></tr>
                 </sc-for>
               </tbody>
             </table>
           </div>
           <sc-if value="{{noRequests}}" hint-placeholder-val="{{false}}"><p class="empty">No requests on the {{inst.label}} instance match this search and filter.</p></sc-if>
           <sc-if value="{{reqAct.show}}" hint-placeholder-val="{{false}}">
-            <section class="confirm {{reqAct.tone}}" role="group" aria-labelledby="req-act-h" data-proposed="150">
+            <section class="confirm {{reqAct.tone}}" role="group" aria-labelledby="req-act-h">
               <h3 id="req-act-h">{{reqAct.title}}</h3>
               <p style="font-size: 0.88rem">{{reqAct.lede}}</p>
               <dl class="kv"><sc-for list="{{reqAct.rows}}" as="r" hint-placeholder-count="2"><dt>{{r.k}}</dt><dd>{{r.v}}</dd></sc-for></dl>
@@ -1015,7 +1015,7 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
               </sc-if>
             </section>
           </sc-if>
-          <p class="foot" data-proposed="150">{{reqActFoot}}</p>
+          <p class="foot">{{reqActFoot}}</p>
           <p class="foot">This list shows the {{inst.label}} instance only; requests for other environments live in their own instance. A request refused before it is stored (a policy rejection or the wrong instance) never appears here.
             <sc-if value="{{showReject}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" onClick="{{openReject}}">Replay a policy rejection</button></sc-if>
             <button type="button" class="rowbtn" onClick="{{openWrong}}">Replay a wrong-instance request</button></p>
@@ -1039,11 +1039,11 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
               <div class="meta">{{a.meta}}</div>
               <h3 class="lbl">Why it needs approval</h3>
               <ul class="reasons"><sc-for list="{{a.reasons}}" as="r" hint-placeholder-count="2"><li>{{r.t}}</li></sc-for></ul>
-              <sc-if value="{{a.isRebuilt}}" hint-placeholder-val="{{false}}"><div class="proposal" data-proposed="840">
-                <div class="callout warn"><b>{{a.rb.title}}<span class="proposed">proposed</span></b><span style="font-size: 0.88rem">{{a.rb.text}}</span></div>
+              <sc-if value="{{a.isRebuilt}}" hint-placeholder-val="{{false}}">
+                <div class="callout warn"><b>{{a.rb.title}}</b><span style="font-size: 0.88rem">{{a.rb.text}}</span></div>
                 <h3 class="lbl">What Git still holds · read by the reconcile run</h3>
                 <dl class="kv"><sc-for list="{{a.rb.rows}}" as="r" hint-placeholder-count="5"><dt>{{r.k}}</dt><dd>{{r.v}}</dd></sc-for></dl>
-              </div></sc-if>
+              </sc-if>
               <sc-if value="{{a.hasUsage}}" hint-placeholder-val="{{false}}">
                 <h3 class="lbl">Live usage · last 14 days</h3>
                 <div class="tablebox">
@@ -1073,9 +1073,9 @@ tr.menurow td { background: #f6f7fa; white-space: normal; }
             </div>
           </div>
         </sc-for>
-        <p class="foot" data-proposed="840">{{apv.listFoot}}</p>
+        <p class="foot">{{apv.listFoot}}<span data-proposed="840">{{apv.listHidden}}</span></p>
         <sc-if value="{{apv.none}}" hint-placeholder-val="{{false}}">
-          <div class="card"><h3 class="lbl">Nothing waiting for you</h3><p class="muted">Small and medium rnd and dev namespaces are auto-approved by baseline-rnd-namespace, and expired namespaces by expired-namespace. Anything else waits here.</p><p class="muted" data-proposed="840">{{apv.noneWhy}}</p></div>
+          <div class="card"><h3 class="lbl">Nothing waiting for you</h3><p class="muted">Small and medium rnd and dev namespaces are auto-approved by baseline-rnd-namespace, and expired namespaces by expired-namespace. Anything else waits here.</p><p class="muted">{{apv.noneWhy}}<span data-proposed="840">{{apv.noneHidden}}</span></p></div>
         </sc-if>
         <div class="card">
           <h3 class="lbl">Recently decided</h3>
@@ -2143,10 +2143,10 @@ function rebuiltScenario() {
   return { init: init, steps: steps };
 }
 
-/* ---------- #840: event labels (proposed, mockup only) ----------
+/* ---------- #840: event labels ----------
    Every event name the API writes to a request: the lifecycle events that RequestRepo.insert and .move write
    (core/lifecycle.py, Event) and the notes that RequestRepo.event writes (core/, jobs/, routers/). The Events list shows the
-   label, with the name beside it. tests/portal/logic.test.mjs reads cmapi/src and fails when a name the code writes has no
+   label, with the name under it. The portal reads this table from here (cmapi-portal-ui/scripts/event-labels.mjs). tests/portal/logic.test.mjs reads cmapi/src and fails when a name the code writes has no
    row here. plan_failed is in the lifecycle table but no code writes it: a refused plan stores no request. */
 // dataset eventNames: the portal's own table, keyed by RequestEvent.event of GET /api/v1/requests/{id}/events → EventName[]
 // type EventName = { name: string; label: string; note: string; kind: 'state change'|'note' }
@@ -2163,6 +2163,7 @@ var EVENT_LABELS = [
   ["branch_refused", "Branch refused", "The Git host refused the push of the branch.", "note"],
   ["pr_opened", "Pull request opened", "The bot opened its pull request for the approved plan.", "state change"],
   ["git_webhook", "Git host called cmapi", "A webhook delivery of the Git host made the waiting PR check run now (#783).", "note"],
+  ["argocd_webhook", "Argo CD called cmapi", "A webhook delivery from Argo CD made the waiting cluster read run now.", "note"],
   ["ci", "Checks reported", "The PR's checks: kubeconform, the Kyverno bundle and the cmapi check.", "note"],
   ["ci_wait", "Waiting for checks", "The PR's checks have not all reported yet.", "note"],
   ["head_moved", "PR head moved", "Someone pushed to the PR after approval, so the cmapi check fails it.", "note"],
@@ -2222,8 +2223,7 @@ var MOCK_EVENTS = {
 };
 var EVENT_LABEL = {};
 EVENT_LABELS.forEach(function (e) { EVENT_LABEL[e[0]] = e; });
-/* raw is the line under the label: before + the event's name + after. The Events list marks before and after proposed
-   (#879), and keeps the name itself, which the built Events list already shows. */
+/* raw is the line under the label: before + the event's name + after. */
 function eventView(type) {
   var e = EVENT_LABEL[type];
   var m = MOCK_EVENTS[type];
@@ -2234,7 +2234,7 @@ function eventView(type) {
   return v;
 }
 
-/* ---------- #150: who is signed in, and what each action needs (proposed, mockup only) ----------
+/* ---------- #150: who is signed in, and what each action needs ----------
    The permissions of docs/14's table that these actions read (cmapi/src/cmapi/core/authz.py). */
 // state who: owner=App type='ola'|'ops'|'vic' default='ola' url=none (a mockup-only switch; the portal reads GET /api/v1/me)
 var ROLE_PERMS = {
@@ -2302,7 +2302,7 @@ function offerOf(key, r, p) {
   return { ok: true, why: { cancel: r.requester === p.name ? "your request" : "as an operator", retry: "requests:retry in " + r.env, revert: "opens a request that restores the folder", prune: "apply delivery: this call is the confirmation" }[key] };
 }
 
-/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (proposed, mockup only) ----------
+/* ---------- #23 and #24: a namespace's ServiceAccounts, their grants and SCC grants, and a token (built: the portal's Service accounts card) ----------
    The routes as the branches feat/23-serviceaccounts and feat/24-sa-tokens build them: plugins/serviceaccounts/router.py,
    core/access_plan.py, core/access.py, and docs/reviews/2026-12-02-issue-24/BOUNDARY.md. */
 // dataset serviceAccounts: GET /api/v1/clusters/{c}/namespaces/{ns}/serviceaccounts → { items: ServiceAccountView[] }, each with its grants
@@ -3331,7 +3331,7 @@ class Component extends DCLogic {
     return { hasDetail: page.items.length > 0, list: list, detail: detail, change: change, qdel: qdel, qsa: qsa, qAttn: qAttn, qEnvOpts: qEnvOpts, qClusterOpts: qClusterOpts, qTierOpts: qTierOpts, qSortOpts: qSortOpts, qSizeOpts: qSizeOpts, qAz: qAz, qPage: qPage, qSug: qSug, qExp: qExp, qHead: qHead };
   }
 
-  // #23 and #24: the Service accounts section of a namespace's detail (proposed, mockup only). What it offers follows the person
+  // #23 and #24: the Service accounts section of a namespace's detail (built: the portal's Service accounts card). What it offers follows the person
   // signed in (docs/14's permissions), the namespace's lock (one open request per namespace) and the environment's plugins. Each
   // change is checked first (?dryRun=true), then submitted as a request; a token is the one direct call and is shown once.
   saView(me, cur, who, held) {
@@ -3617,8 +3617,9 @@ class Component extends DCLogic {
     });
     var call = "GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from " + p.name + " (#846, #857).";
     return { items: list, none: list.length === 0, open: open, head: open ? open + " waiting for you" : "nothing waiting for you", recent: APV_RECENT[st.inst].map(function (r) { return { k: r[0], v: r[1] }; }),
-      listFoot: list.length ? call + (hidden.length ? " Waiting, and not yours to decide: " + hidden.join("; ") + "." : "") : "",
-      noneWhy: call + (hidden.length ? " Waiting on this instance, and not yours to decide: " + hidden.join("; ") + ". Your own requests are on the Requests tab, where you can cancel them." : "") };
+      // The call is built in the portal; why each other pending request is not the caller's is not in the API yet (#840).
+      listFoot: list.length ? call : "", listHidden: list.length && hidden.length ? " Waiting, and not yours to decide: " + hidden.join("; ") + "." : "",
+      noneWhy: call, noneHidden: hidden.length ? " Waiting on this instance, and not yours to decide: " + hidden.join("; ") + ". Your own requests are on the Requests tab, where you can cancel them." : "" };
   }
 
   expirationView(me) {
@@ -3862,7 +3863,7 @@ class Component extends DCLogic {
       nsDry: function () { self.setState({ dry: true }); },
       nsSubmit: function (e) { if (e && e.preventDefault) e.preventDefault(); self.openScn({ nonprod: "rnd-create", staging: "qa-create", prod: "prod-create" }[st.inst]); },
       me: { name: person.name, initial: person.initial, roles: person.roles.slice().reverse().join(" · ") }, whoOpts: whoOpts, reqAct: reqAct,
-      reqActFoot: "Cancel, Retry, Revert and Confirm prune show only where " + person.name + " may take them, each with a confirmation step (proposed, mockup only). Open a request to see why an action is not offered.",
+      reqActFoot: "Cancel, Retry, Revert and Confirm prune show only where " + person.name + " may take them, each with a confirmation step. Open a request to see why an action is not offered.",
       evNames: { open: st.evNamesOpen ? "true" : "false", hidden: !st.evNamesOpen, show: st.evNamesOpen, count: String(EVENT_LABELS.length), toggle: function () { self.setState({ evNamesOpen: !st.evNamesOpen }); },
         rows: EVENT_LABELS.map(function (e) { return { label: e[1], name: e[0], kind: e[3], note: e[2] }; }),
         foot: "Read from cmapi/src on main: RequestRepo.insert and .move write the state changes of core/lifecycle.py, and RequestRepo.event writes the notes. plan_failed is in the lifecycle table, and no code writes it." },

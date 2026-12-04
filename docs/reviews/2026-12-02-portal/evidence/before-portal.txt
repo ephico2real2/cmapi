@@ -1,0 +1,18 @@
+=== 150-R
+not ok - 150-R Requests: each row's kebab offers only what the person may take; Keep sends nothing; Cancel sends one :cancel and shows the API's 200
+locator.waitFor: Timeout 8000ms exceeded.
+  name: 'TimeoutError'
+=== 150-W
+not ok - 150-W Workflow: each action offered, or not with the API's reason; Retry asks first; a 409 change-pending in the API's words, then a 200
+locator.waitFor: Timeout 8000ms exceeded.
+  name: 'TimeoutError'
+=== 150-D Delete namespace: the dry
+not ok - 150-D Delete namespace: the dry run with If-Match first, then one DELETE with that If-Match and one Idempotency-Key, sent again after a lost answer
+locator.click: Timeout 8000ms exceeded.
+  name: 'TimeoutError'
+=== 840-E
+not ok - 840-E Workflow: each event's label first and its name under it; the Event names table, closed until opened, with every name
+AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+=== 840-B
+not ok - 840-B Approvals: a rebuilt request shows what Git still holds and who may not approve it; the foot says what approver=me lists
+AssertionError [ERR_ASSERTION]: the card says: Rebuilt after a database restore: its first approval was lost

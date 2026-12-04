@@ -9,14 +9,16 @@ import { LockIcon } from "@patternfly/react-icons";
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
-import { SUGGEST_MIN, useCatalog, useClusters, useExport, useMe, useNamespace, usePatchPlan, useQuotas, useSubmitPatch, useSuggest } from "../api/hooks";
-import type { ChangeRequest, ExportQuery, NamespacePatch, NamespaceView, Outcome, Plan, PlannedChange, QuotaRow, QuotasQuery, TierCatalog } from "../api/hooks";
+import { SUGGEST_MIN, useCatalog, useClusters, useExport, useMe, useNamespace, usePatchPlan, useQuota, useQuotas, useSubmitPatch, useSuggest } from "../api/hooks";
+import type { ChangeRequest, ExportQuery, Me, NamespacePatch, NamespaceView, Outcome, Plan, PlannedChange, QuotaRow, QuotasQuery, TierCatalog } from "../api/hooks";
 import { PERMISSION } from "../api/permissions.generated";
 import { Callout, Checks, Choices, Code, ComboBox, DataTable, Empty, Filter, Head, Hint, Meter, Pager, Panel, Pill, Small } from "../components/ui";
 import type { Check, Choice } from "../components/ui";
 import { grantsIn, operatorIn, PROTECT_KEY, PROTECT_VALUE } from "./access";
 import { barOf, countsOf, fmt, GIB, isoDay, policyOf, quantityOf } from "./format";
 import { capacityCheck, capacityLine, MARK, sentence } from "./plan";
+import { ServiceAccountsCard } from "./ServiceAccountsCard";
+import { DeleteNamespace } from "./DeleteNamespace";
 import type { TabProps } from "./route";
 
 const SORTS = [["name", "Name A–Z", "A–Z"], ["used", "% used", "most used first"], ["severity", "Needs attention", "most urgent first"]] as const;
@@ -38,11 +40,12 @@ const VerdictPill = ({ row }: { row: QuotaRow }) => <Pill tone={VERDICT_TONE[row
 type State = (typeof ATTENTION)[number][0];
 const LETTERS = "abcdefghijklmnopqrstuvwxyz".split("");
 const SEARCH_DELAY_MS = 300;
-const CUSTOM = "custom";
 /** The answers that say the etag of a change is not the folder's now (docs/04, If-Match): read the namespace again. */
 const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
 const outdated = (o: Outcome<unknown>): boolean => o.state === "refused" && PRECONDITION.has(o.code);
 const PATCH_NAMESPACE = PERMISSION["PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}"];
+// Custom sizes are the PATCH of the quota (story #22), whose permission is its own (quotas:write).
+const PATCH_QUOTA = PERMISSION["PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota"];
 
 const keyOf = (r: Pick<QuotaRow, "clusterId" | "name">): string => `${r.clusterId}/${r.name}`;
 const pick = <T extends string>(value: string | null, allowed: readonly T[], fallback: T): T => (allowed.includes(value as T) ? (value as T) : fallback);
@@ -297,11 +300,15 @@ export function QuotasTab({ config, params, setParams, open }: TabProps) {
           row={shown}
           config={config}
           catalog={catalog.state === "ok" ? catalog.data : null}
-          canChange={me.state === "ok" && me.data.access.permissions.includes(PATCH_NAMESPACE)}
+          canChange={me.state === "ok" && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
+          canSize={me.state === "ok" && grantsIn(me.data.access, PATCH_QUOTA, shown.env)}
           canProtect={me.state === "ok" && operatorIn(me.data, shown.env) && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
+          me={me.state === "ok" ? me.data : null}
           onOpen={(id) => open("workflow", { request: id })}
         />
       )}
+      {/* The mockup's Service accounts card (#23, #24), under the detail; its Delete namespace card (#150) is not built. */}
+      {shown && <ServiceAccountsCard key={`sa-${keyOf(shown)}`} row={shown} config={config} onOpen={(id) => open("workflow", { request: id })} />}
     </Stack>
   );
 }
@@ -412,19 +419,28 @@ interface DetailProps {
   row: QuotaRow;
   config: TabProps["config"];
   catalog: TierCatalog | null;
+  /** The caller may move the namespace to a named tier (PATCH .../namespaces/{ns}) in its environment. */
   canChange: boolean;
+  /** The caller may set custom sizes (PATCH .../quota) in its environment. The form offers what either grant allows. */
+  canSize: boolean;
   /** An operator in the namespace's environment who may change it (#366): the protection control is shown. */
   canProtect: boolean;
+  /** GET /api/v1/me: the Delete namespace card waits for it (#150). */
+  me: Me | null;
   onOpen: (requestId: string) => void;
 }
 
 /** The namespace's ResourceQuota, whether a delete request is refused for it, and the form that changes its quota. */
-function Detail({ row, config, catalog, canChange, canProtect, onOpen }: DetailProps) {
+function Detail({ row, config, catalog, canChange, canSize, canProtect, me, onOpen }: DetailProps) {
+  // The namespace's read gives its protection (#366); the quota's read gives the ETag that a change sends (story #22), as the
+  // mockup's footnote names GET .../quota. Both ETags are the namespace's folder in Git.
   const ns = useNamespace(row.clusterId, row.name);
   const view = ns.state === "ok" ? ns.data : null;
+  const quota = useQuota(row.clusterId, row.name);
   const s = sizesOf(row);
   const rows = [["requests.cpu", s.cpu, " cores"], ["requests.memory", s.memory, " Gi"], ["pods", s.pods, ""]] as const;
-  const etag = ns.state === "ok" ? ns.data.etag : null;
+  const etag = quota.state === "ok" ? quota.data.etag : null;
+  const reread = () => { quota.reload(); ns.reload(); };
   return (
     <Grid hasGutter>
       <GridItem md={12} lg={6}>
@@ -451,12 +467,13 @@ function Detail({ row, config, catalog, canChange, canProtect, onOpen }: DetailP
           <Small>{row.verdictReason}</Small>
           {row.verdictDay && <Small>{`From the usage sweep of ${row.verdictDay}.`}</Small>}
           {ns.state === "error" && <Callout tone="bad" title="The namespace did not load.">{ns.cause}</Callout>}
+          {quota.state === "error" && <Callout tone="bad" title="The quota did not load.">{quota.cause}</Callout>}
           {view?.protected && <Small>{protectionLine(view)}</Small>}
           {canProtect && view && !row.openRequest && <ProtectControl view={view} reread={ns.reload} onOpen={onOpen} />}
-          <Small>{`GET /api/v1/clusters/${row.clusterId}/namespaces/${row.name} · ETag ${etag ?? "—"} · ResourceQuota and LimitRange for tier ${row.tier ?? "—"} live in the namespace folder in Git.`}</Small>
+          <Small>{`GET /api/v1/clusters/${row.clusterId}/namespaces/${row.name}/quota · ETag ${etag ?? "—"} · ResourceQuota and LimitRange for tier ${row.tier ?? "—"} live in the namespace folder in Git.`}</Small>
         </Panel>
       </GridItem>
-      {canChange && (
+      {(canChange || canSize) && (
         <GridItem md={12} lg={6}>
           <Panel title={`Change quota · ${row.name}`} pill={<Pill>{`${row.env ?? "—"} · ${row.clusterId}`}</Pill>}>
             {row.openRequest ? (
@@ -467,11 +484,16 @@ function Detail({ row, config, catalog, canChange, canProtect, onOpen }: DetailP
                 </Stack>
               </Callout>
             ) : etag === null ? (
-              ns.state === "loading" ? <span role="status">Loading the namespace…</span> : null
+              quota.state === "loading" ? <span role="status">Loading the quota…</span> : null
             ) : (
-              <ChangeForm row={row} etag={etag} config={config} catalog={catalog} reread={ns.reload} />
+              <ChangeForm row={row} etag={etag} config={config} catalog={catalog} canChange={canChange} canSize={canSize} reread={reread} />
             )}
           </Panel>
+        </GridItem>
+      )}
+      {view && me && (
+        <GridItem md={12} lg={6}>
+          <DeleteNamespace view={view} env={row.env ?? view.env ?? ""} me={me} lock={row.openRequest ?? view.openRequest ?? null} reread={ns.reload} onOpen={onOpen} />
         </GridItem>
       )}
     </Grid>
@@ -544,9 +566,10 @@ function sentOf(r: ChangeRequest): { title: string; text: string } {
   };
 }
 
-function ChangeForm({ row, etag, config, catalog, reread }: { row: QuotaRow; etag: string; config: TabProps["config"]; catalog: TierCatalog | null; reread: () => void }) {
+function ChangeForm({ row, etag, config, catalog, canChange, canSize, reread }: { row: QuotaRow; etag: string; config: TabProps["config"]; catalog: TierCatalog | null; canChange: boolean; canSize: boolean; reread: () => void }) {
   const env = row.env ?? "";
-  const tiers = tiersOf(catalog, row.env);
+  // Each choice is one write: a named tier is the namespace's PATCH (namespaces:write), custom sizes the quota's (quotas:write).
+  const tiers = tiersOf(catalog, row.env).filter((t) => (t.custom ? canSize : canChange));
   const bounds = boundsOf(catalog, row.env);
   const current = sizesOf(row);
   const [size, setSize] = useState(row.tier ?? "");
@@ -566,16 +589,22 @@ function ChangeForm({ row, etag, config, catalog, reread }: { row: QuotaRow; eta
   const plan = usePatchPlan(planned);
   const submit = useSubmitPatch();
 
-  const custom = size === CUSTOM;
-  const named = tiers.find((t) => t.name === size && !t.custom);
+  // The choice in force is always one that is offered: the namespace's own tier when the caller may choose it, else the first.
+  const selected = tiers.find((t) => t.name === size) ?? tiers[0];
+  const custom = selected?.custom === true;
+  const named = custom ? undefined : selected;
   const newCpu = custom ? parseFloat(cpuRaw) : named?.cpu ?? NaN;
   const newMem = custom ? parseFloat(memRaw) : named?.memory ?? NaN;
   const newPods = custom ? current.pods[1] : named?.pods ?? null;
-  const same = newCpu === current.cpu[1] && newMem === current.memory[1] && newPods === current.pods[1];
-  const body: NamespacePatch = custom
-    ? { tier: CUSTOM, quota: { "requests.cpu": cpuRaw.trim(), "requests.memory": `${memRaw.trim()}Gi` }, justification: why || null }
-    : { tier: size, justification: why || null };
-  const change: PlannedChange = { clusterId: row.clusterId, ns: row.name, etag, body };
+  // A named tier other than the namespace's is a change at equal sizes too: the move from custom drops its overrides (D2).
+  const same = (custom || named?.name === row.tier) && newCpu === current.cpu[1] && newMem === current.memory[1] && newPods === current.pods[1];
+  // A tier is the namespace's PATCH; custom sizes are the PATCH of its quota (story #22), a merge patch over the values that Git
+  // holds, so pods keeps its value. The API puts the namespace on the tier that the sizes equal, else on custom.
+  const change: PlannedChange = custom
+    ? { clusterId: row.clusterId, ns: row.name, etag, target: "quota",
+        body: { hard: { "requests.cpu": cpuRaw.trim(), "requests.memory": `${memRaw.trim()}Gi` }, justification: why || null } }
+    : { clusterId: row.clusterId, ns: row.name, etag, body: { tier: named?.name, justification: why || null } };
+  const body = change.body;
   // The key's fingerprint is the request: where and the body. If-Match is its precondition, so the same body sent again on
   // a newer etag keeps its key, as the API's replay compares the body only (cmapi/src/cmapi/plugins/namespaces/router.py).
   const fingerprint = JSON.stringify([row.clusterId, row.name, body]);
@@ -623,7 +652,7 @@ function ChangeForm({ row, etag, config, catalog, reread }: { row: QuotaRow; eta
   const sizes: Choice[] = tiers.map((t) => ({
     label: t.name,
     sub: t.custom ? "set cpu and memory" : `${t.cpuText} cores · ${t.memoryText}${t.name === row.tier ? " · current" : ""}`,
-    on: t.name === size,
+    on: t.name === selected?.name,
     pick: () => edit(setSize)(t.name)
   }));
   if (!tiers.length) return <Empty>{`The catalog has no tier for ${env || "this namespace's environment"}.`}</Empty>;
@@ -631,7 +660,7 @@ function ChangeForm({ row, etag, config, catalog, reread }: { row: QuotaRow; eta
     <Form noValidate={false} onSubmit={onSubmit} ref={form}>
       <FormGroup label="New size" role="group" fieldId="q-size">
         <Choices label="New size" options={sizes} />
-        <Hint>{"A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly, in the same PATCH."}</Hint>
+        <Hint>{"A tier changes one label and the operator re-stamps the quota (PATCH …/namespaces/{ns}). Custom sets requests.cpu and requests.memory directly (PATCH …/namespaces/{ns}/quota)."}</Hint>
       </FormGroup>
       {custom && (
         <Grid hasGutter>

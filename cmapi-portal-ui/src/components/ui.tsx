@@ -71,9 +71,10 @@ export function Head({ title, lede, pill }: { title: string; lede?: ReactNode; p
   );
 }
 
-export function Panel({ title, pill, children }: { title?: ReactNode; pill?: ReactNode; children: ReactNode }) {
+/** `focusable` lets a script put the focus on the card (tabIndex -1: not in the Tab order), as focusBack does when a trigger is gone. */
+export function Panel({ id, title, pill, focusable = false, children }: { id?: string; title?: ReactNode; pill?: ReactNode; focusable?: boolean; children: ReactNode }) {
   return (
-    <Card isCompact>
+    <Card id={id} isCompact tabIndex={focusable ? -1 : undefined}>
       {title && (
         <CardHeader actions={pill ? { actions: pill, hasNoOffset: true } : undefined}>
           <CardTitle component="h2">{title}</CardTitle>
@@ -304,6 +305,19 @@ export function focusAfter(update: () => void, id: string): void {
   document.getElementById(id)?.focus();
 }
 
+/**
+ * Applies a state change that removes what holds the focus (a panel that closes), then gives the focus back to the control
+ * that opened it, both before the click returns, as focusAfter does. Without it the focus falls to <body>, and the next Tab
+ * starts at the top of the page. WAI-ARIA APG, Dialog (Modal) pattern: "When a dialog closes, focus returns to the element
+ * that invoked the dialog unless either: The invoking element no longer exists. Then, focus is set on another element that
+ * provides logical work flow." (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). `opener` looks the control up after
+ * the change; `fallbackId` names the element that takes the focus when it is gone. Call it from an event handler only.
+ */
+export function focusBack(update: () => void, opener: () => HTMLElement | null | undefined, fallbackId: string): void {
+  flushSync(update);
+  (opener() ?? document.getElementById(fallbackId))?.focus();
+}
+
 /** A field's helper text. Its `id` is what the field's aria-describedby names, so a screen reader reads it with the field. */
 export function Hint({ id, children }: { id?: string; children: ReactNode }) {
   return <FormHelperText><HelperText><HelperTextItem id={id}>{children}</HelperTextItem></HelperText></FormHelperText>;
@@ -311,7 +325,12 @@ export function Hint({ id, children }: { id?: string; children: ReactNode }) {
 
 // A blank column heading stays blank on screen, as in the mockup; blank names it for a screen reader. busy marks rows that are
 // the last answer's, kept on screen while the next answer loads (WAI-ARIA 1.2 aria-busy: the element is being updated).
-export function DataTable<T>({ label, cols, rows, cells, selected, blank = "Action", busy = false }: { label: string; cols: string[]; rows: T[]; cells: (row: T) => ReactNode[]; selected?: (row: T) => boolean; blank?: string; busy?: boolean }) {
+/**
+ * `rowKey` names a row by what it shows. A table whose rows hold controls with state or focus of their own (a menu) passes
+ * it, so that a control stays with its row when the list is read again and another row takes that place: without it a row
+ * is its position, and the menu that had focus becomes the next request's.
+ */
+export function DataTable<T>({ label, cols, rows, cells, selected, rowKey, blank = "Action", busy = false }: { label: string; cols: string[]; rows: T[]; cells: (row: T) => ReactNode[]; selected?: (row: T) => boolean; rowKey?: (row: T) => string; blank?: string; busy?: boolean }) {
   return (
     <InnerScrollContainer>
       <Table aria-label={label} aria-busy={busy || undefined} variant="compact" gridBreakPoint="grid-md">
@@ -320,7 +339,7 @@ export function DataTable<T>({ label, cols, rows, cells, selected, blank = "Acti
         </Thead>
         <Tbody>
           {rows.map((row, r) => (
-            <Tr key={r} isRowSelected={selected?.(row)}>
+            <Tr key={rowKey ? rowKey(row) : r} isRowSelected={selected?.(row)}>
               {cells(row).map((cell, c) => <Td key={c} dataLabel={cols[c] || undefined}>{cell}</Td>)}
             </Tr>
           ))}

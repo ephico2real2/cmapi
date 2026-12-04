@@ -103,7 +103,9 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     on trust from a document. Kubernetes refuses ".", ".." and a name with "/" or "%" (apimachinery,
     IsValidPathSegmentName), and the HTTP client resolves "..", so serviceaccounts/.. would be the Namespace itself. An
     empty name is the collection: the API server trims the trailing "/" (apiserver requestinfo.go, splitPath)."""
-    if not isinstance(kind, str) or kind not in RESOURCES:
+    # Role and ClusterRole are in RESOURCES for the live read of a grant's role (story #23) only: never written or pruned, and
+    # refused in the words they were refused in before the table held them.
+    if not isinstance(kind, str) or kind not in RESOURCES or kind in ("Role", "ClusterRole"):
         return f"{kind}/{name}: cmapi has no API path for {kind}"
     if ns != namespace:
         return f"{kind}/{name} names namespace {ns}, not the request's {namespace}"

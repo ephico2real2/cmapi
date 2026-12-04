@@ -1,5 +1,7 @@
-"""The quotas plugin, read side: GET /quotas, :suggest and :export over the watch cache, on the one
-list contract (docs/01, Lists). Writes are a tier or quota PATCH on the namespace.
+"""The quotas plugin: GET /quotas, :suggest and :export over the watch cache, on the one list contract (docs/01, Lists), and
+one namespace's quota and container limits, GET, PUT and PATCH .../namespaces/{ns}/quota and .../limitrange (docs/02, the
+endpoint catalog; story #22). A write of either is a namespace change request (Pipeline.plan_namespace), as a tier or quota
+PATCH on the namespace is.
 
 Each row carries its usage verdict from the latest daily sweep (capacity/sweep.py, #310), read in one query and joined in
 memory: docs/01, "Rows come from the watch cache joined in memory with the latest verdicts and recommendations; nothing calls
@@ -8,11 +10,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Iterator
 
-from fastapi import Depends, Query, Request
+from fastapi import Depends, Query, Request, Response
 from fastapi.responses import StreamingResponse
 
 from cmapi import __version__
-from cmapi.capacity.sweep import VerdictRepo, row_verdict
+from cmapi.capacity.sweep import LEAD_PERMISSION, VerdictRepo, row_verdict, shadow_until
 from cmapi.capacity.verdicts import VERDICTS
 from cmapi.core.context import AppContext
 from cmapi.core.db.repo import AuditRepo, RequestRepo
@@ -20,13 +22,19 @@ from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity
 from cmapi.core.listquery import ListQuery, severity
-from cmapi.core.models import QuotaPage, Suggestions
-from cmapi.core.tiers import qty
-from cmapi.routers import Cursor, Limit, ctx, require
+from cmapi.core.models import (ChangeRequest, LimitRangePatch, LimitRangePut, LimitRangeView, PlanView, QuotaPage, QuotaPatch,
+                               QuotaPut, QuotaView, Suggestions)
+from cmapi.core.render.manifests import objects_of, own_limit_range, own_quota
+from cmapi.core.tiers import BEYOND_TIER, TierCatalog, TierError, qty
+from cmapi.plugins.namespaces.reads import READ_PROBLEMS, read_namespace, send_etag
+from cmapi.plugins.namespaces.router import (CHANGE_PROBLEMS, NAMESPACE_ETAG_HEADER, ON_BEHALF_PROBLEMS, RENDER_PROBLEMS,
+                                             WRITE_PROBLEMS, change_write)
+from cmapi.routers import ClusterId, Cursor, DryRun, Limit, NamespaceName, ctx, idempotency_key, if_match, require
 
 router = DocumentedRouter("quotas", prefix="/api/v1", version=__version__, group="Capacity and placement",
                           description="The quota of each managed namespace on every cluster of the instance: a paged list, "
-                                      "type-ahead matches and a CSV export.")
+                                      "type-ahead matches and a CSV export; and one namespace's quota and container limits, "
+                                      "read with its ETag and changed through a change request.")
 # The filters that the list and its export share, so that an export returns the rows that the list shows.
 Text = Annotated[str, Query(examples=["payments"],
                             description="Text that the name, the team label or the app label contains. Case does not matter.")]
@@ -57,10 +65,15 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
     with c.db.session() as s:
         open_map = RequestRepo(s).open_namespaces()
         verdicts = VerdictRepo(s).latest() if c.usage.configured else {}
+        first = VerdictRepo(s).first_days() if c.usage.configured else {}
     for st in c.registry.connected():
         env = st.policy.environment if st.policy else None
         if env is None or not c.cfg.roles.allowed(who, "objects:read", env):
             continue
+        # docs/03, "Shadow period": a cluster's verdicts reach teams 30 days after its first sweep; platform leads
+        # (reports:read) see them from the first day.
+        until = shadow_until(first.get(st.cluster_id), c.analysis.shadow_days)
+        hidden = until if until is not None and not c.cfg.roles.allowed(who, LEAD_PERMISSION, env) else None
         cache = st.cache                    # once: the registry clears it when the cluster drops, after `connected()` (#402)
         if cache is None:
             continue
@@ -88,7 +101,7 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
                          "expiresAt": ann.get("cmapi.net/expires-at"), "tierHash": tier_hash,
                          "tierOutdated": bool(tier and env and c.cfg.tiers.is_outdated(env, tier, tier_hash)),
                          "openRequest": open_map.get((st.cluster_id, m["name"])),
-                         **row_verdict(verdicts.get((st.cluster_id, m["name"])), c.usage.configured)})
+                         **row_verdict(verdicts.get((st.cluster_id, m["name"])), c.usage.configured, hidden)})
     return rows
 
 
@@ -182,3 +195,241 @@ def export(request: Request, q: Text = "", env: Env = None, cluster_id: ClusterF
         with c.db.session() as s:
             AuditRepo(s).record(who, "quotas.export", "csv", {"rows": len(rows), "q": q, "env": env, "clusterId": cluster_id})
     return StreamingResponse(lines, media_type="text/csv", headers={"Content-Disposition": 'attachment; filename="quotas.csv"'})
+
+
+# ---- one namespace's quota (story #22)
+
+PLUGIN = "quotas"
+QUOTA = "/clusters/{cluster_id}/namespaces/{ns}/quota"
+# The limits are part of a namespace's size, as its quota is, and both are this plugin's: one permission (docs/14).
+QUOTA_PERMISSION = "quotas:write"
+QUOTA_WRITE_PROBLEMS = (WRITE_PROBLEMS + ON_BEHALF_PROBLEMS + RENDER_PROBLEMS + CHANGE_PROBLEMS
+                        + ["no-change", "several-resource-quotas"])
+
+
+def _tier_facts(c: AppContext, env: str | None, tier: str | None, tier_hash: str | None) -> tuple[bool, bool]:
+    """(custom, tier-outdated) of a tier label. A label that the catalog does not know here is neither: the read shows what
+    Git holds, and the next change of the namespace is refused with tier-unknown or tier-not-offered."""
+    if not env or not tier:
+        return False, False
+    try:
+        return c.cfg.tiers.resolve(env, tier).custom, c.cfg.tiers.is_outdated(env, tier, tier_hash)
+    except TierError:
+        return False, False
+
+
+@router.read(QUOTA, summary="Get a namespace's quota and its ETag",
+             returns="The ResourceQuota that a change of the namespace's quota acts on, as Git holds it and as the cluster "
+                     "has it now, with its tier and the ETag that PUT and PATCH send in If-Match.",
+             permission="objects:read", response_model=QuotaView, problems=READ_PROBLEMS,
+             responses={"200": {"headers": NAMESPACE_ETAG_HEADER}})
+def get_quota(cluster_id: ClusterId, ns: NamespaceName, response: Response, who: Identity = Depends(require("objects:read")),
+              c: AppContext = Depends(ctx)) -> dict:
+    """The quota of one namespace: `hard` is the desired `spec.hard` of its ResourceQuota in Git, and `live` the same object
+    on the cluster with `status.used`, from the watch cache. Neither touches Thanos (docs/01, "Quota view"). The `etag` (and
+    the `ETag` header) is the namespace's, the one that GET .../namespaces/{ns} gives: send it as If-Match on PUT or PATCH.
+
+    The object is cmapi's `<ns>-quota`, or the only ResourceQuota of the folder; `resourceQuotas` names every one. A folder with
+    several and none of them `<ns>-quota` has no such object (`resourceQuota` null), and a change of its quota is 409
+    `several-resource-quotas` (#250)."""
+    read = read_namespace(c, who, cluster_id, ns)
+    quotas = objects_of(read.files, "ResourceQuota")
+    own = own_quota(quotas, ns)
+    meta = (own or {}).get("metadata") or {}
+    annotations = meta.get("annotations") or {}
+    tier = read.labels().get("cmapi.net/tier")
+    tier_hash = annotations.get("cmapi.net/tier-hash")
+    custom, outdated = _tier_facts(c, read.env, tier, tier_hash)
+    live = None
+    if own is not None and read.cache is not None:
+        obj = read.cache.get("ResourceQuota", ns, meta.get("name"))
+        if obj is not None:
+            live = {"hard": {k: str(v) for k, v in ((obj.get("spec") or {}).get("hard") or {}).items()},
+                    "used": {k: str(v) for k, v in ((obj.get("status") or {}).get("used") or {}).items()},
+                    "fresh": read.fresh("ResourceQuota")}
+    send_etag(response, read.etag)
+    return {"clusterId": cluster_id, "namespace": ns, "env": read.env, "tier": tier, "custom": custom, "etag": read.etag,
+            "sizable": c.cfg.tiers.sizable, "resourceQuota": meta.get("name"),
+            "resourceQuotas": [{"name": str((q.get("metadata") or {}).get("name")),
+                                "hard": {k: str(v) for k, v in ((q.get("spec") or {}).get("hard") or {}).items()},
+                                "scoped": bool((q.get("spec") or {}).get("scopes") or (q.get("spec") or {}).get("scopeSelector"))}
+                               for q in sorted(quotas, key=lambda q: str((q.get("metadata") or {}).get("name")))],
+            "hard": {k: str(v) for k, v in ((own or {}).get("spec") or {}).get("hard", {}).items()},
+            "beyondTier": [k for k in (annotations.get(BEYOND_TIER) or "").split(",") if k],
+            "tierHash": tier_hash, "tierOutdated": outdated, "live": live, "openRequest": read.open_request}
+
+
+def _quota_write(c: AppContext, who: Identity, cluster_id: str, ns: str, body: QuotaPut | QuotaPatch, *, replace: bool,
+                 key: str | None, etag: str | None, dry_run: bool):
+    raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "sizes": dict(body.hard), "replaceSizes": replace}
+    if body.on_behalf_of:
+        raw["onBehalfOf"] = body.on_behalf_of
+    # The route is part of the fingerprint: the same key and sizes sent as a PUT and as a PATCH are two requests (#592's rule).
+    fingerprinted = {**raw, "justification": body.justification, "route": "quota:put" if replace else "quota:patch"}
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason=None,
+                        justification=body.justification, fingerprinted=fingerprinted, plugin=PLUGIN,
+                        permission=QUOTA_PERMISSION)
+
+
+@router.write(QUOTA, summary="Replace a namespace's quota", permission=QUOTA_PERMISSION, method="PUT",
+              response_model=ChangeRequest, dry_run_model=PlanView, problems=QUOTA_WRITE_PROBLEMS)
+def put_quota(cluster_id: ClusterId, ns: NamespaceName, body: QuotaPut, dry_run: DryRun = False,
+              key: str | None = Depends(idempotency_key), etag: str | None = Depends(if_match),
+              who: Identity = Depends(require(QUOTA_PERMISSION)), c: AppContext = Depends(ctx)):
+    """Sets every sizable quota value of a namespace (`sizable` of GET /api/v1/tiers: requests.cpu, requests.memory and pods
+    in the reference catalog) through a change request. A key left out is 422 `policy-violation` with
+    `custom-quota-required`, another key `quota-key-not-sizable`. The other keys of the quota (the tier's, and approved
+    values beyond it) are kept.
+
+    **The tier follows the sizes** (docs/02, Tiers: "the named tier when the values equal one exactly, otherwise custom").
+    Values equal to a named tier of the environment move the namespace to it; others put it on the custom tier, each within
+    the environment's custom bounds and on its step (422 `policy-violation` with `custom-out-of-bounds` otherwise). A value
+    that Git already holds is not checked against the bounds again. A custom namespace with approved values beyond its tier
+    (`beyondTier` of the read, or overrides of its LimitRanges) stays custom: a move to a named tier, which drops them, is the
+    namespace PATCH with `tier`. The plan sizes the change from the quota that Git holds: an increase is checked against the
+    cluster's capacity and holds its delta, a decrease below what the pods request adds an approval, and the live 14-day
+    usage is read for the approval facts.
+
+    **If-Match** is the namespace's etag, from this resource's GET or GET .../namespaces/{ns}: 428 `precondition-required`
+    without it or with `*`, 412 `precondition-failed` with the current `etag` when Git changed since. A namespace missing
+    from Git is 404 first. One request at a time holds a namespace: 409 `change-pending` names it. `dryRun=true` answers 200
+    with the plan and opens nothing; otherwise the Idempotency-Key is required, and the answer is 202 with the change
+    request."""
+    return _quota_write(c, who, cluster_id, ns, body, replace=True, key=key, etag=etag, dry_run=dry_run)
+
+
+@router.write(QUOTA, summary="Change some of a namespace's quota values", permission=QUOTA_PERMISSION, method="PATCH",
+              response_model=ChangeRequest, dry_run_model=PlanView, problems=QUOTA_WRITE_PROBLEMS)
+def patch_quota(cluster_id: ClusterId, ns: NamespaceName, body: QuotaPatch, dry_run: DryRun = False,
+                key: str | None = Depends(idempotency_key), etag: str | None = Depends(if_match),
+                who: Identity = Depends(require(QUOTA_PERMISSION)), c: AppContext = Depends(ctx)):
+    """Changes some sizable quota values of a namespace through a change request: a JSON Merge Patch (RFC 7396,
+    https://www.rfc-editor.org/rfc/rfc7396) of `hard` over the sizable values of the quota that Git holds. A key left out
+    keeps its value; null is refused (422 `validation-failed`), since every sizable key stays bounded. The body is read as
+    JSON whether it is sent as `application/merge-patch+json` or `application/json`.
+
+    **The tier follows the sizes** (docs/02, Tiers: "the named tier when the values equal one exactly, otherwise custom").
+    Values equal to a named tier of the environment move the namespace to it; others put it on the custom tier, each within
+    the environment's custom bounds and on its step (422 `policy-violation` with `custom-out-of-bounds` otherwise). A value
+    that Git already holds is not checked against the bounds again. A custom namespace with approved values beyond its tier
+    (`beyondTier` of the read, or overrides of its LimitRanges) stays custom: a move to a named tier, which drops them, is the
+    namespace PATCH with `tier`. The plan sizes the change from the quota that Git holds: an increase is checked against the
+    cluster's capacity and holds its delta, a decrease below what the pods request adds an approval, and the live 14-day
+    usage is read for the approval facts.
+
+    **If-Match** is the namespace's etag, from this resource's GET or GET .../namespaces/{ns}: 428 `precondition-required`
+    without it or with `*`, 412 `precondition-failed` with the current `etag` when Git changed since. A namespace missing
+    from Git is 404 first. One request at a time holds a namespace: 409 `change-pending` names it. `dryRun=true` answers 200
+    with the plan and opens nothing; otherwise the Idempotency-Key is required, and the answer is 202 with the change
+    request."""
+    return _quota_write(c, who, cluster_id, ns, body, replace=False, key=key, etag=etag, dry_run=dry_run)
+
+
+# ---- one namespace's container and PVC limits (story #22, #211). docs/02: "The limitranges plugin is gone: the LimitRange
+# now comes from the tier catalog, and its read sits under quotas", so .../limitrange of the endpoint catalog is this plugin's.
+# The values are cmapi's own LimitRanges, one object for each resource (`<ns>-limits-cpu`, `<ns>-limits-memory`, and
+# `<ns>-limits-storage` where the storage switch is on; #253). They come from the tier, and only a namespace on the custom
+# tier takes values of its own, each a key of the catalog's `overridable` (docs/02, Tiers, "Beyond the tier").
+
+LIMITRANGE = "/clusters/{cluster_id}/namespaces/{ns}/limitrange"
+
+
+def _names(docs: list[dict[str, Any]]) -> list[str]:
+    return sorted(str((d.get("metadata") or {}).get("name")) for d in docs)
+
+
+@router.read(LIMITRANGE, summary="Get a namespace's container limits and its ETag",
+             returns="The values of the namespace's LimitRanges in Git and on the cluster, the tier's own values, the keys "
+                     "beyond the tier, and the ETag that PUT and PATCH send in If-Match.",
+             permission="objects:read", response_model=LimitRangeView, problems=READ_PROBLEMS,
+             responses={"200": {"headers": NAMESPACE_ETAG_HEADER}})
+def get_limitrange(cluster_id: ClusterId, ns: NamespaceName, response: Response,
+                   who: Identity = Depends(require("objects:read")), c: AppContext = Depends(ctx)) -> dict:
+    """The limits of one namespace. `limitRange` holds the values of cmapi's own LimitRanges in Git (`<ns>-limits-*`, the
+    desired state), `tierLimitRange` the values that the tier sets, and `overrides` the keys that an approved request set
+    beyond the tier (`cmapi.net/beyond-tier`). `live` holds the same objects on the cluster, from the watch cache, after the
+    API server's defaults. `limitRanges` names every LimitRange of the folder, also one that an adoption kept as it was.
+    The `etag` (and the `ETag` header) is the namespace's: send it as If-Match on PUT or PATCH."""
+    read = read_namespace(c, who, cluster_id, ns)
+    every = objects_of(read.files, "LimitRange")
+    own = [d for d in every if own_limit_range(d, ns)]
+    tier = read.labels().get("cmapi.net/tier")
+    custom, tier_values, storage = False, None, False
+    if read.env:
+        try:
+            storage = c.cfg.tiers.storage_limits(read.env)
+            if tier:
+                resolved = c.cfg.tiers.resolve(read.env, tier)
+                custom, tier_values = resolved.custom, resolved.limit_range
+        except TierError:
+            pass                          # an environment or a tier that the catalog does not have here: shown as Git has it
+    live = None
+    if own and read.cache is not None:
+        objects = [o for name in _names(own) if (o := read.cache.get("LimitRange", ns, name)) is not None]
+        if objects:
+            live = {"limitRange": TierCatalog.limits_of(objects), "fresh": read.fresh("LimitRange")}
+    send_etag(response, read.etag)
+    return {"clusterId": cluster_id, "namespace": ns, "env": read.env, "tier": tier, "custom": custom, "etag": read.etag,
+            "limitRange": TierCatalog.limits_of(own), "tierLimitRange": tier_values,
+            "overrides": sorted(k for k in TierCatalog.rendered_overrides(None, own)),
+            "overridable": c.cfg.tiers.overridable_limits, "storageLimitRange": storage, "limitRanges": _names(every),
+            "live": live, "openRequest": read.open_request}
+
+
+def _limits_write(c: AppContext, who: Identity, cluster_id: str, ns: str, body: LimitRangePut | LimitRangePatch, *,
+                  replace: bool, key: str | None, etag: str | None, dry_run: bool):
+    raw: dict[str, Any] = {"namespace": ns, "clusterId": cluster_id, "limitRange": body.limit_range, "replaceLimits": replace}
+    if body.on_behalf_of:
+        raw["onBehalfOf"] = body.on_behalf_of
+    fingerprinted = {**raw, "justification": body.justification, "route": "limitrange:put" if replace else "limitrange:patch"}
+    return change_write(c, who, cluster_id, raw, key=key, etag=etag, dry_run=dry_run, reason=None,
+                        justification=body.justification, fingerprinted=fingerprinted, plugin=PLUGIN,
+                        permission=QUOTA_PERMISSION)
+
+
+@router.write(LIMITRANGE, summary="Replace a namespace's container limits", permission=QUOTA_PERMISSION, method="PUT",
+              response_model=ChangeRequest, dry_run_model=PlanView, problems=QUOTA_WRITE_PROBLEMS)
+def put_limitrange(cluster_id: ClusterId, ns: NamespaceName, body: LimitRangePut, dry_run: DryRun = False,
+                   key: str | None = Depends(idempotency_key), etag: str | None = Depends(if_match),
+                   who: Identity = Depends(require(QUOTA_PERMISSION)), c: AppContext = Depends(ctx)):
+    """Sets the whole set of a custom namespace's limit overrides through a change request: each value that `limitRange`
+    names, and the tier's value for every other key, so `{}` removes every override.
+
+    **The rules** (docs/02, Tiers, "Beyond the tier"). Only a namespace on the custom tier takes values: on a named tier a value
+    is 422 `policy-violation` with `limits-with-named-tier`. A key that is not overridable is `limit-key-not-overridable`, a
+    pvc value where storageLimitRange.enabled is false `storage-limits-off`, a value outside the environment's bounds
+    `custom-out-of-bounds`, values of one resource out of the order min, defaultRequest, default, max `limit-order-invalid`,
+    and a container max above the namespace's requests quota `limit-exceeds-quota`. A value that differs from the tier and
+    from Git adds the beyond-tier approval of approval-rules.yaml.
+
+    **If-Match** is the namespace's etag, from this resource's GET or GET .../namespaces/{ns}: 428 `precondition-required`
+    without it or with `*`, 412 `precondition-failed` with the current `etag` when Git changed since. A namespace missing
+    from Git is 404 first. One request at a time holds a namespace: 409 `change-pending` names it. `dryRun=true` answers 200
+    with the plan and opens nothing; otherwise the Idempotency-Key is required, and the answer is 202 with the change
+    request."""
+    return _limits_write(c, who, cluster_id, ns, body, replace=True, key=key, etag=etag, dry_run=dry_run)
+
+
+@router.write(LIMITRANGE, summary="Change some of a namespace's container limits", permission=QUOTA_PERMISSION, method="PATCH",
+              response_model=ChangeRequest, dry_run_model=PlanView, problems=QUOTA_WRITE_PROBLEMS)
+def patch_limitrange(cluster_id: ClusterId, ns: NamespaceName, body: LimitRangePatch, dry_run: DryRun = False,
+                     key: str | None = Depends(idempotency_key), etag: str | None = Depends(if_match),
+                     who: Identity = Depends(require(QUOTA_PERMISSION)), c: AppContext = Depends(ctx)):
+    """Changes some of a custom namespace's limit overrides through a change request: a JSON Merge Patch (RFC 7396,
+    https://www.rfc-editor.org/rfc/rfc7396) of `limitRange` over the overrides that Git holds. A value sets an override, null
+    removes it so the key takes the tier's value again, and a key left out keeps its value. The body is read as JSON whether
+    it is sent as `application/merge-patch+json` or `application/json`.
+
+    **The rules** (docs/02, Tiers, "Beyond the tier"). Only a namespace on the custom tier takes values: on a named tier a value
+    is 422 `policy-violation` with `limits-with-named-tier`. A key that is not overridable is `limit-key-not-overridable`, a
+    pvc value where storageLimitRange.enabled is false `storage-limits-off`, a value outside the environment's bounds
+    `custom-out-of-bounds`, values of one resource out of the order min, defaultRequest, default, max `limit-order-invalid`,
+    and a container max above the namespace's requests quota `limit-exceeds-quota`. A value that differs from the tier and
+    from Git adds the beyond-tier approval of approval-rules.yaml.
+
+    **If-Match** is the namespace's etag, from this resource's GET or GET .../namespaces/{ns}: 428 `precondition-required`
+    without it or with `*`, 412 `precondition-failed` with the current `etag` when Git changed since. A namespace missing
+    from Git is 404 first. One request at a time holds a namespace: 409 `change-pending` names it. `dryRun=true` answers 200
+    with the plan and opens nothing; otherwise the Idempotency-Key is required, and the answer is 202 with the change
+    request."""
+    return _limits_write(c, who, cluster_id, ns, body, replace=False, key=key, etag=etag, dry_run=dry_run)

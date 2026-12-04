@@ -66,6 +66,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     from cmapi.core.identity.checks import Requester, initiator_facts, with_initiator
     from cmapi.core.identity.claims import Identity
     from cmapi.core.pipeline import Plan, CapacityResult, created_day, metadata_of, namespace_doc, utc_today
+    from cmapi.core.access_plan import ACCESS_PLUGINS, restored_access_facts
 
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
@@ -111,8 +112,10 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     if policy.environment != row.env:
         raise Problem.conflict("invalid-transition", f"{row.cluster_id} is in {policy.environment} now, not {row.env} as when "
                                                      f"{row.request_id} was planned: plan the change again")
-    ctx.pipeline.check_plugin_offered("namespaces", row.env)
-    facts = {"plugin": "namespaces", "action": action, "environment": row.env, "namespace": row.namespace,
+    # A revert of a ServiceAccount request is that plugin's (story #23), offered there. Every other revert is a namespace's.
+    plugin = row.plugin if row.plugin in ACCESS_PLUGINS else "namespaces"
+    ctx.pipeline.check_plugin_offered(plugin, row.env)
+    facts = {"plugin": plugin, "action": action, "environment": row.env, "namespace": row.namespace,
              "clusterId": row.cluster_id, "team": ctx.cfg.metadata.team_of(labels) or row.team,
              "clusterLabels": dict(policy.labels), "automated": True, "reason": "revert",
              "capacity": "fits", "capacityFresh": True, "warnings": []}
@@ -130,6 +133,11 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
         cap, restore_facts, usage, beyond, hold = ctx.pipeline.restore_facts(row.cluster_id, row.env, row.namespace, now_files,
                                                                              prev, session=s)
         facts.update(restore_facts, tier=labels.get("cmapi.net/tier"))
+        # Whatever the plugin, the grants it gives back are judged as new ones, and the ServiceAccounts' keys it writes as a
+        # change of them (restored_access_facts). The revert of a namespace's delete gives back every grant of the folder.
+        access = restored_access_facts(ctx.pipeline, row.cluster_id, row.env, row.namespace, now_files, prev)
+        facts.update(access, keyClasses=sorted({*facts["keyClasses"], *access["keyClasses"]}),
+                     sensitiveKeyChanged=facts["sensitiveKeyChanged"] or access["sensitiveKeyChanged"])
         # Its findings go to the approvers, as a plan's do ("when the plan has warnings", docs/01), since the PR check passes
         # an audit finding as one the approvers saw (pr_checks). An outage of the validator fails the job as a Git outage does.
         findings = ctx.pipeline.validator.validate(prev, row.cluster_id, row.env, previous=now_files)
@@ -155,7 +163,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     requester = Requester(person=person, caller=person, automated=True)
     # Submitted by whoever called :revert, with its client's owners as they were then (#807); a job from before has `by` only.
     requester = with_initiator(requester, job.payload or {})
-    plan = Plan(row.cluster_id, row.namespace, row.env, action, "namespaces", None, files, now_files, changes, requirement,
+    plan = Plan(row.cluster_id, row.namespace, row.env, action, plugin, None, files, now_files, changes, requirement,
                 cap, facts, requester, findings, base_sha, reason="revert", usage=usage, warnings=facts["warnings"],
                 beyond_tier=ctx.pipeline.beyond_view(facts, beyond), hold=hold)
     new = ctx.pipeline.submit(who, plan, repo, jobs, idempotency_key=None, body_fingerprint="revert:" + row.request_id,

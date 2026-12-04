@@ -1446,6 +1446,23 @@ class MetadataKeys:
                 out[k] = v
         return out
 
+    def replaced_by_put(self, kind: str, key: str) -> bool:
+        """Whether PUT .../metadata replaces the key, so a PUT that leaves it out removes it: docs/02, "Labels and annotations",
+        "Replaces the whole governed and team set; keys left out are removed". A governed or team key that a request names
+        (x-cmapi-edit `required` or `optional`). Not replaced, so kept as Git holds it: a key that cmapi fills in or that is
+        part of the name (`automatic`, `fixed`), which no request removes; an operator-only key, which only an operator's
+        explicit null removes (#374); and a system, reserved, adoption or disallowed key, which is not in the set."""
+        if self.classify(key, kind) not in ("governed", "team"):
+            return False
+        rule = self.edit_rule(kind, key)
+        return rule["mode"] in ("required", "optional") and not rule.get("removable", False)
+
+    def put_removals(self, kind: str, current: Mapping[str, str], sent: Mapping[str, str | None]) -> dict[str, None]:
+        """The merge patch that a PUT .../metadata adds for one kind: each key of `current` (Git's) that the PUT replaces and
+        leaves out, as null. The plan then checks the whole patch as it checks a PATCH, so a required key left out is
+        refused with missing_required_key."""
+        return {key: None for key in current if key not in sent and self.replaced_by_put(kind, key)}
+
     def metadata_diff(self, before: Mapping[str, Mapping[str, str]], after: Mapping[str, Mapping[str, str]],
                       sent: Mapping[str, Mapping[str, str | None]]) -> dict[str, dict[str, dict[str, Any]]]:
         """A change's metadataDiff (#481, design section 4.1): {labels, annotations}, each key whose value moves between
@@ -1555,17 +1572,21 @@ class MetadataKeys:
         annotation of the same key stays (#378). existing: the namespace is in Git already, so this is a change of it."""
         changed: set[str] = set()
         sensitive: set[str] = set()
+        removable = False
         for kind, b, a in (("label", before, after), ("annotation", before_annotations or {}, after_annotations or {})):
             moved = {k for k in set(b) | set(a) if b.get(k) != a.get(k)}
             changed |= moved
+            # A key that no rule admits in this kind or spelling (x-cmapi-edit `removable`): classify, which reads no kind
+            # here, can call it team, and a policy for team keys must not cover its removal (review of #908, H3).
+            removable = removable or any(self.edit_rule(kind, key).get("removable") for key in moved)
             for key in moved & self.sensitive:
                 # A value that Git held changes or goes. On an existing namespace, adding a required or extra key counts
                 # too (#481, design section 3); the first value of a create (every create sets cmapi.net/team) and the
                 # first protection of an operator-only key (#366) do not.
                 if key in b or (existing and self.classify(key, kind) in ("governed", "team")):
                     sensitive.add(key)
-        return {"keyClasses": sorted({self.classify(k) for k in changed}),
-                "sensitiveKeyChanged": bool(sensitive)}
+        classes = {self.classify(k) for k in changed} | ({"disallowed"} if removable else set())
+        return {"keyClasses": sorted(classes), "sensitiveKeyChanged": bool(sensitive)}
 
     def ordered(self, items: Mapping[str, str]) -> dict[str, str]:
         """Render order: system keys first, then governed, then the rest; each group sorted."""
