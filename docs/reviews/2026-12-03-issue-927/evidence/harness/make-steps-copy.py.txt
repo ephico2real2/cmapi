@@ -1,0 +1,13 @@
+"""Writes front-door.after-steps.mjs: the working test with one log line per tag step (measurement only, never committed)."""
+from pathlib import Path
+src = Path("/Users/olasumbo/gitRepos/workbench/cmapi/wt-927/cmapi-portal-ui/tests/front-door.test.mjs").read_text()
+old = "          if (Date.now() - started > slowest.ms) slowest = { tag, ms: Date.now() - started, limit };"
+assert src.count(old) == 1
+log = "\n          console.log(`    step ${width} px ${tag}: ${operations} operations, ${((Date.now() - started) / 1000).toFixed(1)} s`);"
+out = src.replace(old, old + log)
+# STEPS_WIDTHS=390 runs one width only (the synthetic contract's run).
+w = "  for (const width of [390, 1440]) {"
+assert out.count(w) == 1
+out = out.replace(w, "  for (const width of (process.env.STEPS_WIDTHS ?? \"390,1440\").split(\",\").map(Number)) {")
+Path("/Users/olasumbo/gitRepos/workbench/cmapi/build-927/front-door.after-steps.mjs").write_text(out)
+print("written")

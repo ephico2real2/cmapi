@@ -129,6 +129,21 @@ function useOneAtATime<A, T>(run: (args: A) => Promise<T>): (args: A) => Promise
   return (args) => inFlight.current ?? (inFlight.current = run(args).finally(() => { inFlight.current = null; }));
 }
 
+/**
+ * One write in flight for each target, across the dialogs that send it. useOneAtATime holds one hook; a dialog closed while
+ * its call is in flight unmounts its hook, and the same write confirmed from the dialog opened again must wait for that
+ * answer instead of sending the write a second time: :cancel, :retry, :revert and prune:confirm take no Idempotency-Key, and a
+ * delete from another dialog carries another key, so the API could not tell the second call from a new one.
+ */
+const writesInFlight = new Map<string, Promise<unknown>>();
+function oneInFlight<T>(target: string, send: () => Promise<T>): Promise<T> {
+  const running = writesInFlight.get(target);
+  if (running) return running as Promise<T>;
+  const call = send().finally(() => writesInFlight.delete(target));
+  writesInFlight.set(target, call);
+  return call;
+}
+
 /** GET /api/v1/me: who the caller is and what the roles permit. The portal takes each permission from here. */
 export function useMe(): Result<Me> & { reload: () => void } {
   const api = useApi();
@@ -275,14 +290,32 @@ export function useRequest(requestId: string | undefined): Result<ChangeRequest>
   const query = useQuery({
     queryKey: ["request", requestId],
     enabled: requestId !== undefined,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.GET("/api/v1/requests/{request_id}", { params: { path: { request_id: requestId! } }, signal });
-      if (!data) throw problemOf(response, error);
-      return data;
-    },
+    queryFn: ({ signal }) => readRequest(api, requestId!, signal),
     refetchInterval: (q) => (q.state.data && OPEN_STATES.has(q.state.data.status) ? FOLLOW_MS : false)
   });
   return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
+async function readRequest(api: Api, requestId: string, signal: AbortSignal): Promise<ChangeRequest> {
+  const { data, error, response } = await api.GET("/api/v1/requests/{request_id}", { params: { path: { request_id: requestId } }, signal });
+  if (!data) throw problemOf(response, error);
+  return data;
+}
+
+/**
+ * GET /api/v1/requests/{request_id} once, from the moment the view asks (`requestId` set): the state after an answer. Its
+ * own query, kept by no one after the view (gcTime 0), so it never shows the request as the cache held it before the
+ * answer: useRequest's cached read is from before the call until its read again ends.
+ */
+export function useRequestNow(requestId: string | undefined): Result<ChangeRequest> {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["request", requestId, "now"],
+    enabled: requestId !== undefined,
+    gcTime: 0,
+    queryFn: ({ signal }) => readRequest(api, requestId!, signal)
+  });
+  return resultOf(query);
 }
 
 /** GET /api/v1/requests/{request_id}/events: every state change, oldest first. The Workflow tab's steps. */
@@ -859,4 +892,100 @@ export function useSubmitExpiry(): Outcome<ChangeRequest> & { submit: (change: P
   });
   const send = useOneAtATime(mutation.mutateAsync);
   return { ...outcomeOf(mutation), submit: (planned, key) => send({ change: planned, key }) };
+}
+
+/** One action on a request (#150): its route and, for Confirm prune, the body that names the delete. */
+export type RequestAction = "cancel" | "retry" | "revert" | "prune";
+
+/**
+ * POST /api/v1/requests/{request_id}:cancel, :retry or :revert, or POST /api/v1/admin/prune:confirm with the namespace and the
+ * cluster of a delete. None takes a body of its own, an Idempotency-Key or a dry run (docs/04): the confirmation step is the page's.
+ * After the answer the request, its events and the lists are read again at once, so every view shows the state the API moved
+ * it to. One call at a time.
+ */
+export function useRequestAction(): Outcome<ChangeRequest> & { run: (action: RequestAction, r: Pick<ChangeRequest, "requestId" | "namespace" | "clusterId">) => Promise<ChangeRequest>; reset: () => void } {
+  const api = useApi();
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: ({ action, r }: { action: RequestAction; r: Pick<ChangeRequest, "requestId" | "namespace" | "clusterId"> }) =>
+      oneInFlight(`${action} ${r.requestId}`, async () => {
+        const path = { params: { path: { request_id: r.requestId } } };
+        const { data, error, response } = action === "cancel" ? await api.POST("/api/v1/requests/{request_id}:cancel", path)
+          : action === "retry" ? await api.POST("/api/v1/requests/{request_id}:retry", path)
+          : action === "revert" ? await api.POST("/api/v1/requests/{request_id}:revert", path)
+          : await api.POST("/api/v1/admin/prune:confirm", { body: { namespace: r.namespace, clusterId: r.clusterId } });
+        if (!data) throw problemOf(response, error);
+        return data;
+      }),
+    onSettled: (_, __, { r }) => {
+      // A refusal says the request moved on too: read it again either way.
+      void client.invalidateQueries({ queryKey: ["requests"] });
+      void client.invalidateQueries({ queryKey: ["request", r.requestId] });
+      void client.invalidateQueries({ queryKey: ["events", r.requestId] });
+    }
+  });
+  const send = useOneAtATime(mutation.mutateAsync);
+  return { ...outcomeOf(mutation), run: (action, r) => send({ action, r }), reset: mutation.reset };
+}
+
+/** A namespace as its delete is planned: where, and the etag it was read at (the If-Match of the delete). */
+export interface PlannedDelete {
+  clusterId: string;
+  ns: string;
+  etag: string;
+}
+
+/**
+ * DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}?dryRun=true with If-Match (#150): the plan of a delete, every file it
+ * removes and the approval it needs. It opens no request and needs no Idempotency-Key, so it is a read for Query.
+ */
+export function useDeletePlan(target: PlannedDelete | null): Outcome<Plan> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["delete-plan", target],
+    // Every dry run asks the server again (#527): Git, the protection labels and the approval rules move.
+    staleTime: 0,
+    gcTime: 0,
+    enabled: target !== null,
+    queryFn: async ({ signal }) => {
+      const { clusterId, ns, etag } = target!;
+      const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
+        params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal
+      });
+      if (!data) throw problemOf(response, error);
+      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+      return data as Plan;
+    }
+  });
+  if (target === null) return { state: "idle", reload: () => undefined };
+  if (query.isFetching) return { state: "sending", reload: () => void query.refetch() };
+  return { ...outcomeOf({ isPending: query.isFetching, isIdle: false, error: query.error, data: query.data }), reload: () => void query.refetch() };
+}
+
+/**
+ * DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}: opens the delete request, with the etag the plan was made at as If-Match
+ * and the caller's Idempotency-Key. The namespace and the lists are stale after it. One call at a time.
+ */
+export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target: PlannedDelete, key: string) => Promise<ChangeRequest> } {
+  const api = useApi();
+  const client = useQueryClient();
+  const mutation = useMutation({
+    mutationFn: ({ target, key }: { target: PlannedDelete; key: string }) =>
+      oneInFlight(`delete ${target.clusterId}/${target.ns}`, async () => {
+        const { clusterId, ns, etag } = target;
+        const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
+          params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }
+        });
+        if (!data) throw problemOf(response, error);
+        return data as ChangeRequest;
+      }),
+    // Read again when shown next, not now: the card keeps its answer on the page, as the mockup's does.
+    onSuccess: (_, { target }) => {
+      void client.invalidateQueries({ queryKey: ["requests"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["quotas"], refetchType: "none" });
+      void client.invalidateQueries({ queryKey: ["namespace", target.clusterId, target.ns], refetchType: "none" });
+    }
+  });
+  const send = useOneAtATime(mutation.mutateAsync);
+  return { ...outcomeOf(mutation), submit: (target, key) => send({ target, key }) };
 }

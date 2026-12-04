@@ -1,5 +1,6 @@
 import { ActionGroup, Button, Flex, FlexItem, Form, FormGroup, Grid, GridItem, Menu, MenuContent, MenuItem, MenuList, Stack, TextArea, TextInput, TextInputGroup, TextInputGroupMain } from "@patternfly/react-core";
 import { Callout, Checks, Choices, Code, ComboBox, DataTable, Empty, Filter, Head, Hint, KV, Meter, Pager, Panel, Pill, RowButton, Small } from "../components/ui";
+import { ConfirmStep } from "../components/confirm";
 import type { TabProps } from "../model/types";
 
 function Search({ v }: TabProps) {
@@ -42,7 +43,7 @@ function Search({ v }: TabProps) {
 }
 
 export function Quotas({ v }: TabProps) {
-  const { qd, qc, qPage, qExp, qSug } = v;
+  const { qd, qc, qdel, qPage, qExp, qSug } = v;
   return (
     <Stack hasGutter>
       <Head
@@ -204,6 +205,15 @@ export function Quotas({ v }: TabProps) {
                   </>
                 )}
               </Form>
+            </Panel>
+          </GridItem>
+          <GridItem md={12} lg={6}>
+            <Panel title={<>Delete namespace · {qd.ns}</>} pill={<Pill>{qd.env} · {qd.cluster}</Pill>}>
+              <Small>{qdel.lede}</Small>
+              {qdel.off && <Callout tone={qdel.offTone} title={qdel.offTitle}>{qdel.offText}</Callout>}
+              {qdel.offered && <div><Button variant="danger" onClick={qdel.start}>Delete namespace</Button></div>}
+              <ConfirmStep step={qdel.panel} id="q-del-h" />
+              <Small>{qdel.foot}</Small>
             </Panel>
           </GridItem>
         </Grid>

@@ -44,7 +44,7 @@ const MUTANTS = [
   ["an invented sentence", "src/portal/RequestsTab.tsx", `<Small>This list shows the`, `<Small>Requests are kept for 90 days. This list shows the`, "portal"],
   ["Open at current step goes nowhere", "src/portal/RequestsTab.tsx", `onClick={() => open("workflow", { request: r.requestId })}`, `onClick={() => {}}`, "portal", "8 Workflow: Open"],
   // Portal slice 2 (#300): the Workflow, New namespace and Approvals tabs.
-  ["a step is not its event", "src/portal/WorkflowTab.tsx", `{j + 1} {e.event}`, `{j + 1} {e.by}`, "portal", "8 Workflow: Open"],
+  ["a step is not its event", "src/portal/WorkflowTab.tsx", `{j + 1} {eventView(e.event).label}`, `{j + 1} {e.by}`, "portal", "8 Workflow: Open"],
   ["an open request is not followed", "src/api/hooks.ts", `const FOLLOW_MS = 5000;`, `const FOLLOW_MS = 600_000;`, "portal", "8 Workflow: Open"],
   ["a finished request is read again", "src/api/hooks.ts", `"merged", "awaiting_prune", "sync_failed"
 ]);`, `"merged", "awaiting_prune", "sync_failed", "synced"
@@ -181,6 +181,12 @@ const MUTANTS = [
   ["a 403 of the KPIs reads as an error", "src/portal/KpisTab.tsx", "if (kpi.state === \"forbidden\") {", "if (false) {", "portal", "13 KPIs states"],
   ["the KPIs' Try again is connected to nothing", "src/portal/KpisTab.tsx", "<AlertActionLink onClick={kpi.reload}>", "<AlertActionLink onClick={() => {}}>", "portal", "13 KPIs states"],
   ["the KPIs tab needs no permission", "src/portal/PortalApp.tsx", "needs: PERMISSION[\"GET /api/v1/admin/kpi\"], panel: KpisTab", "needs: null, panel: KpisTab", "portal", "13 KPIs states"],
+  // #147, #311, #304: each component's CPU rate, the API's result, and the Recently decided card.
+  ["the CPU meter shows the CPU time, not the rate", "src/portal/KpisTab.tsx", "meterOf(\"CPU\", c.cpuCores, c.cpuLimitCores", "meterOf(\"CPU\", c.cpuUsageSeconds, c.cpuLimitCores", "portal", "13 KPIs: the"],
+  ["an absent component has no card", "src/portal/KpisTab.tsx", "return [...sampled, ...absent];", "return sampled;", "portal", "13 KPIs: the"],
+  ["an off-target KPI reads on target", "src/portal/KpisTab.tsx", "\"off-target\": { tone: \"warn\", status: \"off target\" }", "\"off-target\": { tone: \"ok\", status: \"on target\" }", "portal", "13 KPIs results"],
+  ["Recently decided reads another window", "src/portal/ApprovalsTab.tsx", "decidedSince: \"7d\"", "decidedSince: \"30d\"", "portal", "10 Approvals: the requests"],
+  ["Recently decided does not say you", "src/portal/ApprovalsTab.tsx", "(name === me ? \"you\" : name)", "(name)", "portal", "10 Approvals: Recently decided"],
   // Portal slice 4a (#318): the Expiration tab.
   ["a changed Expiration heading", "src/portal/ExpirationTab.tsx", "title=\"Expiration\"", "title=\"Expirations\"", "portal", "6 the Expiration"],
   ["an invented sentence on the Expiration tab", "src/portal/ExpirationTab.tsx", " \u00b7 paged and searched like Quotas \u00b7 today is ", " \u00b7 paged and searched like Quotas, refreshed each minute \u00b7 today is ", "portal", "6 the Expiration"],
@@ -362,7 +368,36 @@ const MUTANTS = [
   ["sign-out stays in the browser", "src/portal/PortalApp.tsx", `void auth.signoutRedirect();`, ``, "portal"],
   ["the sample logic is in the portal's build", "src/main.tsx", `import.meta.env.MODE === "demo"`, `import.meta.env.MODE !== "demo"`, "bundle"],
   ["a bad config.json is accepted", "src/portal/config.ts", `if (url.protocol !== "https:" && !local)`, `if (false)`, "bundle"],
-  ["a missing issuer is accepted", "src/portal/config.ts", "if (typeof value !== \"string\" || !value) throw new ConfigError(`config.json has no ${name}.`);", `if (typeof value !== "string" || !value) return "https://sso.example.test";`, "bundle"]
+  ["a missing issuer is accepted", "src/portal/config.ts", "if (typeof value !== \"string\" || !value) throw new ConfigError(`config.json has no ${name}.`);", `if (typeof value !== "string" || !value) return "https://sso.example.test";`, "bundle"],
+  // #150 and #840: each guard of the actions on a request and a namespace, and the event labels.
+  ["an action is offered without its permission", "src/portal/actions.ts", `if (!grantsIn(me.access, permission, r.env)) return no(`, `if (false) return no(`, "actions", "150-O"],
+  ["Cancel ignores an apply or merge that started", "src/portal/actions.ts", `const mark = key === "cancel" && r.status === "pr_open" ? cancelMark(r.events) : null;`, `const mark = null;`, "actions", "150-C"],
+  ["anyone may cancel anyone's request", "src/portal/actions.ts", `if (key === "cancel" && requester !== me.username && !operatorIn(me, r.env)) {`, `if (false) {`, "actions", "150-W"],
+  ["an action is offered in any state", "src/portal/actions.ts", `if (!states.includes(r.status)) return no(`, `if (false) return no(`, "actions", "150-O"],
+  ["Revert is offered on a request never merged", "src/portal/actions.ts", `if (key === "revert" && !r.mergeSha) return no(`, `if (false) return no(`, "actions", "150-O"],
+  ["Confirm prune is offered on an Argo CD cluster", "src/portal/actions.ts", `if (delivery.mode !== "apply") return no(`, `if (false) return no(`, "actions", "150-P"],
+  ["Confirm prune is on before the name is typed", "src/portal/RequestActions.tsx", `const locked = step.typeToConfirm !== null && typed !== step.typeToConfirm;`, `const locked = false;`, "portal", "150-P"],
+  ["Keep sends the action", "src/portal/RequestActions.tsx", `<Button variant="link" onClick={onClose}>{step.keepLabel}</Button>`, `<Button variant="link" onClick={confirm}>{step.keepLabel}</Button>`, "portal", "150-R"],
+  ["the kebab lists actions that are not offered", "src/portal/RequestActions.tsx", `offersOf(request, me).filter((o) => o.offered);`, `offersOf(request, me).filter(() => true);`, "portal", "150-R"],
+  ["a protected namespace is offered a delete", "src/portal/DeleteNamespace.tsx", `if (view.protected) {`, `if (false) {`, "portal", "150-D Delete namespace: not offered"],
+  ["a new Idempotency-Key for each delete", "src/portal/DeleteNamespace.tsx", `if (key.current?.of !== of) key.current =`, `key.current =`, "portal", "150-D Delete namespace: the dry run"],
+  ["the delete's dry run deletes", "src/api/hooks.ts", `header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal`, `header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: false } }, signal`, "portal", "150-D Delete namespace: the dry run"],
+  ["no If-Match on the delete", "src/api/hooks.ts", `header: { "If-Match": ifMatchOf(etag), "Idempotency-Key": key } }`, `header: { "Idempotency-Key": key } }`, "portal", "150-D Delete namespace: the dry run"],
+  ["an event shows its name, not its label", "src/portal/eventView.ts", `return known ? { label: known.label,`, `return known ? { label: name,`, "portal", "840-E"],
+  // The review of #922: focus after a confirmation, the answer that outlives its row, the delete's 412 and 409, a lost answer.
+  ["#922 focus is lost when the answer removed the action's control", "src/portal/focus.ts", `next()?.focus();`, ``, "portal", "150-A1"],
+  ["#922 a row's confirmation goes when its row leaves the list", "src/portal/RequestsTab.tsx", `{picked && person && <ActionDialog action={picked.action}`, `{picked && person && result.state === "ok" && result.data.items.some((r) => r.requestId === picked.request.requestId) && <ActionDialog action={picked.action}`, "portal", "150-B"],
+  ["#922 a row is its position, so the menu in focus becomes the next request's", "src/portal/RequestsTab.tsx", `rowKey={(r) => r.requestId}`, ``, "portal", "150-B"],
+  ["#922 no answer is not said", "src/portal/RequestActions.tsx", `{run.state === "error" && <Callout tone="bad" title="No answer">`, `{false && <Callout tone="bad" title="No answer">`, "portal", "150-E"],
+  ["#922 a refusal can be confirmed again", "src/portal/RequestActions.tsx", `const asking = run.state !== "ok" && run.state !== "refused";`, `const asking = run.state !== "ok";`, "portal", "150-F"],
+  ["#922 the delete's 412 is not said", "src/portal/DeleteNamespace.tsx", `{submit.state === "refused" && (outdated(submit)`, `{submit.state === "refused" && !outdated(submit) && (outdated(submit)`, "portal", "150-G1"],
+  ["#922 a namespace that a request took is offered a delete again", "src/portal/DeleteNamespace.tsx", `useEffect(() => { if (held) reread(); }, [held]);`, ``, "portal", "150-G2"],
+  ["#922 a refusal after a lost answer reads as not done", "src/portal/RequestActions.tsx", `if (run.state === "error") setLost(true);`, ``, "portal", "150-H"],
+  ["#922 a refusal does not say the request's state now", "src/portal/RequestActions.tsx", `const now = useRequestNow(run.state === "refused" ? request.requestId : undefined);`, `const now = useRequestNow(undefined);`, "portal", "150-H"],
+  ["#922 the state under a refusal is the cache's, from before the call", "src/api/hooks.ts", `queryKey: ["request", requestId, "now"],`, `queryKey: ["request", requestId],`, "portal", "150-N"],
+  ["#922 a dialog opened again sends the write in flight a second time", "src/api/hooks.ts", `  if (running) return running as Promise<T>;\n`, ``, "portal", "150-I"],
+  ["#922 a delete the API refused is offered again in its dialog", "src/portal/DeleteNamespace.tsx", `{!done && !refused && <Button variant="danger"`, `{!done && <Button variant="danger"`, "portal", "150-J"],
+  ["#922 an action's permission is typed in the portal", "src/portal/actions.ts", `cancel: { label: "Cancel", permission: PERMISSION["POST /api/v1/requests/{request_id}:cancel"],`, `cancel: { label: "Cancel", permission: "requests:cancel",`, "actions", "150-K"],
 ];
 
 const SUITE_TIMEOUT_MS = 240_000;

@@ -1,0 +1,20 @@
+"""Writes openapi-152.json: PR #901's contract (e0458e95) plus 23 copies of the one sa-tokens operation under a new tag
+"copies": 131 operations in 21 tags, 152 rows with every tag open, just above Swagger UI's 150 (measurement only)."""
+import copy, json
+METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+c = json.load(open("openapi-901.json"))
+ops = [(p, m) for p, i in c["paths"].items() for m in i if m in METHODS]
+tags = {t["name"] for t in c["tags"]}
+src_path = next(p for p, i in c["paths"].items() for m in i if m in METHODS and i[m].get("tags") == ["sa-tokens"])
+n = 150 - (len(ops) + len(tags) + 1) + 2
+for k in range(n):
+    item = copy.deepcopy(c["paths"][src_path])
+    for m in METHODS:
+        if m in item:
+            item[m]["tags"] = ["copies"]
+            item[m]["operationId"] = item[m]["operationId"] + f"_copy{k}"
+    c["paths"][f"/copies/{k}{src_path}"] = item
+c["tags"].append({"name": "copies", "description": "Copies of the sa-tokens operation (#927 measurement)"})
+json.dump(c, open("openapi-152.json", "w"))
+total = sum(1 for i in c["paths"].values() for m in i if m in METHODS)
+print(src_path, total, "operations", len(c["tags"]), "tags", total + len(c["tags"]), "rows")

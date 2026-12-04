@@ -73,7 +73,9 @@ def render() -> str:
                     named = media.get("examples", {}).get(name)
                     if named:
                         out += [named["summary"], ""] + block("json", json.dumps(named["value"], indent=2))
-                for key in (op_id, f"{op_id}:dryRun"):
+                # The call itself, its dry run, then each other recorded call of it, such as `:decidedSince` (#304).
+                others = sorted(k for k in samples["operations"] if k.startswith(f"{op_id}:") and k != f"{op_id}:dryRun")
+                for key in (op_id, f"{op_id}:dryRun", *others):
                     sample = samples["operations"].get(key)
                     if sample is None:
                         continue

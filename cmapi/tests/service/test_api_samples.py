@@ -191,8 +191,10 @@ def test_a_changed_status_media_type_method_or_code_fails_the_comparison():
     assert compare(committed, again) == []
 
 
-def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
+def test_each_operation_has_a_sample_from_a_run(world, monkeypatch, tmp_path):
     client, ctx, git, kube, validator, keys = world
+    # The answering process's pod is the machine's host name outside a cluster: the sample names a pod as a cluster would.
+    monkeypatch.setattr("cmapi.core.kpi.pod_name", lambda: "cmapi-api-7d9f8b6c5-x2k4q")
     people = [Person(username="ola", email="ola@ephico2real.com", sub="sub-ola", given_name="Ola", family_name="Adeyemi", employee_id="1001"),
               Person(username="amy", email="amy@ephico2real.com", sub="sub-amy", given_name="Amy", family_name="Lee", employee_id="1002")]
     ctx.directory = ctx.pipeline.directory = CachedDirectory(InMemoryDirectory(people))
@@ -523,6 +525,22 @@ def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola, json_body=other)                 # 422 mismatch
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola,
              json_body={**other, "placementId": "pl-20260101-00000000"})                                           # 422 not found
+
+    # ---- the reports of story #27: the namespaces made above, a usage sweep's quota efficiency, the namespaces that cmapi does not
+    # manage, the monthly KPI export (last month's, which the run has no request in: each value null), and the requests decided
+    # in the last week (#304)
+    from datetime import datetime, timezone
+    from test_reports_27 import run_jobs_of, seed_sweep
+    rec.call("reports_namespaces", "GET", "/api/v1/reports/namespaces?createdSince=30d&limit=2", opal)
+    seed_sweep(ctx, datetime.now(timezone.utc).date(), {"payments-dev": {"cpu": (0.6, 2.0), "memory": (2**30, 4 * 2**30)},
+                                                        "notes-dev": {"cpu": (None, None), "memory": (None, None)}})
+    rec.call("reports_quota_efficiency_report", "GET", "/api/v1/reports/quota-efficiency", opal)
+    kube.add_unmanaged_namespace("legacy-app")
+    ctx.registry.cache("CRC")._list("Namespace")
+    rec.call("reports_unmanaged", "GET", "/api/v1/reports/unmanaged-namespaces", opal)
+    assert run_jobs_of(ctx, "kpi_export") == 1
+    rec.call("reports_kpi_export", "GET", "/api/v1/reports/kpis", opal)
+    rec.call("requests_list_requests:decidedSince", "GET", "/api/v1/requests?decidedSince=7d&limit=2", opal)
 
     # ---- usage, analysis and rightsizing (#27, #29): payments-dev judged from a stand-in Thanos (usage_fake), its pods requesting
     # half of its quota and using far less; its quota last changed 40 days ago, past docs/03's 30 quiet days. Then the
