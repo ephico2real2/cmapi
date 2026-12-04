@@ -36,8 +36,8 @@ assert.ok(existsSync(join(app, "dist", "index.html")), "run npm run build first"
 const MOCKUP_HOST = "cmapi-mockup.test";
 const CHECK_TIMEOUT_MS = 60_000;
 // The limit of one tag of Swagger UI opened, checked and closed (#927). Swagger UI resolves each operation it opens against the
-// whole contract: up to 4.9 s an operation on a loaded Mac (16 in 78.4 s) and 1.5 s in CI. So the limit follows the tag's
-// operations, 3.4 times the slowest step measured.
+// whole contract: up to 4.9 s an operation on a loaded Mac (16 in 78.4 s) and 1.5 to 1.7 s in CI. So the limit follows the
+// tag's operations, 3.4 times the slowest step measured.
 const tagStepMs = (operations) => 30_000 + 15_000 * operations;
 
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
