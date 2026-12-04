@@ -4295,8 +4295,8 @@ try {
     assert.equal(saCalls().filter((c) => c.method === "POST").length, 0);
     assert.match(await checkRole("cluster-admin"), /The check failed: 422 policy-violation · nothing written[\s\S]*ClusterRole cluster-admin is not on the dev allowlist: the ClusterRoles a ServiceAccount may get in dev are \['view', 'edit', 'admin'\]\./);
     const admin = await checkRole("admin");
-    // The mockup's "; the drift read reports them" is not said: GET .../drift compares only what Git holds (#935).
-    assert.match(admin, /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git\n/);
+    // The mockup's sentence, whole: GET .../drift lists the Roles and RoleBindings that Git does not hold (#935).
+    assert.match(admin, /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them\n/);
     assert.match(admin, /2 approvals in cmapi from approver-platform\. dev create: 1 from approver-platform; threshold "admin" in clusterRoles and action != "remove": \+1 approver-platform\./);
     assert.match(admin, new RegExp(`From the dry run: clusters/CRC/namespaces/${saTarget.name}/rolebindings\\.yaml \\(added\\)`));
     assert.match(await checkRole("edit"), new RegExp(`The check failed: 409 grant-exists · nothing written[\\s\\S]*${deployer} already has ClusterRole edit through RoleBinding ${deployer}-edit\\.`));
