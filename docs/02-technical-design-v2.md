@@ -2534,7 +2534,10 @@ namespace with a one-segment name, and each must be of a kind that cmapi writes 
 renderer, built from its tables (`OBJECT_FILE_STEM`, the access plugins' `ACCESS_KINDS`), and is held equal, by `tests/service/test_apply_kind_scope_924.py`, to what a namespace with a
 ServiceAccount and a grant renders and applies and to what the deliverer's ClusterRole may create. The client's table of
 paths (`RESOURCES`) is not that set: it also holds what cmapi only reads (Pod, PersistentVolumeClaim, PolicyReport, Role).
-A plan that breaks either rule writes and deletes nothing: the PR path ends `failed`, the merged path `sync_failed`, and the
+Each write must also name the apiVersion of the path the client writes its kind to (`v1`, `rbac.authorization.k8s.io/v1`):
+the API server refuses an apply patch of another version ("Incorrect version specified in apply patch", kubernetes
+[`structuredmerge.go`](https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/structuredmerge.go), `Apply`, fetched 2026-12-04), so it is refused before the first write too.
+A plan that breaks any of these rules writes and deletes nothing: the PR path ends `failed`, the merged path `sync_failed`, and the
 note names the object, with `kind-not-written` for a kind (`/problems/kind-not-written`). The rule is an allowlist, as
 Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scoped resources from being created, except for
 ..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The

@@ -23,7 +23,7 @@ Both were measured on PostgreSQL through both apply paths, before the fix (see "
 |---|---|
 | `cmapi/src/cmapi/core/render/manifests.py` | `WRITTEN_KINDS`: Namespace and the token issuer's RoleBinding (the renderer), `OBJECT_FILE_STEM` (ResourceQuota, LimitRange), `ACCESS_KINDS` (ServiceAccount, RoleBinding) |
 | `cmapi/src/cmapi/core/access.py` | `ACCESS_KINDS`, the kind of each access file; `AccessFolder.read` and `ACCESS_FILES` take it from there |
-| `cmapi/src/cmapi/core/sync.py` | `_not_written` refuses a kind outside `WRITTEN_KINDS` with `kind-not-written`; `scoped_documents` (apply) and `scoped_removals` (prune) check it after `_outside`; `check_plan` checks every write and every removal before the first write |
+| `cmapi/src/cmapi/core/sync.py` | `_not_written` refuses a kind outside `WRITTEN_KINDS` with `kind-not-written`; `scoped_documents` (apply) and `scoped_removals` (prune) check it before `_outside`, so every refused kind has the code (review); `scoped_documents` also refuses a write whose apiVersion is not its path's (`_other_version`, review); `check_plan` checks every write and every removal before the first write |
 | `cmapi/src/cmapi/jobs/apply.py`, `jobs/watch_sync.py` | Both paths call `check_plan` before the first write |
 | `cmapi/src/cmapi/core/docs.py`, `core/problem_docs.py` | The problem type `kind-not-written` (409), returned by no operation, documented at `/problems/kind-not-written` |
 | `cmapi/src/cmapi/core/clients/kube.py` | The comment that called `RESOURCES` the set a delivery may write |

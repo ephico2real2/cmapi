@@ -67,11 +67,11 @@ ACTIONS: dict[str, str] = {
                                     "expiry, or delete it with a request.",
     "kind-not-written": "No operation of the API returns it: in `delivery.mode: apply` the worker ends the request with it, "
                         "before it writes anything, when the plan would write or delete an object of a kind that cmapi does not "
-                        "write. The note names the object, which a person added to the namespace's folder in Git: in a file "
-                        "that cmapi keeps as Git holds it (`serviceaccounts.yaml`, `rolebindings.yaml`) the plan would write "
-                        "it, and in a file that cmapi does not write, which a change removes, the plan would delete it. Take "
-                        "the object out of the folder in Git, deliver it another way, and send the request again. A request "
-                        "whose PR a person merged ends `sync_failed` with the same note.",
+                        "write. The note names the object, which a person added to the namespace's folder in Git. A request "
+                        "that ended `failed`: take the object out of the folder in Git, deliver it another way, and send the "
+                        "request again. A request whose PR a person merged ends `sync_failed` and holds the namespace, and its "
+                        "`:retry` is refused again: `:revert` it, take the object out of the folder in Git, then send a change "
+                        "that differs from what main holds (the same change again is `no-change`).",
     "folder-holds-submodule": "Remove each submodule that `paths` lists from the namespace's folder in Git, then send the delete again. "
                               "A delete removes every file of the folder, and a submodule's removal also changes `.gitmodules`, "
                               "outside the folder.",

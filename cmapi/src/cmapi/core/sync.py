@@ -122,7 +122,7 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     return None
 
 
-def _not_written(kind: str, name: Any) -> str | None:
+def _not_written(kind: Any, name: Any) -> str | None:
     """Why apply mode may not write or delete an object of this kind, or None when cmapi writes the kind (WRITTEN_KINDS).
 
     RESOURCES, the client's table of paths, also holds the kinds that cmapi only reads: Pod and PersistentVolumeClaim for
@@ -130,19 +130,43 @@ def _not_written(kind: str, name: Any) -> str | None:
     such a kind that a person wrote would be written with the deliverer's identity. The rule is an allowlist, as Argo CD's
     AppProject `namespaceResourceWhitelist` ("Deny all namespaced-scoped resources from being created, except for ...",
     argo-cd.readthedocs.io, operator-manual/project.yaml, fetched 2026-12-04)."""
-    if kind in WRITTEN_KINDS:
+    if isinstance(kind, str) and kind in WRITTEN_KINDS:      # asked first, so that every refused kind has the code
         return None
-    return f"{kind}/{name}: {KIND_NOT_WRITTEN}: cmapi writes only {', '.join(sorted(WRITTEN_KINDS))}"
+    # The kind and the name are Git's, of any length, and the PR path keeps 240 characters of the note (jobs/apply.py _stop):
+    # cut here, so that the note always holds the code.
+    what = f"{kind}/{name}"
+    what = what if len(what) <= 120 else what[:117] + "..."
+    return f"{what}: {KIND_NOT_WRITTEN}: cmapi writes only {', '.join(sorted(WRITTEN_KINDS))}"
+
+
+def _api_version(kind: str) -> str:
+    """The apiVersion of the path that the client writes a kind to (RESOURCES): "v1" for /api/v1/..., and
+    "<group>/<version>" for /apis/<group>/<version>/..."""
+    parts = RESOURCES[kind][0].split("/")
+    return parts[2] if parts[1] == "api" else f"{parts[2]}/{parts[3]}"
+
+
+def _other_version(doc: Mapping[str, Any], kind: str, name: Any) -> str | None:
+    """Why the API server would refuse to apply this document, a kind that cmapi writes, or None. The client writes a kind to
+    its path in RESOURCES whatever the document's apiVersion, and the server refuses an apply patch of another version than
+    the endpoint's: "Incorrect version specified in apply patch. Specified patch version: %s, expected: %s" (kubernetes,
+    staging/src/k8s.io/apimachinery/pkg/util/managedfields/internal/structuredmerge.go, Apply, fetched 2026-12-04). Asked
+    before the first write, so that such a plan is not applied in part (check_plan). A removal is a DELETE of the path,
+    which reads no body."""
+    expected = _api_version(kind)
+    if doc.get("apiVersion") == expected:
+        return None
+    return f"{kind}/{name}: apiVersion {doc.get('apiVersion')!r} is not {expected}, the version the API server applies {kind} at"
 
 
 def scoped_removals(namespace: str, files: Mapping[str, str | None],
                     previous: Mapping[str, str | None]) -> tuple[list[tuple[str, str | None, str]], str | None]:
     """The objects the previous folder holds and the plan does not (removed_objects), and why the first that the request may
-    not delete is refused, or None: an object outside the request's namespace (_outside), or of a kind that cmapi does not
-    write (_not_written)."""
+    not delete is refused, or None: an object of a kind that cmapi does not write (_not_written, asked first: #947), or
+    outside the request's namespace (_outside)."""
     removed = removed_objects(namespace, files, previous)
     for kind, ns, name in removed:
-        why = _outside(namespace, kind, ns, name) or _not_written(kind, name)
+        why = _not_written(kind, name) or _outside(namespace, kind, ns, name)
         if why:
             return removed, why
     return removed, None
@@ -161,8 +185,8 @@ def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, st
 
 def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str, Any]]:
     """The documents of a folder that apply writes, the Namespace first, each in the request's namespace. ApplyRefused,
-    before anything is written, when one is not the request's Namespace or an object in it (_outside), or is of a kind that
-    cmapi does not write (_not_written, #924).
+    before anything is written, when one is of a kind that cmapi does not write (_not_written, #924), is not the request's
+    Namespace or an object in it (_outside), or names another apiVersion than the path it is written to (_other_version).
 
     The renderer keeps each ResourceQuota and LimitRange that is not cmapi's own as Git holds it (D9), so the plan can hold
     a document that a person wrote. A namespaced document that names no namespace is the request's, as the read takes it
@@ -178,11 +202,13 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
         if not isinstance(meta, dict):
             raise ApplyRefused(f"nothing applied: {kind} metadata must be an object")
         if kind == "Namespace":
-            why = None if meta.get("name") == namespace else f"Namespace/{meta.get('name')} is not the request's {namespace}"
+            why = (_other_version(d, kind, namespace) if meta.get("name") == namespace
+                   else f"Namespace/{meta.get('name')} is not the request's {namespace}")
         else:
             ns = meta.get("namespace")          # unset only when missing, null or "", as the API server reads it (checkName)
             name = meta.get("name")
-            why = _outside(namespace, kind, namespace if ns is None or ns == "" else ns, name) or _not_written(kind, name)
+            why = (_not_written(kind, name) or _outside(namespace, kind, namespace if ns is None or ns == "" else ns, name)
+                   or _other_version(d, kind, name))
         if why:
             raise ApplyRefused(f"nothing applied: {why}")
         out.append(d if kind == "Namespace" else {**d, "metadata": {**meta, "namespace": namespace}})

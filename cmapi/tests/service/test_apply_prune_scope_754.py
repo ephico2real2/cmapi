@@ -75,7 +75,7 @@ def test_a_removed_object_that_names_another_namespace_is_never_deleted_there(wo
 
 @pytest.mark.parametrize(("candidate", "reason"), [
     (account("kept", "other-team"), "names namespace other-team"),
-    ({**account("worker-1"), "kind": "Node"}, "Node is not a namespaced kind"),
+    ({**account("worker-1"), "kind": "Node"}, "Node/worker-1: kind-not-written"),
     # httpx resolves dot segments (RFC 3986, 5.2.4): serviceaccounts/.. is the Namespace itself, and
     # serviceaccounts/../../other-team/serviceaccounts/x is another namespace's object.
     (account(".."), "not one URL path segment"),

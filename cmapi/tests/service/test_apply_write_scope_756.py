@@ -127,15 +127,15 @@ def test_each_unset_namespace_is_written_in_the_request_namespace(metadata):
 @pytest.mark.parametrize(("candidate", "reason"), [
     (limits("theirs", "other-team"), "names namespace other-team"),
     ({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "other-team"}}, "Namespace/other-team is not the request's"),
-    ({**limits("worker-1"), "kind": "Node"}, "Node is not a namespaced kind"),
-    ({**limits("settings"), "kind": "ConfigMap"}, "cmapi has no API path for ConfigMap"),
+    ({**limits("worker-1"), "kind": "Node"}, "Node/worker-1: kind-not-written"),
+    ({**limits("settings"), "kind": "ConfigMap"}, "ConfigMap/settings: kind-not-written"),
     (limits("..", "payments-dev"), "not one URL path segment"),
     (limits("a/b", "payments-dev"), "not one URL path segment"),
     # Reviewers of #759: a lookalike spelling, a List, a cluster-scoped kind, a generated or empty name, a malformed identity.
     *((limits("theirs", ns), f"names namespace {ns}, not") for ns in ("Payments-dev", "payments-dev ", "payments\u2010dev")),
     ({"apiVersion": "v1", "kind": "List", "metadata": {"resourceVersion": ""}, "items": [limits("theirs", "other-team")]},
-     "cmapi has no API path for List"),
-    *(({**limits("x"), "kind": kind}, f"cmapi has no API path for {kind}")
+     "List/None: kind-not-written"),
+    *(({**limits("x"), "kind": kind}, f"{kind}/x: kind-not-written")
       for kind in ("ClusterRole", "ClusterRoleBinding", "CustomResourceDefinition", "PriorityClass")),
     ({"apiVersion": "v1", "kind": "LimitRange", "metadata": {"generateName": "team-limits-"}}, "name None is not one URL"),
     ({"apiVersion": "v1", "kind": "LimitRange", "metadata": {"name": "", "generateName": "team-limits-"}},
@@ -157,7 +157,7 @@ def test_a_removal_of_a_kind_with_no_api_path_is_refused_by_name():
     """A file the renderer drops can hold any kind; RESOURCES[kind] raised KeyError, a job failure retried to its limit."""
     client = Mock()
     previous = {"settings.yaml": yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "settings"}})}
-    with pytest.raises(ValueError, match="nothing pruned: ConfigMap/settings: cmapi has no API path for ConfigMap"):
+    with pytest.raises(ValueError, match="nothing pruned: ConfigMap/settings: kind-not-written"):
         ApplyDelivery(client).prune_objects("payments-dev", {}, previous)
     client.delete.assert_not_called()
 

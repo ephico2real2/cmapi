@@ -768,7 +768,7 @@ def test_a_role_in_the_folder_is_not_applied_or_pruned():
     from cmapi.core.sync import ApplyRefused, _outside, scoped_documents
     doc = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "Role",
            "metadata": {"name": "read-only", "namespace": "dev"}, "rules": []}
-    with pytest.raises(ApplyRefused, match="no API path for Role"):
+    with pytest.raises(ApplyRefused, match="Role/read-only: kind-not-written"):
         scoped_documents({"role.yaml": yaml.safe_dump(doc)}, "dev")
     assert "no API path for Role" in _outside("dev", "Role", "dev", "read-only")            # the prune asks the same question
     assert _outside("dev", "RoleBinding", "dev", "reader") is None
