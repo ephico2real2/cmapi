@@ -47,6 +47,12 @@ DEFAULT_CLUSTER_ROLES = ("view", "edit", "admin")
 # its RBAC writes are what it is, so they are the one finding that an allowlisted admin passes (unsafe_rules, exempt_rbac_writes).
 ADMIN_ROLE = "admin"
 DEFAULT_SCCS = ("nonroot-v2", "anyuid")
+# cmapi's own ClusterRoles, each bound by cmapi to its own ServiceAccount alone: the apply-mode deliverer's
+# (deploy/helm/cmapi/templates/rbac.yaml), the reader's and the reserved token issuer's (examples/baseline/cmapi-reader-rbac.yaml)
+# and the issuer's (examples/baseline/cmapi-issuer-rbac.yaml). Granted to a team's ServiceAccount, one would hand it cmapi's own
+# access in its namespace: cmapi-issuer's create on serviceaccounts/token, for one, outside the issuer's admission policy, which
+# matches the issuer's username alone. So access.yaml may not name one, as the chart refuses to render one (#919's review).
+RESERVED_CLUSTER_ROLES = ("cmapi-deliverer", "cmapi-issuer", "cmapi-reader", "cmapi-token-issuer")
 # The ServiceAccounts that the platform makes in each namespace (Kubernetes: default; OpenShift's controllers: builder and
 # deployer). cmapi never creates or deletes one: a controller recreates it, and Argo CD would fight that controller.
 PLATFORM_SERVICE_ACCOUNTS = frozenset({"default", "builder", "deployer"})
@@ -143,6 +149,8 @@ class AccessSettings:
                     # One gate for each SCC: the sccs list, and its own approval facts (scc). A ClusterRole of an SCC here would
                     # grant the SCC through the role allowlist instead.
                     problems.append(f"{where}{key}: {name} grants an SCC; name the SCC in sccs instead")
+                elif name in RESERVED_CLUSTER_ROLES:
+                    problems.append(f"{where}{key}: {name} is cmapi's own ClusterRole, bound to cmapi's ServiceAccounts alone")
         if len(set(value)) != len(value):
             problems.append(f"{where}{key}: a name is listed twice")
         return tuple(value)

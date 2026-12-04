@@ -536,6 +536,8 @@ jobs:
         run: deploy/secrets-test.sh "kubectl --kubeconfig=$PWD/.ci.kubeconfig"
       - name: Who reaches the API port and the front door under the NetworkPolicies
         run: deploy/tests/np-reach-test.sh "$PWD/.ci.kubeconfig"
+      - name: What the worker may bind in apply mode, as the worker, under CRC's deliverer policy (#898)
+        run: deploy/tests/deliverer-policy-test.sh "$PWD/.ci.kubeconfig"
       - name: Delete the kind cluster
         if: ${{ !cancelled() }}
         run: kind delete cluster --name cmapi-ci --kubeconfig "$PWD/.ci.kubeconfig"

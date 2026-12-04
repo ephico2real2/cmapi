@@ -1241,22 +1241,22 @@
   "            - name: CMAPI_REALM_GROUPS",
   "              value: '{\"app-cmapi-rbac-admin\":[\"cmapi-admin\"],\"app-cmapi-rbac-approver-platform\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-prod\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-qa\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-uat\":[\"cmapi-approver\"],\"app-cmapi-rbac-auditor\":[\"cmapi-auditor\"],\"app-cmapi-rbac-onboarding\":[\"cmapi-onboarding\"],\"app-cmapi-rbac-operator\":[\"cmapi-operator\",\"cmapi-approver\"],\"app-cmapi-rbac-requester\":[\"cmapi-requester\"],\"app-cmapi-rbac-viewer\":[\"cmapi-viewer\"]}'"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|163-163": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|171-171": [
   "def unsafe_rules(rules: Any, *, exempt_rbac_writes: bool = False) -> list[str]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|214-214": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|222-222": [
   "def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|264-264": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|272-272": [
   "def grant_name(sa: str, kind: str, role: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|270-270": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|278-278": [
   "def scc_grant_name(sa: str, scc: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|318-318": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|326-326": [
   "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|334-334": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|342-342": [
   "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|40-40": [

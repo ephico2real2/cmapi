@@ -310,4 +310,7 @@ say "the issuer: listed minted; unlisted and 25h refused by cmapi-issuer-declare
 
 say "secrets cases"
 "$HERE/secrets-test.sh" "kubectl --kubeconfig=$KC"
+# What the worker may bind in apply mode (#898): CRC's deliverer file applied here, the cases as the worker, then removed.
+say "the deliverer's containment"
+"$HERE/tests/deliverer-policy-test.sh" "$KC"
 if [ "$dns_fail" = true ]; then say "done; NetworkPolicy NOT PROVED (deleted for the DNS failure)"; else say "done; ingress policies remained installed and passed the denial checks"; fi

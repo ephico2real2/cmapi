@@ -61,6 +61,10 @@ config:
       # openshift-monitoring, with the reader's token. The owner turned monitoring back on, 2026-11-26; the reader's two grants in
       # openshift-monitoring are in reader/00-cmapi-reader.yaml (docs/13, step 7). The only key that differs from kind's.
       usage: {"source":"thanos"}
+    access.yaml: |
+      clusterRoles: ["view","edit","admin"]
+      sccs: ["nonroot-v2","anyuid"]
+      environments: {}
     approval-rules.yaml: |
       # examples/instances/nonprod/approval-rules.yaml: deployed as config/approval-rules.yaml on the nonprod instance
       # allowedEnvironments: ['rnd', 'dev']. Generated from examples/config/approval-rules.yaml.
