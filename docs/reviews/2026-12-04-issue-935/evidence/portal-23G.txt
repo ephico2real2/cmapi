@@ -1,0 +1,7 @@
+# PW_CHANNEL=chrome CHECK=23-G node tests/api/portal.test.mjs, built portal (vite build), 2026-12-04
+## main's ServiceAccountsCard.tsx with this branch's test
+not ok - 23-G role grants: a ClusterRole off the allowlist is refused with the allowlist named (D2); admin with its risk and one more approval; a Role of the namespace; an unsafe Role; a grant that exists
+AssertionError [ERR_ASSERTION]: The input did not match the regular expression /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them\n/. Input:
+## this branch
+ok - 23-G role grants: a ClusterRole off the allowlist is refused with the allowlist named (D2); admin with its risk and one more approval; a Role of the namespace; an unsafe Role; a grant that exists (5.1 s of 90 s)
+ok - portal on the API: 1 checks, chromium 158.0.8127.108

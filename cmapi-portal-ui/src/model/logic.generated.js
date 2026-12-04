@@ -1911,7 +1911,7 @@ var BACKTESTS = { nonprod: [["2026-10-04", "2026-11-03", 142, 0, 3, 0]], staging
 /* #26: the Admin tab. */
 // dataset version: GET /api/v1/version → { component; version; commit }; integrations: GET /api/v1/admin/integrations → { delivery; syncSignal; operations: { engine }; events: { publisher }; policy; clusters: Record<id, status> }
 // dataset plugins: GET /api/v1/admin/plugins → { instance; items: { name; version; core; enabled; disabledEnvironments: string[] }[] }
-var PLUGINS = ["admin", "core", "operations", "requests", "adoption", "capacity", "directory", "expiration", "identity_read", "metadata", "namespaces", "policies", "quotas", "rbac_read", "reports", "sa-tokens", "sync", "tiers"];
+var PLUGINS = ["admin", "core", "operations", "requests", "adoption", "capacity", "directory", "expiration", "identity_read", "metadata", "namespaces", "policies", "quotas", "rbac_read", "reports", "sa-grants", "sa-tokens", "scc-grants", "serviceaccounts", "sync", "tiers"];
 // POST /api/v1/admin/reload → 200 { outcome: 'unchanged'|'reloaded'; reloadedFiles; changed; hashes; othersWithinSeconds }; 409 reload-needs-restart; 422 config-invalid
 var RELOADABLE = ["approval-rules.yaml", "tiers.yaml", "expiration.yaml", "authz-roles.yaml", "adoption.yaml"];
 var RESTART_ONLY = ["instance.yaml", "metadata-keys.yaml", "plugins.yaml", "clusters.yaml", "integrations.yaml", "capacity.yaml", "analysis.yaml", "placement.yaml"];
