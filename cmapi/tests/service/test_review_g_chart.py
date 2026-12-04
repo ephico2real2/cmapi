@@ -148,6 +148,26 @@ def test_the_chart_refuses_an_allowlist_the_deliverer_must_not_bind(tmp_path, va
     assert r.returncode != 0 and said in r.stderr, r.stderr[-400:]
 
 
+def test_the_chart_refuses_cmapis_own_clusterroles_as_access_py_does(tmp_path):
+    """cmapi's own ClusterRoles are bound to cmapi's ServiceAccounts alone: cmapi-issuer in a team's namespace would let its
+    ServiceAccount create any ServiceAccount's token there, outside the issuer's admission policy (#919's review). The render
+    refuses each, in the top list and in an environment's, by the names core/access.py refuses; and every ClusterRole this
+    chart creates or lets the deliverer bind for cmapi's own identities is one of them."""
+    for name in ("cmapi-deliverer", "cmapi-issuer", "cmapi-reader", "cmapi-token-issuer"):
+        for values in (f"access: {{clusterRoles: [view, {name}]}}\n", f"access:\n  environments: {{dev: {{clusterRoles: [{name}]}}}}\n"):
+            r = render_apply(tmp_path, values)
+            assert r.returncode != 0 and f"access names {name} among its clusterRoles: it is cmapi's own ClusterRole" in r.stderr, \
+                values + r.stderr[-400:]
+    r = render_apply(tmp_path)
+    assert r.returncode == 0, r.stderr
+    docs = [d for d in yaml.safe_load_all(r.stdout) if d]
+    own = {d["metadata"]["name"] for d in docs if d["kind"] == "ClusterRole"}
+    deliverer = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cmapi-deliverer")
+    own |= {n for rule in deliverer["rules"] for n in rule.get("resourceNames", []) if n.startswith("cmapi-")}
+    from cmapi.core.access import RESERVED_CLUSTER_ROLES
+    assert own == {"cmapi-deliverer", "cmapi-issuer", "cmapi-token-issuer"} and own <= set(RESERVED_CLUSTER_ROLES), own
+
+
 def test_the_policy_admits_the_same_grants_for_argo_cd(tmp_path):
     """The policy contains whichever identity applies Git main: in argocd mode Argo CD's controller applies the same
     rolebindings.yaml, so it gets the same grant clause (and RBAC of its own, outside this chart)."""

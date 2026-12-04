@@ -107,6 +107,10 @@ Measured on kind v1.35.8 (node image `kindest/node:v1.35.8@sha256:07b2536e...`),
   subject, and both bindings in an unmanaged namespace refused by the policy, a ClusterRoleBinding refused by RBAC; then, with
   `bind` on every ClusterRole, `cluster-admin`, `system:openshift:scc:privileged` and `system:aggregate-to-edit` refused by the
   policy alone. [evidence/kind-after.txt](evidence/kind-after.txt)
+- The script now has 26 cases (#919's review): the issuer's binding to the issuer alone admitted; the issuer's ClusterRole to a
+  ServiceAccount of the namespace, a Role of the namespace to a user, and an update that adds a user to a grant that stands,
+  each refused by the policy; and `cluster-admin` and `system:openshift:scc:privileged` must be refused by RBAC itself, no
+  longer by either layer. The 22 above were measured on kind; CI's kind job measures all 26.
 - The policy's type checking on 1.35.8 warns only about the token issuer's validation read for the four other kinds
   (`undefined field 'roleRef'`), as on `origin/main`: filed as #918 (sev:low). No warning names `s.namespace` or the new variables.
 

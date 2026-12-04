@@ -114,6 +114,14 @@ subjects:
 {{- $roles = concat $roles ($lists.clusterRoles | default list) }}
 {{- $sccs = concat $sccs ($lists.sccs | default list) }}
 {{- end }}
+{{- /* cmapi's own ClusterRoles (core/access.py, RESERVED_CLUSTER_ROLES): the deliverer's below, the token issuers' it binds, and
+       the reader's of the baseline (examples/baseline/cmapi-reader-rbac.yaml). Each is bound to cmapi's ServiceAccounts alone. */ -}}
+{{- $delivererRole := "cmapi-deliverer" -}}
+{{- $issuerRoles := list "cmapi-issuer" "cmapi-token-issuer" -}}
+{{- $reserved := concat (list $delivererRole "cmapi-reader") $issuerRoles -}}
+{{- range $roles }}{{ if has . $reserved }}
+{{- fail (printf "access names %s among its clusterRoles: it is cmapi's own ClusterRole, bound to cmapi's ServiceAccounts alone, so a team's ServiceAccount may not be granted it (core/access.py refuses it too)" .) }}
+{{- end }}{{ end }}
 {{- if has "cluster-admin" $roles }}
 {{- fail "access names cluster-admin among its clusterRoles: cmapi never grants it (core/access.py refuses a role that may write RBAC objects, escalate, bind or impersonate), so the deliverer may not bind it either" }}
 {{- end }}
@@ -131,7 +139,7 @@ subjects:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
-  name: cmapi-deliverer
+  name: {{ $delivererRole }}
   labels: {{- include "cmapi.labels" . | nindent 4 }}
 rules:
   # What the worker's deliverer calls, and nothing else: get on a namespace (watch_sync's live check before an apply), create and
@@ -149,7 +157,7 @@ rules:
     verbs: [create, patch, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
-    resourceNames: [cmapi-issuer, cmapi-token-issuer]
+    resourceNames: {{ toJson $issuerRoles }}
     verbs: [bind]
   # A ServiceAccount grant (#898) binds a ClusterRole the worker does not hold, which RBAC allows only with bind on that role
   # (kubernetes.io, RBAC, "Restrictions on role binding creation or update"): bind on exactly the allowlisted ones. Never
@@ -171,7 +179,7 @@ kind: ClusterRoleBinding
 metadata:
   name: cmapi-deliverer
   labels: {{- include "cmapi.labels" . | nindent 4 }}
-roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cmapi-deliverer}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $delivererRole }}}
 subjects:
   - {kind: ServiceAccount, name: {{ $name }}-worker, namespace: {{ .Release.Namespace }}}
 {{- end }}
