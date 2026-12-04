@@ -1,0 +1,26 @@
+the worker, with the deliverer's own RBAC (~/gitRepos/workbench/cmapi/wt-fp-deliverer/deploy/tests/../manifests/environments/crc/deliverer/00-cmapi-deliverer.yaml):
+  ok   admitted: ClusterRole view to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole edit to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole admin to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole system:openshift:scc:nonroot-v2 to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole system:openshift:scc:anyuid to a ServiceAccount of the namespace
+  ok   admitted: a Role of the namespace
+  ok   admitted: a subject with no namespace, which is the binding's
+  ok   admitted: two ServiceAccounts of the namespace
+  ok   admitted: the token issuer's binding
+  ok   refused by rbac: cluster-admin
+  ok   refused by rbac: an SCC that is not allowlisted (privileged)
+  ok   refused by policy: a ServiceAccount of another namespace
+  ok   refused by policy: a user
+  ok   refused by policy: a group
+  ok   refused by policy: a ServiceAccount of the namespace and a user
+  ok   refused by policy: no subject
+  ok   refused by policy: an allowlisted ClusterRole in a namespace that is not managed
+  ok   refused by policy: a Role in a namespace that is not managed
+  ok   refused by rbac: a ClusterRoleBinding
+the worker given bind on every ClusterRole: the policy alone
+  ok   refused by policy: cluster-admin
+  ok   refused by policy: an SCC that is not allowlisted (privileged)
+  ok   refused by policy: a ClusterRole that is not allowlisted (system:aggregate-to-edit)
+deliverer policy: every case as it must be
+rc=0

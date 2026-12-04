@@ -6621,7 +6621,8 @@ try {
   const nsStatus = async (page) => (await page.locator("#nsx-status").innerText()).replace(/\s+/g, " ");
   const nsCheck = (page) => panel(page).getByRole("button", { name: "Check (dry run)" });
   const nsSubmit = (page) => panel(page).getByRole("button", { name: "Submit request" });
-  const nsPatches = (ns = "abc-payments-dev") => api.state.seen.filter((c) => c.method === "PATCH" && c.path === `/api/v1/clusters/CRC/namespaces/${ns}`);
+  // The tab's change is labels and annotations only, so it is the PATCH of the namespace's metadata (#930).
+  const nsPatches = (ns = "abc-payments-dev") => api.state.seen.filter((c) => c.method === "PATCH" && c.path === `/api/v1/clusters/CRC/namespaces/${ns}/metadata`);
   const nsDryRuns = (ns) => nsPatches(ns).filter((c) => c.query.dryRun === "true");
   const detailReads = (ns = "abc-payments-dev") => api.state.seen.filter((c) => c.method === "GET" && c.path === `/api/v1/clusters/CRC/namespaces/${ns}`);
   /** Opens one namespace from the address, as a shared link does, and waits for its table. */
@@ -7023,7 +7024,7 @@ try {
       await nsCheck(page).click();
       await nsPassed(page).waitFor();
       // The next write meets a holder that ends before the namespace is read again.
-      api.state.answers.push({ route: "PATCH /api/v1/clusters/CRC/namespaces/abc-payments-dev", status: 409,
+      api.state.answers.push({ route: "PATCH /api/v1/clusters/CRC/namespaces/abc-payments-dev/metadata", status: 409,
         body: { type: "https://cmapi.ephico2real.com/problems/change-pending", title: "change-pending", status: 409, code: "change-pending", detail: "req-20261121-0010 holds abc-payments-dev", requestId: "req-20261121-0010" } });
       await nsSubmit(page).click();
       await panel(page).getByText("409 change-pending. Not submitted.").waitFor();
@@ -7125,6 +7126,65 @@ try {
       assert.deepEqual((await cells(keyRow(page, "abc-payments-dev", "label", "company.net/cl"))).slice(1, 3), ["2", "✓ 2"]);
       assert.equal((await cells(keyRow(page, "abc-payments-dev", "annotation", "runbook.company.net/url")))[1], "https://wiki.company.net/abc/runbook", "the new key is in Git");
     });
+  });
+
+  // #930 (the owner's decision 24, answer 3, 2026-12-03): the tab's change is labels and annotations only, so it goes to
+  // PATCH .../metadata, whose request names the metadata plugin that the reference rule team-metadata matches. A change with
+  // any other field stays on the namespace PATCH: the Quotas tab's tier move ("An explicit named tier move ...") holds it.
+  await check("930 a labels-only change is the PATCH of the namespace's metadata: If-Match on the check, If-Match and an Idempotency-Key on the write, and team-metadata approves a team key", async () => {
+    const { context, page, errors } = await nsFresh();
+    await openNamespace(page);
+    const etag = recordEtag(nsRecord("abc-payments-dev"));
+    await page.getByLabel("Value of label team.company.net/squad").fill("payments");
+    await page.getByLabel("Justification (required)").fill("The squad moved to payments.");
+    await nsCheck(page).click();
+    await nsPassed(page).waitFor();
+    const dry = nsDryRuns().at(-1);
+    assert.ok(dry, `the dry run went to .../metadata; the PATCHes were ${JSON.stringify(api.state.seen.filter((c) => c.method === "PATCH").map((c) => c.path))}`);
+    assert.deepEqual([dry.ifMatch, dry.key], [`"${etag}"`, null], "the dry run: If-Match, no Idempotency-Key");
+    assert.deepEqual(dry.body, { labels: { "team.company.net/squad": "payments" }, annotations: {}, justification: "The squad moved to payments." }, "a merge patch of the two maps only");
+    assert.match(await nsStatus(page), /Auto-approved by team-metadata\./, "the plan of the metadata route: team-metadata applies");
+    await nsSubmit(page).click();
+    const done = panel(page).locator("#nsx-status .pf-v6-c-alert").filter({ hasText: /submitted \(202\)/ });
+    await done.waitFor();
+    const write = nsPatches().filter((c) => c.query.dryRun !== "true").at(-1);
+    assert.equal(write.ifMatch, dry.ifMatch, "the write: the If-Match that was checked");
+    assert.match(write.key ?? "", /^[0-9a-f-]{36}$/, "the write: an Idempotency-Key");
+    assert.deepEqual(write.body, dry.body, "Submit sends the checked body");
+    const request = api.state.items.find((r) => r.requestId === nsRecord("abc-payments-dev").openRequest.requestId);
+    assert.deepEqual([request.plugin, request.status, request.approval.auto], ["metadata", "approved", "auto:team-metadata"]);
+    assert.equal(api.state.seen.filter((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-payments-dev").length, 0, "nothing went to the namespace PATCH");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #930. plugins.yaml can leave the metadata plugin out of `enabled` (no route) or stop its writes in an environment
+  // (422 plugin-disabled), and the namespace PATCH still takes labels there (test_plugins_switch.py). The tab stays the labels
+  // editor: it reads GET /api/v1/admin/plugins and sends the change to the namespace PATCH, as it did before #930.
+  await check("930-P where plugins.yaml turns the metadata plugin off, the change goes to the namespace PATCH, checked and submitted, and nothing to .../metadata", async () => {
+    const OFF = { "stopped in dev by an override": { disabledEnvironments: ["dev"] }, "not enabled": { enabled: false, version: null } };
+    for (const [how, fields] of Object.entries(OFF)) {
+      const { context, page, errors } = await nsFresh();
+      api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "metadata" ? { ...p, ...fields } : p)) };
+      await openNamespace(page);
+      await page.getByLabel("Value of label team.company.net/squad").fill("payments");
+      await page.getByLabel("Justification (required)").fill("The squad moved to payments.");
+      await nsCheck(page).click();
+      await page.locator("#nsx-status").getByText(/The check (passed|failed)/).waitFor();
+      const viaNamespace = () => api.state.seen.filter((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-payments-dev");
+      assert.match(await nsStatus(page), /The check passed \(dry run, 200\)/, `${how}: the check of the namespace PATCH passes`);
+      assert.deepEqual(viaNamespace().map((c) => [c.query.dryRun, c.body]), [["true", { labels: { "team.company.net/squad": "payments" }, annotations: {}, justification: "The squad moved to payments." }]], how);
+      assert.doesNotMatch(await nsStatus(page), /team-metadata/, `${how}: the namespaces plugin's request, which team-metadata does not match`);
+      await nsSubmit(page).click();
+      await panel(page).locator("#nsx-status .pf-v6-c-alert").filter({ hasText: /submitted \(202\)/ }).waitFor();
+      const write = viaNamespace().at(-1);
+      assert.deepEqual([write.query.dryRun, write.ifMatch, /^[0-9a-f-]{36}$/.test(write.key ?? "")], [undefined, viaNamespace()[0].ifMatch, true], `${how}: the write`);
+      const request = api.state.items.find((r) => r.requestId === nsRecord("abc-payments-dev").openRequest.requestId);
+      assert.equal(request.plugin, "namespaces", how);
+      assert.deepEqual(nsPatches(), [], `${how}: nothing went to .../metadata`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
   });
 
   await check("484-O operator-only keys: changeable with namespaces:protect in the namespace's environment, locked with the API's reason for anyone else", async () => {
@@ -7635,7 +7695,7 @@ try {
     await page.locator("#nsx-why").fill("The metadata the adoption lacked");
     await panel(page).getByRole("button", { name: "Check (dry run)" }).click();
     await panel(page).locator("#nsx-status").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
-    const patches = () => api.state.seen.filter((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-legacy-dev");
+    const patches = () => api.state.seen.filter((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-legacy-dev/metadata");
     assert.deepEqual(patches()[0].body.labels, { name: "abc-legacy-dev", "company.net/mnemonic": "abc", "company.net/lob": "amgsst" });
     // The owner's decision 2 on #26: a key is added only when someone chooses to. Clearing Add leaves it out, and a finding.
     await panel(page).getByRole("checkbox", { name: "Add Mnemonic" }).uncheck();

@@ -39,7 +39,7 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.ports import PrStatus
 from cmapi.core.render.manifests import folder
-from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, confirmed_by_read, scoped_documents
+from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, confirmed_by_read
 from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, adoption_stored, adoption_writes, apply_started,
                                  end_adoption, end_merged_elsewhere, end_pr, mark_apply_started, merged_elsewhere, mode_of,
                                  planned, pr_of, request_context, retargeted)
@@ -113,8 +113,9 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             if live is not None and not _managed(live):
                 return _stop(ctx, repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied",
                              started)
-        # A document outside the request's namespace is refused before apply_started, so the PR ends with nothing applied (#756).
-        scoped_documents(writes, row.namespace)
+        # A document outside the request's namespace (#756), or a write or a removal of a kind cmapi does not write (#924), is
+        # refused before apply_started, so the PR ends with nothing applied.
+        check_plan(row.namespace, writes, files, previous)
         if not started:
             # The PR, read once before the first write (#818): a PR a person moved onto another base would be merged there
             # after this apply, so it ends here with nothing applied. So does one merged into another base, which the checks
@@ -140,7 +141,7 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             op.set(objects=n, pruned=pruned, confirmed=ok, reason=why)
         if not ok:
             raise _NotYet(why)
-    except (ApplyRefused, PruneRefused) as exc:          # nothing written, or applied and nothing deleted: waiting cannot fix it
+    except (ApplyRefused, PruneRefused) as exc:          # nothing written (check_plan): waiting cannot fix it
         return _stop(ctx, repo, jobs, row, job, str(exc), started)
     except KubeError as exc:
         if exc.status == 409 and adoption_stored(row) is not None:   # a precondition of adoption_writes

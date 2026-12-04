@@ -86,7 +86,7 @@ Each column name has the prefix `cmapi-` in Keycloak. An operator or an admin ca
 
 ### Which route needs which permission
 
-Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:403-404`, `:409`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605, `cmapi/src/cmapi/core/docs.py:432-435`).
+Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:407-408`, `:413`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605, `cmapi/src/cmapi/core/docs.py:436-439`).
 
 | Permission | Routes |
 |---|---|
@@ -186,8 +186,8 @@ A role can have a list of environments. The route checks the permission again wh
 | Route group | Where the environment comes from | Source |
 |---|---|---|
 | Create, change, delete or extend a namespace, or set or remove its expiry | The cluster's environment | `cmapi/src/cmapi/core/pipeline.py:389`, `:774`; a request that the reconcile operation rebuilds after a restore checks the person who started the run in the same way (`:1181`, #762) |
-| Create or remove a ServiceAccount, a grant or an SCC grant, or change a ServiceAccount's metadata (story #23) | The cluster's environment | `cmapi/src/cmapi/core/access_plan.py`, `_plan_access` |
-| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment; and only a namespace that cmapi manages (its folder is in Git), any other 404 `object-not-found`, since the reader lists every namespace's ServiceAccounts and RoleBindings (the review of #901) | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read`, `_service_accounts` |
+| Create or remove a ServiceAccount, a grant or an SCC grant, or change a ServiceAccount's metadata (story #23) | The cluster's environment. A replay of the request's Idempotency-Key checks the route's permission again, in the request's environment, as the namespace writes do (#923) | `cmapi/src/cmapi/core/access_plan.py`, `_plan_access`; `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_write` |
+| Read a namespace's ServiceAccounts, their grants, SCC grants and metadata | The cluster's environment, by the rule of a namespace's reads: a cluster with no `clusters.yaml` entry is read only by a role that no environment limits (#923). And only a namespace that cmapi manages (its folder is in Git), any other 404 `object-not-found`, since the reader lists every namespace's ServiceAccounts and RoleBindings (the review of #901) | `cmapi/src/cmapi/plugins/serviceaccounts/router.py`, `_read`, `_service_accounts`; `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
 | Read a cluster's RBAC, SCCs, users and groups, its Argo CD sync and a namespace's drift (story #15) | The cluster's environment. A cluster with no clusters.yaml entry has none, and only a role that no environment limits reads it | `cmapi/src/cmapi/core/live_read.py`, `scoped` |
 | Read the namespaces of a cluster | The cluster's environment. A cluster that is imported with no `clusters.yaml` entry has none: only a role that is not limited to environments reads it, and a limited one gets 403 `environment-forbidden` | `cmapi/src/cmapi/plugins/namespaces/router.py:215`, `:255`, `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
 | Read one namespace's quota, limits, metadata or expiry | The cluster's environment, by the same rule | `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
@@ -210,6 +210,12 @@ The delete that the worker's daily `expire_check` opens after an expiry's grace 
 is checked for it. Its requester is `cmapi-expire-check`, a service identity that no person holds
 (`cmapi/src/cmapi/core/pipeline.py`, `plan_expiry_delete`). It is the normal delete request: the approval rules decide it,
 and an operator confirms the prune. Since no person is its requester, no approver is refused as the requester.
+
+**A replay.** A write sent again with the same Idempotency-Key returns the request as it is now, and the plan that checks
+the permission of a first call does not run for it. So the replay checks the route's permission itself, in the request's
+environment, before it answers (`cmapi/src/cmapi/plugins/namespaces/router.py`, `_replay`): every namespace write, the
+adoption and each ServiceAccount, grant, SCC grant and ServiceAccount metadata write (#908, #923). A caller whose roles no
+longer grant the write there gets the 403 of a first call, not the request.
 
 If a role gives the permission in another environment only, the answer is 403 `environment-forbidden`: "Your roles grant namespaces:create only in ['rnd'], not dev" (`authz.py:189-192`). A list does not refuse: it leaves out the rows of the other environments.
 
@@ -344,9 +350,9 @@ A tool signs in with the client credentials grant. It is a service client, or an
 
 | Case | What cmapi does | Source |
 |---|---|---|
-| The tool sends no `onBehalfOf` | The tool is the requester. The request is recorded as automated. If `identity.requireOnBehalfOf` is `true`, the tool must name a person, and without one the answer is 422 `on-behalf-of-required` | `checks.py:107-112`; `problem_docs.py:150` |
+| The tool sends no `onBehalfOf` | The tool is the requester. The request is recorded as automated. If `identity.requireOnBehalfOf` is `true`, the tool must name a person, and without one the answer is 422 `on-behalf-of-required` | `checks.py:107-112`; `problem_docs.py:157` |
 | The tool sends `onBehalfOf`: a username or an employee ID | cmapi looks the value up in the directory. The person must be enabled, or the answer is 422 `unknown-user`. The person is recorded as the requester and the tool as the caller. The request is recorded as automated | `checks.py:113-119` |
-| A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:98-102`; `problem_docs.py:149` |
+| A person sends `onBehalfOf` | 422 `on-behalf-of-not-allowed` | `checks.py:98-102`; `problem_docs.py:156` |
 
 Self-approval uses the requester and the submitter. The ledger refuses the requester as approver: `requester_sub` is the `sub` of the named person (`checks.py:64-68`, `pipeline.py:1056`, `approvals.py:506-508`). It also refuses the submitter, which is the `sub` of the tool (or of the caller of the `:revert` that opened the request, #807), and the owners of a service client that sent the request (`identity.clientOwners`, #789), unless the approval rule has `selfApproval: true` (`ApprovalLedger.for_request`, `cmapi/src/cmapi/core/approvals.py:387-405`, which `RequestRepo.ledgers` and the local reference app both call, #809; `approvals.py:503-505`). The record keeps the submitter in `submittedBySub` and the owners in `clientOwners` (and in `starterClientOwners`, for a step of an operation that a service client started), and the response leaves them out (`checks.py:74-90`, `views.py:29-31`).
 

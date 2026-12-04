@@ -31,7 +31,9 @@ from cmapi.core import kube_yaml
 
 SERVICE_ACCOUNTS_FILE = "serviceaccounts.yaml"
 BINDINGS_FILE = "rolebindings.yaml"
-ACCESS_FILES = (SERVICE_ACCOUNTS_FILE, BINDINGS_FILE)
+# The kind of each access file: AccessFolder reads each file for its kind alone, and apply mode writes no other (WRITTEN_KINDS).
+ACCESS_KINDS = {SERVICE_ACCOUNTS_FILE: "ServiceAccount", BINDINGS_FILE: "RoleBinding"}
+ACCESS_FILES = tuple(ACCESS_KINDS)
 RBAC_GROUP = "rbac.authorization.k8s.io"
 # OpenShift ships one ClusterRole for each default SCC, named so, whose one rule is `use` on that SCC
 # (openshift/cluster-kube-apiserver-operator, release-4.18, bindata/bootkube/scc-manifests). An SCC grant binds it.
@@ -45,6 +47,12 @@ DEFAULT_CLUSTER_ROLES = ("view", "edit", "admin")
 # its RBAC writes are what it is, so they are the one finding that an allowlisted admin passes (unsafe_rules, exempt_rbac_writes).
 ADMIN_ROLE = "admin"
 DEFAULT_SCCS = ("nonroot-v2", "anyuid")
+# cmapi's own ClusterRoles, each bound by cmapi to its own ServiceAccount alone: the apply-mode deliverer's
+# (deploy/helm/cmapi/templates/rbac.yaml), the reader's and the reserved token issuer's (examples/baseline/cmapi-reader-rbac.yaml)
+# and the issuer's (examples/baseline/cmapi-issuer-rbac.yaml). Granted to a team's ServiceAccount, one would hand it cmapi's own
+# access in its namespace: cmapi-issuer's create on serviceaccounts/token, for one, outside the issuer's admission policy, which
+# matches the issuer's username alone. So access.yaml may not name one, as the chart refuses to render one (#919's review).
+RESERVED_CLUSTER_ROLES = ("cmapi-deliverer", "cmapi-issuer", "cmapi-reader", "cmapi-token-issuer")
 # The ServiceAccounts that the platform makes in each namespace (Kubernetes: default; OpenShift's controllers: builder and
 # deployer). cmapi never creates or deletes one: a controller recreates it, and Argo CD would fight that controller.
 PLATFORM_SERVICE_ACCOUNTS = frozenset({"default", "builder", "deployer"})
@@ -141,6 +149,8 @@ class AccessSettings:
                     # One gate for each SCC: the sccs list, and its own approval facts (scc). A ClusterRole of an SCC here would
                     # grant the SCC through the role allowlist instead.
                     problems.append(f"{where}{key}: {name} grants an SCC; name the SCC in sccs instead")
+                elif name in RESERVED_CLUSTER_ROLES:
+                    problems.append(f"{where}{key}: {name} is cmapi's own ClusterRole, bound to cmapi's ServiceAccounts alone")
         if len(set(value)) != len(value):
             problems.append(f"{where}{key}: a name is listed twice")
         return tuple(value)
@@ -305,11 +315,11 @@ class AccessFolder:
 
     @classmethod
     def read(cls, files: Mapping[str, str | None], namespace: str) -> "AccessFolder":
-        def docs(name: str, kind: str) -> list[dict[str, Any]]:
+        def docs(name: str) -> list[dict[str, Any]]:
             text = next((t for p, t in files.items() if p.endswith("/" + name) and t), None)
-            return [d for d in kube_yaml.load_all(text) if isinstance(d, dict) and d.get("kind") == kind]
+            return [d for d in kube_yaml.load_all(text) if isinstance(d, dict) and d.get("kind") == ACCESS_KINDS[name]]
 
-        return cls(namespace, docs(SERVICE_ACCOUNTS_FILE, "ServiceAccount"), docs(BINDINGS_FILE, "RoleBinding"))
+        return cls(namespace, docs(SERVICE_ACCOUNTS_FILE), docs(BINDINGS_FILE))
 
     def service_account(self, name: str) -> dict[str, Any] | None:
         return next((d for d in self.service_accounts if _meta(d).get("name") == name), None)

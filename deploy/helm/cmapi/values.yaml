@@ -189,6 +189,16 @@ argocd:
   namespace: openshift-gitops
   rootApplication: cluster-configs-{clusterId}
 
+# What a team may grant its ServiceAccounts in their own namespace (story #23), rendered as the instance's access.yaml. The
+# same names are the only ClusterRoles the deliverer may bind (templates/rbac.yaml: bind on them, and the admission policy's
+# allowlist), so the two cannot drift (#898). clusterRoles: ClusterRoles by name; view, edit and admin by default (the owner's
+# decision of 2026-12-02), never cluster-admin. sccs: SCCs, each granted through ClusterRole system:openshift:scc:<name>.
+# environments: an environment's own lists, which replace these for it; the deliverer may bind the union of all of them.
+access:
+  clusterRoles: [view, edit, admin]
+  sccs: [nonroot-v2, anyuid]
+  environments: {}
+
 capacity:
   mode: embedded
   snapshotInterval: 30m

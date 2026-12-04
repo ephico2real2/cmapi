@@ -81,5 +81,8 @@ def test_the_deliverer_role_grants_the_verbs_the_worker_calls_and_no_other(world
     granted = granted_verbs()
     assert rec.calls <= granted, f"called but not granted: {sorted(rec.calls - granted)}"
     # What the flow above cannot reach is still a call site: prune_objects deletes every rendered kind, and apply creates and patches each.
-    needed = rec.calls | {(v, r) for r in RESOURCE.values() for v in ("create", "patch", "delete")}
+    # The apply of a ServiceAccount grant to a Role of its namespace (rolebindings.yaml, story #23) needs bind on that Role, which the
+    # API server checks on the RoleBinding's write ("authorized to perform the bind verb on the referenced role", #898); Role names
+    # are the team's, so that rule has none. bind on ClusterRoles carries resourceNames and is held by test_review_g_chart.py.
+    needed = rec.calls | {(v, r) for r in RESOURCE.values() for v in ("create", "patch", "delete")} | {("bind", "roles")}
     assert granted <= needed, f"granted but no caller: {sorted(granted - needed)}"
