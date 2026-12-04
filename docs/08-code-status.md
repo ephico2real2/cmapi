@@ -49,12 +49,10 @@ This page summarises what the code tree holds today.
 | Requests: list (paged), get, events, approval-status, `:approve`, `:reject`, `:cancel`, `:retry`, `:revert`; decisions serialised by a row lock | `routers/requests.py` | Built and tested |
 | Admin: `prune:confirm`, the auto-approval kill switch, integrations, the plugins, Git log, KPIs | `routers/admin.py`, `core/kpi.py`, `core/kpi_catalog.py`, `core/component_samples.py` | Built; every KPI of docs/17 over 30 days with its result against the target, 11 of them computed from the database and the watch caches, and each api and worker process's cgroup with a CPU rate between two samples (#147, #311) |
 | Reports: `GET /api/v1/reports/namespaces`, `/reports/quota-efficiency`, `/reports/unmanaged-namespaces`, `/reports/kpis`, and the worker job `kpi_export` | `plugins/reports/router.py`, `core/reports.py`, `core/kpi_export.py`, `jobs/kpi_export.py` | Built (story #27); the decisions are docs/reviews/2026-12-02-rep/README.md |
-| Caller and clusters: `GET /me`, `GET /clusters`, `GET /metadata-keys`, and `POST /clusters/{id}:probe` (permission `operations:run`), which runs the relist checks again on one cluster's last import and returns its diagnostics. It changes no Secret and no cluster resource (#396, #397) | `routers/me.py:22-91` | Built and tested. `docs/04` has a recorded sample of `:probe` from CRC |
-| Admin: `prune:confirm`, the auto-approval kill switch, integrations, the plugins, Git log, KPIs | `routers/admin.py`, `core/kpi.py` | Built; KPIs read the database and the pod's cgroup |
 | Caller and clusters: `GET /me`, `GET /clusters`, `GET /clusters/{id}` and `GET /clusters/{id}/health` (story #15: the import status, each watched kind's state and age, and the nodes, with no call to the cluster), `GET /metadata-keys`, and `POST /clusters/{id}:probe` (permission `operations:run`), which runs the relist checks again on one cluster's last import and returns its diagnostics. It changes no Secret and no cluster resource (#396, #397) | `routers/me.py` | Built and tested (`test_live_reads_15.py`, `test_import_checks_15.py`). `docs/04` has a recorded sample of `:probe` from CRC |
 | Live reads (story #15): a cluster's Roles and RoleBindings by namespace, ClusterRoles, ClusterRoleBindings and SCCs; its OpenShift users and groups, each with its grants (direct, through a group, and the SCCs it may use); its Argo CD sync; and a namespace's drift from Git. The RBAC and identity reads come from a watch cache that the first read starts, with a `coverage` block that names a kind not served or not readable | `plugins/rbac_read`, `plugins/identity_read`, `plugins/sync`, `core/clients/access.py`, `core/live_read.py` | Built and tested with two stand-in clusters (`test_live_reads_15.py`); not run on CRC or kind: the reader's new grants must be applied there first (`docs/reviews/2026-12-02-read/README.md`) |
 | Tiers, directory, quotas (list, suggest, CSV export) | `plugins/tiers`, `plugins/directory`, `plugins/quotas` | Built |
-| One namespace's sub-resources (stories #22, #25): `GET`, `PUT`, `PATCH .../quota` and `.../limitrange` (`quotas:write`), `GET`, `PATCH`, `PUT .../metadata` (`namespaces:write`), `GET .../expiration`. Each read gives the namespace's ETag; each write is a namespace change request with If-Match, Idempotency-Key and `dryRun`, by the route's plugin and permission | `plugins/quotas`, `plugins/metadata`, `plugins/expiration/router.py`, `plugins/namespaces/reads.py`, `plugins/namespaces/router.py` (`change_write`), `core/pipeline.py` (`plan_namespace`, `_sized_tier`) | Built and tested with fakes (`tests/service/test_namespace_subresources.py`). Decisions: `docs/reviews/2026-12-02-nsres/README.md`. Not built: service-account metadata, #251's derived quota numbers |
+| One namespace's sub-resources (stories #22, #25): `GET`, `PUT`, `PATCH .../quota` and `.../limitrange` (`quotas:write`), `GET`, `PATCH`, `PUT .../metadata` (`namespaces:write`), `GET .../expiration`. Each read gives the namespace's ETag; each write is a namespace change request with If-Match, Idempotency-Key and `dryRun`, by the route's plugin and permission | `plugins/quotas`, `plugins/metadata`, `plugins/expiration/router.py`, `plugins/namespaces/reads.py`, `plugins/namespaces/router.py` (`change_write`), `core/pipeline.py` (`plan_namespace`, `_sized_tier`) | Built and tested with fakes (`tests/service/test_namespace_subresources.py`). Decisions: `docs/reviews/2026-12-02-nsres/README.md`. A ServiceAccount's metadata is in the row of story #23 below. Not built: #251's derived quota numbers |
 | ServiceAccount tokens (#24): `POST .../serviceaccounts/{sa}/tokens`, the one direct write, by the token issuer `cmapi-system/cmapi-issuer` from its own hub import, for a ServiceAccount that the namespace's folder in Git declares; audited without the token (`serviceaccount.token`); the worker renews the issuer import as it renews the reader's; the baseline policy `cmapi-issuer-declared-only` holds the issuer to the names of the Namespace annotation `cmapi.net/token-serviceaccounts` | `plugins/sa_tokens`, `core/registry.py` (`issuer_imports`, `connection`), `jobs/token_renew.py` | Built and tested with fakes (`tests/service/test_sa_tokens_24.py`); not run on CRC or kind: no writer of the issuer import exists for them yet (#895). The boundary with the deferred guardrails: `docs/reviews/2026-12-02-issue-24/BOUNDARY.md`. The portal's Service accounts card issues it (Issue token), proven on the stand-in API only |
 | ServiceAccount access (story #23): `serviceaccounts` (list, get, create, delete), `sa-grants` (list, grant a Role or an allowlisted ClusterRole, remove), `scc-grants` (list, grant an allowlisted SCC through `system:openshift:scc:<name>`, remove) and the ServiceAccount part of `metadata` (get, PATCH, PUT); each write a change request on the namespace's folder with a dry run, Idempotency-Key and If-Match on removals and changes; `access.yaml` allowlists; each bound role read live and refused when it reaches past the namespace | `core/access.py`, `core/access_plan.py`, `plugins/serviceaccounts/router.py` | Built and tested with fakes (`tests/service/test_serviceaccounts_23.py`). Not run on CRC: in apply mode the CRC deliverer may bind only `cmapi-token-issuer` (filed). Decisions: `docs/reviews/2026-12-02-sa/README.md`. The portal's Quotas detail has the Service accounts card on these routes, proven on the stand-in API only (`cmapi-portal-ui/MOCKUP-CONTRACT.md`) |
 | Expiration: `GET /expirations` (paged, filtered by state, env, cluster, team and text), and `:set` and `:makePermanent` beside `:extend`, each with a dry run (#318) | `plugins/expiration/router.py`, `plugins/namespaces/router.py` | Built and tested with fakes (`tests/service/test_expirations.py`). `noticesSent` counts the notices that the worker's `expire_check` records (#263). Every day is the UTC day: the list, the planner and the check share `utc_today()` (`plugins/expiration/rules.py`, #321) |
@@ -159,35 +157,31 @@ against the symlinked reference modules; section 2 is what replaces each stand-i
 
 ## 4. Not built yet
 
-**Service:** config hot reload; the ten KPIs of docs/17 that are not `live` (each has a row with a null value and its reason, `core/kpi_catalog.py` `NOT_COMPUTED`); showback (Backlog); the metadata
-plugin; `/admin/reload`, `/tiers/{tier}`, the Argo CD webhook (#767; the Git webhook is built, #783); OpenTelemetry (none in the code);
-the overcommit override's backtest, the placement metrics' dashboards and the weekly rebalance report (#21).
-**Service:** a hot reload of instance.yaml, metadata-keys.yaml, plugins.yaml, clusters.yaml and the other files that need a restart (the rules files reload: `POST /admin/reload` and the watch of `core/reload.py`, #26); `core/kpi.py` beyond the system figures and the seven database KPIs of `database_kpis` (`cmapi/src/cmapi/core/kpi.py:188-228`, `lead-time-auto-p90` to `change-failure-rate`); the metadata
-plugin; the `syncSignal: notify` of #767 (the Argo CD webhook's receiver is built, #26, and the Git webhook's, #783); `POST /admin/clusters:propose` (#761); OpenTelemetry (none in the code);
-the overcommit override's backtest and the placement metrics' dashboards (#21); the weekly rebalance report and the placement backtest are built (#29).
+**Service:** a hot reload of instance.yaml, metadata-keys.yaml, plugins.yaml, clusters.yaml and the other files that need a
+restart (the rules files reload: `POST /admin/reload` and the watch of `core/reload.py`, #26); the ten KPIs of docs/17 that
+cmapi does not compute (each has a row with a null value and its reason, `core/kpi_catalog.py` `NOT_COMPUTED`); showback
+(Backlog); the `syncSignal: notify` of #767 (the Argo CD webhook's receiver is built, #26, and the Git webhook's, #783);
+`POST /admin/clusters:propose` (#761); OpenTelemetry (none in the code); the overcommit override's backtest and the placement
+metrics' dashboards (#21). The metadata plugin is built (stories #22, #23 and #25), and so are the weekly rebalance report and
+the placement backtest (#29).
 
 **Adapters:** OpenShift reader beyond the kinds the namespaces plugin and the live reads of story #15 need (Identity, the OAuth CR, GroupSync, NamespaceConfig and GroupConfig are not read: `docs/reviews/2026-12-02-read/README.md`); LDAP
 directory provider; Argo CD mode proven against a real Argo CD (none has run).
 
-**Endpoints not yet wired:** `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration`; quota writes other than the namespace PATCH; a namespace's metadata routes; cluster import endpoint;
-`GET /api/v1/analysis/summary` and `GET /api/v1/analysis/apps/{app}`; the unmanaged-namespaces report
-**Endpoints not yet wired:** `GET .../namespaces/{ns}/expiration`; `/tiers/{tier}`,
-`/tiers/{tier}/namespaces`; quota writes other than the namespace PATCH; metadata; service accounts,
-grants, SCC grants; cluster import endpoint; `GET /api/v1/clusters/{clusterId}/capacity/history` and the fleet history and forecast; the adoption scan
-(the adoption of one namespace is built: `cmapi/src/cmapi/plugins/adoption/router.py`, story #26); the drift report and showback;
-operations; admin reload.
-**Endpoints not yet wired:** `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration`; quota writes other than the namespace PATCH; metadata; service-account metadata; service accounts,
-grants, SCC grants; cluster import endpoint; `GET /api/v1/analysis/summary` and `GET /api/v1/analysis/apps/{app}`; the unmanaged-namespaces report
-(the adoption of one namespace and the scan of a cluster are built: `cmapi/src/cmapi/plugins/adoption/router.py`, story #26);
-reports. A ServiceAccount's metadata, service accounts, grants and SCC grants are built (story #23).
-`GET /api/v1/tiers/{tier}`, `GET /api/v1/tiers/{tier}/namespaces`, operations and admin reload are built (#26).
-SA tokens (#24), `GET /api/v1/clusters/{cluster_id}/capacity/history` (also written `GET /api/v1/clusters/{clusterId}/capacity/history`),
-and the fleet history and forecast (#27) are built.
+**Endpoints not yet wired:** the operations that `docs/01` and `docs/02` name and `cmapi/contract/openapi.json` does not
+have. They are `POST /api/v1/admin/clusters:propose` (#761); `GET /api/v1/analysis/summary`, the fleet aggregate that `docs/02`
+forwards to cmapi-capacity; and three of the Backlog, `GET /api/v1/reports/showback`, `POST /api/v1/changesets` and
+`POST /clusters/{id}/namespaces/{ns}:promote`. `docs/03` names one more, `GET /api/v1/analysis/apps/{app}`, one app across its
+environments; and its "From recommendation to change" writes `POST /api/v1/analysis/recommendations/{id}:apply` for the route
+that is built under the namespace, `.../namespaces/{ns}/recommendations/{rid}:apply` (the row "Usage analysis" above). Every other operation of the endpoint catalog of `docs/02` is in the contract:
+among them the namespace expiration read, the quota and limit writes and a namespace's metadata (stories #22 and #25); service
+accounts, their grants, SCC grants and metadata (story #23); SA tokens (#24); tiers, operations, admin reload and the adoption
+scan (#26); and the capacity history, the forecast and the reports (#27). `/problems` and `/problems/{code}` are served outside
+the contract (`include_in_schema=False`, `cmapi/src/cmapi/main.py`). `test_doc_citations.py` holds this paragraph to the contract.
 
-The namespace expiration read, quota writes and namespace metadata are built (stories #22 and #25), as are SA tokens (#24); service-account metadata remains unwired.
-
-**Worker jobs:** `reservation_expiry` (an expired hold stops counting at once, and the next hold on its cluster marks it released, #62), `policy_report_sweep`, `import_clusters` (the
-registry relists instead), `reconcile`, `outbox_publish`, `operations`.
+**Worker jobs:** `reservation_expiry` (an expired hold stops counting at once, and the next hold on its cluster marks it released, #62),
+`policy_report_sweep`, `import_clusters` (the registry relists instead) and `outbox_publish` (Backlog). The `reconcile` and
+`operations` jobs of `docs/02` are built as the operations engine's job `operation_step` (#26, #762).
 
 **cmapi-capacity:** the separate service, its remote mode and its gateway forwarding. Its snapshot job runs in the worker
 (embedded mode, #21), and so do the usage sweep (#310), the weekly rebalance report and rightsizing loop, and the placement
