@@ -1,0 +1,4 @@
+30c30
+< CONTRACT = json.loads((Path(__file__).resolve().parents[2] / "cmapi" / "contract" / "openapi.json").read_text())
+---
+> CONTRACT = json.loads(Path(sys.argv[3]).read_text())  # build-927 probe copy: the contract from argv

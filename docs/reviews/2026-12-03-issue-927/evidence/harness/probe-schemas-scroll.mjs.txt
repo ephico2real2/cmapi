@@ -1,0 +1,36 @@
+// build-927/probe-schemas-scroll.mjs <docs origin> <width>: scrolls Swagger UI's virtualized Schemas box from top to bottom and,
+// at each window of it, reads the page's width and anything in the section past the page's right edge (measurement only).
+import { createRequire } from "node:module";
+const require = createRequire("/Users/olasumbo/gitRepos/workbench/cmapi/wt-927/cmapi-portal-ui/package.json");
+const { chromium } = require("playwright");
+const [origin, width] = [process.argv[2], Number(process.argv[3])];
+const browser = await chromium.launch();
+const p = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+await p.goto(`${origin}/docs`);
+await p.locator(".models-scroll").waitFor();
+const names = new Set();
+let windows = 0, widest = 0;
+const beyond = new Set();
+for (let top = 0; ; top += 400) {
+  const r = await p.evaluate((t) => {
+    const box = document.querySelector(".models-scroll");
+    box.scrollTop = t;
+    return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const page = document.documentElement;
+      done({
+        end: box.scrollTop + box.clientHeight >= box.scrollHeight - 1,
+        scrollWidth: page.scrollWidth,
+        names: [...box.querySelectorAll(".models-virtual-item")].map((e) => e.textContent.slice(0, 60)),
+        beyond: [...document.querySelectorAll("section.models *")].filter((e) => e.getBoundingClientRect().right > page.clientWidth)
+          .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${e.textContent.slice(0, 40)}"`),
+      });
+    })));
+  }, top);
+  windows++;
+  widest = Math.max(widest, r.scrollWidth);
+  r.names.forEach((n) => names.add(n));
+  r.beyond.forEach((b) => beyond.add(b));
+  if (r.end) break;
+}
+console.log(JSON.stringify({ width, windows, schemaRowsSeen: names.size, widestPage: widest, beyond: [...beyond].slice(0, 10) }));
+await browser.close();

@@ -681,6 +681,79 @@ The full suites, one at a time: `npm test` in `cmapi-portal-ui/` exit 0 in 1075 
 19.3 s of its 90 s limit, 668 2.0 s; direct 46 of 46; parity 103 states, 16,825 strings, none missing), and `npm test` in
 `tests/portal/` exit 0 in 23 s. Not run on CRC in this change.
 
+## Swagger UI with each operation open, one tag at a time (#927)
+
+Measured on 2026-12-03, in CI and on this Mac. Stage: built-mocked (`cmapi-portal-ui/tests/front-door.test.mjs`: nginx with the
+front door's configuration, the stand-in issuer and API, and cmapi's own docs routes). The logs, the probes and the harness
+(never committed) are in `docs/reviews/2026-12-03-issue-927/evidence/`.
+
+**What CI showed.** The checks "Swagger UI at 390 px" and "at 1440 px, every operation open" opened all the operations of
+`/docs` at once and waited for every Extensions table, under one 300 s limit. On main `b8228655` (95 operations) they took
+247.6 s and 244.9 s (run 47113228951, from the log's timestamps). On PR #901 `e0458e95` (108 operations) both timed out at
+300 s (run 47124249974). Every other front-door check passed in both runs.
+
+**Where the time goes.** A probe of the same steps against the docs stand-in, at 390 px on main `53725c25` (99 operations;
+`probe-phases-main-390.txt`), timed each phase. Opening a tag took 78 to 90 ms, reading the page 7 to 140 ms and closing the tag
+69 to 228 ms. The wait from the operations' toggles to their Extensions tables took 30.8 s for the 9 operations of `admin`,
+63.2 s for the 16 of `capacity`, and 2.5 s for the single operation of `sa-tokens`. With the same operations opened again, their
+answers already in Swagger UI's state, the tables were there in 2 ms. So the time is Swagger UI resolving each operation it
+opens, not rendering it. Swagger UI 5.34.1 resolves an opened operation with swagger-client's `resolveSubtree`, whose OpenAPI
+3.1 strategy normalizes the whole document first (`openApi31ApiDOMResolveStrategy` in `src/core/plugins/swagger-client/index.js`;
+swagger-client 3.38.4 `src/subtree-resolver/index.js` and `src/resolver/strategies/openapi-3-1-apidom/`, read 2026-12-03). The
+operations opened together are resolved one after another in one batch, each resolved operation added to the document that the
+next one normalizes (`debResolveSubtrees` in `src/core/plugins/spec/actions.js`: `specWithCurrentSubtrees = assocPath(path, spec,
+specWithCurrentSubtrees)`), so each costs more than the last: 2.5 s for one operation, 3.4 s each for 9, 4.0 s each for 16 on
+this Mac (load 14 to 27). In CI, 95 operations in one batch took 2.6 s each (main `b8228655`, 247.6 s), and the 99 of main
+`53725c25`, one tag at a time, 1.5 to 1.7 s each (150.0 s and 171.6 s in two runs of PR #939). The time grows with the operations
+opened and with the document, so one fixed limit over all of them is passed as the contract grows.
+
+**A second wall at 150.** Swagger UI renders the operations through a virtualizer once its list of tags and the operations of
+open tags reaches 150 rows (`VIRTUALIZE_OPERATIONS_THRESHOLD`, `src/core/utils/virtualization.ts`), and then mounts only the
+rows near the window. The design notes: "virtualize only above an item-count threshold. No config key." PR #901's list is 20
+tags and 108 operations, 128 rows. A copy of its contract with each path doubled (216 operations, 40 tags) listed 8 operations
+and 1 tag heading at 390 px (`probe-virtualization.txt`), so a check that opens what it finds would see 8 of 216.
+
+**The check now.** Every tag is closed first. Then, one tag at a time, its heading is clicked and each of its operations is
+opened with its own toggle. The check waits for that tag's Extensions tables, then runs the same assertions on the whole page:
+its width; anything past its right edge that no scrolling box ending inside the window reaches; and each Extensions cell
+visible and whole. The tag is closed before the next. The x- rows of all the steps must equal the contract's. Swagger UI's
+`Collapse` renders nothing for a closed tag (`src/core/components/layout-utils.jsx`), so a step mounts the tags and one tag's
+operations. An open operation is a block in the page's flow, so its width does not depend on which others are open. Each step
+asserts that the page is still taller than the window, so a window scrollbar, if any, takes the same width as with every
+operation open; Playwright's headless Chromium has none (`--hide-scrollbars`, playwright-core 1.64.1). Each step has its own
+limit, 30 s plus 15 s for each of its operations (`tagStepMs`), 3.4 times the slowest step measured (below); the check's limit is
+one minute plus the steps' limits. The time of a step follows its tag's operations; the check's time still grows with the
+contract, but no single limit does.
+
+| Check | Contract | Before: every operation open at once, one 300 s limit | After: one tag at a time |
+|---|---|---|---|
+| CI, front-door job | main | `b8228655`, 95 operations: 247.6 s and 244.9 s (run 47113228951) | `53725c25`, 99 operations, on PR #939: 150.0 s and 147.7 s, the slowest step `capacity` (16 operations) 25.1 s and 24.8 s of 270 s (run 47216297780, `ea2d0f9f`); 171.6 s and 170.4 s, `capacity` 28.7 s and 28.6 s (run 47236701513, `ceb75f58`) |
+| CI, front-door job | PR #901 `e0458e95`, 108 operations | both widths timed out at 300 s (run 47124249974) | not run in CI: #901 runs it once it takes main |
+| This Mac | main `53725c25`, 99 operations | both widths timed out at 300 s (`before-main.txt`) | 369.7 s and 371.0 s of 2085 s; `capacity` 60.8 s and 61.3 s of 270 s; every check ok (`after-steps-main.txt`) |
+| This Mac | #901 `e0458e95`, 108 operations | both widths timed out at 300 s (`before-901.txt`) | 432.9 s and 475.8 s of 2280 s; `capacity` 70.4 s and 78.4 s of 270 s; every check ok (`after-steps-901.txt`) |
+| This Mac, 390 px | 152 rows: #901 plus 23 copies of one operation under a new tag (131 operations, 21 tags) | Swagger UI listed 8 operations at load (`probe-virtualization-152.txt`); "Swagger UI renders the operations" failed on its count of more than 10 (#940) | the width check passed: 571.6 s of 2655 s, 21 tags, 650 x- rows, the slowest step `copies` (23 operations) 105.8 s of 375 s (`after-152-390.txt`). With #940's fix, every check ok: 586.8 s of 2655 s, the slowest step `copies` 116.8 s of 375 s (`final-152-390.txt`) |
+
+The first limit I chose, 60 s a step, failed on `capacity` (16 operations) at 60 s (`first-limit-60s-after-steps-main.txt`);
+the probe above then showed where the time goes, and the limit became 30 s plus 15 s an operation.
+
+**Mutants** (`mutants.py` in the harness; CSS mutants rewrite `/docs/swagger.css` in `cmapi/src/cmapi/main.py`, test mutants a
+copy of the test). Each ran the whole front-door test on main `53725c25` with the test of commit `ea2d0f9f`, except `no-close`,
+on the 152-row copy with `dc2fc7d1`. #940's commit moved the closing of the tags into `closeEveryTag` without changing it, and the
+final run on `dc2fc7d1` passed every check: 350.6 s and 348.2 s of 2085 s, `capacity` 59.4 s and 59.7 s of 270 s
+(`final-main.txt`).
+
+| Mutant | Result |
+|---|---|
+| `no-wrap`: #556's rule taken out | killed at 390 px: `tag admin: the page is 524 px wide in a 390 px window`; 1440 px ok |
+| `no-responses-scroll`: #558's rule taken out | killed at 390 px: `tag admin: the page is 405 px wide in a 390 px window`; 1440 px ok |
+| `clip-box`: the wide table in a box that clips | killed at 390 px: `tag admin: these pass the page's right edge, and no box that ends inside the window scrolls to them: ["table. ...` ; 1440 px ok |
+| `cut-value`: each value on one line, clipped in its cell | killed at both widths: `tag admin: an Extensions cell is hidden, cut off, or runs past the page` |
+| `hidden-value`: each value hidden | killed at both widths, by the same assertion |
+| `cut-last-tag`: values clipped in the last tag, `tiers`, only | killed at both widths: `tag tiers: an Extensions cell is hidden, cut off, or runs past the page` |
+| `cut-wide-only`: values clipped only in a window 1000 px wide or more | 390 px ok; killed at 1440 px: `tag admin: an Extensions cell is hidden, ...` |
+| `skip-last-tag` (test): the last tag never visited | killed at both widths: `the Extensions tables show each x- field of the contract, whole; not shown: ["x-cmapi-plugin \"tiers\"", ...` |
+| `no-close` (test, #940): the tags read without closing them | killed: "Swagger UI renders the operations" and both width checks, `Swagger UI lists each tag of the contract` (`mutant-no-close-152.txt`); without the mutant, every check passed: 586.8 s of 2655 s, the slowest step `copies` 116.8 s of 375 s (`final-152-390.txt`) |
+
 ## What testing found
 
 | Found by | Problem | Fix |
@@ -695,6 +768,7 @@ The full suites, one at a time: `npm test` in `cmapi-portal-ui/` exit 0 in 1075 
 | Repeated runs under CPU throttle and API delay | Check 7 read the page in the gap before PatternFly's tab scroll buttons started their transitions (#347); the Quotas pager said the new sort over the old rows (#392) | The check waits for the tab bar at rest; the pager says the shown rows' sort and the table is `aria-busy` |
 | A probe of the pattern worker under a CPU throttle | The first pattern test of a page also timed the worker's start-up, so a cold start past 200 ms marked a plain pattern slow and its errors stopped showing (#508) | The limit starts when the worker starts the test; a separate start limit |
 | A timeline of focus, input and frame events, then the page's frames held back | "+ Add" focused the new key one frame later, so a late frame moved the focus under the next fill and the value went into the key (#668) | The state change is flushed and the focus moved inside the click (`focusAfter`); a check that holds the frames |
+| CI's 300 s limit on PR #901, then a probe of each phase of a tag step and a contract past 150 rows | Opening every operation of Swagger UI at once waited on it resolving each against the whole document, under one limit the contract outgrew (#927); past 150 rows Swagger UI lists only the rows in view, which also failed "Swagger UI renders the operations" (#940) | One tag at a time, each step under a limit from its operations; the tags read with every tag closed |
 | OB1 run 31 on CRC | A Card clips its overflow (`overflow: auto`), so the type-ahead lists inside cards showed only their first match (#535) | The lists are a Popper in document.body; a check of `elementFromPoint` on every option |
 | Independent review | 17 defects the suites had passed, including forms submitting what the mockup refuses and a footnote about a tick that did not exist | See `docs/reviews/2026-11-05-portal-ui.md` |
 
