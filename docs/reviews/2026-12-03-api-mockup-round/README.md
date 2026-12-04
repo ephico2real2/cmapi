@@ -47,14 +47,11 @@ only cmapi-admin holds `admin:reload` and `approvals:pause`.
 ## Screenshots
 
 `screenshots/`: 66 captures, light, of each new screen at 390, 820 and 1440 px, made by Chromium from
-`mockups/portal/dist/portal.html` at commit `9eb9daf8`. A whole tab is one page (`clusters`, `access`, `admin`); a screen
+`mockups/portal/dist/portal.html` of the final mockup (`23ae0032`; nothing in the mockup changed after it). A whole tab is one page (`clusters`, `access`, `admin`); a screen
 inside a built tab is its cards (`quotas-detail`, `capacity`, `policies-bundle`, `kpis-reports`), each in the state named:
 an operator's cluster with a failed sync, a viewer's unreachable cluster with the actions off and their reasons, the adoption
 scan's dry run, a user's grants, an admin pausing auto-approval, a recommendation's passing check, a named tier's refused
 limits, the size check's answer, the bundle and the reports.
 
 The mockup has one theme ("Light theme only, with no switch", `MOCKUP-CONTRACT.md`). Each screen was also captured with the
-dark colour scheme: at most 0.22% of the pixels of a pair differ (anti-aliasing), so the dark captures are not kept here.
-
-Two sample details changed after these captures (`23ae0032`): the last hour of the snapshot table reads "1 of 2" like the
-others, and the reload card's hashes are 16 hexadecimal characters.
+dark colour scheme: at most 0.31% of the pixels of a pair differ (anti-aliasing), so the dark captures are not kept here.
