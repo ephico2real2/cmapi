@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# build-927/sequence.sh <label:contract:test[:mutant]>...: each run after the load gate opens, one at a time.
+set -u
+B=/Users/olasumbo/gitRepos/workbench/cmapi/build-927
+for spec in "$@"; do
+  IFS=: read -r label contract which mutant <<<"$spec"
+  "$B/gate.sh"
+  "$B/run.sh" "$label" "$contract" "$which" "${mutant:-}" >/dev/null 2>&1
+  echo "$label: $(grep '^== exit' "$B/runs/$label.txt")"
+done
+echo "sequence done"

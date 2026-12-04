@@ -1,0 +1,19 @@
+"""Writes openapi-216.json: PR #901's contract with each path copied under /copy, each copy's tag suffixed "-copy" and
+operationId suffixed "_copy". 216 operations in 40 tags: 256 rows with every tag open, above Swagger UI's 150 (measurement only)."""
+import copy, json
+METHODS = ("get", "put", "post", "delete", "options", "head", "patch", "trace")
+c = json.load(open("openapi-901.json"))
+paths = dict(c["paths"])
+for p, item in c["paths"].items():
+    dup = copy.deepcopy(item)
+    for m in METHODS:
+        if m in dup:
+            dup[m]["tags"] = [f"{t}-copy" for t in dup[m].get("tags", [])]
+            if "operationId" in dup[m]:
+                dup[m]["operationId"] += "_copy"
+    paths["/copy" + p] = dup
+c["paths"] = paths
+c["tags"] = c["tags"] + [{**t, "name": t["name"] + "-copy"} for t in c["tags"]]
+json.dump(c, open("openapi-216.json", "w"))
+ops = sum(1 for i in paths.values() for m in i if m in METHODS)
+print(ops, "operations", len(c["tags"]), "tags", ops + len(c["tags"]), "rows")
