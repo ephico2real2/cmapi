@@ -140,6 +140,7 @@ try {
    * it renders only the rows near the window once its tags and open tags' operations reach 150 rows (#927, #940;
    * VIRTUALIZE_OPERATIONS_THRESHOLD in src/core/utils/virtualization.ts). A list past 150 renders more of its tags as it
    * shortens, so each poll clicks the open tags it finds; a click before React has rendered the last one sets the same state.
+   * Its wait ends at half a check's limit, so its error, not the limit's, is shown.
    */
   async function closeEveryTag(p) {
     await until(p, "every tag closed", () => {
@@ -147,7 +148,7 @@ try {
       open.forEach((h) => h.click());
       const listed = document.querySelectorAll(".opblock").length;
       return (open.length + listed === 0 && !document.querySelector(".operations-virtual")) || `${open.length} tags open, ${listed} operations listed`;
-    }, null, Date.now() + CHECK_TIMEOUT_MS);
+    }, null, Date.now() + CHECK_TIMEOUT_MS / 2);
     return p.evaluate(() => [...document.querySelectorAll("h3.opblock-tag")].map((h) => h.dataset.tag));
   }
 
@@ -247,10 +248,14 @@ try {
           // Each operation's toggle clicked in one step in the page: Playwright's own click waits on each element in turn.
           await p.evaluate((t) => document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`).closest(".opblock-tag-section")
             .querySelectorAll(".opblock-summary-control").forEach((b) => b.click()), tag);
-          await until(p, `${where} not rendered`, (n) => {
+          // Each operation resolved, not only those with x- fields: until then Swagger UI shows an open operation as a loading
+          // mark with no parameters or responses (operation.jsx: .opblock-loading-animation while the resolved operation is empty).
+          await until(p, `${where} not rendered`, ([t, n, x]) => {
+            const blocks = [...document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`).closest(".opblock-tag-section").querySelectorAll(".opblock")];
+            const resolved = blocks.filter((b) => b.querySelector(".opblock-body") && !b.querySelector(".opblock-loading-animation")).length;
             const shown = [...document.querySelectorAll(".opblock-section-header h4")].filter((h) => h.textContent === "Extensions").length;
-            return shown === n || `${shown} of ${n} Extensions tables shown`;
-          }, extensions, deadline);
+            return (resolved === n && shown === x) || `${resolved} of ${n} operations resolved, ${shown} of ${x} Extensions tables shown`;
+          }, [tag, operations, extensions], deadline);
           const seen = await p.evaluate(() => {
             const page = document.documentElement;
             // The nearest ancestor that does not let overflow show decides: it must scroll, and it must end inside the window.
@@ -269,9 +274,9 @@ try {
               beyond: [...document.querySelectorAll("#swagger-ui *")].filter((e) => e.getBoundingClientRect().right > page.clientWidth && !scrolls(e))
                 .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} "${e.textContent.slice(0, 40)}"`).slice(0, 10),
               rows: cells.map(([field, value]) => `${field.textContent} ${value.textContent}`),
-              // A cell that is hidden, whose text is cut off, or that runs past the page's right edge.
+              // A cell that is hidden, whose text is cut off sideways or below, or that runs past the page's right edge.
               unseen: cells.flat().filter((td) => !td.checkVisibility({ opacityProperty: true, visibilityProperty: true })
-                || td.scrollWidth > td.clientWidth || td.getBoundingClientRect().right > page.clientWidth).map((td) => td.textContent.slice(0, 60)),
+                || td.scrollWidth > td.clientWidth || td.scrollHeight > td.clientHeight || td.getBoundingClientRect().right > page.clientWidth).map((td) => td.textContent.slice(0, 60)),
             };
           });
           assert.ok(seen.scrollHeight > seen.clientHeight, `${where}: the page is no taller than the window, so the window may be wider than with every operation open`);
