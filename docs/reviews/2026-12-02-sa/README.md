@@ -55,7 +55,10 @@ clusterroles, clusterrolebindings, in `rbac.authorization.k8s.io` or OpenShift's
 bind, impersonate a user, a group, a uid or user extras, or `use` an SCC. The last one keeps a Role from granting an SCC
 that the SCC allowlist does not name. `edit` and `view` pass; `cluster-admin` is refused by its rules and by the default allowlist; `admin` passes by the owner's
 decision of 2026-12-02 (D2a), which exempts its RBAC writes alone. The live read is the grant: a RoleBinding binds the role as the cluster holds it, aggregation
-included.
+included. That read is at plan time only: `admin`, `edit` and `view` are aggregated ClusterRoles, and OpenShift 4.18 says
+"The default admin, edit, view, and cluster-reader cluster roles support cluster role aggregation, where the cluster rules
+for each role are dynamically updated as new rules are created" ([openshift-docs, enterprise-4.18, `modules/rbac-overview.adoc`](https://github.com/openshift/openshift-docs/blob/enterprise-4.18/modules/rbac-overview.adoc),
+read 2026-12-04), so a grant in place grows, with no new plan or approval, when an operator adds an aggregated rule later.
 
 Rejected: a name blocklist alone (it misses a Role of the namespace, which a team writes), and checking only the allowlist
 (a ClusterRole changed on the cluster after it was allowlisted would be granted as it is now).

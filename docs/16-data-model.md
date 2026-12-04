@@ -324,14 +324,14 @@ These caches are in the memory of each process, and are not shared: the signing 
 Story #23. A namespace's ServiceAccounts and the grants cmapi writes for them are objects of the namespace's folder in Git,
 `clusters/<cluster>/namespaces/<ns>/`; like the namespace itself, they are not rows of the database (docs/01, principle 3:
 "PostgreSQL holds history, not state"). Two files hold them, written only by the access plugins
-(`cmapi/src/cmapi/core/access.py:332`, `render`); a change of the namespace keeps both as Git holds them
+(`cmapi/src/cmapi/core/access.py:340`, `render`); a change of the namespace keeps both as Git holds them
 (`cmapi/src/cmapi/core/render/manifests.py`, `ACCESS_FILES`).
 
 | Object | File | Fields cmapi writes | Written by |
 |---|---|---|---|
 | ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:197` (create), `change_metadata` (PATCH, PUT) |
-| RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:262`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:316`, `binding_doc` |
-| RoleBinding of an SCC grant | `rolebindings.yaml` | `metadata.name` `<sa>-scc-<scc>` (`cmapi/src/cmapi/core/access.py:268`); `roleRef` the ClusterRole `system:openshift:scc:<scc>` (`cmapi/src/cmapi/core/access.py:38`); the one ServiceAccount subject | `binding_doc` |
+| RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:270`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:324`, `binding_doc` |
+| RoleBinding of an SCC grant | `rolebindings.yaml` | `metadata.name` `<sa>-scc-<scc>` (`cmapi/src/cmapi/core/access.py:276`); `roleRef` the ClusterRole `system:openshift:scc:<scc>` (`cmapi/src/cmapi/core/access.py:38`); the one ServiceAccount subject | `binding_doc` |
 
 Never written: a ClusterRoleBinding (a ClusterRole grant is a RoleBinding in the ServiceAccount's namespace; the owner,
 2026-12-02, decision 17), a subject other than the ServiceAccount of the path (the request bodies have no subject field), an
@@ -344,8 +344,8 @@ and their sources: `docs/reviews/2026-12-02-sa/README.md`):
 |---|---|---|---|
 | ClusterRole allowlist | `view`, `edit`, `admin` by default (`cmapi/src/cmapi/core/access.py:42`; `admin` by the owner's decision of 2026-12-02); per environment in `access.yaml` | `access.yaml` `clusterRoles`, `environments.<env>.clusterRoles` | 422 `policy-violation`, `not_allowlisted`, naming the allowed ones |
 | A Role of the namespace | Any Role that exists there | — | `role_not_found` |
-| Rules of the role, read live | Refused: RBAC writes, escalate, bind, impersonating a user or a group, SCC use (`cmapi/src/cmapi/core/access.py:161`, `unsafe_rules`); the allowlisted ClusterRole `admin` passes its RBAC writes alone; `cluster-admin` is never on the default list | The cluster | `role_unsafe` |
-| SCC allowlist | `nonroot-v2`, `anyuid` by default (`cmapi/src/cmapi/core/access.py:47`); a site may narrow prod, as `environments.prod.sccs: [nonroot-v2]` | `access.yaml` `sccs` | `not_allowlisted`; `scc_role_unusable` when `system:openshift:scc:<scc>` is missing or grants more than `use` (`cmapi/src/cmapi/core/access.py:212`) |
+| Rules of the role, read live | Refused: RBAC writes, escalate, bind, impersonating a user or a group, SCC use (`cmapi/src/cmapi/core/access.py:169`, `unsafe_rules`); the allowlisted ClusterRole `admin` passes its RBAC writes alone; `cluster-admin` is never on the default list | The cluster | `role_unsafe` |
+| SCC allowlist | `nonroot-v2`, `anyuid` by default (`cmapi/src/cmapi/core/access.py:47`); a site may narrow prod, as `environments.prod.sccs: [nonroot-v2]` | `access.yaml` `sccs` | `not_allowlisted`; `scc_role_unusable` when `system:openshift:scc:<scc>` is missing or grants more than `use` (`cmapi/src/cmapi/core/access.py:220`) |
 | Subject | The ServiceAccount of the path, in the path's namespace, managed by cmapi | The route | 422 `validation-failed` (a body with a subject), 404 `object-not-found` (another ServiceAccount) |
 | Approvals | The environment's rule for the action (`create`; a removal is `remove`, counted as a change), plus one approver-platform for `scc == "anyuid"` and for `"admin" in clusterRoles`, each `action != "remove"` | `approval-rules.yaml` | — |
 
