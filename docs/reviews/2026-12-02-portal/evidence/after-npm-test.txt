@@ -1,0 +1,247 @@
+ok - the API types match cmapi/contract/openapi.json
+ok - extract-model
+ok - contract
+ok - the New namespace form reads each keyword of GET /api/v1/metadata-keys or lists it as ignored
+ok - the New namespace form finds the team that placement ranks for by the answer's team label
+ok - the text reader leaves out exactly each marked element, and fails on one it cannot bound
+ok - a data-proposed region is left out of the comparison
+ok - a marked row and a marked cell are left out, and the built cell beside them is compared
+ok - a built string the page drops still fails
+ok - a built table cell beside a proposed button is still compared
+ok - a built region still marked proposed fails, so the marker is removed when it is built
+ok - the text readers of the mockup leave out exactly the marked elements
+ok - 2 data-proposed markers in Main.dc.html, each naming an issue that MOCKUP-CONTRACT.md lists
+ok - app styles use PatternFly tokens only
+ok - F1 logout: the ID token goes in the body of a POST, and no token is in a URL
+ok - F3 staggered 401s share the replacement token
+ok - F6 bearer insertion enforces credentials and redirect
+ok - F7 an in-flight renewal cannot restore a signed-out user
+ok - F8 discovery cannot downgrade sign-in or token endpoints
+ok - correct PKCE, transaction storage and callback cleanup
+ok - correct config service URL boundaries
+ok - F10 config rejects empty query and fragment delimiters
+ok - 540 review: call the React and mockup pageSlots functions directly, including every boundary through 200 pages
+ok - 540 review: mockup page counts, short and empty pages, clamping, and filter/size resets
+ok - M1 the form never refuses a body that cmapi accepts: every case of the #328 corpus and design B's values, on both files
+ok - M2 the fields of each file: inputs in the order of required, then the keys cmapi sets, then the optional ones; no operator-only key
+ok - M3 an answer of another shape is the error state, never a form with fields missing
+ok - M4 the body: each field with a value; never an empty optional key, a key that cmapi sets, or an operator-only key
+ok - M5 a field's check: the validator's order and words, characters as code points, and a pattern not checked here counts as passed
+ok - M6 a refusal's errors: each on the field that it names, the others in the summary; a key the form lacks reads the rules again
+ok - 407 retained rows have the same visible timestamps across UTC midnight
+ok - 512 the stand-in checks the desired middle on the suffix key
+ok - 479-P2 the name's ends: the prefix and suffix keys of the answer, their values, the name and its checks
+ok - 512 a desired middle starts and ends with a letter or digit
+ok - 479-P4 a default copies its source until the person edits it, and an unedited default is never sent
+ok - 479-P10 extra keys: the answer's propertyNames, additionalProperties and x-cmapi-other-keys, on their rows
+ok - 479-P10 the form never refuses an extra key that the schema admits: every allowed shape of the answer's propertyNames
+ok - 479-P11 extra keys go in the same maps as the named fields; a row with no key is not sent
+ok - 479-P12 the expiry rules of each environment come from x-cmapi-expiration; maxLifetimeDays warns and never sets a date
+ok - 479-P1 nothing about a company is written in the portal's code: every key, domain and example comes from the API
+ok - 479-P6 the preview: each key with where its value comes from, the extra keys, and the date's two keys
+ok - 506-02 a default copied from a key that cmapi fills in shows that key's value, as cmapi fills it first (core/metadata.py steps 1, 2)
+ok - 506-05 the name has at least 2 characters (core/naming.py), and an optional prefix key left empty is no end
+ok - 506-07 the preview's YAML keeps each key as text and an empty map as a map
+ok - 506-08 no table where cmapi takes no extra key (no allowOther prefix, or max 0); a glob's '*' in the placeholder is 'example'
+ok - 506-09 an emptied optional default is sent as "", checked by its rule and shown in the preview; left out, cmapi would copy its source
+ok - 508 a worker's start-up does not count against a pattern's time limit: a plain pattern is checked after a slow start
+ok - 508 the time limit still ends a test that runs on, and a worker that never starts is treated as none
+ok - 484-T2 rows: the keys of x-cmapi-edit, locked where it fixes them or cmapi fills them in; an operator-only key only where Git holds it
+ok - 484-T4 the draft is a merge patch over Git: a value sets, null removes, Git's own value or an emptied new key is no change
+ok - 484-T8 rebase after a 412: a key only I changed is kept; Git now holding my value is no change; a key both changed is asked about
+ok - 484-T8 a choice not yet made stays asked after another read, until Git has my value
+ok - 484-T3 every reported drift has a row, including a cluster-only extra
+ok - 484 stand-in refuses operator annotations and forbidden echoes, even beside an effective edit
+ok - 484 stand-in pins the whole Git folder and returns the router's 409, 412 and replay details
+ok - 484-T6 the reference configuration marks a new allowOther zone sensitive
+ok - 484-T6 an edit kept for an additional key that Git no longer holds is still listed
+ok - 484-T3 a fresh watch missing the namespace differs from an unavailable watch
+ok - 739-D missingFields: required first, a derived or prefix key fixed to the API's value, none offered without one; fixed values may be omitted or selected
+ok - 739-T a missing derived or prefix key is a fill row with the read's value; held, or with no value, it stays locked
+ok - direct: 46 of 46
+ok - 150-O each person is offered only what the API would take from them, in each state
+ok - 150-C Cancel follows the open PR's delivery marks (#858)
+ok - 150-W each action that is not offered says why, in the API's words and order
+ok - 150-P Confirm prune only on a cluster in apply delivery (D2), read from the request's prune_pending; Argo CD and GitOps confirm it themselves
+ok - 150-F the 403 texts are the service's (authz.py RolePolicy.require)
+ok - 150-S every refusal the portal quotes is still in the service's source
+ok - 840-L each event shows its label, and its name under it; a name with no label says so
+ok - 540 mockup disclosure relationships and focus across ellipsis windows
+ok - the portal's build holds no sample data (42 names checked)
+ok - with no valid config.json the portal shows an error and starts nothing (10 cases)
+ok - F2 persistent API 401s stop for an explicit sign-in (1.9 s of 90 s)
+ok - F4 automatic renewal failure has a visible recovery action (1.8 s of 90 s)
+ok - F9 an issuer error without state cannot trigger automatic sign-in (0.8 s of 90 s)
+ok - F5 failed callbacks scrub the current address and history entry (0.8 s of 90 s)
+ok - 1 no session: the browser goes to the issuer with code, S256, the client and a state; no token in a URL or in storage (0.5 s of 90 s)
+ok - 2 the Requests tab shows the recorded request of GET /api/v1/requests, cell by cell (0.5 s of 90 s)
+ok - 2 cursor paging: forward to the last page and back, each row one time; search and status are API parameters (1.9 s of 90 s)
+ok - 407 Requests keeps both cursors off while a search loads (1.2 s of 90 s)
+ok - 407 paused Requests keeps the previous page's cursors off until reconnect (1.1 s of 90 s)
+ok - 3 loading, then empty with the mockup's words (2.4 s of 90 s)
+ok - 3 a 403 shows the problem's detail and offers no action (0.4 s of 90 s)
+ok - 3 a 401: one silent renewal and the same call again; then, with the session ended, sign-in again (0.7 s of 90 s)
+ok - 3 a 5xx shows the problem's detail, and Try again sends the call again (0.6 s of 90 s)
+ok - 5 a role sees the tabs that GET /api/v1/me permits: a viewer, an approver, a requester, an operator, and the approval relay with no capacity:read (4.2 s of 90 s)
+ok - 6 the tab says what the mockup says, and adds only what is listed (0.6 s of 90 s)
+ok - 8 Workflow: Open at current step in Requests shows the request's events as its steps; applied and merge_failed keep their tones; an open request is followed to synced (11.7 s of 90 s)
+ok - 8 Workflow states: loading, no request, a 404 with Try again, and a 403 with no action (3.0 s of 90 s)
+ok - 9 New namespace: the tiers and clusters of the API, the dry run's plan and approval, and a submit that opens the new request (2.7 s of 90 s)
+ok - 303 placement: the Placement preview's ranked and excluded clusters, a refused hold, and the New namespace and Capacity tabs at 390, 820 and 1440 px with no sideways scroll (7.3 s of 90 s)
+ok - 9 New namespace refusals and states: a refused dry run, the browser's own checks, a 403, a 5xx and loading (4.3 s of 90 s)
+ok - R1 New namespace: a form changed after a lost answer is another request, with its own Idempotency-Key (1.1 s of 90 s)
+ok - R2 New namespace: Submit is off until the check passes and off again after any change; it sends exactly the checked body (1.6 s of 90 s)
+ok - OB3-368 New namespace: no field is in error before the person tries the form; an empty required field is, after a Dry run (2.4 s of 90 s)
+ok - 18 New namespace on a company instance: the fields of GET /api/v1/metadata-keys, the keys cmapi sets read-only, refusals in the browser, and the body (1.8 s of 90 s)
+ok - 18 New namespace on the reference instance: Team and Team DL from GET /api/v1/metadata-keys with the mockup's words, the optional labels, and a revalidated read (0.8 s of 90 s)
+ok - 18 New namespace: a refused dry run's errors on their fields, the others in a summary that takes the focus; a key the form lacks reads the rules again (0.8 s of 90 s)
+ok - 18 New namespace: a configured pattern that backtracks is not checked here; the page stays responsive and the dry run decides (1.4 s of 90 s)
+ok - 18 New namespace: rules that change while the form is open; the fields follow them, a removed key is not sent, and a warning says so (1.3 s of 90 s)
+ok - 18 New namespace states with the rules: a 403, a 5xx with Try again, an answer of another shape, and a role limited to rnd (2.0 s of 90 s)
+ok - 479-P2 the name: both ends locked and filled from the mnemonic and the cluster's environment, the full name and its length (8.0 s of 90 s)
+ok - 479-P2 a team-wide namespace with an empty middle is previewed and sent in the dry run (5.8 s of 90 s)
+ok - 512 the middle starts and ends with a letter or digit; inner dashes and team-wide names pass (13.0 s of 90 s)
+ok - 479-P3-P5 the keys that cmapi sets are locked and marked automatic; Team copies Mnemonic until edited; each field checks as it is typed (8.4 s of 90 s)
+ok - 479-P6-P7 the preview follows each keystroke; Check (dry run) replaces it with the plan's file; Submit opens only then, and closes on any change (12.0 s of 90 s)
+ok - 479-P9-P11 Additional labels and annotations: closed and empty by default; two key/value tables checked as typed; closing keeps the rows, which go in the same maps (20.1 s of 90 s)
+ok - 479-P12 Expires: empty by default; a calendar from tomorrow; the date and the days left; a warning past maxLifetimeDays, never a refusal; No expiry clears it (9.5 s of 90 s)
+ok - 479-P12 where x-cmapi-expiration turns expiration off for the environment, there is no date field, only why, and nothing is sent (6.0 s of 90 s)
+ok - 506-01 Submit is off again after a change that leaves the body as it was; Check on a checked form asks cmapi again (1.5 s of 90 s)
+ok - N1 New namespace: returning to a checked draft asks cmapi again within the cache's stale time (1.1 s of 90 s)
+ok - 506-02 a required default copied from a key that cmapi fills in is filled, and the check runs (0.8 s of 90 s)
+ok - 506-04 a refusal of an extra row, of the name or of the date shows on that control (P8) (1.7 s of 90 s)
+ok - 506-11 a region picked in one environment does not hide the clusters of another (0.7 s of 90 s)
+ok - 506-12 a day that the month lacks (2099-02-30) is not a date: the picker says so on the field (0.6 s of 90 s)
+ok - 10 Approvals: the requests waiting for me; Approve records one approval; Reject needs a reason; Open at current step (0.9 s of 90 s)
+ok - 10 Approvals: the API refuses a self-approval and the page shows it; empty, 403 and 5xx (2.1 s of 90 s)
+ok - R3 a double click on Submit, Approve or Confirm reject sends one write (5.6 s of 90 s)
+ok - R4 Approvals: the eligibility's requester check compares the sub, as the API does (docs/14), not the username (0.6 s of 90 s)
+ok - 6 the Workflow, New namespace and Approvals tabs say what the mockup says, and add only what is listed (4.3 s of 90 s)
+ok - 7 layout at 390, 820 and 1440 px in each theme, and axe at phone and desktop width (13.5 s of 90 s)
+ok - 7 the Workflow, New namespace and Approvals tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: workflow (10.0 s of 90 s)
+ok - 7 the Workflow, New namespace and Approvals tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: new (11.8 s of 90 s)
+ok - 7 the Workflow, New namespace and Approvals tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: approvals (9.1 s of 90 s)
+ok - 7 the Workflow, New namespace and Approvals tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: new-company (13.6 s of 90 s)
+ok - 7 the Workflow, New namespace and Approvals tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: new-479-problems (20.6 s of 90 s)
+ok - 7 the Workflow, New namespace and Approvals tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: new-479-checked (19.5 s of 90 s)
+ok - 11 Quotas: the rows of GET /api/v1/quotas cell by cell; the page, the sort, the filters, the state chips, the letter jump and the search are API parameters (5.3 s of 90 s)
+ok - 11 Quotas type-ahead: GET /api/v1/quotas:suggest as one types; the keyboard picks a match, and the page starts at it (4.2 s of 90 s)
+ok - 11 Quotas export: GET /api/v1/quotas:export with the list's filters and sort; its rows, its first lines and the file (1.2 s of 90 s)
+ok - 12 Quotas change: the plan's checks and approval, then a submit of exactly the planned body with If-Match and an Idempotency-Key; the same size plans nothing (1.5 s of 90 s)
+ok - 12 Quotas change: custom sizes within the catalog's bounds; a lock opens its request; a viewer has no change form (3.6 s of 90 s)
+ok - 310 Quotas usage: each row's verdict and why, and a plan's live 14-day usage when Thanos answers, with insufficient data, and when it does not (1.7 s of 90 s)
+ok - 310 Quotas at 1440 and 390 px: the fleet with its verdicts and a plan with live usage, and CRC's state with no usage source: insufficient data on every row and in the plan (36.3 s of 90 s)
+ok - 12 Quotas refusals and states: loading, empty, a 403, a 5xx with Try again, a stale cursor, a refused plan and a 412 (6.0 s of 90 s)
+ok - R5 Quotas: the same change sent again after a lost answer keeps its Idempotency-Key; a changed one gets a new key (1.4 s of 90 s)
+ok - F1 Quotas: a 412 reads the namespace again and plans on its new ETag; Submit never sends the stale ETag again (1.2 s of 90 s)
+ok - R6 a double click on Submit change sends one write (4.3 s of 90 s)
+ok - 19 Protection: everyone sees the badge and why a delete request is refused; only an operator has the control (3.1 s of 90 s)
+ok - 19 Protection: the operator's dialog plans exactly the label with If-Match, shows the approval, and submits that body with one key (1.3 s of 90 s)
+ok - 19 Protection: an operator limited to rnd has the control and the create box in rnd, and neither in dev (1.1 s of 90 s)
+ok - 19 Protection: removing it sends null, needs approver-platform, and says what still protects; Cancel sends nothing (1.9 s of 90 s)
+ok - 19 Protection: a 412 reads the namespace again and plans on its new ETag; a refusal shows its code (1.1 s of 90 s)
+ok - 19 New namespace: Protect from deletion for an operator, absent for a requester; the body has the label only when checked (1.5 s of 90 s)
+ok - 19 Protection at 390 and 1440 px in each theme, with the dialog open, and axe (37.7 s of 90 s)
+ok - 150-R Requests: each row's kebab offers only what the person may take; Keep sends nothing; Cancel sends one :cancel and shows the API's 200 (2.5 s of 90 s)
+ok - 150-W Workflow: each action offered, or not with the API's reason; Retry asks first; a 409 change-pending in the API's words, then a 200 (1.9 s of 90 s)
+ok - 150-V Revert: offered on a merged sync_failed request and queued with a 200; never merged says the API's 409 (1.4 s of 90 s)
+ok - 150-P Confirm prune: offered on a cluster in apply delivery only; off until the namespace's name is typed; sends the namespace and cluster (1.9 s of 90 s)
+ok - 150-D Delete namespace: not offered to a viewer, on a protected namespace or a held one, each with the API's reason (2.2 s of 90 s)
+ok - 150-D Delete namespace: the dry run with If-Match first, then one DELETE with that If-Match and one Idempotency-Key, sent again after a lost answer (2.9 s of 90 s)
+ok - 840-E Workflow: each event's label first and its name under it; the Event names table, closed until opened, with every name (1.1 s of 90 s)
+ok - 840-B Approvals: a rebuilt request shows what Git still holds and who may not approve it; the foot says what approver=me lists (0.7 s of 90 s)
+ok - 150-7 the actions' cards and dialogs at 390 px in each theme: no sideways scroll, and axe (31.0 s of 90 s)
+ok - 150-7 the actions' cards and dialogs at 820 px in each theme: no sideways scroll, and axe (29.0 s of 90 s)
+ok - 150-7 the actions' cards and dialogs at 1440 px in each theme: no sideways scroll, and axe (30.3 s of 90 s)
+ok - 14 Expiration: the rows of GET /api/v1/expirations cell by cell, most urgent first; the state and env chips, the search and the pages are API parameters (1.6 s of 90 s)
+ok - 407 Expiration keeps both cursors off while an environment loads (1.0 s of 90 s)
+ok - 15 Expiration detail and extend: the API's row, the plan's approval and date, then a submit of exactly the planned body with If-Match and an Idempotency-Key (0.8 s of 90 s)
+ok - 15 Expiration: a date for a permanent namespace through :set, and make permanent through :makePermanent with its approval (1.6 s of 90 s)
+ok - F3 Expiration: a 412 reads the namespace again and plans on its new ETag; Submit never sends the stale ETag again (0.8 s of 90 s)
+ok - R7 Expiration: a double click sends one write; the same change after a lost answer keeps its key, a changed one gets a new key (3.2 s of 90 s)
+ok - 16 Expiration states: loading, empty, a 403, a 5xx with Try again, a stale cursor, a lock, a viewer, and an instance where nothing expires (5.6 s of 90 s)
+ok - 17 Expiration: a role limited to rnd has the change form on an rnd namespace and not on a dev one (0.6 s of 90 s)
+ok - 6 the Expiration tab says what the mockup says, and adds only what is listed (1.7 s of 90 s)
+ok - 7 the Expiration tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width (35.6 s of 90 s)
+ok - 13 KPIs: the operator's tab shows GET /api/v1/admin/kpi: the process, the database, each live KPI; a null is unavailable; the thresholds mark a watch (0.7 s of 90 s)
+ok - 13 KPIs states: loading, a 403 with no action, a 5xx with Try again; the requester has no KPIs tab (4.1 s of 90 s)
+ok - 6 the Quotas and KPIs tabs say what the mockup says, and add only what is listed (5.4 s of 90 s)
+ok - 7 the Quotas and KPIs tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: quotas (42.2 s of 90 s)
+ok - 7 the Quotas and KPIs tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: quotas-typeahead (34.8 s of 90 s)
+ok - 7 the Quotas and KPIs tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: quotas-export (30.5 s of 90 s)
+ok - 7 the Quotas and KPIs tabs at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: kpis (9.0 s of 90 s)
+ok - 20 Policies: the clusters, the policies and the rows of GET /api/v1/policies/results cell by cell; a state is never a zero; the cluster chips, Show failures and the pages are API parameters (2.2 s of 90 s)
+ok - 20 Policies: the refusals of GET /api/v1/policies/rejections, with the stage, the policy or check, Kyverno's warnings beside cmapi's errors, and the username only (0.6 s of 90 s)
+ok - 407 Policies results keep both cursors off while a cluster loads (1.3 s of 90 s)
+ok - 407 Policies refusals keep both cursors off while another page loads (1.6 s of 90 s)
+ok - 21 Policies states: loading, empty, a 403, a 5xx with Try again, a stale cursor, the refusals' 403 in their panel only, and engine none (6.0 s of 90 s)
+ok - 22 Policies: no zero for what is not known: a policy on no cluster with counts, the head with no cluster counted, and CRC with Kyverno and none of cmapi's policies (OB3, #384) (1.6 s of 90 s)
+ok - 6 the Policies tab says what the mockup says, and adds only what is listed (1.3 s of 90 s)
+ok - 7 the Policies tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: policies (14.3 s of 90 s)
+ok - 7 the Policies tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: policies-policy (19.0 s of 90 s)
+ok - 537-O the Policies sections in the owner's order, each with its count, and Results by policy closed until opened, at 390, 820 and 1440 px in each theme (3.0 s of 90 s)
+ok - 537-P Results by policy pages: 25 rows, page 2 is rows 26–50, 50 and 100 a page, page 1 again after a new cluster or page size, and a gap past seven pages (9.8 s of 90 s)
+ok - 540-R switching clusters twice resets every time, including a smaller or empty policy list (1.9 s of 90 s)
+ok - 540-S chip wrapping stays scoped to chip strips in Policies and other cards (1.0 s of 90 s)
+ok - 540-A every disclosure controls a persistent uniquely named region (1.3 s of 90 s)
+ok - 537-K the section toggles, the page buttons and the page sizes work from the keyboard, and focus stays on the button pressed, at 390, 820 and 1440 px in each theme (6.0 s of 90 s)
+ok - 537-L the Policies tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: closed (18.0 s of 90 s)
+ok - 537-L the Policies tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: open-page-2 (25.7 s of 90 s)
+ok - 537-L the Policies tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: open-100 (37.2 s of 90 s)
+ok - 537-L the Policies tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: open-page-10-of-10 (26.9 s of 90 s)
+ok - 23 Capacity: the group cards and the Clusters table of GET /api/v1/capacity cell by cell; unknown is —, never 0 or a bar; over 100 % fills the bar and says its figure; the footnote from the API's targets (0.7 s of 90 s)
+ok - 24 Capacity states: loading, empty, a 403 with no action, a 5xx with Try again, no tab without capacity:read, and a read again on focus that the browser's cache answers with the API's 304 (3.9 s of 90 s)
+ok - 6 the Capacity tab says what the mockup says, and adds only what is listed (0.5 s of 90 s)
+ok - 7 the Capacity tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width (21.6 s of 90 s)
+ok - 484-T1 cluster first: every cluster, its mnemonic chips with counts, and a lookup of 2+ letters 250 ms after the last key; a first word that is a mnemonic turns its chip on (13.6 s of 90 s)
+ok - 484-T1 the debounce starts again on the last letter and fires at 250 ms (4.8 s of 90 s)
+ok - 484-T1 only the latest answer is shown, and a new cluster starts a new lookup (8.6 s of 90 s)
+ok - 484-T2 loading a namespace reads its Git, live state and sync, and the rules' x-cmapi-edit: fixed keys locked with their reason, sensitive keys marked (5.7 s of 90 s)
+ok - 484-T3 Git, Live and Your change side by side, and the status strip: Drift with each drifted key, In sync, Pending with its request, Unknown (7.5 s of 90 s)
+ok - 484-T4 changeable fields reuse the New namespace form's inputs and checks as typed; removing an optional key stages null with Undo (10.9 s of 90 s)
+ok - 484-T5 existing additional keys can be edited and removed; new ones go in the closed, empty Add labels and annotations section (13.1 s of 90 s)
+ok - 668 + Add gives the new row's key the focus before the click returns: a late frame cannot move the focus under the typing (New namespace, Namespaces) (2.5 s of 90 s)
+ok - 484-T6 the change box lists only effective changes, before and after, with the sensitive mark; Justification is required (8.5 s of 90 s)
+ok - 484-T7 Check sends the dry run with If-Match; the server's metadataDiff and approval replace the estimate; Submit is off until checked and after any change (16.4 s of 90 s)
+ok - 484-T8 409: the holder is shown and Submit stays off until Reload, also when the holder has already finished (12.4 s of 90 s)
+ok - 484-T8 412: Git changed meanwhile; the namespace is read again, the other edits are kept, each key both sides changed is asked, and a new Check uses the new ETag (13.6 s of 90 s)
+ok - 484-T9 after 202: the request with its link; the strip turns Pending, then In sync when the cluster has the change, on Reload (no polling) (19.0 s of 90 s)
+ok - 484-O operator-only keys: changeable with namespaces:protect in the namespace's environment, locked with the API's reason for anyone else (9.1 s of 90 s)
+ok - 484-R a key that no rule admits: locked against typing, with Remove and Undo only; the removal sends null (5.9 s of 90 s)
+ok - 484-K keyboard: the cluster, then the lookup with arrow keys and Enter (13.4 s of 90 s)
+ok - 484-6 the tab says the mockup's words: each static string of the mockup is on the page, or listed as a difference (0.6 s of 90 s)
+ok - 484-V a viewer reads a namespace with no change box; a role limited to rnd has it on an rnd namespace only (1.8 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: empty (7.4 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: lookup (8.9 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: drift (15.2 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: in-sync (14.7 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: pending (13.5 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: unknown (12.8 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: problems (20.9 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: checked (16.4 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: conflict (16.2 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: held (25.8 s of 90 s)
+ok - 484-L the Namespaces tab at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: submitted (20.4 s of 90 s)
+ok - 26-A an operator adopts abc-rnd: the candidates and the skipped, Check (dry run) shows the plan, Submit opens one request (1.3 s of 90 s)
+ok - 26-R a namespace that is not a candidate is refused by the API, and the page says so (0.6 s of 90 s)
+ok - 26-P without namespaces:write there is no Adopt view (#739: a requester adopts), and its address shows the managed namespaces (0.5 s of 90 s)
+ok - 26-6 the Adopt view says the mockup's words: each heading, label and button of the mockup is on the page (0.7 s of 90 s)
+ok - 26-L the Adopt view at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: candidates (10.2 s of 90 s)
+ok - 26-L the Adopt view at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: plan (15.6 s of 90 s)
+ok - 749 at 390 px a long candidate's Adopt button keeps its text inside its border, with the full name as its name and tooltip; Not adopted reads as one sentence (3.7 s of 90 s)
+ok - 739-A a requester adopts abc-rnd and adds its missing metadata in the same form: the fields, the dry run and the request carry it (1.2 s of 90 s)
+ok - 739-B a value that breaks its rule stops Check under its field, and an empty field adds nothing (1.0 s of 90 s)
+ok - 739-H the API's adoption-key-held refusal is shown, and nothing is submitted (1.0 s of 90 s)
+ok - 739-N Add missing metadata: an adopted namespace offers the same fields as a change, its derived and prefix keys with their one value (1.5 s of 90 s)
+ok - 739-F a missing derived or prefix key is unlocked in the table too: Add gives its one value, Undo takes it back (3.1 s of 90 s)
+ok - 739-L adopt-metadata at 390, 820 and 1440 px in each theme, and axe at phone and desktop width (13.3 s of 90 s)
+ok - 739-L add-missing at 390, 820 and 1440 px in each theme, and axe at phone and desktop width (14.9 s of 90 s)
+ok - sign out ends the session at the issuer (0.7 s of 90 s)
+ok - portal on the API: 168 checks, chromium 156.0.8078.4
+ok - behaviour
+content parity: 136 states, 25168 strings compared, 0 states with a missing string
+structure: 0 states differ
+added by the page: 0
+ok - layout at 1440, 820, 390 and axe on every tab
+ok - parity, layout, accessibility, console
+exit 0 in 1437 s

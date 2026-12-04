@@ -139,6 +139,13 @@ ACTIONS: dict[str, str] = {
                               "change of a label or an annotation is enough. If both are on the cluster, ask the platform team to "
                               "check the baseline (`examples/baseline/cmapi-issuer-rbac.yaml`): the ClusterRole `cmapi-issuer` and "
                               "the policy `cmapi-issuer-declared-only`.",
+    "reserved-serviceaccount": "Use another name. The platform makes default, builder and deployer in every namespace, and "
+                               "its controllers own them.",
+    "serviceaccount-exists": "Use another name, or change the ServiceAccount that exists.",
+    "serviceaccount-exists-unmanaged": "Use another name. A ServiceAccount made outside cmapi stays outside it: delete it on "
+                                       "the cluster first if cmapi is to manage one of that name.",
+    "grant-exists": "Nothing to do: the ServiceAccount has the role already, through the RoleBinding in `grant`. To change "
+                    "it, delete that grant first.",
     "on-behalf-of-not-allowed": "Remove `onBehalfOf`. A person calls as themselves.",
     "on-behalf-of-required": "Name the person in `onBehalfOf`. A service client must say for whom it calls.",
     "not-eligible": "Ask a person of an approving group that the request still needs. Only such a person can approve or reject it.",

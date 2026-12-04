@@ -300,8 +300,8 @@ def test_a_listed_name_is_matched_whole(issuing):
 
 
 def test_a_service_account_declared_outside_serviceaccounts_yaml_is_not_managed(issuing):
-    """The renderer reads the namespace's ServiceAccounts from serviceaccounts.yaml alone (core/pipeline.py,
-    _service_accounts) and removes any other file at the folder's next change; the route reads the same file."""
+    """The renderer reads the namespace's ServiceAccounts from serviceaccounts.yaml alone (core/access.py,
+    declared_service_accounts) and removes any other file at the folder's next change; the route reads the same file."""
     client, ctx, git, kube, issuer, keys = issuing
     git.branches["main"][f"clusters/{CLUSTER}/namespaces/{NS}/extra.yaml"] = yaml.safe_dump(
         {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "builder", "namespace": NS}})

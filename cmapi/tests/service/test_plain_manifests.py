@@ -631,6 +631,8 @@ def test_crc_reader_reads_only_what_the_code_reads():
     from cmapi.core.adoption import UNADOPTED_KINDS
     from_code |= {("" if RESOURCES[k][0].startswith("/api/") else RESOURCES[k][0].split("/")[2], RESOURCES[k][0].rsplit("/", 1)[1])
                   for k in UNADOPTED_KINDS}
+    # The role a ServiceAccount grant binds, read by name before it is planned (story #23, core/access_plan.py _role).
+    from_code |= {(RESOURCES[k][0].split("/")[2], RESOURCES[k][0].rsplit("/", 1)[1]) for k in ("Role", "ClusterRole")}
     # The access cache of the live reads (story #15, core/clients/access.py): RBAC, SCCs, users and groups.
     from cmapi.core.clients.access import KINDS as ACCESS_KINDS
     from cmapi.core.clients.kube import LISTED_RESOURCES

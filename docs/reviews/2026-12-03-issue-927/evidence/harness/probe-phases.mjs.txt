@@ -1,0 +1,42 @@
+// build-927/probe-phases.mjs <docs origin> <width> [tag...]: the per-tag steps of front-door.test.mjs's Swagger UI check, with
+// the time of each phase: open the tag, open its operations until every Extensions table shows, the page read, the close. Then
+// the same tag again, its subtrees already resolved. Measurement only, never committed.
+import { createRequire } from "node:module";
+const { chromium } = createRequire("/Users/olasumbo/gitRepos/workbench/cmapi/wt-927/cmapi-portal-ui/package.json")("playwright");
+const [origin, width, ...only] = [process.argv[2], Number(process.argv[3]), ...process.argv.slice(4)];
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const browser = await chromium.launch();
+const p = await (await browser.newContext({ viewport: { width, height: 900 } })).newPage();
+await p.goto(`${origin}/docs`);
+await p.locator(".opblock").first().waitFor();
+async function until(fn, arg) { const t = Date.now(); while ((await p.evaluate(fn, arg)) !== true) await sleep(50); return Date.now() - t; }
+await until(() => { const o = [...document.querySelectorAll("h3.opblock-tag[data-is-open=true]")]; o.forEach((h) => h.click()); return o.length === 0 && !document.querySelector(".opblock"); });
+const tags = await p.evaluate(() => [...document.querySelectorAll("h3.opblock-tag")].map((h) => h.dataset.tag));
+const section = (t) => document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`).closest(".opblock-tag-section");
+for (const tag of only.length ? only : tags) {
+  for (const pass of ["first", "again"]) {
+    const t0 = Date.now();
+    const open = await until((t) => { const h = document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`); if (h.dataset.isOpen !== "true") h.click(); return !!h.closest(".opblock-tag-section")?.querySelector(".opblock"); }, tag);
+    const n = await p.evaluate((t) => { const s = document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`).closest(".opblock-tag-section"); const b = [...s.querySelectorAll(".opblock")]; b.filter((o) => !o.classList.contains("is-open")).forEach((o) => o.querySelector(".opblock-summary-control").click()); return b.length; }, tag);
+    let first = 0;
+    const t1 = Date.now();
+    while (true) {
+      const shown = await p.evaluate(() => [...document.querySelectorAll(".opblock-section-header h4")].filter((h) => h.textContent === "Extensions").length);
+      if (shown > 0 && !first) first = Date.now() - t1;
+      if (shown >= n) break;
+      await sleep(50);
+    }
+    const render = Date.now() - t1;
+    const t2 = Date.now();
+    const elements = await p.evaluate(() => {
+      const page = document.documentElement;
+      const all = [...document.querySelectorAll("#swagger-ui *")];
+      all.forEach((e) => e.getBoundingClientRect().right > page.clientWidth && getComputedStyle(e).overflowX);
+      return all.length;
+    });
+    const read = Date.now() - t2;
+    const close = await until((t) => { const h = document.querySelector(`h3.opblock-tag[data-tag="${CSS.escape(t)}"]`); if (h.dataset.isOpen === "true") h.click(); return !h.closest(".opblock-tag-section").querySelector(".opblock"); }, tag);
+    console.log(`${width} px ${tag} (${pass}): ${n} operations; open ${open} ms, first Extensions ${first} ms, all ${render} ms, read ${read} ms over ${elements} elements, close ${close} ms; step ${Date.now() - t0} ms`);
+  }
+}
+await browser.close();

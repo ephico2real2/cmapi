@@ -1,5 +1,8 @@
 import { ActionGroup, Button, Flex, FlexItem, Form, FormGroup, Grid, GridItem, Menu, MenuContent, MenuItem, MenuList, Stack, TextArea, TextInput, TextInputGroup, TextInputGroupMain } from "@patternfly/react-core";
+import { SaField, SaPanel, SaTable, SaTokenPanel } from "../components/serviceAccounts";
+import type { GrantChip, PanelView, SaRowView, TokenView } from "../components/serviceAccounts";
 import { Callout, Checks, Choices, Code, ComboBox, DataTable, Empty, Filter, Head, Hint, KV, Meter, Pager, Panel, Pill, RowButton, Small } from "../components/ui";
+import { ConfirmStep } from "../components/confirm";
 import type { TabProps } from "../model/types";
 
 function Search({ v }: TabProps) {
@@ -41,8 +44,86 @@ function Search({ v }: TabProps) {
   );
 }
 
+/** The mockup's model hands its inputs an event; the shared fields hand back the value. */
+const asEvent = (handler: (e: { target: { value: string } }) => void) => (value: string) => handler({ target: { value } });
+
+/**
+ * The Service accounts card of the mockup (#23, #24), from its logic (saView()): the same components as the portal's card,
+ * so the parity test holds both to the mockup.
+ */
+function ServiceAccounts({ v }: TabProps) {
+  const q = v.qsa;
+  const chips = (list: any[]): GrantChip[] => list.map((g) => ({ text: g.text, tone: g.tone, removable: !!g.removable, aria: g.aria, remove: g.remove }));
+  const rows: SaRowView[] = q.rows.map((s: any) => ({
+    name: s.name, managedBy: s.managedBy, mTone: s.mTone, on: s.on, grants: chips(s.grants), sccs: chips(s.sccs),
+    menu: s.hasMenu ? [
+      ...s.items.map((m: any) => ({ label: m.label, why: m.why, pick: m.pick })),
+      ...(s.tokenItem ? [{ label: "Issue token", why: s.tokenWhy, pick: s.tokenPick }] : []),
+      ...(s.canDelete ? [{ label: "Delete service account", why: s.delWhy, pick: s.delPick, danger: true }] : [])
+    ] : null,
+    noMenuText: s.noMenuText, menuLabel: s.menuLabel, selected: s.cls === "sel"
+  }));
+  const p = q.panel, f = q.f, t = q.tok;
+  const form = p.isCreate ? (
+    <Stack hasGutter>
+      <SaField id="sa-name" label="Name (required)" placeholder="e.g. payments-ci" value={f.name} onChange={asEvent(f.onName)} invalid={f.nameBad === "true"}
+        hint="A DNS-1123 subdomain, up to 253 characters. Not default, builder or deployer: the platform makes those in every namespace." />
+      <Grid hasGutter>
+        <GridItem md={6}>
+          <SaField id="sa-team" label="Team · label cmapi.net/team (required)" value={f.team} onChange={asEvent(f.onTeam)} hint="Filled from the namespace; you can change it. The same rule as the namespace's label." />
+        </GridItem>
+        <GridItem md={6}>
+          <SaField id="sa-dl" label="Team DL · annotation cmapi.net/team-dl (required)" type="email" mono={false} value={f.dl} onChange={asEvent(f.onDl)}
+            hint="Filled from the namespace. The keys and their rules are this instance's (GET /api/v1/metadata-keys)." />
+        </GridItem>
+      </Grid>
+    </Stack>
+  ) : p.isGrant ? (
+    <Stack hasGutter>
+      <FormGroup label="Kind of role" role="group" fieldId="sa-kind"><Choices label="Kind of role" options={f.kinds} /></FormGroup>
+      <SaField id="sa-role" label={f.roleLabel} placeholder={f.rolePlaceholder} value={f.role} onChange={asEvent(f.onRole)} hint={f.roleHint} />
+    </Stack>
+  ) : p.isScc ? (
+    <SaField id="sa-scc" label="SCC (required)" placeholder="e.g. nonroot-v2" value={f.scc} onChange={asEvent(f.onScc)}
+      hint="An SCC on this environment's allowlist (access.yaml). cmapi binds the cluster's ClusterRole system:openshift:scc:<name>; it never creates or changes an SCC. anyuid adds one platform approval." />
+  ) : null;
+  const panel: PanelView = {
+    title: p.title, lede: p.lede, danger: p.tone === "danger", form,
+    why: p.hasWhy ? { value: f.why, placeholder: f.whyPlaceholder, onChange: asEvent(f.onWhy) } : null,
+    list: p.hasList ? p.list.map((c: any) => ({ s: c.s, mark: c.mark, main: c.l, note: c.n })) : [],
+    rows: p.rows, busy: null,
+    note: p.hasNote ? { tone: p.noteTone, title: p.noteTitle, text: p.noteText } : null,
+    body: p.hasBody ? p.body : null,
+    asking: p.asking ? {
+      check: p.hasCheck ? p.check : null,
+      confirm: { label: p.confirmLabel, danger: p.confirmCls === "danger", locked: p.locked === "true", loading: false, onClick: p.confirm },
+      keep: { label: p.keepLabel, onClick: p.keep }, status: p.status
+    } : null,
+    done: p.done ? { actions: [...(p.canOpen ? [{ label: p.openLabel, onClick: p.open }] : []), { label: p.flipLabel, onClick: p.flip }, { label: "Close", onClick: p.keep }] } : null
+  };
+  const tok: TokenView = {
+    title: t.title, lede: t.lede, rows: t.rows,
+    asking: t.asking ? { lives: t.lives, lifeHint: t.lifeHint, aud: t.aud, onAud: asEvent(t.onAud), issue: t.issue, issuing: false, keep: t.keep } : null,
+    issued: t.issued ? { okTitle: t.okTitle, okText: t.okText, value: t.value, copyLabel: t.copyLabel, copyHint: t.copyHint, copy: t.copy, body: t.body, done: t.keep,
+      extra: [{ label: t.flipLabel, onClick: t.flip }] } : null,
+    refused: t.refused ? { title: t.noTitle, text: t.noText, body: t.noBody, actions: [...(t.canFlip ? [{ label: t.flipLabel, onClick: t.flip }] : []), { label: "Close", onClick: t.keep }] } : null
+  };
+  return (
+    <Panel id="sa-card" title={<>Service accounts · {q.ns}</>} pill={<Pill>{q.where}</Pill>}>
+      <Small>{q.lede}</Small>
+      {q.off && <Callout tone={q.offTone} title={q.offTitle}>{q.offText}</Callout>}
+      {q.canCreate && <div><Button variant="primary" aria-expanded={q.createOpen === "true"} aria-controls="sa-act" onClick={q.startCreate}>Create service account</Button></div>}
+      <SaTable rows={rows} />
+      {p.show && <SaPanel panel={panel} />}
+      {t.show && <SaTokenPanel tok={tok} />}
+      <Small>{q.foot}</Small>
+      <Small>{q.tokFoot}</Small>
+    </Panel>
+  );
+}
+
 export function Quotas({ v }: TabProps) {
-  const { qd, qc, qPage, qExp, qSug } = v;
+  const { qd, qc, qdel, qPage, qExp, qSug } = v;
   return (
     <Stack hasGutter>
       <Head
@@ -206,8 +287,18 @@ export function Quotas({ v }: TabProps) {
               </Form>
             </Panel>
           </GridItem>
+          <GridItem md={12} lg={6}>
+            <Panel title={<>Delete namespace · {qd.ns}</>} pill={<Pill>{qd.env} · {qd.cluster}</Pill>}>
+              <Small>{qdel.lede}</Small>
+              {qdel.off && <Callout tone={qdel.offTone} title={qdel.offTitle}>{qdel.offText}</Callout>}
+              {qdel.offered && <div><Button variant="danger" onClick={qdel.start}>Delete namespace</Button></div>}
+              <ConfirmStep step={qdel.panel} id="q-del-h" />
+              <Small>{qdel.foot}</Small>
+            </Panel>
+          </GridItem>
         </Grid>
       )}
+      {v.qHasDetail && v.qsa.canRead && <ServiceAccounts v={v} />}
     </Stack>
   );
 }

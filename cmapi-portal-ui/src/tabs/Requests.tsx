@@ -1,4 +1,5 @@
-import { Flex, SearchInput, Stack } from "@patternfly/react-core";
+import { Button, Flex, SearchInput, Stack } from "@patternfly/react-core";
+import { ConfirmStep } from "../components/confirm";
 import { DataTable, Empty, Filter, Head, Pager, Panel, Pill, RowButton, Small } from "../components/ui";
 import type { TabProps } from "../model/types";
 
@@ -24,10 +25,16 @@ export function Requests({ v }: TabProps) {
           cells={(r) => [
             r.id, r.cluster, r.ns, r.action, <Pill tone={r.tone}>{r.status}</Pill>,
             <>{r.where}<div><Small>{r.whereN}</Small></div></>,
-            r.approval, r.pr, r.when, <RowButton onClick={r.open}>Open at current step</RowButton>
+            r.approval, r.pr, r.when,
+            <Flex gap={{ default: "gapSm" }}>
+              <RowButton onClick={r.open}>Open at current step</RowButton>
+              {r.acts.map((a: any) => <Button key={a.label} variant={a.cls === "danger" ? "danger" : "secondary"} size="sm" aria-label={a.aria} onClick={a.pick}>{a.label}</Button>)}
+            </Flex>
           ]}
         />
         {v.noRequests && <Empty>{`No requests on the ${v.inst.label} instance match this search and filter.`}</Empty>}
+        <ConfirmStep step={v.reqAct} id="req-act-h" />
+        <Small>{v.reqActFoot}</Small>
         <Small>This list shows the {v.inst.label} instance only; requests for other environments live in their own instance. A request refused before it is stored (a policy rejection or the wrong instance) never appears here.</Small>
         <Flex gap={{ default: "gapSm" }}>
           {v.showReject && <RowButton onClick={v.openReject}>Replay a policy rejection</RowButton>}

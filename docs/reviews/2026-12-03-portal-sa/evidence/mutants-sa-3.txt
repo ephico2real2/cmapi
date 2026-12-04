@@ -1,0 +1,6 @@
+gate open 21:40:08Z load 15.90
+ok   SA-23 a change keeps the last check - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+1 mutants, 1 killed, 0 survived, 0 unverified. The source is restored and the portal is built again.
+ok   SA-23 Check runs before the governed keys load - killed: AssertionError [ERR_ASSERTION]: no check before the rules load 
+1 mutants, 1 killed, 0 survived, 0 unverified. The source is restored and the portal is built again.
+exit 0

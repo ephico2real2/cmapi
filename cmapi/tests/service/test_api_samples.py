@@ -191,8 +191,10 @@ def test_a_changed_status_media_type_method_or_code_fails_the_comparison():
     assert compare(committed, again) == []
 
 
-def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
+def test_each_operation_has_a_sample_from_a_run(world, monkeypatch, tmp_path):
     client, ctx, git, kube, validator, keys = world
+    # The answering process's pod is the machine's host name outside a cluster: the sample names a pod as a cluster would.
+    monkeypatch.setattr("cmapi.core.kpi.pod_name", lambda: "cmapi-api-7d9f8b6c5-x2k4q")
     people = [Person(username="ola", email="ola@ephico2real.com", sub="sub-ola", given_name="Ola", family_name="Adeyemi", employee_id="1001"),
               Person(username="amy", email="amy@ephico2real.com", sub="sub-amy", given_name="Amy", family_name="Lee", employee_id="1002")]
     ctx.directory = ctx.pipeline.directory = CachedDirectory(InMemoryDirectory(people))
@@ -524,6 +526,22 @@ def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
     rec.call("namespaces_create_namespace", "POST", f"{base}?dryRun=true", ola,
              json_body={**other, "placementId": "pl-20260101-00000000"})                                           # 422 not found
 
+    # ---- the reports of story #27: the namespaces made above, a usage sweep's quota efficiency, the namespaces that cmapi does not
+    # manage, the monthly KPI export (last month's, which the run has no request in: each value null), and the requests decided
+    # in the last week (#304)
+    from datetime import datetime, timezone
+    from test_reports_27 import run_jobs_of, seed_sweep
+    rec.call("reports_namespaces", "GET", "/api/v1/reports/namespaces?createdSince=30d&limit=2", opal)
+    seed_sweep(ctx, datetime.now(timezone.utc).date(), {"payments-dev": {"cpu": (0.6, 2.0), "memory": (2**30, 4 * 2**30)},
+                                                        "notes-dev": {"cpu": (None, None), "memory": (None, None)}})
+    rec.call("reports_quota_efficiency_report", "GET", "/api/v1/reports/quota-efficiency", opal)
+    kube.add_unmanaged_namespace("legacy-app")
+    ctx.registry.cache("CRC")._list("Namespace")
+    rec.call("reports_unmanaged", "GET", "/api/v1/reports/unmanaged-namespaces", opal)
+    assert run_jobs_of(ctx, "kpi_export") == 1
+    rec.call("reports_kpi_export", "GET", "/api/v1/reports/kpis", opal)
+    rec.call("requests_list_requests:decidedSince", "GET", "/api/v1/requests?decidedSince=7d&limit=2", opal)
+
     # ---- usage, analysis and rightsizing (#27, #29): payments-dev judged from a stand-in Thanos (usage_fake), its pods requesting
     # half of its quota and using far less; its quota last changed 40 days ago, past docs/03's 30 quiet days. Then the
     # capacity history, forecast and check over the snapshot above, and the stored backtest. The recommendation is applied and
@@ -639,6 +657,66 @@ def test_each_operation_has_a_sample_from_a_run(world, tmp_path):
     rec.call("adoption_adopt", "POST", f"{base}/legacy-tools:adopt?dryRun=true", ola, json_body={})          # 409 not adoptable
     rec.call("adoption_adopt", "POST", f"{adopt_url}?dryRun=true", ola,
              json_body={"labels": {"company.net/lob": "other"}})                                         # 422 adoption-key-held
+
+    # ---- ServiceAccount access (story #23): a ServiceAccount, an edit grant and the anyuid SCC, each through approval and Git;
+    # their reads, a metadata patch, the removals; and the refusals that only these routes answer.
+    from test_serviceaccounts_23 import PAT, SA, seed_roles
+    seed_roles(kube)
+    pat = ("pat", PAT)
+    sas = f"{base}/payments-dev/serviceaccounts"
+    sa_url = f"{sas}/payments-deployer"
+
+    def delivered(r, *approvers) -> None:
+        assert r.status_code == 202, r.text
+        for who in approvers:
+            client.post(f"/api/v1/requests/{r.json()['requestId']}:approve", json={},
+                        headers={"Authorization": f"Bearer {keys.token(who[0], **who[1])}"})
+        run_jobs(ctx)
+
+    rec.call("serviceaccounts_create_serviceaccount:dryRun", "POST", f"{sas}?dryRun=true", ola, json_body=SA)
+    delivered(rec.call("serviceaccounts_create_serviceaccount", "POST", sas, ola, json_body=SA, key=True), amy)
+    rec.call("serviceaccounts_create_serviceaccount", "POST", f"{sas}?dryRun=true", ola, json_body={**SA, "name": "builder"})  # 422
+    rec.call("serviceaccounts_create_serviceaccount", "POST", f"{sas}?dryRun=true", ola, json_body=SA)                         # 409 exists
+    kube.objects[("ServiceAccount", "payments-dev", "legacy")] = {"kind": "ServiceAccount",
+                                                                  "metadata": {"name": "legacy", "namespace": "payments-dev"}}
+    rec.call("serviceaccounts_create_serviceaccount", "POST", f"{sas}?dryRun=true", ola,
+             json_body={**SA, "name": "legacy"})                                                                                # 409 unmanaged
+    rec.call("serviceaccounts_list_serviceaccounts", "GET", sas, ola)
+    rec.call("serviceaccounts_get_serviceaccount", "GET", sa_url, ola)
+    edit = {"kind": "ClusterRole", "name": "edit", "justification": "The pipeline deploys the payments service"}
+    # The dry run is admin's: the owner's decision of 2026-12-02 puts it on the default allowlist with one more approval.
+    planned_admin = rec.call("sa_grants_create_grant:dryRun", "POST", f"{sa_url}/grants?dryRun=true", ola,
+                             json_body={"kind": "ClusterRole", "name": "admin", "justification": "The team's operator SA"})
+    assert sum(s["count"] for s in planned_admin.json()["approval"]["slots"]) == 2, planned_admin.text
+    delivered(rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants", ola, json_body=edit, key=True), amy)
+    rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola, json_body=edit)                         # 409 grant-exists
+    rec.call("sa_grants_create_grant", "POST", f"{sa_url}/grants?dryRun=true", ola,
+             json_body={"kind": "ClusterRole", "name": "cluster-admin"})                                                        # 422 not_allowlisted
+    rec.call("sa_grants_list_grants", "GET", f"{sa_url}/grants", ola)
+    anyuid = {"scc": "anyuid", "justification": "The vendor image runs as a fixed UID"}
+    rec.call("scc_grants_create_scc_grant:dryRun", "POST", f"{sa_url}/scc?dryRun=true", ola, json_body=anyuid)
+    delivered(rec.call("scc_grants_create_scc_grant", "POST", f"{sa_url}/scc", ola, json_body=anyuid, key=True), amy, pat)
+    rec.call("scc_grants_list_scc_grants", "GET", f"{sa_url}/scc", ola)
+    meta = rec.call("metadata_get_serviceaccount_metadata", "GET", f"{sa_url}/metadata", ola)
+    held_sa = {"If-Match": meta.headers["etag"]}
+    component = {"labels": {"app.ephico2real.com/component": "deployer"}, "justification": "Name the component"}
+    rec.call("metadata_patch_serviceaccount_metadata:dryRun", "PATCH", f"{sa_url}/metadata?dryRun=true", ola, json_body=component,
+             headers=held_sa)
+    delivered(rec.call("metadata_patch_serviceaccount_metadata", "PATCH", f"{sa_url}/metadata", ola, json_body=component,
+                       headers=held_sa, key=True))
+    held_sa = {"If-Match": client.get(sa_url, headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).headers["etag"]}
+    replaced = {"labels": SA["labels"], "annotations": SA["annotations"], "justification": "Back to the required keys"}
+    rec.call("metadata_replace_serviceaccount_metadata:dryRun", "PUT", f"{sa_url}/metadata?dryRun=true", ola, json_body=replaced,
+             headers=held_sa)
+    delivered(rec.call("metadata_replace_serviceaccount_metadata", "PUT", f"{sa_url}/metadata", ola, json_body=replaced,
+                       headers=held_sa, key=True))
+    for op, url in (("scc_grants_delete_scc_grant", f"{sa_url}/scc/anyuid"),
+                    ("sa_grants_delete_grant", f"{sa_url}/grants/payments-deployer-edit"),
+                    ("serviceaccounts_delete_serviceaccount", sa_url)):
+        held_sa = {"If-Match": client.get(sas, headers={"Authorization": f"Bearer {keys.token('ola', **OLA)}"}).json()["items"][-1]["etag"]
+                   .join('""')}
+        rec.call(f"{op}:dryRun", "DELETE", f"{url}?dryRun=true", ola, headers=held_sa)
+        delivered(rec.call(op, "DELETE", url, ola, headers=held_sa, key=True))
 
     # ---- the scan of a cluster (#252's admin operation): a dry run by default, then one request for each candidate
     kube.objects[("Namespace", "", "xyz-rnd")] = {"apiVersion": "v1", "kind": "Namespace", "metadata": {

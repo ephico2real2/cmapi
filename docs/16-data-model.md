@@ -8,13 +8,13 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 
 | Table | One row is | Written by | Read by |
 |---|---|---|---|
-| `change_requests` | One write to a namespace: its plan, its approval rule, its requester, its pull request and its state | The API when a write is submitted (`RequestRepo.insert`, `core/db/repo.py:212`), then the API and the worker on each state change (`RequestRepo.move`, `repo.py:245`) | The request routes, the worker jobs, the KPI report |
-| `request_events` | One state change or note of a request, in order | `RequestRepo.event` and `RequestRepo.move` (`repo.py:240-245`) | `GET /api/v1/requests/{request_id}/events` |
-| `approvals` | One decision of one person on one request: an approval or, since migration `0014`, a rejection (#780) | `RequestRepo.record_approval` (`repo.py:318`) and `RequestRepo.record_rejection` (`repo.py:329`) | The approval ledger (`RequestRepo.ledgers`, `repo.py:293`), which reads the approvals only, of all the requests it builds in one SELECT (`repo.py:311-312`, #851) |
-| `jobs` | One unit of work for the worker, with its lease | `JobRepo.enqueue` (`repo.py:367`) | The worker: `JobRepo.claim` (`repo.py:354`) |
-| `audit_events` | One recorded action: who, what and on which target | `AuditRepo.record` (`repo.py:426`) | No route reads it yet. `AuditRepo.recent` exists (`repo.py:430`) |
-| `jwks_keys` | The last good signing keys of one issuer | `DbKeyStore.save` (`repo.py:467`) | `DbKeyStore.load` (`repo.py:462`), when a pod starts while Keycloak does not answer |
-| `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:448`) | `SwitchRepo.get` (`repo.py:438`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:442`), in the caller's transaction when it has one |
+| `change_requests` | One write to a namespace: its plan, its approval rule, its requester, its pull request and its state | The API when a write is submitted (`RequestRepo.insert`, `core/db/repo.py:225`), then the API and the worker on each state change (`RequestRepo.move`, `repo.py:258`) | The request routes, the worker jobs, the KPI report |
+| `request_events` | One state change or note of a request, in order | `RequestRepo.event` and `RequestRepo.move` (`repo.py:253-258`) | `GET /api/v1/requests/{request_id}/events` |
+| `approvals` | One decision of one person on one request: an approval or, since migration `0014`, a rejection (#780) | `RequestRepo.record_approval` (`repo.py:331`) and `RequestRepo.record_rejection` (`repo.py:342`) | The approval ledger (`RequestRepo.ledgers`, `repo.py:306`), which reads the approvals only, of all the requests it builds in one SELECT (`repo.py:324-325`, #851) |
+| `jobs` | One unit of work for the worker, with its lease | `JobRepo.enqueue` (`repo.py:354`) | The worker: `JobRepo.claim` (`repo.py:367`) |
+| `audit_events` | One recorded action: who, what and on which target | `AuditRepo.record` (`repo.py:439`) | No route reads it yet. `AuditRepo.recent` exists (`repo.py:443`) |
+| `jwks_keys` | The last good signing keys of one issuer | `DbKeyStore.save` (`repo.py:480`) | `DbKeyStore.load` (`repo.py:475`), when a pod starts while Keycloak does not answer |
+| `admin_switches` | One switch of the instance, for example `auto-approval`, with who set it | `SwitchRepo.set` (`repo.py:461`) | `SwitchRepo.get` (`repo.py:451`), for the admin view. Each approval decision reads the value with `SwitchRepo.value` (`repo.py:455`), in the caller's transaction when it has one |
 | `approval_notifications` | One notice that a channel recorded for a request | The worker job `channel_notify` (`jobs/channel_notify.py:30`) | The same job, to send a notice only once |
 | `expiration_notices` | One expiry notice for a namespace | The worker job `expire_check` (`jobs/expire_check.py:168`, `:183`, `:214`) | `jobs/expire_check.py:255`, `:264`; `plugins/expiration/router.py:94` |
 | `policy_rejections` | One refusal of cmapi before Git on one UTC day, or Kyverno's warnings on a plan that became a request (#302) | `RejectionRepo.record` (`core/rejections.py`), from the namespace routes, `_submit` and the job `pr_checks`; pruned by the job `rejections_prune` | `GET /api/v1/policies/rejections` |
@@ -23,6 +23,8 @@ The database is PostgreSQL through CloudNativePG, or an existing PostgreSQL serv
 | `operation_steps` | One step of a run, or one item of a fan-out step: its phase, its failed attempts, its outputs (a request it opened) and its last error (#26, `0013`) | The scheduler creates and starts each row (`advance`), and the job `operation_step` records what the step did (`run_step`, `core/operations.py`) | The same, and `GET /api/v1/operations/{operation_id}` |
 | `webhook_deliveries` | One delivery of the Git host's webhook, by its delivery ID, with what it did (#783); and one notification of a cluster's Argo CD Notifications, provider `argocd`, by the SHA-256 of its body, since Argo CD sends no delivery ID (#26) | `POST /api/v1/webhooks/git` (`core/webhooks.py`, `receive`), in the transaction that moves the request's waiting PR check or merge recheck to now; `POST /api/v1/webhooks/argocd` (`core/argocd_webhook.py`, `receive`), in the transaction that moves the waiting reads to now, the first request moved in `request_id`; deleted after 7 days by the job `webhook_prune` | The same routes, which find a delivery they received before and do nothing again |
 | `capacity_snapshots` | One scope (the cluster, a zone or a node role) of one cluster's capacity at the end of one snapshot interval (#21; docs/02, "Stored capacity") | The worker job `capacity_snapshot` (`jobs/capacity_snapshot.py`, `capacity/snapshots.py`), every capacity.yaml `snapshotInterval`, and on `POST /api/v1/clusters/{clusterId}/capacity/snapshots:run`; it deletes the rows past 13 months | Placement (freshness, zones, the 14-day p95 of use), `GET /api/v1/clusters/{clusterId}/capacity` and `GET /api/v1/capacity` |
+| `component_samples` | The last two cgroup samples of one process, a component's pod, written every 30 seconds (#147, #311, migration `0018`) | Each api and worker process, `Sampler` (`core/component_samples.py`), one upsert that moves the sample before to `previous`; a row past an hour is deleted by the next writer | `GET /api/v1/admin/kpi`: each component and its CPU rate (`components`, `core/component_samples.py`) |
+| `kpi_exports` | One KPI of one calendar month (UTC) for the instance, a cluster or a team (story #27, migration `0018`) | The worker job `kpi_export` (`jobs/kpi_export.py`, `core/kpi_export.py`), once for each month, `ON CONFLICT DO NOTHING` | `GET /api/v1/reports/kpis` |
 | `recommendations` | One rightsizing recommendation for one namespace: the size it has, the size it should have, what that frees, the evidence and its state (#29; docs/03, "Recommendations and rightsizing"; migration `0016`) | After each complete usage sweep, in its transaction (`recommend_cluster`, `capacity/advice.py`); `:apply` and `:dismiss` (`plugins/capacity/router.py`) and the weekly rightsizing loop (`capacity/rightsizing.py`) move it; deleted after 13 months unless open | `GET .../namespaces/{ns}/analysis`, `GET .../analysis/namespaces`, `GET .../analysis/recommendations`, the weekly loop |
 | `capacity_reports` | One stored report of one kind and period: the weekly rebalance report or the 30-day placement backtest (#29, `0016`) | The worker jobs `capacity_weekly` and `placement_backtest` (`capacity/reports.py`, `ReportRepo.put`); deleted after 13 months | `GET /api/v1/capacity/reports` |
 | `adoption_scans` | One adoption scan per caller and `Idempotency-Key`, with its selected candidates and saved items (migration `0017`) | `POST /api/v1/clusters/{cluster_id}/adoption:scan` | The same route reads the selection and saved items when the caller retries |
@@ -45,16 +47,22 @@ operations (operation_id)
   |-- operation_steps.operation_id       the steps of one run, one row per step or per fan-out item
 
 audit_events, jwks_keys, admin_switches, expiration_notices: no foreign key
+
+held in Git, not in a table (story #23), each written by a request whose request_id it carries in cmapi.net/request-id:
+  ServiceAccount                  serviceaccounts.yaml
+  RoleBinding, role grant         rolebindings.yaml: ClusterRole view, edit, admin (+1 approval) or a Role, in the SA's namespace only
+  RoleBinding, SCC grant          rolebindings.yaml: system:openshift:scc:<scc>, nonroot-v2 or anyuid (+1 approval)
+  each RoleBinding's one subject  the ServiceAccount, of the same namespace
 ```
 
 A request that a step opens is not linked by a key: its ID is in the step's `outputs.requestId`, and the request records the
 step's client `svc-cmapi-workflows` and the person who started the run (#26, docs/reviews/2026-12-01-issue-26-operations/design.md, D8).
 
 <!-- markdownlint-disable MD033 -->
-<img src="diagrams/data-model/data-model.light.png" alt="The cmapi database has 17 tables at migration 0015. change_requests is the centre: request_events, approvals, jobs, approval_notifications, policy_rejections, capacity_reservations and webhook_deliveries refer to it by request_id. operation_steps refers to operations, and the two have no key to a request. audit_events, jwks_keys, admin_switches, expiration_notices, capacity_snapshots, analysis_sweeps and namespace_verdicts have no foreign key. Highlighted, built on 2026-12-01 and 2026-12-02: operations, operation_steps and webhook_deliveries, the decision column of approvals, and the clientOwners and starterClientOwners keys of the requester record.">
+<img src="diagrams/data-model/data-model.light.png" alt="The cmapi database has 17 tables at migration 0015. change_requests is the centre: request_events, approvals, jobs, approval_notifications, policy_rejections, capacity_reservations and webhook_deliveries refer to it by request_id. operation_steps refers to operations. Seven tables have no foreign key. Highlighted, built on 2026-12-02 for story #23 and held in Git, not in the database: a namespace's ServiceAccount (serviceaccounts.yaml), the RoleBinding of a role grant (a ClusterRole view, edit or admin, admin with one more approval, or a Role of the namespace, in the ServiceAccount's namespace only, never a ClusterRoleBinding) and the RoleBinding of an SCC grant (system:openshift:scc:nonroot-v2 or anyuid, anyuid with one more approval), each with that one ServiceAccount as its subject, written by a change request whose request_id it carries.">
 <!-- markdownlint-enable MD033 -->
 
-*One request has many events, many decisions (one for each person), many jobs, many notices, many stored refusals, many capacity holds and many webhook deliveries. The picture has all 17 tables. Highlighted: what 2026-12-01 and 12-02 added (migrations 0013, 0014 and 0015, and the requester record's `clientOwners` and `starterClientOwners`, #789). The text block above is the twin of this figure.*
+*One request has many events, many decisions (one for each person), many jobs, many notices, many stored refusals, many capacity holds and many webhook deliveries. The picture has all 17 tables. Highlighted: what story #23 added on 2026-12-02, a namespace's ServiceAccounts and their role and SCC grants, objects in Git beside the tables that a request writes ("ServiceAccounts and their grants" below). The text block above is the twin of this figure.*
 
 ## The rules that the schema holds
 
@@ -68,7 +76,7 @@ These indexes and constraints carry correctness. The code relies on each of them
 | A decision is an approval or a rejection, and each row from before the column is an approval | The check `ck_approvals_decision` on `decision IN ('approve', 'reject')`, and the column's default `'approve'`. Only an approval fills a slot (`RequestRepo.approvals`). The downgrade refuses while a rejection is stored | Migration `0014` |
 | An approval says which approving group it counted for | `approvals.counted_for`. Each new approval writes the column again for each approval of the request, because the ledger can move an earlier approval to another slot. It is null for an approval from before the column | Migration `0004` |
 | One pending job for each kind, request and payload kind. A job with no request counts the request as empty. A second `enqueue` with the same three values does nothing (`JobRepo.enqueue`, `repo.py:354`) | The partial unique index `uq_jobs_pending` on `(kind, coalesce(request_id, ''), coalesce(payload->>'kind', ''))`, for rows with no `done_at` | Migration `0001`, line 108 |
-| A worker that lost its lease cannot commit | `jobs.lease_generation` increases at each claim, and the commit checks it | Migration `0003`, `JobRepo.assert_lease` (`repo.py:367`) |
+| A worker that lost its lease cannot commit | `jobs.lease_generation` increases at each claim, and the commit checks it | Migration `0003`, `JobRepo.assert_lease` (`repo.py:380`) |
 | A requester is a person or a service | The check `ck_cr_requester_kind` | Migration `0001`, line 54 |
 | One delivery of the Git webhook is acted on once (#783) | The primary key `webhook_deliveries_pkey` on `(provider, delivery_id)`. `receive` inserts the row with `ON CONFLICT DO NOTHING` before it moves anything, in the same transaction: a second delivery with the same ID, even one sent at the same moment, waits for the first transaction and then finds the row, so it moves nothing. The check `ck_webhook_queued_request`: a delivery that moved a check names its request | Migration `0015` |
 | A hold is released with its reason, or not at all | The check `ck_resv_released`: `released_at` and `released_why` are both set or both null. `released_why` is the state the request moved to (`synced`, `rejected`, `cancelled`, `timeout`, `failed`, `superseded`, `sync_failed`) or `expired`. No code writes `observed` (docs/02's list): each reader stops counting a hold from its own watch, and the row stays active until the lifecycle releases it | Migration `0011` |
@@ -114,7 +122,7 @@ One row is one write to one namespace. The row is the only record of a request: 
 |---|---|---|
 | `request_id` | `req-YYYYMMDD-NNNN`: the day and a number for that day. The number is one past the day's highest, compared as a number, that this table, a bot branch `cmapi/<cluster>/<requestId>` in Git, or a PR from such a branch of the configuration repository (never a fork's) that the Git host created that day holds, under a transaction lock for the day (`RequestRepo.next_id`). Git counts because a database restore can lose requests whose branches remain (#797), and the PRs because the branch of a request that merged or ended unmerged is deleted while its PR, and a merged one's merge commit on main, still name it (#855) | `Pipeline.submit` (`core/pipeline.py`) |
 | `instance`, `cluster_id`, `namespace`, `env` | The instance name from `instance.yaml`, the cluster, the namespace, and the environment of that cluster | `Pipeline.submit` |
-| `plugin`, `action` | The plugin that planned the write (`namespaces` today), and the action: `create`, `update` (a PATCH, an expiry extension, or the revert of a change) or `delete` (a DELETE, or the revert of a create) | `Pipeline.submit` |
+| `plugin`, `action` | The plugin that planned the write (`namespaces`, `adoption`, and since story #23 `serviceaccounts`, `sa-grants`, `scc-grants` and `metadata`), and the action: `create`, `update` (a PATCH, an expiry extension, a PUT of a ServiceAccount's metadata, or the revert of a change), `delete` (a namespace's DELETE, or the revert of a create), `adopt`, `patch` (a PATCH of a ServiceAccount's metadata) or `remove` (a ServiceAccount or a grant leaves the folder; delivered as a change, never as a namespace's delete) | `Pipeline.submit` |
 | `status` | One of 15 states (`S` in `core/lifecycle.py`). See "The states" below | `RequestRepo.insert` and `RequestRepo.move`, from the table in `core/lifecycle.py` |
 | `reason` | A short code for the cause of a request: `expiration:extend` for an expiry extension, and `revert` for a revert request. Null for a plain write. The design has `expired` for the delete that the daily expiry check opens, and a rule of `approval-rules.yaml` reads it. The check is not built, and no code sets `expired` today | `Pipeline.submit` |
 | `justification` | The text that the requester wrote | `Pipeline.submit` |
@@ -203,7 +211,7 @@ One row is one unit of work. The worker claims a due row with `FOR UPDATE SKIP L
 
 ### `audit_events`
 
-One row is one action by one caller: `action` is for example `namespace.create`, `request.approve`, `request.reject`, `request.cancel`, `request.retry`, `request.revert`, `prune.confirm`, `auto-approval.pause`, `auto-approval.resume`, `quotas.export` or `serviceaccount.token`. `target` is the object (`<cluster>/<namespace>`, `<cluster>/<namespace>/<serviceAccount>` for a token, a request ID, `instance`, or `csv` for the export). Each write route calls `AuditRepo.record`, and so does the CSV export of the quota list, which is a read route. A token's row (#24) holds in `detail` the requested seconds, the granted `expiresAt`, the `audiences` and the token's `jti` as `credentialId`, never the token, and is committed before the token is returned. No route reads the rows yet.
+One row is one action by one caller: `action` is for example `namespace.create`, `request.approve`, `request.reject`, `request.cancel`, `request.retry`, `request.revert`, `prune.confirm`, `auto-approval.pause`, `auto-approval.resume`, `quotas.export` or `serviceaccount.token`, and since story #23 `serviceaccount.create`, `serviceaccount.delete`, `grant.create`, `grant.delete`, `scc-grant.create`, `scc-grant.delete`, `serviceaccount-metadata.patch` and `serviceaccount-metadata.update`. `target` is the object (`<cluster>/<namespace>`, `<cluster>/<namespace>/<serviceAccount>` for a token or a ServiceAccount, with the grant after it for a grant, a request ID, `instance`, or `csv` for the export). Each write route calls `AuditRepo.record`, and so does the CSV export of the quota list, which is a read route. A token's row (#24) holds in `detail` the requested seconds, the granted `expiresAt`, the `audiences` and the token's `jti` as `credentialId`, never the token, and is committed before the token is returned. No route reads the rows yet.
 
 ### `jwks_keys`, `admin_switches`
 
@@ -303,13 +311,53 @@ The owner's rule, 2026-11-13: "we can use postgress for cache as well if needed 
 | Shared state | Where it is | Expiry |
 |---|---|---|
 | The copy of the signing keys | `jwks_keys`, one row for each issuer, replaced at each good fetch | None. A newer fetch replaces the row |
-| The idempotency records | `change_requests.idempotency_key`, `idempotency_fingerprint` and `idempotency_sub` | 24 hours from the creation of the request, by the database's `now()`. The caller's lookup clears the caller's older key (`RequestRepo.by_idempotency`, `core/db/repo.py:147`, #142, #603). Another caller's expired key stays on its row, and never replays, until its own caller sends it again |
+| The idempotency records | `change_requests.idempotency_key`, `idempotency_fingerprint` and `idempotency_sub` | 24 hours from the creation of the request, by the database's `now()`. The caller's lookup clears the caller's older key (`RequestRepo.by_idempotency`, `core/db/repo.py:160`, #142, #603). Another caller's expired key stays on its row, and never replays, until its own caller sends it again |
 | The lock of a namespace | The index `uq_cr_open_namespace` | The request leaves the open states |
 | The work queue | `jobs`, claimed with a lease | `locked_until` |
 
 These caches are in the memory of each process, and are not shared: the signing keys for ten minutes (`cmapi/src/cmapi/core/auth.py:40`), the watch cache of each cluster, the directory lookups, and the rate limits (`cmapi/src/cmapi/core/ratelimit.py:4-5`, #689).
 
 **Decision, 2026-11-13: no new cache table and no cache library.** Nothing in the built code needs a general key-value cache that replicas share. When a feature needs one, the reference is the owner's `github.com/inkcasthq/kvpg` at commit `f654a121820f`: its contract v1 (rules S1 to S14), a logged table, expiry by the database's `now()`, and cleanup in batches. The choice between a small store of cmapi's own and a public Python library is open until then, with the checks in `OB1-PROMPT.md`. OB1 did not read kvpg for this decision, because the decision adds nothing.
+
+## ServiceAccounts and their grants (held in Git, not in the database)
+
+Story #23. A namespace's ServiceAccounts and the grants cmapi writes for them are objects of the namespace's folder in Git,
+`clusters/<cluster>/namespaces/<ns>/`; like the namespace itself, they are not rows of the database (docs/01, principle 3:
+"PostgreSQL holds history, not state"). Two files hold them, written only by the access plugins
+(`cmapi/src/cmapi/core/access.py:332`, `render`); a change of the namespace keeps both as Git holds them
+(`cmapi/src/cmapi/core/render/manifests.py`, `ACCESS_FILES`).
+
+| Object | File | Fields cmapi writes | Written by |
+|---|---|---|---|
+| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:197` (create), `change_metadata` (PATCH, PUT) |
+| RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:262`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:316`, `binding_doc` |
+| RoleBinding of an SCC grant | `rolebindings.yaml` | `metadata.name` `<sa>-scc-<scc>` (`cmapi/src/cmapi/core/access.py:268`); `roleRef` the ClusterRole `system:openshift:scc:<scc>` (`cmapi/src/cmapi/core/access.py:38`); the one ServiceAccount subject | `binding_doc` |
+
+Never written: a ClusterRoleBinding (a ClusterRole grant is a RoleBinding in the ServiceAccount's namespace; the owner,
+2026-12-02, decision 17), a subject other than the ServiceAccount of the path (the request bodies have no subject field), an
+SCC or its `users` and `groups`, a Role. The token issuer's binding is the namespace's own file, `token-issuer-rolebinding.yaml`.
+
+**The rules**, decided at plan time (`cmapi/src/cmapi/core/access_plan.py`, `create_grant`, `create_scc_grant`; the decisions
+and their sources: `docs/reviews/2026-12-02-sa/README.md`):
+
+| Rule | Value | Where it is set | Refusal |
+|---|---|---|---|
+| ClusterRole allowlist | `view`, `edit`, `admin` by default (`cmapi/src/cmapi/core/access.py:42`; `admin` by the owner's decision of 2026-12-02); per environment in `access.yaml` | `access.yaml` `clusterRoles`, `environments.<env>.clusterRoles` | 422 `policy-violation`, `not_allowlisted`, naming the allowed ones |
+| A Role of the namespace | Any Role that exists there | — | `role_not_found` |
+| Rules of the role, read live | Refused: RBAC writes, escalate, bind, impersonating a user or a group, SCC use (`cmapi/src/cmapi/core/access.py:161`, `unsafe_rules`); the allowlisted ClusterRole `admin` passes its RBAC writes alone; `cluster-admin` is never on the default list | The cluster | `role_unsafe` |
+| SCC allowlist | `nonroot-v2`, `anyuid` by default (`cmapi/src/cmapi/core/access.py:47`); a site may narrow prod, as `environments.prod.sccs: [nonroot-v2]` | `access.yaml` `sccs` | `not_allowlisted`; `scc_role_unusable` when `system:openshift:scc:<scc>` is missing or grants more than `use` (`cmapi/src/cmapi/core/access.py:212`) |
+| Subject | The ServiceAccount of the path, in the path's namespace, managed by cmapi | The route | 422 `validation-failed` (a body with a subject), 404 `object-not-found` (another ServiceAccount) |
+| Approvals | The environment's rule for the action (`create`; a removal is `remove`, counted as a change), plus one approver-platform for `scc == "anyuid"` and for `"admin" in clusterRoles`, each `action != "remove"` | `approval-rules.yaml` | — |
+
+**What the database holds about them.** Each write is a row of `change_requests` with `plugin` `serviceaccounts`, `sa-grants`,
+`scc-grants` or `metadata` and `action` `create`, `remove`, `patch` or `update`, its plan (the files) in `plan`, and its facts
+(`serviceAccount`, `clusterRoles`, `roleKind`, `scc`) in `plan.facts`; its lifecycle in `request_events`; its decisions in
+`approvals`; and the caller's write in `audit_events` (`serviceaccount.create`, `serviceaccount.delete`, `grant.create`,
+`grant.delete`, `scc-grant.create`, `scc-grant.delete`, `serviceaccount-metadata.patch`, `serviceaccount-metadata.update`,
+target `<cluster>/<namespace>/<serviceaccount>` and the grant). **It does not hold** the ServiceAccounts or the RoleBindings
+themselves, the allowlists (configuration), or any token: a read is live, from the cluster and from Git, and only for a
+namespace that cmapi manages (its folder in Git); another namespace's ServiceAccounts are 404 through these routes, though the
+reader could list them (the review of #901).
 
 ## Diagram sources
 
@@ -320,7 +368,7 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0015` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0017`. Tables: 20.
+Migration head: `0018`. Tables: 22.
 
 ### `admin_switches`
 
@@ -550,6 +598,22 @@ Migration head: `0017`. Tables: 20.
 | `uq_cr_idempotency_caller` | Unique index | `btree (idempotency_sub, idempotency_key) WHERE (idempotency_key IS NOT NULL)` |
 | `uq_cr_open_namespace` | Unique index | `btree (cluster_id, namespace) WHERE ((status)::text = ANY ((ARRAY['pending_approval'::character varying, 'approved'::character varying, 'pr_open'::character varying, 'applied'::character varying, 'merge_failed'::character varying, 'merged'::character varying, 'awaiting_prune'::character varying, 'sync_failed'::character varying])::text[]))` |
 
+### `component_samples`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `component` | varchar(20) | no |  |
+| `pod` | varchar(253) | no |  |
+| `sampled_at` | timestamptz | no |  |
+| `figures` | jsonb | no |  |
+| `previous_at` | timestamptz | yes |  |
+| `previous` | jsonb | yes |  |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_sample_previous` | Check | `CHECK (((previous_at IS NULL) = (previous IS NULL)))` |
+| `component_samples_pkey` | Primary key | `PRIMARY KEY (component, pod)` |
+
 ### `expiration_notices`
 
 | Column | Type | Null | Default |
@@ -605,6 +669,26 @@ Migration head: `0017`. Tables: 20.
 | Constraint or index | Kind | Definition |
 |---|---|---|
 | `jwks_keys_pkey` | Primary key | `PRIMARY KEY (issuer)` |
+
+### `kpi_exports`
+
+| Column | Type | Null | Default |
+|---|---|---|---|
+| `month` | date | no |  |
+| `kpi_id` | varchar(40) | no |  |
+| `scope` | varchar(10) | no |  |
+| `scope_value` | varchar(100) | no |  |
+| `value` | double precision | yes |  |
+| `unit` | varchar(10) | no |  |
+| `samples` | integer | no |  |
+| `exported_at` | timestamptz | no | `now()` |
+
+| Constraint or index | Kind | Definition |
+|---|---|---|
+| `ck_kpi_export_samples` | Check | `CHECK ((samples >= 0))` |
+| `ck_kpi_export_scope` | Check | `CHECK (((scope)::text = ANY ((ARRAY['instance'::character varying, 'cluster'::character varying, 'team'::character varying])::text[])))` |
+| `ck_kpi_export_scope_value` | Check | `CHECK ((((scope)::text = 'instance'::text) = ((scope_value)::text = ''::text)))` |
+| `kpi_exports_pkey` | Primary key | `PRIMARY KEY (month, kpi_id, scope, scope_value)` |
 
 ### `namespace_verdicts`
 

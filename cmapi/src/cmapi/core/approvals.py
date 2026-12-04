@@ -323,8 +323,13 @@ class ApprovalRules:
             return False
         if "keyClasses" in m and not set(f.get("keyClasses", [])) <= set(m["keyClasses"]):
             return False
-        if "clusterRoles" in m and not set(f.get("clusterRoles", [])) <= set(m["clusterRoles"]):
-            return False
+        if "clusterRoles" in m:
+            # Fail closed (#257, story #23): a policy that limits the roles covers only a request that names the cluster roles
+            # it grants, each of them listed. A missing or empty fact is no role, never "every role": a Role grant, an SCC
+            # grant or any other request falls back to the rules.
+            roles = f.get("clusterRoles")
+            if not isinstance(roles, list) or not roles or not set(roles) <= set(m["clusterRoles"]):
+                return False
         clients = (p.get("requester") or {}).get("clients")
         if clients and f.get("requesterClient") not in clients:
             return False

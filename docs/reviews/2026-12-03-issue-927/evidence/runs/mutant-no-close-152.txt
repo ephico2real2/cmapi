@@ -1,0 +1,89 @@
+== mutant-no-close-152: test=test-mutant contract=/Users/olasumbo/gitRepos/workbench/cmapi/build-927/openapi-152.json (131 operations) mutant=no-close
+== start 2026-12-04T00:57:05Z load { 9.73 9.91 10.51 } head dc2fc7d1
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  FAIL Swagger UI renders the operations, with no CSP violation: Swagger UI lists each tag of the contract
++ actual - expected
+
+  [
+    'admin',
+-   'adoption',
+-   'capacity',
+-   'copies',
+-   'core',
+-   'directory',
+-   'expiration',
+-   'identity_read',
+-   'metadata',
+-   'namespaces',
+-   'operations',
+-   'policies',
+-   'quotas',
+-   'rbac_read',
+-   'requests',
+-   'sa-grants',
+-   'sa-tokens',
+-   'scc-grants',
+-   'serviceaccounts',
+-   'sync',
+-   'tiers'
+  ]
+
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: Swagger UI lists each tag of the contract
++ actual - expected
+
+  [
+    'admin',
+-   'adoption',
+-   'capacity',
+-   'copies',
+-   'core',
+-   'directory',
+-   'expiration',
+-   'identity_read',
+-   'metadata',
+-   'namespaces',
+-   'operations',
+-   'policies',
+-   'quotas',
+-   'rbac_read',
+-   'requests',
+-   'sa-grants',
+-   'sa-tokens',
+-   'scc-grants',
+-   'serviceaccounts',
+-   'sync',
+-   'tiers'
+  ]
+
+  FAIL Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: Swagger UI lists each tag of the contract
++ actual - expected
+
+  [
+    'admin',
+    'adoption',
+-   'capacity',
+-   'copies',
+-   'core',
+-   'directory',
+-   'expiration',
+-   'identity_read',
+-   'metadata',
+-   'namespaces',
+-   'operations',
+-   'policies',
+-   'quotas',
+-   'rbac_read',
+-   'requests',
+-   'sa-grants',
+-   'sa-tokens',
+-   'scc-grants',
+-   'serviceaccounts',
+-   'sync',
+-   'tiers'
+  ]
+
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.1 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 3
+== exit 1 after 25 s; end 2026-12-04T00:57:30Z load { 11.50 10.30 10.64 }

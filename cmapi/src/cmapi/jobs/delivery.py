@@ -41,8 +41,11 @@ PR_RETARGETED = "pr_retargeted"
 def spec_from(d: dict[str, Any]) -> NamespaceSpec:
     d = dict(d)
     d["expires_at"] = date.fromisoformat(d["expires_at"]) if d.get("expires_at") else None
-    d["grants"] = [tuple(x) for x in d.get("grants", [])]
-    d["scc_grants"] = [tuple(x) for x in d.get("scc_grants", [])]
+    # A spec stored before story #23 lists the folder's ServiceAccounts and grants. The renderer keeps those files as Git
+    # holds them now (core/access.py), so the lists are not read; a plan whose folder held such a file renders other text,
+    # and the hash check of `rendered` refuses it rather than write a stale grant.
+    for legacy in ("service_accounts", "grants", "scc_grants"):
+        d.pop(legacy, None)
     return NamespaceSpec(**d)
 
 

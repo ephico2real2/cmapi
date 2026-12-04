@@ -1,0 +1,717 @@
+--- a/cmapi-portal-ui/src/api/schema.generated.ts
++++ b/cmapi-portal-ui/src/api/schema.generated.ts
+@@ -2635,7 +2635,7 @@
+         CreatedNamespace: {
+             /**
+              * Approval
+-             * @description `auto:<policy>` when a policy approved it, else `people`
++             * @description `auto:<policy>` when a policy approved it, `none-required` when its rule asks for no approval, else `people`
+              * @example auto:baseline-dev
+              */
+             approval: string;
+@@ -4289,7 +4289,7 @@
+         NamespacesReport: {
+             /**
+              * Byapproval
+-             * @description The same, per approval: each policy, and `people`
++             * @description The same, per approval: each policy, `none-required`, and `people`
+              * @example {
+              *       "auto:baseline-dev": 9,
+              *       "people": 3
+@@ -7572,7 +7572,7 @@
+                      *           "name": "Change failure rate",
+                      *           "result": "on-target",
+                      *           "samples": 1,
+-                     *           "source": "database: failed, sync_failed or reverted requests over merged requests, merged in the window",
++                     *           "source": "database: failed, sync_failed or reverted requests over merges in the window, counting pre-merge failures when they finished",
+                      *           "target": "under 5%",
+                      *           "targetStatus": "proposed",
+                      *           "threshold": {
+--- a/cmapi/contract/openapi.json
++++ b/cmapi/contract/openapi.json
+@@ -2652,7 +2652,7 @@
+         "additionalProperties": false,
+         "properties": {
+           "approval": {
+-            "description": "`auto:<policy>` when a policy approved it, else `people`",
++            "description": "`auto:<policy>` when a policy approved it, `none-required` when its rule asks for no approval, else `people`",
+             "examples": [
+               "auto:baseline-dev"
+             ],
+@@ -6313,7 +6313,7 @@
+             "additionalProperties": {
+               "type": "integer"
+             },
+-            "description": "The same, per approval: each policy, and `people`",
++            "description": "The same, per approval: each policy, `none-required`, and `people`",
+             "examples": [
+               {
+                 "auto:baseline-dev": 9,
+@@ -12532,7 +12532,7 @@
+                       "name": "Change failure rate",
+                       "result": "on-target",
+                       "samples": 1,
+-                      "source": "database: failed, sync_failed or reverted requests over merged requests, merged in the window",
++                      "source": "database: failed, sync_failed or reverted requests over merges in the window, counting pre-merge failures when they finished",
+                       "target": "under 5%",
+                       "targetStatus": "proposed",
+                       "threshold": {
+--- a/cmapi/src/cmapi/contract/samples.json
++++ b/cmapi/src/cmapi/contract/samples.json
+@@ -583,7 +583,7 @@
+               "name": "Change failure rate",
+               "result": "on-target",
+               "samples": 1,
+-              "source": "database: failed, sync_failed or reverted requests over merged requests, merged in the window",
++              "source": "database: failed, sync_failed or reverted requests over merges in the window, counting pre-merge failures when they finished",
+               "target": "under 5%",
+               "targetStatus": "proposed",
+               "threshold": {
+--- a/cmapi/src/cmapi/core/component_samples.py
++++ b/cmapi/src/cmapi/core/component_samples.py
+@@ -8,8 +8,9 @@
+ loop): the new sample, and the one before it. A rate is the change of a cumulative cgroup counter between the two samples,
+ divided by the seconds between them, as Prometheus's rate() is "the per-second average rate of increase of the time series in
+ the range vector" (https://prometheus.io/docs/prometheus/latest/querying/functions/, read 2026-12-02). A counter that went
+-down was reset (a container restart starts a new cgroup); like rate(), which says "Breaks in monotonicity (such as counter
+-resets due to target restarts) are automatically adjusted for", the pair gives no rate then, and the next pair does.
++down was reset (a container restart starts a new cgroup). rate() adjusts for a reset and extrapolates over its range; with
++two samples cmapi has nothing to adjust with, so a pair with a counter that went down gives no rate at all (its counters
++are of two cgroups), and the next pair does.
+ 
+ A row older than STALE_SECONDS is a process that stopped: it is not shown. A row older than PRUNE_AFTER is deleted by the
+ next writer, so a pod that is gone leaves no row behind.
+@@ -52,6 +53,9 @@
+     session.execute(delete(ComponentSampleRow).where(ComponentSampleRow.sampled_at < at - PRUNE_AFTER))
+ 
+ 
++CPU_COUNTERS = ("cpuUsageSeconds", "cpuPeriods", "cpuThrottledPeriods", "cpuThrottledSeconds")   # cumulative, of cpu.stat
++
++
+ def _delta(now: Mapping[str, Any], before: Mapping[str, Any] | None, key: str) -> float | None:
+     """The increase of a cumulative figure between two samples; None when either lacks it or it went down (a reset)."""
+     if before is None or now.get(key) is None or before.get(key) is None:
+@@ -63,10 +67,13 @@
+ def view(component: str, pod: str, figures: Mapping[str, Any], at: datetime, previous: Mapping[str, Any] | None,
+          previous_at: datetime | None) -> dict[str, Any]:
+     """One component of the answer: the figures of the newest sample, and the CPU rate and throttled share since the one
+-    before it. Each rate is None when there is no earlier sample, the seconds between are 0, or a counter was reset."""
++    before it. Both rates are None when there is no earlier sample, the seconds between are not above 0, or any CPU counter
++    went down: the container restarted between the two, so no counter of the pair measures one cgroup."""
+     seconds = (at - previous_at).total_seconds() if previous is not None and previous_at is not None else None
+     cores = throttled = None
+-    if seconds and seconds > 0:
++    reset = previous is not None and any(figures.get(k) is not None and previous.get(k) is not None
++                                         and figures[k] < previous[k] for k in CPU_COUNTERS)
++    if seconds and seconds > 0 and not reset:
+         used = _delta(figures, previous, "cpuUsageSeconds")
+         cores = used / seconds if used is not None else None
+         periods = _delta(figures, previous, "cpuPeriods")
+@@ -95,13 +102,18 @@
+         out.append(view(own[0], own[1], own[2], now, None, None))
+     out.sort(key=lambda v: (COMPONENTS.index(v["component"]) if v["component"] in COMPONENTS else len(COMPONENTS),
+                             v["component"], v["pod"]))
+-    seen = {v["component"] for v in out}
+-    absent = [{"component": c, "reason": NOT_DEPLOYED.get(c) or f"no {c} process has sampled itself in the last "
+-                                                                f"{STALE_SECONDS} seconds"}
+-              for c in COMPONENTS if c not in seen]
+-    return out, absent
++    return out, absent_components(out)
+ 
+ 
++def absent_components(present: Iterable[Mapping[str, Any]], unread: str | None = None) -> list[dict[str, str]]:
++    """Each component of COMPONENTS that no process of `present` reports, with why. `unread` is why the samples could not be
++    read at all: then no process is known to have stopped."""
++    seen = {v["component"] for v in present}
++    return [{"component": c, "reason": NOT_DEPLOYED.get(c) or unread or f"no {c} process has sampled itself in the last "
++                                                                          f"{STALE_SECONDS} seconds"}
++            for c in COMPONENTS if c not in seen]
++
++
+ def highest(values: Iterable[float | None]) -> float | None:
+     measured = [v for v in values if v is not None]
+     return max(measured) if measured else None
+--- a/cmapi/src/cmapi/core/db/__init__.py
++++ b/cmapi/src/cmapi/core/db/__init__.py
+@@ -84,7 +84,7 @@
+             return str(exc)
+ 
+ 
+-REQUIRED_REVISION = "0015"    # the Git webhook records its deliveries in 0015's webhook_deliveries (#783); 0014: decisions (#780)
++REQUIRED_REVISION = "0016"    # GET /admin/kpi and kpi_export use 0016's component_samples and kpi_exports (#147, #27); 0015: #783
+ 
+ 
+ FUTURE_REVISION = re.compile(r"([0-9]{4})(?:_[a-z0-9_]+)?")   # the repository's convention: four digits, counting up
+--- a/cmapi/src/cmapi/core/db/repo.py
++++ b/cmapi/src/cmapi/core/db/repo.py
+@@ -108,12 +108,10 @@
+                                                              ApprovalRow.decision == "approve")
+                                    .order_by(ApprovalRow.id)))
+ 
+-    def list(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
+-             requested_by: str | None = None, envs: Iterable[str] | None = None, open_: bool | None = None,
+-             request_ids: Iterable[str] | None = None, limit: int = 5000) -> list[ChangeRequestRow]:
+-        q = select(ChangeRequestRow)
+-        if request_ids is not None:
+-            q = q.where(ChangeRequestRow.request_id.in_(list(request_ids)))
++    def _filtered(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
++                  requested_by: str | None = None, envs: Iterable[str] | None = None, open_: bool | None = None):
++        """The requests that the filters keep, without the plan: it holds every rendered file, loaded only for a page's rows."""
++        q = select(ChangeRequestRow).options(defer(ChangeRequestRow.plan))
+         if open_ is not None:           # open: a state that still holds the namespace's lock (OPEN_STATES); closed: every other state
+             q = q.where(ChangeRequestRow.status.in_(OPEN_STATES) if open_ else ChangeRequestRow.status.not_in(OPEN_STATES))
+         if status:
+@@ -126,18 +124,20 @@
+             q = q.where(ChangeRequestRow.requester_username == requested_by)
+         if envs is not None:
+             q = q.where(ChangeRequestRow.env.in_(list(envs)))
+-        # the plan holds every rendered file: load it only for the rows a page actually shows
+-        return list(self.s.scalars(q.options(defer(ChangeRequestRow.plan)).order_by(ChangeRequestRow.created_at.desc()).limit(limit)))
++        return q
+ 
+-    def decisions_since(self, since: datetime) -> dict[str, datetime]:
+-        """Each request whose approval decision was made at or after `since`, with its time: people's approval (the `approved`
+-        event, written once when :approve meets the count), a policy's at the submit (`plan_auto_approved`), or a rejection.
+-        A :retry that moves a failed request to approved again writes `retry`, not a decision (#304)."""
+-        q = (select(RequestEventRow.request_id, func.min(RequestEventRow.at))
+-             .where(RequestEventRow.event.in_(DECISION_EVENTS), RequestEventRow.at >= since)
+-             .group_by(RequestEventRow.request_id))
+-        return dict(self.s.execute(q).all())
++    def list(self, *, limit: int = 5000, **filters: Any) -> list[ChangeRequestRow]:
++        return list(self.s.scalars(self._filtered(**filters).order_by(ChangeRequestRow.created_at.desc()).limit(limit)))
+ 
++    def decisions_since(self, since: datetime, *, limit: int = 5000, **filters: Any) -> list[tuple[ChangeRequestRow, datetime]]:
++        """The requests of the filters whose approval was decided at or after `since`, each with that time, the newest decision
++        first: people's approval (the `approved` event), a policy's at the submit (`plan_auto_approved`) or a rejection; a
++        :retry writes `retry`, not a decision (#304). The filters and the order come before `limit`, in one statement."""
++        at = func.min(RequestEventRow.at)
++        q = (self._filtered(**filters).add_columns(at).join(RequestEventRow, RequestEventRow.request_id == ChangeRequestRow.request_id)
++             .where(RequestEventRow.event.in_(DECISION_EVENTS), RequestEventRow.at >= since).group_by(ChangeRequestRow.request_id))
++        return [(row, decided) for row, decided in self.s.execute(q.order_by(at.desc(), ChangeRequestRow.request_id).limit(limit))]
++
+     def open_for(self, cluster_id: str, namespace: str) -> ChangeRequestRow | None:
+         return self.s.scalars(select(ChangeRequestRow).where(ChangeRequestRow.cluster_id == cluster_id,
+                                                             ChangeRequestRow.namespace == namespace,
+--- a/cmapi/src/cmapi/core/kpi_export.py
++++ b/cmapi/src/cmapi/core/kpi_export.py
+@@ -14,6 +14,7 @@
+ from __future__ import annotations
+ 
+ from datetime import date, datetime, time, timedelta, timezone
++from statistics import median
+ from typing import Any, Iterable
+ 
+ from sqlalchemy import func, or_, select
+@@ -24,6 +25,10 @@
+ from cmapi.core.kpi_catalog import BY_ID
+ from cmapi.core.reports import quota_efficiency
+ 
++# The rows of one INSERT. A statement takes at most 65,535 parameters ("query parameters | 65,535",
++# https://www.postgresql.org/docs/16/limits.html, read 2026-12-02) and a row has seven, so a month with many teams is written
++# in several statements of the job's one transaction.
++BATCH = 1000
+ EXPORTED = ("lead-time-auto-p90", "lead-time-approved-p90", "approval-turnaround-p50", "approval-turnaround-p90",
+             "auto-approval-rate", "self-service-rate", "change-failure-rate", "quota-efficiency")
+ 
+@@ -41,9 +46,12 @@
+ 
+ 
+ def scopes(session: Any, since: datetime, until: datetime) -> tuple[list[str], list[str]]:
+-    """The clusters and teams that a request of the month names: submitted before its end and not finished before its start."""
++    """The clusters and teams that a request of the month names: submitted before its end and not finished before its start,
++    or merged in it. A request that failed before the month and was retried keeps that `finished_at` until it ends again, so
++    its merge of the month would count for the instance and for no cluster or team."""
+     alive = (ChangeRequestRow.created_at < until) & or_(ChangeRequestRow.finished_at.is_(None),
+-                                                        ChangeRequestRow.finished_at >= since)
++                                                        ChangeRequestRow.finished_at >= since,
++                                                        (ChangeRequestRow.merged_at >= since) & (ChangeRequestRow.merged_at < until))
+     clusters = sorted(session.scalars(select(ChangeRequestRow.cluster_id).where(alive).distinct()))
+     teams = sorted(t for t in session.scalars(select(ChangeRequestRow.team).where(alive, ChangeRequestRow.team.is_not(None))
+                                               .distinct()) if t)
+@@ -73,10 +81,14 @@
+     unit = BY_ID["quota-efficiency"].unit
+     out.append({"month": month, "kpi_id": "quota-efficiency", "scope": "instance", "scope_value": "",
+                 "value": efficiency.median, "unit": unit, "samples": len(efficiency.measured)})
+-    for cid in sorted({r["clusterId"] for r in efficiency.rows}):
+-        per = quota_efficiency(session, environment_of, served, cluster_id=cid, **within)
++    by_cluster: dict[str, list[float]] = {}                # from the rows read once: a cluster with no measured namespace is null
++    for row in efficiency.rows:
++        values = by_cluster.setdefault(row["clusterId"], [])
++        if row["efficiency"] is not None:
++            values.append(row["efficiency"])
++    for cid, values in sorted(by_cluster.items()):
+         out.append({"month": month, "kpi_id": "quota-efficiency", "scope": "cluster", "scope_value": cid,
+-                    "value": per.median, "unit": unit, "samples": len(per.measured)})
++                    "value": median(values) if values else None, "unit": unit, "samples": len(values)})
+     return out
+ 
+ 
+@@ -86,8 +98,11 @@
+ 
+ def store(session: Any, rows: list[dict[str, Any]]) -> int:
+     """Inserts the rows; a row that an earlier run wrote stays as it is. Returns how many were written."""
+-    if not rows:
+-        return 0
+-    result = session.execute(insert(KpiExportRow).values(rows).on_conflict_do_nothing(
+-        index_elements=[KpiExportRow.month, KpiExportRow.kpi_id, KpiExportRow.scope, KpiExportRow.scope_value]))
+-    return result.rowcount or 0
++    written = 0
++    for start in range(0, len(rows), BATCH):
++        # RETURNING counts the rows written: "Only rows that were successfully inserted or updated will be returned"
++        # (https://www.postgresql.org/docs/16/sql-insert.html, read 2026-12-02). An INSERT's rowcount is -1 here.
++        stmt = insert(KpiExportRow).values(rows[start:start + BATCH]).on_conflict_do_nothing(
++            index_elements=[KpiExportRow.month, KpiExportRow.kpi_id, KpiExportRow.scope, KpiExportRow.scope_value])
++        written += len(session.execute(stmt.returning(KpiExportRow.kpi_id)).all())
++    return written
+--- a/cmapi/src/cmapi/core/kpi.py
++++ b/cmapi/src/cmapi/core/kpi.py
+@@ -17,7 +17,7 @@
+ from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
+ from sqlalchemy import text
+ 
+-from cmapi.core.component_samples import components, highest, pod_name, view
++from cmapi.core.component_samples import absent_components, components, highest, pod_name, view
+ from cmapi.core.kpi_catalog import CATALOG, WINDOW_DAYS, row as kpi_row
+ from cmapi.core.naming import reserved
+ from cmapi.core.observability import log
+@@ -228,8 +228,9 @@
+         return int(one(f"SELECT count(*) FROM change_requests WHERE {where}") or 0)
+ 
+     def ratio(numerator: str, denominator: str) -> tuple[float | None, int]:
++        # Each part is counted as it is written: a change failure need not be one of the window's merges.
+         bottom = count(denominator)
+-        return ((count(f"({denominator}) AND ({numerator})") / bottom) if bottom else None), bottom
++        return ((count(numerator) / bottom) if bottom else None), bottom
+ 
+     def percentile(p: float, expression: str, where: str) -> tuple[float | None, int]:
+         n = count(where)
+@@ -244,25 +245,28 @@
+                   "AND a.counted_for IS NULL)")
+     without_platform = ("NOT EXISTS (SELECT 1 FROM approvals a WHERE a.request_id = change_requests.request_id "
+                         "AND a.counted_for = :platform)")
++    matched = f"(({AUTO}) OR requirement->>'autoFallback' IS NOT NULL) AND {within('created_at')}"
++    # A failure counts at its merge, as before, or when it finished if it never merged: `failed` is always before a merge, and
++    # so is a `sync_failed` of an apply before the merge (core/lifecycle.py, #286). docs/17: "go wrong after approval".
++    failed = f"status IN ('failed', 'sync_failed', 'reverted') AND {within('coalesce(merged_at, finished_at)')}"
+     values = {
+         "lead-time-auto-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND {AUTO}"),
+                                "database: submit to synced, requests that a policy approved, synced in the window"),
+-        "lead-time-approved-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND NOT coalesce({AUTO}, false)"),
++        "lead-time-approved-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND requirement->>'auto' IS NULL"),
+                                    "database: submit to synced, requests that people approved, synced in the window"),
+         "approval-turnaround-p50": (*percentile(0.5, SUBMIT_TO_DECIDED, decided_by_people),
+                                     "database: submit to people's approval, approved in the window"),
+         "approval-turnaround-p90": (*percentile(0.9, SUBMIT_TO_DECIDED, decided_by_people),
+                                     "database: submit to people's approval, approved in the window"),
+-        "auto-approval-rate": (*ratio(AUTO, f"(({AUTO}) OR requirement->>'autoFallback' IS NOT NULL) AND {within('created_at')}"),
++        "auto-approval-rate": (*ratio(f"({AUTO}) AND {within('created_at')}", matched),
+                                "database: requests that a policy approved over requests that matched a policy, submitted "
+                                "in the window"),
+-        "self-service-rate": (*ratio(without_platform, f"{synced} AND {slot_known}"),
++        "self-service-rate": (*ratio(f"{synced} AND {slot_known} AND {without_platform}", f"{synced} AND {slot_known}"),
+                               f"database: synced requests with no approval that counted for {platform_group}, over synced "
+                               "requests, synced in the window"),
+-        "change-failure-rate": (*ratio("status IN ('failed', 'sync_failed', 'reverted')",
+-                                       f"merged_at IS NOT NULL AND {within('merged_at')}"),
+-                                "database: failed, sync_failed or reverted requests over merged requests, merged in the "
+-                                "window"),
++        "change-failure-rate": (*ratio(failed, f"merged_at IS NOT NULL AND {within('merged_at')}"),
++                                "database: failed, sync_failed or reverted requests over merges in the window, counting "
++                                "pre-merge failures when they finished"),
+     }
+     return [kpi_row(kpi_id, value, source, samples=n) for kpi_id, (value, n, source) in values.items()]
+ 
+@@ -302,7 +306,8 @@
+         log.warning("kpi_database_unavailable", error=str(exc)[:200])
+         rows.clear()
+         unread = "the database did not answer"
+-        comps, absent = [_own_now()], []
++        comps = [_own_now()]
++        absent = absent_components(comps, unread)
+     coverage, counted = managed_coverage(ctx.registry, ctx.pipeline.reserved)
+     rows["managed-coverage"] = kpi_row(
+         "managed-coverage", coverage, "watch caches: managed namespaces over managed and unmanaged ones (cmapi_namespaces)",
+--- a/cmapi/src/cmapi/core/reports.py
++++ b/cmapi/src/cmapi/core/reports.py
+@@ -60,7 +60,7 @@
+     for rid, cid, ns, env, team, tier, by, requirement, created, finished in session.execute(q):
+         auto = (requirement or {}).get("auto")
+         out.append({"requestId": rid, "clusterId": cid, "namespace": ns, "environment": env, "team": team, "tier": tier,
+-                    "requestedBy": by, "approval": auto if isinstance(auto, str) and auto.startswith("auto:") else "people",
++                    "requestedBy": by, "approval": auto or "people",        # auto:<policy> or none-required (core/approvals.py)
+                     "submittedAt": created, "createdAt": finished,
+                     "leadTimeSeconds": (finished - created).total_seconds()})
+     return out
+--- a/cmapi/src/cmapi/plugins/reports/router.py
++++ b/cmapi/src/cmapi/plugins/reports/router.py
+@@ -61,7 +61,8 @@
+     team: str | None = Field(description="The team the request named", examples=["payments"])
+     tier: str | None = Field(description="The tier it was created with", examples=["small"])
+     requested_by: str = Field(description="The username that asked", examples=["ola"])
+-    approval: str = Field(description="`auto:<policy>` when a policy approved it, else `people`", examples=["auto:baseline-dev"])
++    approval: str = Field(description="`auto:<policy>` when a policy approved it, `none-required` when its rule asks for no "
++                                      "approval, else `people`", examples=["auto:baseline-dev"])
+     submitted_at: datetime = Field(description="When the request was submitted", examples=["2026-11-05T10:00:00Z"])
+     created_at: datetime = Field(description="When the request reached `synced`: the namespace exists from then",
+                                  examples=["2026-11-05T10:04:12Z"])
+@@ -77,7 +78,7 @@
+     by_environment: dict[str, int] = Field(description="The same, per environment", examples=[{"dev": 9, "rnd": 3}])
+     by_team: dict[str, int] = Field(description="The same, per team; `\"\"` for a request with no team",
+                                     examples=[{"payments": 7, "ledger": 5}])
+-    by_approval: dict[str, int] = Field(description="The same, per approval: each policy, and `people`",
++    by_approval: dict[str, int] = Field(description="The same, per approval: each policy, `none-required`, and `people`",
+                                         examples=[{"auto:baseline-dev": 9, "people": 3}])
+     items: list[CreatedNamespace] = Field(description="One page of the namespaces, newest first")
+     page: PageInfo = Field(description="Paging")
+@@ -228,9 +229,11 @@
+     design's D1, with adoption.yaml's exclusions and the folders of Git), read from the cluster's watch cache rather than a
+     list call per cluster. A cluster whose namespaces are not listed is reported with `measured` false and why, never as a
+     cluster with no namespace."""
+-    if cluster_id is not None:
+-        c.registry.get(cluster_id)                           # 404 cluster-not-found
+-    rows = unmanaged_namespaces(c, _envs(c, who))
++    envs = _envs(c, who)
++    # A cluster outside the caller's environments answers as an unknown one does, as the capacity routes do (docs/14).
++    if cluster_id is not None and c.registry.get(cluster_id).environment not in envs:        # get: 404 cluster-not-found
++        raise Problem(404, "cluster-not-found", f"Unknown cluster {cluster_id}")
++    rows = unmanaged_namespaces(c, envs)
+     return {"clusters": [r for r in rows if cluster_id is None or r["clusterId"] == cluster_id]}
+ 
+ 
+@@ -274,7 +277,7 @@
+     wanted: date | None = None
+     if month is not None:
+         m = MONTH.fullmatch(month)
+-        if m is None:
++        if m is None or int(m[1]) == 0:                      # date() has no year 0
+             raise Problem.unprocessable("validation-failed", f"month is YYYY-MM, not {month!r}")
+         wanted = date(int(m[1]), int(m[2]), 1)
+     with c.db.session() as s:
+--- a/cmapi/src/cmapi/routers/requests.py
++++ b/cmapi/src/cmapi/routers/requests.py
+@@ -81,8 +81,8 @@
+     with c.db.session() as s:
+         repo = RequestRepo(s)
+         envs, wanted, ledgers = _visible_envs(c, who), status, None
+-        if decided_since is not None:
+-            decided = repo.decisions_since(since)
++        filters = dict(cluster_id=cluster_id, requested_by=requested_by, open_=None if state is None else state == "open")
++        found = None if decided_since is None else repo.decisions_since(since, status=status, envs=envs, **filters)   # newest decision first
+         if approver == "me":
+             # :approve's checks of the caller alone (decider_refusal) decide whole environments before anything is read, and
+             # the query keeps only the pending requests there, so the 5000-row window holds candidates only (#851).
+@@ -92,8 +92,8 @@
+             if status and status != S.PENDING_APPROVAL.value:
+                 envs = set()                # only a pending request can be approved, so another status lists none
+             wanted = S.PENDING_APPROVAL.value
+-        rows = repo.list(status=wanted, cluster_id=cluster_id, requested_by=requested_by, envs=envs,
+-                         open_=None if state is None else state == "open", request_ids=None if decided is None else decided)
++        rows = repo.list(status=wanted, envs=envs, **filters) if found is None else [r for r, _ in found]
++        decided = None if found is None else {r.request_id: at for r, at in found}
+         if q:
+             t = q.lower()
+             rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]
+--- a/cmapi/src/cmapi/settings.py
++++ b/cmapi/src/cmapi/settings.py
+@@ -73,8 +73,10 @@
+     worker_poll_seconds: float = 2.0
+     # How often each api and worker process writes its own cgroup sample for GET /api/v1/admin/kpi (#147, #311;
+     # core/component_samples.py). 0 turns the sampler off: the KPIs tab then shows the answering process only, with no rate.
+-    component_sample_seconds: float = Field(default=30.0, ge=0, description="Seconds between this process's cgroup samples; "
+-                                            "0 turns them off")
++    # At most 30 (SAMPLE_SECONDS): a reader takes a process with no sample in 90 seconds (STALE_SECONDS) as stopped, so a
++    # process that samples less often would be shown as absent between its samples.
++    component_sample_seconds: float = Field(default=30.0, ge=0, le=30, description="Seconds between this process's cgroup "
++                                            "samples, at most 30; 0 turns them off")
+     worker_id: str = Field(default="", description="Pod name; defaults to the hostname")
+ 
+     # The validator's slots (#708; core/validate, ValidatorSlots): one kyverno apply peaked at 151 to 158 MiB RSS and used
+--- a/cmapi/tests/service/test_component_samples_147.py
++++ b/cmapi/tests/service/test_component_samples_147.py
+@@ -33,8 +33,8 @@
+ 
+ 
+ def test_a_reset_counter_gives_no_rate_and_a_stopped_process_is_not_shown(world):
+-    """A container restart starts a new cgroup, so usage goes down: no rate from that pair, as Prometheus's rate() adjusts for a
+-    reset. A process with no sample in 90 seconds is gone: it is not shown, and its component is absent."""
++    """A container restart starts a new cgroup, so usage goes down: no rate from that pair (rate() would adjust for the reset;
++    two samples cannot). A process with no sample in 90 seconds is gone: it is not shown, and its component is absent."""
+     client, ctx, git, kube, validator, keys = world
+     with ctx.db.session() as s:
+         record(s, "worker", "cmapi-worker-1", figures(500.0, 9000, 90), T0)
+@@ -85,3 +85,33 @@
+         def session(self):
+             raise RuntimeError("database away")
+     Sampler(Broken(), "api", lambda: figures(1.0, 1, 0), pod="x").sample()       # logged, not raised
++
++
++def test_a_reset_invalidates_all_cpu_deltas_from_that_cgroup(world):
++    """A container that restarts soon after it started: its usage is lower than before, and its periods are already higher.
++    The pair spans two cgroups, so neither the CPU rate nor the throttled share is a figure of one of them."""
++    _, ctx, *_ = world
++    with ctx.db.session() as s:
++        record(s, "worker", "a", figures(100, 1000, 5), T0)
++        record(s, "worker", "a", figures(1, 1100, 8), T0 + timedelta(seconds=30))
++        [worker], _ = components(s, T0 + timedelta(seconds=31))
++    assert worker["cpuCores"] is None and worker["cpuThrottledRatio"] is None
++
++
++def test_a_process_may_not_sample_less_often_than_a_reader_expects():
++    """A reader takes a process with no sample in STALE_SECONDS, three samples, as stopped. A process set to sample less often
++    than SAMPLE_SECONDS would be shown as absent between its samples, so the setting refuses it."""
++    from pydantic import ValidationError
++    from cmapi.core.component_samples import SAMPLE_SECONDS, STALE_SECONDS
++    from cmapi.settings import Settings
++
++    def refused(seconds: float) -> bool:
++        try:
++            Settings(component_sample_seconds=seconds)
++        except ValidationError as exc:                                # other settings may be missing here: only this one is read
++            return any(e["loc"] == ("component_sample_seconds",) for e in exc.errors())
++        return False
++
++    assert STALE_SECONDS == 3 * SAMPLE_SECONDS
++    assert not refused(0) and not refused(5) and not refused(SAMPLE_SECONDS)
++    assert refused(SAMPLE_SECONDS + 1) and refused(120)
+--- a/cmapi/tests/service/test_kpis.py
++++ b/cmapi/tests/service/test_kpis.py
+@@ -169,4 +169,68 @@
+         s.execute(text("UPDATE change_requests SET approved_at = created_at + interval '25 hours' WHERE request_id = :r"),
+                   {"r": human["requestId"]})
+     k = kpis(client, keys)
+-    assert k["approval-turnaround-p50"]["value"] == pytest.approx(3600, abs=1), "the retry's time is not approval turnaround"
++    for key in ("approval-turnaround-p50", "approval-turnaround-p90"):
++        assert k[key]["value"] == pytest.approx(3600, abs=1), "the retry's time is not approval turnaround"
++
++
++def test_no_approval_required_is_neither_people_nor_an_approval_policy(world):
++    client, ctx, _, _, _, keys = world
++    req = create(client, keys, "payments-dev")
++    run_jobs(ctx)
++    with ctx.db.session() as s:
++        s.execute(text("""UPDATE change_requests SET requirement=jsonb_set(requirement, '{auto}', '"none-required"')
++                          WHERE request_id=:r"""), {"r": req["requestId"]})
++    rows = kpis(client, keys)
++    for name in ("lead-time-auto-p90", "lead-time-approved-p90"):
++        assert rows[name]["samples"] == 0 and rows[name]["value"] is None
++    report = client.get("/api/v1/reports/namespaces", headers=auth(keys, "opal", **OPAL)).json()
++    assert report["byApproval"] == {"none-required": 1}
++
++
++def test_database_outage_accounts_for_all_components(world, monkeypatch):
++    _, ctx, *_ = world
++    def offline():
++        raise RuntimeError("offline")
++    monkeypatch.setattr(ctx.db, "session", offline)
++    body = kpi_mod.kpi_report(ctx)
++    assert [c["component"] for c in body["components"]] == ["api"]
++    absent = {item["component"]: item["reason"] for item in body["absentComponents"]}
++    assert set(absent) == {"worker", "capacity"}, "each component with no process in `components` is listed (docs/17)"
++    assert absent["worker"] == "the database did not answer" and "not a process of this build" in absent["capacity"]
++
++
++def test_failure_before_merge_counts_against_the_windows_merges(world):
++    """docs/17: "Requests in failed, sync_failed or reverted, divided by requests with merged_at". `failed` is always before a
++    merge (core/lifecycle.py: approved or pr_open, pr_failed), so a rate of the merged requests alone never counts one."""
++    client, ctx, _, _, _, keys = world
++    create(client, keys, "payments-dev")
++    run_jobs(ctx)
++    failed = create(client, keys, "orders-dev")
++    with ctx.db.session() as s:
++        # A minute ago, not now(): the window ends at the API's clock, and the database's may be ahead of it.
++        s.execute(text("""UPDATE change_requests SET status='failed', finished_at=now() - interval '1 minute'
++                          WHERE request_id=:rid"""), {"rid": failed["requestId"]})
++        assert s.execute(text("SELECT merged_at FROM change_requests WHERE request_id=:rid"),
++                         {"rid": failed["requestId"]}).scalar() is None
++    k = kpis(client, keys)["change-failure-rate"]
++    assert (k["samples"], k["value"]) == (1, 1.0), "one merge in the window, and one request that failed before any merge"
++
++
++def test_approval_window_uses_decision_time_including_only_the_lower_boundary(world):
++    from datetime import datetime, timedelta, timezone
++    client, ctx, _, _, _, keys = world
++    until = datetime(2026, 12, 1, tzinfo=timezone.utc)
++    since = until - timedelta(days=30)
++    req = create(client, keys, "ledger-dev", tier="large")
++    assert client.post(f"/api/v1/requests/{req['requestId']}:approve", json={},
++                       headers=auth(keys, "amy", **AMY)).status_code == 200
++    with ctx.db.session() as s:
++        for at, expected in ((since, 1), (until, 0), (since - timedelta(seconds=1), 0)):
++            s.execute(text("UPDATE change_requests SET created_at=:submitted WHERE request_id=:rid"),
++                      {"submitted": at - timedelta(hours=1), "rid": req["requestId"]})
++            s.execute(text("UPDATE request_events SET at=:at WHERE request_id=:rid AND event='approved'"),
++                      {"at": at, "rid": req["requestId"]})
++            rows = kpi_mod.database_kpis(s, ctx.cfg.approvals.defaults["group"], since, until)
++            for row in rows:
++                if row["id"].startswith("approval-turnaround"):
++                    assert row["samples"] == expected and row["value"] == (3600 if expected else None)
+--- a/cmapi/tests/service/test_recently_decided_304.py
++++ b/cmapi/tests/service/test_recently_decided_304.py
+@@ -63,3 +63,23 @@
+     for query in ("decidedSince=7", "decidedSince=0d", "decidedSince=7d&approver=me"):
+         r = client.get(f"/api/v1/requests?{query}", headers=auth(keys, "opal", **OPAL))
+         assert r.status_code == 422 and r.json()["code"] == "validation-failed", query
++
++
++def test_the_cap_keeps_the_newest_decisions_not_the_newest_submissions(world, monkeypatch):
++    """A request that waited long and was decided now is the newest decision, and the oldest submission. The list's cap (5000
++    rows, here 1) must cut after the decision order, or "Recently decided" loses the newest decisions of a busy instance."""
++    import inspect
++    from cmapi.core.db.repo import RequestRepo
++    client, ctx, _, _, _, keys = world
++    waited = create(client, keys, "payments-dev")
++    quick = create(client, keys, "orders-dev")
++    with ctx.db.session() as s:
++        for rid, ago in ((waited["requestId"], "1 hour"), (quick["requestId"], "2 hours")):
++            s.execute(text(f"UPDATE request_events SET at = now() - interval '{ago}' WHERE request_id = :r "
++                           "AND event = 'plan_auto_approved'"), {"r": rid})
++    assert decided(client, keys) == [waited["requestId"], quick["requestId"]]
++    for name in ("list", "decisions_since"):
++        read = getattr(RequestRepo, name)
++        if "limit" in inspect.signature(read).parameters:
++            monkeypatch.setattr(RequestRepo, name, lambda self, *a, _read=read, **kw: _read(self, *a, **{**kw, "limit": 1}))
++    assert decided(client, keys) == [waited["requestId"]]
+--- a/cmapi/tests/service/test_reports_27.py
++++ b/cmapi/tests/service/test_reports_27.py
+@@ -92,7 +92,7 @@
+     for f in test_config.iterdir():
+         (config / f.name).write_text(f.read_text())
+     (config / "authz-roles.yaml").write_text((config / "authz-roles.yaml").read_text().replace(
+-        "roles:\n", "roles:\n  cmapi-reports-rnd:\n    permissions: [reports:read]\n    environments: [rnd]\n", 1))
++        "roles:\n", "roles:\n  cmapi-reports-rnd:\n    permissions: [reports:read, requests:read]\n    environments: [rnd]\n", 1))
+     with build_world(config, keys, monkeypatch) as (client, ctx, git, kube, validator, keys):
+         create(client, keys, "payments-dev")
+         run_jobs(ctx)
+@@ -100,6 +100,19 @@
+         assert get(client, keys, "/api/v1/reports/namespaces", "rina", rnd_only).json()["total"] == 0
+         assert get(client, keys, "/api/v1/reports/namespaces").json()["total"] == 1
+         assert get(client, keys, "/api/v1/reports/unmanaged-namespaces", "rina", rnd_only).json()["clusters"] == []
++
++        visible = get(client, keys, "/api/v1/requests?decidedSince=7d", "rina", rnd_only)
++        assert visible.status_code == 200 and visible.json()["page"]["total"] == 0
++        # The export and the dashboard are the instance's (docs/14): one environment's reader reads them.
++        for path in ("/api/v1/reports/kpis", "/api/v1/admin/kpi"):
++            response = get(client, keys, path, "rina", rnd_only)
++            assert response.status_code == 200, response.text
++        # A cluster outside the caller's environments answers as an unknown one, as the capacity routes do (docs/14).
++        hidden = get(client, keys, "/api/v1/reports/unmanaged-namespaces?clusterId=CRC", "rina", rnd_only)
++        unknown = get(client, keys, "/api/v1/reports/unmanaged-namespaces?clusterId=NOPE", "rina", rnd_only)
++        assert hidden.status_code == unknown.status_code == 404
++        assert hidden.json()["code"] == unknown.json()["code"] == "cluster-not-found"
++        assert hidden.json()["detail"].replace("CRC", "NOPE") == unknown.json()["detail"]
+ 
+ 
+ # ------------------------------------------------------------------------------------------------- quota efficiency
+@@ -250,6 +263,7 @@
+     assert served == again
+     assert body["items"][0]["scope"] == "instance" and body["items"][-1]["scope"] == "team"
+     assert get(client, keys, "/api/v1/reports/kpis?month=1999-01").json()["code"] == "object-not-found"
++    assert get(client, keys, "/api/v1/reports/kpis?month=0000-01").status_code == 422
+     assert get(client, keys, "/api/v1/reports/kpis?month=2026-13").json()["code"] == "validation-failed"
+ 
+ 
+@@ -272,3 +286,43 @@
+         if not due:
+             JobRepo(s).enqueue(kind, delay=0, payload={"every": 86400})
+     return run_jobs(ctx).count(kind)
++
++
++def test_large_export_can_be_stored_and_replayed(world):
++    from cmapi.core.kpi_export import store
++    _, ctx, *_ = world
++    rows = [dict(month=date(2026, 1, 1), kpi_id="self-service-rate", scope="team",
++                 scope_value=str(i), value=None, unit="ratio", samples=0) for i in range(10000)]
++    with ctx.db.session() as s:
++        assert store(s, rows) == len(rows)
++        assert store(s, rows) == 0
++
++
++def test_retry_merged_this_month_has_cluster_and_team_export_rows(world):
++    client, ctx, _, _, _, keys = world
++    req = create(client, keys, "payments-dev")
++    run_jobs(ctx)
++    month = date(2026, 11, 1)
++    since, _ = month_bounds(month)
++    with ctx.db.session() as s:
++        # A failed request was retried and merged. The old finished_at stays until sync.
++        s.execute(text("""UPDATE change_requests SET status='merged', created_at=:old,
++                          finished_at=:old, merged_at=:merged WHERE request_id=:rid"""),
++                  {"old": since - timedelta(days=2), "merged": since + timedelta(days=1), "rid": req["requestId"]})
++        rows = compute(s, month, ctx.cfg.approvals.defaults["group"], {"CRC": "dev"}, ["dev"])
++    assert {(r["scope"], r["scope_value"]) for r in rows
++            if r["kpi_id"] == "change-failure-rate" and r["samples"] == 1} == {
++                ("instance", ""), ("cluster", "CRC"), ("team", "payments")}
++
++
++def test_two_namespaces_with_multiple_verdicts_contribute_two_values_to_the_median(world):
++    from cmapi.core.reports import quota_efficiency
++    _, ctx, *_ = world
++    day = date(2026, 11, 20)
++    seed_sweep(ctx, day, {"a-dev": {"cpu": (0, 10)}, "b-dev": {"cpu": (8, 10)}})
++    with ctx.db.session() as s:
++        s.add(NamespaceVerdictRow(cluster_id="CRC", namespace="a-dev", day=day, resource="cpu",
++                                  verdict="idle", kind="waste", evidence={"environment": "dev", "peak": 0, "quota": 10}))
++        s.flush()
++        eff = quota_efficiency(s, {"CRC": "dev"}, ["dev"])
++        assert len(eff.rows) == 2 and eff.measured == [0, 0.8] and eff.median == pytest.approx(0.4)
+--- a/docs/17-kpis.md
++++ b/docs/17-kpis.md
+@@ -22,10 +22,10 @@
+ |---|---|---|---|---|---|---|---|
+ | `lead-time-auto-p90` | Lead time, auto-approved (p90) | How long does a team wait for a change that needs no person? The platform team acts when it grows | 90th percentile of `finished_at - created_at`, for `synced` requests that a policy approved | Database, `change_requests`. Also `cmapi_change_lead_time_seconds{plugin, action, approval="auto"}` | Under 10 min | None | `live` |
+ | `lead-time-approved-p90` | Lead time, with approval (p90) | How long does a team wait for a change that people approve? The platform team and the approvers act | The same, for `synced` requests that people approved | Database, `change_requests`. Also the same metric with `approval="human"` | Under 1 business day | None | `live` |
+-| `approval-turnaround-p50` | Approval turnaround (p50) | How long does a request wait for its approvers? The approving groups act | Median of `approved_at - created_at`, for requests that people approved | Database, `change_requests`. Also `cmapi_approval_wait_seconds{rule}` | 4 h | `CmapiApprovalBacklog`, designed | `live` |
++| `approval-turnaround-p50` | Approval turnaround (p50) | How long does a request wait for its approvers? The approving groups act | Median of the time from `created_at` to the request's `approved` event, for requests that people approved (#889: `approved_at` moves on a `:retry`) | Database, `change_requests`. Also `cmapi_approval_wait_seconds{rule}` | 4 h | `CmapiApprovalBacklog`, designed | `live` |
+ | `approval-turnaround-p90` | Approval turnaround (p90) | The same question, for the slow requests | 90th percentile of the same | The same | 24 h | The same | `live` |
+ | `auto-approval-rate` | Auto-approval rate | Do the auto-approval policies do their work? The platform team reviews the guards that stop them | Requests that a policy approved, divided by requests that matched a policy (approved, or stopped by a guard) | Database, `change_requests.requirement` (`auto`, `autoFallback`). Also `cmapi_auto_approvals_total{policy, environment}` and `cmapi_auto_approval_fallbacks_total{guard}` | Tracked, no target | `CmapiAutoApprovalPaused`, shipped | `live` |
+-| `change-failure-rate` | Change failure rate | How many changes go wrong after approval? The platform team acts | Requests in `failed`, `sync_failed` or `reverted`, divided by requests with `merged_at` | Database, `change_requests`. Also `cmapi_change_requests_total{plugin, action, environment, status}` | Under 5% | `CmapiSyncStuck`, shipped | `live` |
++| `change-failure-rate` | Change failure rate | How many changes go wrong after approval? The platform team acts | Requests in `failed`, `sync_failed` or `reverted`, divided by requests with `merged_at`. A request that failed before any merge counts too, so it is not a share of the merges | Database, `change_requests`. Also `cmapi_change_requests_total{plugin, action, environment, status}` | Under 5% | `CmapiSyncStuck`, shipped | `live` |
+ | `api-availability` | API availability (30 d) | Can callers use the API? The platform team acts on an error budget | 1 minus the requests with status 5xx, divided by all requests with a status other than 4xx | `cmapi_http_requests_total{method, route, status}` | 99.5% in a month | `CmapiHighErrorRate`, shipped | `built` |
+ | `system-headroom` | System headroom (p95, 7 d) | Does each cmapi component have room? The platform team raises a limit | Memory used divided by its limit, and CPU used divided by its limit, for each component | `cmapi_process_memory_bytes`, `cmapi_process_memory_limit_bytes`, `cmapi_process_cpu_usage_seconds_total`, `cmapi_process_cpu_limit_cores`, label `component` | Under 80% for each component | `CmapiMemoryNearLimit`, shipped | `built` |
+ | `cpu-saturation` | CPU saturation | Does a component hit its CPU limit while use looks low? The platform team raises the limit | Throttled periods divided by periods, for each component; the KPI is the highest component | `cmapi_process_cpu_throttled_periods_total`, `cmapi_process_cpu_periods_total`, label `component`. `GET /api/v1/admin/kpi` takes it between each process's last two samples, 30 seconds apart (`component_samples`, #311) | Under 1% of periods | `CmapiCpuThrottled`, shipped | `live` |
+@@ -120,7 +120,7 @@
+ | `database` | Pool size and use, connections and `max_connections`, database size, WAL size, the oldest open transaction |
+ | `thresholds` | The limits of the watch rules: 80% memory, 80% CPU, 1% throttled periods, 80% database connections, 80% database volume, 26 h backup age |
+ 
+-Each delivery KPI counts a request in the window of the moment that completes its measure: a lead time when the request is synced, an approval turnaround when people approve it (its `approved` event, #889), a change failure when it is merged, the auto-approval rate when it is submitted. The monthly KPI export (the worker job `kpi_export`, table `kpi_exports`, `GET /api/v1/reports/kpis`) stores the same KPIs for each calendar month, for the instance, each cluster and each team, with the quota efficiency of the month's last usage sweeps. It is computed by the same code, so the export and the API agree on the same records (`cmapi/tests/service/test_reports_27.py`).
++Each delivery KPI counts a request in the window of the moment that completes its measure: a lead time when the request is synced, an approval turnaround when people approve it (its `approved` event, #889), a change failure when it is merged, or when it finished if it failed before any merge (`failed`, or a `sync_failed` of an apply before the merge), the auto-approval rate when it is submitted. The monthly KPI export (the worker job `kpi_export`, table `kpi_exports`, `GET /api/v1/reports/kpis`) stores the same KPIs for each calendar month, for the instance, each cluster and each team, with the quota efficiency of the month's last usage sweeps. It is computed by the same code, so the export and the API agree on the same records (`cmapi/tests/service/test_reports_27.py`).
+ 
+ Two tests keep this document and the API together (`cmapi/tests/service/test_kpis.py`):
+ 
+--- a/docs/18-configuration.md
++++ b/docs/18-configuration.md
+@@ -1182,7 +1182,7 @@
+ | `CMAPI_LOG_LEVEL` | `INFO` | The log level of the api and the worker. `cmapi-migrate` does not read it: it logs at `INFO`, so its result event is always written (docs/12, section 4) |
+ | `CMAPI_BIND_PORT`, `CMAPI_METRICS_PORT` | `8080`, `9090` | The ports of the API and of the metrics |
+ | `CMAPI_WORKER_POLL_SECONDS` | `2.0` | How often the worker looks for a due job |
+-| `CMAPI_COMPONENT_SAMPLE_SECONDS` | `30` | How often each API and worker process writes its own cgroup figures to `component_samples`, which `GET /api/v1/admin/kpi` reads for every component and its CPU rate (#147, #311). `0` turns the sampling off: the KPIs tab then shows the answering process only, with no rate |
++| `CMAPI_COMPONENT_SAMPLE_SECONDS` | `30` | How often each API and worker process writes its own cgroup figures to `component_samples`, which `GET /api/v1/admin/kpi` reads for every component and its CPU rate (#147, #311). `0` turns the sampling off: the KPIs tab then shows the answering process only, with no rate. At most `30`: a process with no sample in 90 seconds is shown as stopped, so a larger value stops the start |
+ | `CMAPI_WORKER_ID` | The host name | The name of the worker in a lease |
+ | `CMAPI_VALIDATOR_CONCURRENCY`, `CMAPI_VALIDATOR_QUEUE`, `CMAPI_VALIDATOR_WAIT_SECONDS` | `1`, `4`, `15` | The slots of the policy check in each process: how many plans run kubeconform and Kyverno at once, how many wait, and for how long, before 503 `validator-busy` with `Retry-After` (#708). A value out of range stops the start. See "The validator's slots" |
+ | `CMAPI_KYVERNO_VERSION` | None | When set and a served environment runs Kyverno, the `kyverno` binary must be exactly this version (the whole `Version:` line of `kyverno version`, #395, #412), or cmapi does not start (`core/validate/__init__.py`). `GET /api/v1/admin/integrations` reports it as `policy.kyvernoVersion` (`core/policy.py`, `view`). The image sets it from `KYVERNO_VERSION` in `cmapi/Containerfile` (#390) |
+--- a/docs/reviews/2026-12-02-rep/README.md
++++ b/docs/reviews/2026-12-02-rep/README.md
+@@ -39,7 +39,10 @@
+ counts in the window when its measure ends there: a lead time when it is synced, an approval turnaround when people approve
+ it, a change failure when it is merged (DORA's change fail rate is "The ratio of deployments that require immediate
+ intervention following a deployment", so the denominator is the deployments, merges here, of the window), the auto-approval
+-rate when it is submitted. The monthly export uses the same function over a calendar month.
++rate when it is submitted. The review kept docs/17's numerator, "Requests in `failed`, `sync_failed` or `reverted`": a request
++that failed before any merge (`failed` always is, `core/lifecycle.py`; so is a `sync_failed` of an apply before the merge)
++counts when it finished, so the rate is not a share of the merges. The monthly export uses the same function over a
++calendar month.
+ 
+ **D4. The approval turnaround is the time to people's decision, the request's `approved` event (#889).** `approved_at` moves on
+ a `:retry` of a failed request: `(failed, retry) -> approved` (`core/lifecycle.py`) and `RequestRepo.move` sets `approved_at`
+@@ -72,8 +75,9 @@
+ "`ON CONFLICT DO UPDATE` guarantees an atomic `INSERT` or `UPDATE` outcome", <https://www.postgresql.org/docs/16/sql-insert.html>,
+ read 2026-12-02). The rate follows Prometheus's `rate()`: "the per-second average rate of increase of the time series", and
+ "Breaks in monotonicity (such as counter resets due to target restarts) are automatically adjusted for"
+-(<https://prometheus.io/docs/prometheus/latest/querying/functions/>, read 2026-12-02): a counter that went down gives no rate
+-from that pair. The table also gives #147's other components: the API reads the worker's row. Rejected: reading Prometheus
++(<https://prometheus.io/docs/prometheus/latest/querying/functions/>, read 2026-12-02). `rate()` adjusts the increase; with two
++samples cmapi cannot, so when any CPU counter went down the pair gives no rate and no throttled share: its counters are of
++two cgroups (the review). The table also gives #147's other components: the API reads the worker's row. Rejected: reading Prometheus
+ from the API (docs/01 keeps the page and /metrics on one collector, and the API has no Prometheus client); a per-process memory
+ of samples (it shows the answering process only). `cmapi-capacity` is not a process of this build (its jobs run in the
+ worker), so it is listed in `absentComponents` with that reason.

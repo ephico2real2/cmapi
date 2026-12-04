@@ -105,7 +105,7 @@ The API reads all RBAC and identity objects but writes only namespace ServiceAcc
 | User, Group | Yes, with their bindings | No | Separate access process |
 
 - **Subject rule.** Every binding the API writes names a ServiceAccount in the same namespace. CI rejects any other subject, and a Kyverno policy can enforce the same rule at admission.
-- **Role allowlist (proposed).** Any Role in the SA's namespace, plus allowlisted ClusterRoles such as view and edit. Block admin, cluster-admin and any role with escalate, bind or impersonate.
+- **Role allowlist (proposed).** Any Role in the SA's namespace, plus allowlisted ClusterRoles such as view and edit. Block admin, cluster-admin and any role with escalate, bind or impersonate. **Superseded for `admin` (the owner, 2026-12-02):** "we should be able to grant service account edit or view or admin role in a namespace"; `admin` is on the default allowlist, bound in the ServiceAccount's namespace only and with one more approval. cluster-admin and every other role with RBAC writes, escalate, bind or impersonate stay refused (docs/reviews/2026-12-02-sa/README.md, D2a).
 - **SCC allowlist (proposed).** nonroot-v2 and anyuid grantable, anyuid with platform approval. Block privileged, hostnetwork, hostaccess and hostmount-anyuid.
 - **Bindings for a user or group.** List RoleBindings and ClusterRoleBindings and filter by subject, including bindings to the groups a user belongs to (Group.users). Effective access, if needed, comes from SubjectAccessReview.
 

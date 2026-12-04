@@ -1,0 +1,15 @@
+== after-steps-main: test=steps contract=main (99 operations) mutant=none
+== start 2026-12-03T21:39:31Z load { 15.95 13.31 10.16 } head 53725c25
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.8 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.5 s of 60 s)
+    step 390 px admin: 9 operations, 31.0 s
+    step 390 px adoption: 4 operations, 13.7 s
+  FAIL Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 390 px, tag capacity not closed: its operations are still shown
+    step 1440 px admin: 9 operations, 30.7 s
+    step 1440 px adoption: 4 operations, 13.2 s
+  FAIL Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole: 1440 px, tag capacity not closed: its operations are still shown
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.1 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.2 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.5 s of 60 s)
+front door browser checks failed: 2
+== exit 1 after 233 s; end 2026-12-03T21:43:24Z load { 14.96 15.61 12.02 }

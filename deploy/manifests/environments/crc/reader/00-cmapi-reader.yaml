@@ -39,8 +39,14 @@ rules:
   - apiGroups: [""]                      # counted for the adoption plan's "not adopted" (D2, Pipeline._unadopted_counts, #748)
     resources: [serviceaccounts]
     verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io] # the same count of RoleBindings; list only, as the code never gets or watches them
+    resources: [rolebindings]
+    verbs: [list]
+  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,
+    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name
+    verbs: [get]
   # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,
-  # core/clients/access.py). List and watch only: the code never gets one.
+  # core/clients/access.py). List and watch; the get of roles above is story #23's.
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [list, watch]

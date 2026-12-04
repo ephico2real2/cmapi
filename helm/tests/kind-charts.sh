@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck source-path=SCRIPTDIR
-# helm/tests/kind-charts.sh <cmapi image@sha256:...> <cmapi-portal image@sha256:...> <commit>: the five charts installed on kind,
+# helm/tests/kind-charts.sh <cmapi image> <cmapi-portal image> <commit>: the five charts installed on kind,
 # twice, as two instances that share nothing: the kind site in namespace cmapi, and the staging profile over it in cmapi-staging,
-# each with its own database, Secrets and imports namespace. The images come from GHCR by digest (no build); <commit> is the one
+# each with its own database, Secrets and imports namespace. Supply digests, or archive tags with CMAPI_KIND_IMAGE_DIR. <commit> is the one
 # they were built from, which /api/v1/version must name. Checks, for each instance: the database healthy, the api, the worker
 # and the front door rolled out, /readyz 200, /api/v1/version through the front door; then that the two databases are two
 # (each instance's app Secret points at its own namespace's server, and each holds its own migration head), that a changed
@@ -10,7 +10,7 @@
 # database chart leaves the database (helm.sh/resource-policy: keep). Settings: helm/tests/kind-lib.sh. Exits non-zero on the
 # first failure.
 set -euo pipefail
-IMAGE=${1:?cmapi image by digest}; PORTAL_IMAGE=${2:?cmapi-portal image by digest}; COMMIT=${3:?the commit the images were built from}
+IMAGE=${1:?cmapi image}; PORTAL_IMAGE=${2:?cmapi-portal image}; COMMIT=${3:?the commit the images were built from}
 # shellcheck source=kind-lib.sh
 . "$(dirname "$0")/kind-lib.sh"
 kind_up

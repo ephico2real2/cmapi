@@ -12,7 +12,7 @@ import { chromium } from "playwright";
 import { checkComboBoxLifecycle } from "../combobox.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, capacityGroups, COMPANY_KEYS, expirationsFrom, KEYS_479, heldPageRows, namespaceRecord, namespacesOfMockup, policyCluster, policyFleet, policyFleetWith, policyRowsFrom, quotaCsv, quotaQueryOf, quotasFrom, quotaSuggest,
-  recordEtag, REFERENCE_KEYS, rejectionsFrom, requestsFrom, requestWith, SAMPLES, servePortal, startApi, startIssuer, syncRecord, USERS } from "./standin.mjs";
+  recordEtag, REFERENCE_KEYS, rejectionsFrom, requestsFrom, requestWith, SA_ALLOW, SA_ROLES, SAMPLES, serviceAccountsOf, servePortal, startApi, startIssuer, syncRecord, USERS } from "./standin.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(app, "test-output", "api");
@@ -27,6 +27,9 @@ portal = await servePortal(join(app, "dist"), () => CONFIG);
 const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: !process.env.PW_HEADED });
 
 const recorded = SAMPLES.operations.requests_list_requests.response.body.items[0];
+// #840: the label of each event name, generated from the mockup's EVENT_LABELS (scripts/event-labels.mjs --check holds it to the mockup).
+const { EVENT_LABELS } = await import("../../src/portal/eventLabels.generated.ts");
+const LABEL = Object.fromEntries(EVENT_LABELS.map((e) => [e.name, e.label]));
 const sixtyOne = requestsFrom(recorded, 61);
 const AUTH = `${issuer.url}/protocol/openid-connect/auth`;
 // Chrome reports each answer that is not 2xx as a console error. A check that asks for one names its status here.
@@ -35,14 +38,15 @@ let expectedStatus = [];
 /** A new browser profile: no session, no storage. */
 async function fresh({ user = "requester", items = sixtyOne, mode = "ok", width = 1440, quotas = SAMPLES.operations.quotas_quotas.response.body.items, kpi = SAMPLES.operations.admin_kpi.response.body,
   expirations = [], never = false, metadataKeys = REFERENCE_KEYS, policies = policyFleet(), rejections = rejectionsFrom(3), capacity = capacityFleet(), namespaces = [],
-  clusters = SAMPLES.operations.core_clusters.response.body.items, usage = undefined } = {}) {
+  clusters = SAMPLES.operations.core_clusters.response.body.items, usage = undefined, decided = [] } = {}) {
   issuer.state.user = user && USERS[user];
   issuer.state.sessions = true;
   issuer.state.lifetime = 300;
   Object.assign(api.state, { mode, items, delayMs: 0, hold: null, seen: [], answers: [], lose: new Set(), keys: new Map(), created: 0, clusters, namespaces,
     tiers: SAMPLES.operations.tiers_tiers.response.body, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(), kpi,
     expirations, never, today: SAMPLES.operations.expiration_expirations.response.body.today, metadataKeys, protection: new Map(), policies, rejections, capacity, notModified: 0, usage,
-    placement: null, placements: new Map(), placed: 0 });
+    placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set(), decided,
+    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok", tokenCapSeconds: null });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -143,8 +147,8 @@ function expectedRow(r) {
 const CHECK_TIMEOUT_MS = 90_000;
 const done = [];
 async function check(name, run) {
-  // CHECK=F2 runs only the checks whose name starts with F2.
-  if (process.env.CHECK && !name.startsWith(process.env.CHECK)) return;
+  // CHECK=F2 runs only the checks whose name starts with F2; CHECK=23-,24- those that start with either.
+  if (process.env.CHECK && !process.env.CHECK.split(",").some((prefix) => name.startsWith(prefix))) return;
   let timer;
   const started = performance.now();
   const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`"${name}" did not end in ${CHECK_TIMEOUT_MS / 1000} s`)), CHECK_TIMEOUT_MS); });
@@ -477,7 +481,9 @@ try {
     const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((s) => s.replace(/\s+/g, " ").trim()).filter(Boolean);
     const chips = ["All", "Open", "Closed"]; // reqFilters in the mockup's logic
     // The mockup's replay buttons open its sample scenarios. The portal has none (MOCKUP-CONTRACT.md).
-    const MOCKUP_ONLY = ["Replay a policy rejection", "Replay a wrong-instance request"];
+    const MOCKUP_ONLY = ["Replay a policy rejection", "Replay a wrong-instance request",
+      // The confirmation of an action (#150) is a Modal, outside the tab panel; check 150-R reads its words.
+      "Close"];
     const fromMockup = [...texts, ...attrs, ...chips].filter((s) => !MOCKUP_ONLY.includes(s));
     assert.ok(fromMockup.length >= 20, `the mockup's block was read (${fromMockup.length} strings)`);
     const read = () => panel(page).evaluate((root) => {
@@ -499,9 +505,12 @@ try {
     const missing = fromMockup.filter((text) => !all.includes(squeeze(text)));
     assert.deepEqual(missing, [], "each string of the mockup's tab is on the page");
     // What the page adds: the data, PatternFly's own words for a screen reader, and the one line that MOCKUP-CONTRACT.md lists.
-    const data = [...expectedRow(recorded), "plan_needs_approval", "by ola", "1–1 of 1 · newest first", "0 requests", "nonprod"];
+    const data = [...expectedRow(recorded), "plan_needs_approval", "by ola", "1–1 of 1 · newest first", "0 requests", "nonprod",
+      // The mockup's reqActFoot (renderVals()) for the person signed in.
+      "Cancel, Retry, Revert and Confirm prune show only where ola may take them, each with a confirmation step. Open a request to see why an action is not offered."];
     const LIBRARY = ["Reset", "Warning alert:"];
-    const ADDED = [];
+    // D5: the row's actions sit in a kebab, named for its request (MOCKUP-CONTRACT.md, "Requests").
+    const ADDED = [`Actions on ${recorded.requestId}`];
     const known = [...fromMockup, ...data, ...LIBRARY, ...ADDED].sort((x, y) => y.length - x.length);
     const invented = shown.filter((text) => known.reduce((rest, k) => rest.split(k).join(""), text).trim() !== "");
     assert.deepEqual(invented, [], "no string that the mockup does not have");
@@ -517,7 +526,8 @@ try {
   const mergeFailed = requestWith(synced, { requestId: "req-20261115-1001", namespace: "billing-dev", status: "merge_failed", mergeSha: null,
     events: [...upToApplied, { at: "2026-11-15T07:44:10.000000Z", by: "worker", event: "merge_failed", note: "the PR head moved: 9f1c2d3e is not the plan's", status: "merge_failed" }] });
   const clock = (iso) => iso.slice(11, 19);
-  const eventRows = (events) => events.map((e) => `${clock(e.at)} ${e.event} · ${e.by}${e.note ? ` ${e.note}` : ""}`);
+  // D6: each event's label first, then who, its note, and its name under it.
+  const eventRows = (events) => events.map((e) => `${clock(e.at)} ${LABEL[e.event]} · ${e.by}${e.note ? ` ${e.note}` : ""} event ${e.event}`);
   const listed = (page) => page.locator("[role=tabpanel] .pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Events" }) }).locator("li")
     .evaluateAll((lis) => lis.map((li) => li.innerText.replace(/\s+/g, " ").trim()));
   const banner = (page) => panel(page).locator(".pf-v6-c-alert").filter({ hasText: "Current position." });
@@ -530,12 +540,12 @@ try {
     await banner(page).waitFor();
     assert.equal(new URL(page.url()).hash, `#workflow?request=${applied.requestId}`, "the address names the request");
     assert.equal(await page.getByRole("tab", { selected: true }).innerText(), "Workflow");
-    assert.match(await banner(page).innerText(), new RegExp(`${applied.requestId} is at step 6 of 6: applied\\.`));
+    assert.match(await banner(page).innerText(), new RegExp(`${applied.requestId} is at step 6 of 6: ${LABEL.applied}\\.`));
     assert.match(await statusPill(page).innerText(), /^applied$/);
     assert.match(await statusPill(page).getAttribute("class"), /pf-m-info/, "applied has the info tone of an open request");
     assert.deepEqual(await listed(page), eventRows(upToApplied), "each event, oldest first: time, event, actor and note");
     assert.deepEqual(await page.getByRole("list", { name: "Steps" }).locator("li").evaluateAll((lis) => lis.map((li) => li.innerText.replace(/\s+/g, " ").trim())),
-      upToApplied.map((e, j) => `${j + 1} ${e.event}${j === upToApplied.length - 1 ? " current position" : ""} ${e.by}`), "one step for each event");
+      upToApplied.map((e, j) => `${j + 1} ${LABEL[e.event]}${j === upToApplied.length - 1 ? " current position" : ""} ${e.by}`), "one step for each event");
     assert.ok(calls(`/api/v1/requests/${applied.requestId}/events`).length >= 1 && calls(`/api/v1/requests/${applied.requestId}`).length >= 1, "the events and the request come from the API");
 
     // Playback, as the mockup's: Reset, Next step, Back, and Back to current step.
@@ -549,14 +559,14 @@ try {
     await panel(page).getByRole("button", { name: "Next step" }).click();
     await panel(page).getByText("2 / 6", { exact: true }).waitFor();
     assert.equal(await counter(), "2 / 6");
-    assert.equal(await panel(page).locator("article h2").innerText(), upToApplied[1].event, "the detail shows the step in view");
+    assert.equal(await panel(page).locator("article h2").innerText(), LABEL[upToApplied[1].event], "the detail shows the step in view, by its label");
     await banner(page).getByRole("button", { name: "Back to current step" }).click();
     await panel(page).getByText("6 / 6", { exact: true }).waitFor();
     assert.equal(await counter(), "6 / 6");
 
     // The request moves on. The tab reads its events again while it is open, and follows it to synced.
     api.state.items = api.state.items.map((r) => (r.requestId === applied.requestId ? { ...synced, requestId: applied.requestId, namespace: applied.namespace } : r));
-    await page.waitForFunction((id) => document.querySelector("[role=tabpanel]")?.innerText.includes(`${id} finished at step 9 of 9: synced.`), applied.requestId, { timeout: 15000 });
+    await page.waitForFunction((want) => document.querySelector("[role=tabpanel]")?.innerText.includes(want), `${applied.requestId} finished at step 9 of 9: ${LABEL.synced}.`, { timeout: 15000 });
     assert.match(await statusPill(page).getAttribute("class"), /pf-m-success/, "synced has the ok tone");
     assert.deepEqual(await listed(page), eventRows(synced.events));
     const prCard = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Pull request · Git" }) });
@@ -567,7 +577,7 @@ try {
 
     // The other request ended in merge_failed: an open state with the bad tone.
     await panel(page).getByRole("group", { name: "Scenarios" }).getByRole("button", { name: new RegExp(mergeFailed.requestId) }).click();
-    await page.waitForFunction((id) => document.querySelector("[role=tabpanel]")?.innerText.includes(`${id} is at step 7 of 7: merge_failed.`), mergeFailed.requestId);
+    await page.waitForFunction((want) => document.querySelector("[role=tabpanel]")?.innerText.includes(want), `${mergeFailed.requestId} is at step 7 of 7: ${LABEL.merge_failed}.`);
     assert.match(await statusPill(page).getAttribute("class"), /pf-m-danger/, "merge_failed has the bad tone");
     assert.equal(new URL(page.url()).hash, `#workflow?request=${mergeFailed.requestId}`);
     assert.deepEqual(errors, []);
@@ -716,7 +726,7 @@ try {
     assert.ok(api.state.seen.indexOf(holds()[0]) < api.state.seen.indexOf(sent[0]), "placed, then created");
     const made = api.state.items[0];
     assert.equal(new URL(page.url()).hash, `#workflow?request=${made.requestId}`, "the Workflow tab follows the new request");
-    assert.match(await banner(page).innerText(), new RegExp(`${made.requestId} is at step 1 of 1: plan_auto_approved\\.`));
+    assert.match(await banner(page).innerText(), new RegExp(`${made.requestId} is at step 1 of 1: ${LABEL.plan_auto_approved}\\.`));
 
     // A new opening of the form is a new action: it has its own key.
     await page.getByRole("tab", { name: "New namespace" }).click();
@@ -1672,7 +1682,9 @@ try {
     const { context, page, errors } = await fresh({ user: "approver", items: [ola, second] });
     await open(page, "#approvals");
     await cardOf(page, ola.requestId).waitFor();
-    assert.deepEqual(calls("/api/v1/requests")[0].query, { status: "pending_approval", approver: "me", limit: "25" }, "the pending requests that need my groups");
+    assert.deepEqual(calls("/api/v1/requests").map((c) => c.query).sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+      [{ decidedSince: "7d", limit: "10" }, { status: "pending_approval", approver: "me", limit: "25" }],
+      "the pending requests that need my groups, and the decisions of the last week (#304)");
     const head = () => panel(page).locator(".pf-v6-c-label").first().innerText();
     assert.equal(await head(), "2 waiting for you");
     const card = cardOf(page, ola.requestId);
@@ -1709,7 +1721,32 @@ try {
     await other.getByRole("button", { name: "Open at current step" }).click();
     await banner(page).waitFor();
     assert.equal(new URL(page.url()).hash, `#workflow?request=${second.requestId}`);
-    assert.match(await banner(page).innerText(), new RegExp(`${second.requestId} finished at step 2 of 2: rejected\\.`));
+    assert.match(await banner(page).innerText(), new RegExp(`${second.requestId} finished at step 2 of 2: ${LABEL.rejected}\\.`));
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("10 Approvals: Recently decided is GET /api/v1/requests?decidedSince=7d, newest decision first, in the mockup's form (#304)", async () => {
+    const at = (hours) => new Date(Date.now() - hours * 3600e3).toISOString();
+    const decision = (event, by, hours) => ({ at: at(hours), by, event, note: "", status: event === "rejected" ? "rejected" : "approved" });
+    const auto = { ...requestWith(ola, { requestId: "req-20261202-0001", namespace: "payments-rnd", status: "pr_open", events: [decision("plan_auto_approved", "ola", 30)],
+      pr: { number: 413, url: "https://git.test/pulls/413", branch: "cmapi/CRC/req-20261202-0001", head: "0a1b2c3d" } }),
+      action: "create", approval: { ...ola.approval, auto: "auto:baseline-rnd-namespace", approvals: [] } };
+    const byYou = { ...requestWith(ola, { requestId: "req-20261202-0002", namespace: "ledger-dev", status: "synced", events: [decision("approved", USERS.approver.username, 2)] }),
+      action: "update", approval: { ...ola.approval, auto: null, approvals: [{ username: USERS.approver.username, sub: USERS.approver.sub, at: at(2), comment: "", relayedBy: null }] } };
+    const rejected = { ...requestWith(ola, { requestId: "req-20261202-0003", namespace: "orders-dev", status: "rejected", events: [decision("rejected", "amy", 5)] }),
+      action: "create", approval: { ...ola.approval, auto: null, approvals: [] } };
+    const noneNeeded = { ...requestWith(ola, { requestId: "req-20261202-0004", namespace: "notes-dev", status: "approved", events: [decision("plan_auto_approved", "ola", 40)] }),
+      action: "update", approval: { ...ola.approval, auto: "none-required", approvals: [] } };
+    const { context, page, errors } = await fresh({ user: "approver", items: [], decided: [auto, rejected, byYou, noneNeeded] });
+    await open(page, "#approvals");
+    const card = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Recently decided" }) });
+    await card.getByText(byYou.requestId).waitFor();
+    assert.equal((await card.innerText()).replace(/\s+/g, " "), "Recently decided "
+      + `${byYou.requestId} ledger-dev update · approved by you · synced `
+      + `${rejected.requestId} orders-dev create · rejected by amy `
+      + `${auto.requestId} payments-rnd create · auto: baseline-rnd-namespace · bot PR #413 in CI `
+      + `${noneNeeded.requestId} notes-dev update · no approval needed · the bot PR opens next`);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -1831,28 +1868,32 @@ try {
 
   // The text of one tab's block of the mockup: each tag out, each {{hole}} a break, and its placeholders and aria-labels.
   // A region marked data-proposed is mockup only, not built (#879), so it is left out here as in tests/parity.test.mjs.
-  const mockupBlock = (from, to) => {
+  // `cut` leaves out a part that has a comparison of its own, from its first text to the end of its last (the Service accounts card).
+  const mockupBlock = (from, to, cut = null) => {
     const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
-    const block = mockup.slice(mockup.indexOf(`<sc-if value="{{${from}}}"`), mockup.indexOf(`<sc-if value="{{${to}}}"`));
+    let block = mockup.slice(mockup.indexOf(`<sc-if value="{{${from}}}"`), mockup.indexOf(`<sc-if value="{{${to}}}"`));
+    if (cut) block = block.slice(0, block.indexOf(cut[0])) + block.slice(block.indexOf(cut[1]) + cut[1].length);
     const attrs = [...block.matchAll(/(?:placeholder|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
     const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
     return [...new Set([...texts, ...attrs])];
   };
   // The tab's text, and the text of each open list that one of its comboboxes controls: the list is in document.body, outside
   // the tab panel, so that no card clips it (#535), and its menu holds it with any footer.
-  const shownText = (page) => panel(page).evaluate((tab) => {
+  // `within` reads one part of the tab, and `without` leaves one out: the Service accounts card has a comparison of its own.
+  const shownText = (page, within = null, without = null) => (within ? page.locator(within) : panel(page)).evaluate((tab, without) => {
     const lists = [...tab.querySelectorAll("[role=combobox][aria-controls]")].map((box) => document.getElementById(box.getAttribute("aria-controls")))
       .filter((list) => list && !tab.contains(list)).map((list) => list.closest(".pf-v6-c-menu") ?? list);
     const found = [];
+    const kept = (el) => !without || !el.closest(without);
     for (const root of [tab, ...lists]) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) found.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
-      root.querySelectorAll("[placeholder]").forEach((el) => found.push(el.getAttribute("placeholder")));
-      root.querySelectorAll("[aria-label]").forEach((el) => found.push(el.getAttribute("aria-label")));
-      root.querySelectorAll("input, textarea, select").forEach((el) => el.value && found.push(el.value));
+      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim() && kept(walker.currentNode.parentElement)) found.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
+      root.querySelectorAll("[placeholder]").forEach((el) => kept(el) && found.push(el.getAttribute("placeholder")));
+      root.querySelectorAll("[aria-label]").forEach((el) => kept(el) && found.push(el.getAttribute("aria-label")));
+      root.querySelectorAll("input, textarea, select").forEach((el) => kept(el) && el.value && found.push(el.value));
     }
     return found;
-  });
+  }, without);
   /** Both directions: each string of the mockup's block is shown (but those listed as mockup only), and each string shown is known. */
   function compare(tab, fromMockup, shown, known, patterns = []) {
     const squeeze = (text) => text.replace(/\s+/g, "");
@@ -1891,9 +1932,15 @@ try {
       await panel(page).getByRole("group", { name: "Scenarios" }).getByRole("button", { name: new RegExp(none.requestId) }).click();
       await panel(page).getByText("No events yet.").first().waitFor();
       shown.push(...await shownText(page));
+      // #840: the Event names card, opened.
+      await panel(page).getByRole("button", { name: /^Event names · what each one means/ }).click();
+      await panel(page).locator("table[aria-label='Event names']").waitFor();
+      shown.push(...await shownText(page));
       // The mockup's panels that the API has no data for, and its scenario playback words (MOCKUP-CONTRACT.md, "Workflow").
-      const MOCKUP_ONLY = ["Capacity · cmapi-capacity", "Argo CD ·", "Not reached. The live objects below are unchanged.", "Wave", "Kind", "Name", "Applied by",
-        "Status", "Detail", "Systems involved", "+", "−"];
+      const MOCKUP_ONLY = ["Capacity · cmapi-capacity", "Argo CD ·", "Not reached. The live objects below are unchanged.", "Wave", "Name", "Applied by",
+        "Status", "Detail", "Systems involved", "+", "−",
+        // The confirmation of an action (#150) is a Modal, outside the tab panel; checks 150-W, 150-V and 150-P read its words.
+        "Close"];
       const fromMockup = mockupBlock("isWorkflow", "isNew").filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...[applied, done, none].flatMap((r) => [r.requestId, r.namespace, r.clusterId, r.instance, r.action, r.status, approvalOf(r)]),
         ...synced.events.flatMap((e) => [e.event, e.by, e.note, e.status, clock(e.at)]), `#${synced.pr.number}`, `${synced.pr.branch} → main`, ...Object.entries(synced.files).flat(),
@@ -1902,7 +1949,15 @@ try {
       const FROM_LOGIC = [/^Step \d+ of \d+ · /, /^\d+ \/ \d+$/, /^req-\d{8}-\d{4} (is|finished) at step \d+ of \d+: /, /^\d+$/, /^\d+ min \d+ s$|^\d+ s$/];
       // The same logic's fixed words: its request card (reqHead, reqRows), its PR message and its play label.
       const LOGIC = ["No pull request yet. The worker opens one after the plan and approval are settled.", "Change request", "ID", "Instance", "Cluster", "Namespace",
-        "Action", "Approval", "Pull request", "Lead time", "Play", "Pause", "—"];
+        "Action", "Approval", "Pull request", "Lead time", "Play", "Pause", "—",
+        // #150: ACT_DEFS' labels; #840: evNames.foot and every row of EVENT_LABELS.
+        "Cancel", "Retry", "Revert", "Confirm prune", "Event names", // the labels of ACT_DEFS, and the Event names table's accessible name
+        "Read from cmapi/src on main: RequestRepo.insert and .move write the state changes of core/lifecycle.py, and RequestRepo.event writes the notes. plan_failed is in the lifecycle table, and no code writes it.",
+        ...EVENT_LABELS.flatMap((e) => [e.label, e.name, e.kind, e.note])];
+      // #150: actionsFor()'s caption, as of the request now (MOCKUP-CONTRACT.md), and offerOf()'s reasons; #840: eventView()'s raw line.
+      FROM_LOGIC.push(/^The request is [a-z_]+ now\. What [\w.]+ is offered, and why the rest is not:$/, /^event [a-z_-]+( · no label yet)?$/,
+        /^(your request|as an operator|requests:retry in [a-z]+|opens a request that restores the folder|apply delivery: this call is the confirmation)$/,
+        /^(only before an apply or a merge starts: |only a failed, merge_failed or sync_failed request\. |only a sync_failed request\. |only a delete awaiting its prune\. |only for a delete\.$|needs requests:[a-z]+ in [a-z]+\. The API answers 403 )/);
       counts.workflow = compare("Workflow", fromMockup, shown, [...data, ...LOGIC, ...LIBRARY], FROM_LOGIC);
       assert.deepEqual(errors, []);
       await context.close();
@@ -2019,9 +2074,16 @@ try {
     }
     {
       // Approvals: two requests waiting; one approved, one with its reason open, then rejected; then nothing waiting.
-      const { context, page, errors } = await fresh({ user: "approver", items: [ola, second] });
+      // #840: a rebuilt request (#762) beside them, filed for adam, who started the reconcile run.
+      const rebuiltOne = { ...requestWith(ola, { requestId: "req-20261202-0107", namespace: "orders-api-dev", status: "pending_approval",
+        events: [{ ...ola.events[0], by: "adam" }, { at: ola.events[0].at, by: "svc-cmapi-workflows", event: "rebuilt", note: "rebuilt from cmapi/CRC/req-20261202-0107 at c3a9f01b; its approval is asked for again", status: "pending_approval" }],
+        pr: { number: 426, url: "https://git.example/pulls/426", branch: "cmapi/CRC/req-20261202-0107", head: "c3a9f01b" } }), reason: "rebuild", baseSha: "5e1d0b4a9c",
+        justification: "Rebuilt from cmapi/CRC/req-20261202-0107 by operation op-20261202-r3c1 after a database restore",
+        requester: { ...ola.requester, requester: { ...ola.requester.requester, username: "adam", sub: "sub-adam", email: "adam@ephico2real.com" } } };
+      const { context, page, errors } = await fresh({ user: "approver", items: [ola, second, rebuiltOne] });
       await open(page, "#approvals");
       await cardOf(page, ola.requestId).waitFor();
+      await cardOf(page, rebuiltOne.requestId).waitFor();
       const shown = await shownText(page);
       await cardOf(page, ola.requestId).getByRole("button", { name: "Approve" }).click();
       await cardOf(page, ola.requestId).locator(".pf-v6-c-alert").filter({ hasText: "Approved · 1 of 1" }).waitFor();
@@ -2035,16 +2097,25 @@ try {
       await page.reload();
       await panel(page).getByRole("heading", { name: "Nothing waiting for you" }).waitFor();
       shown.push(...await shownText(page));
-      // The mockup's live usage and its notice channels: the API has neither. Recently decided waits for an API filter (#304).
-      const MOCKUP_ONLY = ["Live usage · last 14 days", "Resource", "Now", "7d avg", "p95", "Peak", "Quota", "How approvers were told", "Recently decided"];
+      // The mockup's live usage and its notice channels: the API has neither. Recently decided is the API's since #304.
+      const MOCKUP_ONLY = ["Live usage · last 14 days", "Resource", "Now", "7d avg", "p95", "Peak", "Quota", "How approvers were told"];
       const fromMockup = mockupBlock("isApprovals", "isPolicies").filter((t) => !MOCKUP_ONLY.includes(t));
-      const data = [...[ola, second].flatMap((r) => [r.requestId, r.namespace, r.clusterId, ...r.approval.reasons]), USERS.approver.username];
+      const data = [...[ola, second, rebuiltOne].flatMap((r) => [r.requestId, r.namespace, r.clusterId, ...r.approval.reasons]), USERS.approver.username,
+        // The rebuilt card's rows (MOCKUP-CONTRACT.md, "Approvals"): what the API holds of the rebuild's evidence.
+        "Event", "Rebuilt", "Branch", "Base", "Rebuilt by", "First approval", "Rebuilt after a restore · rebuilt", "cmapi/CRC/req-20261202-0107 at c3a9f01b", "5e1d0b4a (one parent on main)", "#426",
+        "operation op-20261202-r3c1, started by adam: may not approve it", "requested by adam", "adam@ephico2real.com"];
       // The mockup's logic builds these (Main.dc.html, approvalsView()).
       const FROM_LOGIC = [/^\d+ waiting for you$/, /^\d+ of \d+ approvals$/, /^req-\d{8}-\d{4} · [a-z-]+ on [A-Z_]+$/, /^update · requested by ola@ephico2real\.com · (\d{2}:\d{2}|[A-Z][a-z]{2} \d{1,2} \d{2}:\d{2})$/,
         /^Approved · \d+ of \d+$/, /^The requester sees your reason: “Use the medium tier”\. Nothing was written to Git, and any reservation is released\.$/, /^[✓!✕]$/, /^\d+ from approver-platform$/];
-      const LOGIC = ["nothing waiting for you", "The request is approved. The worker opens the bot PR now; it merges when CI and the cmapi check pass, and Argo CD applies it.", "Rejected",
+      // #840: approvalsView()'s rebuilt card (rb.title, rb.text, rows), and the call of listFoot and noneWhy for the person signed in.
+      FROM_LOGIC.push(/^(update|create)( \(rebuild\))? · requested by adam@ephico2real\.com · /, /^Rebuilt$/, /^\S+ \d+ \d\d:\d\d by svc-cmapi-workflows$|^\d\d:\d\d by svc-cmapi-workflows$/,
+        /^GET \/api\/v1\/requests\?status=pending_approval&approver=me lists only what :approve would accept from cmapi\.approver \(#846, #857\)\.$/);
+      const LOGIC = ["Rebuilt after a database restore: its first approval was lost",
+        "This request reached Git before the database was restored, and its row was lost with the database, together with the approval it had. Git still holds its branch and pull request, but no proof of who approved it, and Git carries no authority (docs/01, Approval of record). So it needs approval again: at least one person, no auto-approval, and no self-approval. Check the plan against the PR before you approve.",
+        "Plan hash", "computed from the files = the commit's trailer = the PR body", "Pull request", "lost with the database; not taken from Git",
+        "nothing waiting for you", "The request is approved. The worker opens the bot PR now; it merges when CI and the cmapi check pass, and Argo CD applies it.", "Rejected",
         "A reason is required before the request can be rejected.", "Reject", "Confirm reject", "Role cmapi-approver", "Keycloak token", "Not the requester", "requested by ola", "Required",
-        "So far", "none", "rejected", "nonprod", "Use the medium tier"];
+        "So far", "none", "rejected", "nonprod", "Use the medium tier", "No request was decided in the last 7 days."];
       counts.approvals = compare("Approvals", fromMockup, shown, [...data, ...LOGIC, ...LIBRARY], FROM_LOGIC);
       assert.deepEqual(errors, []);
       await context.close();
@@ -3058,6 +3129,834 @@ try {
     }
   });
 
+  // #150 and #840: the actions on a request and a namespace, the event labels and the rebuilt request, on the stand-in. Each
+  // expectation is written from the mockup (Main.dc.html: ACT_DEFS, offerOf, actPanel, quotaView's qdel, EVENT_LABELS) and the
+  // service's words (routers/requests.py, routers/admin.py, core/lifecycle.py, core/authz.py), not from the page's code.
+  const ev = (event, status, by = "ola", note = "") => ({ at: "2026-12-02T09:00:00.000000Z", by, event, note, status });
+  const pendingReq = requestWith(synced, { requestId: "req-20261202-0101", namespace: "cart-dev", status: "pending_approval", pr: null, mergeSha: null,
+    events: [ev("plan_needs_approval", "pending_approval")] });
+  const failedReq = requestWith(synced, { requestId: "req-20261202-0102", namespace: "carts-dev", status: "failed", mergeSha: null,
+    events: [ev("plan_auto_approved", "approved"), ev("branch_pushed", "approved", "cmapi-bot"), ev("pr_opened", "pr_open", "cmapi-bot"), ev("pr_failed", "failed", "ci", "checks failed")] });
+  const syncFailedReq = requestWith(synced, { requestId: "req-20261202-0103", namespace: "orders-dev", status: "sync_failed",
+    events: [...synced.events.slice(0, -1), ev("sync_timeout", "sync_failed", "worker", "orders-dev does not match the plan")] });
+  const pruneReq = { ...requestWith(synced, { requestId: "req-20261202-0104", namespace: "old-dev", status: "awaiting_prune",
+    events: [...synced.events.slice(0, -1).map((e) => ({ ...e })), ev("prune_pending", "awaiting_prune", "cmapi-deliverer", "Prune=confirm: waiting for an operator to confirm the prune")] }), action: "delete" };
+  const reqRow = (page, id) => panel(page).locator("table[aria-label=Requests] tbody tr").filter({ hasText: id });
+  const kebab = (page, id) => reqRow(page, id).getByRole("button", { name: `Actions on ${id}` });
+  const actCard = (page) => panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Actions on this request" }) });
+  const actionPosts = (path) => api.state.seen.filter((c) => c.method === "POST" && c.path === path);
+  // The dialog's own Close, in its footer: PatternFly's ModalHeader adds an X button with the same name.
+  const closeOf = (page) => dialog(page).locator(".pf-v6-c-modal-box__footer").getByRole("button", { name: "Close" });
+  const alertIn = (scope, text) => scope.locator(".pf-v6-c-alert").filter({ hasText: text });
+  const actionShots = join(out, "actions");
+  mkdirSync(actionShots, { recursive: true });
+  const problem409 = (code, detail) => ({ type: `https://cmapi.ephico2real.com/problems/${code}`, title: code.replace(/-/g, " "), status: 409, code, detail });
+
+  await check("150-R Requests: each row's kebab offers only what the person may take; Keep sends nothing; Cancel sends one :cancel and shows the API's 200", async () => {
+    const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+    await open(page, "#requests");
+    await reqRow(page, pendingReq.requestId).waitFor();
+    assert.equal(await kebab(page, synced.requestId).count(), 0, "a finished request has no menu");
+    await panel(page).getByText("Cancel, Retry, Revert and Confirm prune show only where ola may take them, each with a confirmation step. Open a request to see why an action is not offered.").waitFor();
+    await kebab(page, pendingReq.requestId).click();
+    const items = page.getByRole("menuitem");
+    await items.first().waitFor();
+    assert.deepEqual((await items.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["Cancel your request"], "the requester's own pending request: Cancel only, with why");
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "requests-kebab-1440-light.png") });
+    await items.first().click();
+    await dialog(page).getByRole("heading", { name: `Cancel ${pendingReq.requestId}?` }).waitFor();
+    assert.match(await dialog(page).innerText(), /This withdraws the request\. Nothing is in Git yet, so nothing there changes\./);
+    assert.match(await dialog(page).innerText(), /requests:cancel in dev, as the requester/);
+    await dialog(page).getByRole("button", { name: "Keep request" }).click();
+    await dialog(page).waitFor({ state: "detached" });
+    assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 0, "Keep sends nothing");
+    await kebab(page, pendingReq.requestId).click();
+    await page.getByRole("menuitem").first().click();
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "cancel-confirm-1440-light.png") });
+    await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+    await alertIn(dialog(page), `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+    assert.match(await dialog(page).locator("pre, code").first().innerText(), /"status": "cancelled"/);
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "cancel-200-1440-light.png") });
+    assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 1, "one :cancel");
+    await closeOf(page).click();
+    await reqRow(page, pendingReq.requestId).getByText("cancelled", { exact: true }).waitFor();
+    assert.equal(await kebab(page, pendingReq.requestId).count(), 0, "a cancelled request has no menu");
+    assert.deepEqual(errors, []);
+    await context.close();
+    // A viewer is offered nothing.
+    const viewer = await fresh({ user: "viewer", items: [pendingReq, synced] });
+    await open(viewer.page, "#requests");
+    await reqRow(viewer.page, pendingReq.requestId).waitFor();
+    assert.equal(await panel(viewer.page).getByRole("button", { name: /^Actions on / }).count(), 0);
+    assert.deepEqual(viewer.errors, []);
+    await viewer.context.close();
+  });
+
+  await check("150-W Workflow: each action offered, or not with the API's reason; Retry asks first; a 409 change-pending in the API's words, then a 200", async () => {
+    const { context, page, errors } = await fresh({ user: "operator", items: [failedReq] });
+    await open(page, `#workflow?request=${failedReq.requestId}`);
+    await actCard(page).waitFor();
+    const text = (await actCard(page).innerText()).replace(/\s+/g, " ");
+    assert.match(text, /The request is failed now\. What cmapi\.operator is offered, and why the rest is not:/);
+    assert.match(text, /Cancel only before an apply or a merge starts: pending_approval, approved or pr_open\. This request is failed\./);
+    assert.match(text, /Retry requests:retry in dev/);
+    assert.match(text, /Revert only a sync_failed request\. This one is failed\./);
+    assert.match(text, /Confirm prune only for a delete\./);
+    assert.deepEqual(await actCard(page).getByRole("button").allInnerTexts(), ["Retry"], "only Retry is a button");
+    await actCard(page).scrollIntoViewIfNeeded();
+    await settle(page);
+    await actCard(page).screenshot({ path: join(actionShots, "workflow-actions-1440-light.png") });
+    const route = `POST /api/v1/requests/${failedReq.requestId}:retry`;
+    api.state.answers.push({ route, status: 409, body: problem409("change-pending", `req-20261202-0999 holds ${failedReq.namespace}`) });
+    expectedStatus = [409];
+    await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+    await dialog(page).getByRole("heading", { name: `Retry ${failedReq.requestId}?` }).waitFor();
+    assert.match(await dialog(page).innerText(), /Pushes the branch and opens the pull request again\./);
+    assert.equal(actionPosts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 0, "D3: nothing is sent before the confirmation");
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "retry-confirm-1440-light.png") });
+    await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
+    await alertIn(dialog(page), "409 change-pending · not retried").waitFor();
+    assert.match(await dialog(page).innerText(), new RegExp(`req-20261202-0999 holds ${failedReq.namespace}`));
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "retry-409-1440-light.png") });
+    await closeOf(page).click();
+    await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+    await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
+    await alertIn(dialog(page), `200 OK · ${failedReq.requestId} · retry queued`).waitFor();
+    await closeOf(page).click();
+    await actCard(page).getByText(/^The request is approved now\./).waitFor();
+    assert.equal(actionPosts(`/api/v1/requests/${failedReq.requestId}:retry`).length, 2);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("150-V Revert: offered on a merged sync_failed request and queued with a 200; never merged says the API's 409", async () => {
+    const neverMerged = requestWith(syncFailedReq, { requestId: "req-20261202-0105", status: "sync_failed", events: syncFailedReq.events, mergeSha: null });
+    const { context, page, errors } = await fresh({ user: "operator", items: [syncFailedReq, neverMerged] });
+    await open(page, `#workflow?request=${neverMerged.requestId}`);
+    await actCard(page).waitFor();
+    assert.match((await actCard(page).innerText()).replace(/\s+/g, " "),
+      new RegExp(`Revert 409 invalid-transition: "${neverMerged.requestId} was never merged: there is nothing in Git to revert; :retry applies it again"\\.`));
+    await open(page, `#workflow?request=${syncFailedReq.requestId}`);
+    await actCard(page).getByRole("button", { name: `Revert ${syncFailedReq.requestId}` }).click();
+    await dialog(page).getByRole("heading", { name: `Revert ${syncFailedReq.requestId}?` }).waitFor();
+    assert.match(await dialog(page).innerText(), new RegExp(`restores clusters/CRC/namespaces/${syncFailedReq.namespace}/ as it was before the plan`));
+    await dialog(page).getByRole("button", { name: "Revert request" }).click();
+    await alertIn(dialog(page), `200 OK · ${syncFailedReq.requestId} · revert queued`).waitFor();
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "revert-200-1440-light.png") });
+    assert.equal(actionPosts(`/api/v1/requests/${syncFailedReq.requestId}:revert`).length, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("150-P Confirm prune: offered on a cluster in apply delivery only; off until the namespace's name is typed; sends the namespace and cluster", async () => {
+    const { context, page, errors } = await fresh({ user: "operator", items: [pruneReq] });
+    await open(page, `#workflow?request=${pruneReq.requestId}`);
+    await actCard(page).getByRole("button", { name: `Confirm prune ${pruneReq.requestId}` }).click();
+    await dialog(page).getByRole("heading", { name: `Confirm the prune of ${pruneReq.namespace}?` }).waitFor();
+    const go = dialog(page).getByRole("button", { name: "Confirm prune", exact: true });
+    assert.equal(await go.isDisabled(), true, "D4: off before the name is typed");
+    await dialog(page).getByLabel(`Type ${pruneReq.namespace} to confirm`).fill("old");
+    assert.equal(await go.isDisabled(), true, "off for another name");
+    await dialog(page).getByLabel(`Type ${pruneReq.namespace} to confirm`).fill(pruneReq.namespace);
+    assert.equal(await go.isDisabled(), false);
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "prune-confirm-1440-light.png") });
+    await go.click();
+    await alertIn(dialog(page), `200 OK · ${pruneReq.requestId} · prune confirmed`).waitFor();
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "prune-200-1440-light.png") });
+    assert.deepEqual(actionPosts("/api/v1/admin/prune:confirm").map((c) => c.body), [{ namespace: pruneReq.namespace, clusterId: pruneReq.clusterId }]);
+    assert.deepEqual(errors, []);
+    await context.close();
+    // D2: on a cluster that Argo CD delivers to, the worker writes prune_pending as argocd, and the prune is confirmed there.
+    const argoReq = { ...pruneReq, events: pruneReq.events.map((e) => (e.event === "prune_pending" ? { ...e, by: "argocd" } : e)) };
+    const argo = await fresh({ user: "operator", items: [argoReq] });
+    await open(argo.page, `#workflow?request=${argoReq.requestId}`);
+    await actCard(argo.page).getByText(/^CRC delivers through Argo CD, so the prune is confirmed in Argo CD \(Prune=confirm\)/).waitFor();
+    assert.equal(await actCard(argo.page).getByRole("button", { name: /^Confirm prune/ }).count(), 0);
+    assert.deepEqual(argo.errors, []);
+    await argo.context.close();
+  });
+
+  const deleteTarget = named.find((r) => r.env === "dev" && !r.openRequest && r !== target && r !== protectedTarget);
+  const deleteCard = (page) => panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: /^Delete namespace · / }) });
+  const deletes = (r) => api.state.seen.filter((c) => c.method === "DELETE" && c.path === `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}`);
+
+  await check("150-D Delete namespace: not offered to a viewer, on a protected namespace or a held one, each with the API's reason", async () => {
+    for (const [user, r, protection, want] of [
+      ["viewer", deleteTarget, [], /^Not offered: your roles cannot delete a namespace.*Deleting needs namespaces:write in dev\. The API answers 403 forbidden: "Missing permission namespaces:write: no role in your token grants it \(roles: \['cmapi-viewer'\]\)"\./s],
+      ["requester", deleteTarget, ["cmapi.net/protected=true"], /^Not offered: the namespace is protected.*It carries cmapi\.net\/protected=true\. The API answers 422 namespace-protected: "Protected namespaces cannot be deleted"\./s],
+      ["requester", locked, [], new RegExp(`^Not offered: a request holds the namespace.*The API answers 409 change-pending: "${locked.openRequest} holds ${locked.name}"\\.`, "s")]]) {
+      const { context, page, errors } = await quotaFresh({ user });
+      api.state.protection = new Map([[`${r.clusterId}/${r.name}`, protection]]);
+      await manage(page, r);
+      const callout = deleteCard(page).locator(".pf-v6-c-alert");
+      await callout.waitFor();
+      assert.match((await callout.innerText()).replace(/[ \t]+/g, " ").replace(/^.*alert:\s*/, ""), want, `${user} on ${r.name}`);
+      assert.equal(await deleteCard(page).getByRole("button", { name: "Delete namespace" }).count(), 0, `${user}: no button`);
+      assert.equal(deletes(r).length, 0, "nothing sent");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-D Delete namespace: the dry run with If-Match first, then one DELETE with that If-Match and one Idempotency-Key, sent again after a lost answer", async () => {
+    const { context, page, errors } = await quotaFresh({ user: "requester" });
+    await manage(page, deleteTarget);
+    await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+    await dialog(page).getByRole("heading", { name: `Delete ${deleteTarget.name} from ${deleteTarget.clusterId}?` }).waitFor();
+    await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+    const etag = api.state.etags.get(`${deleteTarget.clusterId}/${deleteTarget.name}`);
+    assert.deepEqual(deletes(deleteTarget).map((c) => ({ query: c.query, ifMatch: c.ifMatch, key: c.key })), [{ query: { dryRun: "true" }, ifMatch: `"${etag}"`, key: null }], "the dry run only");
+    assert.match(await dialog(page).innerText(), new RegExp(`clusters/CRC/namespaces/${deleteTarget.name}/: .*namespace\\.yaml`));
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "delete-confirm-1440-light.png") });
+    const route = `DELETE /api/v1/clusters/${deleteTarget.clusterId}/namespaces/${deleteTarget.name}`;
+    api.state.lose.add(route);
+    await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+    await alertIn(dialog(page), "Not submitted").waitFor();
+    api.state.lose.clear();
+    await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+    await alertIn(dialog(page), /^.*202 Accepted · req-/).waitFor();
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "delete-202-1440-light.png") });
+    const sent = deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    assert.ok(sent.length >= 2, `the lost delete and the second (${sent.length})`);
+    assert.deepEqual(sent.map((c) => c.key), sent.map(() => sent[0].key), "the same delete keeps its Idempotency-Key");
+    assert.match(sent[0].key, /^[0-9a-f-]{36}$/);
+    assert.ok(sent.every((c) => c.ifMatch === `"${etag}"`), "each with the etag it was planned at");
+    assert.equal(api.state.created, 1, "the API made one request");
+    await closeOf(page).click();
+    await deleteCard(page).getByText(/Delete requested · req-\d{8}-\d{4} · pending_approval$/).waitFor();
+    assert.equal(await deleteCard(page).getByRole("button", { name: "Delete namespace" }).count(), 0, "not offered twice");
+    assert.deepEqual(errors.filter((e) => !/net::ERR_EMPTY_RESPONSE/.test(e)), []);
+    await context.close();
+    // Another request took the namespace after the dry run: the API's 409 change-pending, and nothing was opened.
+    const again = await quotaFresh({ user: "requester" });
+    await manage(again.page, deleteTarget);
+    await deleteCard(again.page).getByRole("button", { name: "Delete namespace" }).click();
+    await dialog(again.page).getByText("1 from approver-platform", { exact: true }).waitFor();
+    // The dry run has the same route: the refusal is queued after it answered.
+    api.state.answers.push({ route, status: 409, body: problem409("change-pending", `req-20261202-0998 holds ${deleteTarget.name}`) });
+    expectedStatus = [409];
+    await dialog(again.page).getByRole("button", { name: "Delete namespace" }).click();
+    await alertIn(dialog(again.page), "409 change-pending · not deleted").waitFor();
+    assert.match(await dialog(again.page).innerText(), new RegExp(`req-20261202-0998 holds ${deleteTarget.name}`));
+    assert.deepEqual(again.errors, []);
+    await again.context.close();
+  });
+
+  await check("840-E Workflow: each event's label first and its name under it; the Event names table, closed until opened, with every name", async () => {
+    const { context, page, errors } = await fresh({ items: [synced] });
+    await open(page, `#workflow?request=${synced.requestId}`);
+    await banner(page).waitFor();
+    assert.deepEqual(await listed(page), eventRows(synced.events));
+    const names = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Event names · what each one means" }) });
+    assert.equal(await names.locator("table").count(), 0, "closed until opened");
+    await names.getByRole("button", { name: /^Event names · what each one means/ }).click();
+    const table = names.locator("table[aria-label='Event names'] tbody tr");
+    await table.first().waitFor();
+    assert.equal(await table.count(), EVENT_LABELS.length);
+    assert.deepEqual(await table.first().locator("td").allInnerTexts(), ["Waiting for approval", "plan_needs_approval", "state change", "The plan passed and the request needs approvals in cmapi. Nothing is in Git yet."]);
+    await names.scrollIntoViewIfNeeded();
+    await settle(page);
+    await page.screenshot({ path: join(actionShots, "event-names-1440-light.png"), fullPage: true });
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("840-B Approvals: a rebuilt request shows what Git still holds and who may not approve it; the foot says what approver=me lists", async () => {
+    const rebuilt = { ...requestWith(ola, { requestId: "req-20261202-0106", namespace: "orders-api-dev", status: "pending_approval",
+      events: [ev("plan_needs_approval", "pending_approval", "adam"), ev("rebuilt", "pending_approval", "svc-cmapi-workflows", "rebuilt from cmapi/CRC/req-20261202-0106 at c3a9f01b; its approval is asked for again")],
+      pr: { number: 426, url: "https://git.example/pulls/426", branch: "cmapi/CRC/req-20261202-0106", head: "c3a9f01b" } }),
+    reason: "rebuild", baseSha: "5e1d0b4a9c", justification: "Rebuilt from cmapi/CRC/req-20261202-0106 by operation op-20261202-r3c1 after a database restore",
+    requester: { ...ola.requester, requester: { ...ola.requester.requester, username: "adam", sub: "sub-adam" } } };
+    const { context, page, errors } = await fresh({ user: "approver", items: [rebuilt] });
+    await open(page, "#approvals");
+    await cardOf(page, rebuilt.requestId).waitFor();
+    const text = (await cardOf(page, rebuilt.requestId).innerText()).replace(/\s+/g, " ");
+    for (const want of ["Rebuilt after a database restore: its first approval was lost", "What Git still holds · read by the reconcile run",
+      "Rebuilt after a restore · rebuilt", "cmapi/CRC/req-20261202-0106 at c3a9f01b", "5e1d0b4a (one parent on main)", "#426",
+      "operation op-20261202-r3c1, started by adam: may not approve it", "lost with the database; not taken from Git"]) {
+      assert.ok(text.includes(want), `the card says: ${want}`);
+    }
+    await panel(page).getByText("GET /api/v1/requests?status=pending_approval&approver=me lists only what :approve would accept from cmapi.approver (#846, #857).").waitFor();
+    await cardOf(page, rebuilt.requestId).scrollIntoViewIfNeeded();
+    await settle(page);
+    await cardOf(page, rebuilt.requestId).screenshot({ path: join(actionShots, "approvals-rebuilt-1440-light.png") });
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // One check for each width: each opens the actions' menu, dialogs and cards in both themes, with an axe scan of each.
+  for (const width of [390, 820, 1440]) await check(`150-7 the actions' cards and dialogs at ${width} px in each theme: no sideways scroll, and axe`, async () => {
+    {
+      for (const theme of ["light", "dark"]) {
+        const findings = [];
+        const scan = async (page, where, include) => {
+          await settle(page);
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          if (overflow > 0) findings.push(`${where}: scrolls sideways by ${overflow}px`);
+          const builder = new AxeBuilder({ page });
+          const result = await (include ? builder.include(include) : builder).analyze();
+          for (const v of result.violations) if (v.impact === "serious" || v.impact === "critical") findings.push(`${where}: axe ${v.id} ${v.nodes[0]?.html}`);
+        };
+        const themed = async (page) => page.evaluate((dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark), theme === "dark");
+        {
+          const { context, page, errors } = await fresh({ user: "operator", items: [failedReq, pruneReq], width });
+          await open(page, "#requests");
+          await themed(page);
+          await kebab(page, failedReq.requestId).click();
+          await page.getByRole("menuitem").first().waitFor();
+          await scan(page, "requests menu");
+          await page.getByRole("menuitem").first().click();
+          await dialog(page).waitFor();
+          await scan(page, "retry dialog", ".pf-v6-c-modal-box");
+          await dialog(page).getByRole("button", { name: "Not now" }).click();
+          await open(page, `#workflow?request=${pruneReq.requestId}`);
+          await themed(page);
+          await actCard(page).waitFor();
+          await scan(page, "workflow actions");
+          await actCard(page).getByRole("button", { name: `Confirm prune ${pruneReq.requestId}` }).click();
+          await dialog(page).waitFor();
+          await scan(page, "prune dialog", ".pf-v6-c-modal-box");
+          await dialog(page).getByRole("button", { name: "Not now" }).click();
+          assert.deepEqual(errors, []);
+          await context.close();
+        }
+        {
+          const { context, page, errors } = await quotaFresh({ user: "requester", width });
+          await manage(page, deleteTarget);
+          await themed(page);
+          await deleteCard(page).waitFor();
+          await scan(page, "delete card");
+          await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+          await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+          await scan(page, "delete dialog", ".pf-v6-c-modal-box");
+          if (width === 1440) await page.screenshot({ path: join(actionShots, `delete-confirm-${width}-${theme}.png`) });
+          assert.deepEqual(errors, []);
+          await context.close();
+        }
+        assert.deepEqual(findings, [], `${width} ${theme}`);
+      }
+    }
+  });
+
+  // The review of #922 (reviewer 1): where focus goes after each confirmation, the answer that stays on the page when its row
+  // leaves the list, each state of a call (sending, no answer, 403, 401) and each refusal the API gives after the page offered
+  // the action. Each expectation is written from MOCKUP-CONTRACT.md ("After the call the page shows the API's answer"), the
+  // service's words, and the WAI-ARIA APG's Dialog (Modal) pattern, read 2026-12-03
+  // (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/): "When a dialog opens, focus moves to an element inside the
+  // dialog", and "When a dialog closes, focus returns to the element that invoked the dialog unless either: The invoking
+  // element no longer exists. Then, focus is set on another element that provides logical work flow."
+  const focusOf = (page) => page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return "body";
+    return `${el.tagName.toLowerCase()}:${el.getAttribute("aria-label") ?? el.textContent.replace(/\s+/g, " ").trim()}`;
+  });
+  // While a Modal is open PatternFly hides the page under it from the accessibility tree, so a locator by role finds nothing
+  // there: these read the page under the dialog by its markup.
+  const under = (page) => page.locator("[role=tabpanel]");
+  const rowUnder = (page, id) => under(page).locator("table[aria-label=Requests] tbody tr").filter({ hasText: id });
+  const focusInDialog = (page) => page.evaluate(() => Boolean(document.activeElement?.closest("[role=dialog]")));
+  const statusOf = (page, text) => dialog(page).locator("[role=status] .pf-v6-c-alert").filter({ hasText: text });
+  const held = (match) => {
+    let release;
+    api.state.hold = { match, until: new Promise((resolve) => { release = resolve; }) };
+    return () => { api.state.hold = null; release(); };
+  };
+
+  await check("150-A1 focus, Requests: into the confirmation; back to the row's menu; to the row's next step when the answer removed the menu", async () => {
+    {
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).waitFor();
+      assert.equal(await focusInDialog(page), true, "Requests: focus is in the confirmation");
+      await dialog(page).getByRole("button", { name: "Keep request" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), `button:Actions on ${pendingReq.requestId}`, "Keep: back to the row's menu");
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      await rowUnder(page, pendingReq.requestId).getByText("cancelled", { exact: true }).waitFor();
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      // A cancelled request has no menu: the invoking element no longer exists.
+      assert.equal(await kebab(page, pendingReq.requestId).count(), 0);
+      assert.equal(await focusOf(page), "button:Open at current step", "the menu is gone: focus is on the row's next step, not lost");
+      assert.equal(await page.evaluate(() => document.activeElement.closest("tr").innerText.split(/\s+/)[0]), pendingReq.requestId, "in the row of the request that was cancelled");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-A2 focus, Workflow: into the confirmation; back to the action's button; to the actions' heading when the answer removed the button", async () => {
+    {
+      const { context, page, errors } = await fresh({ user: "operator", items: [failedReq] });
+      await open(page, `#workflow?request=${failedReq.requestId}`);
+      await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+      await dialog(page).waitFor();
+      assert.equal(await focusInDialog(page), true, "Workflow: focus is in the confirmation");
+      await dialog(page).getByRole("button", { name: "Not now" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), `button:Retry ${failedReq.requestId}`, "Not now: back to the action's button");
+      await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+      await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
+      await statusOf(page, `200 OK · ${failedReq.requestId} · retry queued`).waitFor();
+      await under(page).getByText(/^The request is approved now\./).waitFor();
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await actCard(page).getByRole("button", { name: /^Retry / }).count(), 0, "an approved request has no Retry");
+      assert.equal(await focusOf(page), "h3:Actions on this request", "the button is gone: focus is on the actions' heading, not lost");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-A3 focus, Delete namespace: into the confirmation; back to Delete namespace; to the request it opened when the answer removed the button", async () => {
+    {
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      assert.equal(await focusInDialog(page), true, "Quotas: focus is in the confirmation");
+      await dialog(page).getByRole("button", { name: "Keep namespace" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), "button:Delete namespace", "Keep: back to Delete namespace");
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await statusOf(page, /202 Accepted · req-/).waitFor();
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await deleteCard(page).getByText(/Delete requested · req-\d{8}-\d{4} · pending_approval$/).waitFor();
+      assert.equal(await focusOf(page), "button:Open at current step", "Delete namespace is gone: focus is on the request it opened");
+      assert.equal(await page.evaluate(() => /^Delete namespace · /.test(document.activeElement.closest(".pf-v6-c-card").querySelector("h2, h3").innerText)), true, "in the Delete namespace card");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-B Requests: the API's answer stays on the page when the request leaves the list it was picked from", async () => {
+    const other = requestWith(pendingReq, { requestId: "req-20261202-0109", namespace: "tills-dev", status: "pending_approval", events: [ev("plan_needs_approval", "pending_approval")] });
+    for (const items of [[pendingReq], [pendingReq, other]]) {
+      const { context, page, errors } = await fresh({ items });
+      await open(page, "#requests?state=open");
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      // The list of open requests is read again after the answer, and the cancelled request is no longer in it.
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      await rowUnder(page, pendingReq.requestId).waitFor({ state: "detached" });
+      await settle(page);
+      assert.equal(await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).count(), 1, `the answer is still shown (${items.length} open)`);
+      assert.match(await dialog(page).getByRole("heading").first().innerText(), new RegExp(`Cancel ${pendingReq.requestId}\\?`));
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      assert.equal(await focusOf(page), "input:Find a request", "its row is gone: focus is on the list's search, not lost");
+      if (items.length > 1) {
+        // The row that moved up has its own menu, for its own request.
+        await kebab(page, other.requestId).click();
+        await page.getByRole("menuitem").first().click();
+        await dialog(page).getByRole("heading", { name: `Cancel ${other.requestId}?` }).waitFor();
+      }
+      assert.equal(actionPosts(`/api/v1/requests/${pendingReq.requestId}:cancel`).length, 1);
+      assert.equal(actionPosts(`/api/v1/requests/${other.requestId}:cancel`).length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-E each state of a call: sending once however often it is confirmed, no answer, a 5xx, a 403, and a 401 renewed or ended", async () => {
+    const route = `POST /api/v1/requests/${pendingReq.requestId}:cancel`;
+    const path = `/api/v1/requests/${pendingReq.requestId}:cancel`;
+    const ask = async (page) => {
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).waitFor();
+    };
+    {
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      // Sending: the call is held, the button says so, and more confirmations send nothing.
+      const release = held((c) => c.method === "POST" && c.path === path);
+      const go = dialog(page).getByRole("button", { name: "Cancel request" });
+      await go.dblclick();
+      await dialog(page).locator(".pf-v6-c-modal-box__footer .pf-m-in-progress").waitFor();
+      await go.click({ force: true });
+      assert.equal(actionPosts(path).length, 1, "one :cancel while the first is in flight");
+      assert.equal(await dialog(page).locator("[role=status] .pf-v6-c-alert").count(), 0, "no answer is shown before the API's");
+      release();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.equal(actionPosts(path).length, 1, "one :cancel");
+      assert.equal(await dialog(page).getByRole("button", { name: "Cancel request" }).count(), 0, "a done action cannot be confirmed again");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // No answer, then a 5xx: neither is the API's decision, and the same call can be confirmed again.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      await page.route(`**${path}`, (call) => call.abort("connectionfailed"));
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, "No answer").waitFor();
+      assert.match(await statusOf(page, "No answer").innerText(), /The network did not answer\. Nothing is known to have changed: confirm again to send the same call\./);
+      assert.equal(actionPosts(path).length, 0, "the call never reached the API");
+      await page.unroute(`**${path}`);
+      api.state.answers.push({ route, status: 503, body: { type: "https://cmapi.ephico2real.com/problems/git-unavailable", title: "git unavailable", status: 503, code: "git-unavailable", detail: "The Git host did not answer." } });
+      expectedStatus = [503];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, "No answer").filter({ hasText: "The Git host did not answer." }).waitFor();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.deepEqual(errors.filter((e) => !/net::ERR_CONNECTION_FAILED/.test(e)), []);
+      await context.close();
+    }
+    {
+      // A 403: the roles changed after /me was read. The API's words, and nothing is cancelled.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      api.state.answers.push({ route, status: 403, body: { ...SAMPLES.problems.forbidden.response.body, detail: "Missing permission requests:cancel: no role in your token grants it (roles: ['cmapi-viewer'])" } });
+      expectedStatus = [403];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, "403 forbidden · not cancelled").waitFor();
+      assert.match(await dialog(page).innerText(), /Missing permission requests:cancel: no role in your token grants it \(roles: \['cmapi-viewer'\]\)/);
+      assert.equal(await dialog(page).getByRole("button", { name: "Cancel request" }).count(), 0, "a refusal is not sent again");
+      await closeOf(page).click();
+      await reqRow(page, pendingReq.requestId).getByText("pending_approval", { exact: true }).waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A 401 for a token that just ended: one renewal, the same call again, and the request is cancelled one time.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      api.state.refuseOnce.clear();
+      api.state.mode = "expire-once";
+      expectedStatus = [401];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.equal(actionPosts(path).length, 2, "the refused call and the same call again");
+      assert.equal(api.state.items.find((r) => r.requestId === pendingReq.requestId).events.filter((e) => e.event === "cancel").length, 1, "cancelled one time");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // The session ended: the page asks for sign-in, and the dialog does not stay over it.
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      await ask(page);
+      api.state.mode = "always401";
+      issuer.state.sessions = false;
+      issuer.state.user = null;
+      expectedStatus = [401, 400];
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await page.getByRole("heading", { name: "Sign-in did not complete." }).waitFor();
+      assert.equal(await dialog(page).count(), 0, "no dialog over the sign-in page");
+      assert.equal(await page.locator(".pf-v6-c-backdrop").count(), 0, "and no backdrop");
+      assert.equal(actionPosts(path).length, 1, "the call is not sent again without a session");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-F each refusal the API gives after the page offered the action: its status, its code and its words, announced, and nothing sent again", async () => {
+    const refusedWith = async ({ items, hash, pick, confirm, type, route, status, code, detail, title }) => {
+      const { context, page, errors } = await fresh({ user: "operator", items });
+      await open(page, hash);
+      await pick(page);
+      if (type) await dialog(page).getByLabel(`Type ${type} to confirm`).fill(type);
+      api.state.answers.push({ route, status, body: { type: `https://cmapi.ephico2real.com/problems/${code}`, title: code.replace(/-/g, " "), status, code, detail } });
+      expectedStatus = [status];
+      await dialog(page).getByRole("button", { name: confirm, exact: true }).click();
+      await statusOf(page, title).waitFor();
+      assert.match(await statusOf(page, title).innerText(), new RegExp(detail.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), `${title}: the API's detail`);
+      assert.match(await dialog(page).locator("pre, code").first().innerText(), new RegExp(`HTTP ${status} · application/problem\\+json[\\s\\S]*"code": "${code}"`));
+      assert.equal(await dialog(page).getByRole("button", { name: confirm, exact: true }).count(), 0, `${title}: a refusal is not sent again`);
+      assert.equal(api.state.seen.filter((c) => `${c.method} ${c.path}` === route).length, 1, `${title}: one call`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    };
+    const onWorkflow = (r, name) => async (page) => {
+      await actCard(page).getByRole("button", { name: `${name} ${r.requestId}` }).click();
+      await dialog(page).waitFor();
+    };
+    const mine = requestWith(pendingReq, { requestId: "req-20261202-0110", status: "pr_open", events: [ev("plan_needs_approval", "pending_approval"), ev("pr_opened", "pr_open", "cmapi-bot")] });
+    // Cancel: an apply started after the page read the request (routers/requests.py cancel).
+    await refusedWith({ items: [mine], hash: `#workflow?request=${mine.requestId}`, pick: onWorkflow(mine, "Cancel"), confirm: "Cancel request",
+      route: `POST /api/v1/requests/${mine.requestId}:cancel`, status: 409, code: "invalid-transition",
+      detail: `${mine.requestId}: an apply has started, so the cluster may be ahead of main; it can no longer be cancelled`, title: "409 invalid-transition · not cancelled" });
+    // Retry from failed: the cluster can no longer take the hold (routers/requests.py retry, 422 capacity-exceeded).
+    await refusedWith({ items: [failedReq], hash: `#workflow?request=${failedReq.requestId}`, pick: onWorkflow(failedReq, "Retry"), confirm: "Retry",
+      route: `POST /api/v1/requests/${failedReq.requestId}:retry`, status: 422, code: "capacity-exceeded",
+      detail: "CRC cannot take carts-dev: requests.cpu would be 104% of what the cluster can give", title: "422 capacity-exceeded · not retried" });
+    // Revert: another operator queued it first (routers/requests.py revert).
+    await refusedWith({ items: [syncFailedReq], hash: `#workflow?request=${syncFailedReq.requestId}`, pick: onWorkflow(syncFailedReq, "Revert"), confirm: "Revert request",
+      route: `POST /api/v1/requests/${syncFailedReq.requestId}:revert`, status: 409, code: "invalid-transition",
+      detail: `A revert of ${syncFailedReq.requestId} is already queued`, title: "409 invalid-transition · not queued" });
+    // Confirm prune: the delete ended meanwhile (routers/admin.py prune_confirm).
+    await refusedWith({ items: [pruneReq], hash: `#workflow?request=${pruneReq.requestId}`, pick: onWorkflow(pruneReq, "Confirm prune"), confirm: "Confirm prune", type: pruneReq.namespace,
+      route: "POST /api/v1/admin/prune:confirm", status: 409, code: "nothing-to-prune",
+      detail: `No delete of ${pruneReq.namespace} is awaiting a prune`, title: "409 nothing-to-prune · nothing confirmed" });
+  });
+
+  await check("150-G1 Delete namespace: a 412 is said, the namespace read again and the delete planned again at the new etag; one DELETE however often it is confirmed", async () => {
+    const at = `${deleteTarget.clusterId}/${deleteTarget.name}`;
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    {
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      const first = api.state.etags.get(at);
+      // Git moved after the plan the person read: the folder has another etag now (RFC 9110, 13.1.1; docs/04, If-Match).
+      const second = "feedfacefeedface";
+      api.state.etags.set(at, second);
+      expectedStatus = [412];
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await statusOf(page, "412 precondition-failed · not deleted").waitFor();
+      assert.match(await statusOf(page, "412 precondition-failed · not deleted").innerText(), /The namespace changed in Git since you read it\. Nothing was sent to Git\. The namespace was read again and the delete planned again: check the plan, then confirm again\./);
+      assert.equal(api.state.created, 0, "nothing was opened");
+      // The new plan is of the namespace now, and the next delete carries that etag and a key of its own.
+      await dialog(page).getByText(second, { exact: true }).waitFor();
+      assert.deepEqual(deletes(deleteTarget).filter((c) => c.query.dryRun === "true").map((c) => c.ifMatch), [`"${first}"`, `"${second}"`], "planned again at the etag read again");
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).dblclick();
+      await statusOf(page, /202 Accepted · req-/).waitFor();
+      assert.equal(await statusOf(page, "412 precondition-failed").count(), 0, "the old refusal is gone with the new answer");
+      assert.deepEqual(real().map((c) => c.ifMatch), [`"${first}"`, `"${second}"`], "one delete at each etag: the double click sent one");
+      assert.notEqual(real()[0].key, real()[1].key, "a delete at another etag is another call");
+      assert.equal(api.state.created, 1, "the API made one request");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-G2 Delete namespace: a 409 change-pending is announced, and the card then says who holds the namespace", async () => {
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    {
+      // Another request took the namespace after the dry run (the dry run skips the lock): the API's 409, announced, and the
+      // card then says who holds the namespace instead of offering the delete again.
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      api.state.quotas = api.state.quotas.map((r) => (r.clusterId === deleteTarget.clusterId && r.name === deleteTarget.name ? { ...r, openRequest: "req-20261202-0997" } : r));
+      expectedStatus = [409];
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await statusOf(page, "409 change-pending · not deleted").waitFor();
+      assert.match(await statusOf(page, "409 change-pending · not deleted").innerText(), new RegExp(`req-20261202-0997 holds ${deleteTarget.name}`));
+      await closeOf(page).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await deleteCard(page).getByText("Not offered: a request holds the namespace").waitFor();
+      assert.match((await deleteCard(page).innerText()).replace(/\s+/g, " "), new RegExp(`The API answers 409 change-pending: "req-20261202-0997 holds ${deleteTarget.name}"\\.`));
+      assert.equal(await deleteCard(page).getByRole("button", { name: "Delete namespace" }).count(), 0, "not offered again while it is held");
+      assert.notEqual(await focusOf(page), "body", "Delete namespace is gone: focus is not lost");
+      assert.equal(real().length, 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-G3 Delete namespace: each state of the dry run: planning, no plan with Try again, and a refusal in the API's words; no delete can be sent without a plan", async () => {
+    const route = `DELETE /api/v1/clusters/${deleteTarget.clusterId}/namespaces/${deleteTarget.name}`;
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    const go = (page) => dialog(page).getByRole("button", { name: "Delete namespace" });
+    {
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      // Planning: the dry run is held, the dialog says so, and Delete namespace is off.
+      const release = held((c) => c.method === "DELETE" && c.query.dryRun === "true");
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("Planning…", { exact: true }).waitFor();
+      assert.equal(await go(page).isDisabled(), true, "no delete before its plan");
+      // The API could not plan (a 5xx): said, with Try again, and still no delete.
+      api.state.answers.push({ route, status: 503, body: { type: "https://cmapi.ephico2real.com/problems/git-unavailable", title: "git unavailable", status: 503, code: "git-unavailable", detail: "The Git host did not answer." } });
+      expectedStatus = [503];
+      release();
+      await dialog(page).getByText("The plan did not complete.").waitFor();
+      assert.match(await dialog(page).innerText(), /The Git host did not answer\./);
+      assert.equal(await go(page).isDisabled(), true, "no delete without a plan");
+      await dialog(page).getByRole("button", { name: "Try again" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      assert.equal(await go(page).isDisabled(), false);
+      assert.equal(real().length, 0, "nothing but dry runs was sent");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // The namespace was protected after the card read it: the dry run makes the delete's checks (422), and nothing can be sent.
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).waitFor();
+      api.state.protection = new Map([[`${deleteTarget.clusterId}/${deleteTarget.name}`, ["cmapi.net/protected=true"]]]);
+      expectedStatus = [422];
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("Refused: namespace-protected").waitFor();
+      assert.match(await dialog(page).innerText(), /Protected namespaces cannot be deleted/);
+      assert.equal(await go(page).isDisabled(), true, "a refused plan sends no delete");
+      assert.equal(real().length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-H a lost answer: the call may have been done, so its refusal when sent again is not read as \"not done\", and the page says the state now", async () => {
+    // :cancel, :retry, :revert and prune:confirm take no Idempotency-Key (docs/04), so the API cannot replay a call it already did.
+    for (const [user, r, pickName, confirm, route, refusal, state] of [
+      ["requester", pendingReq, "Cancel", "Cancel request", `POST /api/v1/requests/${pendingReq.requestId}:cancel`, "cancel is not allowed in state cancelled", "cancelled"],
+      ["operator", failedReq, "Retry", "Retry", `POST /api/v1/requests/${failedReq.requestId}:retry`, "retry is not allowed in state approved", "approved"]]) {
+      const { context, page, errors } = await fresh({ user, items: [r] });
+      await open(page, `#workflow?request=${r.requestId}`);
+      await actCard(page).getByRole("button", { name: `${pickName} ${r.requestId}` }).click();
+      // The API does the call, and its answer is cut on the way back.
+      api.state.cut.add(route);
+      await dialog(page).getByRole("button", { name: confirm, exact: true }).click();
+      await statusOf(page, "No answer").waitFor();
+      assert.equal(api.state.items.find((x) => x.requestId === r.requestId).status, state, "the API did it");
+      api.state.cut.clear();
+      expectedStatus = [409];
+      await dialog(page).getByRole("button", { name: confirm, exact: true }).click();
+      const said = statusOf(page, "409 invalid-transition");
+      await said.getByText(`The request is ${state} now.`, { exact: false }).waitFor();
+      const text = (await said.innerText()).replace(/\s+/g, " ");
+      assert.match(text, /409 invalid-transition · the call before this one may have done it/, "the title does not say it was not done");
+      assert.doesNotMatch(text, /not cancelled|not retried/, "nothing says the request was not changed");
+      assert.ok(text.includes(`${refusal}. The answer of the call before this one was lost, so the API may have done it then. The request is ${state} now.`), text);
+      assert.deepEqual(errors.filter((e) => !/net::ERR_(CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING|EMPTY_RESPONSE|CONNECTION_RESET)/.test(e)), []);
+      await context.close();
+    }
+    // A first refusal keeps the mockup's words, with the state the request is in now under them.
+    const { context, page, errors } = await fresh({ user: "operator", items: [failedReq] });
+    await open(page, `#workflow?request=${failedReq.requestId}`);
+    await actCard(page).getByRole("button", { name: `Retry ${failedReq.requestId}` }).click();
+    api.state.answers.push({ route: `POST /api/v1/requests/${failedReq.requestId}:retry`, status: 409, body: problem409("change-pending", `req-20261202-0999 holds ${failedReq.namespace}`) });
+    expectedStatus = [409];
+    await dialog(page).getByRole("button", { name: "Retry", exact: true }).click();
+    await statusOf(page, "409 change-pending · not retried").getByText(`req-20261202-0999 holds ${failedReq.namespace}. The request is failed now.`).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("150-N the state under a refusal is read after the refusal: the live region never says the state the page held before it", async () => {
+    // The page read the request as pending_approval; someone else cancelled it since, so the API refuses this :cancel by state.
+    // The read after the refusal is held: until it answers, the page knows the state only from before the call.
+    const r = pendingReq;
+    const { context, page, errors } = await fresh({ user: "requester", items: [r] });
+    await open(page, `#workflow?request=${r.requestId}`);
+    await actCard(page).getByRole("button", { name: `Cancel ${r.requestId}` }).click();
+    await dialog(page).getByRole("button", { name: "Cancel request" }).waitFor();
+    // Held first, so that no read of the page's own (it reads an open request every 5 s) sees the change before the call.
+    const release = held((c) => c.method === "GET" && c.path === `/api/v1/requests/${r.requestId}`);
+    api.state.items = api.state.items.map((x) => (x.requestId === r.requestId ? { ...x, status: "cancelled", events: [...x.events, ev("cancel", "cancelled", "vic")] } : x));
+    // Every text the dialog's live region shows, from before the call to the end (role=status is aria-atomic: each change is said whole).
+    await page.evaluate(() => {
+      window.__said = [];
+      const note = () => {
+        const region = document.querySelector("[role=dialog] [role=status]");
+        const text = region?.textContent.replace(/\s+/g, " ").trim();
+        if (text && window.__said.at(-1) !== text) window.__said.push(text);
+      };
+      new MutationObserver(note).observe(document.body, { subtree: true, childList: true, characterData: true });
+    });
+    expectedStatus = [409];
+    await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+    await statusOf(page, "409 invalid-transition · not cancelled").waitFor();
+    await settle(page);
+    release();
+    await statusOf(page, "409 invalid-transition").getByText("cancel is not allowed in state cancelled. The request is cancelled now.").waitFor();
+    const said = await page.evaluate(() => window.__said);
+    assert.deepEqual(said.filter((text) => /pending_approval now/.test(text)), [], `the region said a state from before the refusal: ${JSON.stringify(said)}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("150-I1 a confirmation closed while its call is in flight, opened again and confirmed: the write is sent once, and the dialog shows its answer", async () => {
+    {
+      // :cancel takes no Idempotency-Key: a second POST would be refused by the state the first one made (409), read as "not cancelled".
+      const path = `/api/v1/requests/${pendingReq.requestId}:cancel`;
+      const { context, page, errors } = await fresh({ items: [pendingReq, synced] });
+      await open(page, "#requests");
+      const release = held((c) => c.method === "POST" && c.path === path);
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await dialog(page).locator(".pf-v6-c-modal-box__footer .pf-m-in-progress").waitFor();
+      await dialog(page).getByRole("button", { name: "Keep request" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      // The list is not read again before the answer, so the row still offers Cancel.
+      await kebab(page, pendingReq.requestId).click();
+      await page.getByRole("menuitem").first().click();
+      await dialog(page).getByRole("button", { name: "Cancel request" }).click();
+      await settle(page);
+      assert.equal(actionPosts(path).length, 1, "the second confirmation waits for the call in flight and sends nothing");
+      release();
+      await statusOf(page, `200 OK · ${pendingReq.requestId} · cancelled`).waitFor();
+      assert.equal(actionPosts(path).length, 1, "one :cancel");
+      assert.equal(await statusOf(page, "not cancelled").count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-I2 Delete namespace: closed while the DELETE is in flight, opened again and confirmed: one DELETE, and the dialog shows its 202", async () => {
+    {
+      // The delete: a second DELETE from the dialog opened again would carry another Idempotency-Key, so the API could not replay it.
+      const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+      const { context, page, errors } = await quotaFresh({ user: "requester" });
+      await manage(page, deleteTarget);
+      const release = held((c) => c.method === "DELETE" && c.query.dryRun !== "true");
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).locator(".pf-v6-c-modal-box__footer .pf-m-in-progress").waitFor();
+      await dialog(page).getByRole("button", { name: "Keep namespace" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+      await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+      await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+      await settle(page);
+      assert.equal(real().length, 1, "the second confirmation waits for the delete in flight and sends nothing");
+      release();
+      await statusOf(page, /202 Accepted · req-/).waitFor();
+      assert.equal(real().length, 1, "one DELETE");
+      assert.equal(api.state.created, 1, "the API made one request");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("150-J Delete namespace: a delete the API refused is not offered again in its dialog; only a 412 or 428 plans it again", async () => {
+    const real = () => deletes(deleteTarget).filter((c) => c.query.dryRun !== "true");
+    const { context, page, errors } = await quotaFresh({ user: "requester" });
+    await manage(page, deleteTarget);
+    await deleteCard(page).getByRole("button", { name: "Delete namespace" }).click();
+    await dialog(page).getByText("1 from approver-platform", { exact: true }).waitFor();
+    api.state.quotas = api.state.quotas.map((r) => (r.clusterId === deleteTarget.clusterId && r.name === deleteTarget.name ? { ...r, openRequest: "req-20261202-0997" } : r));
+    expectedStatus = [409];
+    await dialog(page).getByRole("button", { name: "Delete namespace" }).click();
+    await statusOf(page, "409 change-pending · not deleted").waitFor();
+    await settle(page);
+    // The card behind the dialog now says the delete is not offered: the dialog does not offer it either.
+    assert.equal(await dialog(page).getByRole("button", { name: "Delete namespace" }).count(), 0, "a refusal is not sent again");
+    assert.equal(await dialog(page).locator(".pf-v6-c-modal-box__footer").getByRole("button", { name: "Close" }).count(), 1, "the dialog closes with Close");
+    assert.equal(real().length, 1);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   // Portal slice 4a (#318): the Expiration tab. The fleet is 40 namespaces of the stand-in in dev and rnd, over every state,
   // counted from the API's day. Each expectation is written from the mockup's forms (expirationView()) and the API's contract.
   const EXP_TODAY = SAMPLES.operations.expiration_expirations.response.body.today;
@@ -3094,6 +3993,999 @@ try {
     if (name) await expCard(page).getByRole("group", { name: "Action" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
     await expCard(page).getByRole("button", { name: "Plan change" }).click();
   };
+
+  // Stories #23 and #24: the Service accounts card of the Quotas detail (mockups/portal/Main.dc.html, saView()). The stand-in
+  // answers as plugins/serviceaccounts/router.py, core/access_plan.py and plugins/sa_tokens/router.py do (standin.mjs,
+  // serviceAccountsOf). Each expectation is written from the mockup's forms and the API's contract, not from the page's code.
+  const saTarget = target;
+  const saPath = (r = saTarget) => `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}/serviceaccounts`;
+  const saCalls = (r = saTarget) => api.state.seen.filter((c) => c.path.startsWith(saPath(r)));
+  const saCard = (page) => page.locator("#sa-card");
+  const saPanel = (page) => page.locator("#sa-act");
+  const saTok = (page) => page.locator("#sa-tok");
+  const saTable = (page) => page.locator("table[aria-label='Service accounts']");
+  const saRows = (page) => saTable(page).locator("tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim())));
+  const saOpen = async (page, r = saTarget) => {
+    await manage(page, r);
+    await saTable(page).locator("tbody tr").first().waitFor();
+  };
+  const saMenu = async (page, sa, item) => {
+    await saCard(page).getByRole("button", { name: `Actions for ${sa}` }).click();
+    await page.getByRole("menuitem", { name: new RegExp(`^${item}`) }).click();
+  };
+  const ariaDisabled = (locator) => locator.getAttribute("aria-disabled");
+  const BY_WORD = { cmapi: "cmapi", platform: "the platform", other: "by hand" };
+  // The mockup's row (saView(): view): name, managed by, on cluster, the grants, the SCC grants, and the kebab or why there is none.
+  const expectedSa = (s, { grant = true, del = true, tok = true, lock = null } = {}) => {
+    const mine = s.managedBy === "cmapi", menu = mine && ((grant && !lock) || tok || (del && !lock));
+    return [s.name, BY_WORD[s.managedBy], s.onCluster ? "yes" : "not yet", s.grants.map((g) => `${g.role} · ${g.kind}${s.managedBy === "other" ? " · by hand" : ""}`).join(" ") || "none",
+      s.sccs.map((g) => g.scc).join(" ") || "none", menu ? "" : s.managedBy === "platform" ? "the platform's" : s.managedBy === "other" ? "not cmapi's" : lock ? `held by ${lock}` : "read only"];
+  };
+  const saList = (r = saTarget) => serviceAccountsOf(r);
+  const deployer = `${saTarget.team}-deployer`, batch = `${saTarget.team}-batch`;
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  const etagOf = (r = saTarget) => api.state.etags.get(`${r.clusterId}/${r.name}`);
+
+  await check("23-L the Service accounts card: GET .../serviceaccounts once, each row cell by cell with its grants and SCC grants, the mockup's tones, and other read as by hand (#920)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    assert.deepEqual(await saRows(page), saList().map((s) => expectedSa(s)), "the rows of the API's answer, in its order, in the mockup's words");
+    assert.deepEqual(saCalls().map((c) => [c.method, c.path]), [["GET", saPath()]], "one call: each row carries its grants and sccs (D1), no read per ServiceAccount");
+    // The mockup's tones: cmapi ok, the platform plain, by hand warn; a managed grant info, a grant made by hand warn, anyuid warn.
+    const tones = await saTable(page).locator(".pf-v6-c-label").evaluateAll((labels) => labels.map((l) => `${["success", "warning", "danger", "info"].find((t) => l.classList.contains(`pf-m-${t}`)) ?? "grey"}:${l.innerText.trim()}`));
+    assert.deepEqual(tones.filter((t) => /^(success|grey|warning):(cmapi|the platform|by hand)$/.test(t)).length, saList().length, "a Managed by label on each row");
+    for (const want of ["warning:by hand", "success:cmapi", "grey:the platform", "info:edit · ClusterRole", "info:nonroot-v2", "warning:admin · ClusterRole · by hand", "grey:system:deployer · ClusterRole"]) assert.ok(tones.includes(want), `${want} in ${tones}`);
+    // Only a grant that cmapi manages has its ✕, named by what it removes; the platform's and the hand-made ones have none.
+    assert.deepEqual(await saTable(page).getByRole("button", { name: /^Remove / }).evaluateAll((b) => b.map((x) => x.getAttribute("aria-label"))),
+      [`Remove ClusterRole view from ${batch}`, `Remove SCC nonroot-v2 from ${batch}`, `Remove ClusterRole edit from ${deployer}`]);
+    const text = await saCard(page).innerText();
+    assert.match(text, new RegExp(`Service accounts · ${saTarget.name}`));
+    assert.match(text, new RegExp(`GET ${saPath()} \\(objects:read\\): one call, each row with its grants and SCC grants\\. .* A DELETE also sends If-Match: "${etagOf()}"\\.`));
+    assert.match(text, /Issue token: POST …\/serviceaccounts\/\{sa\}\/tokens · serviceaccounts:token in dev · no Idempotency-Key and no dry run/);
+    // The menu of a managed ServiceAccount, in the mockup's order and words, appended to the body (no scroll box clips it).
+    await saCard(page).getByRole("button", { name: `Actions for ${batch}` }).click();
+    const items = await page.getByRole("menuitem").allInnerTexts();
+    assert.deepEqual(items.map((t) => t.replace(/\s+/g, " ").trim()), [`Add role grant a Role of ${saTarget.name}, or a ClusterRole on the dev allowlist`, "Add SCC grant an SCC on the dev allowlist",
+      "Issue token bound and short-lived, shown once · serviceaccounts:token", "Delete service account with its 2 grants, through a request"]);
+    assert.equal(await page.evaluate(() => document.querySelector("[role=menu]")?.closest("#root")), null, "the menu is in the body, outside the table's scroll box");
+    assert.ok(await page.getByRole("menuitem", { name: /^Delete service account/ }).evaluate((el) => !!el.closest(".pf-m-danger")), "Delete service account in the danger style");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-S the list's states: loading, empty, a 403 with no action, a 503 cluster-unreachable with Try again, and a 401 renewed once", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [401, 403, 503];
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === saPath(), until: held.promise };
+    await manage(page, saTarget);
+    await saCard(page).getByRole("status").filter({ hasText: "Loading the service accounts…" }).waitFor();
+    api.state.hold = null;
+    held.resolve();
+    await saTable(page).waitFor();
+    // Empty: no ServiceAccount at all, not even the platform's.
+    api.state.serviceAccounts.set(`${saTarget.clusterId}/${saTarget.name}`, []);
+    await page.reload();
+    await saCard(page).getByText(`No ServiceAccount in ${saTarget.name} on ${saTarget.clusterId} yet.`).waitFor();
+    api.state.serviceAccounts.delete(`${saTarget.clusterId}/${saTarget.name}`);
+    // A 403 of the read itself: no retry, the problem's detail.
+    api.state.answers.push({ route: `GET ${saPath()}`, status: 403, body: { ...SAMPLES.problems.forbidden.response.body, detail: "Your roles grant objects:read only in ['rnd'], not dev", code: "environment-forbidden" } });
+    await page.reload();
+    await saCard(page).getByText("You do not have permission to see the service accounts.").waitFor();
+    assert.match(await saCard(page).innerText(), /Your roles grant objects:read only in \['rnd'\], not dev/);
+    assert.equal(await saCard(page).getByRole("button", { name: "Try again" }).count(), 0);
+    // The cluster does not answer: an error with its detail, never an empty list; Try again reads it again.
+    api.state.saMode = "unreachable";
+    await page.reload();
+    await saCard(page).getByText("The service accounts did not load.").waitFor();
+    assert.match(await saCard(page).innerText(), /Cannot list the ServiceAccounts of .* connection refused/);
+    assert.equal(await saTable(page).count(), 0, "no rows: a cluster that cannot be read is not an empty namespace");
+    api.state.saMode = "ok";
+    await saCard(page).getByRole("button", { name: "Try again" }).click();
+    await saTable(page).waitFor();
+    // A 401: one silent renewal, and the same call again.
+    const before = issuer.state.seen.filter((s) => s.what === "token" && s.grant === "refresh_token").length;
+    api.state.answers.push({ route: `GET ${saPath()}`, status: 401, body: SAMPLES.problems.unauthenticated.response.body });
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).waitFor();
+    await page.reload();
+    await saTable(page).locator("tbody tr").first().waitFor();
+    assert.equal(issuer.state.seen.filter((s) => s.what === "token" && s.grant === "refresh_token").length, before + 1, "one renewal");
+    assert.deepEqual(await saRows(page), saList().map((s) => expectedSa(s)));
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-P what the card offers follows /me in the namespace's environment, its lock and plugins.yaml: a viewer, a requester limited to rnd, a held namespace, and sa-tokens off", async () => {
+    {
+      const { context, page, errors } = await quotaFresh({ user: "viewer" });
+      await saOpen(page);
+      assert.deepEqual(await saRows(page), saList().map((s) => expectedSa(s, { grant: false, del: false, tok: false })), "read only: no kebab");
+      const text = await saCard(page).innerText();
+      assert.match(text, /Read only for cmapi\.viewer/);
+      assert.match(text, /Creating, granting and deleting need serviceaccounts:write or grants:write in dev, and a token needs serviceaccounts:token\. The API answers 403 forbidden\./);
+      assert.match(text, /Issue token needs serviceaccounts:token in dev, which cmapi\.viewer's roles do not grant\./);
+      assert.equal(await saCard(page).getByRole("button", { name: /^(Create service account|Remove )/ }).count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A role limited to rnd reads nothing of a dev namespace's ServiceAccounts, and has the card on an rnd one.
+      const rnd = named.find((r) => r.env === "rnd" && !r.openRequest);
+      const { context, page, errors } = await quotaFresh({ user: "rndRequester" });
+      await manage(page, saTarget);
+      await page.waitForTimeout(300);
+      assert.equal(await saCard(page).count(), 0, "no card without objects:read in dev");
+      assert.equal(saCalls().length, 0, "and no call");
+      await saOpen(page, rnd);
+      assert.equal(await saCard(page).getByRole("button", { name: "Create service account" }).count(), 1);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A request holds the namespace: no change is offered, and Issue token is (a token is not a change request).
+      const { context, page, errors } = await quotaFresh();
+      await saOpen(page, locked);
+      const text = await saCard(page).innerText();
+      assert.match(text, new RegExp(`Changes not offered: a request holds the namespace`));
+      assert.match(text, new RegExp(`Each change here is a request on ${locked.name}'s folder, and the API answers 409 change-pending: "${locked.openRequest} holds ${locked.name}" until it ends\\. A token is not a change request, so Issue token is still offered\\.`));
+      assert.equal(await saCard(page).getByRole("button", { name: /^(Create service account|Remove )/ }).count(), 0);
+      await saCard(page).getByRole("button", { name: `Actions for ${locked.team}-deployer` }).click();
+      assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Issue token"]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // plugins.yaml turns sa-tokens off in dev: GET /api/v1/admin/plugins says so, and Issue token is not offered there.
+      const { context, page, errors } = await quotaFresh();
+      api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "sa-tokens" ? { ...p, disabledEnvironments: ["dev"] } : p)) };
+      await saOpen(page);
+      assert.match(await saCard(page).innerText(), /Issue token is not offered on the nonprod instance: plugins\.yaml turns sa-tokens off in dev, and the API answers 422 plugin-disabled\./);
+      await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+      assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Add role grant", "Add SCC grant", "Delete service account"]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("23-C create: the portal's own checks send nothing; Check sends the dry run; Submit is aria-disabled until a check passes and after any change; it sends the checked body with one Idempotency-Key and no If-Match", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    const create = saCard(page).getByRole("button", { name: "Create service account" });
+    assert.equal(await create.getAttribute("aria-expanded"), "false");
+    // Check waits for the instance's governed keys: a create checked before they load would send a body without them.
+    const rulesHeld = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === "/api/v1/metadata-keys", until: rulesHeld.promise };
+    await create.click();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-name", "the focus starts in Name");
+    await saPanel(page).getByRole("status").filter({ hasText: "Loading the form…" }).waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0, "no check before the rules load");
+    api.state.hold = null;
+    rulesHeld.resolve();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("");
+    await page.locator("#sa-name").focus();
+    assert.equal(await create.getAttribute("aria-expanded"), "true");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-name", "Name has the focus");
+    const submit = saPanel(page).getByRole("button", { name: "Submit request" });
+    const status = saPanel(page).locator("#sa-act-status");
+    assert.equal(await ariaDisabled(submit), "true");
+    assert.equal(await status.innerText(), "Press Check (dry run) first: Submit request stays off until a check passes.");
+    assert.equal(await submit.getAttribute("aria-describedby"), "sa-act-status");
+    // The governed keys of GET /api/v1/metadata-keys, filled from the namespace in Git.
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    assert.equal(await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").inputValue(), saTarget.team);
+    assert.equal(await saPanel(page).getByLabel("Team DL · annotation cmapi.net/team-dl (required)").inputValue(), "payments-team@ephico2real.com");
+    assert.equal(await saPanel(page).getByLabel("Team DL · annotation cmapi.net/team-dl (required)").getAttribute("type"), "email");
+    // The portal's own checks: nothing is sent.
+    const check1 = saPanel(page).getByRole("button", { name: "Check (dry run)" });
+    await check1.click();
+    await saPanel(page).getByText("The check did not run. Fix these:").waitFor();
+    assert.match(await saPanel(page).innerText(), /Name: enter the ServiceAccount's name\./);
+    assert.equal(await page.locator("#sa-name").getAttribute("aria-invalid"), "true");
+    assert.equal(await status.innerText(), "The check did not pass: change the form and check again.");
+    await page.locator("#sa-name").fill("Bad_Name");
+    await check1.click();
+    await saPanel(page).getByText("Name: 'Bad_Name' is not a ServiceAccount name: a DNS-1123 subdomain of at most 253 characters.").first().waitFor();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").fill("");
+    await page.locator("#sa-name").fill("payments-ci");
+    await check1.click();
+    await saPanel(page).getByText("Team: the label cmapi.net/team is required.").first().waitFor();
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0, "the portal's own checks send nothing");
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").fill(saTarget.team);
+    // The dry run: no key, no If-Match; the plan's checks, its approval and the file it writes.
+    await check1.click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const dry = saCalls().filter((c) => c.method === "POST");
+    assert.equal(dry.length, 1);
+    assert.deepEqual([dry[0].path, dry[0].query, dry[0].key, dry[0].ifMatch], [saPath(), { dryRun: "true" }, null, null]);
+    assert.deepEqual(dry[0].body, { name: "payments-ci", labels: { "cmapi.net/team": saTarget.team }, annotations: { "cmapi.net/team-dl": "payments-team@ephico2real.com" }, justification: null });
+    const text = await saPanel(page).innerText();
+    for (const line of ["Name allowed", "payments-ci: a DNS-1123 subdomain; not default, builder or deployer", "Not in Git, not on the cluster", `the ServiceAccounts of ${saTarget.name} listed live on CRC`,
+      `cmapi.net/team=${saTarget.team} · cmapi.net/team-dl=payments-team@ephico2real.com · cmapi adds cmapi.net/managed, cmapi.net/cluster-id and cmapi.net/instance`, "dev-create: 1 from approver-platform",
+      "1 approval in cmapi from approver-platform. dev create: 1 from approver-platform. Self-approval is allowed in dev. Nothing reaches Git until the count is met.",
+      `From the dry run: clusters/CRC/namespaces/${saTarget.name}/serviceaccounts.yaml (added)`, "name: payments-ci"]) assert.ok(text.includes(line), `the plan shows "${line}"`);
+    assert.equal(await ariaDisabled(submit), null, "Submit is on after a passing check");
+    assert.equal(await status.innerText(), "The check passed. Submit request sends this plan.");
+    // A change of the form turns Submit off again until another check.
+    await page.locator("#sa-why").fill("The payments pipeline deploys with it");
+    assert.equal(await ariaDisabled(submit), "true");
+    assert.equal(await status.innerText(), "Press Check (dry run) first: Submit request stays off until a check passes.");
+    await submit.click({ force: true });
+    assert.equal(saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).length, 0, "an aria-disabled Submit sends nothing");
+    await check1.click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // Submit: the body of the last check, with a new Idempotency-Key and no If-Match. A double click sends one write.
+    await submit.dblclick();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    const writes = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun);
+    assert.equal(writes.length, 1, "one write");
+    assert.match(writes[0].key, UUID);
+    assert.equal(writes[0].ifMatch, null, "a create takes no If-Match");
+    assert.deepEqual(writes[0].body, saCalls().filter((c) => c.query.dryRun).at(-1).body, "exactly the checked body");
+    assert.match(await saPanel(page).innerText(), new RegExp(`The approvers are notified\\. Once approved, the bot's pull request adds it to the namespace's folder, and the read that confirms the cluster ends the request\\. Until then the request holds ${saTarget.name}: another change is refused with 409 change-pending\\.`));
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("#sa-act") !== null && document.activeElement?.getAttribute("role") === "status"), true, "the focus moves to the answer");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).click();
+    await page.waitForURL(/#workflow\?request=req-\d{8}-9\d{3}$/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-R create refusals: reserved, existing in Git, existing outside cmapi and Metadata refused as the check failed with the API's problem; 409 change-pending and a lost answer at submit", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    const checkWith = async (name, team = saTarget.team, dl = "payments-team@ephico2real.com") => {
+      await page.locator("#sa-name").fill(name);
+      await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").fill(team);
+      await saPanel(page).getByLabel("Team DL · annotation cmapi.net/team-dl (required)").fill(dl);
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).locator(".pf-v6-c-alert").filter({ hasText: /The check (failed|passed)/ }).waitFor();
+      return saPanel(page).innerText();
+    };
+    assert.match(await checkWith("default"), /The check failed: 422 reserved-serviceaccount · nothing written[\s\S]*No request was stored and nothing was written to Git\./);
+    assert.match(await checkWith(deployer), new RegExp(`The check failed: 409 serviceaccount-exists · nothing written[\\s\\S]*${deployer} is already a ServiceAccount of ${saTarget.name} in Git\\.`));
+    assert.match(await checkWith("ci-runner"), /The check failed: 409 serviceaccount-exists-unmanaged · nothing written[\s\S]*ci-runner already exists in .* and cmapi does not manage it\./);
+    const metadata = await checkWith("payments-ci", "Bad Team", "ops@example.test");
+    assert.match(metadata, /The check failed: 422 policy-violation · nothing written/);
+    assert.match(metadata, /Metadata refused: cmapi\.net\/team must match \^\[a-z0-9-\]\{2,40\}\$; cmapi\.net\/team-dl an address in \['ephico2real\.com'\]\./);
+    assert.match(metadata, /HTTP 422 · application\/problem\+json/);
+    assert.equal(await ariaDisabled(saPanel(page).getByRole("button", { name: "Submit request" })), "true", "a refused check leaves Submit off");
+    // A request takes the namespace after the check: 409 change-pending, not submitted, and nothing stored.
+    await checkWith("payments-ci");
+    api.state.quotas = api.state.quotas.map((r) => (r.name === saTarget.name && r.clusterId === saTarget.clusterId ? { ...r, openRequest: "req-20261203-0777" } : r));
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText("409 change-pending · not submitted").waitFor();
+    assert.match(await saPanel(page).innerText(), /Another request took the namespace after the check\. Wait for it to end, or cancel it, then submit again\. No request was stored and nothing was written to Git\./);
+    api.state.quotas = api.state.quotas.map((r) => (r.name === saTarget.name && r.clusterId === saTarget.clusterId ? { ...r, openRequest: null } : r));
+    // A lost answer: Not submitted; the same submit sends the same Idempotency-Key, and the API makes one request.
+    api.state.lose.add(`POST ${saPath()}`);
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText("Not submitted").waitFor();
+    assert.match(await saPanel(page).innerText(), /Submit again: the same request is sent, and the API makes it at most once\./);
+    api.state.lose.clear();
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const keys = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).map((c) => c.key);
+    assert.ok(keys.length >= 3 && new Set(keys).size === 1, `one key for the one write: ${keys}`);
+    assert.deepEqual(errors.filter((e) => !/net::ERR_EMPTY_RESPONSE|Failed to fetch|status of 4(09|22)/.test(e)), []);
+    await context.close();
+  });
+
+  await check("23-G role grants: a ClusterRole off the allowlist is refused with the allowlist named (D2); admin with its risk and one more approval; a Role of the namespace; an unsafe Role; a grant that exists", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    await saOpen(page);
+    await saMenu(page, deployer, "Add role grant");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-role", "the focus starts in the role's field");
+    assert.match(await saPanel(page).innerText(), new RegExp(`Grant a role to ${deployer}`));
+    const role = page.locator("#sa-role");
+    const checkRole = async (name) => {
+      await role.fill(name);
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).locator(".pf-v6-c-alert").filter({ hasText: /The check (failed|passed)/ }).waitFor();
+      return saPanel(page).innerText();
+    };
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("Role: enter the name of the ClusterRole.").first().waitFor();
+    assert.equal(saCalls().filter((c) => c.method === "POST").length, 0);
+    assert.match(await checkRole("cluster-admin"), /The check failed: 422 policy-violation · nothing written[\s\S]*ClusterRole cluster-admin is not on the dev allowlist: the ClusterRoles a ServiceAccount may get in dev are \['view', 'edit', 'admin'\]\./);
+    const admin = await checkRole("admin");
+    // The mockup's "; the drift read reports them" is not said: GET .../drift compares only what Git holds (#935).
+    assert.match(admin, /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git\n/);
+    assert.match(admin, /2 approvals in cmapi from approver-platform\. dev create: 1 from approver-platform; threshold "admin" in clusterRoles and action != "remove": \+1 approver-platform\./);
+    assert.match(admin, new RegExp(`From the dry run: clusters/CRC/namespaces/${saTarget.name}/rolebindings\\.yaml \\(added\\)`));
+    assert.match(await checkRole("edit"), new RegExp(`The check failed: 409 grant-exists · nothing written[\\s\\S]*${deployer} already has ClusterRole edit through RoleBinding ${deployer}-edit\\.`));
+    // A Role of the namespace: the kind's label and hint follow; an unsafe one is refused with why.
+    await saPanel(page).getByRole("group", { name: "Kind of role" }).getByRole("button", { name: /^Role/ }).click();
+    await saPanel(page).getByLabel("Role (required)").waitFor();
+    assert.equal(await role.getAttribute("placeholder"), "e.g. secret-reader");
+    assert.match(await checkRole("rbac-manager"), /The check failed: 422 policy-violation · nothing written[\s\S]*Role rbac-manager cannot be granted to a ServiceAccount: it may create\/delete\/patch\/update rolebindings\./);
+    const reader = await checkRole("secret-reader");
+    assert.match(reader, new RegExp(`A Role of ${saTarget.name}\\s+read live`));
+    assert.match(reader, /Safe to grant, read live\s+it writes no RBAC object, cannot escalate, bind or impersonate, and uses no SCC/);
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const write = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).at(-1);
+    assert.deepEqual([write.path, write.body], [`${saPath()}/${deployer}/grants`, { kind: "Role", name: "secret-reader", justification: null }]);
+    assert.match(write.key, UUID);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-U SCC grants: anyuid with one more approval; an SCC off the allowlist refused with the allowlist named; one that exists; the body is {scc}", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    await saOpen(page);
+    await saMenu(page, batch, "Add SCC grant");
+    const checkScc = async (name) => {
+      await page.locator("#sa-scc").fill(name);
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).locator(".pf-v6-c-alert").filter({ hasText: /The check (failed|passed)/ }).waitFor();
+      return saPanel(page).innerText();
+    };
+    assert.match(await checkScc("privileged"), /The check failed: 422 policy-violation · nothing written[\s\S]*SCC privileged is not on the dev allowlist: the SCCs a ServiceAccount may get in dev are \['nonroot-v2', 'anyuid'\]\./);
+    assert.match(await checkScc("nonroot-v2"), new RegExp(`409 grant-exists[\\s\\S]*${batch} already has ClusterRole system:openshift:scc:nonroot-v2 through RoleBinding ${batch}-scc-nonroot-v2\\.`));
+    const anyuid = await checkScc("anyuid");
+    assert.match(anyuid, /ClusterRole system:openshift:scc:anyuid\s+read live on CRC: only use on anyuid/);
+    assert.match(anyuid, /2 approvals in cmapi from approver-platform/);
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const write = saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).at(-1);
+    assert.deepEqual([write.path, write.body], [`${saPath()}/${batch}/scc`, { scc: "anyuid", justification: null }]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-D removals: a grant's ✕, an SCC grant's ✕ and Delete service account plan at once with If-Match and show the dry run; Delete is danger, with no typed name; each confirm sends DELETE with If-Match and a key", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    const etag = etagOf();
+    // A grant's ✕: the dry run with If-Match, at once.
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByRole("heading", { name: `Remove edit from ${deployer}?` }).waitFor();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    let dry = saCalls().filter((c) => c.method === "DELETE").at(-1);
+    assert.deepEqual([dry.path, dry.query, dry.ifMatch, dry.key], [`${saPath()}/${deployer}/grants/${deployer}-edit`, { dryRun: "true" }, `"${etag}"`, null]);
+    let text = await saPanel(page).innerText();
+    for (const line of [`This opens a request that removes RoleBinding ${deployer}-edit: ${deployer} loses ClusterRole edit in ${saTarget.name} once it is approved and delivered. Nothing changes before that.`,
+      "grants:write in dev", `Removes RoleBinding ${deployer}-edit`, `DELETE ${saPath()}/${deployer}/grants/${deployer}-edit?dryRun=true · 200 · no request opened`,
+      `clusters/CRC/namespaces/${saTarget.name}/rolebindings.yaml: ${deployer}-edit`, "No approval needed"]) assert.ok(text.includes(line), `"${line}"`);
+    assert.equal(await ariaDisabled(confirm), null);
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await saPanel(page).count(), 0, "Keep closes it and sends nothing");
+    assert.equal(saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).length, 0);
+    // An SCC grant's ✕: DELETE .../scc/{scc}.
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).click();
+    await saPanel(page).getByRole("button", { name: "Remove SCC grant" }).and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await saPanel(page).getByRole("button", { name: "Remove SCC grant" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const unscc = saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).at(-1);
+    assert.deepEqual([unscc.path, unscc.ifMatch], [`${saPath()}/${batch}/scc/nonroot-v2`, `"${etag}"`]);
+    assert.match(unscc.key, UUID);
+    assert.match(await saPanel(page).innerText(), /Approved at once: the bot's pull request removes it from the namespace's folder/);
+    await context.close();
+
+    // Delete service account: the danger style, the grants that go with it, its tokens, and no typed name.
+    const second = await quotaFresh();
+    await saOpen(second.page);
+    await saMenu(second.page, batch, "Delete service account");
+    const panelOf = saPanel(second.page);
+    await panelOf.getByRole("heading", { name: `Delete ${batch} from ${saTarget.name}?` }).waitFor();
+    assert.equal(await second.page.evaluate(() => document.activeElement?.id), "sa-act", "the focus moves to the confirmation");
+    const del = panelOf.getByRole("button", { name: "Delete service account" });
+    await del.and(second.page.locator(":not([aria-disabled=true])")).waitFor();
+    assert.ok((await del.getAttribute("class")).includes("pf-m-danger"), "the danger style");
+    assert.equal(await panelOf.getByRole("textbox").count(), 0, "no typed name (the owner's rule: that is for irreversible cluster deletes)");
+    text = await panelOf.innerText();
+    for (const line of [`Removes RoleBinding ${batch}-view`, `Removes RoleBinding ${batch}-scc-nonroot-v2`, "every token issued for it stops working",
+      `clusters/CRC/namespaces/${saTarget.name}/serviceaccounts.yaml: ${batch}; rolebindings.yaml: ${batch}-view, ${batch}-scc-nonroot-v2`, "Keep service account"]) assert.ok(text.includes(line), `"${line}"`);
+    await del.click();
+    await panelOf.getByText(/202 Accepted/).waitFor();
+    const gone = saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).at(-1);
+    assert.deepEqual([gone.path, gone.ifMatch, gone.body], [`${saPath()}/${batch}`, `"${etagOf()}"`, null]);
+    assert.match(gone.key, UUID);
+    assert.deepEqual([...errors, ...second.errors], []);
+    await second.context.close();
+  });
+
+  await check("23-E a 412 reads the namespace again and plans the removal on its new etag; the stale etag is never sent again; the confirm keeps its Idempotency-Key", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [412];
+    await saOpen(page);
+    const first = etagOf();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    // Another change reaches the folder: the confirm is refused 412, the list is read again and the removal planned on the new etag.
+    api.state.etags.set(`${saTarget.clusterId}/${saTarget.name}`, "feedfacecafe0412");
+    const reads = saCalls().filter((c) => c.method === "GET").length;
+    await confirm.click();
+    await saPanel(page).getByText("412 precondition-failed · not submitted").waitFor();
+    assert.match(await saPanel(page).innerText(), new RegExp(`Another change reached ${saTarget.name}'s folder after this one was read\\. Read the namespace again and confirm again\\. No request was stored and nothing was written to Git\\.`));
+    await page.waitForFunction(() => document.querySelector("#sa-act")?.innerText.includes("feedfacecafe0412"));
+    assert.ok(saCalls().filter((c) => c.method === "GET").length > reads, "the list is read again");
+    const replanned = saCalls().filter((c) => c.method === "DELETE" && c.query.dryRun).at(-1);
+    assert.equal(replanned.ifMatch, '"feedfacecafe0412"', "planned again on the new etag");
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await confirm.click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    const writes = saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun);
+    assert.deepEqual(writes.map((c) => c.ifMatch), [`"${first}"`, '"feedfacecafe0412"'], "the stale etag once, then the new one");
+    assert.equal(new Set(writes.map((c) => c.key)).size, 1, "the same Idempotency-Key: the key belongs to the removal");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-T Issue token: four presets, 1 hour by default (D3); no key, no dry run; the token once in a read-only field with Copy and the focus on the answer; Done discards it; never in storage, the address, a log or the page after", async () => {
+    const { context, page, errors } = await quotaFresh();
+    const logged = [];
+    page.on("console", (m) => logged.push(m.text()));
+    await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: portal.origin });
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("heading", { name: `Issue a token for ${deployer}` }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-tok", "the focus moves to the panel");
+    const lives = saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button");
+    assert.deepEqual((await lives.allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()), ["10 min the floor", "1 hour default", "8 hours 28800 s", "24 hours the most"]);
+    assert.deepEqual(await saTok(page).getByRole("group", { name: "Lifetime" }).locator(".pf-m-selected").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0])), ["1 hour"], "1 hour unless you choose");
+    assert.match(await saTok(page).innerText(), new RegExp(`Call\\s+POST ${saPath()}/${deployer}/tokens`));
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(new RegExp(`200 OK · token for ${deployer} · expires \\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z`)).waitFor();
+    const call = saCalls().filter((c) => c.path.endsWith("/tokens"));
+    assert.equal(call.length, 1);
+    assert.deepEqual([call[0].body, call[0].key, call[0].query], [{ expirationSeconds: 3600 }, null, {}], "no Idempotency-Key and no dry run");
+    const token = api.state.tokens.at(-1);
+    const field = saTok(page).getByLabel("Token · shown once");
+    assert.equal(await field.inputValue(), token, "the API's token, in the field");
+    assert.equal(await field.getAttribute("readonly"), "", "read-only");
+    assert.match(await page.evaluate(() => document.activeElement?.innerText ?? ""), /200 OK · token for/, "the focus moves to the answer");
+    assert.match(await saTok(page).innerText(), /Valid for 1 hour, for the cluster's API server\. The issuance is recorded in the audit log without the token\./);
+    assert.match(await saTok(page).innerText(), /"token": "\(the token above: not shown again\)"/);
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    await saTok(page).getByText("Copied to the clipboard.").waitFor();
+    assert.equal(await saTok(page).getByRole("button", { name: "Copied" }).count(), 1);
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), token, "the copy is the token");
+    // Kept nowhere: no storage, no address, no log.
+    const kept = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href, title: document.title }));
+    assert.ok(!kept.includes(token), "not in storage or the address");
+    assert.ok(!logged.some((line) => line.includes(token)), "not in the console");
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    assert.equal(await saTok(page).count(), 0);
+    assert.ok(!(await page.content()).includes(token), "Done removes it from the page");
+    // A second token is a new call and a new token, with the lifetime and audiences chosen.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^8 hours/ }).click();
+    await saTok(page).getByLabel("Audiences (optional)").fill("https://vault.example.test, ci");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.deepEqual(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body, { expirationSeconds: 28800, audiences: ["https://vault.example.test", "ci"] });
+    assert.match(await saTok(page).innerText(), /Valid for 8 hours, for https:\/\/vault\.example\.test, ci\./);
+    assert.notEqual(await saTok(page).getByLabel("Token · shown once").inputValue(), token, "a new token");
+    // Another panel drops the token too.
+    const second = api.state.tokens.at(-1);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    assert.ok(!(await page.content()).includes(second), "opening another panel removes it");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-C the copy is the browser's to refuse, and the panel says so; the token stays to be selected", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")) }, configurable: true }); });
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    await saTok(page).getByText("This browser did not allow the copy: select the token and copy it yourself.").waitFor();
+    assert.equal(await saTok(page).getByRole("button", { name: "Copy token" }).count(), 1, "the button does not say Copied");
+    assert.equal(await saTok(page).getByLabel("Token · shown once").inputValue(), api.state.tokens.at(-1));
+    // No Clipboard API at all (an insecure context): the same words.
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    await page.evaluate(() => { Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }); });
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    await saTok(page).getByText("This browser did not allow the copy: select the token and copy it yourself.").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-R token refusals in the API's words: 422 validation-failed for the audiences, 422 token-issuer-not-bound, 422 plugin-disabled, and a 503 with Try again; no token issued", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [422, 503];
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByLabel("Audiences (optional)").fill("vault, vault");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 validation-failed · no token issued").waitFor();
+    assert.match(await saTok(page).innerText(), /Use up to 10 distinct audiences of 1–253 visible ASCII characters each\.[\s\S]*HTTP 422 · application\/problem\+json[\s\S]*audiences must be distinct/);
+    assert.equal(await saTok(page).getByLabel("Token · shown once").count(), 0);
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "not-bound";
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 token-issuer-not-bound · no token issued").waitFor();
+    // The alert itself says the API's words (the problem's body below it says them too, so the panel's text alone proves nothing).
+    assert.match(await saTok(page).locator(".pf-v6-c-alert.pf-m-danger").innerText(), /does not list .* for the token issuer yet \(annotation cmapi\.net\/token-serviceaccounts\): the namespace's next change delivers the list/);
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "unavailable";
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saCard(page).getByText("No token issued.").waitFor();
+    assert.match(await saCard(page).innerText(), /refused the token issuer's TokenRequest \(HTTP 500\)/);
+    api.state.tokenMode = "ok";
+    await saCard(page).getByRole("button", { name: "Try again" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // plugins.yaml turned sa-tokens off after the page read the plugins: the API's 422 plugin-disabled.
+    api.state.plugins = { ...api.state.plugins, items: api.state.plugins.items.map((p) => (p.name === "sa-tokens" ? { ...p, disabledEnvironments: ["dev"] } : p)) };
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 plugin-disabled · no token issued").waitFor();
+    assert.equal(api.state.tokens.length, 1, "one token issued, for the one call that the API answered 200");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-K keyboard: Enter on a kebab opens its menu with the first item focused; arrows move; Escape closes it and gives the focus back; Enter on an item opens its panel with the focus in it", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    const kebab = saCard(page).getByRole("button", { name: `Actions for ${deployer}` });
+    assert.equal(await kebab.getAttribute("aria-haspopup"), "menu");
+    assert.equal(await kebab.getAttribute("aria-expanded"), "false");
+    await kebab.focus();
+    await page.keyboard.press("Enter");
+    await page.getByRole("menuitem", { name: /^Add role grant/ }).waitFor();
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem");
+    assert.equal(await kebab.getAttribute("aria-expanded"), "true");
+    assert.equal(await kebab.getAttribute("aria-controls"), `sa-menu-${deployer}`);
+    assert.equal(await page.evaluate((id) => !!document.getElementById(id)?.querySelector("[role=menuitem]"), `sa-menu-${deployer}`), true, "aria-controls names the menu");
+    assert.match(await page.evaluate(() => document.activeElement?.innerText ?? ""), /^Add role grant/);
+    await page.keyboard.press("ArrowDown");
+    assert.match(await page.evaluate(() => document.activeElement?.innerText ?? ""), /^Add SCC grant/);
+    await page.keyboard.press("Escape");
+    await page.getByRole("menuitem").first().waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), `Actions for ${deployer}`, "Escape gives the focus back to the kebab");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await saPanel(page).getByRole("heading", { name: `Grant an SCC to ${deployer}` }).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-scc");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #934 (reviewer 1). Each of these fails on the pull request's head and passes with its fix, or pins a guard
+  // that no check of the pull request could fail on (tests/api/mutants.mjs, SA-R1).
+  const focusName = (page) => page.evaluate(() => { const el = document.activeElement; return el?.getAttribute("aria-label") || el?.id || el?.innerText?.trim() || el?.tagName; });
+
+  await check("23-F closing a panel gives the focus back to what opened it, and to the card when that is gone (APG: focus returns to the invoking element)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [404, 412];
+    await saOpen(page);
+    // Create service account, then Cancel: the button that opened the form.
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await saPanel(page).count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.innerText?.trim()), "Create service account", "Cancel of the create gives the focus back to Create service account");
+    // A kebab's item, then Cancel: the kebab (its menu item is gone with the menu).
+    await saMenu(page, deployer, "Add role grant");
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Cancel of a grant gives the focus back to the row's kebab");
+    // A grant's ✕, then Keep grant: the ✕.
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await focusName(page), `Remove ClusterRole edit from ${deployer}`, "Keep grant gives the focus back to the grant's ✕");
+    // Delete service account, then Keep service account: the kebab.
+    await saMenu(page, batch, "Delete service account");
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await saPanel(page).getByRole("button", { name: "Keep service account" }).click();
+    assert.equal(await focusName(page), `Actions for ${batch}`, "Keep service account gives the focus back to the row's kebab");
+    // Issue token: Cancel, and Done after a token.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Cancel of a token gives the focus back to the row's kebab");
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Done gives the focus back to the row's kebab");
+    // The trigger is gone: the grant was removed by another change while its confirmation was open. The 412 reads the list
+    // again, the ✕ is no longer on the page, and Keep grant puts the focus on the card, never on <body>.
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove SCC grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    const where = `${saTarget.clusterId}/${saTarget.name}`;
+    api.state.serviceAccounts.set(where, api.state.serviceAccounts.get(where).map((s) => (s.name === batch ? { ...s, sccs: [] } : s)));
+    api.state.etags.set(where, "feedfacecafe0934");
+    await confirm.click();
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).waitFor({ state: "detached" });
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await saPanel(page).count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-card", "with its ✕ gone, the focus goes to the card");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-A a refusal is said in a live region that is on the page before the refusal: a check's, a token's 422 and a token's 503 (WCAG ARIA22, step 1)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [422, 503];
+    await saOpen(page);
+    const LIVE = "[role=status], [role=alert], [aria-live]";
+    // Marks each live region that is on the page now; a message said later must be inside one of them.
+    const mark = (root) => page.evaluate(([sel, live]) => document.querySelectorAll(`${sel} :is(${live})`).forEach((el) => { el.dataset.before = "yes"; }), [root, LIVE]);
+    const regionOf = (text) => page.evaluate(([words, live]) => {
+      const alert = [...document.querySelectorAll("#sa-card .pf-v6-c-alert")].find((el) => el.innerText.includes(words));
+      return alert ? alert.closest(live)?.dataset.before ?? "a region that came with its message, or none" : "no such message";
+    }, [text, LIVE]);
+    await saMenu(page, deployer, "Add role grant");
+    await page.locator("#sa-role").fill("cluster-admin");
+    await mark("#sa-act");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText(/The check failed: 422 policy-violation/).waitFor();
+    assert.equal(await regionOf("The check failed: 422 policy-violation"), "yes", "the check's refusal is in a live region that was there before it");
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    api.state.tokenMode = "not-bound";
+    await saMenu(page, deployer, "Issue token");
+    await mark("#sa-card");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 token-issuer-not-bound · no token issued").waitFor();
+    assert.equal(await regionOf("422 token-issuer-not-bound · no token issued"), "yes", "the token's refusal is in a live region that was there before it");
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "unavailable";
+    await saMenu(page, deployer, "Issue token");
+    await mark("#sa-card");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saCard(page).getByText("No token issued.").waitFor();
+    assert.equal(await regionOf("No token issued."), "yes", "the token's 503 is in a live region that was there before it");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-W a submit in flight: the form takes no change, so its answer is shown; the 202 is never lost", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === saPath() && !call.query.dryRun, until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-act .pf-v6-c-button.pf-m-in-progress") !== null);
+    // The person types on while the API answers: the keys go to the Justification, which must not take them.
+    await page.locator("#sa-why").focus();
+    await page.keyboard.type("late words");
+    await page.locator("#sa-name").focus();
+    await page.keyboard.type("x");
+    api.state.hold = null;
+    held.resolve();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    assert.equal(await page.locator("#sa-why").inputValue(), "", "the Justification took nothing while the submit was in flight");
+    assert.equal(await page.locator("#sa-name").inputValue(), "payments-ci", "nor did Name");
+    assert.equal(saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).length, 1, "one write");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-D Issue token and a removal's confirm send one call on a double click; the token leaves the page with the tab and with the namespace", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    // Each call is a new credential: a double click issues one token, not two.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).dblclick();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.path.endsWith("/tokens")).length, 1, "one token for a double click");
+    assert.equal(api.state.tokens.length, 1);
+    const token = api.state.tokens.at(-1);
+    assert.equal(await saTok(page).getByLabel("Token · shown once").inputValue(), token);
+    // Another tab: the Quotas tab is unmounted, and the token goes with it; coming back does not show it again.
+    await page.getByRole("tab", { name: "Requests" }).click();
+    await page.locator("table[aria-label=Requests]").waitFor();
+    assert.ok(!(await page.content()).includes(token), "a tab change removes the token from the page");
+    await saOpen(page);
+    assert.equal(await saTok(page).count(), 0, "the panel is not open again");
+    assert.ok(!(await page.content()).includes(token), "and the token is not back");
+    // Another namespace: the card of the first is unmounted with its token.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    const second = api.state.tokens.at(-1);
+    const other = named.find((r) => r.env === "dev" && !r.openRequest && r.name !== saTarget.name);
+    await manage(page, other);
+    await saTable(page).locator("tbody tr").first().waitFor();
+    assert.ok(!(await page.content()).includes(second), "choosing another namespace removes the token from the page");
+    const kept = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href, state: history.state }));
+    assert.ok(!kept.includes(token) && !kept.includes(second), "neither token is in storage, the address or the history state");
+    // A removal's confirm: a double click sends one DELETE.
+    await manage(page, saTarget);
+    await saTable(page).locator("tbody tr").first().waitFor();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await confirm.dblclick();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).length, 1, "one DELETE for a double click");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-P while GET /api/v1/admin/plugins is not answered, the card does not say that plugins.yaml turns sa-tokens off", async () => {
+    const { context, page, errors } = await quotaFresh();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === "/api/v1/admin/plugins", until: held.promise };
+    await saOpen(page);
+    await page.waitForFunction(() => document.querySelector("#sa-card")?.innerText.includes("Issue token"));
+    const waiting = await saCard(page).innerText();
+    assert.doesNotMatch(waiting, /plugins\.yaml turns sa-tokens off/, "nothing is said of plugins.yaml before it is read");
+    // Not offered before the answer either: the API may refuse it there.
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+    assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Add role grant", "Add SCC grant", "Delete service account"]);
+    await page.keyboard.press("Escape");
+    api.state.hold = null;
+    held.resolve();
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+    await page.getByRole("menuitem", { name: /^Issue token/ }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #934 (reviewer 2): what reviewer 1's checks leave open. Each fails with reviewer 1's fix alone.
+  await check("23-H a submit in flight: Check (dry run) sends nothing and does not drop the answer; the 202 is shown", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === saPath() && !call.query.dryRun, until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-act .pf-v6-c-button.pf-m-in-progress") !== null);
+    // Check again while the API answers the submit: the answer of the submit must still be the panel's.
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await page.waitForTimeout(300);
+    api.state.hold = null;
+    held.resolve();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    const posts = saCalls().filter((c) => c.method === "POST" && c.path === saPath());
+    assert.equal(posts.filter((c) => c.query.dryRun).length, 1, "no dry run is sent while the submit is in flight");
+    assert.equal(posts.filter((c) => !c.query.dryRun).length, 1, "one write");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-B the panel's Checking… line is said in a live region that is on the page before it (WCAG ARIA22, step 1)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saMenu(page, deployer, "Add SCC grant");
+    await page.locator("#sa-scc").fill("nonroot-v2");
+    const LIVE = "[role=status], [role=alert], [aria-live]";
+    await page.evaluate((live) => document.querySelectorAll(`#sa-act :is(${live})`).forEach((el) => { el.dataset.before = "yes"; }), LIVE);
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.query.dryRun === "true", until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("Checking…").waitFor();
+    const region = await page.evaluate((live) => {
+      const line = [...document.querySelectorAll(`#sa-act :is(${live})`)].find((el) => el.textContent.trim() === "Checking…");
+      return line ? line.closest("[data-before]")?.dataset.before ?? "a region that came with its message" : "no region";
+    }, LIVE);
+    api.state.hold = null;
+    held.resolve();
+    assert.equal(region, "yes", "Checking… is in a live region that was there before it");
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-E the token's words are the call's that was sent and the answer's: a lifetime and audiences changed in flight, and a cluster that grants less (TokenRequestSpec: a client needs to check the expiration)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByLabel("Audiences (optional)").fill("https://vault.example.test");
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === `${saPath()}/${deployer}/tokens`, until: held.promise };
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-tok .pf-v6-c-button.pf-m-in-progress") !== null);
+    // The person changes the form while the API answers: the answer is still about the call that was sent.
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^24 hours/ }).click();
+    await page.locator("#sa-aud").focus();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Backspace");
+    api.state.hold = null;
+    held.resolve();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.deepEqual(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body, { expirationSeconds: 3600, audiences: ["https://vault.example.test"] });
+    const said = async () => (await saTok(page).innerText()).match(/Valid [^\n]*?\. The issuance/)?.[0];
+    assert.equal(await said(), "Valid for 1 hour, for https://vault.example.test. The issuance", "the lifetime and the audience of the token that was issued");
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // The cluster grants less than was asked: the words say so, never the lifetime asked for.
+    api.state.tokenCapSeconds = 3600;
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^8 hours/ }).click();
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.equal(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body.expirationSeconds, 28800);
+    assert.match(await said(), /^Valid until \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \(the cluster granted less than the 8 hours asked\), for the cluster's API server\. The issuance$/,
+      "not the lifetime asked for: the expiry the cluster granted");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // The Service accounts block of the mockup, for the comparison below and to leave out of the Quotas tab's (#23, #24).
+  const SA_FROM = '<sc-if value="{{qsa.canRead}}"', SA_TO = '<p class="foot">{{qsa.tokFoot}}</p>';
+  const saBlock = () => {
+    const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
+    const block = mockup.slice(mockup.indexOf(SA_FROM), mockup.indexOf(SA_TO) + SA_TO.length);
+    const attrs = [...block.matchAll(/(?:placeholder|aria-label)="([^"{]+)"/g)].map((m) => m[1]);
+    const texts = block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean);
+    return [...new Set([...texts, ...attrs])].map((t) => t.replaceAll("&lt;", "<").replaceAll("&gt;", ">"));
+  };
+
+  await check("23-6 the Service accounts card says what the mockup says, and adds only what is listed", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [409, 422];
+    const shown = [];
+    const take = async () => shown.push(...await shownText(page, "#sa-card"));
+    await saOpen(page);
+    await take();
+    await saCard(page).getByRole("button", { name: `Actions for ${batch}` }).click();
+    shown.push(...(await page.getByRole("menu").allInnerTexts()).flatMap((t) => t.split("\n")));
+    await page.keyboard.press("Escape");
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check did not run. Fix these:").waitFor();
+    await take();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    await take();
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    await take();
+    await saMenu(page, deployer, "Add role grant");
+    await page.locator("#sa-role").fill("cluster-admin");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText(/The check failed/).waitFor();
+    await take();
+    await saMenu(page, deployer, "Add SCC grant");
+    await page.locator("#sa-scc").fill("anyuid");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    await take();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await take();
+    await saMenu(page, batch, "Delete service account");
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await take();
+    await saMenu(page, deployer, "Issue token");
+    await take();
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await saTok(page).getByRole("button", { name: "Copy token" }).click();
+    // Either answer of the browser: bundled Chromium refuses the copy here, the installed Chrome allows it.
+    await page.waitForFunction(() => !!document.querySelector("#sa-token-copy [role=status]")?.textContent.trim());
+    await take();
+    const token = api.state.tokens.at(-1);
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // The mockup's own controls ("Mockup only: show the …") and its one sample hint; the portal's words are listed below.
+    // The ⋮ and ✕ glyphs are aria-hidden decoration of buttons that aria-label names; PatternFly's icons stand for them.
+    const MOCKUP_ONLY = ["Filled from the namespace. The keys and their rules are this instance's (GET /api/v1/metadata-keys).", "⋮", "✕"];
+    const fromMockup = saBlock().filter((t) => !MOCKUP_ONLY.includes(t));
+    const data = [saTarget.name, saTarget.clusterId, saTarget.team, deployer, batch, "ci-runner", "builder", "default", "deployer", "payments-ci", "payments-team@ephico2real.com", "cluster-admin", "anyuid", token,
+      ...saList().flatMap((s) => [...s.grants.map((g) => g.name), ...s.sccs.map((g) => g.name)])];
+    // The mockup's logic builds these (saView()): titles, ledes, menu lines, checks, approvals, answers and footnotes.
+    const FROM_LOGIC = [/^Service accounts · [a-z-]+$/, /^dev · [A-Z_]+$/, /^Each ServiceAccount of [a-z-]+, read live from [A-Z_]+ beside what Git holds\. /, /^(yes|not yet|the platform's|not cmapi's|read only|cmapi|the platform|by hand)$/,
+      /^[a-z:-]+ · (ClusterRole|Role)( · by hand)?$/, /^a Role of [a-z-]+, or a ClusterRole on the dev allowlist$/, /^an SCC on the dev allowlist$/, /^bound and short-lived, shown once · serviceaccounts:token$/,
+      /^with (its \d+ grants?|no grants), through a request$/, /^Add (role|SCC) grant$/, /^Submit request$/, /^The check did not run\. Fix these:$/, /^Create a service account in [a-z-]+$/, /^Check \(dry run\) asks cmapi for the plan and writes nothing\. /, /^Grant (a role|an SCC) to [a-z-]+$/,
+      /^The RoleBinding gives [a-z-]+ the role in [a-z-]+ only\. /, /^A RoleBinding to the cluster's ClusterRole system:openshift:scc:<name> lets [a-z-]+ run pods under that SCC in [a-z-]+, /,
+      /^(ClusterRole|Role) \(required\)$/, /^e\.g\. (edit|secret-reader)$/, /^Check \(dry run\) says when a ClusterRole is not on the dev allowlist, and names the ones that are\.$/,
+      /^(What runs as it, for example the team's CI pipeline|What the ServiceAccount does with the role|Why the workload needs it, for example a vendor image that runs as a fixed UID)$/,
+      /^Name: enter the ServiceAccount's name\.$/, /^The check (passed|did not pass)/, /^Press Check \(dry run\) first: Submit request stays off until a check passes\.$/,
+      /^(Name allowed|Not in Git, not on the cluster|Labels and annotations|Approval|Subject|ServiceAccount managed by cmapi|Safe to grant, read live|admin: its risk|If-Match matches the ETag|Dry run|Removes)$/,
+      /^[a-z-]+: a DNS-1123 subdomain; not default, builder or deployer$/, /^the ServiceAccounts of [a-z-]+ listed live on [A-Z_]+$/, /^cmapi\.net\/team=.* · cmapi adds cmapi\.net\/managed, cmapi\.net\/cluster-id and cmapi\.net\/instance$/,
+      /^dev-(create|change): (\d+ from approver-platform|none needed)$/, /^On the dev allowlist$/, /^ClusterRole system:openshift:scc:[a-z0-9-]+$/, /^read live on [A-Z_]+: only use on [a-z0-9-]+$/,
+      /^ServiceAccount [a-z-]+ in [a-z-]+ only(: the body has no subject|; the SCC's users and groups are never written)$/, /^access\.yaml (clusterRoles|sccs)$/,
+      /^\d+ approvals? in cmapi from approver-platform/, /^No approval needed$/, /^dev (create|change): /, /^From the dry run: /, /^202 Accepted · req-\d{8}-\d+ · (pending_approval|approved)$/, /^(The approvers are notified|Approved at once)/,
+      /^The check failed: \d{3} [a-z-]+ · nothing written$/, /^No request was stored and nothing was written to Git\. /, /^HTTP \d{3} · application\/(problem\+)?json/, /^Open at current step$/,
+      /^Remove (SCC [a-z0-9-]+|[a-z-]+) from [a-z-]+\?$/, /^This opens a request that removes RoleBinding /, /^(grants|serviceaccounts):write in dev$/, /^cmapi-requester$/, /^No open request on [a-z-]+$/, /^Removes RoleBinding [a-z0-9-]+$/,
+      /^(SCC [a-z0-9-]+|[a-z:-]+ · (ClusterRole|Role))$/, /^DELETE \/api\/v1\/clusters\/.*\?dryRun=true · 200 · no request opened$/, /^clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/(rolebindings|serviceaccounts)\.yaml: /,
+      /^(Remove grant|Remove SCC grant|Keep grant|Delete service account|Keep service account)$/, /^Delete [a-z-]+ from [a-z-]+\?$/, /^This opens a request; nothing is removed now\. /,
+      /^Issue a token for [a-z-]+$/, /^A TokenRequest for [a-z-]+: /, /^(Call|Permission|Audit)$/, /^POST \/api\/v1\/clusters\/.*\/tokens$/, /^serviceaccounts:token in dev \(cmapi-requester\)$/,
+      /^who asked, the ServiceAccount, the expiry and the audiences; never the token$/, /^(10 min|1 hour|8 hours|24 hours|the floor|default|28800 s|the most)$/, /^From 10 minutes to 24 hours; 1 hour unless you choose\. /,
+      /^200 OK · token for [a-z-]+ · expires \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/, /^Valid for (10 min|1 hour|8 hours|24 hours), for /, /^(Copy token|Copied|Copied to the clipboard\.|This browser did not allow the copy: select the token and copy it yourself\.)$/,
+      /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/serviceaccounts \(objects:read\): one call, /, /^Issue token: POST …\/serviceaccounts\/\{sa\}\/tokens · serviceaccounts:token in dev · /, /^[✓!✕]$/, /^Actions for [a-z-]+$/,
+      /^Remove (ClusterRole|Role|SCC) [a-z0-9:-]+( [a-z0-9:-]+)? from [a-z-]+$/, /^Kind of role$/, /^(ClusterRole|Role)$/, /^(on the allowlist|of [a-z-]+)$/, /^[a-z0-9-]+$/, /^\{|^"|^\}|^\]|^\[|^(apiVersion|kind|metadata|name|namespace|labels|annotations|roleRef|subjects|apiGroup|- kind|---|cmapi\.net|argocd\.argoproj\.io|app\.)/];
+      // The portal's own words, each in MOCKUP-CONTRACT.md.
+      const ADDED = ["Service accounts", "Team · label cmapi.net/team (required)", "Team DL · annotation cmapi.net/team-dl (required)", /^Filled from the namespace; you can change it\. The same rule as the namespace's (label|annotation)\.$/,
+        "The keys and their rules are this instance's (GET /api/v1/metadata-keys).", "Checking…", /^Team( DL)?: the (label|annotation) cmapi\.net\/team(-dl)? is required\.$/, "Action", "Info alert:", "Success alert:", "Danger alert:", "Warning alert:",
+        /^\d+ approvals? in cmapi from approver-platform\. /, /^[a-z0-9.-]+ already (has|exists)/];
+      const strings = [...data, ...ADDED].filter((k) => typeof k === "string");
+      const patterns = [...FROM_LOGIC, ...ADDED].filter((k) => k instanceof RegExp);
+      const counted = compare("Service accounts", fromMockup, shown, [...strings, ...LIBRARY], patterns);
+      console.log(`  strings of the mockup's Service accounts card compared: ${counted}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+  });
+
+  // One check for each view, as the Quotas views (#508): the card's states at 390, 820 and 1440 px in each theme, with axe.
+  const SA_LAYOUT_VIEWS = [
+    ["sa-list", async (page) => { await saOpen(page); }],
+    ["sa-menu", async (page) => { await saOpen(page); await saCard(page).getByRole("button", { name: `Actions for ${batch}` }).click(); await page.getByRole("menuitem").first().waitFor(); }],
+    ["sa-create-checked", async (page) => {
+      await saOpen(page);
+      await saCard(page).getByRole("button", { name: "Create service account" }).click();
+      await page.locator("#sa-name").fill("payments-ci");
+      await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    }],
+    ["sa-grant-refused", async (page) => {
+      await saOpen(page);
+      await saMenu(page, deployer, "Add role grant");
+      await page.locator("#sa-role").fill("cluster-admin");
+      await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+      await saPanel(page).getByText(/The check failed/).waitFor();
+    }, [422]],
+    ["sa-delete", async (page) => { await saOpen(page); await saMenu(page, batch, "Delete service account"); await saPanel(page).getByText("If-Match matches the ETag").waitFor(); }],
+    ["sa-token-issued", async (page) => {
+      await saOpen(page);
+      await saMenu(page, deployer, "Issue token");
+      await saTok(page).getByRole("button", { name: "Issue token" }).click();
+      await saTok(page).getByText(/200 OK · token for/).waitFor();
+    }],
+    ["sa-viewer", async (page) => { await saOpen(page); }, [], "viewer"]
+  ];
+  for (const [view, reach, statuses = [], user = "requester"] of SA_LAYOUT_VIEWS) {
+    await check(`23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: ${view}`, async () => {
+      let scans = 0;
+      for (const width of [390, 820, 1440]) {
+        const { context, page, errors } = await quotaFresh({ user, width });
+        expectedStatus = statuses;
+        await reach(page);
+        for (const theme of ["light", "dark"]) {
+          await page.evaluate((dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark), theme === "dark");
+          await settle(page);
+          const layout = await page.evaluate(() => {
+            const main = document.querySelector(".pf-v6-c-page__main-container") ?? document.documentElement;
+            return { doc: document.documentElement.scrollWidth - document.documentElement.clientWidth, main: main.scrollWidth - main.clientWidth, text: document.body.innerText };
+          });
+          assert.ok(layout.doc <= 0 && layout.main <= 0, `${view} ${width} ${theme}: no sideways scroll (${layout.doc}, ${layout.main})`);
+          assert.doesNotMatch(layout.text, /\{\{|undefined|NaN|\[object/, `${view} ${width} ${theme}: no leftover placeholder`);
+          // The table's own scroll box: a page that does not scroll can still hide a column inside it (at 820 px the names
+          // scrolled out of view after the kebab took the focus), so its rows must fit or stack.
+          const inner = await saTable(page).evaluate((table) => { const box = table.closest(".pf-v6-c-scroll-inner-wrapper") ?? table.parentElement; return box.scrollWidth - box.clientWidth; });
+          assert.ok(inner <= 0, `${view} ${width} ${theme}: the table does not scroll sideways in its box (${inner} px)`);
+          // The card's part that the view is about, in the screenshot: an open panel, else the card.
+          await page.evaluate(() => (document.querySelector("#sa-act, #sa-tok") ?? document.querySelector("#sa-card"))?.scrollIntoView({ block: "start" }));
+          await page.screenshot({ path: join(out, `${view}-${width}-${theme}.png`), fullPage: true });
+          if (width !== 820) {
+            const scan = await new AxeBuilder({ page }).analyze();
+            scans++;
+            assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${view} at ${width} ${theme}`);
+          }
+        }
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+      console.log(`  ${view}: 3 widths, 2 themes, ${scans} axe scans`);
+    });
+  }
 
   await check("14 Expiration: the rows of GET /api/v1/expirations cell by cell, most urgent first; the state and env chips, the search and the pages are API parameters", async () => {
     const { context, page, errors } = await expFresh();
@@ -3516,33 +5408,68 @@ try {
     console.log(`  ${VIEWS.length} views, 3 widths, 2 themes, ${scans} axe scans`);
   });
 
-  // The KPIs of a pod: the recorded answer with the cgroup figures that a container has (the sample was recorded on macOS).
+  // The KPIs of two pods: the recorded answer with the cgroup figures that containers have (the sample was recorded on macOS),
+  // the api's with a throttling to watch and the worker's within every threshold, both with the rates between two samples (#311).
   const recordedKpi = SAMPLES.operations.admin_kpi.response.body;
-  const podKpi = { ...recordedKpi, components: [{ ...recordedKpi.components[0], memoryBytes: 612 * 2 ** 20, memoryLimitBytes: 2 ** 30, cpuUsageSeconds: 412.6, cpuLimitCores: 2,
-    cpuPeriods: 1000, cpuThrottledPeriods: 16, cpuThrottledSeconds: 0.8, measuredAt: Date.parse("2026-11-15T17:30:12Z") / 1000 }],
+  const measuredAt = Date.parse("2026-11-15T17:30:12Z") / 1000;
+  const podKpi = { ...recordedKpi, components: [
+    { ...recordedKpi.components[0], component: "api", pod: "cmapi-api-7d9f8b6c5-x2k4q", memoryBytes: 612 * 2 ** 20, memoryLimitBytes: 2 ** 30, memoryRatio: 0.6,
+      cpuUsageSeconds: 412.6, cpuLimitCores: 2, cpuCores: 0.82, cpuRatio: 0.41, cpuPeriods: 1000, cpuThrottledPeriods: 16, cpuThrottledSeconds: 0.8,
+      cpuThrottledRatio: 0.016, intervalSeconds: 30, measuredAt },
+    { ...recordedKpi.components[0], component: "worker", pod: "cmapi-worker-5c6d7e8f9-q7r8s", memoryBytes: 300 * 2 ** 20, memoryLimitBytes: 2 ** 30, memoryRatio: 0.29,
+      cpuUsageSeconds: 90, cpuLimitCores: 1, cpuCores: 0.1, cpuRatio: 0.1, cpuPeriods: 500, cpuThrottledPeriods: 0, cpuThrottledSeconds: 0,
+      cpuThrottledRatio: 0, intervalSeconds: null, measuredAt: measuredAt - 4 }],
+    // The API names a component as absent only when no process of it reports: here cmapi-capacity alone.
+    absentComponents: recordedKpi.absentComponents.filter((a) => a.component === "capacity"),
     // The sizes are pinned like the rest: a recorded run's database size and WAL differ from run to run (test_api_samples.py).
     database: { ...recordedKpi.database, connections: 90, sizeBytes: 10117647, walBytes: 80 * 2 ** 20 } };
   const kpiCards = (page) => panel(page).locator(".pf-v6-l-gallery > .pf-v6-c-card").filter({ has: page.locator("h3") }).evaluateAll((cards) => cards.map((c) => c.innerText.replace(/\s+/g, " ").trim()));
-  // The mockup's forms of a KPI value: "6 min", "9.5 h", "84%", and "unavailable" for one that is not measured.
-  const kpiText = (k) => (k.value === null ? "unavailable" : k.unit === "ratio" ? `${one(k.value * 100)}%` : k.value < 60 ? `${one(k.value)} s` : k.value < 3600 ? `${one(k.value / 60)} min` : `${one(k.value / 3600)} h`);
+  // The mockup's forms of a KPI value: "6 min", "9.5 h", "84%", "0", and "unavailable" for one that is not measured.
+  const kpiText = (k) => (k.value === null ? "unavailable" : k.unit === "ratio" ? `${one(k.value * 100)}%` : k.unit === "count" ? one(k.value)
+    : k.value < 60 ? `${one(k.value)} s` : k.value < 3600 ? `${one(k.value / 60)} min` : `${one(k.value / 3600)} h`);
+  // The mockup's kpi() status for the API's result; a value not measured reads "tracked", as the mockup's Backup freshness.
+  const kpiStatus = (k) => ({ "on-target": "on target", "off-target": "off target", tracked: "tracked", "not-measured": "tracked" })[k.result];
+  const kpiCard = (k) => `${k.name} ${kpiStatus(k)} ${kpiText(k)} Target: ${k.target} (${k.targetStatus}) ${k.source}${k.unavailableReason ? ` Unavailable: ${k.unavailableReason}` : ""}`;
 
-  await check("13 KPIs: the operator's tab shows GET /api/v1/admin/kpi: the process, the database, each live KPI; a null is unavailable; the thresholds mark a watch", async () => {
+  await check("13 KPIs: the operator's tab shows GET /api/v1/admin/kpi: each process with its CPU rate, the absent component, the database, every KPI with its result; a null is unavailable; the thresholds mark a watch", async () => {
     const { context, page, errors } = await fresh({ user: "operator", kpi: podKpi });
     await open(page, "#kpis");
     await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
     assert.equal(calls("/api/v1/admin/kpi").length, 1);
+    assert.match(await panel(page).innerText(), /30 days · nonprod/, "the window of the KPIs (#311)");
     const system = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "System status · each component's own cgroup" }) }).first();
-    const api1 = system.locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "cmapi-api" }) });
-    const text = (await api1.innerText()).replace(/\s+/g, " ");
-    assert.match(text, /^watch cmapi-api 412\.6 s of CPU since the container started · limit 2 cores · measured at 17:30:12/);
-    assert.match(text, /Memory 60% · 612 MiB of 1 GiB CPU unavailable Throttled 1\.6% of periods \(limit 1%\) Event-loop lag p99 unavailable watch: throttled 1\.6% > 1%/);
-    const meters = await api1.locator("[role=progressbar]").evaluateAll((bars) => bars.map((b) => b.getAttribute("aria-valuenow")));
-    assert.deepEqual(meters, ["60", "0", "40", "0"], "memory 60%; throttling at four times its share, as the mockup draws it; nothing for what is not measured");
+    const card = (name) => system.locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name }) });
+    const text = (await card("cmapi-api").innerText()).replace(/\s+/g, " ");
+    assert.match(text, /^watch cmapi-api cmapi-api-7d9f8b6c5-x2k4q · rates over the last 30 s · measured at 17:30:12/);
+    assert.match(text, /Memory 60% · 612 MiB of 1 GiB CPU 41% · 0\.82 of 2 cores Throttled 1\.6% of periods \(limit 1%\) Event-loop lag p99 unavailable watch: throttled 1\.6% > 1%/);
+    const meters = await card("cmapi-api").locator("[role=progressbar]").evaluateAll((bars) => bars.map((b) => b.getAttribute("aria-valuenow")));
+    assert.deepEqual(meters, ["60", "41", "40", "0"], "memory 60%, CPU 41%; throttling at four times its share, as the mockup draws it; nothing for what is not measured");
+    assert.match((await card("cmapi-worker").innerText()).replace(/\s+/g, " "), /^healthy cmapi-worker cmapi-worker-5c6d7e8f9-q7r8s · one sample, no rate yet · measured at 17:30:08 .* within every threshold$/);
+    const capacity = (await card("cmapi-capacity").innerText()).replace(/\s+/g, " ");
+    assert.equal(capacity, `unavailable cmapi-capacity ${recordedKpi.absentComponents.find((a) => a.component === "capacity").reason} Memory unavailable CPU unavailable Throttled unavailable Event-loop lag p99 unavailable`);
     const db = panel(page).locator(".pf-v6-c-card").filter({ has: page.getByRole("heading", { name: "Database · PostgreSQL, schemas cmapi and capacity" }) });
     assert.match((await db.innerText()).replace(/\s+/g, " "), /^watch Database · PostgreSQL, schemas cmapi and capacity Connections 90 of 100 \(max_connections\) Volume unavailable Size 10 MiB · WAL 80 MiB Pools 0 in use of 5 Oldest transaction 0 s Volume trend unavailable Last backup unavailable: no backup tool reports for this database yet \(open question\), so Backup freshness shows unavailable rather than 0 watch: connections 90% > 80%/);
-    assert.match(await system.innerText(), /2 to watch · updated 17:30:12/, "the process and the database are each one to watch");
-    assert.deepEqual(await kpiCards(page), recordedKpi.kpis.map((k) => `${k.name} target ${k.targetStatus} ${kpiText(k)} Target: ${k.target} ${k.source}`), "each live KPI of the API, in its order");
+    assert.match(await system.innerText(), /2 to watch · updated 17:30:12/, "the api process and the database are each one to watch");
+    assert.equal(recordedKpi.kpis.length, 21, "every KPI of docs/17 (#147)");
+    assert.deepEqual(await kpiCards(page), recordedKpi.kpis.map(kpiCard), "each KPI of the API, in its order, with its result");
     assert.ok((await kpiCards(page)).some((c) => c.includes(" unavailable ")), "a KPI with no value reads unavailable, never 0");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("13 KPIs results: on target, off target and tracked are the API's result, in the mockup's words and tones", async () => {
+    const at = (id, value, result) => ({ ...recordedKpi.kpis.find((k) => k.id === id), value, result, unavailableReason: null });
+    const kpis = [at("change-failure-rate", 0.021, "on-target"), at("lead-time-approved-p90", 93600, "off-target"), at("auto-approval-rate", 0.84, "tracked"),
+      at("drift-events", 0, "on-target")];
+    const { context, page, errors } = await fresh({ user: "operator", kpi: { ...podKpi, kpis } });
+    await open(page, "#kpis");
+    await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
+    assert.deepEqual(await kpiCards(page), kpis.map(kpiCard));
+    assert.match((await kpiCards(page))[1], /^Lead time, with approval \(p90\) off target 26 h /);
+    assert.match((await kpiCards(page))[3], /^Drift events \(7 d\) on target 0 /, "a count is a number, never a unit");
+    const tones = await panel(page).locator(".pf-v6-l-gallery > .pf-v6-c-card").filter({ has: page.locator("h3") }).evaluateAll((cards) =>
+      cards.map((c) => c.querySelector(".pf-v6-c-label")?.className.match(/pf-m-(green|orange|blue|grey|red|success|warning|info|danger)/)?.[1] ?? ""));
+    assert.equal(new Set(tones).size, 3, "on target, off target and tracked have three tones");
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -3599,57 +5526,57 @@ try {
       const { context, page, errors } = await quotaFresh();
       const shown = [];
       await manage(page, target);
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // The type-ahead, open with its matches, and with none.
       const box = page.getByRole("combobox", { name: "Find a namespace, team or app" });
       await box.fill("pay");
       await page.locator("#q-sug [role=option]:not([aria-disabled=true])").first().waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await box.fill("zzz");
       await page.getByRole("listbox").getByText('No namespace matches "zzz".').waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await box.press("Escape");
       await box.fill("ledger");
       await panel(page).getByRole("button", { name: "Show all matches" }).click();
       await panel(page).getByRole("button", { name: 'matching "ledger" ✕' }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await panel(page).getByRole("button", { name: 'matching "ledger" ✕' }).click();
       // The export, the plan, a custom size, the same size and the 202.
       await panel(page).getByRole("button", { name: "Export CSV" }).click();
       await panel(page).getByRole("link", { name: "Download" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await panel(page).getByRole("button", { name: "Close" }).click();
       await manage(page, target);
       await planOf(page);
       await changeCard(page).getByText("The new size equals the current quota; pick another tier or custom values.").waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await changeCard(page).getByRole("group", { name: "New size" }).getByRole("button", { name: /^custom/ }).click();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await planOf(page, "medium");
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       await changeCard(page).getByRole("button", { name: "Submit change" }).click();
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "202 Accepted" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // A namespace that a request holds, and a stale cursor.
       await manage(page, locked);
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "Change in progress" }).waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       expectedStatus = [400];
       api.state.answers.push({ route: "GET /api/v1/quotas", status: 400, body: { type: "https://cmapi.ephico2real.com/problems/invalid-cursor", title: "invalid-cursor", status: 400, code: "invalid-cursor", detail: "Filters or sort changed" } });
       await page.getByRole("button", { name: "Next ›" }).first().click();
       await panel(page).getByText("This page link is out of date").waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // No namespace matches.
       api.state.mode = "empty";
       await panel(page).getByRole("group", { name: "Env" }).getByRole("button", { name: "dev", exact: true }).click();
       await panel(page).getByText("No namespace on the nonprod instance matches these filters.").waitFor();
-      shown.push(...await shownText(page));
+      shown.push(...await shownText(page, null, "#sa-card"));
       // The mockup's recommendation (docs/03 phase 6, #12), its cmapi-capacity footnote and its 02:00 sweep: not built (#310).
       const MOCKUP_ONLY = ["Recommendation", "Use this size", "/quota · ETag",
         "Read live from", "'s Thanos by cmapi-capacity for this plan; cached 10 minutes and not stored. Cluster headroom comes from the 17:00 snapshot, committed quota and reservations, with no Thanos call.",
         "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit."];
-      const fromMockup = mockupBlock("isQuotas", "isExpiration").filter((t) => !MOCKUP_ONLY.includes(t));
+      const fromMockup = mockupBlock("isQuotas", "isExpiration", [SA_FROM, SA_TO]).filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...fleet.flatMap((r) => [r.name, r.clusterId, r.env, r.tier, r.openRequest, verdictText(r), r.verdictReason].filter(Boolean)), "rnd", "dev", "nonprod", "small", "medium", "large", "custom", "CRC", "pay", "zzz", "ledger",
         ...SAMPLES.operations.namespaces_update_namespace.response.body.approval.reasons, "approver-platform", "dev-change", "pending_approval", locked.openRequest];
       // The mockup's logic builds these (quotaView()): chips, sizes, range, pager call, detail, change, the 202 and the export.
@@ -3658,9 +5585,13 @@ try {
         /^[A-Z]: \d+ namespaces?$/, /^\d+ cores · \d+Gi( · current)?$/, /^[a-z-]+ on [A-Z_]+$/, /^(dev|rnd) · tier [a-z]+ · ResourceQuota [a-z-]+-quota · read from the watch cache, current to the second$/,
         /^GET \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+\/quota · ETag [0-9a-f]{16} · ResourceQuota and LimitRange for tier [a-z]+ live in the namespace folder in Git\.$/, /^Change quota · [a-z-]+$/, /^(dev|rnd) · [A-Z_]+$/,
         /^202 Accepted · req-\d{8}-\d{4} · pending_approval$/, /^quotas-nonprod-\d{4}-\d{2}-\d{2}\.csv · \d+ rows$/, /^GET \/api\/v1\/quotas:export streams every row matching the current filters, not only this page, in the current sort order\. Capped at 10,000 rows and recorded in the audit log\.$/,
-        /^Change in progress: req-\d{8}-\d+$/, /^[✓!✕]$/, /^\d+(\.\d+)? → \d+(\.\d+)?$/, /^[a-z]+ in \[rnd, dev\]$/, /^[0-9a-f]{16}$/, /^\d+ approvals? in cmapi from /, /^No namespace matches "[a-z]+"\.$/, /^matching "[a-z]+" ✕$/];
+        /^Change in progress: req-\d{8}-\d+$/, /^[✓!✕]$/, /^\d+(\.\d+)? → \d+(\.\d+)?$/, /^[a-z]+ in \[rnd, dev\]$/, /^[0-9a-f]{16}$/, /^\d+ approvals? in cmapi from /, /^No namespace matches "[a-z]+"\.$/, /^matching "[a-z]+" ✕$/,
+        // #150: quotaView()'s qdel: its foot, and the refusal of a namespace that a request holds.
+        /^DELETE \/api\/v1\/clusters\/[A-Z_]+\/namespaces\/[a-z-]+ · namespaces:write in (dev|rnd) · If-Match [0-9a-f]{16} · Idempotency-Key · the confirmation step shows its dry run \(\?dryRun=true\)$/,
+        /^The API answers 409 change-pending: "req-\d{8}-\d+ holds [a-z-]+"\. Wait for it to end, or cancel it\.$/];
       const LOGIC = ["requests.cpu", "requests.memory", "pods", "requests.cpu used of hard", "requests.memory used of hard", "pods used of hard", "Selected", "Manage", "All", "Name A–Z", "% used", "Needs attention", "Near limit ≥ 80%", "Open request", "Quota tight", "Oversized", "Idle", "set cpu and memory", "cpu (cores)", "memory (Gi)", "New quota vs 14-day peak", "Environment served", "If-Match matches the current ETag",
-        "Waiting for 1 approval in cmapi (approver-platform). The approvers are notified; nothing is written to Git until the count is met.", "0 namespaces", "Change in progress", "—", "25", "50", "100"];
+        "Waiting for 1 approval in cmapi (approver-platform). The approvers are notified; nothing is written to Git until the count is met.", "0 namespaces", "Change in progress", "—", "25", "50", "100",
+        "Opens a delete request. Nothing is removed until it is approved, merged, and an operator confirms the prune.", "Not offered: a request holds the namespace"];
       // The portal's own words, each in MOCKUP-CONTRACT.md.
       const ADDED = ["Searching…", "…", "tier-outdated", "Tier outdated", "Download", "Matching namespaces", "Planning…", "Approval", "Capacity on CRC", /^fits on fresh data · cpu \d+% · memory \d+% · binds on cpu$/,
         /^\d+ namespaces in scope · \d+ need attention$/,
@@ -3684,22 +5615,25 @@ try {
       const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
       const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<p class="foot">Mockup with example data'));
       const texts = [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
-      // The mockup's 30-day window, its event loop and recording rules, its worker's 30 s measure and its dashboards: the API has none (MOCKUP-CONTRACT.md).
+      // The mockup's event loop and recording rules, its worker's 30 s measure of the database and its dashboards: the API has
+      // none (MOCKUP-CONTRACT.md). The 30-day window is the API's since #311.
       const MOCKUP_ONLY = ["instance's KPI board: first whether cmapi itself has room (each component's memory, CPU, throttling and event loop, and the database), then the service KPIs from the recording rules over the last 30 days. The page and /metrics read the same collectors, so they cannot disagree.",
-        "30 days ·", "Measured every 30 s by the worker that holds the discovery lock (pg_monitor role); volume fill from kubelet_volume_stats through the hub's Thanos. A value nothing reports reads unavailable, never 0.",
+        "Measured every 30 s by the worker that holds the discovery lock (pg_monitor role); volume fill from kubelet_volume_stats through the hub's Thanos. A value nothing reports reads unavailable, never 0.",
         "Dashboards · OpenShift console, Observe › Dashboards (Perses) · eight per instance", "Dashboard", "PersesDashboard", "Shows", "cmapi/",
         "Shipped by the Helm chart as PersesDashboards in the cmapi namespace, reading the hub's Thanos Querier. Sites that use Grafana set dashboards.provider to grafana or both."];
       const fromMockup = texts.filter((t) => !MOCKUP_ONLY.includes(t));
-      const data = ["nonprod", "cmapi-api", ...recordedKpi.kpis.flatMap((k) => [k.name, k.target, k.source, kpiText(k)]), recordedKpi.unavailable];
+      const data = ["nonprod", "cmapi-api", "cmapi-worker", "cmapi-capacity", ...podKpi.absentComponents.map((a) => a.reason),
+        ...recordedKpi.kpis.flatMap((k) => [k.name, k.target, k.source, kpiText(k), ...(k.unavailableReason ? [`Unavailable: ${k.unavailableReason}`] : [])]), recordedKpi.unavailable];
       // The mockup's logic builds these (systemView(), meterOf(), kpi()).
       const FROM_LOGIC = [/^\d+ to watch · updated \d{2}:\d{2}:\d{2}$/, /^all healthy · updated \d{2}:\d{2}:\d{2}$/, /^\d+% · \d+ MiB of \d+(\.\d)? GiB$/, /^\d+\.\d% of periods \(limit \d+%\)$/, /^\d+ of \d+ \(max_connections\)$/,
-        /^watch: [a-z ]+ \d+(\.\d)?% > \d+%(, [a-z ]+ \d+(\.\d)?% > \d+%)*$/, /^Target: /];
+        /^\d+% · \d\.\d\d of \d+(\.\d)? cores$/, /^watch: [a-zA-Z ]+ \d+(\.\d)?% > \d+%(, [a-zA-Z ]+ \d+(\.\d)?% > \d+%)*$/, /^Target: /, /^30 days · /];
       const LOGIC = ["healthy", "watch", "within every threshold", "Memory", "CPU", "Throttled", "Event-loop lag p99", "Connections", "Volume", "unavailable", "Pools", "Oldest transaction", "Volume trend", "Last backup",
-        "unavailable: no backup tool reports for this database yet (open question), so Backup freshness shows unavailable rather than 0", "backup unavailable",
+        "unavailable: no backup tool reports for this database yet (open question), so Backup freshness shows unavailable rather than 0", "backup unavailable", "on target", "off target", "tracked",
         "Thresholds from kpi.thresholds: memory and CPU 80% of the limit, throttling 1% of periods (the saturation signal: a pod can be throttled while CPU still reads as headroom). The black tick on each bar is the threshold."];
       // The portal's own words, each in MOCKUP-CONTRACT.md.
-      const ADDED = ["instance's KPI board: first whether cmapi itself has room (the memory, CPU and throttling of the process that answered, and the database), then the service KPIs that cmapi computes from its database. The page and /metrics read the same collectors, so they cannot disagree.",
-        "Size", /^\d+ MiB · WAL \d+ MiB$/, /^\d+ in use of \d+$/, /^\d+(\.\d)? s$/, /^target (proposed|agreed)$/, /^\d+(\.\d)? s of CPU since the container started · limit \d+ cores · measured at \d{2}:\d{2}:\d{2}$/,
+      const ADDED = ["instance's KPI board: first whether cmapi itself has room (each component's memory, CPU and throttling, and the database), then the service KPIs over the last 30 days. The page and /metrics read the same collectors, so they cannot disagree.",
+        "Size", /^\d+ MiB · WAL \d+ MiB$/, /^\d+ in use of \d+$/, /^\d+(\.\d)? s$/,
+        /^cmapi-[a-z0-9-]+ · (rates over the last \d+(\.\d)? s|one sample, no rate yet) · measured at \d{2}:\d{2}:\d{2}$/,
         "Measured by the process that answered, when the page asked. A value nothing reports reads unavailable, never 0."];
       const strings = [...data, ...LOGIC, ...ADDED].filter((k) => typeof k === "string");
       const patterns = [...FROM_LOGIC, ...ADDED].filter((k) => k instanceof RegExp);

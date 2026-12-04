@@ -46,6 +46,10 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "change-pending": (409, "req-20261105-0001 holds payments-dev"),
     "namespace-exists": (409, "payments-dev is already in Git"),
     "namespace-exists-unmanaged": (409, "payments-dev exists on the cluster and is not managed by cmapi"),
+    "serviceaccount-exists": (409, "payments-deployer is already a ServiceAccount of payments-dev in Git"),
+    "serviceaccount-exists-unmanaged": (409, "payments-deployer already exists in payments-dev on CRC and cmapi does not manage "
+                                             "it"),
+    "grant-exists": (409, "payments-deployer already has ClusterRole edit through RoleBinding payments-deployer-edit"),
     "not-pending": (409, "req-20261105-0001 is synced"),
     "invalid-transition": (409, "cancel is not allowed in state merged"),
     "already-approved": (409, "This person already approved the request"),
@@ -115,6 +119,8 @@ PROBLEMS: dict[str, tuple[int, str]] = {
     "token-issuer-not-imported": (422, "No token-issuer import names CRC"),
     "token-issuer-not-bound": (422, "payments-dev on CRC does not list ci-deployer for the token issuer yet (annotation "
                                     "cmapi.net/token-serviceaccounts): the namespace's next change delivers the list"),
+    "reserved-serviceaccount": (422, "builder is made in every namespace by the platform; cmapi does not manage it. Choose "
+                                     "another name"),
     "on-behalf-of-not-allowed": (422, "A person calls as themselves"),
     "on-behalf-of-required": (422, "A service client must name the person"),
     "not-eligible": (403, "Not in an approving group still needed"),
@@ -250,6 +256,7 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "folder-not-utf8": {"paths": ["clusters/CRC/namespaces/payments-dev/caf\\xe9.yaml"]},
     "folder-not-yaml": {"paths": ["clusters/CRC/namespaces/payments-dev/namespace.yaml"]},
     "several-resource-quotas": {"resourceQuotas": ["payments-dev-objects", "payments-dev-quota"]},
+    "grant-exists": {"grant": "payments-deployer-edit"},
     "config-invalid": {"problems": ["tiers.yaml: tier medium: requests.cpu is not above small's"]},
     "reload-needs-restart": {"files": ["clusters.yaml"]},
     "operation-template-unknown": {"templates": ["cluster-onboard", "rebuild-verify", "reconcile", "tiers-rerender"]},
@@ -395,7 +402,7 @@ class DocumentedRouter(APIRouter):
                 raise RuntimeError(f"{self.plugin} {method} {path}: route {fn.__name__} has no docstring")
             if permission:
                 desc += f"\n\n**Requires** `{permission}`."
-            # A plugin's name may hold "-" (sa-tokens, docs/02's plugins.yaml); an operationId is lower case with underscores
+            # A plugin's name may hold "-" (sa-tokens, sa-grants, scc-grants: docs/02's plugins.yaml); an operationId is lower case with underscores
             # (docs/01, "operationId"), the form a generated client's function names take.
             op_id = f"{self.plugin.replace('-', '_')}_{fn.__name__}"
             responses = problem_responses(codes, permission)
@@ -1105,7 +1112,11 @@ def _document_retry_after(spec: dict[str, Any]) -> None:
 # The five writes whose route requires If-Match (plugins/namespaces/router.py): the change, the delete and the three
 # expiry writes. Recommendation apply (#29) opens the same namespace change through the pipeline. A create takes none.
 IF_MATCH_OPERATIONS = frozenset({"namespaces_update_namespace", "namespaces_delete_namespace", "namespaces_extend",
-                                 "namespaces_set_expiry", "namespaces_make_permanent", "capacity_apply_recommendation",
+                                 "namespaces_set_expiry", "namespaces_make_permanent",
+                                 # story #23: a ServiceAccount's delete, a grant's removal, a change of its metadata
+                                 "serviceaccounts_delete_serviceaccount", "sa_grants_delete_grant",
+                                 "scc_grants_delete_scc_grant", "metadata_patch_serviceaccount_metadata",
+                                 "metadata_replace_serviceaccount_metadata", "capacity_apply_recommendation",
                                  # the writes of a namespace's sub-resources (stories #22 and #25), each a change of it
                                  "quotas_put_quota", "quotas_patch_quota", "quotas_put_limitrange",
                                  "quotas_patch_limitrange", "metadata_patch_metadata", "metadata_put_metadata"})
@@ -1160,7 +1171,8 @@ def add_recorded_examples(spec: dict[str, Any], samples: dict[str, Any], metadat
     """Put the recorded samples into the document as examples, so Swagger UI, ReDoc and docs/04 show the same payloads.
 
     A success goes in as the media type's `example`. A recorded problem replaces the synthesized example of its code.
-    The dry run of a write is keyed `<operationId>:dryRun` and fills that operation's 200.
+    The dry run of a write is keyed `<operationId>:dryRun` and fills that operation's 200. Another call of an operation is
+    keyed `<operationId>:<what it shows>`: docs/04 shows it, and it fills no example here.
 
     The service suite records on the reference metadata-keys.yaml. `metadata` is this instance's: the create body's
     namespace, labels and annotations are this instance's examples (#479, A6), and a recorded patch body whose labels
@@ -1171,7 +1183,9 @@ def add_recorded_examples(spec: dict[str, Any], samples: dict[str, Any], metadat
              if isinstance(op, dict) and "operationId" in op}
     for key, sample in samples.get("operations", {}).items():
         op = by_id.get(key.split(":")[0])
-        if op is None:
+        if op is None or (":" in key and not key.endswith(":dryRun")):
+            # Another recorded call of the same operation, such as `requests_list_requests:decidedSince`: docs/04 shows it
+            # beside the first, and the document keeps the first as the operation's example.
             continue
         request, response = sample["request"], sample["response"]
         body_content = ((op.get("requestBody") or {}).get("content") or {}).get("application/json")

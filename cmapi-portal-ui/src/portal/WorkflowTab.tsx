@@ -7,9 +7,12 @@ import {
 import { LockIcon } from "@patternfly/react-icons";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { OPEN_STATES, useEvents, useRequest, useRequests } from "../api/hooks";
-import type { ChangeRequest, RequestEvent } from "../api/hooks";
-import { Callout, Choices, Empty, Head, KV, Panel, Pill, Small } from "../components/ui";
+import { OPEN_STATES, useEvents, useMe, useRequest, useRequests } from "../api/hooks";
+import type { ChangeRequest, Me, RequestEvent } from "../api/hooks";
+import { Callout, Choices, DataTable, Empty, Head, KV, Panel, Pill, Section, Small } from "../components/ui";
+import { EVENT_LABELS } from "./eventLabels.generated";
+import { eventView } from "./eventView";
+import { ActionsOnRequest } from "./RequestActions";
 import { approvalOf, clockOf, durationOf, toneOf } from "./format";
 import type { TabProps } from "./route";
 
@@ -26,6 +29,7 @@ export function WorkflowTab({ config, params, setParams }: TabProps) {
   const id = wanted ?? newest[0]?.requestId;
   const events = useEvents(id);
   const request = useRequest(id);
+  const me = useMe();
 
   const head = (controls?: ReactNode) => (
     <Head
@@ -87,7 +91,13 @@ export function WorkflowTab({ config, params, setParams }: TabProps) {
       </Stack>
     );
   }
-  return <Timeline key={id} head={head} scenarios={scenarios} instance={config.instance} request={request.data} events={events.data.events} status={events.data.status} />;
+  return (
+    <Stack hasGutter>
+      <Timeline key={id} head={head} scenarios={scenarios} instance={config.instance} request={request.data} events={events.data.events} status={events.data.status}
+        me={me.state === "ok" ? me.data : null} />
+      <EventNames />
+    </Stack>
+  );
 }
 
 interface TimelineProps {
@@ -97,10 +107,12 @@ interface TimelineProps {
   request: ChangeRequest;
   events: RequestEvent[];
   status: ChangeRequest["status"];
+  /** GET /api/v1/me: what the person may do. The actions wait for it. */
+  me: Me | null;
 }
 
 /** One request's events as the mockup's playback: the steps, the step in view, and where the request is now. */
-function Timeline({ head, scenarios, instance, request, events, status }: TimelineProps) {
+function Timeline({ head, scenarios, instance, request, events, status, me }: TimelineProps) {
   const n = events.length;
   const last = n - 1;
   // null follows the current position: a new event moves the view with it. A step the person picked stays.
@@ -152,7 +164,7 @@ function Timeline({ head, scenarios, instance, request, events, status }: Timeli
       {n > 0 && (
         <Callout tone={finished ? "ok" : "info"} title="Current position.">
           <Stack hasGutter>
-            <span>{`${request.requestId} ${finished ? "finished" : "is"} at step ${n} of ${n}: ${events[last].event}.`}</span>
+            <span>{`${request.requestId} ${finished ? "finished" : "is"} at step ${n} of ${n}: ${eventView(events[last].event).label}.`}</span>
             {i !== last && <div><Button variant="secondary" size="sm" onClick={() => setPicked(null)}>Back to current step</Button></div>}
           </Stack>
         </Callout>
@@ -169,10 +181,10 @@ function Timeline({ head, scenarios, instance, request, events, status }: Timeli
                   variant={j < i ? "success" : j === i ? "info" : "pending"}
                   isCurrent={j === i}
                   titleId={`wf-step-${j + 1}`}
-                  aria-label={`${e.by}: ${e.event}`}
+                  aria-label={`${e.by}: ${eventView(e.event).label}`}
                   description={e.by}
                 >
-                  <Button variant="link" isInline onClick={() => go(j)}>{j + 1} {e.event}</Button>
+                  <Button variant="link" isInline onClick={() => go(j)}>{j + 1} {eventView(e.event).label}</Button>
                   {j === last && <> <Label isCompact status="info">current position</Label></>}
                 </ProgressStep>
               ))}
@@ -186,7 +198,8 @@ function Timeline({ head, scenarios, instance, request, events, status }: Timeli
               <CardBody>
                 <Stack hasGutter className="cp-wrap">
                   <div><Label isCompact color="blue">{`Step ${i + 1} of ${n} · ${step.by}`}</Label></div>
-                  <Title headingLevel="h2" size="xl">{step.event}</Title>
+                  <Title headingLevel="h2" size="xl">{eventView(step.event).label}</Title>
+                  <Small><span className="cp-mono">{eventView(step.event).raw}</span></Small>
                   {step.note && <p>{step.note}</p>}
                   <Flex gap={{ default: "gapSm" }} alignItems={{ default: "alignItemsCenter" }}>
                     {step.status && <FlexItem><Pill tone={toneOf(step.status as ChangeRequest["status"])}>{step.status}</Pill></FlexItem>}
@@ -202,6 +215,7 @@ function Timeline({ head, scenarios, instance, request, events, status }: Timeli
           <Stack hasGutter>
             <Panel title="Change request" pill={<Pill tone={toneOf(status)}>{status}</Pill>}>
               <KV rows={rows} />
+              {me && <ActionsOnRequest request={{ ...request, status }} me={me} />}
             </Panel>
             <Panel title="Events">
               {n === 0 && <Empty>No events yet.</Empty>}
@@ -209,8 +223,9 @@ function Timeline({ head, scenarios, instance, request, events, status }: Timeli
                 {events.map((e, j) => (
                   <ListItem key={j}>
                     <Small><time dateTime={e.at}>{clockOf(e.at)}</time></Small>
-                    <div><b>{e.event}</b> <Small>· {e.by}</Small></div>
+                    <div><b>{eventView(e.event).label}</b> <Small>· {e.by}</Small></div>
                     {e.note && <Small>{e.note}</Small>}
+                    <Small><span className="cp-mono">{eventView(e.event).raw}</span></Small>
                   </ListItem>
                 ))}
               </List>
@@ -251,5 +266,17 @@ function PullRequest({ request, finished }: { request: ChangeRequest; finished: 
       )}
       {!pr && <Empty>{finished ? "No pull request. Nothing was written to Git." : "No pull request yet. The worker opens one after the plan and approval are settled."}</Empty>}
     </Panel>
+  );
+}
+
+/** The mockup's "Event names" card (#840): every event name the API writes, with the label the Events list shows. */
+function EventNames() {
+  const [open, setOpen] = useState(false);
+  return (
+    <Section title="Event names · what each one means" count={String(EVENT_LABELS.length)} open={open} onToggle={() => setOpen(!open)}>
+      <Small>{"Every event name the API writes to a request (GET /api/v1/requests/{id}/events), with the label the Events list shows. The name stays beside the label, because support, logs and alerts use it."}</Small>
+      <DataTable label="Event names" cols={["Label", "Event name", "Kind", "What it means"]} rows={[...EVENT_LABELS]} cells={(x) => [<b>{x.label}</b>, x.name, x.kind, x.note]} />
+      <Small>Read from cmapi/src on main: RequestRepo.insert and .move write the state changes of core/lifecycle.py, and RequestRepo.event writes the notes. plan_failed is in the lifecycle table, and no code writes it.</Small>
+    </Section>
   );
 }

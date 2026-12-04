@@ -9,15 +9,19 @@ be measured (cgroup v1, a limit of max, a database that does not answer) is omit
 from __future__ import annotations
 
 import os
-import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from prometheus_client import REGISTRY
 from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 from sqlalchemy import text
 
+from cmapi.core.component_samples import absent_components, components, highest, pod_name, view
+from cmapi.core.kpi_catalog import CATALOG, WINDOW_DAYS, row as kpi_row
 from cmapi.core.naming import reserved
+from cmapi.core.observability import log
+from cmapi.core.reports import capacity_freshness, quota_efficiency
 
 CGROUP = Path("/sys/fs/cgroup")
 COMPONENT = os.environ.get("CMAPI_COMPONENT", "api")
@@ -146,6 +150,18 @@ def register_collectors(registry: Any = None, reserved_patterns: tuple[str, ...]
         _registered = True
 
 
+def managed_coverage(registry: Any, reserved_patterns: Iterable[str]) -> tuple[float | None, int]:
+    """docs/17's managed coverage for the instance: managed / (managed + unmanaged) over every listed cluster, from the same
+    count as cmapi_namespaces. None when no cluster's namespaces are listed. The second figure is the namespaces counted."""
+    managed = unmanaged = 0
+    for counts in namespace_counts(registry, tuple(reserved_patterns)).values():
+        managed += counts["managed"]
+        unmanaged += counts["unmanaged"]
+    total = managed + unmanaged
+    return (managed / total if total else None), total
+
+
+
 def database_figures(db: Any) -> dict[str, Any]:
     """Pool, connections, size and WAL; each unavailable when the query cannot run."""
     out: dict[str, Any] = {"poolSize": None, "poolInUse": None, "connections": None, "connectionsMax": None,
@@ -173,75 +189,144 @@ def database_figures(db: Any) -> dict[str, Any]:
     return out
 
 
-# The KPIs that GET /admin/kpi computes from the database (docs/17-kpis.md, status "live"). The id is the contract: docs/17 and
-# the portal name a KPI by it, and tests/service/test_kpis.py fails when a live KPI of docs/17 is not here. A target is
-# "proposed" until the owner agrees it.
+# The delivery KPIs that cmapi computes from change_requests (docs/17-kpis.md). Each is measured over a window [since, until): a
+# request counts in the window of the moment that completes its measure, as DORA measures "over a period of time"
+# (https://dora.dev/guides/dora-metrics/, read 2026-12-02): a lead time when the request is synced, an approval turnaround
+# when people's decision is made, a change failure when the request is merged, the auto-approval rate when it is submitted.
+# GET /admin/kpi asks for the last 30 days (kpi_catalog.WINDOW_DAYS), the monthly export for each calendar month, by cluster
+# and by team (jobs/kpi_export.py). The ID is the contract: docs/17 and the portal name a KPI by it.
 OPEN_TO_SYNCED = "extract(epoch FROM finished_at - created_at)"
-SUBMIT_TO_APPROVED = "extract(epoch FROM approved_at - created_at)"
+# People's decision is the request's `approved` event: the lifecycle writes it once, when :approve meets the count
+# (routers/requests.py). approved_at is not it: a :retry from failed moves the request to approved again and sets approved_at
+# again (core/db/repo.py, RequestRepo.move), and the time a failed request waited is not time waiting for approvers (#889).
+DECIDED_AT = ("(SELECT min(e.at) FROM request_events e WHERE e.request_id = change_requests.request_id "
+              "AND e.event = 'approved')")
+SUBMIT_TO_DECIDED = f"extract(epoch FROM {DECIDED_AT} - created_at)"
 AUTO = "requirement->>'auto' LIKE 'auto:%'"
+SCOPE = ("(CAST(:cluster AS text) IS NULL OR cluster_id = CAST(:cluster AS text)) "
+         "AND (CAST(:team AS text) IS NULL OR team = CAST(:team AS text))")
+DELIVERY = ("lead-time-auto-p90", "lead-time-approved-p90", "approval-turnaround-p50", "approval-turnaround-p90",
+            "auto-approval-rate", "self-service-rate", "change-failure-rate")
 
 
-def _row(kpi_id: str, name: str, value: float | None, unit: str, target: str, source: str) -> dict[str, Any]:
-    return {"id": kpi_id, "name": name, "value": value, "unit": unit, "target": target, "targetStatus": "proposed", "source": source}
-
-
-def database_kpis(session: Any, platform_group: str) -> list[dict[str, Any]]:
-    """Each live KPI, from change_requests. A value is None when no request is in its denominator: not measured, never 0.
+def database_kpis(session: Any, platform_group: str, since: datetime, until: datetime, *, cluster_id: str | None = None,
+                  team: str | None = None) -> list[dict[str, Any]]:
+    """Each delivery KPI over [since, until), for the instance or one cluster or one team, with the number of requests it was
+    computed from (`samples`). A value is None when no request is in its denominator: not measured, never 0.
 
     `platform_group` is the approving group of the platform team: approval-rules.yaml `defaults.group`, the group that each
     threshold adds. The self-service rate counts the requests that needed no approval from it."""
-    def one(sql: str, **params: Any) -> Any:
-        return session.execute(text(sql), params).scalar()
+    bind = {"since": since, "until": until, "cluster": cluster_id, "team": team, "platform": platform_group}
 
-    def ratio(numerator: str, denominator: str) -> float | None:
-        bottom = one(f"SELECT count(*) FROM change_requests WHERE {denominator}") or 0
-        return ((one(f"SELECT count(*) FROM change_requests WHERE {numerator}") or 0) / bottom) if bottom else None
+    def one(sql: str) -> Any:
+        return session.execute(text(sql), bind).scalar()
 
-    def percentile(p: float, expression: str, where: str) -> float | None:
+    def within(column: str) -> str:
+        return f"{column} >= :since AND {column} < :until AND {SCOPE}"
+
+    def count(where: str) -> int:
+        return int(one(f"SELECT count(*) FROM change_requests WHERE {where}") or 0)
+
+    def ratio(numerator: str, denominator: str) -> tuple[float | None, int]:
+        # Each part is counted as it is written: a change failure need not be one of the window's merges.
+        bottom = count(denominator)
+        return ((count(numerator) / bottom) if bottom else None), bottom
+
+    def percentile(p: float, expression: str, where: str) -> tuple[float | None, int]:
+        n = count(where)
         value = one(f"SELECT percentile_cont({p}) WITHIN GROUP (ORDER BY {expression}) FROM change_requests WHERE {where}")
-        return float(value) if value is not None else None
+        return (float(value) if value is not None else None), n
 
-    synced = "status = 'synced' AND finished_at IS NOT NULL"
+    synced = f"status = 'synced' AND finished_at IS NOT NULL AND {within('finished_at')}"
+    decided_by_people = f"EXISTS (SELECT 1 FROM request_events e WHERE e.request_id = change_requests.request_id " \
+                        f"AND e.event = 'approved' AND e.at >= :since AND e.at < :until) AND {SCOPE}"
     # A request with an approval from before migration 0004 has no stored slot, so it is in neither part of the rate.
     slot_known = ("NOT EXISTS (SELECT 1 FROM approvals a WHERE a.request_id = change_requests.request_id "
                   "AND a.counted_for IS NULL)")
-    synced_known = one(f"SELECT count(*) FROM change_requests WHERE {synced} AND {slot_known}") or 0
-    without_platform = one(
-        f"SELECT count(*) FROM change_requests WHERE {synced} AND {slot_known} AND NOT EXISTS (SELECT 1 FROM approvals a "
-        "WHERE a.request_id = change_requests.request_id AND a.counted_for = :platform)", platform=platform_group) or 0
-    approved_by_people = f"approved_at IS NOT NULL AND NOT coalesce({AUTO}, false)"
-    return [
-        _row("lead-time-auto-p90", "Lead time, auto-approved (p90)", percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND {AUTO}"),
-             "seconds", "under 10 min", "database: submit to synced, requests that a policy approved"),
-        _row("lead-time-approved-p90", "Lead time, with approval (p90)",
-             percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND NOT coalesce({AUTO}, false)"),
-             "seconds", "under 1 business day", "database: submit to synced, requests that people approved"),
-        _row("approval-turnaround-p50", "Approval turnaround (p50)", percentile(0.5, SUBMIT_TO_APPROVED, approved_by_people),
-             "seconds", "4 h", "database: submit to approved, requests that people approved"),
-        _row("approval-turnaround-p90", "Approval turnaround (p90)", percentile(0.9, SUBMIT_TO_APPROVED, approved_by_people),
-             "seconds", "24 h", "database: submit to approved, requests that people approved"),
-        _row("auto-approval-rate", "Auto-approval rate",
-             ratio(AUTO, f"({AUTO}) OR requirement->>'autoFallback' IS NOT NULL"),
-             "ratio", "tracked", "database: requests that a policy approved over requests that matched a policy"),
-        _row("self-service-rate", "Self-service rate", (without_platform / synced_known) if synced_known else None,
-             "ratio", "over 80%", f"database: synced requests with no approval that counted for {platform_group}, over synced requests"),
-        _row("change-failure-rate", "Change failure rate",
-             ratio("status IN ('failed', 'sync_failed', 'reverted')", "merged_at IS NOT NULL"),
-             "ratio", "under 5%", "database: failed, sync_failed or reverted requests over merged requests"),
-    ]
+    without_platform = ("NOT EXISTS (SELECT 1 FROM approvals a WHERE a.request_id = change_requests.request_id "
+                        "AND a.counted_for = :platform)")
+    matched = f"(({AUTO}) OR requirement->>'autoFallback' IS NOT NULL) AND {within('created_at')}"
+    # A failure counts at its merge, as before, or when it finished if it never merged: `failed` is always before a merge, and
+    # so is a `sync_failed` of an apply before the merge (core/lifecycle.py, #286). docs/17: "go wrong after approval".
+    failed = f"status IN ('failed', 'sync_failed', 'reverted') AND {within('coalesce(merged_at, finished_at)')}"
+    values = {
+        "lead-time-auto-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND {AUTO}"),
+                               "database: submit to synced, requests that a policy approved, synced in the window"),
+        "lead-time-approved-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND requirement->>'auto' IS NULL"),
+                                   "database: submit to synced, requests that people approved, synced in the window"),
+        "approval-turnaround-p50": (*percentile(0.5, SUBMIT_TO_DECIDED, decided_by_people),
+                                    "database: submit to people's approval, approved in the window"),
+        "approval-turnaround-p90": (*percentile(0.9, SUBMIT_TO_DECIDED, decided_by_people),
+                                    "database: submit to people's approval, approved in the window"),
+        "auto-approval-rate": (*ratio(f"({AUTO}) AND {within('created_at')}", matched),
+                               "database: requests that a policy approved over requests that matched a policy, submitted "
+                               "in the window"),
+        "self-service-rate": (*ratio(f"{synced} AND {slot_known} AND {without_platform}", f"{synced} AND {slot_known}"),
+                              f"database: synced requests with no approval that counted for {platform_group}, over synced "
+                              "requests, synced in the window"),
+        "change-failure-rate": (*ratio(failed, f"merged_at IS NOT NULL AND {within('merged_at')}"),
+                                "database: failed, sync_failed or reverted requests over merges in the window, counting "
+                                "pre-merge failures when they finished"),
+    }
+    return [kpi_row(kpi_id, value, source, samples=n) for kpi_id, (value, n, source) in values.items()]
 
 
-def kpi_report(ctx: Any) -> dict[str, Any]:
+def kpi_report(ctx: Any, now: datetime | None = None) -> dict[str, Any]:
+    """GET /api/v1/admin/kpi: each component's figures, the database's, and one row for each KPI of docs/17, measured or with
+    the reason it is not (#147, #311)."""
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=WINDOW_DAYS)
     thresholds = ((ctx.capacity_cfg or {}).get("kpi") or {}).get("thresholds") or {
         "memoryPercent": 80, "cpuPercent": 80, "throttledPercent": 1, "dbConnectionsPercent": 80, "dbVolumePercent": 80,
         "backupMaxAgeHours": 26}
-    comp = cgroup_figures()
-    comp["measuredAt"] = time.time()
     db = database_figures(ctx.db)
+    rows: dict[str, dict[str, Any]] = {}
+    unread: str | None = None
+    comps: list[dict[str, Any]] = []
+    absent: list[dict[str, str]] = []
     try:
         with ctx.db.session() as s:
-            kpis = database_kpis(s, ctx.cfg.approvals.defaults["group"])
-    except Exception:                                                 # noqa: BLE001 - a database that does not answer: no row, not a zero
-        kpis = []
-    return {"instance": ctx.cfg.name, "thresholds": thresholds, "components": [comp], "database": db, "kpis": kpis,
+            for r in database_kpis(s, ctx.cfg.approvals.defaults["group"], since, now):
+                rows[r["id"]] = r
+            comps, absent = components(s, now, own=(COMPONENT, pod_name(), cgroup_figures()))
+            served = list(ctx.cfg.allowed_environments)
+            environment_of = {cid: st.environment for cid, st in ctx.registry.clusters.items()}
+            eff = quota_efficiency(s, environment_of, served)
+            rows["quota-efficiency"] = kpi_row(
+                "quota-efficiency", eff.median,
+                "database: median over namespaces of the 14-day usage peak over the quota (the higher of CPU and memory), "
+                "from each cluster's latest usage sweep", samples=len(eff.measured),
+                unavailable=None if eff.measured else "no usage sweep has measured a namespace with a quota")
+            fresh, clusters = capacity_freshness(s, ctx.registry, served, ctx.capacity.stale_after_seconds, now)
+            rows["capacity-freshness"] = kpi_row(
+                "capacity-freshness", fresh, "database: connected clusters whose newest complete capacity snapshot is newer "
+                f"than {ctx.capacity.stale_after_seconds // 60} min, over connected clusters", samples=clusters,
+                unavailable=None if clusters else "no connected cluster of a served environment")
+    except Exception as exc:                                          # noqa: BLE001 - a database that does not answer: no figure, not a zero
+        log.warning("kpi_database_unavailable", error=str(exc)[:200])
+        rows.clear()
+        unread = "the database did not answer"
+        comps = [_own_now()]
+        absent = absent_components(comps, unread)
+    coverage, counted = managed_coverage(ctx.registry, ctx.pipeline.reserved)
+    rows["managed-coverage"] = kpi_row(
+        "managed-coverage", coverage, "watch caches: managed namespaces over managed and unmanaged ones (cmapi_namespaces)",
+        samples=counted, unavailable=None if counted else "no cluster's namespaces are listed")
+    saturation = highest(c["cpuThrottledRatio"] for c in comps)
+    rows["cpu-saturation"] = kpi_row(
+        "cpu-saturation", saturation, "component_samples: throttled CPU periods over periods between each process's last two "
+                                      "samples, the highest component",
+        samples=sum(1 for c in comps if c["cpuThrottledRatio"] is not None),
+        unavailable=None if saturation is not None else "no process has two samples with CPU periods: no CPU limit, or "
+                                                        "not sampled twice yet")
+    kpis = [rows.get(d.id) or kpi_row(d.id, None, "database" if d.id in DELIVERY else "not computed by cmapi",
+                                      unavailable=unread if d.id in DELIVERY + ("quota-efficiency", "capacity-freshness") else None)
+            for d in CATALOG]
+    return {"instance": ctx.cfg.name, "window": {"since": since, "until": now, "days": WINDOW_DAYS}, "thresholds": thresholds,
+            "components": comps, "absentComponents": absent, "database": db, "kpis": kpis,
             "unavailable": "a null value means not measured, never zero"}
+
+
+def _own_now() -> dict[str, Any]:
+    """This process's figures now, with no rate: its component when the database cannot be read."""
+    return view(COMPONENT, pod_name(), cgroup_figures(), datetime.now(timezone.utc), None, None)

@@ -1,0 +1,47 @@
+== after-steps-main: test=steps contract=main (99 operations) mutant=none
+== start 2026-12-03T21:51:55Z load { 11.84 15.81 14.31 } head 53725c25
+  ok   the portal signs in and lists requests on one origin, with no CSP violation (0.7 s of 60 s)
+  ok   Swagger UI renders the operations, with no CSP violation (4.5 s of 60 s)
+    step 390 px admin: 9 operations, 30.6 s
+    step 390 px adoption: 4 operations, 13.3 s
+    step 390 px capacity: 16 operations, 60.8 s
+    step 390 px core: 9 operations, 30.8 s
+    step 390 px directory: 2 operations, 6.0 s
+    step 390 px expiration: 2 operations, 6.2 s
+    step 390 px identity_read: 6 operations, 20.2 s
+    step 390 px metadata: 3 operations, 11.8 s
+    step 390 px namespaces: 8 operations, 35.1 s
+    step 390 px operations: 4 operations, 14.1 s
+    step 390 px policies: 3 operations, 11.1 s
+    step 390 px quotas: 9 operations, 37.0 s
+    step 390 px rbac_read: 5 operations, 18.7 s
+    step 390 px reports: 4 operations, 13.8 s
+    step 390 px requests: 9 operations, 34.7 s
+    step 390 px sa-tokens: 1 operations, 3.2 s
+    step 390 px sync: 2 operations, 6.8 s
+    step 390 px tiers: 3 operations, 10.8 s
+  ok   Swagger UI at 390 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (369.7 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 60.8 s of 270 s)
+    step 1440 px admin: 9 operations, 31.3 s
+    step 1440 px adoption: 4 operations, 13.8 s
+    step 1440 px capacity: 16 operations, 61.3 s
+    step 1440 px core: 9 operations, 30.9 s
+    step 1440 px directory: 2 operations, 6.1 s
+    step 1440 px expiration: 2 operations, 6.1 s
+    step 1440 px identity_read: 6 operations, 20.3 s
+    step 1440 px metadata: 3 operations, 11.2 s
+    step 1440 px namespaces: 8 operations, 33.4 s
+    step 1440 px operations: 4 operations, 13.6 s
+    step 1440 px policies: 3 operations, 10.9 s
+    step 1440 px quotas: 9 operations, 35.6 s
+    step 1440 px rbac_read: 5 operations, 18.1 s
+    step 1440 px reports: 4 operations, 14.9 s
+    step 1440 px requests: 9 operations, 36.2 s
+    step 1440 px sa-tokens: 1 operations, 3.7 s
+    step 1440 px sync: 2 operations, 7.1 s
+    step 1440 px tiers: 3 operations, 11.7 s
+  ok   Swagger UI at 1440 px, each operation open, a tag at a time: no sideways scroll, each x- value shown whole (371.0 s of 2085 s; 18 tags, 490 x- rows; the slowest tag capacity, 61.3 s of 270 s)
+  ok   ReDoc renders the reference and searches it, with only its logo refused (4.3 s of 60 s)
+  ok   the problem pages render, with no CSP violation (0.3 s of 60 s)
+  ok   the mockup renders on its own host, with no CSP violation (0.7 s of 60 s)
+front door browser checks failed: 0
+== exit 0 after 756 s; end 2026-12-03T22:04:32Z load { 16.19 17.64 16.66 }
