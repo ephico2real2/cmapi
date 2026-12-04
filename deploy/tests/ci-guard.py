@@ -128,6 +128,11 @@ check(bool(venv_body) and '"$here/locked-pip.sh" "$work/$1/bin/python" ||' in ve
 service_install = next((s.get("run", "") for s in ci["jobs"]["service"]["steps"] if s.get("name") == "Install"), "")
 check("pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt" in service_install,
       "service: the tests run on the image's hashed lock")
+front_door_install = next((s.get("run", "") for s in ci["jobs"]["front-door"]["steps"] if s.get("name") == "Install"), "")
+lock_line = "pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt"
+check(lock_line in front_door_install and "pip install -e cmapi" in front_door_install
+      and front_door_install.index(lock_line) < front_door_install.index("pip install -e cmapi"),
+      "front-door: the app it serves is installed on the image's hashed lock, before cmapi itself (#958)")
 # The image: exactly two installs. The lock by hash, wheels only, nothing resolved; then cmapi itself with the lock's build
 # backend and no index. Any other pip install line fails here. An index or a host needs no check: with --require-hashes pip
 # installs only the files whose SHA-256 the lock holds, wherever they come from (pip, "Secure installs").
