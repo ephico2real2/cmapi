@@ -1992,8 +1992,7 @@ class DriftDifference(Api):
                        examples=["spec.hard.requests.cpu"])
     git: Any = Field(description="The value in Git; null for absent", examples=["4"])
     live: Any = Field(description="The value on the cluster; null for absent", examples=["8"])
-    removal: bool = Field(description="An object that Git no longer holds and the cluster still has: the namespace, or a Role "
-                                      "or RoleBinding labelled cmapi.net/managed", examples=[False])
+    removal: bool = Field(description="An object that Git no longer holds and the cluster still has", examples=[False])
 
 
 class NamespaceDrift(Api):

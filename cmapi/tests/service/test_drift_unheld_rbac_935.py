@@ -80,14 +80,18 @@ def test_a_platform_name_that_grants_more_is_a_difference(two, keys):
     assert [d["object"] for d in body["differences"]] == ["RoleBinding/system:deployers", "RoleBinding/system:image-builders"]
 
 
-def test_a_managed_rolebinding_that_git_dropped_is_a_removal(two, keys):
+def test_a_rolebinding_labelled_managed_by_hand_is_not_a_removal(two, keys):
+    """cmapi.net/managed on an object that Git does not hold says nothing of Git: whoever may create a RoleBinding in the
+    namespace (admin) sets its labels too, and no prune removes an object for that label. So the binding is `present`, never
+    a `removal`, which would read as cmapi's own grant on its way out (review of #948)."""
     client, _, git, kubes = two
     _drift_world(git, kubes["CRC"], cpu="4", team="payments")
     put(kubes["CRC"], "RoleBinding", "old-grant", "pay-dev", metadata={"labels": {"cmapi.net/managed": "true"}},
-        roleRef=ADMIN, subjects=DEPLOYER)
+        roleRef=ADMIN, subjects=[{"kind": "User", "apiGroup": RBAC, "name": "mallory"}])
     body = ok(client, keys, DRIFT)
+    assert body["state"] == "drift"
     assert body["differences"] == [{"object": "RoleBinding/old-grant", "field": "", "git": None, "live": "present",
-                                    "removal": True}]
+                                    "removal": False}]
 
 
 def test_a_role_list_the_cluster_refuses_is_a_difference_not_an_empty_namespace(two, keys, monkeypatch):
@@ -106,3 +110,22 @@ def test_a_role_list_the_cluster_refuses_is_a_difference_not_an_empty_namespace(
     assert body["state"] == "drift"
     [unread] = body["differences"]
     assert (unread["object"], unread["git"]) == ("Role/*", "readable") and unread["live"].startswith("cannot read:")
+
+
+def test_a_rolebinding_list_the_cluster_refuses_is_a_difference(two, keys, monkeypatch):
+    client, _, git, kubes = two
+    kube = kubes["CRC"]
+    _drift_world(git, kube, cpu="4", team="payments")
+    put(kube, "RoleBinding", "extra", "pay-dev", roleRef=ADMIN, subjects=DEPLOYER)
+    listing = kube.list
+
+    def list_(kind, *args, **kwargs):
+        if kind == "RoleBinding":
+            raise KubeError(403, "list RoleBinding", "forbidden")
+        return listing(kind, *args, **kwargs)
+
+    monkeypatch.setattr(kube, "list", list_)
+    body = ok(client, keys, DRIFT)
+    assert body["state"] == "drift"
+    [unread] = body["differences"]
+    assert (unread["object"], unread["git"]) == ("RoleBinding/*", "readable") and unread["live"].startswith("cannot read:")

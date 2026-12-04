@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from cmapi.core import kube_yaml
-from cmapi.core.access import is_managed, is_platform_binding
+from cmapi.core.access import is_platform_binding
 from cmapi.core.adoption import DEFAULT_SKIP_PREFIXES, SYNC_OPTIONS_ANNOTATION
 from cmapi.core.metadata import DEFAULT_LIVE_ONLY_KEYS
 from cmapi.core.tiers import qty
@@ -127,8 +127,9 @@ RBAC_KINDS = ("Role", "RoleBinding")
 def unheld_rbac(list_kind: Callable[[str], Iterable[Mapping[str, Any]]], namespace: str,
                 files: Mapping[str, str | None]) -> list[Difference]:
     """Each Role and RoleBinding of the namespace on the cluster that its folder does not hold: a difference whose Git value is
-    absent and whose live value is `present`, a `removal` when it carries cmapi's managed label (Git held it once). The
-    RoleBindings that OpenShift makes in each namespace are left out (access.is_platform_binding), as Argo CD leaves out the
+    absent and whose live value is `present`, never a `removal`. Its labels prove nothing of Git: whoever may create the
+    object in the namespace (the ClusterRole admin) writes them, cmapi.net/managed too, and no prune of cmapi or of Argo CD
+    removes an object because of that label (review of #948). The RoleBindings that OpenShift makes in each namespace are left out (access.is_platform_binding), as Argo CD leaves out the
     objects that a namespace always has from its orphaned resources. `list_kind` lists one kind in the namespace, live; a list
     that raises Unreadable is a difference that names the kind, never an empty namespace. Its order: Roles, then
     RoleBindings, each by name."""
@@ -144,7 +145,7 @@ def unheld_rbac(list_kind: Callable[[str], Iterable[Mapping[str, Any]]], namespa
             name = str((obj.get("metadata") or {}).get("name") or "")
             if not name or (kind, namespace, name) in held or (kind == "RoleBinding" and is_platform_binding(obj, namespace)):
                 continue
-            out.append(Difference(f"{kind}/{name}", "", None, "present", removal=is_managed(obj)))
+            out.append(Difference(f"{kind}/{name}", "", None, "present"))
     return out
 
 

@@ -47,7 +47,8 @@ under the name, is a grant someone made and is reported. The group name is `Serv
 `"system:serviceaccounts:"` (kubernetes release-1.31, `staging/src/k8s.io/apiserver/pkg/authentication/serviceaccount/util.go`).
 
 **How a difference reads.** As the existing whole-object differences: `object` `RoleBinding/<name>` or `Role/<name>`, `field`
-empty, `git` null, `live` `present`; `removal` true when the object carries `cmapi.net/managed: "true"` (Git held it once). A
+empty, `git` null, `live` `present`, never a `removal`: its labels prove nothing of Git, since whoever may create it in the
+namespace (admin) sets `cmapi.net/managed` too, and nothing prunes an object for that label (reviewer 2). A
 list that the cluster refuses is `Role/*` or `RoleBinding/*` with `git` `readable` and `live` `cannot read: ...`, never an
 empty namespace; a cluster that cannot be read is 503, as before. `GET .../rolebindings` and `.../roles` show what each grants.
 
@@ -58,8 +59,9 @@ empty namespace; a cluster that cannot be read is 503, as before. `GET .../roleb
 
 `cmapi/tests/service/test_drift_unheld_rbac_935.py` on the two stand-in clusters of `test_live_reads_15.py`, PostgreSQL 16
 `cmapi_fp_935`: the issue's proof (a live RoleBinding `extra` that Git does not hold is named), a Role made outside Git, the
-platform's three bindings and Git's own not reported, a platform name with another subject or role reported, a managed binding
-Git dropped as a removal, and a refused Role list as a difference.
+platform's three bindings and Git's own not reported, a platform name with another subject or role reported, a binding
+labelled `cmapi.net/managed` by hand reported as present and not as a removal, and a refused Role list and a refused
+RoleBinding list each as a difference.
 
 | Run | Before (origin/main 06568806, the new test file only) | After |
 |---|---|---|

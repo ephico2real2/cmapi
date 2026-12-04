@@ -5375,7 +5375,7 @@ export interface components {
             object: string;
             /**
              * Removal
-             * @description An object that Git no longer holds and the cluster still has: the namespace, or a Role or RoleBinding labelled cmapi.net/managed
+             * @description An object that Git no longer holds and the cluster still has
              * @example false
              */
             removal: boolean;
@@ -20374,7 +20374,7 @@ export interface operations {
                      *           "git": null,
                      *           "live": "present",
                      *           "object": "RoleBinding/pay-admins-crc",
-                     *           "removal": true
+                     *           "removal": false
                      *         }
                      *       ],
                      *       "driftedKeys": [],
