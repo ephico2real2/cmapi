@@ -110,7 +110,10 @@ install_tools() {
   if [[ ! -x $STACK/venv/bin/python ]]; then python3 -m venv "$STACK/venv"; fi
   # The image's pip, hashed, in place of the one python3 bundled (#658): the dependency audit checks this set with its pip.
   "$HERE/../../cmapi/locked-pip.sh" "$STACK/venv/bin/python" >/dev/null
-  "$STACK/venv/bin/pip" install -q -r "$HERE/requirements.txt"
+  # The hashed lock (#961): each package at its locked version and each file checked by SHA-256, nothing resolved; an existing
+  # venv is moved to those versions too. pip check fails the run when the set is not whole.
+  "$STACK/venv/bin/pip" install -q --require-hashes --no-deps -r "$HERE/requirements.txt"
+  "$STACK/venv/bin/pip" check
 }
 
 start_keycloak() {

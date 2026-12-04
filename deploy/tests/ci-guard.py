@@ -24,7 +24,7 @@ check((co.get("with") or {}).get("persist-credentials") is False, "persist-crede
 check(all(re.search(r"@[0-9a-f]{40}", s["uses"]) for s in steps if "uses" in s), "actions by full SHA")
 check("https://dl.k8s.io" in runs, "kubectl is pinned too: the runner's floats with the runner image")
 check("deploy/render-test.sh" in runs, "render.sh's result is checked, not only the absence of the placeholder")
-for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py"):
+for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/ci-guard-mutants.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py"):
     check(script in runs, f"the job runs {script}")
 # #90, twice now: GNU's stat -f writes the file system's details on stdout before it fails, so "stat -f ... || stat -c ..." on Linux gives both. -c goes first, wherever a script reads a mode.
 bsd_first = [f"{os.path.relpath(os.path.join(d, f), ROOT)}:{n}" for d, _, fs in os.walk(os.path.join(ROOT, "deploy")) for f in fs if f.endswith((".sh", ".py")) and f != "ci-guard.py"
@@ -113,9 +113,13 @@ audit_sh, osv_audit = code_of("cmapi/audit.sh"), code_of("cmapi/audit/osv_audit.
 check('"--vulnerability-service", "osv"' in osv_audit and '"--strict"' in osv_audit and "audit/osv_audit.py" in audit_sh
       and not re.search(r"ignore-vuln|--osv-url|--dry-run|--skip-editable|PIP_AUDIT", audit_sh + osv_audit),
       "the audit asks OSV, strictly, with no ignore list")
-check(len(re.findall(r"^pip_install [^\n]*--require-hashes --no-deps", audit_sh, re.M)) == 3 and "1) failed+=" in audit_sh and "*) unaudited+=" in audit_sh
+audit_installs = re.findall(r"^pip_install [^\n]*", audit_sh, re.M)
+check(len([line for line in audit_installs if "--require-hashes --no-deps" in line]) == 5
+      and all("--require-hashes" in line or {"--no-deps", "--no-index"} <= set(line.split()) for line in audit_installs)
+      and len(re.findall(r'-r "\$root/examples/local/requirements\.txt"', audit_sh)) == 2
+      and "1) failed+=" in audit_sh and "*) unaudited+=" in audit_sh
       and "((${#failed[@]})) && exit 1" in audit_sh and "((${#unaudited[@]})) && exit 3" in audit_sh,
-      "audit.sh installs its three locks by hash (the image's, the audit tools', the SDK generator's), and fails on an advisory (1) and on a set that was not audited (3)")
+      "audit.sh installs every set by hash (the audit tools', the image's, the service tests', the reference code's, the SDK generator's; #961), and fails on an advisory (1) and on a set that was not audited (3)")
 # #658: a new venv has the pip its interpreter bundles (25.0.1 on the runner, in six advisories). Every venv of the audit is
 # made by venv(), which puts the lock's pip in it by hash before anything is installed or audited.
 venv_body = re.search(r"^venv\(\) \{\n(.*?)^\}", audit_sh, re.M | re.S)
@@ -125,16 +129,75 @@ check(bool(venv_body) and '"$here/locked-pip.sh" "$work/$1/bin/python" ||' in ve
       and re.search(r"pip install [^\n]*--require-hashes --no-deps -r \"\$entry\"", locked_pip) is not None
       and "/requirements.txt\"" in locked_pip and "awk '/^pip==/" in locked_pip,
       "every venv of the audit gets the lock's pip, by hash, before it is used")
-service_install = next((s.get("run", "") for s in ci["jobs"]["service"]["steps"] if s.get("name") == "Install"), "")
-check("pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt" in service_install,
-      "service: the tests run on the image's hashed lock")
-# #958: front-door serves cmapi's app from the runner's Python. Its job holds exactly the image's two installs, as whole
-# lines, then pip check: a commented or echoed lock line, "|| true", an upgrade flag or one more pip install fails here.
-front_door_code = [line.split("#", 1)[0].strip() for s in ci["jobs"]["front-door"]["steps"] for line in s.get("run", "").splitlines()]
-front_door_pips = [line for line in front_door_code if re.search(r"\bpip[0-9.]*\s+(install|check)\b", line)]
-check(front_door_pips == ["python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt",
-                          "python -m pip install --no-deps --no-build-isolation --no-index -e cmapi", "python -m pip check"],
-      f"front-door: the hashed lock, then cmapi with no dependencies and no index, then pip check, and no other pip (#958): {front_door_pips}")
+# #958, #961: an install that resolves takes whatever PyPI published last; opentelemetry-api 1.46.0 broke FastAPI 0.162.2 on
+# its release day. Every pip command of every workflow beside ci.yml (continuation lines joined, comments dropped) is one of two
+# forms: a hashed lock, wheels only (pip, "Secure installs": "Hashes are required for all dependencies"), or a local package
+# with no dependencies and no index ("install your project using pip and --no-deps"). --no-index also stops a build from
+# fetching its backend, which pip's build isolation would take unhashed from the index.
+workflows = os.path.dirname(os.path.abspath(path))
+def pip_lines(steps):
+    code = "\n".join(re.sub(r"\\\n\s*", " ", s.get("run", "")) for s in steps)
+    lines = [line.split("#", 1)[0].strip() for line in code.splitlines()]
+    return [line for line in lines if re.search(r"\b(?:pip[x0-9.]*|easy_install)\b(?:\s+-\S+)*\s+(?:install|check)\b|setup\.py\s", line)]
+def pip_form_ok(line):
+    words = set(line.split())
+    if re.search(r"://|git\+|\|\||\beasy_install\b|setup\.py|(?:^|\s)(?:-i|--index-url|--extra-index-url|-f|--find-links|"
+                 r"--trusted-host|--no-require-hashes|-U|--upgrade|--pre|-c|--constraint)(?:[=\s]|$)", line):
+        return False
+    if re.search(r"\bpip check$", line):
+        return True
+    return ({"--require-hashes", "--no-deps", "--only-binary", ":all:", "-r"} <= words
+            or ({"--no-deps", "--no-index"} <= words and "-r" not in words and "--requirement" not in words))
+wf_files = sorted(f for f in os.listdir(workflows) if f.endswith((".yml", ".yaml")))
+wf = {f: yaml.safe_load(open(os.path.join(workflows, f))) for f in wf_files}
+check("api-contract-report.yml" in wf, f"the reusable report workflow is beside ci.yml: {wf_files}")
+for f in wf_files:
+    loose = [line for j in (wf[f].get("jobs") or {}).values() for line in pip_lines(j.get("steps") or []) if not pip_form_ok(line)]
+    check(not loose, f"{f}: every pip command installs a hashed lock, or a local package with no dependencies and no index (#961): {loose}")
+# The jobs that install cmapi's sets, exactly, in order, as whole lines: a commented or echoed lock line, "|| true", one more
+# install or a missing pip check fails here. service and front-door install cmapi as the image does (cmapi/Containerfile);
+# service adds the test tools from the reference code's lock, which is the image's at every shared version (below).
+lock = "python -m pip install --require-hashes --no-deps --only-binary :all: -r "
+editable = "python -m pip install --no-deps --no-build-isolation --no-index -e cmapi"
+expected = {
+    ("ci.yml", "reference-code"): [lock + "examples/local/requirements.txt", "python -m pip check"],
+    ("ci.yml", "service"): [lock + "cmapi/requirements.txt", lock + "examples/local/requirements.txt", editable, "python -m pip check",
+                            '"$RUNNER_TEMP/sdk-generator/bin/python" -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi-sdk/requirements.txt',
+                            '"$RUNNER_TEMP/sdk-generator/bin/python" -m pip check'],
+    ("ci.yml", "front-door"): [lock + "cmapi/requirements.txt", editable, "python -m pip check"],
+    ("ci.yml", "manifests"): [lock + "cmapi/requirements.txt"],
+    ("api-contract-report.yml", "report"): [lock + '"$CMAPI_SRC/cmapi/requirements.txt"',
+                                            'python -m pip install --no-deps --no-build-isolation --no-index "$CMAPI_SRC/cmapi"', "python -m pip check"],
+}
+for (f, name), want in expected.items():
+    got = pip_lines(((wf.get(f) or {}).get("jobs") or {}).get(name, {}).get("steps") or [])
+    check(got == want, f"{f} {name}: the hashed lock(s), then cmapi with no dependencies and no index, then pip check, and no other pip (#958, #961): {got}")
+# The reference code's lock (#961) is cmapi/lock.sh's, constrained by the image's lock, so each package both hold is at one
+# version and the service job's second lock changes nothing the image ships. Its direct pins are in it (not stale), every
+# entry has a hash, and cmapi[test]'s pins are its versions. One uv version writes every lock.
+def text_of(rel):    # a missing file reads empty, so its checks fail by name
+    return open(os.path.join(ROOT, rel)).read() if os.path.isfile(os.path.join(ROOT, rel)) else ""
+def pins(rel):
+    return {m[1].lower(): m[2] for m in re.finditer(r"^([A-Za-z0-9_.-]+)==([^\s\\;]+)", text_of(rel), re.M)}
+image_pins, example_pins = pins("cmapi/requirements.txt"), pins("examples/local/requirements.txt")
+drift = sorted(f"{k} {image_pins[k]} != {example_pins[k]}" for k in image_pins.keys() & example_pins.keys() if image_pins[k] != example_pins[k])
+check(bool(example_pins) and not drift, f"examples/local/requirements.txt is at the image lock's version of every package they share: {drift}")
+entries = re.split(r"\n(?=[A-Za-z0-9_.-]+==)", "\n" + text_of("examples/local/requirements.txt"))[1:]
+unhashed = [e.split(None, 1)[0] for e in entries if not re.search(r"--hash=sha256:[0-9a-f]{64}", e)]
+check(len(entries) == len(example_pins) and not unhashed, f"every entry of examples/local/requirements.txt has its SHA-256: {unhashed}")
+direct = {m[1].lower(): m[2] for m in re.finditer(r"^([A-Za-z0-9_.-]+)(?:\[[^\]]*\])?==(\S+)", text_of("examples/local/requirements.in"), re.M)}
+stale = sorted(f"{k}=={v}" for k, v in direct.items() if example_pins.get(k) != v)
+check(bool(direct) and not stale, f"examples/local/requirements.txt holds requirements.in's pins (run cmapi/lock.sh): {stale}")
+test_extra = re.search(r"^test = \[(.*)\]$", text_of("cmapi/pyproject.toml"), re.M)
+test_pins = dict(re.findall(r'"([A-Za-z0-9_.-]+)==([^"]+)"', test_extra.group(1))) if test_extra else {}
+check(bool(test_pins) and all(example_pins.get(k.lower()) == v for k, v in test_pins.items()),
+      f"cmapi[test]'s pins are the versions of the lock the service job takes its test tools from: {test_pins}")
+lock_sh = code_of("cmapi/lock.sh")
+check("(cd .. && compile examples/local/requirements.in -c cmapi/requirements.txt -o examples/local/requirements.txt \"$@\")" in lock_sh
+      and 0 <= lock_sh.find("compile pyproject.toml") < lock_sh.find("compile examples/local/requirements.in")
+      and re.search(r"^uv_version=\d+\.\d+\.\d+$", lock_sh, re.M) and '[[ $(uv --version | cut -d\' \' -f2) == "$uv_version" ]] ||' in lock_sh
+      and 'export UV_EXCLUDE_NEWER="${UV_EXCLUDE_NEWER:-14 days}"' in lock_sh,
+      "cmapi/lock.sh writes the reference code's lock after the image's and constrained by it, with its one uv and the 14-day cooldown")
 # The image: exactly two installs. The lock by hash, wheels only, nothing resolved; then cmapi itself with the lock's build
 # backend and no index. Any other pip install line fails here. An index or a host needs no check: with --require-hashes pip
 # installs only the files whose SHA-256 the lock holds, wherever they come from (pip, "Secure installs").
