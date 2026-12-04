@@ -24,6 +24,7 @@ export const EVENT_LABELS: readonly EventLabel[] = [
   {"name":"branch_refused","label":"Branch refused","note":"The Git host refused the push of the branch.","kind":"note"},
   {"name":"pr_opened","label":"Pull request opened","note":"The bot opened its pull request for the approved plan.","kind":"state change"},
   {"name":"git_webhook","label":"Git host called cmapi","note":"A webhook delivery of the Git host made the waiting PR check run now (#783).","kind":"note"},
+  {"name":"argocd_webhook","label":"Argo CD called cmapi","note":"A webhook delivery from Argo CD made the waiting cluster read run now.","kind":"note"},
   {"name":"ci","label":"Checks reported","note":"The PR's checks: kubeconform, the Kyverno bundle and the cmapi check.","kind":"note"},
   {"name":"ci_wait","label":"Waiting for checks","note":"The PR's checks have not all reported yet.","kind":"note"},
   {"name":"head_moved","label":"PR head moved","note":"Someone pushed to the PR after approval, so the cmapi check fails it.","kind":"note"},
