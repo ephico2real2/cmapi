@@ -46,12 +46,19 @@ only cmapi-admin holds `admin:reload` and `approvals:pause`.
 
 ## Screenshots
 
-`screenshots/`: 66 captures, light, of each new screen at 390, 820 and 1440 px, made by Chromium from
+`screenshots/`: 72 captures, light, of each new screen at 390, 820 and 1440 px, made by Chromium from
 `mockups/portal/dist/portal.html` of the final mockup (`23ae0032`; nothing in the mockup changed after it). A whole tab is one page (`clusters`, `access`, `admin`); a screen
 inside a built tab is its cards (`quotas-detail`, `capacity`, `policies-bundle`, `kpis-reports`), each in the state named:
 an operator's cluster with a failed sync, a viewer's unreachable cluster with the actions off and their reasons, the adoption
 scan's dry run, a user's grants, an admin pausing auto-approval, a recommendation's passing check, a named tier's refused
 limits, the size check's answer, the bundle and the reports.
+
+After the review fixes of `068644b1` (Fable): the same tool captured every screen again, and 26 captures were replaced or
+added, those that differ from the earlier capture in size or in more than 0.5% of their pixels (the others differ by at most
+0.42%, anti-aliasing): the Admin tab and its operations, where reconcile is offered only with `approvals:pause` and takes no
+parameter (`admin-operations` for an operator, and the new `admin-reconcile`, its panel for an admin), the adoption card for a
+viewer and an operator (its lists need `namespaces:write`), the cluster health and Access grants with the API's sample values,
+and the KPIs reports at 390 px (`kpis-reports` for an operator, and the new `kpis-reports-admin`), whose pills wrap.
 
 The mockup has one theme ("Light theme only, with no switch", `MOCKUP-CONTRACT.md`). Each screen was also captured with the
 dark colour scheme: at most 0.31% of the pixels of a pair differ (anti-aliasing), so the dark captures are not kept here.
