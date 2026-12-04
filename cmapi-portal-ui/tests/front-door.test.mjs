@@ -36,7 +36,8 @@ assert.ok(existsSync(join(app, "dist", "index.html")), "run npm run build first"
 const MOCKUP_HOST = "cmapi-mockup.test";
 const CHECK_TIMEOUT_MS = 60_000;
 // The limit of one tag of Swagger UI opened, checked and closed (#927). Swagger UI resolves each operation it opens against the
-// whole contract, which took 2.5 to 4 s an operation on a loaded Mac and 2.6 s in CI, so the limit follows the tag's operations.
+// whole contract: up to 4.9 s an operation on a loaded Mac (16 in 78.4 s) and 1.5 s in CI. So the limit follows the tag's
+// operations, 3.4 times the slowest step measured.
 const tagStepMs = (operations) => 30_000 + 15_000 * operations;
 
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
@@ -134,6 +135,22 @@ try {
     }
   }
 
+  /**
+   * Closes every tag of Swagger UI and returns the tags it lists. The list is then the tags alone, which Swagger UI renders whole:
+   * it renders only the rows near the window once its tags and open tags' operations reach 150 rows (#927, #940;
+   * VIRTUALIZE_OPERATIONS_THRESHOLD in src/core/utils/virtualization.ts). A list past 150 renders more of its tags as it
+   * shortens, so each poll clicks the open tags it finds; a click before React has rendered the last one sets the same state.
+   */
+  async function closeEveryTag(p) {
+    await until(p, "every tag closed", () => {
+      const open = [...document.querySelectorAll("h3.opblock-tag[data-is-open=true]")];
+      open.forEach((h) => h.click());
+      const listed = document.querySelectorAll(".opblock").length;
+      return (open.length + listed === 0 && !document.querySelector(".operations-virtual")) || `${open.length} tags open, ${listed} operations listed`;
+    }, null, Date.now() + CHECK_TIMEOUT_MS);
+    return p.evaluate(() => [...document.querySelectorAll("h3.opblock-tag")].map((h) => h.dataset.tag));
+  }
+
   /** Runs one check under its time limit; `fn` may return a note for the ok line, which also gives the time taken. */
   async function check(name, fn, timeoutMs = CHECK_TIMEOUT_MS) {
     let timeout;
@@ -167,11 +184,21 @@ try {
     await context.close();
   });
 
+  const contract = JSON.parse(readFileSync(join(repo, "cmapi/contract/openapi.json"), "utf8"));
+  // Swagger UI's groups (operationsWithTags, src/core/plugins/spec/selectors.js): each tag the contract declares, then each tag
+  // of each operation, and "default" for an operation with none. An operation is listed under each of its tags.
+  const tagged = new Map((contract.tags ?? []).map((t) => [t.name, []]));
+  for (const item of Object.values(contract.paths)) {
+    for (const op of ["get", "put", "post", "delete", "options", "head", "patch", "trace"].flatMap((m) => item[m] ?? [])) {
+      for (const tag of new Set(op.tags?.length ? op.tags : ["default"])) tagged.set(tag, [...(tagged.get(tag) ?? []), op]);
+    }
+  }
   await check("Swagger UI renders the operations, with no CSP violation", async () => {
     const { context, p, violations } = await page();
     await p.goto(`${origin}/docs`);
     await shows(p, ".opblock", violations);
-    assert.ok(await p.locator(".opblock").count() > 10, "Swagger UI shows the operations of the contract");
+    // Each tag of the contract, read with the tags closed: past 150 rows Swagger UI renders only the operations in view (#940).
+    assert.deepEqual((await closeEveryTag(p)).sort(), [...tagged.keys()].sort(), "Swagger UI lists each tag of the contract");
     assert.deepEqual(await violations(), []);
     await context.close();
   });
@@ -191,15 +218,6 @@ try {
   // src/core/utils/virtualization.ts); with the other tags closed, the list holds the tags and one tag's operations. An open
   // operation is a block in the page's flow, so its width does not depend on which others are open, and the page stays
   // taller than the window, so the window keeps its width. Each part of the page with every operation open is checked in a step.
-  const contract = JSON.parse(readFileSync(join(repo, "cmapi/contract/openapi.json"), "utf8"));
-  // Swagger UI's groups (operationsWithTags, src/core/plugins/spec/selectors.js): each tag the contract declares, then each tag
-  // of each operation, and "default" for an operation with none. An operation is listed under each of its tags.
-  const tagged = new Map((contract.tags ?? []).map((t) => [t.name, []]));
-  for (const item of Object.values(contract.paths)) {
-    for (const op of ["get", "put", "post", "delete", "options", "head", "patch", "trace"].flatMap((m) => item[m] ?? [])) {
-      for (const tag of new Set(op.tags?.length ? op.tags : ["default"])) tagged.set(tag, [...(tagged.get(tag) ?? []), op]);
-    }
-  }
   const xRows = (op) => Object.entries(op).filter(([k]) => k.startsWith("x-")).map(([k, v]) => `${k} ${JSON.stringify(v)}`);
   const contractRows = [...tagged.values()].flat().flatMap(xRows).sort();
   for (const width of [390, 1440]) {
@@ -208,15 +226,7 @@ try {
       try {
         await p.goto(`${origin}/docs`);
         await shows(p, ".opblock", violations);
-        // Every tag closed. A list past 150 rows renders more of its tags as it shortens, so each poll clicks the open tags it
-        // finds; a click before React has rendered the last one sets the same state again.
-        await until(p, "every tag closed", () => {
-          const open = [...document.querySelectorAll("h3.opblock-tag[data-is-open=true]")];
-          open.forEach((h) => h.click());
-          const listed = document.querySelectorAll(".opblock").length;
-          return (open.length + listed === 0 && !document.querySelector(".operations-virtual")) || `${open.length} tags open, ${listed} operations listed`;
-        }, null, Date.now() + CHECK_TIMEOUT_MS);
-        const tags = await p.evaluate(() => [...document.querySelectorAll("h3.opblock-tag")].map((h) => h.dataset.tag));
+        const tags = await closeEveryTag(p);
         assert.deepEqual([...tags].sort(), [...tagged.keys()].sort(), "Swagger UI lists each tag of the contract");
         const rows = [];
         let slowest = { tag: "", ms: 0, limit: 0 };
