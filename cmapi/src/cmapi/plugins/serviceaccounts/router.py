@@ -30,6 +30,7 @@ from cmapi.core.models import (ChangeRequest, GrantCreate, GrantList, PlanView, 
                                ServiceAccountMetadataView, ServiceAccountView)
 from cmapi.core.pipeline import folder_etag, namespace_doc, require_if_match
 from cmapi.core.rejections import refusals
+from cmapi.plugins.namespaces.reads import require_read
 from cmapi.plugins.namespaces.router import NAMESPACE_ETAG_HEADER, ON_BEHALF_PROBLEMS, WRITE_PROBLEMS, _idem, _replay, _submit
 from cmapi.routers import ClusterId, DryRun, NamespaceName, ctx, delete_idempotency_key, idempotency_key, if_match, require
 
@@ -70,10 +71,10 @@ REMOVE = "remove"
 
 
 def _read(c: AppContext, who: Identity, cluster_id: str, ns: str) -> tuple[dict[str, str], AccessFolder]:
-    """The namespace's folder in Git and its access objects, after objects:read in the cluster's environment."""
-    st = c.registry.get(cluster_id)
-    if st.policy:
-        c.cfg.roles.require(who, "objects:read", st.policy.environment)
+    """The namespace's folder in Git and its access objects, after objects:read where the cluster is (require_read, the
+    namespace reads' rule): a cluster with no clusters.yaml entry is in no environment, so only a role that no environment
+    limits reads it. Before, such a cluster skipped the check, and a role limited to dev read its access (#923)."""
+    require_read(c, who, cluster_id)
     files, _ = c.pipeline.read_folder(cluster_id, ns)
     return files, AccessFolder.read(files, ns)
 
@@ -252,10 +253,11 @@ def get_serviceaccount_metadata(cluster_id: ClusterId, ns: NamespaceName, sa: Se
 def _write(c: AppContext, who: Identity, cluster_id: str, ns: str, raw: dict[str, Any], edit: Callable, *, plugin: str,
            action: str, permission: str, key: str | None, dry_run: bool, audit: str, target: str,
            justification: str | None = None, etag: str | None = None, precondition: str | None = None):
-    """The one path of every write here, as the namespace writes take it: the Idempotency-Key (a replay of a write that needs
+    """The one path of every write here, as the namespace writes take it: the Idempotency-Key (a replay checks the route's
+    `permission` in the request's environment, as the plan checks a first call's, #923; and a replay of a write that needs
     If-Match still needs it, #495), the plan, the dry run, and the submit with its audit event."""
     key = _idem(key, dry_run)
-    replay = _replay(c, who, key, raw)
+    replay = _replay(c, who, key, raw, permission)
     if replay:
         if precondition:
             require_if_match(etag, precondition)

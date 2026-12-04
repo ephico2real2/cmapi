@@ -1,0 +1,30 @@
+# origin/main 06568806 with the new test file, the fix stashed; PostgreSQL 16 cmapi_fp_923; 2026-12-04
+# pytest tests/service/test_serviceaccounts_authz_923.py -q -W ignore (the failure lines; the full log is in the workbench)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0002","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"serviceaccounts","action":"create","reason":null,"justification":null,"status":"pending_approval","planHash":"3ca85135f8f833176666c2c48b0e7726a17c53034713f
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0003","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"serviceaccounts","action":"remove","reason":null,"justification":null,"status":"approved","planHash":"e8fd9069b57cf3b7ad7e72c0196d0d311768b3b17382f38c6f04a
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0003","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"sa-grants","action":"create","reason":null,"justification":null,"status":"pending_approval","planHash":"a2d9621fa0630ff599b144f4760766e40fbe7df10628121fc31
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0004","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"sa-grants","action":"remove","reason":null,"justification":null,"status":"approved","planHash":"e9d542f06822a0ff0d24549b8ab8274cfa7e69ffca4993f0be426fdf265
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0003","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"scc-grants","action":"create","reason":null,"justification":null,"status":"pending_approval","planHash":"ef2004d7945586de2877d11359ed9a0eed6eae262bade551bf
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0004","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"scc-grants","action":"remove","reason":null,"justification":null,"status":"approved","planHash":"e9d542f06822a0ff0d24549b8ab8274cfa7e69ffca4993f0be426fdf26
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0003","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"metadata","action":"patch","reason":null,"justification":null,"status":"approved","planHash":"27f1bf61246416fa920c598db997a2bfd713208cfdabe98a5327b3e926963
+E       assert (202 == 403)
+E       AssertionError: {"clusterId":"CRC","requestId":"req-20261204-0003","instance":"nonprod","namespace":"payments-dev","env":"dev","plugin":"metadata","action":"update","reason":null,"justification":null,"status":"approved","planHash":"27f1bf61246416fa920c598db997a2bfd713208cfdabe98a5327b3e92696
+E       assert (202 == 403)
+E           AssertionError: ('/api/v1/clusters/CRC/namespaces/payments-dev/serviceaccounts', '{"items":[{"clusterId":"CRC","namespace":"payments-d...261204-0002","cmapi.net/team-dl":"payments-team@ephico2real.com"}},"grants":[],"sccs":[],"etag":"0eae213721869e9a"}]}')
+E           assert (200 == 403)
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[create serviceaccount]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[delete serviceaccount]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[create grant]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[delete grant]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[create scc grant]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[delete scc grant]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[patch metadata]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_replay_checks_the_routes_permission_in_the_requests_environment[put metadata]
+FAILED tests/service/test_serviceaccounts_authz_923.py::test_a_cluster_without_an_environment_needs_an_unrestricted_read
+9 failed in 54.76s
