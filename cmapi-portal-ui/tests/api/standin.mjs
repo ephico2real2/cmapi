@@ -52,6 +52,10 @@ const PROTECTION_LABELS = [PROTECT_KEY, "do-not-delete"];
 const UNPROTECT_APPROVAL = { ...SAMPLES.operations["namespaces_update_namespace:dryRun"].response.body.approval, auto: null,
   reasons: ["dev change: 0 from approver-platform", "threshold sensitiveKeyChanged: +1 approver-platform"],
   slots: [{ count: 1, group: "approver-platform", reason: "Sensitive key changed" }], remaining: [{ group: "approver-platform", needed: 1 }] };
+/** The approval of a metadata write that only team keys change: the recorded dry run of PATCH .../metadata (auto:team-metadata). */
+const TEAM_METADATA_APPROVAL = SAMPLES.operations["metadata_patch_metadata:dryRun"].response.body.approval;
+/** The fields of MetadataPatch (models.py): the body of PATCH .../metadata takes no other. */
+const METADATA_PATCH_FIELDS = ["labels", "annotations", "justification", "onBehalfOf"];
 /** The environments of a role that is limited to some; every other role covers all. */
 const ROLE_ENVIRONMENTS = { "cmapi-requester-rnd": ["rnd"], "cmapi-operator-rnd": ["rnd"] };
 // The groups follow docs/14 ("The groups"): the default path template /cmapi/app-cmapi-rbac-<name>.
@@ -1487,14 +1491,28 @@ export function apiHandler({ issuer, portalOrigin }) {
       res.writeHead(200, { ...cors, "content-type": "application/json", etag: `"${view.etag}"` });
       return res.end(JSON.stringify(view));
     }
-    if (record && req.method === "PATCH") {
-      // router.py update_namespace, then pipeline.py _plan_namespace, in their order.
+    // PATCH .../metadata (plugins/metadata, patch_metadata, #930): the namespace PATCH with labels and annotations only, whose
+    // request names the metadata plugin. The same handler answers both routes; where they differ, `viaMetadata` says so.
+    const metaPath = req.method === "PATCH" ? /^\/api\/v1\/clusters\/([^/]+)\/namespaces\/([^/:]+)\/metadata$/.exec(url.pathname) : null;
+    const changed = req.method === "PATCH" ? record ?? (metaPath && state.namespaces.find((r) => r.clusterId === metaPath[1] && r.name === metaPath[2])) : null;
+    if (changed) {
+      // router.py update_namespace (or metadata's patch_metadata), then pipeline.py _plan_namespace, in their order.
+      const viaMetadata = !record;
       const denied = lacks("namespaces:write");
       if (denied) return problem(res, denied, cors);
+      if (viaMetadata) {
+        // MetadataPatch forbids any other field (models.py RequestBody, extra="forbid"): FastAPI's 422, as main.py words it.
+        const extra = Object.keys(body ?? {}).filter((k) => !METADATA_PATCH_FIELDS.includes(k));
+        if (extra.length) {
+          const errors = extra.map((k) => ({ field: `body.${k}`, message: "Extra inputs are not permitted", code: "extra_forbidden" }));
+          return problem(res, { ...SAMPLES.problems["validation-failed"].response.body, detail: `The request is not valid: ${errors.map((e) => `${e.field}: ${e.message}`).join("; ")}`, errors }, cors);
+        }
+      }
       const dry = url.searchParams.get("dryRun") === "true";
       if (!dry && !call.key) return problem(res, SAMPLES.problems["idempotency-key-required"].response.body, cors);
       const raw = Object.fromEntries(Object.entries(body ?? {}).filter(([, value]) => value !== null));
-      const print = fingerprint({ ...raw, clusterId: record.clusterId, namespace: record.name });
+      // The route is part of the metadata write's fingerprint (_metadata_write), so the same key on the namespace PATCH is another request.
+      const print = fingerprint({ ...raw, clusterId: changed.clusterId, namespace: changed.name, ...(viaMetadata ? { route: "metadata:patch" } : {}) });
       const held = dry ? null : state.keys.get(`${user.sub} ${call.key}`);
       if (held) {
         if (held.fingerprint !== print) return problem(res, replayRefused(held), cors);
@@ -1502,44 +1520,52 @@ export function apiHandler({ issuer, portalOrigin }) {
         return replayed(held);
       }
       const scope = ROLE_ENVIRONMENTS[user.role];
-      if (scope && !scope.includes(record.env)) return problem(res, refuse(403, "environment-forbidden", `Your roles do not cover ${record.env}`), cors);
-      const etag = recordEtag(record);
+      if (scope && !scope.includes(changed.env)) return problem(res, refuse(403, "environment-forbidden", `Your roles do not cover ${changed.env}`), cors);
+      const etag = recordEtag(changed);
       if (preconditionMissing(call.ifMatch)) return problem(res, SAMPLES.problems["precondition-required"].response.body, cors);
       if (call.ifMatch.replace(/^"|"$/g, "") !== etag) return problem(res, { ...SAMPLES.problems["precondition-failed"].response.body, etag }, cors);
       const operatorKeys = MAPS.flatMap(([, map]) => Object.keys(body?.[map] ?? {})
         .filter((key) => state.metadataKeys[map].properties[key]?.["x-cmapi-operator-only"]));
-      const environment = state.clusters.find((c) => c.clusterId === record.clusterId)?.environment;
+      const environment = state.clusters.find((c) => c.clusterId === changed.clusterId)?.environment;
       if (operatorKeys.length && !permissions.includes(PROTECT_PERMISSION)) {
         return problem(res, refuse(403, "forbidden", `${operatorOnlyReason(environment)} Keys: ${operatorKeys.join(", ")}.`), cors);
       }
       const protection = protectionRefusal(body?.labels, environment);
       if (protection) return problem(res, protection, cors);
-      const errors = changeRefusal(state.metadataKeys, record, body ?? {}, environment);
+      const errors = changeRefusal(state.metadataKeys, changed, body ?? {}, environment);
       if (errors.length) return problem(res, { ...SAMPLES.problems["policy-violation"].response.body, errors }, cors);
-      const after = { labels: mergePatch(record.git.labels, body?.labels), annotations: mergePatch(record.git.annotations, body?.annotations) };
-      if (fingerprint(after) === fingerprint(record.git)) return problem(res, refuse(422, "no-change", "The request changes nothing"), cors);
-      const metadataDiff = metadataDiffOf(record.git, after);
+      const after = { labels: mergePatch(changed.git.labels, body?.labels), annotations: mergePatch(changed.git.annotations, body?.annotations) };
+      if (fingerprint(after) === fingerprint(changed.git)) return problem(res, refuse(422, "no-change", "The request changes nothing"), cors);
+      const metadataDiff = metadataDiffOf(changed.git, after);
       // A change of a sensitiveKeys entry adds one approver-platform (x-cmapi-edit sensitive; approvals.py sensitiveKeyChanged).
       const sensitive = MAPS.some(([, map]) => Object.entries(metadataDiff[map]).some(([key, change]) => {
         const prop = state.metadataKeys[map].properties[key];
         if (!prop) return state.metadataKeys[map]["x-cmapi-other-keys"]?.sensitiveKeys?.includes(key);
         return prop["x-cmapi-edit"]?.sensitive && (change.before !== null || !prop["x-cmapi-operator-only"]);
       }));
-      const approval = sensitive ? UNPROTECT_APPROVAL : state.planUpdate.approval;
-      const path = `clusters/${record.clusterId}/namespaces/${record.name}/namespace.yaml`;
-      if (dry) return ok({ ...state.planUpdate, etag, changes: { [path]: "changed" }, files: { [path]: yamlOf(record.name, after) }, approval, metadataDiff, metadata: null,
-        capacity: { ...state.planUpdate.capacity, clusterId: record.clusterId } });
+      // approvals.py _matches and _auto: the reference rule team-metadata covers a request of the metadata plugin whose changed
+      // keys are all team keys (allowOther), when no rule added an approver and the plan has no finding (warnings).
+      const teamOnly = MAPS.every(([kind, map]) => Object.keys(metadataDiff[map]).every((key) => keyClass(state.metadataKeys, kind, key) === "team"));
+      const approval = sensitive ? UNPROTECT_APPROVAL
+        : viaMetadata && teamOnly && state.planUpdate.findings.length === 0 ? TEAM_METADATA_APPROVAL : state.planUpdate.approval;
+      const path = `clusters/${changed.clusterId}/namespaces/${changed.name}/namespace.yaml`;
+      if (dry) return ok({ ...state.planUpdate, etag, changes: { [path]: "changed" }, files: { [path]: yamlOf(changed.name, after) }, approval, metadataDiff, metadata: null,
+        capacity: { ...state.planUpdate.capacity, clusterId: changed.clusterId } });
       // core/db/repo.py move(): one open request for each namespace; the 409 names the holder (requestId, lines 172-173).
-      if (record.openRequest) return problem(res, { ...refuse(409, "change-pending", `${record.openRequest.requestId} holds ${record.name}`), requestId: record.openRequest.requestId }, cors);
+      if (changed.openRequest) return problem(res, { ...refuse(409, "change-pending", `${changed.openRequest.requestId} holds ${changed.name}`), requestId: changed.openRequest.requestId }, cors);
       const now = new Date().toISOString();
       const requestId = `req-${now.slice(0, 10).replaceAll("-", "")}-6${String(++state.created).padStart(3, "0")}`;
       const pending = approval.slots.length > 0;
-      const request = requestWith(state.updated, { requestId, namespace: record.name, status: pending ? "pending_approval" : "approved", pr: null, mergeSha: null,
-        events: [{ at: now, by: user.username, event: pending ? "plan_needs_approval" : "plan_auto_approved", note: "", status: pending ? "pending_approval" : "approved" }] });
-      Object.assign(request, { clusterId: record.clusterId, approval, justification: body?.justification ?? null });
+      // The request of the route's plugin: the recorded 202 of PATCH .../metadata, or of the namespace PATCH. The metadata
+      // route's event note is the requirement's auto, as pipeline.py submit writes it.
+      const sample = viaMetadata ? SAMPLES.operations.metadata_patch_metadata.response.body : state.updated;
+      const request = requestWith(sample, { requestId, namespace: changed.name, status: pending ? "pending_approval" : "approved", pr: null, mergeSha: null,
+        events: [{ at: now, by: user.username, event: pending ? "plan_needs_approval" : "plan_auto_approved", note: viaMetadata ? approval.auto ?? "" : "",
+          status: pending ? "pending_approval" : "approved" }] });
+      Object.assign(request, { clusterId: changed.clusterId, approval, justification: body?.justification ?? null });
       state.items = [request, ...state.items];
-      record.openRequest = { requestId, status: request.status };
-      record.pending = after;
+      changed.openRequest = { requestId, status: request.status };
+      changed.pending = after;
       state.keys.set(`${user.sub} ${call.key}`, { fingerprint: print, request });
       return ok(request, 202);
     }
