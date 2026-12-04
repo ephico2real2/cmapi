@@ -244,6 +244,19 @@ def is_managed(doc: Mapping[str, Any]) -> bool:
     return (_meta(doc).get("labels") or {}).get("cmapi.net/managed") == "true"
 
 
+# docs/02, "Rules for every read": "An exception is acknowledged by an annotation on the object itself
+# (cmapi.net/unmanaged-exception), never by an allowlist inside cmapi."
+EXCEPTION_ANNOTATION = "cmapi.net/unmanaged-exception"
+
+
+def exception_of(annotations: Any) -> str | None:
+    """The exception that someone acknowledged on an object: the value of its EXCEPTION_ANNOTATION, None when the annotation
+    is absent or empty. The live RBAC reads (core/live_read.py `binding_row`) and the drift read (core/plan_read.py
+    `unheld_rbac`, #950) read it the same way."""
+    value = annotations.get(EXCEPTION_ANNOTATION) if isinstance(annotations, Mapping) else None
+    return value if isinstance(value, str) and value else None
+
+
 def sole_subject(binding: Mapping[str, Any], namespace: str) -> str | None:
     """The ServiceAccount that a binding names as its one subject, in its own namespace (an SA subject without one takes
     the binding's, as the authorizer reads it), or None for any other binding."""

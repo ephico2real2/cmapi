@@ -13822,6 +13822,7 @@
           "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
           "differences": [
             {
+              "exception": null,
               "field": "",
               "git": null,
               "live": "present",
@@ -13829,10 +13830,19 @@
               "removal": false
             },
             {
+              "exception": null,
               "field": "",
               "git": null,
               "live": "present",
               "object": "RoleBinding/pay-admins-crc",
+              "removal": false
+            },
+            {
+              "exception": "SEC-1234: vendor support until 2027-01-31, by sec-team",
+              "field": "",
+              "git": null,
+              "live": "present",
+              "object": "RoleBinding/vendor-support",
               "removal": false
             }
           ],

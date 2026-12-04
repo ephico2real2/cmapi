@@ -38,7 +38,8 @@ def test_a_rolebinding_made_outside_git_is_a_difference(two, keys):
         subjects=[{"kind": "User", "apiGroup": RBAC, "name": "mallory"}])
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
-    assert body["differences"] == [{"object": "RoleBinding/extra", "field": "", "git": None, "live": "present", "removal": False}]
+    assert body["differences"] == [{"object": "RoleBinding/extra", "field": "", "git": None, "live": "present", "removal": False,
+                                    "exception": None}]
 
 
 def test_a_role_made_outside_git_is_a_difference(two, keys):
@@ -48,7 +49,8 @@ def test_a_role_made_outside_git_is_a_difference(two, keys):
         rules=[{"apiGroups": [""], "resources": ["secrets"], "verbs": ["*"]}])
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
-    assert body["differences"] == [{"object": "Role/secrets-all", "field": "", "git": None, "live": "present", "removal": False}]
+    assert body["differences"] == [{"object": "Role/secrets-all", "field": "", "git": None, "live": "present", "removal": False,
+                                    "exception": None}]
 
 
 def test_the_rolebindings_git_holds_and_the_platforms_are_not_differences(two, keys):
@@ -91,7 +93,7 @@ def test_a_rolebinding_labelled_managed_by_hand_is_not_a_removal(two, keys):
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
     assert body["differences"] == [{"object": "RoleBinding/old-grant", "field": "", "git": None, "live": "present",
-                                    "removal": False}]
+                                    "removal": False, "exception": None}]
 
 
 def test_a_role_list_the_cluster_refuses_is_a_difference_not_an_empty_namespace(two, keys, monkeypatch):

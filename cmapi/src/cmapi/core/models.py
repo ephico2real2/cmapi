@@ -1993,14 +1993,20 @@ class DriftDifference(Api):
     git: Any = Field(description="The value in Git; null for absent", examples=["4"])
     live: Any = Field(description="The value on the cluster; null for absent", examples=["8"])
     removal: bool = Field(description="An object that Git no longer holds and the cluster still has", examples=[False])
+    exception: str | None = Field(description="For a Role or RoleBinding that Git does not hold, its "
+                                              "cmapi.net/unmanaged-exception annotation: an exception that someone "
+                                              "acknowledged on the object itself. Such a difference is listed and does not by "
+                                              "itself make the state drift. Whoever may write the object may write the "
+                                              "annotation. Null otherwise", examples=[None])
 
 
 class NamespaceDrift(Api):
     cluster_id: str = Field(description="The cluster", examples=["CRC"])
     namespace: str = Field(description="The namespace", examples=["payments-dev"])
     state: Literal["in-sync", "drift", "pending"] = Field(
-        description="in-sync: the cluster holds what Git holds. drift: it does not (differences, driftedKeys). pending: an open "
-                    "request holds the namespace, so a difference may be the change on its way", examples=["in-sync"])
+        description="in-sync: the cluster holds what Git holds, apart from the differences with an exception. drift: it does "
+                    "not (driftedKeys, or differences with no exception). pending: an open request holds the namespace, so a "
+                    "difference may be the change on its way", examples=["in-sync"])
     open_request: OpenRequestRef | None = Field(description="The open request that holds the namespace, or null",
                                                 examples=[None])
     compared: str = Field(description="What was compared, in words",
@@ -2008,7 +2014,8 @@ class NamespaceDrift(Api):
     differences: list[DriftDifference] = Field(description="Each object or value of Git that the cluster does not hold as Git "
                                                            "holds it, and each Role or RoleBinding of the namespace that Git "
                                                            "does not hold (live `present`), other than the ones OpenShift makes "
-                                                           "in every namespace", examples=[[]])
+                                                           "in every namespace, acknowledged (exception) or not",
+                                               examples=[[]])
     drifted_keys: list[DriftedKey] = Field(description="Each governed, extra or operator-only key of the Namespace whose value "
                                                        "differs, in either direction, leaving out the keys only the cluster "
                                                        "writes (liveOnlyKeys)", examples=[[]])

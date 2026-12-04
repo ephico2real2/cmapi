@@ -748,7 +748,7 @@ def test_each_operation_has_a_sample_from_a_run(world, monkeypatch, tmp_path):
              json_body={"template": "tier-rerender", "parameters": {}})                                  # 422 unknown template
 
     # ---- the live reads of story #15: one cluster and its health, the RBAC, the users and groups, the sync and a drift
-    from test_live_reads_15 import OCP, seed
+    from test_live_reads_15 import OCP, put, seed
     seed(kube, "crc")
     c15 = "/api/v1/clusters/CRC"
     rec.call("core_get_cluster", "GET", c15, ola)
@@ -769,6 +769,11 @@ def test_each_operation_has_a_sample_from_a_run(world, monkeypatch, tmp_path):
     rec.call("identity_read_get_group", "GET", f"{c15}/groups/nobody", ola)                  # 404 object-not-found
     rec.call("identity_read_group_bindings", "GET", f"{c15}/groups/payments-admins/bindings", ola)
     rec.call("sync_cluster_sync", "GET", f"{c15}/sync", ola)
+    # A hand-made RoleBinding acknowledged on the object itself: listed in the drift with its exception (#950).
+    put(kube, "RoleBinding", "vendor-support", "payments-dev",
+        metadata={"annotations": {"cmapi.net/unmanaged-exception": "SEC-1234: vendor support until 2027-01-31, by sec-team"}},
+        roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
+        subjects=[{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": "vendor-1"}])
     rec.call("sync_namespace_drift", "GET", f"{base}/payments-dev/drift", ola)
 
     # ---- sa-tokens (#24): a ServiceAccount of audit-dev that cmapi manages, issued for before CRC's token issuer is imported,

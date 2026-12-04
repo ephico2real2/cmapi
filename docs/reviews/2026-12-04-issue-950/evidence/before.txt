@@ -1,0 +1,36 @@
+# Before: origin/main b6fab6b0 with only cmapi/tests/service/test_drift_exception_950.py added, PostgreSQL 16 cmapi_fp_935, 2026-12-04
+E       AssertionError: assert 'drift' == 'in-sync'
+E         
+E         - in-sync
+E         + drift
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False} != {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': None}
+E         Use -v to get more diff
+E       AssertionError: assert 'drift' == 'in-sync'
+E         
+E         - in-sync
+E         + drift
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False} != {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': None}
+E         Use -v to get more diff
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'Role/secrets-read', 'field': '', 'git': None, 'live': 'present', 'removal': False} != {'object': 'Role/secrets-read', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': 'SEC-1234: vendor support until 2027-01-31, approved by sec-team'}
+E         Use -v to get more diff
+E       AssertionError: assert {'object': 'ResourceQuota/pay-dev-quota', 'field': 'spec.hard.requests.cpu', 'git': '4', 'live': '8', ...} in [{'object': 'ResourceQuota/pay-dev-quota', 'field': 'spec.hard.requests.cpu', 'git': '4', 'live': '8', ...}, {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', ...}]
+E       KeyError: 'exception'
+E       AssertionError: assert 'drift' == 'in-sync'
+E         
+E         - in-sync
+E         + drift
+FAILED tests/service/test_drift_exception_950.py::test_an_acknowledged_rolebinding_is_listed_and_the_namespace_is_in_sync
+FAILED tests/service/test_drift_exception_950.py::test_the_same_rolebinding_without_the_annotation_is_drift
+FAILED tests/service/test_drift_exception_950.py::test_an_acknowledged_role_is_listed_and_the_namespace_is_in_sync
+FAILED tests/service/test_drift_exception_950.py::test_an_empty_annotation_acknowledges_nothing
+FAILED tests/service/test_drift_exception_950.py::test_one_unacknowledged_object_beside_an_acknowledged_one_is_drift
+FAILED tests/service/test_drift_exception_950.py::test_an_acknowledged_object_does_not_hide_a_difference_from_git
+FAILED tests/service/test_drift_exception_950.py::test_the_annotation_on_a_rolebinding_git_holds_acknowledges_nothing
+FAILED tests/service/test_drift_exception_950.py::test_the_platform_bindings_stay_out_beside_an_acknowledged_one
+8 failed in 49.57s

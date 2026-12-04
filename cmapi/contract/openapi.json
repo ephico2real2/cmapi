@@ -5284,6 +5284,21 @@
       "DriftDifference": {
         "additionalProperties": false,
         "properties": {
+          "exception": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a Role or RoleBinding that Git does not hold, its cmapi.net/unmanaged-exception annotation: an exception that someone acknowledged on the object itself. Such a difference is listed and does not by itself make the state drift. Whoever may write the object may write the annotation. Null otherwise",
+            "examples": [
+              null
+            ],
+            "title": "Exception"
+          },
           "field": {
             "description": "What differs: a label, an annotation, a field path; empty for the whole object",
             "examples": [
@@ -5328,7 +5343,8 @@
           "field",
           "git",
           "live",
-          "removal"
+          "removal",
+          "exception"
         ],
         "title": "DriftDifference",
         "type": "object"
@@ -11029,7 +11045,7 @@
             "type": "string"
           },
           "differences": {
-            "description": "Each object or value of Git that the cluster does not hold as Git holds it, and each Role or RoleBinding of the namespace that Git does not hold (live `present`), other than the ones OpenShift makes in every namespace",
+            "description": "Each object or value of Git that the cluster does not hold as Git holds it, and each Role or RoleBinding of the namespace that Git does not hold (live `present`), other than the ones OpenShift makes in every namespace, acknowledged (exception) or not",
             "examples": [
               []
             ],
@@ -11090,7 +11106,7 @@
             "type": "string"
           },
           "state": {
-            "description": "in-sync: the cluster holds what Git holds. drift: it does not (differences, driftedKeys). pending: an open request holds the namespace, so a difference may be the change on its way",
+            "description": "in-sync: the cluster holds what Git holds, apart from the differences with an exception. drift: it does not (driftedKeys, or differences with no exception). pending: an open request holds the namespace, so a difference may be the change on its way",
             "enum": [
               "in-sync",
               "drift",
@@ -34295,7 +34311,7 @@
     },
     "/api/v1/clusters/{cluster_id}/namespaces/{ns}/drift": {
       "get": {
-        "description": "The namespace's folder on Git's default branch against the cluster, read now, object by object, live from the API server\nand never from the watch cache: the read that ends a request (read_plan), with the labels and annotations of every object.\nEach `differences` entry names the object, the field, Git's value and the live one. A namespace that Git no longer holds\nand that the cluster still has, labelled `cmapi.net/managed`, is one difference, a removal.\n\nEach Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`\n(#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes\nin every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are\nleft out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants.\n\n`driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of\n`GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes\n(liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a\ndifference may then be its change on the way; else `drift` or `in-sync`. 404 `object-not-found` when neither Git nor the\ncluster has the namespace as cmapi's.\n\n**Requires** `objects:read`.",
+        "description": "The namespace's folder on Git's default branch against the cluster, read now, object by object, live from the API server\nand never from the watch cache: the read that ends a request (read_plan), with the labels and annotations of every object.\nEach `differences` entry names the object, the field, Git's value and the live one. A namespace that Git no longer holds\nand that the cluster still has, labelled `cmapi.net/managed`, is one difference, a removal.\n\nEach Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`\n(#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes\nin every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are\nleft out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants. One that carries the annotation\n`cmapi.net/unmanaged-exception` is an acknowledged exception (#950): it is listed, with the annotation's value as its\n`exception`, and does not by itself make the state `drift`. Whoever may write the object may write the annotation, so the\nvalue says who acknowledged it only as far as its author wrote that in.\n\n`driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of\n`GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes\n(liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a\ndifference may then be its change on the way; else `drift` when a drifted key or a difference with no `exception` is\nleft, or `in-sync`. 404 `object-not-found` when neither Git nor the cluster has the namespace as cmapi's.\n\n**Requires** `objects:read`.",
         "operationId": "sync_namespace_drift",
         "parameters": [
           {
@@ -34336,6 +34352,7 @@
                   "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                   "differences": [
                     {
+                      "exception": null,
                       "field": "",
                       "git": null,
                       "live": "present",
@@ -34343,10 +34360,19 @@
                       "removal": false
                     },
                     {
+                      "exception": null,
                       "field": "",
                       "git": null,
                       "live": "present",
                       "object": "RoleBinding/pay-admins-crc",
+                      "removal": false
+                    },
+                    {
+                      "exception": "SEC-1234: vendor support until 2027-01-31, by sec-team",
+                      "field": "",
+                      "git": null,
+                      "live": "present",
+                      "object": "RoleBinding/vendor-support",
                       "removal": false
                     }
                   ],

@@ -25,7 +25,8 @@ from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
-from cmapi.core.clients.access import EXCEPTION_ANNOTATION, MANAGED_LABEL, AccessCache, KindRead
+from cmapi.core.access import exception_of
+from cmapi.core.clients.access import MANAGED_LABEL, AccessCache, KindRead
 from cmapi.core.context import AppContext
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity
@@ -86,7 +87,7 @@ def binding_row(kind: str, b: Mapping[str, Any]) -> dict[str, Any]:
     cmapi.net/managed is cmapi's; an exception is "an annotation on the object itself (cmapi.net/unmanaged-exception)"), and
     a finding for each User subject: "A User subject is a direct grant, reported as a finding because it survives
     offboarding"."""
-    exception = b["annotations"].get(EXCEPTION_ANNOTATION) or None
+    exception = exception_of(b["annotations"])
     users = [s["name"] for s in b["subjects"] if s["kind"] == "User"]
     findings = [] if exception else [f"User {u} is bound directly: the grant outlives the person's offboarding" for u in users]
     return {**b, "managedBy": "cmapi" if b["labels"].get(MANAGED_LABEL) == "true" else None, "exception": exception,

@@ -3282,6 +3282,7 @@ The answer was 200 (`application/json`):
   "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
   "differences": [
     {
+      "exception": null,
       "field": "",
       "git": null,
       "live": "present",
@@ -3298,7 +3299,7 @@ The answer was 200 (`application/json`):
 }
 ```
 
-`body.differences` has 2 items in the run. The first is shown.
+`body.differences` has 3 items in the run. The first is shown.
 
 ### Get how Argo CD delivers a cluster
 

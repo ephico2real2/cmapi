@@ -1011,13 +1011,16 @@ export interface paths {
          *     Each Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`
          *     (#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes
          *     in every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are
-         *     left out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants.
+         *     left out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants. One that carries the annotation
+         *     `cmapi.net/unmanaged-exception` is an acknowledged exception (#950): it is listed, with the annotation's value as its
+         *     `exception`, and does not by itself make the state `drift`. Whoever may write the object may write the annotation, so the
+         *     value says who acknowledged it only as far as its author wrote that in.
          *
          *     `driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of
          *     `GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes
          *     (liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a
-         *     difference may then be its change on the way; else `drift` or `in-sync`. 404 `object-not-found` when neither Git nor the
-         *     cluster has the namespace as cmapi's.
+         *     difference may then be its change on the way; else `drift` when a drifted key or a difference with no `exception` is
+         *     left, or `in-sync`. 404 `object-not-found` when neither Git nor the cluster has the namespace as cmapi's.
          *
          *     **Requires** `objects:read`.
          */
@@ -5350,6 +5353,12 @@ export interface components {
         /** DriftDifference */
         DriftDifference: {
             /**
+             * Exception
+             * @description For a Role or RoleBinding that Git does not hold, its cmapi.net/unmanaged-exception annotation: an exception that someone acknowledged on the object itself. Such a difference is listed and does not by itself make the state drift. Whoever may write the object may write the annotation. Null otherwise
+             * @example null
+             */
+            exception: string | null;
+            /**
              * Field
              * @description What differs: a label, an annotation, a field path; empty for the whole object
              * @example spec.hard.requests.cpu
@@ -7945,7 +7954,7 @@ export interface components {
             compared: string;
             /**
              * Differences
-             * @description Each object or value of Git that the cluster does not hold as Git holds it, and each Role or RoleBinding of the namespace that Git does not hold (live `present`), other than the ones OpenShift makes in every namespace
+             * @description Each object or value of Git that the cluster does not hold as Git holds it, and each Role or RoleBinding of the namespace that Git does not hold (live `present`), other than the ones OpenShift makes in every namespace, acknowledged (exception) or not
              * @example []
              */
             differences: components["schemas"]["DriftDifference"][];
@@ -7981,7 +7990,7 @@ export interface components {
             readAt: string;
             /**
              * State
-             * @description in-sync: the cluster holds what Git holds. drift: it does not (differences, driftedKeys). pending: an open request holds the namespace, so a difference may be the change on its way
+             * @description in-sync: the cluster holds what Git holds, apart from the differences with an exception. drift: it does not (driftedKeys, or differences with no exception). pending: an open request holds the namespace, so a difference may be the change on its way
              * @example in-sync
              * @enum {string}
              */
@@ -20363,6 +20372,7 @@ export interface operations {
                      *       "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                      *       "differences": [
                      *         {
+                     *           "exception": null,
                      *           "field": "",
                      *           "git": null,
                      *           "live": "present",
@@ -20370,10 +20380,19 @@ export interface operations {
                      *           "removal": false
                      *         },
                      *         {
+                     *           "exception": null,
                      *           "field": "",
                      *           "git": null,
                      *           "live": "present",
                      *           "object": "RoleBinding/pay-admins-crc",
+                     *           "removal": false
+                     *         },
+                     *         {
+                     *           "exception": "SEC-1234: vendor support until 2027-01-31, by sec-team",
+                     *           "field": "",
+                     *           "git": null,
+                     *           "live": "present",
+                     *           "object": "RoleBinding/vendor-support",
                      *           "removal": false
                      *         }
                      *       ],
