@@ -1,0 +1,11 @@
+gate open 21:43:32Z load 14.40
+not ok - 23-V the Service accounts card at 390, 820 and 1440 px in each theme, and axe at phone and desktop width: sa-list
+AssertionError [ERR_ASSERTION]: sa-list 820 light: the table does not scroll sideways in its box (114 px)
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: false,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+exit 1

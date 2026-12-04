@@ -707,6 +707,37 @@ The full suites, one at a time: `npm test` in `cmapi-portal-ui/` exit 0 in 1075 
 19.3 s of its 90 s limit, 668 2.0 s; direct 46 of 46; parity 103 states, 16,825 strings, none missing), and `npm test` in
 `tests/portal/` exit 0 in 23 s. Not run on CRC in this change.
 
+## The Service accounts card (#23, #24)
+
+Measured on 2026-12-03 on this Mac, against the built portal (`dist/`), the stand-in issuer and the stand-in API, and the demo
+build against the mockup. The stand-in answers `GET .../serviceaccounts` with each kind of ServiceAccount (`serviceAccountsOf`:
+the platform's three, one made by hand, two of cmapi's with their grants), and the writes as `plugins/serviceaccounts/router.py`
+and `core/access_plan.py` plan them: the dry run, the Idempotency-Key and its replay, `If-Match` on a removal (428, 412), the
+refusals of each write (reserved, existing, Metadata refused, not on the allowlist with the list named, an unsafe Role, a grant
+that exists), the lock (409 change-pending), and the token of `plugins/sa_tokens/router.py` (no key, no dry run,
+`Cache-Control: no-store`, its 422s and 503). Stage: built-mocked. It does not prove the deployed product.
+
+| Check | Command, in `cmapi-portal-ui/` | Result |
+|---|---|---|
+| The list, cell by cell | check "23-L" | one `GET .../serviceaccounts` and no read per ServiceAccount (D1); the six rows in the mockup's words and tones; `other` reads "by hand" (#920); a ✕ only on cmapi's grants; the menu's four items in the mockup's order, in the document's body |
+| The list's states | check "23-S" | "Loading the service accounts…", the empty sentence, a 403 with its detail and no action, a 503 `cluster-unreachable` as an error with Try again (never an empty list), and a 401 renewed once |
+| What is offered | check "23-P" | a viewer: read only, the 403's code, no control; a requester limited to rnd: no card and no call on a dev namespace; a held namespace: no change, Issue token still offered; sa-tokens off in dev: no Issue token, and the foot says why |
+| Create | checks "23-C" and "23-R" | the portal's own checks send nothing; the dry run has no key and no If-Match; Submit `aria-disabled` until a check passes and again after a change; one write for a double click, with the checked body; the four refusals of the dry run with the API's problem; 409 change-pending and a lost answer at submit, one Idempotency-Key throughout |
+| Grants and SCC grants | checks "23-G" and "23-U" | off the allowlist, the allowlist named (D2); admin with its risk and 2 approvals; an unsafe Role; a grant that exists; anyuid with 2 approvals; the bodies `{kind, name}` and `{scc}` |
+| Removals and the delete | checks "23-D" and "23-E" | each plans at once with `If-Match`; the delete in the danger style with no typed name; each confirm with `If-Match` and a key; a 412 reads the list again and plans on the new etag, the stale etag sent once, the same key |
+| The token | checks "24-T", "24-C" and "24-R" | four presets, 1 hour by default (D3); no key and no dry run; the token once, read-only, the focus on the answer; Copy writes it, or says the browser refused (`NotAllowedError`, or no Clipboard API); it is in no storage, address or console line, and gone from the page after Done or another panel; the 422s in the API's words, a 503 with Try again |
+| The keyboard | check "23-K" | Enter opens the menu with the first item focused, arrows move, Escape closes it and gives the focus back, Enter on an item opens its panel with the focus in it |
+| The parity of the demo | `node tests/parity.test.mjs`, in Chromium 156 and with `PW_CHANNEL=chrome` in Chrome 158 | 147 states (31 of them the card's walk), 30,057 strings compared: none missing, none that differ, none added; layout at 1440, 820 and 390 px and axe on every tab. Logs: `docs/reviews/2026-12-03-portal-sa/evidence/` |
+| The new checks fail without the card | each check alone with `CHECK=`, on a build of the base commit e0458e95 with this branch's tests and stand-in | all 15 fail (exit 1: the card is not there) |
+| Layout and axe | check "23-V", seven views (the list, the open menu, a passing create, a refused grant, the delete, an issued token, a viewer) | 390, 820 and 1440 px in each theme: no sideways scroll of the page or of the table's own box, no leftover placeholder, no serious or critical axe finding (4 scans a view). The box check failed first at 820 px (114 px: a focused kebab scrolled the names out of view); the rows now stack below `lg`. Screenshots: `docs/reviews/2026-12-03-portal-sa/screenshots/` |
+| Mutants | `node tests/api/mutants.mjs "SA-"` through a local copy whose staleness check covers the selected mutants only (#882: 14 mutants of other tabs are stale on main) | run 1: 29 mutants, 27 killed, 2 survived. "Submit stays on after a change" was equivalent (two guards turn Submit off) and is replaced by a mutant of the other guard: killed. "a refused token hides the API's words" survived a check that read the whole panel; 24-R now reads the alert: killed. A new mutant, "Check runs before the governed keys load", for the guard its reading found: killed. 30 mutants in all, each killed |
+| The parity test sees the card | two mutants of `src/components/serviceAccounts.tsx`, then `node tests/parity.test.mjs` | a changed sentence of the token panel: exit 1, "Copy it now: it is shown once" missing in 1 state; the SCC grants column showing the role grants: exit 1. The source restored after each |
+| The installed Chrome | `PW_CHANNEL=chrome CHECK=23-,24- node tests/api/portal.test.mjs` | 21 checks pass in Chrome 158.0.8127.89. Chrome allows the copy where bundled Chromium refuses it; check 23-6 waits for either answer |
+| CI | the pull request's runs | portal-ui (`npm test`), portal-mockup and service (the portal map's test) pass; front-door and charts fail as they fail on the base pull request #901 (#927, #926) |
+
+**Not proven here:** the card against the real service and Keycloak, and on CRC: the stand-in answers as the routes do, not as
+the service does. The service side is `tests/service/test_serviceaccounts_23.py` and `test_sa_tokens_24.py` (PR #901, main).
+
 ## Swagger UI with each operation open, one tag at a time (#927)
 
 Measured on 2026-12-03, in CI and on this Mac. Stage: built-mocked (`cmapi-portal-ui/tests/front-door.test.mjs`: nginx with the
@@ -796,6 +827,8 @@ final run on `dc2fc7d1` passed every check: 350.6 s and 348.2 s of 2085 s, `capa
 | A timeline of focus, input and frame events, then the page's frames held back | "+ Add" focused the new key one frame later, so a late frame moved the focus under the next fill and the value went into the key (#668) | The state change is flushed and the focus moved inside the click (`focusAfter`); a check that holds the frames |
 | CI's 300 s limit on PR #901, then a probe of each phase of a tag step and a contract past 150 rows | Opening every operation of Swagger UI at once waited on it resolving each against the whole document, under one limit the contract outgrew (#927); past 150 rows Swagger UI lists only the rows in view, which also failed "Swagger UI renders the operations" (#940) | One tag at a time, each step under a limit from its operations; the tags read with every tag closed |
 | OB1 run 31 on CRC | A Card clips its overflow (`overflow: auto`), so the type-ahead lists inside cards showed only their first match (#535) | The lists are a Popper in document.body; a check of `elementFromPoint` on every option |
+| Screenshots of the Service accounts card at 820 px (#23) | The table scrolled inside its own box, and a focused kebab hid the names; the page-level check could not see it | Rows stack below `lg`; check 23-V measures the table's box |
+| Reading a surviving mutant (#23) | Check on a create could run before the instance's metadata rules loaded, and send a body without the governed keys | Check waits for them; check 23-C holds the read |
 | Independent review | 17 defects the suites had passed, including forms submitting what the mockup refuses and a footnote about a tick that did not exist | See `docs/reviews/2026-11-05-portal-ui.md` |
 
 Mockup behaviour worth a decision, left unchanged in `Main.dc.html`: the Team DL field has a value and no handler, so typing

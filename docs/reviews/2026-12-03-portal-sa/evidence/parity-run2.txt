@@ -1,0 +1,7 @@
+gate open 21:50:27Z load 14.58
+content parity: 147 states, 30057 strings compared, 0 states with a missing string
+structure: 0 states differ
+added by the page: 0
+ok - layout at 1440, 820, 390 and axe on every tab
+ok - parity, layout, accessibility, console
+exit 0
