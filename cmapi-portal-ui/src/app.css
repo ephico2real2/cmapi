@@ -28,3 +28,6 @@
 .cp-place-rank, .cp-place-main b, .cp-place-end b { font-family: var(--pf-t--global--font--family--mono); }
 .cp-place-rank { text-align: center; }
 .cp-place-main { min-width: 0; }
+/* A live region that waits for its message (role="status"): on the page and in the accessibility tree before the message,
+   as WCAG technique ARIA22 asks, and out of the flow while it is empty, so it adds no gap to its Stack. */
+.cp-live:empty { position: absolute; }

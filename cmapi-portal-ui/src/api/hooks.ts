@@ -787,15 +787,19 @@ export function useSubmitSa(): Outcome<ChangeRequest> & { submit: (w: PlannedSaW
 export function useIssueToken(): Outcome<ServiceAccountToken> & {
   issue: (where: { clusterId: string; ns: string; sa: string }, body: TokenRequestBody) => Promise<void>;
   discard: () => void;
+  /** The body of the call that was sent, and when (Date.now()): the answer is about this call, not about the form. */
+  sent: { body: TokenRequestBody; at: number } | null;
 } {
   const api = useApi();
   const [outcome, setOutcome] = useState<Outcome<ServiceAccountToken>>({ state: "idle" });
+  const [sent, setSent] = useState<{ body: TokenRequestBody; at: number } | null>(null);
   // One call at a time: a second click while the first is in flight sends nothing, as each call is a new token.
   const inFlight = useRef(false);
   const issue = async ({ clusterId, ns, sa }: { clusterId: string; ns: string; sa: string }, body: TokenRequestBody) => {
     if (inFlight.current) return;
     inFlight.current = true;
     setOutcome({ state: "sending" });
+    setSent({ body, at: Date.now() });
     try {
       const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens", {
         params: { path: { cluster_id: clusterId, ns, sa } }, body
@@ -808,7 +812,7 @@ export function useIssueToken(): Outcome<ServiceAccountToken> & {
       inFlight.current = false;
     }
   };
-  return { ...outcome, issue, discard: () => setOutcome({ state: "idle" }) };
+  return { ...outcome, issue, sent, discard: () => { setOutcome({ state: "idle" }); setSent(null); } };
 }
 
 /** GET /api/v1/tiers with no environment: the catalog of each environment that the instance serves. */

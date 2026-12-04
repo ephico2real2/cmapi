@@ -17,6 +17,9 @@
 //   5. Issue token (#24) is the one direct call: the lifetime's four presets (1 hour by default) and the audiences, then the
 //      token once, in a read-only field with Copy. It lives in the panel's state only, and Done, Cancel or any other panel
 //      drops it. It is never logged, stored, cached by Query or put in the address.
+//   6. A panel that closes (Cancel, Keep, Done, Close) gives the focus back to the control that opened it: Create service
+//      account, the row's kebab, or the grant's ✕; to the card when that control is gone. While a submit is in flight the
+//      form takes no change and Check (dry run) sends nothing, so the answer shown is the answer of the form on the page.
 import { Alert, AlertActionLink, Button, EmptyState, EmptyStateBody, FormGroup, Grid, GridItem, List, ListItem, Skeleton, Stack } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import { useQueryClient } from "@tanstack/react-query";
@@ -25,7 +28,7 @@ import { useIssueToken, useMe, useMetadataKeys, useNamespace, usePlugins, useSaP
 import type { ChangeRequest, Me, NamespaceView, Outcome, Plan, PlannedSaWrite, QuotaRow, ServiceAccountView } from "../api/hooks";
 import { PERMISSION } from "../api/permissions.generated";
 import type { ProblemItem } from "../api/problem";
-import { Callout, Choices, Panel, Pill, Small, focusAfter } from "../components/ui";
+import { Callout, Choices, Panel, Pill, Small, focusAfter, focusBack } from "../components/ui";
 import type { Check, Choice } from "../components/ui";
 import { SaField, SaPanel, SaTable, SaTokenPanel } from "../components/serviceAccounts";
 import type { GrantChip, PanelView, SaMenuItem, SaRowView, TokenView } from "../components/serviceAccounts";
@@ -61,11 +64,23 @@ const ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace ou
 /** The lifetimes of a token (D3): 600 s is the API server's floor, 3600 s the default, 86400 s cmapi's bound (sa_tokens). */
 const TOKEN_LIVES = [[600, "10 min", "the floor"], [3600, "1 hour", "default"], [28800, "8 hours", ""], [86400, "24 hours", "the most"]] as const;
 const DEFAULT_LIFE = 3600;
+/**
+ * How much earlier than asked an expiry may be and still read as the lifetime asked: the browser's clock and the cluster's
+ * differ. TokenRequestSpec.ExpirationSeconds (k8s.io/api authentication/v1): "The token issuer may return a token with a
+ * different validity duration so a client needs to check the 'expiration' field in a response."
+ */
+const CLOCK_SKEW_MS = 5 * 60_000;
+const lifeNameOf = (seconds: number): string => TOKEN_LIVES.find(([s]) => s === seconds)?.[1] ?? `${seconds} s`;
 /** The answers that say the etag of a removal is not the folder's now (docs/04, If-Match): read the namespace again. */
 const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
 const outdated = (o: Outcome<unknown>): boolean => o.state === "refused" && PRECONDITION.has(o.code);
 const J = (o: unknown): string => JSON.stringify(o, null, 2);
 const check = (s: "pass" | "warn", main: string, note = ""): Check => ({ s, mark: MARK[s], main, note });
+const CARD = "sa-card";
+const CREATE = "Create service account";
+/** The button of the card that opened a panel, by its accessible name: the aria-label of a kebab or of a grant's ✕, or its text. */
+const openerOf = (name: string): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>(`#${CARD} button`)].find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name);
 
 /** One open panel of the card. `n` counts the openings, so each one starts with fresh state. */
 type Act =
@@ -172,6 +187,8 @@ export function ServiceAccountsCard({ row, config, onOpen }: { row: QuotaRow; co
   const plugins = usePlugins(asksPlugins);
   const [act, setAct] = useState<Act | null>(null);
   const opened = useRef(0);
+  // The accessible name of the control that opened the panel: where the focus goes back to when it closes.
+  const opener = useRef<string | null>(null);
   if (me.state !== "ok" || !canRead) return null;
 
   const may = (op: keyof typeof OPS) => grantsIn(me.data.access, OPS[op], env);
@@ -181,46 +198,57 @@ export function ServiceAccountsCard({ row, config, onOpen }: { row: QuotaRow; co
   // cannot read the plugins, or whose read failed, is offered it, and the API decides.
   const tokens = plugins.state === "ok" ? plugins.data.items.find((p) => p.name === "sa-tokens") : undefined;
   const tokOn = !asksPlugins || (plugins.state === "ok" ? !!tokens?.enabled && !tokens.disabledEnvironments.includes(env) : plugins.state !== "loading");
+  // Not read yet: Issue token is not offered, and the card says nothing of plugins.yaml, which it has not read.
+  const tokPending = asksPlugins && plugins.state === "loading";
   const canSa = may("create") || may("delete"), canGrant = may("grant"), canTok = may("token");
   const items = list.state === "ok" ? list.data.items : [];
   const etag = items[0]?.etag ?? view?.etag ?? null;
   const path = `/api/v1/clusters/${row.clusterId}/namespaces/${row.name}/serviceaccounts`;
-  const start = (next: Opening, focus?: string) => {
-    const update = () => setAct({ ...next, n: ++opened.current } as Act);
-    if (focus) focusAfter(update, focus); else update();
+  const start = (next: Opening, focus: string, from: string) => {
+    opener.current = from;
+    focusAfter(() => setAct({ ...next, n: ++opened.current } as Act), focus);
   };
+  const close = () => focusBack(() => setAct(null), () => (opener.current ? openerOf(opener.current) : null), CARD);
   const where: Where = {
     clusterId: row.clusterId, ns: row.name, env, path, me: me.data, etag, view, rows: items,
-    reread: () => { list.reload(); nsView.reload(); }, close: () => setAct(null), onOpen
+    reread: () => { list.reload(); nsView.reload(); }, close, onOpen
   };
 
   const rows: SaRowView[] = items.map((s) => {
     const [managedBy, mTone] = BY[s.managedBy];
     const mine = s.managedBy === "cmapi";
     const edits = mine && canGrant && !lock;
-    const grants: GrantChip[] = s.grants.map((g) => ({
-      text: `${g.role} · ${g.kind}${s.managedBy === "other" ? " · by hand" : ""}`, tone: g.managed ? "info" : s.managedBy === "other" ? "warn" : "",
-      removable: edits && g.managed && may("ungrant"), aria: `Remove ${g.kind} ${g.role} from ${s.name}`,
-      remove: () => start({ key: "ungrant", sa: s.name, grant: g.name, kind: g.kind ?? "", role: g.role ?? "" }, "sa-act")
-    }));
-    const sccs: GrantChip[] = s.sccs.map((g) => ({
-      text: g.scc, tone: g.scc === "anyuid" ? "warn" : "info", removable: edits && g.managed && may("unscc"), aria: `Remove SCC ${g.scc} from ${s.name}`,
-      remove: () => start({ key: "unscc", sa: s.name, grant: g.name, scc: g.scc }, "sa-act")
-    }));
+    // The kebab's name: its menu's items go with the menu, so a panel they open gives the focus back to the kebab.
+    const menuLabel = `Actions for ${s.name}`;
+    const grants: GrantChip[] = s.grants.map((g) => {
+      const aria = `Remove ${g.kind} ${g.role} from ${s.name}`;
+      return {
+        text: `${g.role} · ${g.kind}${s.managedBy === "other" ? " · by hand" : ""}`, tone: g.managed ? "info" : s.managedBy === "other" ? "warn" : "",
+        removable: edits && g.managed && may("ungrant"), aria,
+        remove: () => start({ key: "ungrant", sa: s.name, grant: g.name, kind: g.kind ?? "", role: g.role ?? "" }, "sa-act", aria)
+      };
+    });
+    const sccs: GrantChip[] = s.sccs.map((g) => {
+      const aria = `Remove SCC ${g.scc} from ${s.name}`;
+      return {
+        text: g.scc, tone: g.scc === "anyuid" ? "warn" : "info", removable: edits && g.managed && may("unscc"), aria,
+        remove: () => start({ key: "unscc", sa: s.name, grant: g.name, scc: g.scc }, "sa-act", aria)
+      };
+    });
     const removed = s.grants.filter((g) => g.managed).length + s.sccs.filter((g) => g.managed).length;
     const menu: SaMenuItem[] = [
       ...(edits ? [
-        { label: "Add role grant", why: `a Role of ${row.name}, or a ClusterRole on the ${env} allowlist`, pick: () => start({ key: "grant", sa: s.name }, "sa-role") },
-        ...(may("scc") ? [{ label: "Add SCC grant", why: `an SCC on the ${env} allowlist`, pick: () => start({ key: "scc", sa: s.name }, "sa-scc") }] : [])
+        { label: "Add role grant", why: `a Role of ${row.name}, or a ClusterRole on the ${env} allowlist`, pick: () => start({ key: "grant", sa: s.name }, "sa-role", menuLabel) },
+        ...(may("scc") ? [{ label: "Add SCC grant", why: `an SCC on the ${env} allowlist`, pick: () => start({ key: "scc", sa: s.name }, "sa-scc", menuLabel) }] : [])
       ] : []),
-      ...(mine && canTok && tokOn ? [{ label: "Issue token", why: "bound and short-lived, shown once · serviceaccounts:token", pick: () => start({ key: "token", sa: s.name }, "sa-tok") }] : []),
+      ...(mine && canTok && tokOn ? [{ label: "Issue token", why: "bound and short-lived, shown once · serviceaccounts:token", pick: () => start({ key: "token", sa: s.name }, "sa-tok", menuLabel) }] : []),
       ...(mine && may("delete") && !lock ? [{ label: "Delete service account", why: `with ${removed ? `its ${removed} grant${removed === 1 ? "" : "s"}` : "no grants"}, through a request`, danger: true,
-        pick: () => start({ key: "delete", sa: s.name }, "sa-act") }] : [])
+        pick: () => start({ key: "delete", sa: s.name }, "sa-act", menuLabel) }] : [])
     ];
     return {
       name: s.name, managedBy, mTone, on: s.onCluster ? "yes" : "not yet", grants, sccs, menu: menu.length ? menu : null,
       noMenuText: s.managedBy === "platform" ? "the platform's" : s.managedBy === "other" ? "not cmapi's" : lock ? `held by ${lock}` : "read only",
-      menuLabel: `Actions for ${s.name}`, selected: !!act && "sa" in act && act.sa === s.name
+      menuLabel, selected: !!act && "sa" in act && act.sa === s.name
     };
   });
 
@@ -231,17 +259,17 @@ export function ServiceAccountsCard({ row, config, onOpen }: { row: QuotaRow; co
     : lock ? { tone: "warn", title: "Changes not offered: a request holds the namespace",
       text: `Each change here is a request on ${row.name}'s folder, and the API answers 409 change-pending: "${lock} holds ${row.name}" until it ends.${canTok && tokOn ? " A token is not a change request, so Issue token is still offered." : ""}` }
       : null;
-  const tokFoot = !tokOn ? `Issue token is not offered on the ${config.instance} instance: plugins.yaml turns sa-tokens off in ${env}, and the API answers 422 plugin-disabled.`
+  const tokFoot = !tokOn && !tokPending ? `Issue token is not offered on the ${config.instance} instance: plugins.yaml turns sa-tokens off in ${env}, and the API answers 422 plugin-disabled.`
     : !canTok ? `Issue token needs serviceaccounts:token in ${env}, which ${me.data.username}'s roles do not grant.`
       : `Issue token: POST …/serviceaccounts/{sa}/tokens · serviceaccounts:token in ${env} · no Idempotency-Key and no dry run: a retry is a new token, and its answer is never stored.`;
 
   return (
-    <Panel id="sa-card" title={`Service accounts · ${row.name}`} pill={<Pill>{`${env} · ${row.clusterId}`}</Pill>}>
+    <Panel id={CARD} focusable title={`Service accounts · ${row.name}`} pill={<Pill>{`${env} · ${row.clusterId}`}</Pill>}>
       <Small>{`Each ServiceAccount of ${row.name}, read live from ${row.clusterId} beside what Git holds. Only the ones cmapi created can be granted a role or an SCC, given a token or deleted here; the platform's own (default, builder, deployer) and any made by hand are listed and left alone. Each change is a request, approved by the rules and delivered by a pull request.`}</Small>
       {off && <Callout tone={off.tone} title={off.title}>{off.text}</Callout>}
       {may("create") && !lock && (
         <div>
-          <Button variant="primary" aria-expanded={act?.key === "create"} aria-controls="sa-act" onClick={() => start({ key: "create" }, "sa-name")}>Create service account</Button>
+          <Button variant="primary" aria-expanded={act?.key === "create"} aria-controls="sa-act" onClick={() => start({ key: "create" }, "sa-name", CREATE)}>{CREATE}</Button>
         </div>
       )}
       {list.state === "loading" && <Stack hasGutter><span role="status">Loading the service accounts…</span><Skeleton /><Skeleton /></Stack>}
@@ -288,13 +316,18 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
   const [checked, setChecked] = useState<PlannedSaWrite | null>(null);
   const [asked, setAsked] = useState(false);
   const [submitted, setSubmitted] = useState<string | null>(null);
+  // From the click on Submit to the API's answer. The hook's "sending" reaches React a task later (TanStack Query notifies on
+  // a timer), and a retry starts from the last answer's state, so the panel keeps its own flag.
+  const [inFlight, setInFlight] = useState(false);
   const plan = useSaPlan(checked);
   const submit = useSubmitSa();
   const keyOf = useKeyOf();
   const note = useRef<HTMLDivElement>(null);
   // The governed keys start with the namespace's values, as the mockup fills Team and Team DL from it.
   const shown = values ?? Object.fromEntries(keys.map((f) => [f.id, valueOf(where.view, f)]));
-  const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setChecked(null); setAsked(false); setSubmitted(null); };
+  // A change forgets the check and the answer. Not while a submit is in flight: its answer would be an answer to another
+  // form than the one on the page and would not be shown, and a 202 that is not shown is a request the person does not know of.
+  const edit = <T,>(set: (v: T) => void) => (v: T) => { if (inFlight) return; set(v); setChecked(null); setAsked(false); setSubmitted(null); };
 
   const trimmed = name.trim();
   const local: { field: string; text: string }[] = [];
@@ -320,6 +353,9 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
   const errorOf = (field: string) => (asked ? local.find((l) => l.field === field)?.text : undefined);
 
   const onCheck = () => {
+    // Not while a submit is in flight: a check forgets the answer, and the 202 of a request that then holds the namespace
+    // would not be shown (check 23-H).
+    if (inFlight) return;
     // A create needs the instance's governed keys first: a check before they load would send a body without them.
     if (act.key === "create" && rules.state !== "ok") return;
     setAsked(true);
@@ -331,7 +367,8 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
   const onSubmit = () => {
     if (!planOk || submit.state === "sending" || sent) return;
     setSubmitted(fingerprint);
-    submit.submit(checked!, keyOf(fingerprint)).catch(() => undefined);
+    setInFlight(true);
+    submit.submit(checked!, keyOf(fingerprint)).catch(() => undefined).finally(() => setInFlight(false));
   };
   useEffect(() => { if (answered && answered.state !== "sending" && answered.state !== "idle") note.current?.focus(); }, [answered?.state]);
 
@@ -368,7 +405,7 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
   const kinds: Choice[] = [["ClusterRole", "on the allowlist"], ["Role", `of ${ns}`]].map(([k, sub]) => ({ label: k, sub, on: kind === k, pick: () => edit(setKind)(k as "ClusterRole" | "Role") }));
   const form = act.key === "create" ? (
     <Stack hasGutter>
-      <SaField id="sa-name" label="Name (required)" placeholder="e.g. payments-ci" value={name} onChange={edit(setName)} invalid={!!errorOf("sa-name")} error={errorOf("sa-name")}
+      <SaField id="sa-name" label="Name (required)" placeholder="e.g. payments-ci" value={name} onChange={edit(setName)} invalid={!!errorOf("sa-name")} error={errorOf("sa-name")} readOnly={inFlight}
         hint={`A DNS-1123 subdomain, up to 253 characters. Not ${PLATFORM}: the platform makes those in every namespace.`} />
       {rules.state === "loading" && <span role="status">Loading the form…</span>}
       {rules.state === "error" && <Alert variant="danger" isInline title="The form did not load." actionLinks={<AlertActionLink onClick={rules.reload}>Try again</AlertActionLink>}>{rules.cause}</Alert>}
@@ -377,7 +414,7 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
           {keys.map((f) => (
             <GridItem md={6} key={f.id}>
               <SaField id={`sa-${f.id}`} label={`${f.title ?? f.key} · ${f.kind} ${f.key} (required)`} type={f.format === "email-in-domains" ? "email" : "text"} mono={f.format !== "email-in-domains"}
-                value={shown[f.id] ?? ""} onChange={(v) => edit(setValues)({ ...shown, [f.id]: v })} invalid={!!errorOf(`sa-${f.id}`)} error={errorOf(`sa-${f.id}`)}
+                value={shown[f.id] ?? ""} onChange={(v) => edit(setValues)({ ...shown, [f.id]: v })} invalid={!!errorOf(`sa-${f.id}`)} error={errorOf(`sa-${f.id}`)} readOnly={inFlight}
                 hint={`Filled from the namespace; you can change it. The same rule as the namespace's ${f.kind}.`} />
             </GridItem>
           ))}
@@ -389,11 +426,11 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
     <Stack hasGutter>
       <FormGroup label="Kind of role" role="group" fieldId="sa-kind"><Choices label="Kind of role" options={kinds} /></FormGroup>
       <SaField id="sa-role" label={`${kind} (required)`} placeholder={kind === "ClusterRole" ? "e.g. edit" : "e.g. secret-reader"} value={role} onChange={edit(setRole)}
-        invalid={!!errorOf("sa-role")} error={errorOf("sa-role")}
+        invalid={!!errorOf("sa-role")} error={errorOf("sa-role")} readOnly={inFlight}
         hint={kind === "ClusterRole" ? `Check (dry run) says when a ClusterRole is not on the ${env} allowlist, and names the ones that are.` : `A Role that ${ns} holds. One that writes RBAC objects, escalates, binds, impersonates or uses an SCC is refused.`} />
     </Stack>
   ) : (
-    <SaField id="sa-scc" label="SCC (required)" placeholder="e.g. nonroot-v2" value={scc} onChange={edit(setScc)} invalid={!!errorOf("sa-scc")} error={errorOf("sa-scc")}
+    <SaField id="sa-scc" label="SCC (required)" placeholder="e.g. nonroot-v2" value={scc} onChange={edit(setScc)} invalid={!!errorOf("sa-scc")} error={errorOf("sa-scc")} readOnly={inFlight}
       hint="An SCC on this environment's allowlist (access.yaml). cmapi binds the cluster's ClusterRole system:openshift:scc:<name>; it never creates or changes an SCC. anyuid adds one platform approval." />
   );
 
@@ -403,7 +440,7 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
   const appr = planOk ? approvalOf(planOk, env) : null;
   const panel: PanelView = {
     title: texts.title, lede: texts.lede, danger: false, form,
-    why: { value: why, placeholder: texts.why, onChange: edit(setWhy) },
+    why: { value: why, placeholder: texts.why, onChange: edit(setWhy), readOnly: inFlight },
     list: planOk ? listOf(planOk) : [], rows: [],
     busy: checked !== null && plan.state === "sending" ? "Checking…" : null,
     note: answer?.note
@@ -513,7 +550,12 @@ function TokenPanel({ act, where }: { act: ActOf<"token">; where: Where }) {
   const ok = useRef<HTMLDivElement>(null);
   useEffect(() => { if (token.state === "ok") ok.current?.focus(); }, [token.state]);
   const auds = aud.trim() ? aud.split(",").map((s) => s.trim()) : [];
-  const lifeName = TOKEN_LIVES.find(([s]) => s === life)?.[1] ?? `${life} s`;
+  // The words of a 200 are about the call that was sent, not about the form, which can change while the call is in flight,
+  // and about the expiry the cluster granted, which can be shorter than the lifetime asked (check 24-E).
+  const asked = token.sent;
+  const askedLife = asked?.body.expirationSeconds ?? DEFAULT_LIFE;
+  const askedAuds = asked?.body.audiences ?? [];
+  const short = token.state === "ok" && asked !== null && Date.parse(token.data.expiresAt) < asked.at + askedLife * 1000 - CLOCK_SKEW_MS;
   const close = () => { token.discard(); where.close(); };
   const issue = () => {
     setCopied(null);
@@ -537,7 +579,7 @@ function TokenPanel({ act, where }: { act: ActOf<"token">; where: Where }) {
     },
     issued: token.state !== "ok" ? null : {
       okTitle: `200 OK · token for ${act.sa} · expires ${expiryOf(token.data.expiresAt)}`,
-      okText: `Valid for ${lifeName}, for ${token.data.audiences.length && auds.length ? token.data.audiences.join(", ") : "the cluster's API server"}. The issuance is recorded in the audit log without the token.`,
+      okText: `${short ? `Valid until ${expiryOf(token.data.expiresAt)} (the cluster granted less than the ${lifeNameOf(askedLife)} asked)` : `Valid for ${lifeNameOf(askedLife)}`}, for ${token.data.audiences.length && askedAuds.length ? token.data.audiences.join(", ") : "the cluster's API server"}. The issuance is recorded in the audit log without the token.`,
       value: token.data.token, copyLabel: copied === "yes" ? "Copied" : "Copy token",
       copyHint: copied === "yes" ? "Copied to the clipboard." : copied === "no" ? "This browser did not allow the copy: select the token and copy it yourself." : "",
       copy,
@@ -549,15 +591,9 @@ function TokenPanel({ act, where }: { act: ActOf<"token">; where: Where }) {
       title: `${token.status} ${token.code} · no token issued`,
       text: token.code === "validation-failed" ? "Use up to 10 distinct audiences of 1–253 visible ASCII characters each." : token.detail,
       body: problemBody(token), actions: [{ label: "Close", onClick: close }]
-    } : null
+    } : null,
+    failed: token.state === "error" ? { title: "No token issued.", text: token.cause, retry: issue } : null
   };
-  return (
-    <>
-      <SaTokenPanel tok={tok} okRef={ok} />
-      {token.state === "error" && (
-        <Alert variant="danger" isInline title="No token issued." actionLinks={<AlertActionLink onClick={issue}>Try again</AlertActionLink>}>{token.cause}</Alert>
-      )}
-    </>
-  );
+  return <SaTokenPanel tok={tok} okRef={ok} />;
 }
 

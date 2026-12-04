@@ -1007,8 +1007,10 @@ export function apiHandler({ issuer, portalOrigin }) {
      * #23 and #24: "cluster/namespace" → its ServiceAccounts (serviceAccountsOf when absent); the environment's allowlists
      * (access.yaml) and the Roles a namespace holds, with why each may not be granted; GET /api/v1/admin/plugins; each token
      * issued, so a test can look for it where it must not be; and `saMode` / `tokenMode` for the refusals of the cluster.
+     * `tokenCapSeconds` is the most the cluster grants (null: what was asked): "The token issuer may return a token with a
+     * different validity duration" (k8s.io/api authentication/v1, TokenRequestSpec.ExpirationSeconds).
      */
-    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok"
+    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok", tokenCapSeconds: null
   };
   const problem = (res, body, cors) => {
     res.writeHead(body.status, { ...cors, "content-type": "application/problem+json" });
@@ -1631,7 +1633,7 @@ export function apiHandler({ issuer, portalOrigin }) {
         state.tokens.push(token);
         if (state.lose.has(route)) return req.socket.destroy();
         res.writeHead(200, { ...cors, "content-type": "application/json", "cache-control": "no-store" });
-        return res.end(JSON.stringify({ clusterId, namespace: ns, serviceAccount: sa, token, expiresAt: new Date(Date.now() + seconds * 1000).toISOString().slice(0, 19) + "Z",
+        return res.end(JSON.stringify({ clusterId, namespace: ns, serviceAccount: sa, token, expiresAt: new Date(Date.now() + Math.min(seconds, state.tokenCapSeconds ?? seconds) * 1000).toISOString().slice(0, 19) + "Z",
           audiences: audiences ?? ["https://kubernetes.default.svc"] }));
       }
 

@@ -372,7 +372,7 @@ const MUTANTS = [
   ["SA-23 Submit is on before a check", "src/portal/ServiceAccountsCard.tsx", `confirm: { label: "Submit request", danger: false, locked: !planOk,`, `confirm: { label: "Submit request", danger: false, locked: false,`, "portal", "23-C"],
   // Two guards turn Submit off after a change: an edit forgets the checked write, and a plan counts only for the write it checked.
   // A mutant of the second alone is equivalent on every path a person takes (run 1: it survived), so this one breaks the first.
-  ["SA-23 a change keeps the last check", "src/portal/ServiceAccountsCard.tsx", `(v: T) => { set(v); setChecked(null); setAsked(false); setSubmitted(null); };`, `(v: T) => { set(v); setAsked(false); setSubmitted(null); };`, "portal", "23-C"],
+  ["SA-23 a change keeps the last check", "src/portal/ServiceAccountsCard.tsx", `(v: T) => { if (inFlight) return; set(v); setChecked(null); setAsked(false); setSubmitted(null); };`, `(v: T) => { if (inFlight) return; set(v); setAsked(false); setSubmitted(null); };`, "portal", "23-C"],
   ["SA-23 Check runs before the governed keys load", "src/portal/ServiceAccountsCard.tsx", `if (act.key === "create" && rules.state !== "ok") return;`, ``, "portal", "23-C"],
   ["SA-23 a new Idempotency-Key for each submit", "src/portal/ServiceAccountsCard.tsx", `if (held.current?.write !== fingerprint) held.current =`, `held.current =`, "portal", "23-R"],
   ["SA-23 a refusal hides its errors (the allowlist)", "src/portal/ServiceAccountsCard.tsx", `const errorsText = (errors: ProblemItem[]): string => (errors.length ?`, `const errorsText = (errors: ProblemItem[]): string => (false ?`, "portal", "23-G"],
@@ -390,6 +390,21 @@ const MUTANTS = [
   ["SA-24 Done keeps the token on the page", "src/portal/ServiceAccountsCard.tsx", `done: close, extra: []`, `done: () => undefined, extra: []`, "portal", "24-T"],
   ["SA-24 the copy always says Copied", "src/portal/ServiceAccountsCard.tsx", `if (write) write.then(() => setCopied("yes"), () => setCopied("no")); else setCopied("no");`, `setCopied("yes");`, "portal", "24-C"],
   ["SA-24 a refused token hides the API's words", "src/portal/ServiceAccountsCard.tsx", `: token.detail,\n      body: problemBody(token)`, `: "The token was not issued.",\n      body: problemBody(token)`, "portal", "24-R"],
+  // The review of #934: the focus after a panel closes, the live regions, a submit in flight, a double click and the tab change.
+  ["SA-R1 a closed panel drops the focus", "src/portal/ServiceAccountsCard.tsx", `const close = () => focusBack(() => setAct(null), () => (opener.current ? openerOf(opener.current) : null), CARD);`, `const close = () => setAct(null);`, "portal", "23-F"],
+  ["SA-R1 a closed panel puts the focus on the card, whatever opened it", "src/portal/ServiceAccountsCard.tsx", `() => (opener.current ? openerOf(opener.current) : null), CARD);`, `() => null, CARD);`, "portal", "23-F"],
+  ["SA-R1 the note's live region comes with its message", "src/components/serviceAccounts.tsx", `<div ref={noteRef} tabIndex={-1} role="status" className="cp-live">\n        {panel.note && <Callout tone={panel.note.tone} title={panel.note.title}>{panel.note.text}</Callout>}\n      </div>`,
+    `{panel.note && <div ref={noteRef} tabIndex={-1} role="status"><Callout tone={panel.note.tone} title={panel.note.title}>{panel.note.text}</Callout></div>}`, "portal", "23-A"],
+  ["SA-R1 the token's answer is in no live region", "src/components/serviceAccounts.tsx", `<div ref={okRef} tabIndex={-1} role="status" className="cp-live">`, `<div ref={okRef} tabIndex={-1} className="cp-live">`, "portal", "23-A"],
+  ["SA-R1 the form changes while its submit is in flight", "src/portal/ServiceAccountsCard.tsx", `    setInFlight(true);\n`, ``, "portal", "23-W"],
+  ["SA-R1 a second click issues a second token", "src/api/hooks.ts", `    if (inFlight.current) return;\n    inFlight.current = true;\n    setOutcome({ state: "sending" });`, `    inFlight.current = true;\n    setOutcome({ state: "sending" });`, "portal", "24-D"],
+  ["SA-R1 the Quotas tab stays mounted behind another tab, with its token", "src/portal/PortalApp.tsx", `mountOnEnter unmountOnExit>`, `mountOnEnter>`, "portal", "24-D"],
+  ["SA-R1 sa-tokens reads as off before plugins.yaml is read", "src/portal/ServiceAccountsCard.tsx", "const tokFoot = !tokOn && !tokPending ?", "const tokFoot = !tokOn ?", "portal", "24-P"],
+  // Reviewer 2: Check during a submit in flight, the Checking… line's live region, and the words of an issued token.
+  ["SA-R2 Check drops the answer of a submit in flight", "src/portal/ServiceAccountsCard.tsx", `    if (inFlight) return;\n    // A create needs the instance's governed keys first`, `    // A create needs the instance's governed keys first`, "portal", "23-H"],
+  ["SA-R2 the Checking… line comes with its live region", "src/components/serviceAccounts.tsx", `<span role="status" className="cp-live">{panel.busy}</span>`, `{panel.busy && <span role="status">{panel.busy}</span>}`, "portal", "23-B"],
+  ["SA-R2 the token's words follow the form, not the call", "src/portal/ServiceAccountsCard.tsx", `const asked = token.sent;`, `const asked = { body: { expirationSeconds: life, audiences: auds }, at: Date.now() };`, "portal", "24-E"],
+  ["SA-R2 a shorter grant reads as the lifetime asked", "src/portal/ServiceAccountsCard.tsx", `const short = token.state === "ok" && asked !== null &&`, `const short = false && token.state === "ok" && asked !== null &&`, "portal", "24-E"],
   ["Try again is connected to nothing", "src/portal/RequestsTab.tsx", `<AlertActionLink onClick={retry}>`, `<AlertActionLink onClick={() => {}}>`, "portal"],
   ["no loading line", "src/portal/RequestsTab.tsx", `<span role="status">Loading requests…</span>`, ``, "portal"],
   ["sign-out stays in the browser", "src/portal/PortalApp.tsx", `void auth.signoutRedirect();`, ``, "portal"],

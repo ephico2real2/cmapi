@@ -71,9 +71,10 @@ export function Head({ title, lede, pill }: { title: string; lede?: ReactNode; p
   );
 }
 
-export function Panel({ id, title, pill, children }: { id?: string; title?: ReactNode; pill?: ReactNode; children: ReactNode }) {
+/** `focusable` lets a script put the focus on the card (tabIndex -1: not in the Tab order), as focusBack does when a trigger is gone. */
+export function Panel({ id, title, pill, focusable = false, children }: { id?: string; title?: ReactNode; pill?: ReactNode; focusable?: boolean; children: ReactNode }) {
   return (
-    <Card id={id} isCompact>
+    <Card id={id} isCompact tabIndex={focusable ? -1 : undefined}>
       {title && (
         <CardHeader actions={pill ? { actions: pill, hasNoOffset: true } : undefined}>
           <CardTitle component="h2">{title}</CardTitle>
@@ -302,6 +303,19 @@ export function Code({ label, text }: { label?: ReactNode; text: string }) {
 export function focusAfter(update: () => void, id: string): void {
   flushSync(update);
   document.getElementById(id)?.focus();
+}
+
+/**
+ * Applies a state change that removes what holds the focus (a panel that closes), then gives the focus back to the control
+ * that opened it, both before the click returns, as focusAfter does. Without it the focus falls to <body>, and the next Tab
+ * starts at the top of the page. WAI-ARIA APG, Dialog (Modal) pattern: "When a dialog closes, focus returns to the element
+ * that invoked the dialog unless either: The invoking element no longer exists. Then, focus is set on another element that
+ * provides logical work flow." (https://www.w3.org/WAI/ARIA/apg/patterns/dialog-modal/). `opener` looks the control up after
+ * the change; `fallbackId` names the element that takes the focus when it is gone. Call it from an event handler only.
+ */
+export function focusBack(update: () => void, opener: () => HTMLElement | null | undefined, fallbackId: string): void {
+  flushSync(update);
+  (opener() ?? document.getElementById(fallbackId))?.focus();
 }
 
 /** A field's helper text. Its `id` is what the field's aria-describedby names, so a screen reader reads it with the field. */

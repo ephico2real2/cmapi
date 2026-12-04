@@ -43,7 +43,7 @@ async function fresh({ user = "requester", items = sixtyOne, mode = "ok", width 
     tiers: SAMPLES.operations.tiers_tiers.response.body, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(), kpi,
     expirations, never, today: SAMPLES.operations.expiration_expirations.response.body.today, metadataKeys, protection: new Map(), policies, rejections, capacity, notModified: 0, usage,
     placement: null, placements: new Map(), placed: 0,
-    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok" });
+    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok", tokenCapSeconds: null });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -3664,6 +3664,269 @@ try {
     await page.keyboard.press("Enter");
     await saPanel(page).getByRole("heading", { name: `Grant an SCC to ${deployer}` }).waitFor();
     assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-scc");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #934 (reviewer 1). Each of these fails on the pull request's head and passes with its fix, or pins a guard
+  // that no check of the pull request could fail on (tests/api/mutants.mjs, SA-R1).
+  const focusName = (page) => page.evaluate(() => { const el = document.activeElement; return el?.getAttribute("aria-label") || el?.id || el?.innerText?.trim() || el?.tagName; });
+
+  await check("23-F closing a panel gives the focus back to what opened it, and to the card when that is gone (APG: focus returns to the invoking element)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [404, 412];
+    await saOpen(page);
+    // Create service account, then Cancel: the button that opened the form.
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await saPanel(page).count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.innerText?.trim()), "Create service account", "Cancel of the create gives the focus back to Create service account");
+    // A kebab's item, then Cancel: the kebab (its menu item is gone with the menu).
+    await saMenu(page, deployer, "Add role grant");
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Cancel of a grant gives the focus back to the row's kebab");
+    // A grant's ✕, then Keep grant: the ✕.
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await focusName(page), `Remove ClusterRole edit from ${deployer}`, "Keep grant gives the focus back to the grant's ✕");
+    // Delete service account, then Keep service account: the kebab.
+    await saMenu(page, batch, "Delete service account");
+    await saPanel(page).getByText("If-Match matches the ETag").waitFor();
+    await saPanel(page).getByRole("button", { name: "Keep service account" }).click();
+    assert.equal(await focusName(page), `Actions for ${batch}`, "Keep service account gives the focus back to the row's kebab");
+    // Issue token: Cancel, and Done after a token.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Cancel" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Cancel of a token gives the focus back to the row's kebab");
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    assert.equal(await focusName(page), `Actions for ${deployer}`, "Done gives the focus back to the row's kebab");
+    // The trigger is gone: the grant was removed by another change while its confirmation was open. The 412 reads the list
+    // again, the ✕ is no longer on the page, and Keep grant puts the focus on the card, never on <body>.
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove SCC grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    const where = `${saTarget.clusterId}/${saTarget.name}`;
+    api.state.serviceAccounts.set(where, api.state.serviceAccounts.get(where).map((s) => (s.name === batch ? { ...s, sccs: [] } : s)));
+    api.state.etags.set(where, "feedfacecafe0934");
+    await confirm.click();
+    await saCard(page).getByRole("button", { name: `Remove SCC nonroot-v2 from ${batch}` }).waitFor({ state: "detached" });
+    await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+    assert.equal(await saPanel(page).count(), 0);
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "sa-card", "with its ✕ gone, the focus goes to the card");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-A a refusal is said in a live region that is on the page before the refusal: a check's, a token's 422 and a token's 503 (WCAG ARIA22, step 1)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    expectedStatus = [422, 503];
+    await saOpen(page);
+    const LIVE = "[role=status], [role=alert], [aria-live]";
+    // Marks each live region that is on the page now; a message said later must be inside one of them.
+    const mark = (root) => page.evaluate(([sel, live]) => document.querySelectorAll(`${sel} :is(${live})`).forEach((el) => { el.dataset.before = "yes"; }), [root, LIVE]);
+    const regionOf = (text) => page.evaluate(([words, live]) => {
+      const alert = [...document.querySelectorAll("#sa-card .pf-v6-c-alert")].find((el) => el.innerText.includes(words));
+      return alert ? alert.closest(live)?.dataset.before ?? "a region that came with its message, or none" : "no such message";
+    }, [text, LIVE]);
+    await saMenu(page, deployer, "Add role grant");
+    await page.locator("#sa-role").fill("cluster-admin");
+    await mark("#sa-act");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText(/The check failed: 422 policy-violation/).waitFor();
+    assert.equal(await regionOf("The check failed: 422 policy-violation"), "yes", "the check's refusal is in a live region that was there before it");
+    await saPanel(page).getByRole("button", { name: "Cancel" }).click();
+    api.state.tokenMode = "not-bound";
+    await saMenu(page, deployer, "Issue token");
+    await mark("#sa-card");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText("422 token-issuer-not-bound · no token issued").waitFor();
+    assert.equal(await regionOf("422 token-issuer-not-bound · no token issued"), "yes", "the token's refusal is in a live region that was there before it");
+    await saTok(page).getByRole("button", { name: "Close" }).click();
+    api.state.tokenMode = "unavailable";
+    await saMenu(page, deployer, "Issue token");
+    await mark("#sa-card");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saCard(page).getByText("No token issued.").waitFor();
+    assert.equal(await regionOf("No token issued."), "yes", "the token's 503 is in a live region that was there before it");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-W a submit in flight: the form takes no change, so its answer is shown; the 202 is never lost", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === saPath() && !call.query.dryRun, until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-act .pf-v6-c-button.pf-m-in-progress") !== null);
+    // The person types on while the API answers: the keys go to the Justification, which must not take them.
+    await page.locator("#sa-why").focus();
+    await page.keyboard.type("late words");
+    await page.locator("#sa-name").focus();
+    await page.keyboard.type("x");
+    api.state.hold = null;
+    held.resolve();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    assert.equal(await page.locator("#sa-why").inputValue(), "", "the Justification took nothing while the submit was in flight");
+    assert.equal(await page.locator("#sa-name").inputValue(), "payments-ci", "nor did Name");
+    assert.equal(saCalls().filter((c) => c.method === "POST" && !c.query.dryRun).length, 1, "one write");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-D Issue token and a removal's confirm send one call on a double click; the token leaves the page with the tab and with the namespace", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    // Each call is a new credential: a double click issues one token, not two.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).dblclick();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.path.endsWith("/tokens")).length, 1, "one token for a double click");
+    assert.equal(api.state.tokens.length, 1);
+    const token = api.state.tokens.at(-1);
+    assert.equal(await saTok(page).getByLabel("Token · shown once").inputValue(), token);
+    // Another tab: the Quotas tab is unmounted, and the token goes with it; coming back does not show it again.
+    await page.getByRole("tab", { name: "Requests" }).click();
+    await page.locator("table[aria-label=Requests]").waitFor();
+    assert.ok(!(await page.content()).includes(token), "a tab change removes the token from the page");
+    await saOpen(page);
+    assert.equal(await saTok(page).count(), 0, "the panel is not open again");
+    assert.ok(!(await page.content()).includes(token), "and the token is not back");
+    // Another namespace: the card of the first is unmounted with its token.
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    const second = api.state.tokens.at(-1);
+    const other = named.find((r) => r.env === "dev" && !r.openRequest && r.name !== saTarget.name);
+    await manage(page, other);
+    await saTable(page).locator("tbody tr").first().waitFor();
+    assert.ok(!(await page.content()).includes(second), "choosing another namespace removes the token from the page");
+    const kept = await page.evaluate(() => JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, href: location.href, state: history.state }));
+    assert.ok(!kept.includes(token) && !kept.includes(second), "neither token is in storage, the address or the history state");
+    // A removal's confirm: a double click sends one DELETE.
+    await manage(page, saTarget);
+    await saTable(page).locator("tbody tr").first().waitFor();
+    await saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` }).click();
+    const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+    await confirm.and(page.locator(":not([aria-disabled=true])")).waitFor();
+    await confirm.dblclick();
+    await saPanel(page).getByText(/202 Accepted/).waitFor();
+    await page.waitForTimeout(300);
+    assert.equal(saCalls().filter((c) => c.method === "DELETE" && !c.query.dryRun).length, 1, "one DELETE for a double click");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-P while GET /api/v1/admin/plugins is not answered, the card does not say that plugins.yaml turns sa-tokens off", async () => {
+    const { context, page, errors } = await quotaFresh();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.path === "/api/v1/admin/plugins", until: held.promise };
+    await saOpen(page);
+    await page.waitForFunction(() => document.querySelector("#sa-card")?.innerText.includes("Issue token"));
+    const waiting = await saCard(page).innerText();
+    assert.doesNotMatch(waiting, /plugins\.yaml turns sa-tokens off/, "nothing is said of plugins.yaml before it is read");
+    // Not offered before the answer either: the API may refuse it there.
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+    assert.deepEqual((await page.getByRole("menuitem").allInnerTexts()).map((t) => t.split("\n")[0]), ["Add role grant", "Add SCC grant", "Delete service account"]);
+    await page.keyboard.press("Escape");
+    api.state.hold = null;
+    held.resolve();
+    await saCard(page).getByRole("button", { name: `Actions for ${deployer}` }).click();
+    await page.getByRole("menuitem", { name: /^Issue token/ }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // Review of #934 (reviewer 2): what reviewer 1's checks leave open. Each fails with reviewer 1's fix alone.
+  await check("23-H a submit in flight: Check (dry run) sends nothing and does not drop the answer; the 202 is shown", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saCard(page).getByRole("button", { name: "Create service account" }).click();
+    await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+    await page.locator("#sa-name").fill("payments-ci");
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === saPath() && !call.query.dryRun, until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Submit request" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-act .pf-v6-c-button.pf-m-in-progress") !== null);
+    // Check again while the API answers the submit: the answer of the submit must still be the panel's.
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await page.waitForTimeout(300);
+    api.state.hold = null;
+    held.resolve();
+    await saPanel(page).getByText(/202 Accepted · req-\d{8}-9\d{3} · pending_approval/).waitFor();
+    const posts = saCalls().filter((c) => c.method === "POST" && c.path === saPath());
+    assert.equal(posts.filter((c) => c.query.dryRun).length, 1, "no dry run is sent while the submit is in flight");
+    assert.equal(posts.filter((c) => !c.query.dryRun).length, 1, "one write");
+    await saPanel(page).getByRole("button", { name: "Open at current step" }).waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("23-B the panel's Checking… line is said in a live region that is on the page before it (WCAG ARIA22, step 1)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saMenu(page, deployer, "Add SCC grant");
+    await page.locator("#sa-scc").fill("nonroot-v2");
+    const LIVE = "[role=status], [role=alert], [aria-live]";
+    await page.evaluate((live) => document.querySelectorAll(`#sa-act :is(${live})`).forEach((el) => { el.dataset.before = "yes"; }), LIVE);
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.query.dryRun === "true", until: held.promise };
+    await saPanel(page).getByRole("button", { name: "Check (dry run)" }).click();
+    await saPanel(page).getByText("Checking…").waitFor();
+    const region = await page.evaluate((live) => {
+      const line = [...document.querySelectorAll(`#sa-act :is(${live})`)].find((el) => el.textContent.trim() === "Checking…");
+      return line ? line.closest("[data-before]")?.dataset.before ?? "a region that came with its message" : "no region";
+    }, LIVE);
+    api.state.hold = null;
+    held.resolve();
+    assert.equal(region, "yes", "Checking… is in a live region that was there before it");
+    await saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("24-E the token's words are the call's that was sent and the answer's: a lifetime and audiences changed in flight, and a cluster that grants less (TokenRequestSpec: a client needs to check the expiration)", async () => {
+    const { context, page, errors } = await quotaFresh();
+    await saOpen(page);
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByLabel("Audiences (optional)").fill("https://vault.example.test");
+    const held = Promise.withResolvers();
+    api.state.hold = { match: (call) => call.method === "POST" && call.path === `${saPath()}/${deployer}/tokens`, until: held.promise };
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await page.waitForFunction(() => document.querySelector("#sa-tok .pf-v6-c-button.pf-m-in-progress") !== null);
+    // The person changes the form while the API answers: the answer is still about the call that was sent.
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^24 hours/ }).click();
+    await page.locator("#sa-aud").focus();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.press("Backspace");
+    api.state.hold = null;
+    held.resolve();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.deepEqual(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body, { expirationSeconds: 3600, audiences: ["https://vault.example.test"] });
+    const said = async () => (await saTok(page).innerText()).match(/Valid [^\n]*?\. The issuance/)?.[0];
+    assert.equal(await said(), "Valid for 1 hour, for https://vault.example.test. The issuance", "the lifetime and the audience of the token that was issued");
+    await saTok(page).getByRole("button", { name: "Done · discard the token" }).click();
+    // The cluster grants less than was asked: the words say so, never the lifetime asked for.
+    api.state.tokenCapSeconds = 3600;
+    await saMenu(page, deployer, "Issue token");
+    await saTok(page).getByRole("group", { name: "Lifetime" }).getByRole("button", { name: /^8 hours/ }).click();
+    await saTok(page).getByRole("button", { name: "Issue token" }).click();
+    await saTok(page).getByText(/200 OK · token for/).waitFor();
+    assert.equal(saCalls().filter((c) => c.path.endsWith("/tokens")).at(-1).body.expirationSeconds, 28800);
+    assert.match(await said(), /^Valid until \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z \(the cluster granted less than the 8 hours asked\), for the cluster's API server\. The issuance$/,
+      "not the lifetime asked for: the expiry the cluster granted");
     assert.deepEqual(errors, []);
     await context.close();
   });

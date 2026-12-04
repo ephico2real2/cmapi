@@ -4,7 +4,7 @@
 // (saView() of mockups/portal/Main.dc.html). One renderer for both, so the parity test of the demo also holds the portal's
 // markup to the mockup. The words are the mockup's; PatternFly gives the look. MOCKUP-CONTRACT.md lists what differs.
 import {
-  ActionGroup, Button, Card, CardBody, CardHeader, CardTitle, Content, Flex, FlexItem, FormGroup, Icon, InputGroup, InputGroupItem, Label, MenuToggle,
+  ActionGroup, Alert, AlertActionLink, Button, Card, CardBody, CardHeader, CardTitle, Content, Flex, FlexItem, FormGroup, Icon, InputGroup, InputGroupItem, Label, MenuToggle,
   Stack, TextArea, TextInput
 } from "@patternfly/react-core";
 import { EllipsisVIcon, ExclamationCircleIcon } from "@patternfly/react-icons";
@@ -148,15 +148,18 @@ export function SaSection({ id, headingId, title, danger = false, children }: { 
 }
 
 /** A text field of a panel's form, with its hint under it and named by its label. */
-export function SaField({ id, label, value, onChange, hint, hintId, placeholder, type = "text", mono = true, invalid = false, error, inputRef }: {
+export function SaField({ id, label, value, onChange, hint, hintId, placeholder, type = "text", mono = true, invalid = false, error, inputRef, readOnly = false }: {
   id: string; label: string; value: string; onChange: (value: string) => void; hint?: ReactNode; hintId?: string; placeholder?: string;
   type?: "text" | "email"; mono?: boolean; invalid?: boolean; error?: string; inputRef?: Ref<HTMLInputElement>;
+  /** While the write of the form is in flight: the field keeps the value that was sent. */
+  readOnly?: boolean;
 }) {
   const describedBy = [hint ? hintId ?? `${id}-hint` : null, error ? `${id}-error` : null].filter(Boolean).join(" ") || undefined;
   return (
     <FormGroup label={label} fieldId={id}>
       <TextInput id={id} ref={inputRef} type={type} value={value} placeholder={placeholder} autoComplete="off" spellCheck={false} className={mono ? "cp-mono" : undefined}
-        validated={invalid ? "error" : "default"} aria-invalid={invalid} aria-describedby={describedBy} onChange={(_, v) => onChange(v)} />
+        validated={invalid ? "error" : "default"} aria-invalid={invalid} aria-describedby={describedBy} readOnlyVariant={readOnly ? "default" : undefined}
+        onChange={(_, v) => onChange(v)} />
       {hint && <Hint id={hintId ?? `${id}-hint`}>{hint}</Hint>}
       {error && <Hint id={`${id}-error`}>{error}</Hint>}
     </FormGroup>
@@ -170,7 +173,7 @@ export interface PanelView {
   danger: boolean;
   /** The fields of a create, a grant or an SCC grant; none for a removal. */
   form: ReactNode;
-  why: { value: string; placeholder: string; onChange: (value: string) => void } | null;
+  why: { value: string; placeholder: string; onChange: (value: string) => void; readOnly?: boolean } | null;
   list: Check[];
   rows: { k: string; v: string }[];
   /** A status line while the API answers ("Checking…"); the portal's, which the mockup's model never needs. */
@@ -186,7 +189,14 @@ export interface PanelView {
   done: { actions: { label: string; onClick: () => void }[] } | null;
 }
 
-/** One write's panel: its form, then the dry run, then the answer, in the mockup's order. */
+/**
+ * One write's panel: its form, then the dry run, then the answer, in the mockup's order. The Checking… line and the note (a
+ * passed check, a refusal, the 202) are each said in a live region that is in the panel from its first render and empty until then: a region that comes with
+ * its message is not announced reliably. WCAG technique ARIA22, test 1: "Check that the container destined to hold the status
+ * message has a role attribute with a value of status before the status message occurs."
+ * (https://www.w3.org/WAI/WCAG22/Techniques/aria/ARIA22). PatternFly, Alert accessibility: "Ensure the alert group exists in
+ * the DOM on page load when one is intended or expected to be rendered." The region also takes the focus for an answer.
+ */
 export function SaPanel({ panel, noteRef }: { panel: PanelView; noteRef?: Ref<HTMLDivElement> }) {
   const a = panel.asking;
   return (
@@ -195,17 +205,16 @@ export function SaPanel({ panel, noteRef }: { panel: PanelView; noteRef?: Ref<HT
       {panel.form}
       {panel.why && (
         <FormGroup label="Justification (optional)" fieldId="sa-why">
-          <TextArea id="sa-why" placeholder={panel.why.placeholder} value={panel.why.value} onChange={(_, v) => panel.why!.onChange(v)} />
+          <TextArea id="sa-why" placeholder={panel.why.placeholder} value={panel.why.value} readOnlyVariant={panel.why.readOnly ? "default" : undefined}
+            onChange={(_, v) => panel.why!.onChange(v)} />
         </FormGroup>
       )}
       {panel.list.length > 0 && <Checks items={panel.list} />}
       {panel.rows.length > 0 && <KV rows={panel.rows} />}
-      {panel.busy && <span role="status">{panel.busy}</span>}
-      {panel.note && (
-        <div ref={noteRef} tabIndex={-1} role="status">
-          <Callout tone={panel.note.tone} title={panel.note.title}>{panel.note.text}</Callout>
-        </div>
-      )}
+      <span role="status" className="cp-live">{panel.busy}</span>
+      <div ref={noteRef} tabIndex={-1} role="status" className="cp-live">
+        {panel.note && <Callout tone={panel.note.tone} title={panel.note.title}>{panel.note.text}</Callout>}
+      </div>
       {panel.body && <Code text={panel.body} />}
       {a && (
         <Stack>
@@ -247,13 +256,16 @@ export interface TokenView {
     extra: { label: string; onClick: () => void }[];
   } | null;
   refused: { title: string; text: string; body: string; actions: { label: string; onClick: () => void }[] } | null;
+  /** The API did not answer (a 5xx, or no answer): no token, and the same call can be sent again. The portal's; the mockup's model cannot fail. */
+  failed?: { title: string; text: string; retry: () => void } | null;
 }
 
 /**
  * Issue token (#24): the lifetime's four presets and the audiences, then the token shown once in a read-only field with Copy.
  * Not PatternFly's ClipboardCopy: its copy (clipboardCopyFunc, 6.7.0) calls navigator.clipboard.writeText without waiting for
  * its promise and then always says the copy succeeded, and the mockup says when the browser refuses the copy. The field is a
- * read-only TextInput with a Button in an InputGroup, and the result is a status line.
+ * read-only TextInput with a Button in an InputGroup, and the result is a status line. The answer (the 200, a refusal, or no
+ * answer) is said in one live region that is in the panel before it, as SaPanel's note is (ARIA22).
  */
 export function SaTokenPanel({ tok, okRef }: { tok: TokenView; okRef?: Ref<HTMLDivElement> }) {
   return (
@@ -274,9 +286,15 @@ export function SaTokenPanel({ tok, okRef }: { tok: TokenView; okRef?: Ref<HTMLD
           </ActionGroup>
         </>
       )}
+      <div ref={okRef} tabIndex={-1} role="status" className="cp-live">
+        {tok.issued && <Callout tone="ok" title={tok.issued.okTitle}>{tok.issued.okText}</Callout>}
+        {tok.refused && <Callout tone="bad" title={tok.refused.title}>{tok.refused.text}</Callout>}
+        {tok.failed && (
+          <Alert variant="danger" isInline title={tok.failed.title} actionLinks={<AlertActionLink onClick={tok.failed.retry}>Try again</AlertActionLink>}>{tok.failed.text}</Alert>
+        )}
+      </div>
       {tok.issued && (
         <>
-          <div ref={okRef} tabIndex={-1} role="status"><Callout tone="ok" title={tok.issued.okTitle}>{tok.issued.okText}</Callout></div>
           <FormGroup label="Token · shown once" fieldId="sa-token">
             <InputGroup>
               <InputGroupItem isFill>
@@ -298,7 +316,6 @@ export function SaTokenPanel({ tok, okRef }: { tok: TokenView; okRef?: Ref<HTMLD
       )}
       {tok.refused && (
         <>
-          <div role="status"><Callout tone="bad" title={tok.refused.title}>{tok.refused.text}</Callout></div>
           <Code text={tok.refused.body} />
           <Flex gap={{ default: "gapSm" }}>
             {tok.refused.actions.map((x) => <FlexItem key={x.label}><Button variant="secondary" size="sm" onClick={x.onClick}>{x.label}</Button></FlexItem>)}
