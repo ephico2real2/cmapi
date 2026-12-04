@@ -382,11 +382,11 @@ Consequences in the demo build:
 
 | Tab | State in the model | Datasets, and the API behind each | Actions |
 |---|---|---|---|
-| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing`, `act`, `evNamesOpen`, `who` (proposed, #150, #840) | `wf`: `GET /api/v1/requests/{id}/events`; `evNames`: the event labels (proposed) | Scenario, step, Back, Next, Reset, Play; Cancel, Retry, Revert, Confirm prune (proposed) |
+| Workflow | `tab`, `inst`, `scn`, `i`, `pos`, `playing`, `act`, `evNamesOpen`, `who` (#150, #840) | `wf`: `GET /api/v1/requests/{id}/events`; `evNames`: the event labels | Scenario, step, Back, Next, Reset, Play; Cancel, Retry, Revert, Confirm prune |
 | New namespace | `env`, `tier`, `team`, `region`, `name`, `nsExp`, `dry` | `place`: `POST /api/v1/capacity:place?dryRun=true`, and without dryRun at Submit (#303); `appr`: `POST ...?dryRun=true`; `GET /api/v1/tiers`; the regions: `GET /api/v1/clusters`; the labels and annotations: `GET /api/v1/metadata-keys` | Dry run, Submit |
-| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted` (proposed), `saMenu`, `saAct` (proposed, #23, #24) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}` and `GET .../namespaces/{ns}/quota`; the change: `PATCH .../namespaces/{ns}` or `PATCH .../namespaces/{ns}/quota`; `qdel`: `DELETE .../namespaces/{ns}` (proposed); `qsa`: `GET .../serviceaccounts`, `POST .../serviceaccounts`, `DELETE .../serviceaccounts/{sa}`, `POST .../grants`, `DELETE .../grants/{grant}`, `POST .../scc`, `DELETE .../scc/{scc}`, `POST .../tokens` (proposed, #23, #24) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace (proposed); create, grant, SCC grant, remove, delete a ServiceAccount, issue a token (proposed) |
+| Quotas | `qq`, `qsugOpen`, `qsugIdx`, `qapplied`, `qenv`, `qcluster`, `qtier`, `qstate`, `qsort`, `qlimit`, `qcursor`, `qstarts`, `qat`, `qexport`, `qns`, `qsize`, `qcpu`, `qmem`, `qcpuRaw`, `qmemRaw`, `qplan`, `qsent`, `deleted`, `saMenu`, `saAct` (proposed, #23, #24) | `quotas`: `GET /api/v1/quotas`, `:suggest`, `:export`; the detail: `GET .../namespaces/{ns}` and `GET .../namespaces/{ns}/quota`; the change: `PATCH .../namespaces/{ns}` or `PATCH .../namespaces/{ns}/quota`; `qdel`: `DELETE .../namespaces/{ns}`; `qsa`: `GET .../serviceaccounts`, `POST .../serviceaccounts`, `DELETE .../serviceaccounts/{sa}`, `POST .../grants`, `DELETE .../grants/{grant}`, `POST .../scc`, `DELETE .../scc/{scc}`, `POST .../tokens` (proposed, #23, #24) | Filter, sort, page, letter jump, type-ahead, export, plan, submit, protect, remove protection; Delete namespace; create, grant, SCC grant, remove, delete a ServiceAccount, issue a token (proposed) |
 | Expiration | `xstate`, `xenv`, `xq`, `xcursor`, `xsel`, `xact`, `xuntil`, `xsent` | `exp`: `GET /api/v1/expirations`; the detail: `GET .../namespaces/{ns}/expiration`; the change: `POST .../expiration:extend`, `:set`, `:makePermanent` | Extend, set a date, make permanent |
-| Requests | `filter`, `rq`, `rcursor`, `cancelled` (proposed) | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`); `reqAct`: the confirmation of an action (proposed) | Open at current step, replay; Cancel, Retry, Revert, Confirm prune (proposed) |
+| Requests | `filter`, `rq`, `rcursor`, `cancelled` | `requests`: `GET /api/v1/requests` (with `state=`, `q=` and `cursor=`); `reqAct`: the confirmation of an action | Open at current step, replay; Cancel, Retry, Revert, Confirm prune |
 | Approvals | `apvDone`, `apvRejecting`, `apvComment` | `apv`: approvals on `/api/v1/requests?status=pending_approval&approver=me` | Approve, reject with a reason, open |
 | Policies | `pcluster`, `ppolicy`, `popenClusters`, `popenFails`, `popenRefused`, `popenPolicies`, `ppage`, `prows` (#537) | `pol`: `GET /api/v1/policies/results`, `GET /api/v1/policies/rejections?since=7d` | Choose cluster, choose policy, open or close a section, choose a page of Results by policy, 25, 50 or 100 a page |
 | Capacity | none | `groups`, `clusters`: `GET /api/v1/capacity` (live from the watch, each cluster's snapshot beside it, #21) | None |
@@ -406,11 +406,15 @@ Consequences in the demo build:
 | The brand mark and avatar letter are gone | Both are decorative (`aria-hidden`) in the mockup |
 | Light theme only, with no switch | As the mockup specifies |
 
-## Proposed in the mockup, not built: Service accounts (#23, #24), request actions (#150) and API changes (#840)
+## The actions of #150 and the API changes of #840: built, with one part still proposed
 
-**Mockup only, not built.** These rows are in `mockups/portal/Main.dc.html`, approved by the owner on 2026-12-02 (the
-decisions cover #23, #24, #150 and #840). The portal has none of them yet: no hook, no component and no test. Each is marked "proposed"
-on the mockup's page, and each region that holds them carries `data-proposed` with its issue (#879).
+The owner approved this round of `mockups/portal/Main.dc.html` on 2026-12-02 (the decisions are on #150 and #840), and the
+portal builds it (`feat/150-840-portal-actions`): the five actions, the event labels and the Event names table, the rebuilt
+request and the approver=me foot. One part is still proposed, because the API cannot answer it yet (#915): why each other
+pending request is not the caller's. It keeps its `data-proposed="840"` marker (#879), and the table below lists it.
+
+The Service accounts round (#23, #24), approved the same day, is still proposed: its regions carry `data-proposed="23"` and
+`"24"`, and the table below lists them.
 
 ### The `data-proposed` rule (#879)
 
@@ -430,16 +434,18 @@ lands. The rule that keeps the parity checks on everything built meanwhile:
 
 | Issue | What is marked `data-proposed` in `Main.dc.html` |
 |---|---|
-| #150 | The "Signed in as" switch and its sentence in the instance bar; the Workflow card's "Actions on this request"; the action buttons of a Requests row, the Requests confirmation step and its foot; the Quotas "Delete namespace" card |
-| #840 | Each event's label, and the words around its name on the line under it ("event ", or a mockup step's note); the "Event names" card; the Approvals card of a rebuilt request (#762); the Approvals foot and empty-state line of `approver=me` (#846, #857) |
+| #840 | The Approvals foot's and the "Nothing waiting for you" card's list of the pending requests that `approver=me` leaves out, each with the refusal `:approve` would give (`listHidden`, `noneHidden`). The API does not say why it leaves a request out (#915). The call sentence before it is built |
 | #23 | The Quotas "Service accounts" card of the namespace detail: the list with its grants and SCC grants, each row's kebab menu, Create service account, Add role grant, Add SCC grant, the removal of a grant, Delete service account, and their dry runs and answers |
 | #24 | Inside the #23 card: the "Issue token" menu item, the token panel (lifetime, audiences, the token shown once with Copy) and the token foot line |
 
-What the mockup's logic adds for these regions still runs in the demo build (`src/model/logic.generated.js`): the four new
-nonprod scenarios, their requests and events, the Approvals list that `approver=me` gives ola, and the person `who` (always
-ola in the demo, with no switch). The demo's components show what they already showed, with one change: the Workflow tab's
-Argo CD card takes its title from the logic (`wf.argo.head`), so a cluster in `apply` delivery reads "Delivery · <cluster> ·
-apply" as the mockup does. The parity test proves that the rest matches.
+The demo build renders every region of the #150 and #840 round from the mockup's logic (`src/model/logic.generated.js`): the "Signed in as"
+switch (ola, platform-operator, vic), each action with its confirmation step and its two answers, the event labels, the Event names
+table, the Delete namespace card and the rebuilt Approvals card. The Service accounts card (#23, #24) is not in the demo: its
+regions are marked, and their logic runs in the demo's model unseen. `tests/parity.test.mjs` walks them: the person switch, Cancel
+asked, confirmed and refused, Retry and Revert as the operator, Confirm prune before and after the name is typed, and Delete
+namespace asked and requested.
+
+The actions, as built (the portal's code is `src/portal/actions.ts`, `RequestActions.tsx` and `DeleteNamespace.tsx`):
 
 | Action or view | Where the mockup puts it | Endpoint | Permission, in the object's environment | Offered when | Refusals the mockup shows, in the API's words |
 |---|---|---|---|---|---|
@@ -489,6 +495,35 @@ confirmed action changed), and `evNamesOpen`. New datasets: `EVENT_LABELS` (51 n
 `PEOPLE`, `ROLE_PERMS`, `DELIVERY`, `DELETE_RULE` and `ACT_DEFS`. `tests/portal/logic.test.mjs` reads `cmapi/src` and fails when the
 API writes an event name with no label.
 
+### Where the portal's actions, labels and rebuilt card differ from the mockup
+
+| Difference | Why |
+|---|---|
+| Who is offered which action comes from `GET /api/v1/me` (each role's permissions and environments, and `operatorEnvironments`), the request's state and events. There is no "Signed in as" switch | The API has no per-request list of actions; `/me` is its answer of what the person may do and where (docs/14), as for the change and protection controls. The API checks every call again, and the dialog shows its answer |
+| An action that is not offered says why in the API's words: its 403, 409 or the states it needs | D1. `tests/api/actions.test.mjs` check 150-S fails when a quoted refusal is no longer in the service's source |
+| Revert also says why not for an adoption: 409 "… is an adoption: it is never reverted …" | The API refuses it (`routers/requests.py`, revert); the mockup's sample has no adoption |
+| Confirm prune follows the delivery of the request's cluster, read from its `prune_pending` event: the worker writes it as `cmapi-deliverer` (apply), `argocd` or `gitops` | A cluster's mode is its `clusters.yaml` `delivery`, else the instance's (`jobs/delivery.py`, `mode_of`), and no answer of the API but the request's own events names it (`jobs/watch_sync.py`, `ACTOR`). The mockup's `DELIVERY` is its sample. D2: offered in `apply` delivery only; `argocd` and `gitops` say who confirms it |
+| The Workflow card's actions are those of the request now: "The request is {status} now." | An action applies to the request as it stands, not to the step in view; the mockup's steps are scripted |
+| The Requests row's actions are a PatternFly kebab (`Dropdown` with a plain `MenuToggle`), each item with why it is offered as its description; a row with none has no menu | D5 |
+| The confirmation step is a `Modal`, with the action's question, its call and permission, the typed name for Confirm prune (D4), then the answer and Close | `/mockup-to-page-react`, section 2: "A confirm or a reason → `Modal`"; the protection dialog (#366) is the same |
+| The answer is the API's: "200 OK · {id} · {what}" with an excerpt of the request it returned, or "{status} {code} · not {done}" with the problem's detail. No "Mockup only" switch | The mockup's switch shows its two sample answers |
+| No answer, or a 5xx: "No answer", and the same call can be confirmed again | `:cancel`, `:retry`, `:revert` and `prune:confirm` take no Idempotency-Key (docs/04); a call that did happen is refused the second time by state (409) |
+| A refusal of a call sent again after "No answer" is titled "{status} {code} · the call before this one may have done it", in the warning style, and says the earlier answer was lost | The page cannot say "not cancelled" of a request that the lost call cancelled. The mockup has no lost answer |
+| Under every refusal: "The request is {status} now.", from `GET /api/v1/requests/{request_id}` read after the refusal, by a query of its own, never the cached read from before the call | A refusal by state says the request moved on; the person sees to what without leaving the dialog. The cached read says the state before the call until it is read again, and the live region would say it first |
+| One write in flight for each request and action, and for each namespace's delete: a confirmation closed while its call is in flight, opened again and confirmed, waits for that call's answer and shows it | `:cancel`, `:retry`, `:revert` and `prune:confirm` take no Idempotency-Key, and a delete from another dialog carries another key: a second call would be refused by the state the first one made, and read as not done |
+| The confirmation of a Requests row belongs to the tab, not to the row, and a row of the Requests table is its request (`rowKey`), not its position | The list is read again after the answer, and a cancelled request leaves the Open filter with its row; the dialog still shows the API's answer, and the menu of the row that moves up is not the one that had focus |
+| When a confirmation closes and the control that opened it is gone, focus goes to the next step: the row's "Open at current step" (or the search, when the row left the list), the heading "Actions on this request", or the Delete namespace card's "Open at current step" (or its "Not offered" reason) | WAI-ARIA APG, Dialog (Modal): "The invoking element no longer exists. Then, focus is set on another element that provides logical work flow." `src/portal/focus.ts` |
+| Delete namespace: a 412 or 428 is shown, "{status} {code} · not deleted", with "Nothing was sent to Git. The namespace was read again and the delete planned again: check the plan, then confirm again." | "After the call the page shows the API's answer" (above). The delete at the new etag is another call, with its own Idempotency-Key |
+| Delete namespace: a refusal other than a 412 or 428 ends the dialog's question: Close, and no Delete namespace to send it again | The mockup's confirmation asks only until it is answered (`asking: !a.done`), as the request actions do |
+| Delete namespace: after a 409 `change-pending` the namespace is read again, and the card says who holds it | The dry run skips the lock (docs/04), so a request can take the namespace between the plan and the delete |
+| Delete namespace: the confirmation's checks and rows are the dry run's; the Approval check is the plan's ("1 from approver-platform", or the policy that approves it at once) | The mockup's "never auto-approved" is its sample: `expired-namespace` approves an expired namespace's delete |
+| Delete namespace: after the 202 the card says "Delete requested · {id} · {status}" with Open at current step | The request holds the namespace until it ends |
+| The Workflow stepper and the step's heading show the label as well, with the name under the heading, and the banner names the label | D6: each event's label first, the API's name under it |
+| The Event names table is `src/portal/eventLabels.generated.ts`, generated from the mockup's `EVENT_LABELS` (`npm run labels`; `npm test` checks it is current) | One source of the words; the portal cannot import the demo's model, which holds the mockup's sample data |
+| The rebuilt card says "Rebuilt" (the `rebuilt` event's time and actor), not "Restored" with the backup's time | The API does not know which backup was restored |
+| The rebuilt card has no "Requester … named by the commit" row; "Rebuilt by" names the operation (from the request's justification) and its starter, who is the request's requester | The view does not carry `plan.rebuilt.requester` (#916); `core/rebuild.py` files the request for the person who started the reconcile run |
+| The Approvals foot and empty card give the call sentence only | Which other pending requests are not the caller's, and why, is not in the API (#915); that part is still `data-proposed` |
+
 ## Run it
 
 `npm install`. `npm run dev:demo` runs the demo. `npm run dev` runs the portal: copy `config.example.json` to
@@ -498,4 +533,4 @@ API writes an event name with no label.
 Then it runs the extractor and contract tests, the style check, the type check, the two builds, the portal's suites
 (`tests/api`), the behaviour test and the parity test. The browser tests need `npx playwright install chromium`. The type
 check of the API needs `npm ci --ignore-scripts` in `tools/openapi-types`. `npm run test:mutants` breaks the portal's
-source 291 ways, one at a time, and each must fail the suite or the checks named with it.
+source 351 ways, one at a time, and each must fail the suite or the checks named with it.

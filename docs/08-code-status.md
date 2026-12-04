@@ -192,8 +192,10 @@ backtest (#29).
 **Portal:** `cmapi-portal-ui/` has two builds (`MOCKUP-CONTRACT.md`). The portal build signs a person in
 through Keycloak with Authorization Code and PKCE, and its page frame and its Requests tab call the API
 (`GET /api/v1/me`, `GET /api/v1/requests`), with typed TanStack Query hooks from the OpenAPI document (#204).
-It is proven in a browser against a stand-in issuer and a stand-in API only (`tests/api`). The other eight
-tabs are not on the API. The demo build still runs the mockup's sample logic and must not be deployed as the
+It is proven in a browser against a stand-in issuer and a stand-in API only (`tests/api`). Every tab of the
+mockup is on the API (`MOCKUP-CONTRACT.md`, "On the API today"), and so are the actions of #150 (Cancel, Retry, Revert and
+Confirm prune on a request, Delete namespace in the Quotas detail) and the event labels and rebuilt-request card of #840
+(`docs/reviews/2026-12-02-portal/`); why `approver=me` leaves a request out is not, because the API does not say (#915). The demo build still runs the mockup's sample logic and must not be deployed as the
 portal. The portal's image is the front door of the instance (`cmapi-portal-ui/Containerfile`, nginx 1.30.6): the
 portal at `/` and the API's paths proxied to the API pods, on one origin, so CORS stays off (#226, #206). The chart
 deploys it; the plain manifests do not yet. Measured on this Mac with a native nginx and Chromium only, not on a cluster.

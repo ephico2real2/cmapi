@@ -10,13 +10,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent } from "react";
 import { SUGGEST_MIN, useCatalog, useClusters, useExport, useMe, useNamespace, usePatchPlan, useQuota, useQuotas, useSubmitPatch, useSuggest } from "../api/hooks";
-import type { ChangeRequest, ExportQuery, NamespacePatch, NamespaceView, Outcome, Plan, PlannedChange, QuotaRow, QuotasQuery, TierCatalog } from "../api/hooks";
+import type { ChangeRequest, ExportQuery, Me, NamespacePatch, NamespaceView, Outcome, Plan, PlannedChange, QuotaRow, QuotasQuery, TierCatalog } from "../api/hooks";
 import { PERMISSION } from "../api/permissions.generated";
 import { Callout, Checks, Choices, Code, ComboBox, DataTable, Empty, Filter, Head, Hint, Meter, Pager, Panel, Pill, Small } from "../components/ui";
 import type { Check, Choice } from "../components/ui";
 import { grantsIn, operatorIn, PROTECT_KEY, PROTECT_VALUE } from "./access";
 import { barOf, countsOf, fmt, GIB, isoDay, policyOf, quantityOf } from "./format";
 import { capacityCheck, capacityLine, MARK, sentence } from "./plan";
+import { DeleteNamespace } from "./DeleteNamespace";
 import type { TabProps } from "./route";
 
 const SORTS = [["name", "Name A–Z", "A–Z"], ["used", "% used", "most used first"], ["severity", "Needs attention", "most urgent first"]] as const;
@@ -301,6 +302,7 @@ export function QuotasTab({ config, params, setParams, open }: TabProps) {
           canChange={me.state === "ok" && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
           canSize={me.state === "ok" && grantsIn(me.data.access, PATCH_QUOTA, shown.env)}
           canProtect={me.state === "ok" && operatorIn(me.data, shown.env) && grantsIn(me.data.access, PATCH_NAMESPACE, shown.env)}
+          me={me.state === "ok" ? me.data : null}
           onOpen={(id) => open("workflow", { request: id })}
         />
       )}
@@ -420,11 +422,13 @@ interface DetailProps {
   canSize: boolean;
   /** An operator in the namespace's environment who may change it (#366): the protection control is shown. */
   canProtect: boolean;
+  /** GET /api/v1/me: the Delete namespace card waits for it (#150). */
+  me: Me | null;
   onOpen: (requestId: string) => void;
 }
 
 /** The namespace's ResourceQuota, whether a delete request is refused for it, and the form that changes its quota. */
-function Detail({ row, config, catalog, canChange, canSize, canProtect, onOpen }: DetailProps) {
+function Detail({ row, config, catalog, canChange, canSize, canProtect, me, onOpen }: DetailProps) {
   // The namespace's read gives its protection (#366); the quota's read gives the ETag that a change sends (story #22), as the
   // mockup's footnote names GET .../quota. Both ETags are the namespace's folder in Git.
   const ns = useNamespace(row.clusterId, row.name);
@@ -482,6 +486,11 @@ function Detail({ row, config, catalog, canChange, canSize, canProtect, onOpen }
               <ChangeForm row={row} etag={etag} config={config} catalog={catalog} canChange={canChange} canSize={canSize} reread={reread} />
             )}
           </Panel>
+        </GridItem>
+      )}
+      {view && me && (
+        <GridItem md={12} lg={6}>
+          <DeleteNamespace view={view} env={row.env ?? view.env ?? ""} me={me} lock={row.openRequest ?? view.openRequest ?? null} reread={ns.reload} onOpen={onOpen} />
         </GridItem>
       )}
     </Grid>
