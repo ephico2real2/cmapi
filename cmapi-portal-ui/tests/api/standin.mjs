@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { adminRoute, adminState } from "./standin-admin.mjs";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 export const SAMPLES = JSON.parse(readFileSync(join(repo, "cmapi", "src", "cmapi", "contract", "samples.json"), "utf8"));
@@ -42,6 +43,8 @@ const ROLE_PERMISSIONS = {
 };
 // An operator limited to rnd (#366): /me says operator, with operatorEnvironments ["rnd"].
 ROLE_PERMISSIONS["cmapi-operator-rnd"] = ROLE_PERMISSIONS["cmapi-operator"];
+// cmapi-admin (authz.py): the operator's permissions, and admin:reload and approvals:pause, which no other role holds (#26).
+ROLE_PERMISSIONS["cmapi-admin"] = [...ROLE_PERMISSIONS["cmapi-operator"], "config:write", "clusters:onboard", "admin:reload", "approvals:pause"];
 // The approval relay (docs/14): requests:read and approvals:relay, and no capacity:read, so no Capacity tab (#302).
 ROLE_PERMISSIONS["cmapi-approval-relay"] = ["requests:read", "approvals:relay"];
 // #366: the operator's permission, and the labels of approval-rules.yaml protected.labels (operator-only on every instance).
@@ -66,7 +69,8 @@ export const USERS = {
   operator: { sub: "sub-operator", username: "cmapi.operator", role: "cmapi-operator", groups: ["/cmapi/app-cmapi-rbac-operator"], email: "cmapi.operator@ephico2real.com" },
   rndRequester: { sub: "sub-rnd", username: "rnd.requester", role: "cmapi-requester-rnd", groups: ["/cmapi/app-cmapi-rbac-requester-rnd"], email: "rnd.requester@ephico2real.com" },
   rndOperator: { sub: "sub-rnd-operator", username: "rnd.operator", role: "cmapi-operator-rnd", groups: ["/cmapi/app-cmapi-rbac-operator-rnd"], email: "rnd.operator@ephico2real.com" },
-  relay: { sub: "sub-relay", username: "cmapi.relay", role: "cmapi-approval-relay", groups: [] }
+  relay: { sub: "sub-relay", username: "cmapi.relay", role: "cmapi-approval-relay", groups: [] },
+  admin: { sub: "sub-admin", username: "cmapi.admin", role: "cmapi-admin", groups: ["/cmapi/app-cmapi-rbac-admin"], email: "cmapi.admin@ephico2real.com" }
 };
 
 /** One realm, `cmapi`, with one public client that must use PKCE with S256. */
@@ -1026,7 +1030,9 @@ export function apiHandler({ issuer, portalOrigin }) {
      */
     cut: new Set(),
     deletePlan: SAMPLES.operations["namespaces_delete_namespace:dryRun"].response.body,
-    deleted: SAMPLES.operations.namespaces_delete_namespace.response.body
+    deleted: SAMPLES.operations.namespaces_delete_namespace.response.body,
+    /** The Admin tab, the Reports card and the bundle card (#26, #27): tests/api/standin-admin.mjs. */
+    admin: adminState()
   };
   const problem = (res, body, cors) => {
     res.writeHead(body.status, { ...cors, "content-type": "application/problem+json" });
@@ -1886,6 +1892,8 @@ export function apiHandler({ issuer, portalOrigin }) {
       if (denied) return problem(res, denied, cors);
       return ok(state.kpi);
     }
+    if (await adminRoute({ url, req, user, payload: body, call, state, permissions, environments: ROLE_ENVIRONMENTS[user.role], refuse, lacks,
+      ok: (value, status) => { ok(value, status); return true; }, fail: (p) => { problem(res, p, cors); return true; } })) return;
     return problem(res, { type: "https://cmapi.ephico2real.com/problems/not-found", title: "not-found", status: 404, code: "not-found", detail: "No such route." }, cors);
   };
   return { handle, state };
