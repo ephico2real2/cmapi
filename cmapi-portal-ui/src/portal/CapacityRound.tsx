@@ -16,7 +16,7 @@ import { AnalysisListCard, FleetHistoryCard, ReportsCard, SizeCheckCard } from "
 import { btnCell, cell, pillCell } from "../components/quotas/parts";
 import type { CellRow } from "../components/quotas/parts";
 import type { Choice } from "../components/ui";
-import { grantsIn } from "./access";
+import { deniedCode, grantsIn } from "./access";
 import { dayName, isoDay } from "./format";
 import type { PortalConfig } from "./config";
 import { DirectRound, J, useOpened } from "./rounds";
@@ -192,14 +192,14 @@ function AnalysisByCluster({ page, me, open }: { page: CapacityPage; me: Me; ope
   return (
     <AnalysisListCard v={{
       recs: n === null ? "…" : `${n} open recommendation${n === 1 ? "" : "s"} on ${cluster.clusterId}`,
-      clusterOpts: page.clusters.map((c): Choice => ({ label: c.clusterId, on: c.clusterId === cluster.clusterId, pick: () => { setClusterId(c.clusterId); rounds.close(); } })),
+      clusterOpts: page.clusters.map((c): Choice => ({ label: c.clusterId, on: c.clusterId === cluster.clusterId, pick: () => { setClusterId(c.clusterId); rounds.drop(); } })),
       kinds: KINDS.map((k): Choice => ({ label: k, n: counts ? String(counts[k] ?? 0) : "…", on: k === kind, pick: () => setKind(k) })),
       down,
       rows: (p?.items ?? []).map((r) => ({ key: r.name, cells: [cell(r.name), cell(r.team), pillCell(`${r.verdict}${r.resources.length === 1 ? ` · ${r.resources[0]}` : ""}`, VERDICT_TONE[r.verdict] ?? ""), cell(r.kind),
         cell(r.recommendationId ?? "—"), btnCell("Open in Quotas", `Open in Quotas: ${r.name}`, () => open("quotas", { ns: `${r.clusterId}/${r.name}` }))] })),
       none: !!p && p.state === "ok" && p.items.length === 0,
       sweep: sweepOn ? { on: true, why: "", start: () => rounds.start("sweep", "cx-sweep-panel", "Run sweep now") }
-        : { on: false, why: `Run sweep now needs ${P.sweep} in ${env}. The API answers 404 cluster-not-found.`, start: () => undefined },
+        : { on: false, why: `Run sweep now needs ${P.sweep} in ${env}. The API answers ${deniedCode(me, P.sweep, true)}.`, start: () => undefined },
       round: o ? <SweepRound key={o.n} cluster={cluster} close={rounds.close} /> : null,
       call: `GET /api/v1/clusters/${cluster.clusterId}/analysis/namespaces?kind=${kind}&limit=${ANALYSIS_PAGE} · GET …/analysis/recommendations?state=open`,
       range: p ? (p.page.total ? `${p.page.from}–${p.page.to} of ${p.page.total}` : "0 namespaces") : "…",

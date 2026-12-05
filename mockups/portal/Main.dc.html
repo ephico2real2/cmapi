@@ -4377,9 +4377,10 @@ class Component extends DCLogic {
       text: { pending: lock ? lock.id + " holds " + cur.ns + ": the cluster may differ from Git until it is synced." : "", drift: "The cluster differs from Git. Argo CD's self-heal, or the next request on the namespace, puts Git's values back.", "in-sync": "Every field cmapi manages matches Git." }[driftState],
       rows: dr ? dr.diffs.map(function (d) { return { cells: cells([d[0], d[1], d[2], d[3]]) }; }).concat(dr.keys.map(function (k) { return { cells: cells([k[0] + " " + k[1], "metadata", k[2], k[3]]) }; })) : [], has: !!dr };
     // Live Roles and RoleBindings (rbac_read): the namespace's Roles, cmapi's bindings and any made by hand, with the API's findings.
+    // A binding made by hand is listed as "not cmapi" and nothing more: no finding says it is not in Git (decision 28, #973).
     var roles = Object.keys(NS_ROLES).map(function (r) { return { cells: cells([r, NS_ROLES[r].length ? pill("writes RBAC: cannot be granted to a ServiceAccount", "warn") : "reads and writes its kinds only"]) }; });
     var rbs = [[cur.team + "-admins", "ClusterRole admin", "Group " + cur.team + "-admins", "cmapi", "none"], ["cmapi-issuer", "ClusterRole cmapi-issuer", "ServiceAccount cmapi-system/cmapi-issuer", "cmapi", "none"]]
-      .concat(saRowsOf(cur).filter(function (s) { return s.by !== "platform"; }).reduce(function (out, s) { return out.concat(s.grants.map(function (g) { return [g.name, g.kind + " " + g.role, "ServiceAccount " + s.name, s.by === "hand" ? "not cmapi" : "cmapi", s.by === "hand" ? pill("made by hand: not in Git", "warn") : "none"]; })); }, []))
+      .concat(saRowsOf(cur).filter(function (s) { return s.by !== "platform"; }).reduce(function (out, s) { return out.concat(s.grants.map(function (g) { return [g.name, g.kind + " " + g.role, "ServiceAccount " + s.name, s.by === "hand" ? "not cmapi" : "cmapi", "none"]; })); }, []))
       .map(function (r) { return { cells: cells(r) }; });
     // Usage and analysis (#27). The figures are the sweep's 14 days; requested and quota are the watch's.
     var u = cur.usage, kind = VERDICT_KIND[cur.verdict] || "info";

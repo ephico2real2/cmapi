@@ -41,7 +41,8 @@ const buttonIn = (cardId: string, name: string): HTMLElement | undefined =>
  * The one open confirmation of a card. `start` moves the focus into it (its first field, else the panel) before the click
  * returns (focusAfter, #668); `close` gives the focus back to the control that opened it, else to the card (focusBack; WAI-ARIA
  * APG, Dialog: "When a dialog closes, focus returns to the element that invoked the dialog unless … The invoking element no
- * longer exists").
+ * longer exists"). `drop` closes it and leaves the focus where it is: for a choice in the card (another cluster, another tier)
+ * that the confirmation no longer belongs to, where the control the person just pressed keeps the focus.
  */
 export function useOpened<K extends string>(cardId: string) {
   const [opened, setOpened] = useState<Opened<K> | null>(null);
@@ -51,7 +52,8 @@ export function useOpened<K extends string>(cardId: string) {
     const name = opened?.opener ?? "";
     focusBack(() => setOpened(null), () => buttonIn(cardId, name), cardId);
   };
-  return { opened, start, close };
+  const drop = () => setOpened(null);
+  return { opened, start, close, drop };
 }
 
 /** One key for each write (#282): the same write sent again keeps it, another write gets a new one. */
@@ -131,10 +133,17 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     if (planned.has(name)) { setAsked(false); setMoved(false); }
   };
   // The namespace read again (after a 412 or 428) has a new etag: the same write is planned on it, and the status says so.
+  // A send that was refused for its etag gives its place to that plan: the person confirms the plan made on the new etag,
+  // which the page shows, not a refusal with the confirm on beside it. The write is the same, so its key stays.
   const [moved, setMoved] = useState(false);
-  useEffect(() => { if (checked && etag && checked.etag !== etag) { setChecked({ ...checked, etag } as PlannedNsWrite); setMoved(true); } }, [etag]);
   const stale = (o: Outcome<unknown>) => o.state === "refused" && PRECONDITION.has(o.code);
   const planStale = isOfForm && stale(plan), sendStale = answered !== null && stale(answered);
+  useEffect(() => {
+    if (!checked || !etag || checked.etag === etag) return;
+    setChecked({ ...checked, etag } as PlannedNsWrite);
+    setMoved(true);
+    if (sendStale) setSentAt(null);
+  }, [etag]);
   useEffect(() => { if (planStale || sendStale) reread(); }, [planStale, sendStale]);
   useEffect(() => { if (answered && answered.state !== "sending" && answered.state !== "idle") note.current?.focus(); }, [answered?.state]);
 

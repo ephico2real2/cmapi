@@ -213,7 +213,7 @@ try {
       await quotas(page);
       const c = card(page, "nx-analysis");
       await c.getByRole("button", { name: "Apply", exact: true }).waitFor();
-      for (const [name, id, why] of [["Apply", "nx-apply-why", "Apply needs quotas:write in dev. The API answers 404 cluster-not-found."], ["Dismiss", "nx-dismiss-why", "Dismiss needs quotas:write in dev. The API answers 404 cluster-not-found."]]) {
+      for (const [name, id, why] of [["Apply", "nx-apply-why", "Apply needs quotas:write in dev. The API answers 403 forbidden."], ["Dismiss", "nx-dismiss-why", "Dismiss needs quotas:write in dev. The API answers 403 forbidden."]]) {
         const b = c.getByRole("button", { name, exact: true });
         assert.equal(await b.getAttribute("aria-disabled"), "true", name);
         assert.equal(await b.getAttribute("aria-describedby"), id);
@@ -621,7 +621,7 @@ try {
       assert.match(await c.innerText(), /GET \/api\/v1\/clusters\/CRC\/analysis\/namespaces\?kind=waste&limit=10 · GET …\/analysis\/recommendations\?state=open \(capacity:read\)\. POST …\/analysis\/sweeps:run \(operations:run\) runs the day's sweep now\. 1–3 of 3\./);
       const off = c.getByRole("button", { name: "Run sweep now" });
       assert.equal(await off.getAttribute("aria-disabled"), "true");
-      assert.equal(await page.locator("#cx-sweep-why").innerText(), "Run sweep now needs operations:run in dev. The API answers 404 cluster-not-found.");
+      assert.equal(await page.locator("#cx-sweep-why").innerText(), "Run sweep now needs operations:run in dev. The API answers 403 forbidden.");
       await c.getByRole("button", { name: "Open in Quotas: payments-dev" }).click();
       await page.waitForURL((u) => u.hash === "#quotas?ns=CRC%2Fpayments-dev" || u.hash === "#quotas?ns=CRC/payments-dev");
       await card(page, "nx-drift").waitFor();
@@ -766,7 +766,7 @@ try {
       /^Run [A-Z][A-Z0-9_]*'s usage sweep now\?$/, /^The worker reads [A-Z][A-Z0-9_]*'s namespaces from its Thanos at one instant, /, /^POST \/api\/v1\/clusters\/[A-Z][A-Z0-9_]*\/analysis\/sweeps:run$/,
       /^GET \/api\/v1\/clusters\/[A-Z][A-Z0-9_]*\/analysis\/namespaces\?kind=[a-z]+&limit=10 · GET …\/analysis\/recommendations\?state=open \(capacity:read\)\. POST …\/analysis\/sweeps:run \(operations:run\) runs the day's sweep now\. (\d+–\d+ of \d+|0 namespaces)\.$/,
       /^[A-Z][A-Z0-9_]* is (unreachable|not imported): the last sweep's verdicts stay, dated, and the next sweep skips it\.$/,
-      /^Run sweep now needs operations:run in [a-z]+\. The API answers 404 cluster-not-found\.$/,
+      /^Run sweep now needs operations:run in [a-z]+\. The API answers (403 forbidden|404 cluster-not-found)\.$/,
       /^Re-rendering needs operations:run in [a-z, ]+\. The API answers 403 (forbidden|environment-forbidden)\.$/,
       /^The stored reports need reports:read, which [a-z.]+'s roles do not grant \([a-z, -]+\)\. cmapi-operator and cmapi-admin hold it: ask the platform team\.$/
     ];
@@ -822,6 +822,167 @@ try {
       console.log(`  ${VIEWS.length} views, ${scans} axe scans`);
     });
   }
+
+  // ------------------------------------------------------------------ Review of PR #990 (reviewer 1)
+  await check("R1-S a 412 at the send: the namespace is read again, the same write is planned on its new etag, the new plan is shown in place of the refusal, nothing is sent until the person confirms it, and the send keeps its key", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [412];
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel");
+    const r = rec(), first = api.state.etags.get("CRC/payments-dev");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // Another change reaches the folder between the check and the send.
+    api.state.etags.set("CRC/payments-dev", "f00dfeedf00dfeed");
+    const calls = (dry) => seen((x) => x.path.endsWith(`${r.id}:apply`) && (x.query.dryRun === "true") === dry);
+    await p.getByRole("button", { name: "Apply recommendation" }).click();
+    await page.waitForFunction(() => /checked again on its new ETag/.test(document.querySelector("#nx-rec-status")?.textContent ?? ""));
+    assert.deepEqual(calls(false).map((x) => x.ifMatch), [`"${first}"`], "the stale etag is sent once, and the write is not sent again by the page");
+    assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`, '"f00dfeedf00dfeed"'], "the same write is planned on the new etag");
+    // The person confirms a plan they can read: the new plan's checks are on the page, with the etag it was made at.
+    const checks = (await p.locator(".pf-v6-c-list li").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+    assert.equal(checks[0], "✓ If-Match matches the ETag f00dfeedf00dfeed", "the plan made on the new etag is shown");
+    assert.match(await p.innerText(), /The check passed \(dry run, 200\)\. Nothing is written yet\./);
+    assert.doesNotMatch(await p.innerText(), /check again\./, "no instruction to check again beside a check that was made again");
+    await page.waitForTimeout(300);
+    assert.equal(calls(false).length, 1, "no send without the person");
+    await p.getByRole("button", { name: "Apply recommendation" }).click();
+    await p.getByText(/202 Accepted · req-/).waitFor();
+    const sent = calls(false);
+    assert.deepEqual(sent.map((x) => x.ifMatch), [`"${first}"`, '"f00dfeedf00dfeed"']);
+    assert.match(sent[0].key, UUID);
+    assert.equal(sent[1].key, sent[0].key, "the same write keeps its key");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("R1-F a cluster chosen in the usage analysis keeps the focus on its chip; with the sweep's confirmation open, the choice closes it and the chip still holds the focus", async () => {
+    const { context, page, errors } = await fresh({ user: "operator" });
+    await capacity(page);
+    const c = card(page, "cx-analysis");
+    const chip = c.getByRole("group", { name: "Cluster to analyse" }).getByRole("button", { name: "CRC", exact: true });
+    await chip.focus();
+    await page.keyboard.press("Enter");
+    await c.getByText(/clusters\/CRC\/analysis\/namespaces/).waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "CRC", "the chip that was pressed keeps the focus");
+    await c.getByRole("button", { name: "Run sweep now" }).click();
+    await page.locator("#cx-sweep-panel").waitFor();
+    const other = c.getByRole("group", { name: "Cluster to analyse" }).getByRole("button").nth(1);
+    const name = (await other.innerText()).trim();
+    assert.notEqual(name, "CRC");
+    await other.focus();
+    await page.keyboard.press("Enter");
+    await page.locator("#cx-sweep-panel").waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), name, "and after it closed the confirmation of the other cluster");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("R1-T the Re-render confirmation belongs to the tier it was opened for: another tier chosen closes it, and a tier with nothing outdated offers no start", async () => {
+    const { context, page, errors } = await fresh({ user: "operator" });
+    await quotas(page);
+    const c = card(page, "tier-card");
+    await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+    await c.getByRole("button", { name: "Re-render 2 outdated" }).click();
+    await page.locator("#tr-run-panel").waitFor();
+    await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^large/ }).click();
+    await c.getByText(/GET \/api\/v1\/tiers\/large · /).waitFor();
+    await c.getByText("No namespace on this tier is in this state.").waitFor();
+    assert.equal(await c.getByRole("button", { name: /^Re-render/ }).count(), 0, "nothing is outdated on large: no Re-render button");
+    assert.equal(await page.locator("#tr-run-panel").count(), 0, "and no confirmation left open from small");
+    assert.equal(await c.getByRole("button", { name: "Start the operation" }).count(), 0);
+    assert.deepEqual(seen((x) => x.method === "POST" && x.path === "/api/v1/operations"), []);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("R1-W the API's refusal in words, and as the API gives it: a viewer's POST of :apply, :dismiss and sweeps:run is 403 forbidden (no role grants the permission), and the 404 is for a role that grants it in another environment", async () => {
+    const { context, page, errors } = await fresh({ user: "viewer" });
+    expectedStatus = [403, 404];
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).waitFor();
+    const token = [...issuer.state.access.keys()].at(-1);
+    const post = async (path, body) => {
+      const r = await fetch(`${api.url}${path}`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "if-match": '"0"' }, body: body ? JSON.stringify(body) : undefined });
+      return [r.status, (await r.json()).code];
+    };
+    const rid = rec().id;
+    assert.deepEqual(await post(`${nsPath(PAY, "recommendations")}/${rid}:apply?dryRun=true`, {}), [403, "forbidden"]);
+    assert.deepEqual(await post(`${nsPath(PAY, "recommendations")}/${rid}:dismiss`, { reason: "x", until: plusDays(3) }), [403, "forbidden"]);
+    assert.deepEqual(await post("/api/v1/clusters/CRC/analysis/sweeps:run"), [403, "forbidden"]);
+    // /me with quotas:write and operations:run in rnd only, and the reads everywhere: the scoped routes hide the dev cluster (404).
+    const me = SAMPLES.operations.core_me.response.body;
+    const reads = ["capacity:read", "clusters:read", "objects:read", "requests:read"];
+    api.state.answers.push({ route: "GET /api/v1/me", status: 200, body: { ...me, username: "cmapi.viewer", roles: ["cmapi-viewer", "cmapi-operator-rnd"],
+      access: { permissions: [...reads, "quotas:write", "namespaces:write", "operations:run"], roles: [{ role: "cmapi-viewer", permissions: reads, environments: "all" },
+        { role: "cmapi-operator-rnd", permissions: ["quotas:write", "namespaces:write", "operations:run"], environments: ["rnd"] }] }, operator: false, operatorEnvironments: [] } });
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).waitFor();
+    assert.equal(await page.locator("#nx-apply-why").innerText(), "Apply needs quotas:write in dev. The API answers 404 cluster-not-found.");
+    assert.equal(await page.locator("#nx-dismiss-why").innerText(), "Dismiss needs quotas:write in dev. The API answers 404 cluster-not-found.");
+    assert.equal(await page.locator("#nx-lim-why").innerText(), "Changing limits needs quotas:write in dev. The API answers 403 environment-forbidden.");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("R1-N Apply needs namespaces:write too: with quotas:write alone in the environment its button is off, with the API's 403 in words, and Dismiss stays on", async () => {
+    const { context, page, errors } = await fresh();
+    const me = SAMPLES.operations.core_me.response.body;
+    const permissions = me.access.permissions.filter((p) => p !== "namespaces:write");
+    assert.ok(permissions.includes("quotas:write") && me.access.permissions.includes("namespaces:write"), "the fixture's requester holds both");
+    api.state.answers.push({ route: "GET /api/v1/me", status: 200, body: { ...me, access: { permissions, roles: [{ role: "cmapi-requester", permissions, environments: "all" }] } } });
+    await quotas(page);
+    const c = card(page, "nx-analysis");
+    const apply = c.getByRole("button", { name: "Apply", exact: true });
+    await apply.waitFor();
+    assert.equal(await apply.getAttribute("aria-disabled"), "true");
+    assert.equal(await page.locator("#nx-apply-why").innerText(), "Apply opens a change of the namespace, which needs namespaces:write in dev too. The API answers 403 forbidden.");
+    await apply.focus();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    assert.equal(await page.locator("#nx-rec-panel").count(), 0, "the keyboard opens nothing either");
+    assert.ok(await c.getByRole("button", { name: "Dismiss", exact: true }).isEnabled(), "a dismissal needs quotas:write only");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("R1-E Re-render needs operations:run in each environment of the run: held in rnd only, with the tier offered in rnd and dev, the button is off with the API's answer", async () => {
+    const { context, page, errors } = await fresh({ user: "operator" });
+    const me = SAMPLES.operations.core_me.response.body;
+    const reads = ["capacity:read", "clusters:read", "objects:read", "requests:read"];
+    api.state.answers.push({ route: "GET /api/v1/me", status: 200, body: { ...me, username: "cmapi.operator", roles: ["cmapi-viewer", "cmapi-operator-rnd"],
+      access: { permissions: [...reads, "operations:run"], roles: [{ role: "cmapi-viewer", permissions: reads, environments: "all" }, { role: "cmapi-operator-rnd", permissions: ["operations:run"], environments: ["rnd"] }] },
+      operator: false, operatorEnvironments: [] } });
+    await quotas(page);
+    const c = card(page, "tier-card");
+    await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+    await c.locator("table[aria-label='Namespaces on the tier'] tbody tr").nth(2).waitFor();
+    assert.equal(await c.getByRole("button", { name: /^Re-render \d+ outdated$/ }).count(), 0, "not offered");
+    const off = c.getByRole("button", { name: "Re-render outdated" });
+    assert.equal(await off.getAttribute("aria-disabled"), "true");
+    assert.equal(await page.locator("#tr-run-why").innerText(), "Re-rendering needs operations:run in rnd, dev. The API answers 403 environment-forbidden.");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("R1-R a 428 of the dry run is read as a 412 is: the namespace is read again and the same write is planned on the etag that was read", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [428];
+    await quotas(page, LEDGER);
+    await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
+    const p = page.locator("#nx-lim-panel");
+    await page.locator("#nx-lim-cpu").fill("2");
+    const first = api.state.etags.get("CRC/ledger-dev");
+    api.state.etags.set("CRC/ledger-dev", "f00dfeedf00dfeed");
+    api.state.answers.push({ route: `PATCH ${nsPath(LEDGER, "limitrange")}`, status: 428, body: SAMPLES.problems["precondition-required"].response.body });
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    assert.deepEqual(seen((x) => x.method === "PATCH" && x.path === nsPath(LEDGER, "limitrange")).map((x) => [x.query.dryRun, x.ifMatch]), [["true", `"${first}"`], ["true", '"f00dfeedf00dfeed"']]);
+    assert.match(await page.locator("#nx-lim-status").innerText(), /^The namespace changed in Git: it was read again, and checked again on its new ETag\. Change limits sends this plan\.$/);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
 
   console.log(`ok - the Quotas and Capacity rounds on the API: ${done.length} checks, ${browser.browserType().name()} ${browser.version()}`);
 } catch (error) {

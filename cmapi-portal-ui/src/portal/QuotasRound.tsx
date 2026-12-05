@@ -22,7 +22,7 @@ import { cell, pillCell } from "../components/quotas/parts";
 import type { CellRow } from "../components/quotas/parts";
 import { Small } from "../components/ui";
 import type { Choice } from "../components/ui";
-import { grantsIn } from "./access";
+import { deniedCode, grantsIn } from "./access";
 import { dayName, fmt, GIB, isoDay, policyOf, quantityOf } from "./format";
 import type { PortalConfig } from "./config";
 import { check, DirectRound, J, PlannedRound, useKeyOf, useOpened } from "./rounds";
@@ -56,12 +56,6 @@ function gateOf<T>(r: Result<T> & { reload: () => void }, what: { loading: strin
   if (r.state === "forbidden") return <EmptyState variant="xs" headingLevel="h4" titleText={what.forbidden} icon={LockIcon}><EmptyStateBody>{r.detail}</EmptyStateBody></EmptyState>;
   if (r.state === "error") return <Alert variant="danger" isInline title={what.error} actionLinks={<AlertActionLink onClick={r.reload}>Try again</AlertActionLink>}>{r.cause}</Alert>;
   return null;
-}
-
-/** How the API answers a call that the person's roles do not grant in the environment: the code they would see. */
-function deniedCode(me: Me, permission: string, scoped404: boolean): string {
-  if (scoped404) return "404 cluster-not-found";
-  return me.access.permissions.includes(permission) ? "403 environment-forbidden" : "403 forbidden";
 }
 
 interface Where { row: QuotaRow; env: string; me: Me; config: PortalConfig; onOpen: (requestId: string) => void }
@@ -479,7 +473,7 @@ export function TierCatalog({ config }: { config: PortalConfig }) {
   const outdated = p?.facets.outdated ?? 0;
   const states: Choice[] = ([["", "All", total], ["outdated", "Outdated", p?.facets.outdated], ["current", "Current", p?.facets.current]] as const)
     .map(([id, label, n]) => ({ label, n: n === undefined ? "…" : String(n), on: state === id, pick: () => { setState(id); } }));
-  const opts: Choice[] = tiers.map((x) => ({ label: x.name, sub: x.sub, on: x.name === tier, pick: () => { setChosen(x.name); setState(""); } }));
+  const opts: Choice[] = tiers.map((x) => ({ label: x.name, sub: x.sub, on: x.name === tier, pick: () => { setChosen(x.name); setState(""); rounds.drop(); } }));
   // tiers-rerender acts on each environment of its parameters: operations:run is checked in each one (routers/operations.py, _require).
   const runEnvs = envs.length ? envs : config.environments;
   const canRun = runEnvs.every((e) => grantsIn(me.data.access, P.start, e));

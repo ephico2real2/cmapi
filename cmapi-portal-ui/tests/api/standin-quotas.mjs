@@ -165,7 +165,9 @@ export function quotasRoundRoute(x) {
   if (recRoute && method === "POST") {
     const [, clusterId, ns, rid, action] = recRoute;
     const row = rowOf(clusterId, ns);
-    // _scoped_cluster(..., "quotas:write"): 404 cluster-not-found outside the caller's quotas:write.
+    // require("quotas:write") first: 403 forbidden when no role grants it anywhere. Then _scoped_cluster(..., "quotas:write"):
+    // 404 cluster-not-found outside the environments of the caller's quotas:write.
+    if (!permissions.includes("quotas:write")) return refused(required("quotas:write", row?.env ?? ""));
     if (!row || !holds("quotas:write", row.env)) return refused(notFoundCluster(clusterId));
     const rec = recOf(row);
     const notFound = refuse(404, "recommendation-not-found", `No recommendation ${rid} for ${ns} on ${clusterId}`);
@@ -366,7 +368,9 @@ export function quotasRoundRoute(x) {
     const c = capCluster(clusterId);
     if (what === "sweeps:run") {
       if (method !== "POST") return false;
-      // run_sweep_now: operations:run in the cluster's environment (else 404), then plugins.yaml (422 plugin-disabled).
+      // run_sweep_now: require("operations:run") first (403 forbidden when no role grants it anywhere), then operations:run in
+      // the cluster's environment (_scoped_cluster: else 404), then plugins.yaml (422 plugin-disabled).
+      if (!permissions.includes("operations:run")) return refused(required("operations:run", c?.env ?? ""));
       if (!c || !holds("operations:run", c.env)) return refused(notFoundCluster(clusterId));
       const capacity = state.plugins.items.find((p) => p.name === "capacity");
       if (capacity && (!capacity.enabled || capacity.disabledEnvironments.includes(c.env))) {
