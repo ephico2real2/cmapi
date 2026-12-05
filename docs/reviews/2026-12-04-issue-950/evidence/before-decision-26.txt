@@ -1,0 +1,57 @@
+# Before decision 26: commit d55dde2a + reviewer 1's fix.diff + the decision-26 tests, with core/access.py's new helpers only (plan_read.py, plugins/sync, models.py as d55dde2a), PostgreSQL 16 cmapi_fp_935, 2026-12-04
+## test_drift_exception_950.py
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': 'sha256:d1326730df8b0f066716f25ecaa24fa6662c0ff42742605d7644c7edf9a5c263 SEC-1234: vendor support until 2027-01-31, approved by sec-team'} != {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': 'sha256:d1326730df8b0f066716f25ecaa24fa6662c0ff42742605d7644c7edf9a5c263 SEC-1234: vendor support until 2027-01-31, approved by sec-team', 'digest': 'sha256:d1326730df8b0f066716f25ecaa24fa6662c0ff427...
+E         
+E         ...Full output truncated, use '-vv' to show
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': None} != {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': None, 'digest': 'sha256:d1326730df8b0f066716f25ecaa24fa6662c0ff42742605d7644c7edf9a5c263', 'acknowledgement': None}
+E         Use -v to get more diff
+E       KeyError: 'acknowledgement'
+E       AssertionError: assert 'in-sync' == 'drift'
+E         
+E         - drift
+E         + in-sync
+E       AssertionError: assert 'in-sync' == 'drift'
+E         
+E         - drift
+E         + in-sync
+E       AssertionError: assert 'in-sync' == 'drift'
+E         
+E         - drift
+E         + in-sync
+E       KeyError: 'acknowledgement'
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': None} != {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', 'removal': False, 'exception': None, 'digest': 'sha256:d1326730df8b0f066716f25ecaa24fa6662c0ff42742605d7644c7edf9a5c263', 'acknowledgement': None}
+E         Use -v to get more diff
+E       KeyError: 'acknowledgement'
+E       AssertionError: assert {'object': 'ResourceQuota/pay-dev-quota', 'field': 'spec.hard.requests.cpu', 'git': '4', 'live': '8', ...} in [{'object': 'ResourceQuota/pay-dev-quota', 'field': 'spec.hard.requests.cpu', 'git': '4', 'live': '8', ...}, {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', ...}]
+E       KeyError: 'acknowledgement'
+FAILED tests/service/test_drift_exception_950.py::test_an_acknowledged_rolebinding_is_listed_and_the_namespace_is_in_sync
+FAILED tests/service/test_drift_exception_950.py::test_the_same_rolebinding_without_the_annotation_is_drift_and_shows_its_digest
+FAILED tests/service/test_drift_exception_950.py::test_an_acknowledged_role_is_listed_and_the_namespace_is_in_sync
+FAILED tests/service/test_drift_exception_950.py::test_an_exception_with_no_digest_is_drift
+FAILED tests/service/test_drift_exception_950.py::test_a_widened_role_after_its_acknowledgement_is_drift
+FAILED tests/service/test_drift_exception_950.py::test_a_subject_added_after_the_acknowledgement_is_drift
+FAILED tests/service/test_drift_exception_950.py::test_reordering_rules_and_subjects_keeps_the_acknowledgement
+FAILED tests/service/test_drift_exception_950.py::test_an_empty_annotation_acknowledges_nothing
+FAILED tests/service/test_drift_exception_950.py::test_one_unacknowledged_object_beside_an_acknowledged_one_is_drift
+FAILED tests/service/test_drift_exception_950.py::test_an_acknowledged_object_does_not_hide_a_difference_from_git
+FAILED tests/service/test_drift_exception_950.py::test_the_annotation_on_a_rolebinding_git_holds_acknowledges_nothing
+11 failed, 2 passed in 75.96s (0:01:15)
+## test_review_966_r1.py
+E       AssertionError: assert [{'object': '...resent', ...}] == [{'object': '...resent', ...}]
+E         
+E         At index 0 diff: {'object': 'Namespace/gone-dev', 'field': '', 'git': None, 'live': 'present', 'removal': True, 'exception': None} != {'object': 'Namespace/gone-dev', 'field': '', 'git': None, 'live': 'present', 'removal': True, 'exception': None, 'digest': None, 'acknowledgement': None}
+E         Use -v to get more diff
+E       AssertionError: assert {'object': 'RoleBinding/viewers', 'field': '', 'git': 'present', 'live': None, ...} in [{'object': 'RoleBinding/viewers', 'field': '', 'git': 'present', 'live': None, ...}, {'object': 'RoleBinding/vendor', 'field': '', 'git': None, 'live': 'present', ...}]
+E       KeyError: 'acknowledgement'
+E       KeyError: 'acknowledgement'
+FAILED tests/service/test_review_966_r1.py::test_a_namespace_git_dropped_is_a_removal_whatever_is_annotated
+FAILED tests/service/test_review_966_r1.py::test_a_binding_git_holds_that_the_cluster_lacks_is_drift_beside_an_acknowledged_one
+FAILED tests/service/test_review_966_r1.py::test_a_whitespace_value_has_no_digest
+FAILED tests/service/test_review_966_r1.py::test_an_acknowledgement_is_of_what_the_object_grants
+4 failed, 27 passed in 104.87s (0:01:44)

@@ -9,6 +9,7 @@ cluster and absent in Git; the RoleBindings that OpenShift makes in every namesp
 """
 from __future__ import annotations
 
+from cmapi.core.access import grants_digest
 from cmapi.core.clients.kube import KubeError
 from test_live_reads_15 import BINDING_YAML, _drift_world, ok, put, two  # noqa: F401 (two: the fixture)
 
@@ -16,6 +17,7 @@ DRIFT = "/api/v1/clusters/CRC/namespaces/pay-dev/drift"
 RBAC = "rbac.authorization.k8s.io"
 ADMIN = {"apiGroup": RBAC, "kind": "ClusterRole", "name": "admin"}
 DEPLOYER = [{"kind": "ServiceAccount", "name": "deployer", "namespace": "pay-dev"}]
+MALLORY = [{"kind": "User", "apiGroup": RBAC, "name": "mallory"}]
 
 
 def _platform(kube) -> None:
@@ -39,7 +41,8 @@ def test_a_rolebinding_made_outside_git_is_a_difference(two, keys):
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
     assert body["differences"] == [{"object": "RoleBinding/extra", "field": "", "git": None, "live": "present", "removal": False,
-                                    "exception": None}]
+                                    "exception": None, "acknowledgement": None,
+                                    "digest": grants_digest("RoleBinding", {"roleRef": ADMIN, "subjects": MALLORY}, "pay-dev")}]
 
 
 def test_a_role_made_outside_git_is_a_difference(two, keys):
@@ -50,7 +53,9 @@ def test_a_role_made_outside_git_is_a_difference(two, keys):
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
     assert body["differences"] == [{"object": "Role/secrets-all", "field": "", "git": None, "live": "present", "removal": False,
-                                    "exception": None}]
+                                    "exception": None, "acknowledgement": None, "digest": grants_digest(
+                                        "Role", {"rules": [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["*"]}]},
+                                        "pay-dev")}]
 
 
 def test_the_rolebindings_git_holds_and_the_platforms_are_not_differences(two, keys):
@@ -93,7 +98,8 @@ def test_a_rolebinding_labelled_managed_by_hand_is_not_a_removal(two, keys):
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
     assert body["differences"] == [{"object": "RoleBinding/old-grant", "field": "", "git": None, "live": "present",
-                                    "removal": False, "exception": None}]
+                                    "removal": False, "exception": None, "acknowledgement": None,
+                                    "digest": grants_digest("RoleBinding", {"roleRef": ADMIN, "subjects": MALLORY}, "pay-dev")}]
 
 
 def test_a_role_list_the_cluster_refuses_is_a_difference_not_an_empty_namespace(two, keys, monkeypatch):

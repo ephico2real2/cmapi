@@ -414,7 +414,7 @@ def test_drift_compares_git_with_the_live_cluster(two, keys):
     body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/pay-dev/drift")
     assert body["state"] == "drift"
     assert {"object": "ResourceQuota/pay-dev-quota", "field": "spec.hard.requests.cpu", "git": "4", "live": "8",
-            "removal": False, "exception": None} in body["differences"]
+            "removal": False, "exception": None, "digest": None, "acknowledgement": None} in body["differences"]
     assert {"kind": "label", "key": "cmapi.net/team", "git": "payments", "live": "other"} in body["driftedKeys"]
 
 
@@ -423,7 +423,8 @@ def test_drift_of_a_namespace_git_dropped_and_of_one_nobody_has(two, keys):
     put(kubes["CRC"], "Namespace", "gone-dev", metadata={"labels": {"cmapi.net/managed": "true"}})
     body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/gone-dev/drift")
     assert body["state"] == "drift" and body["differences"] == [
-        {"object": "Namespace/gone-dev", "field": "", "git": None, "live": "present", "removal": True, "exception": None}]
+        {"object": "Namespace/gone-dev", "field": "", "git": None, "live": "present", "removal": True, "exception": None,
+         "digest": None, "acknowledgement": None}]
     r = call(client, keys, "/api/v1/clusters/CRC/namespaces/nobody-dev/drift")
     assert r.status_code == 404 and r.json()["code"] == "object-not-found"
     kubes["CRC"].add_unmanaged_namespace("theirs")

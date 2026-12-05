@@ -23,6 +23,8 @@ The decision and its sources: docs/reviews/2026-12-02-sa/README.md.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
@@ -255,6 +257,73 @@ def exception_of(annotations: Any) -> str | None:
     `unheld_rbac`, #950) read it the same way."""
     value = annotations.get(EXCEPTION_ANNOTATION) if isinstance(annotations, Mapping) else None
     return value if isinstance(value, str) and value else None
+
+
+# The digest at the start of an exception's value, in the OCI digest form (image-spec descriptor.md: digest ::= algorithm ":"
+# encoded; for sha256 "the encoded portion MUST match /[a-f0-9]{64}/"), then whitespace and free text, or nothing (#950,
+# the owner's decision 26).
+_ACK_DIGEST = re.compile(r"(sha256:[0-9a-f]{64})(?:\s|$)")
+
+
+def acknowledged_digest(exception: str | None) -> str | None:
+    """The digest that an exception's value starts with, `sha256:<64 lowercase hex>`; None when it starts with anything else."""
+    found = _ACK_DIGEST.match(exception or "")
+    return found.group(1) if found else None
+
+
+def _set(value: Any) -> list[str]:
+    return sorted({v for v in value if isinstance(v, str)}) if isinstance(value, list) else []
+
+
+def _canonical_json(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def grants_digest(kind: str, obj: Mapping[str, Any], namespace: str) -> str | None:
+    """What a Role or RoleBinding grants, as `sha256:<64 lowercase hex>`: the SHA-256 of the canonical JSON below, so that the
+    drift read can tell whether an acknowledged object still grants what was acknowledged (#950, decision 26). `kind` is the
+    object's kind, given apart because the items of a Kubernetes list carry none; None for any other kind.
+
+    The canonical form keeps only what grants, normalised so that two objects that grant the same get the same digest:
+
+    - Role: `{"kind":"Role","rules":[R, ...]}`, each rule R
+      `{"apiGroups":[...],"nonResourceURLs":[...],"resourceNames":[...],"resources":[...],"verbs":[...]}` (the five
+      PolicyRule fields; an absent one is `[]`). Each list is sorted and holds each string once; the rules are sorted by
+      their canonical JSON and each is kept once. RBAC "permissions are purely additive (there are no "deny" rules)"
+      (Kubernetes, RBAC), and a rule matches when any element of a list does, so neither order nor repetition grants anything.
+    - RoleBinding: `{"kind":"RoleBinding","roleRef":{"apiGroup":...,"kind":...,"name":...},"subjects":[S, ...]}`, each
+      subject S `{"apiGroup":...,"kind":...,"name":...,"namespace":...}`. The apiGroups take the API server's defaults
+      (pkg/apis/rbac/v1/defaults.go: roleRef rbac.authorization.k8s.io; a User or Group subject rbac.authorization.k8s.io, a
+      ServiceAccount ""); a ServiceAccount with no namespace takes the binding's, as the authorizer does; any other absent
+      field is "". The subjects are sorted by their canonical JSON and each is kept once.
+
+    Canonical JSON: keys sorted, no whitespace, UTF-8 (RFC 8785's output for these values, whose keys are ASCII and whose
+    values are strings and arrays). SHA-256 in full, 71 characters: an object's annotations may total 256 KiB
+    (apimachinery TotalAnnotationSizeLimitB), and a cut digest would let someone who may write the object search for wider
+    grants that share the cut part."""
+    if kind == "Role":
+        rules = {_canonical_json({f: _set(r.get(f)) for f in ("apiGroups", "nonResourceURLs", "resourceNames", "resources",
+                                                                  "verbs")})
+                 for r in obj.get("rules") or [] if isinstance(r, Mapping)}
+        form: dict[str, Any] = {"kind": "Role", "rules": [json.loads(r) for r in sorted(rules)]}
+    elif kind == "RoleBinding":
+        ref = obj.get("roleRef") if isinstance(obj.get("roleRef"), Mapping) else {}
+        subjects = set()
+        for s in obj.get("subjects") or []:
+            if not isinstance(s, Mapping):
+                continue
+            sk = str(s.get("kind") or "")
+            group = s.get("apiGroup") or ("" if sk == "ServiceAccount" else RBAC_GROUP if sk in ("User", "Group") else "")
+            ns = s.get("namespace") or (namespace if sk == "ServiceAccount" else "")
+            subjects.add(_canonical_json({"apiGroup": str(group), "kind": sk, "name": str(s.get("name") or ""),
+                                          "namespace": str(ns)}))
+        form = {"kind": "RoleBinding",
+                "roleRef": {"apiGroup": str(ref.get("apiGroup") or RBAC_GROUP), "kind": str(ref.get("kind") or ""),
+                            "name": str(ref.get("name") or "")},
+                "subjects": [json.loads(s) for s in sorted(subjects)]}
+    else:
+        return None
+    return "sha256:" + hashlib.sha256(_canonical_json(form)).hexdigest()
 
 
 def sole_subject(binding: Mapping[str, Any], namespace: str) -> str | None:

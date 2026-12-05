@@ -234,16 +234,20 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
     Each Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`
     (#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes
     in every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are
-    left out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants. One that carries the annotation
-    `cmapi.net/unmanaged-exception` is an acknowledged exception (#950): it is listed, with the annotation's value as its
-    `exception`, and does not by itself make the state `drift`. Whoever may write the object may write the annotation, so the
-    value says who acknowledged it only as far as its author wrote that in.
+    left out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants. Each such difference has
+    `digest`, what the object grants now: SHA-256 of a canonical form of a Role's rules or of a RoleBinding's roleRef and
+    subjects (`sha256:<hex>`). One that carries the annotation `cmapi.net/unmanaged-exception` is listed with the
+    annotation's value as its `exception` (#950). An exception acknowledges the object only while its value starts with the
+    object's `digest` (`sha256:<hex> <reason>`): then `acknowledgement` is `acknowledged` and the object does not by itself
+    make the state `drift`. Otherwise it is `changed-since-acknowledged` (the grants changed after it was written) or
+    `no-digest`, and the object counts as drift. Whoever may write the object may write the annotation, so the value says
+    who acknowledged it only as far as its author wrote that in. cmapi stores nothing of it.
 
     `driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of
     `GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes
     (liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a
-    difference may then be its change on the way; else `drift` when a drifted key or a difference with no `exception` is
-    left, or `in-sync`. 404 `object-not-found` when neither Git nor the cluster has the namespace as cmapi's."""
+    difference may then be its change on the way; else `drift` when a drifted key, or a difference whose `acknowledgement`
+    is not `acknowledged`, is left, or `in-sync`. 404 `object-not-found` when neither Git nor the cluster has the namespace as cmapi's."""
     from cmapi.jobs.watch_sync import _rules            # read_plan's rules: as core/rebuild.py and ops/ take them
 
     st = scoped(c, who, cluster_id, PERMISSION)
@@ -276,11 +280,12 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
         drifted = c.cfg.metadata.drifted_keys(metadata_of(git_doc), metadata_of(live_ns))
     with c.db.session() as s:
         holder = RequestRepo(s).open_holders(cluster_id).get(ns)
-    # An acknowledged exception stays listed but is no drift by itself (#950): only a difference nobody acknowledged is.
-    unacknowledged = any(d.exception is None for d in differences)
+    # An acknowledged exception whose digest is the object's now stays listed but is no drift by itself (#950, decisions 25
+    # and 26): every other difference is.
+    unacknowledged = any(d.acknowledgement != "acknowledged" for d in differences)
     state = "pending" if holder else "drift" if unacknowledged or drifted else "in-sync"
     return {"clusterId": st.cluster_id, "namespace": ns, "state": state, "openRequest": holder,
             "compared": found.compared if files else f"{ns} has no folder in Git", "differences": [
                 {"object": d.object, "field": d.field, "git": d.plan, "live": d.live, "removal": d.removal,
-                 "exception": d.exception} for d in differences],
+                 "exception": d.exception, "digest": d.digest, "acknowledgement": d.acknowledgement} for d in differences],
             "driftedKeys": drifted, "gitCommit": sha, "readAt": datetime.now(timezone.utc)}

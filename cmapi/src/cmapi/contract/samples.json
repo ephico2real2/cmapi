@@ -13822,6 +13822,8 @@
           "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
           "differences": [
             {
+              "acknowledgement": null,
+              "digest": "sha256:78490bc275f5eafbc9a2e4ef65966885e7efebe57af7e1bf029773b64fb7902f",
               "exception": null,
               "field": "",
               "git": null,
@@ -13830,6 +13832,8 @@
               "removal": false
             },
             {
+              "acknowledgement": null,
+              "digest": "sha256:f5ad5fdc06505a672a7324663014f4c22d07f84323d821646c54b7d53e6af2b9",
               "exception": null,
               "field": "",
               "git": null,
@@ -13838,7 +13842,9 @@
               "removal": false
             },
             {
-              "exception": "SEC-1234: vendor support until 2027-01-31, by sec-team",
+              "acknowledgement": "acknowledged",
+              "digest": "sha256:8f5ab1f19398544aa68befd3237f64a4636c64f2b30d2a40b99cda20ade1c5b6",
+              "exception": "sha256:8f5ab1f19398544aa68befd3237f64a4636c64f2b30d2a40b99cda20ade1c5b6 SEC-1234: vendor support until 2027-01-31, by sec-team",
               "field": "",
               "git": null,
               "live": "present",
@@ -13847,7 +13853,7 @@
             }
           ],
           "driftedKeys": [],
-          "gitCommit": "d87ab6cf9e4be242df03ef9077c828d7f9986fda",
+          "gitCommit": "3aa59939843f46289fe643ce5f792779c1d603f4",
           "namespace": "payments-dev",
           "openRequest": null,
           "readAt": "2026-12-04T19:44:17.476838Z",

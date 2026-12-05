@@ -1995,18 +1995,28 @@ class DriftDifference(Api):
     removal: bool = Field(description="An object that Git no longer holds and the cluster still has", examples=[False])
     exception: str | None = Field(description="For a Role or RoleBinding that Git does not hold, its "
                                               "cmapi.net/unmanaged-exception annotation: an exception that someone "
-                                              "acknowledged on the object itself. Such a difference is listed and does not by "
-                                              "itself make the state drift. Whoever may write the object may write the "
-                                              "annotation. Null otherwise", examples=[None])
+                                              "acknowledged on the object itself, `sha256:<hex> <reason>`, whose digest is "
+                                              "the object's `digest` when it was acknowledged. Whoever may write the object "
+                                              "may write the annotation. Null otherwise", examples=[None])
+    digest: str | None = Field(description="For a Role or RoleBinding that Git does not hold, what it grants now: "
+                                           "`sha256:<64 lowercase hex>` of the canonical JSON of a Role's rules or of a "
+                                           "RoleBinding's roleRef and subjects (order and repeats ignored). Copy it into the "
+                                           "exception to acknowledge the object as it is. Null otherwise",
+                               examples=[None])
+    acknowledgement: Literal["acknowledged", "changed-since-acknowledged", "no-digest"] | None = Field(
+        description="Null when there is no exception. acknowledged: the exception's digest is `digest`, so the difference "
+                    "does not by itself make the state drift. changed-since-acknowledged: the object's grants changed "
+                    "after the exception was written. no-digest: the exception starts with no digest. Both of those count "
+                    "as drift", examples=[None])
 
 
 class NamespaceDrift(Api):
     cluster_id: str = Field(description="The cluster", examples=["CRC"])
     namespace: str = Field(description="The namespace", examples=["payments-dev"])
     state: Literal["in-sync", "drift", "pending"] = Field(
-        description="in-sync: the cluster holds what Git holds, apart from the differences with an exception. drift: it does "
-                    "not (driftedKeys, or differences with no exception). pending: an open request holds the namespace, so a "
-                    "difference may be the change on its way", examples=["in-sync"])
+        description="in-sync: the cluster holds what Git holds, apart from the differences acknowledged as they are. drift: "
+                    "it does not (driftedKeys, or differences whose acknowledgement is not acknowledged). pending: an open "
+                    "request holds the namespace, so a difference may be the change on its way", examples=["in-sync"])
     open_request: OpenRequestRef | None = Field(description="The open request that holds the namespace, or null",
                                                 examples=[None])
     compared: str = Field(description="What was compared, in words",

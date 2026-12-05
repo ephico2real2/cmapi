@@ -12,7 +12,7 @@ from fnmatch import fnmatchcase
 from typing import Any, Callable, Iterable, Iterator, Mapping
 
 from cmapi.core import kube_yaml
-from cmapi.core.access import exception_of, is_platform_binding
+from cmapi.core.access import acknowledged_digest, exception_of, grants_digest, is_platform_binding
 from cmapi.core.adoption import DEFAULT_SKIP_PREFIXES, SYNC_OPTIONS_ANNOTATION
 from cmapi.core.metadata import DEFAULT_LIVE_ONLY_KEYS
 from cmapi.core.tiers import qty
@@ -42,9 +42,21 @@ class Difference:
     plan: Any
     live: Any
     removal: bool = False            # an object the plan removes, still on the cluster (case 3)
-    # The value of cmapi.net/unmanaged-exception on an object Git does not hold (unheld_rbac): an exception someone
-    # acknowledged on the object itself. Only the drift read shows it; view() and the reads that end a request leave it out.
+    # Only for a Role or RoleBinding that Git does not hold (unheld_rbac), and only the drift read shows them; view() and the
+    # reads that end a request leave them out. `exception`: the value of cmapi.net/unmanaged-exception, an exception someone
+    # acknowledged on the object itself. `digest`: what the object grants now (access.grants_digest).
     exception: str | None = None
+    digest: str | None = None
+
+    @property
+    def acknowledgement(self) -> str | None:
+        """None when nobody acknowledged the object; `acknowledged` when the exception's digest is the object's digest now;
+        `changed-since-acknowledged` when it is another; `no-digest` when the exception starts with none (#950, the owner's
+        decision 26). Only `acknowledged` keeps the object from counting as drift."""
+        if self.exception is None:
+            return None
+        acked = acknowledged_digest(self.exception)
+        return "no-digest" if acked is None else "acknowledged" if acked == self.digest else "changed-since-acknowledged"
 
     def __str__(self) -> str:
         where = f"{self.object} {self.field}" if self.field else self.object
@@ -137,10 +149,12 @@ def unheld_rbac(list_kind: Callable[[str], Iterable[Mapping[str, Any]]], namespa
     resources. `list_kind` lists one kind in the namespace, live; a list that raises Unreadable is a difference that names the
     kind, never an empty namespace. Its order: Roles, then RoleBindings, each by name.
 
-    An object that carries cmapi.net/unmanaged-exception is still a difference, with the annotation's value as its
-    `exception` (access.exception_of): docs/02, "An exception is acknowledged by an annotation on the object itself
-    (cmapi.net/unmanaged-exception), never by an allowlist inside cmapi" (the owner, decision 25 of #950). The annotation
-    is only as trusted as the object: whoever may write the object may write it too."""
+    Each such difference carries the object's `digest` (access.grants_digest), and the value of
+    cmapi.net/unmanaged-exception as its `exception` (access.exception_of): docs/02, "An exception is acknowledged by an
+    annotation on the object itself (cmapi.net/unmanaged-exception), never by an allowlist inside cmapi" (the owner, decision
+    25 of #950). An exception acknowledges what the object granted when it was written: its value starts with that digest
+    (decision 26), and `Difference.acknowledgement` compares the two. The annotation is only as trusted as the object:
+    whoever may write the object may write it too."""
     held = {_identity(d, namespace) for d in _docs(files)}
     out: list[Difference] = []
     for kind in RBAC_KINDS:
@@ -154,7 +168,8 @@ def unheld_rbac(list_kind: Callable[[str], Iterable[Mapping[str, Any]]], namespa
             name = str(meta.get("name") or "")
             if not name or (kind, namespace, name) in held or (kind == "RoleBinding" and is_platform_binding(obj, namespace)):
                 continue
-            out.append(Difference(f"{kind}/{name}", "", None, "present", exception=exception_of(meta.get("annotations"))))
+            out.append(Difference(f"{kind}/{name}", "", None, "present", exception=exception_of(meta.get("annotations")),
+                                  digest=grants_digest(kind, obj, namespace)))
     return out
 
 

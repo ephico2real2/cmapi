@@ -769,11 +769,14 @@ def test_each_operation_has_a_sample_from_a_run(world, monkeypatch, tmp_path):
     rec.call("identity_read_get_group", "GET", f"{c15}/groups/nobody", ola)                  # 404 object-not-found
     rec.call("identity_read_group_bindings", "GET", f"{c15}/groups/payments-admins/bindings", ola)
     rec.call("sync_cluster_sync", "GET", f"{c15}/sync", ola)
-    # A hand-made RoleBinding acknowledged on the object itself: listed in the drift with its exception (#950).
+    # A hand-made RoleBinding acknowledged on the object itself, as it grants now: listed in the drift with its exception,
+    # whose digest is the binding's (#950, decisions 25 and 26).
+    from cmapi.core.access import grants_digest
+    vendor = {"roleRef": {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
+              "subjects": [{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": "vendor-1"}]}
+    acknowledged = f"{grants_digest('RoleBinding', vendor, 'payments-dev')} SEC-1234: vendor support until 2027-01-31, by sec-team"
     put(kube, "RoleBinding", "vendor-support", "payments-dev",
-        metadata={"annotations": {"cmapi.net/unmanaged-exception": "SEC-1234: vendor support until 2027-01-31, by sec-team"}},
-        roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "view"},
-        subjects=[{"kind": "User", "apiGroup": "rbac.authorization.k8s.io", "name": "vendor-1"}])
+        metadata={"annotations": {"cmapi.net/unmanaged-exception": acknowledged}}, **vendor)
     rec.call("sync_namespace_drift", "GET", f"{base}/payments-dev/drift", ola)
 
     # ---- sa-tokens (#24): a ServiceAccount of audit-dev that cmapi manages, issued for before CRC's token issuer is imported,

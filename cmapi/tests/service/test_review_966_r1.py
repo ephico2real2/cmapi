@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import pytest
 
-from cmapi.core.access import EXCEPTION_ANNOTATION, exception_of
+from cmapi.core.access import EXCEPTION_ANNOTATION, exception_of, grants_digest
 from cmapi.core.clients.kube import KubeError
 from cmapi.core.live_read import binding_row
 from cmapi.core.plan_read import Difference, read_plan, unheld_rbac
@@ -75,7 +75,7 @@ def test_a_namespace_git_dropped_is_a_removal_whatever_is_annotated(two, keys):
     body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/gone-dev/drift")
     assert body["state"] == "drift"
     assert body["differences"] == [{"object": "Namespace/gone-dev", "field": "", "git": None, "live": "present",
-                                    "removal": True, "exception": None}]
+                                    "removal": True, "exception": None, "digest": None, "acknowledgement": None}]
 
 
 def test_a_binding_git_holds_that_the_cluster_lacks_is_drift_beside_an_acknowledged_one(two, keys):
@@ -88,7 +88,7 @@ def test_a_binding_git_holds_that_the_cluster_lacks_is_drift_beside_an_acknowled
     body = ok(client, keys, DRIFT)
     assert body["state"] == "drift"
     assert {"object": "RoleBinding/viewers", "field": "", "git": "present", "live": None, "removal": False,
-            "exception": None} in body["differences"]
+            "exception": None, "digest": None, "acknowledgement": None} in body["differences"]
 
 
 def test_a_binding_git_holds_whose_subjects_were_changed_is_drift_though_annotated(two, keys):
@@ -136,14 +136,15 @@ def test_a_value_that_is_no_text_acknowledges_nothing(two, keys, annotations):
     assert [(d["object"], d["exception"]) for d in body["differences"]] == [("RoleBinding/vendor", None)]
 
 
-def test_a_whitespace_value_as_built(two, keys):
-    """Recorded, not asserted as right: a value of one space acknowledges, in both reads alike."""
+def test_a_whitespace_value_has_no_digest(two, keys):
+    """A value of one space is an exception in both reads alike (exception_of), and, with no digest, drift (decision 26)."""
     client, _, git, kubes = two
     _drift_world(git, kubes["CRC"], cpu="4", team="payments")
     put(kubes["CRC"], "RoleBinding", "vendor", "pay-dev", metadata={"annotations": {EXCEPTION_ANNOTATION: " "}},
         roleRef=ADMIN, subjects=DEPLOYER)
     body = ok(client, keys, DRIFT)
-    assert (body["state"], body["differences"][0]["exception"]) == ("in-sync", " ")
+    row = body["differences"][0]
+    assert (body["state"], row["exception"], row["acknowledgement"]) == ("drift", " ", "no-digest")
 
 
 def test_an_other_kind_is_never_listed_or_acknowledged():
@@ -245,20 +246,28 @@ def test_read_plan_never_reads_the_annotation():
     assert left.only_removals and [d.object for d in left.differences] == ["RoleBinding/old"]
 
 
-# --------------------------------------------------------------------------- 5. what docs/02 must say (as built)
+# --------------------------------------------------------------------------- 5. what an acknowledgement covers (decision 26)
 
-def test_an_acknowledgement_is_of_the_name_not_of_what_the_object_grants(two, keys):
-    """As built, and docs/02 should say so: after the acknowledgement, the binding's subjects and the Role's rules can be
-    changed and the drift read answers the same, row for row. It passes before and after the docs fix: it pins the fact."""
+def test_an_acknowledgement_is_of_what_the_object_grants(two, keys):
+    """Inverted by the owner's decision 26: the exception carries the digest of the grants it acknowledged, so widening the
+    Role's rules or adding a subject to the binding after it makes each row changed-since-acknowledged, and the state drift."""
     client, _, git, kubes = two
     kube = kubes["CRC"]
     _drift_world(git, kube, cpu="4", team="payments")
-    put(kube, "Role", "support", "pay-dev", metadata=ACK, rules=[{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}])
-    put(kube, "RoleBinding", "vendor", "pay-dev", metadata=ACK, roleRef={"apiGroup": RBAC, "kind": "Role", "name": "support"},
-        subjects=[{"kind": "User", "apiGroup": RBAC, "name": "vendor-1"}])
+    rules = [{"apiGroups": [""], "resources": ["pods"], "verbs": ["get"]}]
+    binding = {"roleRef": {"apiGroup": RBAC, "kind": "Role", "name": "support"},
+               "subjects": [{"kind": "User", "apiGroup": RBAC, "name": "vendor-1"}]}
+    role_ack = {"annotations": {EXCEPTION_ANNOTATION: f"{grants_digest('Role', {'rules': rules}, 'pay-dev')} {NOTE}"}}
+    binding_ack = {"annotations": {EXCEPTION_ANNOTATION: f"{grants_digest('RoleBinding', binding, 'pay-dev')} {NOTE}"}}
+    put(kube, "Role", "support", "pay-dev", metadata=role_ack, rules=rules)
+    put(kube, "RoleBinding", "vendor", "pay-dev", metadata=binding_ack, **binding)
     before = ok(client, keys, DRIFT)
+    assert before["state"] == "in-sync"
+    assert [d["acknowledgement"] for d in before["differences"]] == ["acknowledged", "acknowledged"]
     kube.objects[("Role", "pay-dev", "support")]["rules"] = [{"apiGroups": [""], "resources": ["secrets"], "verbs": ["*"]}]
-    kube.objects[("RoleBinding", "pay-dev", "vendor")]["subjects"].append({"kind": "User", "apiGroup": RBAC, "name": "mallory"})
+    kube.objects[("RoleBinding", "pay-dev", "vendor")]["subjects"] = [
+        *binding["subjects"], {"kind": "User", "apiGroup": RBAC, "name": "mallory"}]
     after = ok(client, keys, DRIFT)
-    assert before["state"] == after["state"] == "in-sync"
-    assert before["differences"] == after["differences"] and len(after["differences"]) == 2
+    assert after["state"] == "drift"
+    assert [(d["object"], d["acknowledgement"]) for d in after["differences"]] == [
+        ("Role/support", "changed-since-acknowledged"), ("RoleBinding/vendor", "changed-since-acknowledged")]

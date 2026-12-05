@@ -1,18 +1,14 @@
-# After: this branch, PostgreSQL 16 cmapi_fp_935, one file at a time (load and start time per file), 2026-12-04
-== write-contract load={ 10.62 10.66 11.44 } 21:07:53Z
-rc=0
-1 passed, 25 deselected in 6.23s
-== examples-doc rc=0
-== test_api_contract load={ 10.33 10.60 11.40 } 21:08:05Z
-rc=0
-7 passed in 23.49s
-== test_api_samples load={ 10.07 10.52 11.34 } 21:08:35Z
-rc=0
-3 passed in 48.37s
-== test_api_docs load={ 8.99 10.17 11.17 } 21:09:29Z
-rc=0
-26 passed in 87.80s (0:01:27)
-== test_doc_citations load={ 9.29 9.99 10.99 } 21:11:02Z
-rc=0
-23 passed in 11.12s
-== done 21:11:18Z
+# After decision 26: this branch, PostgreSQL 16 cmapi_fp_935, one file at a time, 2026-12-05 UTC (no other pytest; load under 16 at each start)
+## test_drift_exception_950: 13 passed in 53.24s
+## test_review_966_r1: 31 passed in 77.46s (0:01:17)
+## test_drift_unheld_rbac_935: 7 passed in 24.60s
+## test_live_reads_15: 34 passed in 85.65s (0:01:25)
+## test_read_plan_751: 17 passed in 0.64s
+## test_removed_objects_754: 6 passed in 0.36s
+## test_read_plan_review_1130: 4 passed in 0.34s
+## write-samples: 3 passed in 60.32s (0:01:00)
+## write-contract: 1 passed, 25 deselected in 7.72s
+## test_api_contract: 7 passed in 24.75s
+## test_api_samples: 3 passed in 48.58s
+## test_api_docs: 26 passed in 109.86s (0:01:49)
+## test_doc_citations: 23 passed in 17.48s

@@ -1241,31 +1241,31 @@
   "            - name: CMAPI_REALM_GROUPS",
   "              value: '{\"app-cmapi-rbac-admin\":[\"cmapi-admin\"],\"app-cmapi-rbac-approver-platform\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-prod\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-qa\":[\"cmapi-approver\"],\"app-cmapi-rbac-approver-uat\":[\"cmapi-approver\"],\"app-cmapi-rbac-auditor\":[\"cmapi-auditor\"],\"app-cmapi-rbac-onboarding\":[\"cmapi-onboarding\"],\"app-cmapi-rbac-operator\":[\"cmapi-operator\",\"cmapi-approver\"],\"app-cmapi-rbac-requester\":[\"cmapi-requester\"],\"app-cmapi-rbac-viewer\":[\"cmapi-viewer\"]}'"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|171-171": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|173-173": [
   "def unsafe_rules(rules: Any, *, exempt_rbac_writes: bool = False) -> list[str]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|222-222": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|224-224": [
   "def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|312-312": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|381-381": [
   "    return f\"{sa}-{role}\" if kind == \"ClusterRole\" else f\"{sa}-role-{role}\""
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|316-316": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|385-385": [
   "    return f\"{sa}-scc-{scc}\""
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|363-363": [
-  "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
- ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|379-379": [
-  "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
- ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|40-40": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|42-42": [
   "SCC_ROLE_PREFIX = \"system:openshift:scc:\""
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|44-44": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|432-432": [
+  "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|448-448": [
+  "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
+ ],
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|46-46": [
   "DEFAULT_CLUSTER_ROLES = (\"view\", \"edit\", \"admin\")"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|49-49": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|51-51": [
   "DEFAULT_SCCS = (\"nonroot-v2\", \"anyuid\")"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|197-197": [

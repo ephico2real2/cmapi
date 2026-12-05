@@ -3282,6 +3282,8 @@ The answer was 200 (`application/json`):
   "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
   "differences": [
     {
+      "acknowledgement": null,
+      "digest": "sha256:78490bc275f5eafbc9a2e4ef65966885e7efebe57af7e1bf029773b64fb7902f",
       "exception": null,
       "field": "",
       "git": null,
@@ -3291,7 +3293,7 @@ The answer was 200 (`application/json`):
     }
   ],
   "driftedKeys": [],
-  "gitCommit": "d87ab6cf9e4be242df03ef9077c828d7f9986fda",
+  "gitCommit": "3aa59939843f46289fe643ce5f792779c1d603f4",
   "namespace": "payments-dev",
   "openRequest": null,
   "readAt": "2026-12-04T19:44:17.476838Z",

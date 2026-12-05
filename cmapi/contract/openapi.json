@@ -5284,6 +5284,41 @@
       "DriftDifference": {
         "additionalProperties": false,
         "properties": {
+          "acknowledgement": {
+            "anyOf": [
+              {
+                "enum": [
+                  "acknowledged",
+                  "changed-since-acknowledged",
+                  "no-digest"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when there is no exception. acknowledged: the exception's digest is `digest`, so the difference does not by itself make the state drift. changed-since-acknowledged: the object's grants changed after the exception was written. no-digest: the exception starts with no digest. Both of those count as drift",
+            "examples": [
+              null
+            ],
+            "title": "Acknowledgement"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For a Role or RoleBinding that Git does not hold, what it grants now: `sha256:<64 lowercase hex>` of the canonical JSON of a Role's rules or of a RoleBinding's roleRef and subjects (order and repeats ignored). Copy it into the exception to acknowledge the object as it is. Null otherwise",
+            "examples": [
+              null
+            ],
+            "title": "Digest"
+          },
           "exception": {
             "anyOf": [
               {
@@ -5293,7 +5328,7 @@
                 "type": "null"
               }
             ],
-            "description": "For a Role or RoleBinding that Git does not hold, its cmapi.net/unmanaged-exception annotation: an exception that someone acknowledged on the object itself. Such a difference is listed and does not by itself make the state drift. Whoever may write the object may write the annotation. Null otherwise",
+            "description": "For a Role or RoleBinding that Git does not hold, its cmapi.net/unmanaged-exception annotation: an exception that someone acknowledged on the object itself, `sha256:<hex> <reason>`, whose digest is the object's `digest` when it was acknowledged. Whoever may write the object may write the annotation. Null otherwise",
             "examples": [
               null
             ],
@@ -5344,7 +5379,9 @@
           "git",
           "live",
           "removal",
-          "exception"
+          "exception",
+          "digest",
+          "acknowledgement"
         ],
         "title": "DriftDifference",
         "type": "object"
@@ -11106,7 +11143,7 @@
             "type": "string"
           },
           "state": {
-            "description": "in-sync: the cluster holds what Git holds, apart from the differences with an exception. drift: it does not (driftedKeys, or differences with no exception). pending: an open request holds the namespace, so a difference may be the change on its way",
+            "description": "in-sync: the cluster holds what Git holds, apart from the differences acknowledged as they are. drift: it does not (driftedKeys, or differences whose acknowledgement is not acknowledged). pending: an open request holds the namespace, so a difference may be the change on its way",
             "enum": [
               "in-sync",
               "drift",
@@ -34311,7 +34348,7 @@
     },
     "/api/v1/clusters/{cluster_id}/namespaces/{ns}/drift": {
       "get": {
-        "description": "The namespace's folder on Git's default branch against the cluster, read now, object by object, live from the API server\nand never from the watch cache: the read that ends a request (read_plan), with the labels and annotations of every object.\nEach `differences` entry names the object, the field, Git's value and the live one. A namespace that Git no longer holds\nand that the cluster still has, labelled `cmapi.net/managed`, is one difference, a removal.\n\nEach Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`\n(#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes\nin every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are\nleft out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants. One that carries the annotation\n`cmapi.net/unmanaged-exception` is an acknowledged exception (#950): it is listed, with the annotation's value as its\n`exception`, and does not by itself make the state `drift`. Whoever may write the object may write the annotation, so the\nvalue says who acknowledged it only as far as its author wrote that in.\n\n`driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of\n`GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes\n(liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a\ndifference may then be its change on the way; else `drift` when a drifted key or a difference with no `exception` is\nleft, or `in-sync`. 404 `object-not-found` when neither Git nor the cluster has the namespace as cmapi's.\n\n**Requires** `objects:read`.",
+        "description": "The namespace's folder on Git's default branch against the cluster, read now, object by object, live from the API server\nand never from the watch cache: the read that ends a request (read_plan), with the labels and annotations of every object.\nEach `differences` entry names the object, the field, Git's value and the live one. A namespace that Git no longer holds\nand that the cluster still has, labelled `cmapi.net/managed`, is one difference, a removal.\n\nEach Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`\n(#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes\nin every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are\nleft out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants. Each such difference has\n`digest`, what the object grants now: SHA-256 of a canonical form of a Role's rules or of a RoleBinding's roleRef and\nsubjects (`sha256:<hex>`). One that carries the annotation `cmapi.net/unmanaged-exception` is listed with the\nannotation's value as its `exception` (#950). An exception acknowledges the object only while its value starts with the\nobject's `digest` (`sha256:<hex> <reason>`): then `acknowledgement` is `acknowledged` and the object does not by itself\nmake the state `drift`. Otherwise it is `changed-since-acknowledged` (the grants changed after it was written) or\n`no-digest`, and the object counts as drift. Whoever may write the object may write the annotation, so the value says\nwho acknowledged it only as far as its author wrote that in. cmapi stores nothing of it.\n\n`driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of\n`GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes\n(liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a\ndifference may then be its change on the way; else `drift` when a drifted key, or a difference whose `acknowledgement`\nis not `acknowledged`, is left, or `in-sync`. 404 `object-not-found` when neither Git nor the cluster has the namespace as cmapi's.\n\n**Requires** `objects:read`.",
         "operationId": "sync_namespace_drift",
         "parameters": [
           {
@@ -34352,6 +34389,8 @@
                   "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                   "differences": [
                     {
+                      "acknowledgement": null,
+                      "digest": "sha256:78490bc275f5eafbc9a2e4ef65966885e7efebe57af7e1bf029773b64fb7902f",
                       "exception": null,
                       "field": "",
                       "git": null,
@@ -34360,6 +34399,8 @@
                       "removal": false
                     },
                     {
+                      "acknowledgement": null,
+                      "digest": "sha256:f5ad5fdc06505a672a7324663014f4c22d07f84323d821646c54b7d53e6af2b9",
                       "exception": null,
                       "field": "",
                       "git": null,
@@ -34368,7 +34409,9 @@
                       "removal": false
                     },
                     {
-                      "exception": "SEC-1234: vendor support until 2027-01-31, by sec-team",
+                      "acknowledgement": "acknowledged",
+                      "digest": "sha256:8f5ab1f19398544aa68befd3237f64a4636c64f2b30d2a40b99cda20ade1c5b6",
+                      "exception": "sha256:8f5ab1f19398544aa68befd3237f64a4636c64f2b30d2a40b99cda20ade1c5b6 SEC-1234: vendor support until 2027-01-31, by sec-team",
                       "field": "",
                       "git": null,
                       "live": "present",
@@ -34377,7 +34420,7 @@
                     }
                   ],
                   "driftedKeys": [],
-                  "gitCommit": "d87ab6cf9e4be242df03ef9077c828d7f9986fda",
+                  "gitCommit": "3aa59939843f46289fe643ce5f792779c1d603f4",
                   "namespace": "payments-dev",
                   "openRequest": null,
                   "readAt": "2026-12-04T19:44:17.476838Z",
