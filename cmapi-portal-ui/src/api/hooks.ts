@@ -93,13 +93,13 @@ export type Outcome<T> =
 const ApiContext = createContext<Api | null>(null);
 export const ApiProvider = ApiContext.Provider;
 
-function useApi(): Api {
+export function useApi(): Api {
   const api = useContext(ApiContext);
   if (!api) throw new Error("No API client: the component is outside ApiProvider.");
   return api;
 }
 
-function resultOf<T>(query: { data: T | undefined; error: unknown; isPlaceholderData: boolean }): Result<T> {
+export function resultOf<T>(query: { data: T | undefined; error: unknown; isPlaceholderData: boolean }): Result<T> {
   const { error } = query;
   if (error instanceof ApiProblem) {
     return error.status === 403 ? { state: "forbidden", detail: error.detail } : { state: "error", cause: error.detail, code: error.code };
@@ -133,7 +133,7 @@ const FOLLOW_MS = 5000;
  * hook's "sending" state reaches React only a task after the call (TanStack Query notifies on a timer), so a double click
  * would otherwise send two writes before any button is disabled.
  */
-function useOneAtATime<A, T>(run: (args: A) => Promise<T>): (args: A) => Promise<T> {
+export function useOneAtATime<A, T>(run: (args: A) => Promise<T>): (args: A) => Promise<T> {
   const inFlight = useRef<Promise<T> | null>(null);
   return (args) => inFlight.current ?? (inFlight.current = run(args).finally(() => { inFlight.current = null; }));
 }

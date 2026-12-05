@@ -455,6 +455,8 @@ try {
       // requests:read and approvals:relay only (docs/14): no capacity:read, so no Capacity tab (#302).
       relay: ["Workflow", "Requests"]
     };
+    // Clusters (clusters:read) and Access (objects:read) come last, as in the mockup (#15): every role that reads objects.
+    for (const user of ["viewer", "approver", "requester", "operator"]) want[user] = [...want[user], "Clusters", "Access"];
     for (const [user, tabs] of Object.entries(want)) {
       const { context, page, errors } = await fresh({ user });
       await open(page);
@@ -5613,7 +5615,8 @@ try {
       await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
       const shown = await shownText(page);
       const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
-      const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<p class="foot">Mockup with example data'));
+      // The KPIs tab ends where the Clusters tab starts (#15): the tabs of the round of 2026-12-03 follow it in the mockup.
+      const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<sc-if value="{{isClusters}}"'));
       const texts = [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
       // The mockup's event loop and recording rules, its worker's 30 s measure of the database and its dashboards: the API has
       // none (MOCKUP-CONTRACT.md). The 30-day window is the API's since #311.

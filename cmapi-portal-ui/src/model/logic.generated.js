@@ -2768,7 +2768,7 @@ export class Component extends DCLogic {
     var sy = syncOf(sel), cap = capOf(sel);
     var q = (st.cnsq || "").trim().toLowerCase(), mine = QUOTAS[st.inst].filter(function (x) { return x.cluster === key && (!q || x.ns.indexOf(q) >= 0 || x.team.indexOf(q) === 0); }).sort(function (a, b) { return a.ns < b.ns ? -1 : 1; });
     var nsRows = mine.slice(0, 10).map(function (x) { return { cls: "", cells: cells([x.ns, x.team, x.tier, x.lock ? pill("pending " + x.lock.id, "warn") : pill("unknown", ""), x.lock ? x.lock.id : "—",
-      { t: "Open in Quotas", btn: true, aria: "Open " + x.ns + " in Quotas", pick: function () { self.setState({ tab: "quotas", qns: qkey(x), qat: [x.ns, x.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; });
+      { t: "Open in Quotas", btn: true, aria: "Open in Quotas: " + x.ns, pick: function () { self.setState({ tab: "quotas", qns: qkey(x), qat: [x.ns, x.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; });
     var ad = ADOPT[key] || { candidates: [], skipped: [], refused: {} };
     var where = st.ract && st.ract.where ? st.ract.where : "", spec = null;
     var json = function (status, o) { return "HTTP " + status + " · application/json (excerpt)\n" + J(o); };
@@ -2826,7 +2826,7 @@ export class Component extends DCLogic {
     var view = st.aview || "users", q = (st.aq || "").trim().toLowerCase(), up = c.m.status === "connected";
     var VIEWS = [["clusterroles", "ClusterRoles"], ["clusterrolebindings", "ClusterRoleBindings"], ["sccs", "SCCs"], ["users", "Users"], ["groups", "Groups"]];
     var match = function (name) { return !q || name.toLowerCase().indexOf(q) >= 0; };
-    var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show the grants of " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
+    var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show grants: " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
     var T = {
       clusterroles: { cols: ["ClusterRole", "Aggregated", "What it allows"], rows: RB_CROLES.filter(function (r) { return match(r[0]); }).map(function (r) { return [r[0], r[1] ? "yes" : "no", r[2]]; }) },
       clusterrolebindings: { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by", "Findings"], rows: RB_CRBS.filter(function (b) { return match(b.name) || match(b.role); }).map(function (b) { return [b.name, b.role, b.subjects.map(function (s) { return s[0] + " " + s[1]; }).join(", "), b.by || "not cmapi", b.findings.length ? pill(b.findings[0], "warn") : "none"]; }) },
@@ -3113,7 +3113,8 @@ export class Component extends DCLogic {
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
     var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; });
-    // The proposed tabs (#15, #26): after the built ones, each marked so the parity checks leave it out.
+    // The tabs of the round of 2026-12-03, after the first nine: Clusters and Access (#15, built), and Admin (#26, proposed and
+    // marked so the parity checks leave it out).
     var newTab = function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; };
     var tabs15 = [["clusters", "Clusters"], ["access", "Access"]].map(newTab), tabs26 = [["admin", "Admin"]].map(newTab);
     var person = PEOPLE[st.who] || PEOPLE.ola;

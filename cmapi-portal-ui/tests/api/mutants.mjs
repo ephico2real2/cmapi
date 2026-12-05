@@ -446,6 +446,22 @@ const MUTANTS = [
   ["#922 a dialog opened again sends the write in flight a second time", "src/api/hooks.ts", `  if (running) return running as Promise<T>;\n`, ``, "portal", "150-I"],
   ["#922 a delete the API refused is offered again in its dialog", "src/portal/DeleteNamespace.tsx", `{!done && !refused && <Button variant="danger"`, `{!done && <Button variant="danger"`, "portal", "150-J"],
   ["#922 an action's permission is typed in the portal", "src/portal/actions.ts", `cancel: { label: "Cancel", permission: PERMISSION["POST /api/v1/requests/{request_id}:cancel"],`, `cancel: { label: "Cancel", permission: "requests:cancel",`, "actions", "150-K"],
+  // #15, #21, #26: the Clusters and Access tabs (tests/api/portal-clusters.test.mjs).
+  ["#15 a changed card heading", "src/components/clusters/ClustersView.tsx", "title={`Import and health · ${cl.title}`}", "title={`Health · ${cl.title}`}", "portal-clusters", "CL-H"],
+  ["#15 two columns swapped", "src/portal/ClustersTab.tsx", "cells([c.clusterId, c.environment,", "cells([c.environment, c.clusterId,", "portal-clusters", "CL-L"],
+  ["#15 a count shows another count", "src/portal/ClustersTab.tsx", "${n.notReady ?? 0} not ready", "${n.total} not ready", "portal-clusters", "CL-H"],
+  ["#15 the health pill the wrong colour", "src/portal/ClustersTab.tsx", `healthTone: h?.healthy ? "ok"`, `healthTone: h?.healthy ? "warn"`, "portal-clusters", "CL-H"],
+  ["#15 the delivery mode is not read", "src/portal/ClustersTab.tsx", "modes.get(c.clusterId) ?? \"—\"", "\"—\"", "portal-clusters", "CL-L"],
+  ["#15 an action is offered whatever the roles", "src/portal/clustersParts.tsx", "const ok = grantsIn(me.access, permission, env);", "const ok = true;", "portal-clusters", "CL-O"],
+  ["#15 Probe is connected to nothing", "src/portal/ClustersTab.tsx", "confirm: () => probe.run(id),", "confirm: () => undefined,", "portal-clusters", "CL-P"],
+  ["#15 Close does not give the focus back", "src/portal/ClustersTab.tsx", ".find((b) => b.textContent?.trim() === OPENER[where][1])", ".find(() => false)", "portal-clusters", "CL-P"],
+  ["#21 the history is not asked from today", "src/api/hooks/clusters.ts", `query: { scope: "cluster", resolution: "1h", from }`, `query: { scope: "cluster", resolution: "1h" }`, "portal-clusters", "CL-C"],
+  ["#15 the namespace search stays in the browser", "src/portal/ClustersTab.tsx", "const nsQuery = { ...(q ? { q } : {}), limit: NS_LIMIT };", "const nsQuery = { limit: NS_LIMIT };", "portal-clusters", "CL-N"],
+  ["#26 the scan opens requests with no check", "src/portal/ClustersTab.tsx", "const blocked = !passed || todo.length > 0;", "const blocked = todo.length > 0;", "portal-clusters", "CL-SC"],
+  ["#26 a new Idempotency-Key for the same scan", "src/portal/clustersParts.tsx", "if (held.current?.write !== fingerprint) held.current =", "held.current =", "portal-clusters", "CL-SC"],
+  ["#26 the scan opens candidates the check did not plan", "src/portal/ClustersTab.tsx", "const write = { clusterId: id, namespaces: planned,", "const write = { clusterId: id, namespaces: plan?.items.map((i) => i.namespace) ?? [],", "portal-clusters", "CL-SC"],
+  ["#15 an unreachable cluster reads as an empty list", "src/components/clusters/AccessView.tsx", "{ac.down && <div role=\"alert\">", "{false && <div role=\"alert\">", "portal-clusters", "AC-L"],
+  ["#15 the employee ID is said to anyone", "src/portal/AccessTab.tsx", `"employeeId" in p ? p.employeeId ?? "—" : "shown to an operator only"`, `p.employeeId ?? "—"`, "portal-clusters", "AC-D"],
 ];
 
 const SUITE_TIMEOUT_MS = 240_000;

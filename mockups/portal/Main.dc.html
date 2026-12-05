@@ -310,7 +310,7 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
         <sc-for list="{{tabs}}" as="t" hint-placeholder-count="5">
           <button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}<sc-if value="{{t.hasCount}}" hint-placeholder-val="{{false}}"><span class="count">{{t.count}}</span></sc-if></button>
         </sc-for>
-        <span class="proposal" data-proposed="15"><sc-for list="{{tabs15}}" as="t" hint-placeholder-count="2"><button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}<span class="proposed">proposed</span></button></sc-for></span>
+        <sc-for list="{{tabs15}}" as="t" hint-placeholder-count="2"><button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}</button></sc-for>
         <span class="proposal" data-proposed="26"><sc-for list="{{tabs26}}" as="t" hint-placeholder-count="1"><button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}<span class="proposed">proposed</span></button></sc-for></span>
       </nav>
       <div class="who">
@@ -1374,10 +1374,10 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
 
 
     <sc-if value="{{isClusters}}" hint-placeholder-val="{{false}}">
-      <div style="display: grid; gap: 18px" data-proposed="15">
+      <div style="display: grid; gap: 18px">
         <div class="head">
           <div>
-            <h1>Clusters<span class="proposed">proposed</span></h1>
+            <h1>Clusters</h1>
             <p class="lede">The clusters of the {{inst.label}} instance: how each one is imported and whether cmapi can read it, its health from its own watches, how it is delivered, its stored capacity snapshot and its namespaces. Read live; only Probe, a snapshot run and the adoption scan send a call, each after a confirmation.</p>
           </div>
           <span class="pill">{{cl.head}}</span>
@@ -1406,8 +1406,8 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
             <p class="foot">GET /api/v1/clusters/{{cl.sel}}/sync (objects:read): Argo CD's own view of the cluster, a signal for people. cmapi's comparison of one namespace with Git is its drift, in the Quotas tab's namespace detail.</p>
           </div>
         </div>
-        <div class="card" data-component="row-list" data-dataset="clusterCapacity" data-proposed="21">
-          <div class="panel-head"><h3 class="lbl">Capacity snapshot · {{cl.sel}}<span class="proposed">proposed</span></h3><span class="pill {{cl.cap.tone}}">{{cl.cap.pill}}</span></div>
+        <div class="card" data-component="row-list" data-dataset="clusterCapacity">
+          <div class="panel-head"><h3 class="lbl">Capacity snapshot · {{cl.sel}}</h3><span class="pill {{cl.cap.tone}}">{{cl.cap.pill}}</span></div>
           <sc-if value="{{cl.cap.fresh}}" hint-placeholder-val="{{false}}"><div class="tablebox"><table class="res" aria-label="Snapshot by scope"><thead><tr><th>Scope</th><th>CPU allocatable</th><th>CPU quota committed</th><th>CPU used, peak</th><th>Memory allocatable</th><th>Memory quota committed</th><th>Memory used, peak</th></tr></thead><tbody><sc-for list="{{cl.cap.rows}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div><h3 class="lbl">Commitment by hour · today</h3><div class="tablebox"><table class="res" aria-label="Commitment by hour"><thead><tr><th>Hour</th><th>CPU commitment</th><th>Memory commitment</th><th>Snapshots in the hour</th></tr></thead><tbody><sc-for list="{{cl.cap.points}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div></sc-if>
           <sc-if value="{{cl.cap.stale}}" hint-placeholder-val="{{false}}"><div class="callout bad"><b>No fresh snapshot</b><span style="font-size: 0.88rem">{{cl.cap.staleText}}</span></div></sc-if>
           <div class="actions" style="justify-content: flex-start"><sc-if value="{{cl.snap.offered}}" hint-placeholder-val="{{false}}"><button type="button" class="btn" onClick="{{cl.snapStart}}">Run snapshot now</button></sc-if><sc-if value="{{cl.snap.off}}" hint-placeholder-val="{{false}}"><button type="button" class="btn" aria-disabled="true" aria-describedby="cl-snap-why">Run snapshot now</button><span class="hint offwhy" id="cl-snap-why">{{cl.snap.why}}</span></sc-if></div>
@@ -1421,8 +1421,8 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
           <sc-if value="{{cl.ns.none}}" hint-placeholder-val="{{false}}"><p class="empty">No managed namespace on {{cl.sel}} matches this search.</p></sc-if>
           <p class="foot">{{cl.ns.call}} (objects:read). The list reads no Git, so its sync is pending (a request holds the namespace) or unknown; a namespace's drift is in its detail.</p>
         </div>
-        <div class="card" data-component="row-list" data-dataset="adoption" data-proposed="26">
-          <div class="panel-head"><h3 class="lbl">Adoption scan · {{cl.sel}}<span class="proposed">proposed</span></h3><span class="pill">{{cl.adopt.count}}</span></div>
+        <div class="card" data-component="row-list" data-dataset="adoption">
+          <div class="panel-head"><h3 class="lbl">Adoption scan · {{cl.sel}}</h3><span class="pill">{{cl.adopt.count}}</span></div>
           <p class="muted" style="font-size: 0.86rem">Namespaces on {{cl.sel}} that another tool made and cmapi can adopt, and the labelled ones that a rule skips. The scan plans each candidate as one adoption does, under tier custom, with each difference from the rules as a finding.</p>
           <sc-if value="{{cl.adopt.forbidden}}" hint-placeholder-val="{{false}}"><div class="callout info"><b>Not shown: namespaces:write is not granted</b><span style="font-size: 0.88rem">{{cl.adopt.forbiddenText}}</span></div></sc-if>
           <sc-if value="{{cl.adopt.none}}" hint-placeholder-val="{{false}}"><p class="empty">No namespace on {{cl.sel}} is a candidate for adoption.</p></sc-if>
@@ -1436,10 +1436,10 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
     </sc-if>
 
     <sc-if value="{{isAccess}}" hint-placeholder-val="{{false}}">
-      <div style="display: grid; gap: 18px" data-proposed="15">
+      <div style="display: grid; gap: 18px">
         <div class="head">
           <div>
-            <h1>Access<span class="proposed">proposed</span></h1>
+            <h1>Access</h1>
             <p class="lede">Who can do what on each cluster of the {{inst.label}} instance, read live from the cluster: ClusterRoles and their bindings, SecurityContextConstraints, and OpenShift's users and groups with every grant that reaches them. Read only: a namespace's service accounts change through requests in the Quotas tab, and anything else through the platform team.</p>
           </div>
         </div>
@@ -4287,7 +4287,7 @@ class Component extends DCLogic {
     var sy = syncOf(sel), cap = capOf(sel);
     var q = (st.cnsq || "").trim().toLowerCase(), mine = QUOTAS[st.inst].filter(function (x) { return x.cluster === key && (!q || x.ns.indexOf(q) >= 0 || x.team.indexOf(q) === 0); }).sort(function (a, b) { return a.ns < b.ns ? -1 : 1; });
     var nsRows = mine.slice(0, 10).map(function (x) { return { cls: "", cells: cells([x.ns, x.team, x.tier, x.lock ? pill("pending " + x.lock.id, "warn") : pill("unknown", ""), x.lock ? x.lock.id : "—",
-      { t: "Open in Quotas", btn: true, aria: "Open " + x.ns + " in Quotas", pick: function () { self.setState({ tab: "quotas", qns: qkey(x), qat: [x.ns, x.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; });
+      { t: "Open in Quotas", btn: true, aria: "Open in Quotas: " + x.ns, pick: function () { self.setState({ tab: "quotas", qns: qkey(x), qat: [x.ns, x.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; });
     var ad = ADOPT[key] || { candidates: [], skipped: [], refused: {} };
     var where = st.ract && st.ract.where ? st.ract.where : "", spec = null;
     var json = function (status, o) { return "HTTP " + status + " · application/json (excerpt)\n" + J(o); };
@@ -4345,7 +4345,7 @@ class Component extends DCLogic {
     var view = st.aview || "users", q = (st.aq || "").trim().toLowerCase(), up = c.m.status === "connected";
     var VIEWS = [["clusterroles", "ClusterRoles"], ["clusterrolebindings", "ClusterRoleBindings"], ["sccs", "SCCs"], ["users", "Users"], ["groups", "Groups"]];
     var match = function (name) { return !q || name.toLowerCase().indexOf(q) >= 0; };
-    var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show the grants of " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
+    var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show grants: " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
     var T = {
       clusterroles: { cols: ["ClusterRole", "Aggregated", "What it allows"], rows: RB_CROLES.filter(function (r) { return match(r[0]); }).map(function (r) { return [r[0], r[1] ? "yes" : "no", r[2]]; }) },
       clusterrolebindings: { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by", "Findings"], rows: RB_CRBS.filter(function (b) { return match(b.name) || match(b.role); }).map(function (b) { return [b.name, b.role, b.subjects.map(function (s) { return s[0] + " " + s[1]; }).join(", "), b.by || "not cmapi", b.findings.length ? pill(b.findings[0], "warn") : "none"]; }) },
@@ -4632,7 +4632,8 @@ class Component extends DCLogic {
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
     var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; });
-    // The proposed tabs (#15, #26): after the built ones, each marked so the parity checks leave it out.
+    // The tabs of the round of 2026-12-03, after the first nine: Clusters and Access (#15, built), and Admin (#26, proposed and
+    // marked so the parity checks leave it out).
     var newTab = function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; };
     var tabs15 = [["clusters", "Clusters"], ["access", "Access"]].map(newTab), tabs26 = [["admin", "Admin"]].map(newTab);
     var person = PEOPLE[st.who] || PEOPLE.ola;
