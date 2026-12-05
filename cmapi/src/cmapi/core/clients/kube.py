@@ -187,6 +187,12 @@ class KubeClient:
             request.extensions["sni_hostname"] = name
         return hook
 
+    @property
+    def verified(self) -> bool:
+        """Whether this client authenticates the server it reads: False in the import's `insecure` mode, where any party on
+        the path answers as the cluster. An answer that names the cluster is proof only when this is True (#983)."""
+        return self._verify is not False
+
     def close(self) -> None:
         self._client.close()
         with self._monitoring_lock:

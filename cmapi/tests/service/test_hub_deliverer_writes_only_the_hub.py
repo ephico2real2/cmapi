@@ -23,6 +23,7 @@ from test_live_reads_15 import _config, put, two_clusters
 from test_review_d_delivery import run_until_merged
 
 from cmapi.core.clients.kube import ClusterUnreachable
+from cmapi.core.clients.trust import Trust
 from cmapi.core.db.models import JobRow
 from cmapi.core.db.repo import RequestRepo, utcnow
 from cmapi.jobs.watch_sync import _deliverer      # cmapi.jobs.watch_sync is also the job function's name
@@ -49,8 +50,8 @@ class Cluster:
     """A cluster's API server as one client sees it: its answer for the kube-system namespace, each call, and close. It has no
     apply and no delete, so a write through it fails the test."""
 
-    def __init__(self, answer: dict | None, *, down: bool = False):
-        self.answer, self.down, self.calls, self.closed = answer, down, [], False
+    def __init__(self, answer: dict | None, *, down: bool = False, verified: bool = True):
+        self.answer, self.down, self.calls, self.closed, self.verified = answer, down, [], False, verified
 
     def get_object(self, kind, namespace, name):
         self.calls.append(("get", kind, namespace, name))
@@ -142,6 +143,63 @@ def test_a_hub_that_does_not_answer_is_closed(tmp_path, monkeypatch):
     with pytest.raises(ClusterUnreachable):
         _deliverer(ctx, "CRC")
     assert len(built) == 1 and hub.closed
+
+
+def test_a_reader_that_verifies_no_server_proves_no_hub(tmp_path, monkeypatch):
+    """A reader in the insecure mode authenticates no server, and the hub's uid is no secret: whoever answers on that
+    connection can say it. Refused before any read, and no hub client is built."""
+    reader, hub = Cluster(kube_system(HUB_UID), verified=False), Cluster(kube_system(HUB_UID))
+    ctx, built = _ctx(tmp_path, monkeypatch, reader, hub)
+    with pytest.raises(RuntimeError, match="^" + REFUSED.format("SPOKE") + ', and SPOKE is read with insecure: "true"'):
+        _deliverer(ctx, "SPOKE")
+    assert built == [] and reader.calls == [] and hub.calls == []
+
+
+def test_a_reader_that_does_not_say_it_is_verified_proves_no_hub(tmp_path, monkeypatch):
+    """Fail closed: a reader with no `verified` is not taken as verified."""
+    reader, hub = Cluster(kube_system(HUB_UID)), Cluster(kube_system(HUB_UID))
+    del reader.verified
+    ctx, built = _ctx(tmp_path, monkeypatch, reader, hub)
+    with pytest.raises(RuntimeError, match="^" + REFUSED.format("SPOKE")):
+        _deliverer(ctx, "SPOKE")
+    assert built == [] and reader.calls == []
+
+
+@pytest.mark.parametrize("cluster", ["SPOKE", "CRC"])
+def test_a_reader_with_unverified_tls_never_gets_the_hubs_identity(tmp_path, monkeypatch, cluster):
+    """Reviewer 2's case. A reader with insecure: "true" (instance.clusterTLS, #434) authenticates no server, so anyone on its
+    path can answer the hub's uid, which is no secret: the hub's identity would then write, and prune, that cluster's requests
+    on the hub. Refused before any read and before a hub client exists, the hub itself read so included, as the token issuer
+    refuses (sa_tokens)."""
+    reader, hub = Cluster(kube_system(HUB_UID), verified=False), Cluster(kube_system(HUB_UID))
+    ctx, built = _ctx(tmp_path, monkeypatch, reader, hub)
+    with pytest.raises(RuntimeError, match="^" + REFUSED.format(cluster)) as refused:
+        _deliverer(ctx, cluster)
+    assert 'insecure: "true"' in str(refused.value) and f"/etc/cmapi/deliverer/{cluster}" in str(refused.value)
+    assert built == [] and reader.calls == [] and hub.calls == []
+
+
+@pytest.mark.parametrize("verified", [None, 1, "true"])
+def test_a_reader_whose_verification_is_not_true_never_gets_the_hubs_identity(tmp_path, monkeypatch, verified):
+    """Reviewer 2's no-trust case, on the client: only the boolean True is verified; anything else is refused, never taken
+    as verified."""
+    reader, hub = Cluster(kube_system(HUB_UID)), Cluster(kube_system(HUB_UID))
+    reader.verified = verified
+    ctx, built = _ctx(tmp_path, monkeypatch, reader, hub)
+    with pytest.raises(RuntimeError, match="^" + REFUSED.format("CRC")):
+        _deliverer(ctx, "CRC")
+    assert built == [] and reader.calls == []
+
+
+def test_the_real_client_says_whether_it_verifies_its_server():
+    from cmapi.core.clients.kube import KubeClient
+    for made, verified in ((KubeClient("A", "https://a.test", "t"), True),
+                           (KubeClient("A", "https://a.test", "t", insecure=True), False),
+                           (KubeClient("A", "https://a.test", "t", Trust("insecure")), False)):
+        try:
+            assert made.verified is verified
+        finally:
+            made.close()
 
 
 # --------------------------------------------------------------------------- the write path end to end
@@ -336,3 +394,37 @@ def test_a_reader_gone_before_the_prune_delete_is_a_wait(hub_and_spoke, keys):
     with w.ctx.db.session() as s:
         job = s.scalars(select(JobRow).where(JobRow.request_id == rid, JobRow.kind == "prune")).one()
         assert job.done_at is None and job.attempts == 0 and "unreachable_since" in job.payload
+
+
+def test_a_cluster_id_re_pointed_at_the_hub_before_the_delete_keeps_a_namespace_cmapi_does_not_manage(hub_and_spoke, keys):
+    """The prune checks `managed` on the reader it took from the cache, then the deliverer asks the registry again. An import
+    re-pointed at the hub between the two (the registry publishes the new client) passes the uid check, and the hub's
+    payments-dev, a person's namespace that no read ever checked, would be deleted. The identity that deletes reads it first."""
+    w = hub_and_spoke
+    delivered_by_its_own_secret(w, keys, "KIND_B")
+    put(w.kubes["CRC"], "Namespace", "payments-dev", metadata={"labels": {"team": "someone-else"}})
+    rid = delete(w, keys, "KIND_B")
+    w.ctx.registry.clusters["KIND_B"].client = w.kubes["CRC"]        # the cache, and so prune's reader, is still KIND_B's
+    drain(w.ctx)
+    assert w.kubes["CRC"].get_object("Namespace", None, "payments-dev") is not None, "the hub's unmanaged namespace was deleted"
+    assert status(w, rid) == "sync_failed", notes(w, rid)
+    assert any("payments-dev on the cluster is not cmapi-managed; nothing deleted" in n for n in notes(w, rid)), notes(w, rid)
+    assert w.built and all(c.closed for _, c in w.built)
+
+
+def test_an_unverified_reader_that_answers_the_hubs_uid_never_moves_a_write_onto_the_hub(hub_and_spoke, keys):
+    """Reviewer 2's case, end to end. KIND_B read with insecure: "true", and whoever sits on that unverified path answers the
+    hub's kube-system uid, which is no secret. Before: the uids matched, so KIND_B's request was written on CRC. Now it is
+    refused before any read or write."""
+    w = hub_and_spoke
+    _no_deliverer_secret("KIND_B")
+    put(w.kubes["KIND_B"], "Namespace", "kube-system", metadata={"uid": HUB_UID})
+    # As the registry imports it: Trust("insecure") on the entry, and a client built with verify=False (ClusterRegistry._check).
+    w.ctx.registry.clusters["KIND_B"].trust = Trust("insecure")
+    w.kubes["KIND_B"].verified = False
+    rid = create(w, keys, "KIND_B")
+    assert w.kubes["CRC"].get_object("Namespace", None, "payments-dev") is None, "KIND_B's request was written on the hub"
+    assert w.kubes["CRC"].applied == [] and w.kubes["KIND_B"].applied == []
+    assert status(w, rid) == "failed", notes(w, rid)
+    assert any(REFUSED.format("KIND_B") in n and 'insecure: "true"' in n for n in notes(w, rid)), notes(w, rid)
+    assert w.built == []

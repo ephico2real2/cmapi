@@ -69,7 +69,11 @@ def _hub_deliverer(ctx: AppContext, cluster_id: str):
     The reader is read first. One that is not connected, or does not answer, raises ClusterUnreachable before the hub client
     exists: a wait, never a write. A reader that reads another cluster, or no uid, is refused as a cluster with no deliverer
     credential, and the hub client is closed. Both uids are read on every call, never cached: an import Secret can point the
-    same cluster id at another cluster, and a kept answer would then write that cluster's requests on the hub."""
+    same cluster id at another cluster, and a kept answer would then write that cluster's requests on the hub.
+
+    A reader in the `insecure` mode (instance.clusterTLS) is refused before any read: it authenticates no server, the hub's
+    uid is no secret, and whoever answers on that connection could say it. The issuer's TokenRequest refuses the same mode
+    for the same reason (plugins/sa_tokens)."""
     from cmapi.core.clients.kube import KubeClient
 
     s = ctx.settings
@@ -78,6 +82,11 @@ def _hub_deliverer(ctx: AppContext, cluster_id: str):
     if reader is None:
         raise ClusterUnreachable(f"{cluster_id} is {st.status}: the worker's own ServiceAccount writes only the hub, and "
                                  f"only {cluster_id}'s reader can show that it is the hub")
+    if getattr(reader, "verified", False) is not True:
+        log.warning("hub_deliverer_refused", cluster_id=cluster_id, reason="cluster TLS is not verified")
+        raise RuntimeError(f"no deliverer credential for {cluster_id}: the worker's own ServiceAccount writes only the hub, "
+                           f"and {cluster_id} is read with insecure: \"true\", which cannot show that it is the hub; mount "
+                           f"its deliverer Secret at /etc/cmapi/deliverer/{cluster_id}")
     target = _kube_system_uid(reader)
     hub = KubeClient(cluster_id, s.kube_api_url, s.kube_token_file.read_text().strip(),
                      str(s.kube_ca_file) if s.kube_ca_file.exists() else None)
@@ -346,6 +355,16 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
     jobs.done(job)
 
 
+def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow) -> None:
+    """The namespace a delete would remove is not cmapi's: nothing is deleted, and waiting cannot fix it."""
+    why = f"{row.namespace} on the cluster is not cmapi-managed; nothing deleted"
+    if row.status == S.AWAITING_PRUNE.value:
+        repo.move(row, E.SYNC_TIMEOUT, "worker", why)      # :revert restores the folder; waiting cannot fix this
+    else:
+        repo.event(row, "refused", "worker", why)
+    jobs.done(job)
+
+
 def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     """Ends a delete: only a successful read that finds no namespace confirms it.
 
@@ -385,13 +404,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     if (job.payload or {}).get("unreachable_since"):        # a success clears the clock: a later outage starts its own
         job.payload = {k: v for k, v in job.payload.items() if k != "unreachable_since"}
     if live is not None and not _managed(live):
-        why = f"{row.namespace} on the cluster is not cmapi-managed; nothing deleted"
-        if row.status == S.AWAITING_PRUNE.value:
-            repo.move(row, E.SYNC_TIMEOUT, "worker", why)      # :revert restores the folder; waiting cannot fix this
-        else:
-            repo.event(row, "refused", "worker", why)
-        jobs.done(job)
-        return
+        return _not_managed(repo, jobs, row, job)
     if mode == "apply" and live is not None and live.get("status", {}).get("phase") != "Terminating":
         if not any(e.event == "prune_confirm" for e in repo.events(row.request_id)):
             _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, "waiting for POST /admin/prune:confirm")
@@ -402,6 +415,17 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         except ClusterUnreachable as exc:
             _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
             return
+        try:
+            # The identity that deletes reads what it deletes. `live` is the reader's answer: an import re-pointed since that
+            # read, or a deliverer Secret for another cluster, would have the delete land where nothing was checked (#983).
+            target = deliverer.get_object("Namespace", None, row.namespace)
+        except ClusterUnreachable as exc:
+            deliverer.close()
+            _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
+            return
+        if target is not None and not _managed(target):
+            deliverer.close()
+            return _not_managed(repo, jobs, row, job)
         jobs.fence()
         deliverer.delete("Namespace", None, row.namespace)
         repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")

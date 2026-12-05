@@ -2542,7 +2542,11 @@ at each place the worker writes, after the worker's five attempts: the apply bef
 request `failed` and closes its PR; watch_sync's apply after a merge, and a delete's prune, end it `sync_failed`, and the
 prune deletes nothing. A cluster whose reader is not connected, or does not answer, is a wait (`ClusterUnreachable`), never a
 write. The uid is an identifier, not a secret: it shows which cluster the reader's verified connection reaches, and trusts
-that cluster's API server to answer truly. Both uids are read on each delivery and never cached, because an
+that cluster's API server to answer truly. So a reader in the `insecure` mode (`insecure: "true"`, "TLS: one mode per
+cluster"), which authenticates no server, is refused before any read and before a hub client is built, the hub itself
+included (`KubeClient.verified`), as the issuer's TokenRequest refuses it. A delete's prune
+also reads the namespace with the identity that deletes it, and deletes only one cmapi manages: the reader's answer may
+be older than an import re-pointed since. Both uids are read on each delivery and never cached, because an
 import Secret can point the same cluster id at another cluster. Before #983, every cluster in apply mode with no Secret was
 written on the hub: a second cluster's create landed there, and its delete removed the hub's namespace of the same name.
 
