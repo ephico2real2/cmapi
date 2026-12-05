@@ -285,6 +285,12 @@ await check("CL-SC the scan: Check first, a Justification to open, one key for t
   const send = p.getByRole("button", { name: "Open adoption requests" });
   assert.equal(await send.getAttribute("aria-disabled"), "true");
   await p.getByText("Press Check (dry run) first: Open adoption requests stays off until a check passes.").waitFor();
+  // A Justification alone does not open it: the check comes first.
+  await s.page.locator("#cl-scan-why-text").fill("Bring the platform's namespaces under cmapi");
+  assert.equal(await send.getAttribute("aria-disabled"), "true", "off until a check passes, even with a Justification");
+  await send.click({ force: true });
+  assert.equal(seen("/api/v1/clusters/CRC/adoption:scan", "POST").length, 0, "nothing is sent before the check");
+  await s.page.locator("#cl-scan-why-text").fill("");
   await p.getByRole("button", { name: "Check (dry run)" }).click();
   await p.getByText("The check passed (dry run, 200). 1 of 2 candidates planned; nothing opened.").waitFor();
   await p.getByText("namespace-not-adoptable: ml-sandbox-rnd is terminating").waitFor();
