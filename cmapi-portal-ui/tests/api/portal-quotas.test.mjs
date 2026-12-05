@@ -190,7 +190,8 @@ try {
     assert.equal(await toneOf(head), "warning");
     const text = await c.innerText();
     assert.ok(text.includes(REASON), "the headline's reason");
-    assert.match(text, /Sweep of Dec 4 · complete · coverage 1 of 14 days · not measured: workloads, no-quota, requests-undersized, cpu-throttled, memory-limit-risk, zone-skew\. GET …\/namespaces\/payments-dev\/usage\?window=14d and …\/analysis \(capacity:read\)\./);
+    const sweep = SAMPLES.operations.capacity_namespace_analysis.response.body;
+    assert.ok(text.includes(`Sweep of ${dayName(sweep.day)} · ${sweep.sweepStatus} · coverage 1 of 14 days · not measured: ${sweep.notMeasured.join(", ")}. GET …/namespaces/payments-dev/usage?window=14d and …/analysis (capacity:read).`), "the sweep's day, its status, its coverage and what it does not measure");
     // The recommendation of GET .../analysis, in the mockup's rows.
     const r = rec();
     assert.match(r.id, UUID);

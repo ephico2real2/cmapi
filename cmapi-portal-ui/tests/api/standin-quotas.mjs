@@ -140,9 +140,9 @@ export function quotasRoundRoute(x) {
       const etag = etagOf(clusterId, ns);
       if (what === "drift") {
         const set = r.drift.get(`${clusterId}/${ns}`);
-        // The recorded answer's differences are Roles and RoleBindings that Git does not hold (#948), which the owner's decision 28
-        // (2026-12-04) takes out of the drift read (#973): the stand-in's drift is of an object that cmapi owns, its ResourceQuota.
-        const base = { ...renamed(SAMPLES.operations.sync_namespace_drift.response.body, ns, clusterId), readAt: new Date().toISOString(),
+        // The recorded answer is in sync; the stand-in's drift is of an object that cmapi owns, its ResourceQuota, as the read
+        // reports differences only in what cmapi owns (the owner's decision 28, 2026-12-04; #973).
+        const base = { ...renamed(SAMPLES.operations.sync_namespace_drift.response.body, ns, clusterId), readAt: new Date().toISOString(), state: "drift",
           differences: [{ object: `ResourceQuota/${ns}-quota`, field: "spec.hard.requests.cpu", git: row.cpu[1], live: "10", removal: false }] };
         const drift = typeof set === "function" ? set(base, row) : set ?? base;
         // A request that holds the namespace makes it pending: its difference may be the change on its way (plugins/sync).
