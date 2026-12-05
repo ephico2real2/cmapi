@@ -3113,7 +3113,8 @@ export class Component extends DCLogic {
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
     var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; });
-    // The proposed tabs (#15, #26): after the built ones, each marked so the parity checks leave it out.
+    // The tabs of the round of 2026-12-03, after the first nine: Clusters and Access (#15, built), and Admin (#26, proposed and
+    // marked so the parity checks leave it out).
     var newTab = function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; };
     var tabs15 = [["clusters", "Clusters"], ["access", "Access"]].map(newTab), tabs26 = [["admin", "Admin"]].map(newTab);
     var person = PEOPLE[st.who] || PEOPLE.ola;
