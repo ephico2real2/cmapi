@@ -1984,7 +1984,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|262-262": [
   "        app = self.client.get(f\"/apis/argoproj.io/v1alpha1/namespaces/{self.namespace}/applications/{self.application}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|169-169": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|215-215": [
   "            app = ArgoCdSignal(reader, ctx.delivery.argocd_namespace,"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|346-372": [
