@@ -131,8 +131,8 @@ function SizeCheck({ page }: { page: CapacityPage }) {
         : shown.state === "error" ? { tone: "bad", title: "The check did not complete.", text: shown.cause, body: "" } : null;
   return (
     <SizeCheckCard v={{
-      clusterOpts: page.clusters.map((c): Choice => ({ label: c.clusterId, on: c.clusterId === cluster.clusterId, pick: () => setClusterId(c.clusterId) })),
-      tierOpts: tiers.map((t): Choice => ({ label: t.name, sub: t.sub, on: t.name === tier, pick: () => setChosen(t.name) })),
+      clusterOpts: page.clusters.map((c): Choice => ({ label: c.clusterId, on: c.clusterId === cluster.clusterId, pick: () => { setClusterId(c.clusterId); setAskedFor(null); } })),
+      tierOpts: tiers.map((t): Choice => ({ label: t.name, sub: t.sub, on: t.name === tier, pick: () => { setChosen(t.name); setAskedFor(null); } })),
       go, busy: shown?.state === "sending", result: answer, resultRef: result,
       call: `POST /api/v1/capacity:check · ${JSON.stringify({ clusterId: cluster.clusterId, tier })}`
     }} />

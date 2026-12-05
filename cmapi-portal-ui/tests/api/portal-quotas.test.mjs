@@ -354,12 +354,14 @@ try {
   await check("Q-L container limits: the tier's, Git's and the cluster's values cell by cell, the note; a named tier's dry run is refused with limits-with-named-tier and nothing is sent", async () => {
     const { context, page, errors } = await fresh();
     expectedStatus = [422];
+    const lr = TIERS.environments.dev.tiers.find((t) => t.name === "small").limitRange.container;
+    // The cluster holds another max.cpu than Git: the Live column is the cluster's.
+    api.state.round.limits.set("CRC/payments-dev", { live: { fresh: true, limitRange: { container: { ...lr, max: { ...lr.max, cpu: "3" } } } } });
     await quotas(page);
     const c = card(page, "nx-limits");
     await c.locator("table").waitFor();
-    const lr = TIERS.environments.dev.tiers.find((t) => t.name === "small").limitRange.container;
     assert.deepEqual(await cellsOf(page, "Container limits"), ["default", "defaultRequest", "max"].flatMap((part) => ["cpu", "memory"].map((res) =>
-      [`limitRange.container.${part}.${res}`, lr[part][res], lr[part][res], lr[part][res]])));
+      [`limitRange.container.${part}.${res}`, lr[part][res], lr[part][res], part === "max" && res === "cpu" ? "3" : lr[part][res]])));
     assert.match(await c.innerText(), /Tier small: the namespace keeps its tier's LimitRange\. custom: false · no overrides · storage limits off/);
     assert.equal(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), "tier small");
     await c.getByRole("button", { name: "Change some limits" }).click();
@@ -442,6 +444,7 @@ try {
   // ------------------------------------------------------------------ Labels and annotations (#481), Roles (#15)
   await check("Q-M labels and annotations: every key of GET .../metadata with its kind, owner, Git and live value; a key the cluster changed is marked drift; read only: no field and no button", async () => {
     const { context, page, errors } = await fresh();
+    api.state.round.metadata.set("CRC/payments-dev", (view) => ({ ...view, labels: { ...view.labels, "cmapi.net/cost-center": { ...view.labels["cmapi.net/cost-center"], value: "cc-9999" } } }));
     await quotas(page);
     const c = card(page, "nx-meta");
     await c.locator("table").waitFor();
@@ -450,6 +453,9 @@ try {
     const want = { "cmapi.net/team": ["label", "governed", "payments", "payments"], "cmapi.net/tier": ["label", "system", "small", "small"], "kubernetes.io/metadata.name": ["label", "unmanaged", "—", "payments-dev"],
       "cmapi.net/team-dl": ["annotation", "governed", view.annotations["cmapi.net/team-dl"].git, view.annotations["cmapi.net/team-dl"].value] };
     for (const [key, cells] of Object.entries(want)) assert.deepEqual(rows.find((r) => r[0] === key), [key, ...cells], key);
+    assert.deepEqual(rows.find((r) => r[0] === "cmapi.net/cost-center"), ["cmapi.net/cost-center", "label", "governed", view.labels["cmapi.net/cost-center"].git, "cc-9999 (drift)"], "the cluster's value, marked");
+    assert.equal(await toneOf(c.locator(".pf-v6-c-label", { hasText: "cc-9999 (drift)" })), "warning");
+    assert.equal(await c.locator(".pf-v6-c-label").count(), 2, "one drift mark, and the card's pill: a key only the cluster sets is not marked");
     assert.equal(rows.length, Object.keys(view.annotations).length + Object.keys(view.labels).length + 1, "each key of the answer once");
     assert.equal(await c.locator("input, textarea, button").count(), 0, "read only: the Namespaces tab changes them (decision 24, answer 3)");
     assert.match(await c.innerText(), /GET …\/namespaces\/payments-dev\/metadata \(objects:read\): each key with who owns it\. The portal's Namespaces tab changes them\./);
@@ -537,7 +543,8 @@ try {
     const days = [6, 5, 4, 3, 2, 1, 0].map((d) => plusDays(-d));
     assert.deepEqual(await page.locator("table[aria-label='CPU commitment by day'] thead th").allInnerTexts(), ["Environment", ...days.slice(0, 6).map(dayName), "Today"]);
     assert.deepEqual(await cellsOf(page, "CPU commitment by day"), [["dev", "30%", "31%", "32%", "33%", "34%", "35%", "36%"], ["rnd", "55%", "56%", "—", "57%", "58%", "59%", "60%"]]);
-    assert.deepEqual(await cellsOf(page, "Forecast"), [["dev", "insufficient-history", "1 days", "—", "—", "—", "—"], ["rnd", "ok", "44 days", "64% · +0.21 pt a day", "100 days", "148 days", "90% · past warn"]]);
+    assert.deepEqual(await cellsOf(page, "Forecast"), [["dev", "insufficient-history", "1 days", "—", "—", "—", "—"], ["rnd", "ok", "44 days", "88% · +0.21 pt a day", "past warn", "33 days", "90% · past warn"]]);
+    assert.equal(await toneOf(page.locator("table[aria-label='Forecast'] .pf-v6-c-label", { hasText: "past warn" })), "warning", "past warn is a warning");
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -559,6 +566,8 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "status");
     await c.getByRole("group", { name: "Size" }).getByRole("button", { name: /^small/ }).click();
     assert.equal(await c.getByText("200 OK · fits").count(), 0, "a new choice is a new question");
+    await c.getByRole("group", { name: "Size" }).getByRole("button", { name: /^medium/ }).click();
+    assert.equal(await c.getByText("200 OK · fits").count(), 0, "and the choice asked before is a new question too, as the mockup's setChk()");
     api.state.round.check = () => ({ status: "unknown", commitment: null, bindingResource: null, fresh: false, reason: "no fresh complete snapshot of CRC" });
     await c.getByRole("button", { name: "Check", exact: true }).click();
     await c.getByText("200 OK · unknown").waitFor();
@@ -725,7 +734,7 @@ try {
       new RegExp(`^(${CL}|${NS}|${REQ}|${ETAG}|${Q}|${Q} \\/ ${Q}|\\d+ (cores|days)|\\d+%|cc-\\d+|[a-z.-]+@[a-z0-9.]+|Prune=confirm,ServerSideApply=true)$`),
       new RegExp(`^(${CL}|${NS})\\/${NS}(-quota)?$`), /^ResourceQuota\/[a-z-]+-quota$/, /^limitRange\.container\.(default|defaultRequest|max)\.(cpu|memory)$/,
       /^(cpu \(cores\)|memory \(Gi\))$/, /^(Direction|Proposed|Current|Frees|Adds|Changes|Why|Method|Expires|Call|Permission|Change|Body)$/,
-      /^(get, list pods|none|not cmapi|not compared|not known yet|All|Outdated|Current|Today|Open in Quotas|Open at current step|Cancel|Not now|Close|Approval|Capacity on [A-Z][A-Z0-9_]*|If-Match matches the ETag|New quota vs 14-day peak)$/,
+      /^(past warn|get, list pods|none|not cmapi|not compared|not known yet|All|Outdated|Current|Today|Open in Quotas|Open at current step|Cancel|Not now|Close|Approval|Capacity on [A-Z][A-Z0-9_]*|If-Match matches the ETag|New quota vs 14-day peak)$/,
       /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+$/, /^\d{4}-\d{2}-\d{2} → \d{4}-\d{2}-\d{2}$/, /^\d+–\d+ of \d+$|^0 namespaces$/, /^\d+ cores · \d+Gi$/,
       /^(ServiceAccount|Group|User) .+$/, /^User [a-z]+ is bound directly: the grant outlives the person's offboarding$/, /^(waste|risk|info|ok) · [a-z-]+( · (cpu|memory))?$/, /^[a-z-]+ · (cpu|memory)$/,
       /^\d+ open recommendations? on [A-Z][A-Z0-9_]*$/, /^\{|^"|^\}|^\]|^\[|^HTTP \d{3} · application\//,

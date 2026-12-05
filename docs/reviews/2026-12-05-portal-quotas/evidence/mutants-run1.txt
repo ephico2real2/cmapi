@@ -1,0 +1,32 @@
+ok   QR drift rows lose the drifted keys - killed: AssertionError [ERR_ASSERTION]: each difference of what cmapi owns, then the drifted key + actual - expected
+ok   QR drift in sync reads as drift - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+ok   QR a card shows without its read's permission - killed: AssertionError [ERR_ASSERTION]: nx-drift: no card without its read in dev 
+ok   QR usage columns swapped - killed: AssertionError [ERR_ASSERTION]: now, mean, p95 and peak from Thanos; requested and quota from the watch + actual - expected
+ok   QR memory in bytes - killed: AssertionError [ERR_ASSERTION]: now, mean, p95 and peak from Thanos; requested and quota from the watch + actual - expected
+ok   QR Apply on without quotas:write - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+ok   QR Apply on while a request holds the namespace - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+ok   QR the confirm is on before a check - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+ok   QR a new key for each send - killed: AssertionError [ERR_ASSERTION]: the same start keeps its key + actual - expected
+ok   QR the dry run has no If-Match - killed: Timeout 8000ms exceeded.
+ok   QR a 412 is not planned again - killed: Timeout 8000ms exceeded.
+ok   QR the answer does not take the focus - killed: AssertionError [ERR_ASSERTION]: the answer takes the focus 
+ok   QR a dismissal is sent without a reason - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+ok   QR the dismissal's date has no bounds - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   QR the limits' quantities are not checked - killed: Timeout 8000ms exceeded.
+ok   QR PUT sends PATCH - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+FAIL QR the limits' Git and live columns swap - SURVIVED
+FAIL QR a key the cluster changed is not marked - SURVIVED
+ok   QR the bindings' findings are dropped - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   QR the custom tier is a choice - killed: AssertionError [ERR_ASSERTION]: the named tiers of the catalog: not custom + actual - expected
+ok   QR the state chip filters in the browser - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   QR Re-render offered without operations:run - killed: Timeout 8000ms exceeded.
+FAIL QR the forecast's past warn is a number - SURVIVED
+ok   QR a day with no snapshot reads 0% - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+FAIL QR the size check keeps an old answer - SURVIVED
+ok   QR the reports are read without reports:read - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+ok   QR the verdict chips count the kind asked for - killed: Timeout 8000ms exceeded.
+ok   QR Open in Quotas goes nowhere - killed: Timeout 8000ms exceeded.
+ok   QR Run sweep now offered without operations:run - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: 
+ok   QR an invented sentence in the drift card - killed: AssertionError [ERR_ASSERTION]: each string of the mockup's regions is on the page + actual - expected
+30 mutants, 26 killed, 4 survived, 0 unverified. The source is restored and the portal is built again.
+exit 1

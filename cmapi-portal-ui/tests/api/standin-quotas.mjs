@@ -37,6 +37,8 @@ export function quotasRoundState() {
     analysisState: new Map(),
     /** "cluster/ns" → the usage window's state when it is not `ok`: { state, reason }. */
     usageState: new Map(),
+    /** "cluster/ns" → a function of the namespace's GET .../metadata answer, which returns the answer to give. */
+    metadata: new Map(),
     /** "cluster/ns" → the namespace's LimitRange view overrides: { limitRange, live, overrides }. */
     limits: new Map(),
     /** The operations engine: "up", or "down" (503 operations-engine-unavailable). */
@@ -150,7 +152,9 @@ export function quotasRoundRoute(x) {
         const base = renamed(SAMPLES.operations.metadata_get_metadata.response.body, ns, clusterId);
         const labels = { ...base.labels, "cmapi.net/team": { git: row.team, owner: "governed", value: row.team }, "cmapi.net/tier": { git: row.tier, owner: "system", value: row.tier },
           "cmapi.net/env": { git: row.env, owner: "system", value: row.env }, "kubernetes.io/metadata.name": { git: null, owner: "unmanaged", value: ns } };
-        return answer({ ...base, etag, openRequest: row.openRequest ?? null, labels: Object.fromEntries(Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : 1))) });
+        const view = { ...base, etag, openRequest: row.openRequest ?? null, labels: Object.fromEntries(Object.entries(labels).sort(([a], [b]) => (a < b ? -1 : 1))) };
+        const change = r.metadata.get(`${clusterId}/${ns}`);
+        return answer(change ? change(view) : view);
       }
       // limitrange: the tier's values from the catalog of the namespace's environment, Git's and the cluster's.
       return answer(limitView(row, etag));
@@ -421,7 +425,7 @@ export function quotasRoundRoute(x) {
       if (env === "dev") return { ...clone(base.groups[0]), clusterIds: ids, key: { environment: env }, name: env };
       const target = { warn: 0.85, critical: 0.95 };
       return { key: { environment: env }, name: env, clusterIds: ids, historyDays: 44, state: "ok",
-        cpu: { commitmentNow: 0.64, commitmentSlopePerDay: 0.0021, daysToWarn: 100, daysToCritical: 148, requestRatioNow: null, requestRatioSlopePerDay: null, target },
+        cpu: { commitmentNow: 0.88, commitmentSlopePerDay: 0.0021, daysToWarn: 0, daysToCritical: 33, requestRatioNow: null, requestRatioSlopePerDay: null, target },
         memory: { commitmentNow: 0.9, commitmentSlopePerDay: 0.0018, daysToWarn: 0, daysToCritical: 28, requestRatioNow: null, requestRatioSlopePerDay: null, target } };
     }) };
   }
