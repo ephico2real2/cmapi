@@ -58,7 +58,7 @@ def caller(request: Request) -> Identity:
     return who
 
 
-def require(permission: str, env_from: Callable[..., str | None] | None = None) -> Callable[..., Identity]:
+def require(permission: str) -> Callable[..., Identity]:
     """A dependency that checks one permission (the route's x-cmapi-permission)."""
 
     def dep(who: Identity = Depends(caller), c: AppContext = Depends(ctx)) -> Identity:

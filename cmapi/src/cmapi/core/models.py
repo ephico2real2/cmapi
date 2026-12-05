@@ -2037,10 +2037,6 @@ class Health(Api):
     oldest_due_job_seconds: float | None = Field(default=None, description="Age of the oldest job no worker has claimed; it grows when the worker is dead. Null when the database cannot say", examples=[0.0])
 
 
-class Ok(Api):
-    ok: bool = Field(description="Always true", examples=[True])
-
-
 class TierCatalogView(BaseModel):
     """Body of GET /tiers: the catalog as core/tiers.py describes it."""
     model_config = ConfigDict(extra="allow")
