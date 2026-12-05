@@ -10,7 +10,6 @@ from __future__ import annotations
 from conftest import FakeKube
 from test_live_reads_15 import CLUSTERS, _config, call, ok, two_clusters
 
-from cmapi.core.models import ClusterDelivery
 from cmapi.core.registry import ClusterPolicy
 from cmapi.core.sync import MODES, DeliveryConfig
 from cmapi.jobs.delivery import mode_of
@@ -29,13 +28,21 @@ def test_the_list_carries_each_clusters_delivery_mode_without_a_call(test_config
         made: list[str] = []
         for cid, kube in kubes.items():
             _argo_reads(kube, cid, made, monkeypatch)
+
+        def listed() -> dict[str, tuple[str, dict]]:
+            return {c["clusterId"]: (c["status"], c["delivery"]) for c in ok(client, keys, "/api/v1/clusters")["items"]}
+
+        assert listed() == {"CRC": ("connected", {"mode": "apply"}), "KIND_B": ("connected", {"mode": "argocd"})}
+        assert made == [], "the list reads no Argo CD Application"
+        # The recorder sees the live read that the list does not make: GET .../sync of the argocd cluster gets its root one.
+        ok(client, keys, "/api/v1/clusters/KIND_B/sync")
+        assert len(made) == 1 and made[0].startswith("KIND_B get ") and made[0].endswith("/applications/cluster-configs-kind-b")
+        made.clear()
+
         kubes["KIND_B"].unreachable = True
         ctx.registry.refresh()                              # KIND_B drops: its GET .../sync answers 503
         kubes["KIND_B"].calls.clear()
-
-        listed = {c["clusterId"]: c for c in ok(client, keys, "/api/v1/clusters")["items"]}
-        assert {cid: (c["status"], c["delivery"]) for cid, c in listed.items()} == {
-            "CRC": ("connected", {"mode": "apply"}), "KIND_B": ("unreachable", {"mode": "argocd"})}
+        assert listed() == {"CRC": ("connected", {"mode": "apply"}), "KIND_B": ("unreachable", {"mode": "argocd"})}
         assert made == [], "the list reads no Argo CD Application"
         assert kubes["KIND_B"].calls == [], "the list makes no call to a cluster that does not answer"
         # The worker's rule gives the same mode, so the list shows the mode each cluster is delivered with.
@@ -53,6 +60,8 @@ def test_the_list_carries_each_clusters_delivery_mode_without_a_call(test_config
 
 
 def test_a_clusters_own_mode_wins_over_the_instances():
+    from cmapi.core.models import ClusterDelivery       # here, so that the test above runs, and fails, on the code before #968
+
     instance = DeliveryConfig(mode="gitops")
     assert instance.mode_for(None) == "gitops"                                    # imported, no clusters.yaml entry
     assert instance.mode_for(ClusterPolicy("A", "dev", "clusters/A")) == "gitops"

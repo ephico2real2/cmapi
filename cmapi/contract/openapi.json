@@ -4477,6 +4477,30 @@
         "title": "ClusterCapacityHistory",
         "type": "object"
       },
+      "ClusterDelivery": {
+        "additionalProperties": false,
+        "description": "How an approved change reaches the cluster, from configuration (#968). GET .../sync reads Argo CD's own state live.",
+        "properties": {
+          "mode": {
+            "description": "The cluster's delivery mode: its clusters.yaml `delivery`, else integrations.yaml `delivery.mode`. gitops: whatever applies Git main applies the folder. argocd: Argo CD applies it, and cmapi reads after Argo CD reports it Synced. apply: cmapi's worker applies it before the merge. Read from configuration alone, so a cluster that does not answer shows it too",
+            "enum": [
+              "argocd",
+              "gitops",
+              "apply"
+            ],
+            "examples": [
+              "argocd"
+            ],
+            "title": "Mode",
+            "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "title": "ClusterDelivery",
+        "type": "object"
+      },
       "ClusterFinding": {
         "additionalProperties": false,
         "properties": {
@@ -4870,6 +4894,15 @@
             "title": "Clusterid",
             "type": "string"
           },
+          "delivery": {
+            "$ref": "#/components/schemas/ClusterDelivery",
+            "description": "How the cluster is delivered, from configuration: no call to the cluster or Argo CD",
+            "examples": [
+              {
+                "mode": "argocd"
+              }
+            ]
+          },
           "environment": {
             "description": "Environment from clusters.yaml",
             "examples": [
@@ -5030,7 +5063,8 @@
           "findings",
           "serverVersion",
           "labels",
-          "checkedAt"
+          "checkedAt",
+          "delivery"
         ],
         "title": "ClusterView",
         "type": "object"
@@ -25595,7 +25629,7 @@
     },
     "/api/v1/clusters": {
       "get": {
-        "description": "Every cluster from clusters.yaml and every imported one, with its import status and the findings\nof the six checks. A cluster with a policy entry but no import Secret shows not-imported.\n\n**Requires** `clusters:read`.",
+        "description": "Every cluster from clusters.yaml and every imported one, with its import status and the findings\nof the six checks. A cluster with a policy entry but no import Secret shows not-imported. `delivery.mode` is the\ncluster's delivery mode from configuration (clusters.yaml `delivery`, else integrations.yaml `delivery.mode`): no call\nto the cluster or to Argo CD is made for it.\n\n**Requires** `clusters:read`.",
         "operationId": "core_clusters",
         "responses": {
           "200": {
@@ -25604,8 +25638,11 @@
                 "example": {
                   "items": [
                     {
-                      "checkedAt": "2026-12-04T20:45:59.695862Z",
+                      "checkedAt": "2026-12-05T15:13:33.296349Z",
                       "clusterId": "CRC",
+                      "delivery": {
+                        "mode": "apply"
+                      },
                       "environment": "dev",
                       "findingDetails": [],
                       "findings": [],
@@ -25613,11 +25650,11 @@
                       "labels": {
                         "region": "us-central"
                       },
-                      "lastProbeAt": "2026-12-04T20:45:59.695862Z",
+                      "lastProbeAt": "2026-12-05T15:13:33.296349Z",
                       "secretName": "cmapi-cluster-crc",
                       "serverVersion": "v1.35.6-fake",
                       "status": "connected",
-                      "statusSince": "2026-12-04T20:45:59.695862Z",
+                      "statusSince": "2026-12-05T15:13:33.296349Z",
                       "tokenExpiresAt": null,
                       "trust": {
                         "downgrade": false,
@@ -25633,7 +25670,7 @@
                 }
               }
             },
-            "description": "Every cluster with its environment, import status and the findings of its checks."
+            "description": "Every cluster with its environment, delivery mode, import status and the findings of its checks."
           },
           "401": {
             "content": {
@@ -25789,8 +25826,11 @@
             "content": {
               "application/json": {
                 "example": {
-                  "checkedAt": "2026-12-04T20:46:01.154415Z",
+                  "checkedAt": "2026-12-05T15:13:34.669437Z",
                   "clusterId": "CRC",
+                  "delivery": {
+                    "mode": "apply"
+                  },
                   "environment": "dev",
                   "findingDetails": [],
                   "findings": [],
@@ -25798,11 +25838,11 @@
                   "labels": {
                     "region": "us-central"
                   },
-                  "lastProbeAt": "2026-12-04T20:46:01.154415Z",
+                  "lastProbeAt": "2026-12-05T15:13:34.669437Z",
                   "secretName": "cmapi-cluster-crc",
                   "serverVersion": "v1.35.6-fake",
                   "status": "connected",
-                  "statusSince": "2026-12-04T20:45:59.695862Z",
+                  "statusSince": "2026-12-05T15:13:33.296349Z",
                   "tokenExpiresAt": null,
                   "trust": {
                     "downgrade": false,
@@ -25816,7 +25856,7 @@
                 }
               }
             },
-            "description": "The cluster with its environment, import status and the findings of its checks."
+            "description": "The cluster with its environment, delivery mode, import status and the findings of its checks."
           },
           "401": {
             "content": {
@@ -55585,8 +55625,11 @@
             "content": {
               "application/json": {
                 "example": {
-                  "checkedAt": "2026-12-04T20:46:01.154415Z",
+                  "checkedAt": "2026-12-05T15:13:34.669437Z",
                   "clusterId": "CRC",
+                  "delivery": {
+                    "mode": "apply"
+                  },
                   "environment": "dev",
                   "findingDetails": [],
                   "findings": [],
@@ -55594,11 +55637,11 @@
                   "labels": {
                     "region": "us-central"
                   },
-                  "lastProbeAt": "2026-12-04T20:46:01.154415Z",
+                  "lastProbeAt": "2026-12-05T15:13:34.669437Z",
                   "secretName": "cmapi-cluster-crc",
                   "serverVersion": "v1.35.6-fake",
                   "status": "connected",
-                  "statusSince": "2026-12-04T20:45:59.695862Z",
+                  "statusSince": "2026-12-05T15:13:33.296349Z",
                   "tokenExpiresAt": null,
                   "trust": {
                     "downgrade": false,

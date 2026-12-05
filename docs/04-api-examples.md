@@ -8911,8 +8911,11 @@ The answer was 200 (`application/json`):
 {
   "items": [
     {
-      "checkedAt": "2026-12-04T20:45:59.695862Z",
+      "checkedAt": "2026-12-05T15:13:33.296349Z",
       "clusterId": "CRC",
+      "delivery": {
+        "mode": "apply"
+      },
       "environment": "dev",
       "findingDetails": [],
       "findings": [],
@@ -8920,11 +8923,11 @@ The answer was 200 (`application/json`):
       "labels": {
         "region": "us-central"
       },
-      "lastProbeAt": "2026-12-04T20:45:59.695862Z",
+      "lastProbeAt": "2026-12-05T15:13:33.296349Z",
       "secretName": "cmapi-cluster-crc",
       "serverVersion": "v1.35.6-fake",
       "status": "connected",
-      "statusSince": "2026-12-04T20:45:59.695862Z",
+      "statusSince": "2026-12-05T15:13:33.296349Z",
       "tokenExpiresAt": null,
       "trust": {
         "downgrade": false,
@@ -8953,8 +8956,11 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "checkedAt": "2026-12-04T20:46:01.154415Z",
+  "checkedAt": "2026-12-05T15:13:34.669437Z",
   "clusterId": "CRC",
+  "delivery": {
+    "mode": "apply"
+  },
   "environment": "dev",
   "findingDetails": [],
   "findings": [],
@@ -8962,11 +8968,11 @@ The answer was 200 (`application/json`):
   "labels": {
     "region": "us-central"
   },
-  "lastProbeAt": "2026-12-04T20:46:01.154415Z",
+  "lastProbeAt": "2026-12-05T15:13:34.669437Z",
   "secretName": "cmapi-cluster-crc",
   "serverVersion": "v1.35.6-fake",
   "status": "connected",
-  "statusSince": "2026-12-04T20:45:59.695862Z",
+  "statusSince": "2026-12-05T15:13:33.296349Z",
   "tokenExpiresAt": null,
   "trust": {
     "downgrade": false,
@@ -9039,8 +9045,11 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "checkedAt": "2026-12-04T20:46:01.154415Z",
+  "checkedAt": "2026-12-05T15:13:34.669437Z",
   "clusterId": "CRC",
+  "delivery": {
+    "mode": "apply"
+  },
   "environment": "dev",
   "findingDetails": [],
   "findings": [],
@@ -9048,11 +9057,11 @@ The answer was 200 (`application/json`):
   "labels": {
     "region": "us-central"
   },
-  "lastProbeAt": "2026-12-04T20:46:01.154415Z",
+  "lastProbeAt": "2026-12-05T15:13:34.669437Z",
   "secretName": "cmapi-cluster-crc",
   "serverVersion": "v1.35.6-fake",
   "status": "connected",
-  "statusSince": "2026-12-04T20:45:59.695862Z",
+  "statusSince": "2026-12-05T15:13:33.296349Z",
   "tokenExpiresAt": null,
   "trust": {
     "downgrade": false,
