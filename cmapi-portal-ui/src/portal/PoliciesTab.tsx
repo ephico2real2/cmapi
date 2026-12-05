@@ -10,6 +10,7 @@ import type { PolicyCluster, PolicyResultPage, PolicyResultsQuery, PolicySummary
 import { Callout, Choices, DataTable, Empty, Head, NumberedPager, Pager, Pill, Section, Small } from "../components/ui";
 import type { Choice } from "../components/ui";
 import { whenOf } from "./format";
+import { BundleCard } from "./BundleCard";
 import type { TabProps } from "./route";
 
 const LIMIT = 25;
@@ -17,7 +18,8 @@ const RESULTS = "fail,warn,error";
 const SINCE = "7d";
 
 /** Each state of a cluster's reports: its word and its tone. Never a zero for what is not known (docs/14, the API's states). */
-const STATE: Record<PolicyCluster["state"], (c: PolicyCluster) => [string, string]> = {
+// The Bundle on each cluster card (BundleCard.tsx) says the same states of GET /api/v1/policies, whose clusters carry the same fields.
+export const STATE: Record<PolicyCluster["state"], (c: Pick<PolicyCluster, "asOf" | "dropped">) => [string, string]> = {
   ok: () => ["ok", "ok"],
   loading: () => ["loading", "info"],
   "not-installed": () => ["Kyverno not installed", "info"],
@@ -177,6 +179,7 @@ export function PoliciesTab({ config, params, setParams }: TabProps) {
           </>
         )}
       </Section>
+      <BundleCard />
 
       <Section title={title} count={page?.page.total} open={open.fails} onToggle={toggle("fails")}>
         {stale && (
