@@ -7,7 +7,10 @@
    `rightsizing.autoApplyDecreases` is true (false by default: the owner's product decision, #29), and sends every other
    open recommendation to its team DL.
 
-Each part has its own transaction, so a failed loop keeps the stored report."""
+Each part has its own transaction, so a failed loop keeps the stored report. The loop commits once per recommendation
+(capacity/rightsizing.py, loop) on its own session; those commits are fenced by the job row that fence() locks in the job's
+transaction and keeps "until the current transaction ends" (PostgreSQL 16, 13.3.2): claim() skips a locked row, so no other
+worker takes this job while the loop commits."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -34,7 +37,7 @@ def capacity_weekly(ctx: AppContext, s: Session, job: JobRow) -> None:
         ReportRepo(rs).prune(now.date())
     log.info("rebalance_report", **found["summary"])
     if ctx.usage.configured:
-        JobRepo(s).fence()
+        JobRepo(s).fence()                       # keeps the job row locked while the loop commits each recommendation
         with ctx.db.session() as ls:
             counts = loop(ctx, ls, now.date())
         log.info("rightsizing_loop", auto_apply=ctx.analysis.auto_apply_decreases, **counts)
