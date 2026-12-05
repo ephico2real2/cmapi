@@ -76,8 +76,21 @@ admin "If used in a RoleBinding, allows read/write access to most resources in a
 roles and role bindings within the namespace." So a ServiceAccount granted admin can make a Role or RoleBinding, or take any
 other one of the namespace that Git does not hold, and acknowledge it with its digest, turning the state from `drift` to
 `in-sync` (reviewer 1's first limit, which stands). It cannot hide the object: the row stays in `differences` with the value
-it wrote. Since decision 26 it can no longer change what the object grants afterwards without the state turning to `drift`
-(reviewer 1's second limit, which decision 26 removed; `test_an_acknowledgement_is_of_what_the_object_grants` was inverted).
+it wrote. Since decision 26 a change of what the object grants that leaves the annotation as it was turns the state to
+`drift` (reviewer 1's second limit; `test_an_acknowledgement_is_of_what_the_object_grants` was inverted).
+
+The digest is a change flag, not a lock (reviewer 1, second pass, `cmapi/tests/service/test_review_966_r1_pass2.py`):
+
+- Whoever may write the object can widen it and write the new digest in the same write; the state then stays `in-sync` at
+  every read (`test_whoever_widens_the_object_can_acknowledge_it_again_in_the_same_write`). cmapi stores nothing, as decision
+  26 says, so only the cluster's audit log shows that an acknowledgement was renewed.
+- A RoleBinding's digest is of its roleRef and subjects, as decision 26 words it, not of the rules of the role it names. A
+  Role of the namespace that Git does not hold has its own row and digest, so widening it is drift
+  (`test_a_role_that_an_acknowledged_binding_names_is_its_own_row`). A ClusterRole is in no row: widening the one an
+  acknowledged RoleBinding names leaves the row and the state the same
+  (`test_a_bindings_digest_does_not_cover_the_clusterrole_it_names`). A namespace admin cannot write a ClusterRole; a
+  cluster admin can, and an aggregated ClusterRole (admin, edit, view) widens when a ClusterRole with its label is added
+  (Kubernetes, RBAC, "Aggregated ClusterRoles"). The members of a Group subject are in no row either.
 cmapi does not check the reason; it says who acknowledged the exception and why only as far as its writer put that in.
 
 This is the design's choice, not a gap: docs/02 puts the acknowledgement "on the object itself ... never by an allowlist
