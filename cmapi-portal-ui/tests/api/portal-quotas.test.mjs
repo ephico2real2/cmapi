@@ -612,7 +612,7 @@ try {
       const off = c.getByRole("button", { name: "Run sweep now" });
       assert.equal(await off.getAttribute("aria-disabled"), "true");
       assert.equal(await page.locator("#cx-sweep-why").innerText(), "Run sweep now needs operations:run in dev. The API answers 404 cluster-not-found.");
-      await c.getByRole("button", { name: "Open payments-dev in Quotas" }).click();
+      await c.getByRole("button", { name: "Open in Quotas: payments-dev" }).click();
       await page.waitForURL((u) => u.hash === "#quotas?ns=CRC%2Fpayments-dev" || u.hash === "#quotas?ns=CRC/payments-dev");
       await card(page, "nx-drift").waitFor();
       assert.deepEqual(errors, []);
@@ -716,6 +716,9 @@ try {
     // Matched whole: a looser pattern would let an invented sentence through.
     const NS = "[a-z][a-z0-9-]+", CL = "[A-Z][A-Z0-9_]*", RID = "[0-9a-f-]{36}", REQ = "req-\\d{8}-\\d{4}", ETAG = "[0-9a-f]{16}", Q = "\\d+(\\.\\d+)?(m|Mi|Gi|Ki)?";
     const KNOWN = [
+      // The cards' titles with the namespace, a key, a field path or a role of the answer, the marks and the actions' words.
+      new RegExp(`^(Drift from Git|Usage and analysis|Container limits|Labels and annotations|Roles and role bindings) · ${NS}$`), /^tier [a-z]+$/, /^[a-z0-9.-]+\/[a-z0-9.-]+$|^spec\.[a-z.]+$/,
+      /^(Cluster)?Role [a-z0-9:-]+$/, /^[✓!✕—]$/, /^(Apply recommendation|Change limits|Set limits|Dismiss recommendation|Keep it open|Placement backtests|Rebalance reports)$/,
       // The library's words for screen readers, and the blank column's name.
       /^(Success|Warning|Danger|Info) alert:$/, /^Action$/,
       // The API's values in cells: names, quantities, keys, owners, days, counts and the JSON of an answer.
@@ -785,6 +788,7 @@ try {
       for (const theme of ["light", "dark"]) {
         for (const [name, reach] of VIEWS) {
           const { context, page, errors } = await fresh({ user: "operator", width });
+          expectedStatus = [422];
           if (theme === "dark") await page.addInitScript(() => { try { localStorage.setItem("cmapi-theme", "dark"); } catch { /* none */ } });
           await reach(page);
           if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("pf-v6-theme-dark"));

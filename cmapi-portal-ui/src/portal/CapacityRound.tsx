@@ -196,7 +196,7 @@ function AnalysisByCluster({ page, me, open }: { page: CapacityPage; me: Me; ope
       kinds: KINDS.map((k): Choice => ({ label: k, n: counts ? String(counts[k] ?? 0) : "…", on: k === kind, pick: () => setKind(k) })),
       down,
       rows: (p?.items ?? []).map((r) => ({ key: r.name, cells: [cell(r.name), cell(r.team), pillCell(`${r.verdict}${r.resources.length === 1 ? ` · ${r.resources[0]}` : ""}`, VERDICT_TONE[r.verdict] ?? ""), cell(r.kind),
-        cell(r.recommendationId ?? "—"), btnCell("Open in Quotas", `Open ${r.name} in Quotas`, () => open("quotas", { ns: `${r.clusterId}/${r.name}` }))] })),
+        cell(r.recommendationId ?? "—"), btnCell("Open in Quotas", `Open in Quotas: ${r.name}`, () => open("quotas", { ns: `${r.clusterId}/${r.name}` }))] })),
       none: !!p && p.state === "ok" && p.items.length === 0,
       sweep: sweepOn ? { on: true, why: "", start: () => rounds.start("sweep", "cx-sweep-panel", "Run sweep now") }
         : { on: false, why: `Run sweep now needs ${P.sweep} in ${env}. The API answers 404 cluster-not-found.`, start: () => undefined },
