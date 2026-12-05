@@ -103,8 +103,7 @@ def pr_of(row: Any) -> PrRef:
 
 
 def mode_of(ctx: AppContext, cluster_id: str) -> str:
-    st = ctx.registry.get(cluster_id)
-    return st.policy.delivery if st.policy and st.policy.delivery else ctx.delivery.mode
+    return ctx.delivery.mode_for(ctx.registry.get(cluster_id).policy)
 
 
 @contextmanager

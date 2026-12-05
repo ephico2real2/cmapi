@@ -204,7 +204,9 @@ async function walkExpiration() {
 async function walkPolicies() {
   await reload();
   await gotoView(page, { instance: "nonprod", tab: "policies" });
-  const toggles = page.locator("main button.disclose");
+  // Every built section, in a card or not; only a toggle inside a region proposed for approval and not built (data-proposed, #879),
+  // such as Bundle on each cluster, is left out.
+  const toggles = page.locator("main button.disclose:not([data-proposed] button.disclose)");
   assert.deepEqual(await toggles.allTextContents(), ["Clusters", "Failing, warning and erroring resources", "Refused by cmapi before Git · last 7 days", "Results by policy"], "the order of the sections");
   assert.deepEqual(await toggles.evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-expanded"))), ["true", "true", "true", "false"]);
   assert.equal(await page.locator("main table.res").count(), 3, "Results by policy starts closed");
@@ -231,6 +233,18 @@ async function walkPolicies() {
   await step("policies: close Clusters with Space", async () => { await toggles.first().focus(); await page.keyboard.press(" "); });
   assert.equal(await toggles.first().getAttribute("aria-expanded"), "false");
   assert.equal(await page.locator("main table.res").count(), 3);
+}
+
+// PR #936 review: the proposed Reports card shows to a holder of reports:read, so the phone width is checked as an operator.
+async function narrowReports() {
+  await reload();
+  await page.getByRole("group", { name: "Signed in as" }).getByRole("button", { name: /^platform-operator/ }).click();
+  await gotoView(page, { instance: "nonprod", tab: "kpis" });
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await settle();
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  await page.setViewportSize({ width: 1320, height: 1720 });
+  assert.ok(over <= 1, `an operator's KPIs tab scrolls sideways by ${over}px at 390 px`);
 }
 
 // Only the standalone page has these: the hash, the bar, and running without a network.
@@ -288,7 +302,7 @@ async function standaloneOnly() {
   await offline.close();
 }
 
-for (const [name, walk] of [["workflow", walkWorkflows], ["quotas", walkQuotas], ["new namespace", walkNewNamespace], ["approvals", walkApprovals], ["expiration", walkExpiration], ["policies", walkPolicies]]) {
+for (const [name, walk] of [["workflow", walkWorkflows], ["quotas", walkQuotas], ["new namespace", walkNewNamespace], ["approvals", walkApprovals], ["expiration", walkExpiration], ["policies", walkPolicies], ["an operator's reports at 390 px", narrowReports]]) {
   await walk();
   console.log(`ok - ${name} (${transcript.length} steps so far)`);
 }

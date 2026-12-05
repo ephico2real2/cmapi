@@ -22,6 +22,7 @@ from cmapi.core.rebuild import NotRebuilt, Proven, check_not_applied
 from test_flow import AMY, NS, auth
 from test_git_layer import FOLDER, argocd, drive, layer, main_files  # noqa: F401  (layer is a fixture)
 from test_reconcile_rebuild_762 import held, in_pr_open, rebuild_rows, reconcile, restore_without
+from cmapi.core.sync import DeliveryConfig
 
 NAME = NS["namespace"]
 
@@ -154,7 +155,7 @@ def read_through_the_real_client(monkeypatch, files: dict):
             registry=SimpleNamespace(get=lambda cid: SimpleNamespace(policy=None),
                                      cache=lambda cid: SimpleNamespace(client=reader)),
             cfg=SimpleNamespace(metadata=SimpleNamespace(live_only=()), adoption=SimpleNamespace(skip_prefixes=())),
-            delivery=SimpleNamespace(mode="apply"), git=SimpleNamespace(default_branch="main"))
+            delivery=DeliveryConfig(mode="apply"), git=SimpleNamespace(default_branch="main"))
         proven = Proven(NAME, "create", files, {}, "b" * 40, "a" * 40, "hash", "amy", None)
         try:
             check_not_applied(ctx, "CRC", proven, request_id="req-1", pr=None)
@@ -209,7 +210,7 @@ def test_a_branch_that_merges_first_is_not_read(mode, action):
         raise AssertionError(f"the cluster was read for a {action} in {mode} mode")
 
     ctx = SimpleNamespace(registry=SimpleNamespace(get=lambda cid: SimpleNamespace(policy=None), cache=unread),
-                          delivery=SimpleNamespace(mode=mode))
+                          delivery=DeliveryConfig(mode=mode))
     proven = Proven(NAME, action, {}, {}, "b" * 40, "a" * 40, "hash", "amy", None)
     assert check_not_applied(ctx, "CRC", proven, request_id="req-1", pr=None) is None
 

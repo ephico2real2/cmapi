@@ -134,60 +134,74 @@ def facts_of(r: RecommendationRow) -> dict[str, Any]:
 
 
 def loop(ctx: Any, session: Session, today: date | None = None) -> dict[str, int]:
-    """One weekly run over the open recommendations of this instance's connected clusters. Returns its counts."""
+    """One weekly run over the open recommendations of this instance's connected clusters. Returns its counts.
+
+    Each recommendation is one transaction, committed before the next is read. A decrease that the run opens takes the day's
+    advisory lock, which every submit of the instance takes first (RequestRepo.next_id), and its recommendation's row lock.
+    PostgreSQL releases both "at the end of the transaction" (PostgreSQL 16, 13.3.5), so one transaction for the run kept them
+    across the Git read, the plan and the notice of every later recommendation: each submit waited for the rest of the run,
+    and a person's :apply, which takes its row and then the day's lock, met the run holding the day's lock and asking for
+    that row (deadlock detected). A refused submit also rolls back the whole transaction, never a SAVEPOINT
+    (RequestRepo.insert; Session.rollback "always rolls back the topmost database transaction"), so it undid every decrease
+    opened before it. `session` is the run's own (jobs/capacity_weekly.py): nothing else is committed with it."""
     today = today or datetime.now(timezone.utc).date()
     counts = {"applied": 0, "superseded": 0, "notified": 0, "skipped": 0, "failed": 0}
     first = VerdictRepo(session).first_days()
     notifier = notifier_for(ctx)
     repo = RecommendationRepo(session)
     states = {st.cluster_id: st for st in ctx.registry.connected() if st.environment in ctx.cfg.allowed_environments}
-    for r in repo.open_of_states(["open"]):
-        st = states.get(r.cluster_id)
-        # Skipped too: a recommendation made when its cluster was in another environment, sized by that one's rules; the
-        # cluster's next sweep makes it again.
-        if st is None or st.cache is None or r.environment != st.environment:
-            counts["skipped"] += 1
-            continue
-        if expired(r, today):
-            repo.close(r, "expired")
-            counts["skipped"] += 1
-            continue
-        if shadow_until(first.get(r.cluster_id), ctx.analysis.shadow_days, today) is not None:
-            counts["skipped"] += 1                   # teams do not see it yet: nothing is sent, nothing is opened
-            continue
-        ns = st.cache.namespace(r.namespace)
-        labels = ((ns or {}).get("metadata") or {}).get("labels") or {}
-        annotations = ((ns or {}).get("metadata") or {}).get("annotations") or {}
-        opted = labels.get(OPT_IN_LABEL) == OPT_IN_VALUE
-        eligible = (ctx.analysis.auto_apply_decreases and opted
-                    and st.environment in ctx.analysis.rightsizing_environments
-                    and decrease_only(r.proposed_size, r.current_size)
-                    and not (r.proposed_size or {}).get("adviceOnly") and risk_free(r))
-        if eligible:
-            try:
-                with session.begin_nested():         # a refused apply leaves nothing of itself in the run's transaction
-                    counts[apply_by_loop(ctx, session, r)] += 1
-            except Problem as exc:
-                counts["failed"] += 1
-                log.warning("rightsizing_apply_refused", cluster_id=r.cluster_id, namespace=r.namespace,
-                            recommendation_id=str(r.recommendation_id), code=exc.code, detail=exc.detail)
-            continue
-        if r.notified_on is not None and today - r.notified_on < timedelta(days=NOTIFY_EVERY_DAYS):
-            continue
-        dl = annotations.get(TEAM_DL)
-        if notifier is not None and dl:
-            try:
-                notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
-            except (smtplib.SMTPException, OSError) as exc:
-                # One address that the relay refuses must not undo the run: its transaction holds the other notices'
-                # stamps and the requests opened. Not stamped, so the next run tries this one again.
-                counts["failed"] += 1
-                log.warning("rightsizing_notice_failed", cluster_id=r.cluster_id, namespace=r.namespace,
-                            recommendation_id=str(r.recommendation_id), error=str(exc)[:200])
-                continue
-        r.notified_on = today
-        counts["notified"] += 1
+    rows = repo.open_of_states(["open"])
+    session.commit()
+    for r in rows:
+        outcome = _act(ctx, session, repo, r, states.get(r.cluster_id), first, notifier, today)
+        if outcome is not None:
+            counts[outcome] += 1
+        session.commit()
     return counts
+
+
+def _act(ctx: Any, session: Session, repo: RecommendationRepo, r: RecommendationRow, st: Any, first: Mapping[str, date],
+         notifier: Any, today: date) -> str | None:
+    """What the run does with one open recommendation, in the transaction that `loop` commits after it: the count it adds
+    to, or None for one whose team was told less than NOTIFY_EVERY_DAYS ago."""
+    # Skipped too: a recommendation made when its cluster was in another environment, sized by that one's rules; the
+    # cluster's next sweep makes it again.
+    if st is None or st.cache is None or r.environment != st.environment:
+        return "skipped"
+    if expired(r, today):
+        repo.close(r, "expired")
+        return "skipped"
+    if shadow_until(first.get(r.cluster_id), ctx.analysis.shadow_days, today) is not None:
+        return "skipped"                             # teams do not see it yet: nothing is sent, nothing is opened
+    ns = st.cache.namespace(r.namespace)
+    labels = ((ns or {}).get("metadata") or {}).get("labels") or {}
+    annotations = ((ns or {}).get("metadata") or {}).get("annotations") or {}
+    opted = labels.get(OPT_IN_LABEL) == OPT_IN_VALUE
+    eligible = (ctx.analysis.auto_apply_decreases and opted
+                and st.environment in ctx.analysis.rightsizing_environments
+                and decrease_only(r.proposed_size, r.current_size)
+                and not (r.proposed_size or {}).get("adviceOnly") and risk_free(r))
+    if eligible:
+        try:
+            return apply_by_loop(ctx, session, r)
+        except Problem as exc:
+            log.warning("rightsizing_apply_refused", cluster_id=r.cluster_id, namespace=r.namespace,
+                        recommendation_id=str(r.recommendation_id), code=exc.code, detail=exc.detail)
+            session.rollback()                       # a refused apply leaves nothing of itself, and only of itself
+            return "failed"
+    if r.notified_on is not None and today - r.notified_on < timedelta(days=NOTIFY_EVERY_DAYS):
+        return None
+    dl = annotations.get(TEAM_DL)
+    if notifier is not None and dl:
+        try:
+            notifier.send([dl], f"cmapi rightsizing advice for {r.namespace} on {r.cluster_id}", notice(r, opted, ctx))
+        except (smtplib.SMTPException, OSError) as exc:
+            # One address that the relay refuses must not stop the run. Not stamped, so the next run tries this one again.
+            log.warning("rightsizing_notice_failed", cluster_id=r.cluster_id, namespace=r.namespace,
+                        recommendation_id=str(r.recommendation_id), error=str(exc)[:200])
+            return "failed"
+    r.notified_on = today
+    return "notified"
 
 
 def notice(r: RecommendationRow, opted: bool, ctx: Any) -> str:

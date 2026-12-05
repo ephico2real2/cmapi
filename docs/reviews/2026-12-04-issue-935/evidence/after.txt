@@ -1,0 +1,59 @@
+# this branch; PostgreSQL 16 cmapi_fp_935; 2026-12-04
+=== tests/service/test_drift_unheld_rbac_935.py (load { 12.86 11.85 10.41 })
+......                                                                   [100%]
+6 passed in 20.16s
+exit 0
+=== tests/service/test_live_reads_15.py (load { 13.05 11.97 10.50 })
+..................................                                       [100%]
+34 passed in 76.56s (0:01:16)
+exit 0
+
+# final checks after the contract, docs/04 and types were written again
+== write contract
+1 passed, 25 deselected in 5.27s
+== examples
+exit 0
+== types
+wrote the API types
+ok - the API types match cmapi/contract/openapi.json
+exit 0
+== check samples
+3 passed in 54.49s
+== check api docs
+26 passed in 103.44s (0:01:43)
+== contract
+7 passed in 24.04s
+
+# the run before the samples were written again; its test_api_samples failure is the drift sample that now names the seeded Role and RoleBinding (the record says so); the "check samples" line above is after
+=== tests/service/test_api_docs.py (load { 15.58 14.53 11.97 })
+26 passed in 108.37s (0:01:48)
+exit 0
+=== tests/service/test_api_standard.py (load { 13.73 14.06 12.09 })
+177 passed in 31.77s
+exit 0
+=== tests/service/test_doc_citations.py (load { 12.55 13.69 12.04 })
+23 passed in 12.56s
+exit 0
+=== tests/service/test_api_samples.py (load { 11.82 13.46 11.99 })
+=================================== FAILURES ===================================
+        # ---- revert is only for a request whose sync failed: on a synced one it is refused, and that refusal is the sample of invalid-transition
+        # the sample takes the merge-first path (a PR merged on the host), where watch_sync refuses and the request is sync_failed.
+        assert state["status"] == "sync_failed", state["status"]
+=========================== short test summary info ============================
+1 failed, 2 passed in 54.46s
+exit 1
+=== tests/service/test_api_contract.py (load { 13.01 13.41 12.07 })
+7 passed in 20.43s
+exit 0
+=== tests/core/test_read_plan_751.py (load { 12.07 13.13 12.02 })
+17 passed in 0.55s
+exit 0
+=== tests/core/test_read_plan_review_1130.py (load { 12.07 13.13 12.02 })
+4 passed in 0.31s
+exit 0
+=== tests/core/test_read_unapplied_813.py (load { 12.07 13.13 12.02 })
+8 passed in 0.49s
+exit 0
+=== tests/core/test_removed_objects_754.py (load { 12.07 13.13 12.02 })
+6 passed in 0.33s
+exit 0
