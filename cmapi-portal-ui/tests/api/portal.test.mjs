@@ -6078,6 +6078,8 @@ try {
         const where = `${width} ${theme}`;
         assert.deepEqual(await sectionsOf(page), [
           { title: "Clusters", count: String(fleet.clusters.length), expanded: "true" },
+          // #26: Bundle on each cluster, after Clusters and closed, as the mockup puts it; its count is GET /api/v1/policies' clusters.
+          { title: "Bundle on each cluster", count: String(api.state.admin.bundle.clusters.length), expanded: "false" },
           { title: SECTIONS[1], count: String(fleet.items.length), expanded: "true" },
           { title: SECTIONS[2], count: String(api.state.rejections.length), expanded: "true" },
           { title: SECTIONS[3], count: String(fleet.policies.length), expanded: "false" }], `${where}: the order, the counts and what is open`);
