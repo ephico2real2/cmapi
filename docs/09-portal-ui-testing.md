@@ -811,6 +811,38 @@ final run on `dc2fc7d1` passed every check: 350.6 s and 348.2 s of 2085 s, `capa
 | `skip-last-tag` (test): the last tag never visited | killed at both widths: `the Extensions tables show each x- field of the contract, whole; not shown: ["x-cmapi-plugin \"tiers\"", ...` |
 | `no-close` (test, #940): the tags read without closing them | killed: "Swagger UI renders the operations" and both width checks, `Swagger UI lists each tag of the contract` (`mutant-no-close-152.txt`); without the mutant, every check passed: 586.8 s of 2655 s, the slowest step `copies` 116.8 s of 375 s (`final-152-390.txt`) |
 
+## The Quotas and Capacity cards of the round of #936 (#15, #22, #26, #27, #29, #481)
+
+Measured on 2026-12-05 on this Mac (Chromium 156.0.8078.4), against the built portal (`dist/`), the stand-in issuer and the
+stand-in API, and the demo build against the mockup. The stand-in's routes of the round (`cmapi-portal-ui/tests/api/standin-quotas.mjs`)
+answer as the service's do: each route's permission and where it is checked (404 `cluster-not-found` where the route scopes the
+cluster, 403 where it requires the permission), the dry run, the Idempotency-Key and its replay, `If-Match` (428, 412), the lock
+(409 `change-pending`), the refusals in the service's words (`limits-with-named-tier`, `limit-exceeds-quota`, `recommendation-not-open`,
+`plugin-disabled`, `operations-engine-unavailable`), and the answers in the shape of the recorded samples. Its drift is of what cmapi
+owns only (the owner's decision 28, #973). Stage: built-mocked. It does not prove the deployed product.
+
+| Check | Command, in `cmapi-portal-ui/` | Result |
+|---|---|---|
+| Drift, cell by cell, its three states and a 503 | `node tests/api/portal-quotas.test.mjs`, check "Q-D" | one read; the differences and drifted keys in the mockup's columns; drift warn, in sync ok, pending info with the holder; 503 `cluster-unreachable` an error with Try again, never "in sync" |
+| Each card by its read's permission | check "Q-P" | a requester limited to rnd has none of the five detail cards on a dev namespace, and makes none of their calls |
+| Usage and analysis, the recommendation | checks "Q-A", "Q-A2" | the 14-day figures in cores and Gi, requested and quota from the watch; the headline pill and tone; the recommendation's seven rows; Apply and Dismiss off for a viewer with the API's answer in words (`aria-describedby`), Apply off while a request holds the namespace, a dismissed one's "Not open any more" |
+| Apply | checks "Q-AP", "Q-AR" | the focus in the confirmation; the dry run with `If-Match` quoted and no key; Apply recommendation `aria-disabled` until a check passes; a justification keeps the check; one POST for a double click, with its key and the checked etag; the 202 in a live region that takes the focus; Open at current step; a 412 reads the namespace again and plans on its new etag (the stale etag sent once); 409 `recommendation-not-open` in its words |
+| Dismiss | check "Q-X" | no dry run; the date's bounds; the status says what is left and the confirm sends nothing until the fields pass; one POST with the reason and the date and no key; the 200; the focus back to Dismiss on Keep it open |
+| Container limits | checks "Q-L", "Q-LW" | the tier's, Git's and the cluster's values cell by cell; the page's own checks send nothing; a named tier's dry run refused with `limits-with-named-tier`; on the custom tier the plan beyond the tier with its approval, one PATCH with key and `If-Match`; PUT of an empty form sends `{}`; 409 `change-pending` at the send; off for a viewer |
+| Labels and annotations, Roles | checks "Q-M", "Q-R" | every key with kind, owner, Git and live, a changed key marked drift, no field or button; each Role's rules and each binding's role, subjects, maker and findings |
+| The tier catalog, Re-render | checks "Q-T", "Q-TR" | the named tiers (not custom); the tier in each environment; its namespaces and states; the chips' counts kept while the API filters by `state`; Re-render off for a requester with the 403's code; for an operator one POST /api/v1/operations with its key, a 503 of the engine "Not sent" and the same key sent again |
+| The Capacity tab | checks "C-H", "C-S", "C-R", "C-A" | the last 7 days with a missing day as "—"; the forecast's insufficient history with no figure and a rising trend with "past warn"; Check a size's one POST and answer, cleared by a new choice, and `unknown` with the API's reason; the reports hidden from a requester with no call, and an operator's backtest cell by cell; the verdict chips' counts from the read with no kind (#971), the rows of one kind, Open in Quotas, and Run sweep now queued then already queued |
+| The mockup's words, both ways | check "Q-6" | 105 strings of the mockup's regions found on the page across an operator's and a requester's views; each of the 324 strings shown is the mockup's or one of the exact patterns the check lists (the mockup's logic built from the API's values, or `MOCKUP-CONTRACT.md`'s differences) |
+| Layout and axe | check "Q-V" at 390, 820 and 1440 px | seven views (the detail, Apply checked, Dismiss asked, limits refused, Re-render asked, the Capacity tab, Run sweep asked), light and dark: no sideways scroll of the page or of a table's box, no placeholder, no serious or critical axe finding (42 scans). Screenshots: `docs/reviews/2026-12-05-portal-quotas/screenshots/` |
+
+**Found by these runs and fixed before the pull request:** the confirm of a dismissal with a field left was `aria-disabled` and
+took no press (PatternFly's `isAriaDisabled`), so the mockup's "Not sent. Fix these:" could not be reached: the status line says
+what is left instead (`MOCKUP-CONTRACT.md`); axe found the mockup's "Open <ns> in Quotas" name not starting with its visible
+label (WCAG 2.5.3, `label-content-name-mismatch`), now "Open in Quotas: <ns>" in the mockup and the page; a change of the
+address's `ns` while the Quotas tab is open keeps the old page (#972, Low, Backlog: it predates this change).
+**API defects filed:** #970 (the CORS policy omits PUT, so a second origin cannot send Set every limit), #971 (the analysis list's
+counts are over the kind filter).
+
 ## What testing found
 
 | Found by | Problem | Fix |

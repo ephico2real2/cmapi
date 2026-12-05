@@ -2307,7 +2307,8 @@ try {
       assert.fail(`the Quotas pager never said "${want}"; the last call was ${JSON.stringify(quotaCalls().at(-1))}`);
     }
   }
-  const chips = async (page, name) => (await panel(page).getByRole("group", { name }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  // exact: the tier catalog (#936) has a group "Catalog tier" beside the filter "Tier".
+  const chips = async (page, name) => (await panel(page).getByRole("group", { name, exact: true }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
   const quotaFresh = async (options) => {
     const opened = await fresh({ quotas: fleet, ...options });
     api.state.tiers = withRnd;
@@ -2387,7 +2388,7 @@ try {
     await panel(page).getByRole("group", { name: "Needs attention" }).getByRole("button", { name: /^Near limit/ }).click();
     // The environment and the tier.
     await panel(page).getByRole("group", { name: "Env" }).getByRole("button", { name: "dev", exact: true }).click();
-    await panel(page).getByRole("group", { name: "Tier" }).getByRole("button", { name: "small", exact: true }).click();
+    await panel(page).getByRole("group", { name: "Tier", exact: true }).getByRole("button", { name: "small", exact: true }).click();
     const devSmall = fleet.filter((r) => r.env === "dev" && r.tier === "small");
     await waitQuotaRange(page, `1–${devSmall.length} of ${devSmall.length} (filtered from 70) · most used first`);
     sentQuery({ env: "dev", tier: "small", sort: "used", limit: "25" });
@@ -2396,7 +2397,7 @@ try {
 
     // The letter jump: sort by name, and the page starts at the first name with the letter.
     await panel(page).getByRole("group", { name: "Env" }).getByRole("button", { name: "All", exact: true }).click();
-    await panel(page).getByRole("group", { name: "Tier" }).getByRole("button", { name: "All", exact: true }).click();
+    await panel(page).getByRole("group", { name: "Tier", exact: true }).getByRole("button", { name: "All", exact: true }).click();
     const letters = panel(page).getByRole("group", { name: "Jump to the first namespace starting with a letter" });
     const ps = fleet.filter((r) => r.name.startsWith("p")).length;
     const p = letters.getByRole("button", { name: `P: ${ps} namespace${ps === 1 ? "" : "s"}` });
