@@ -19,8 +19,8 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 | Item | Count |
 |---|---|
 | Tabs in the mockup | 12, and the page frame: 9 built, and Clusters, Access and Admin proposed (2026-12-03) |
-| Actions in the mockup | 121 |
-| Actions that make no call | 21 |
+| Actions in the mockup | 120 |
+| Actions that make no call | 20 |
 | Endpoints that the actions need | 101 |
 | Endpoints built, in `openapi.json` | 99 |
 | Endpoints built, not in `openapi.json` (`/docs`, `/redoc`) | 2 |
@@ -104,7 +104,6 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 45 | Quotas | Submit change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>built | 4 | The design sends a tier to the namespace PATCH and a custom size to `…/quota`, and so does the portal (story #22), with `If-Match` and an `Idempotency-Key`. It also sends the protection label of an operator (`cmapi.net/protected`, #366) in the same PATCH. |
 | 46 | Quotas | Open at current step (namespace with an open request) | `GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events` | built<br>built | 4 | Shown when a request is open on the namespace. |
 | 47 | Quotas | Close (export preview) | None | No endpoint | 4 | It hides the preview. |
-| 48 | Quotas | Use this size | None | No endpoint | 4 | It fills the form from the recommendation. The recommendations are built in embedded mode (#29): `GET .../analysis/recommendations` and a namespace's `analysis` give them; no portal screen reads them yet. |
 | 49 | Quotas | New size buttons and fields | None | No endpoint | 4 | Small, medium, large, custom, the cpu and memory fields, Justification. Plan and Submit send the values. |
 | 50 | Expiration | Open the tab | `GET /api/v1/expirations` | built | 5 |  |
 | 51 | Expiration | State chips | `GET /api/v1/expirations` | built | 5 | With `state=`. |
@@ -154,20 +153,20 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 95 | Access | Find a person (typing) | `GET /api/v1/directory/users` | built | — | Proposed (#15). From 2 characters; docs/02's PeoplePicker. |
 | 96 | Access | Pick a person | `GET /api/v1/directory/users/{username}` | built | — | Proposed (#15). |
 | 97 | Access | Show the person's grants | `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built | — | Proposed (#15). |
-| 98 | Quotas | Manage (row): the proposed cards of the detail | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` | built<br>built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#15, #27, #22, #481): drift, Roles and RoleBindings, usage and analysis, container limits, labels and annotations. |
-| 99 | Quotas | Apply a recommendation: Check (dry run), Apply recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` | built | — | Proposed (#29). `?dryRun=true` first; If-Match and an Idempotency-Key. It replaces "Use this size" when built. |
-| 100 | Quotas | Dismiss a recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss` | built | — | Proposed (#29). A reason and an end date; no dry run. |
-| 101 | Quotas | Change some limits: Check (dry run), Change limits | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` | built | — | Proposed (#22). |
-| 102 | Quotas | Set every limit: Check (dry run), Set limits | `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` | built | — | Proposed (#22). |
-| 103 | Quotas | Tier catalog: tier buttons | `GET /api/v1/tiers/{tier}`<br>`GET /api/v1/tiers/{tier}/namespaces` | built<br>built | — | Proposed (#26). |
-| 104 | Quotas | Tier catalog: state chips | `GET /api/v1/tiers/{tier}/namespaces` | built | — | Proposed (#26). With `state=`. |
-| 105 | Quotas | Re-render outdated | `POST /api/v1/operations` | built | — | Proposed (#26). Starts tiers-rerender; `operations:run`. |
+| 98 | Quotas | Manage (row): the proposed cards of the detail | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` | built<br>built<br>built<br>built<br>built<br>built<br>built | — | Built (#15, #27, #22, #481): the portal's Drift from Git, Usage and analysis, Container limits, Labels and annotations (read only) and Roles and role bindings cards (`cmapi-portal-ui/src/portal/QuotasRound.tsx`), each read with its own permission. |
+| 99 | Quotas | Apply a recommendation: Check (dry run), Apply recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` | built | — | Built (#29): the Usage and analysis card's Apply, which replaces "Use this size" (the owner's decision 24, answer 2; row 48 is gone with it from the mockup). `?dryRun=true` first; If-Match and an Idempotency-Key. |
+| 100 | Quotas | Dismiss a recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss` | built | — | Built (#29). A reason and an end date; no dry run. |
+| 101 | Quotas | Change some limits: Check (dry run), Change limits | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` | built | — | Built (#22). |
+| 102 | Quotas | Set every limit: Check (dry run), Set limits | `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` | built | — | Built (#22). A second origin also needs `PUT` in the API's CORS policy (#970); the front door's one origin needs none. |
+| 103 | Quotas | Tier catalog: tier buttons | `GET /api/v1/tiers/{tier}`<br>`GET /api/v1/tiers/{tier}/namespaces` | built<br>built | — | Built (#26): the Tier catalog card (`cmapi-portal-ui/src/portal/QuotasRound.tsx`). |
+| 104 | Quotas | Tier catalog: state chips | `GET /api/v1/tiers/{tier}/namespaces` | built | — | Built (#26). With `state=`. |
+| 105 | Quotas | Re-render outdated | `POST /api/v1/operations` | built | — | Built (#26). Starts tiers-rerender with an Idempotency-Key; `operations:run` in each environment of its parameters. |
 | 106 | Policies | Bundle on each cluster (open or close) | `GET /api/v1/policies` | built | — | Proposed (#26). |
-| 107 | Capacity | Open the tab: the proposed cards | `GET /api/v1/capacity/history`<br>`GET /api/v1/capacity/forecast`<br>`GET /api/v1/capacity/reports`<br>`GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built<br>built<br>built<br>built | — | Proposed (#27, #29). The reports need `reports:read`. |
-| 108 | Capacity | Check a size | `POST /api/v1/capacity:check` | built | — | Proposed (#27). Advisory: it holds nothing, so no confirmation. |
-| 109 | Capacity | Report kind chips | `GET /api/v1/capacity/reports` | built | — | Proposed (#29). With `kind=`. |
-| 110 | Capacity | Analysis: cluster and verdict chips | `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built | — | Proposed (#27). With `kind=`. |
-| 111 | Capacity | Run sweep now | `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run` | built | — | Proposed (#27). `operations:run`. |
+| 107 | Capacity | Open the tab: the proposed cards | `GET /api/v1/capacity/history`<br>`GET /api/v1/capacity/forecast`<br>`GET /api/v1/capacity/reports`<br>`GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built<br>built<br>built<br>built | — | Built (#27, #29): the Capacity tab's cards (`cmapi-portal-ui/src/portal/CapacityRound.tsx`). The reports need `reports:read`. The verdict chips count from the call with no `kind` (#971). |
+| 108 | Capacity | Check a size | `POST /api/v1/capacity:check` | built | — | Built (#27). Advisory: it holds nothing, so no confirmation. |
+| 109 | Capacity | Report kind chips | `GET /api/v1/capacity/reports` | built | — | Built (#29). With `kind=`. |
+| 110 | Capacity | Analysis: cluster and verdict chips | `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built | — | Built (#27). With `kind=`. |
+| 111 | Capacity | Run sweep now | `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run` | built | — | Built (#27). `operations:run` in the cluster's environment. |
 | 112 | Admin | Open the tab | `GET /api/v1/version`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins`<br>`GET /api/v1/admin/auto-approval`<br>`GET /api/v1/operations`<br>`GET /api/v1/admin/git-log` | built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#26): a new tab. Each card is read with its own permission. |
 | 113 | Admin | Reload rules | `POST /api/v1/admin/reload` | built | — | Proposed (#26). `admin:reload`. |
 | 114 | Admin | Pause auto-approval | `POST /api/v1/admin/auto-approval:pause` | built | — | Proposed (#26). `approvals:pause`, with a reason. |
@@ -323,7 +322,7 @@ Quotas tab
     - - proposed - -> GET /api/v1/requests/{request_id} [built]
     - - proposed - -> GET /api/v1/requests/{request_id}/events [built]
     behind: routers/requests.py (built)
-  Close (export preview), Use this size, New size buttons and fields
+  Close (export preview), New size buttons and fields
     no call: in the browser; Plan and Submit send the values
 ```
 

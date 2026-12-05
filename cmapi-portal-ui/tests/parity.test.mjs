@@ -150,8 +150,10 @@ await both((page, which) => (which === "mock"
   : page.getByRole("group", { name: "Needs attention", exact: true }).getByRole("button", { name: /^Recommendation/ }).click()));
 await both((page) => page.locator("table tbody tr button").nth(1).click());
 await compare("quotas recommendation");
-await press("Use this size");
-await compare("quotas recommendation used");
+// The recommendation's Apply replaces "Use this size" (the owner's decision 24, answer 2).
+await press(/^Apply$/);
+await compare("quotas recommendation apply asked");
+await press(/^Cancel$/);
 await press("Export CSV");
 await compare("quotas export open");
 await press(/^Close$/);
@@ -317,6 +319,82 @@ await tab("Approvals");
 await compare("approvals as the viewer");
 await who("ola");
 await compare("approvals as ola");
+
+// The round of #936 (#15, #22, #26, #27, #29, #481): the Quotas detail's cards and the tier catalog, then the Capacity tab's,
+// each action with its confirmation, its check, its answer and its refusal.
+const label = (text, value) => both((page) => page.getByLabel(text, { exact: true }).fill(value));
+await tab("Quotas");
+await typeInto("#q-search", "payments-dev");
+await both(async (page) => { await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); });
+await compare("round detail");
+await press(/^Apply$/);
+await compare("round apply asked");
+await press("Check (dry run)");
+await compare("round apply checked");
+await press("Apply recommendation");
+await compare("round apply sent");
+await press(/^Mockup only: show the 409/);
+await compare("round apply refused");
+await press(/^Close$/);
+await compare("round apply closed");
+await typeInto("#q-search", "ledger-rnd");
+await both(async (page) => { await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); });
+await compare("round drift");
+if (await has(/^Dismiss$/)) {
+  await press(/^Dismiss$/);
+  await compare("round dismiss asked");
+  await press("Dismiss recommendation");
+  await compare("round dismiss not sent");
+  await label("Reason (required)", "Month-end batch");
+  await label("Dismissed until (required)", "2026-12-01");
+  await compare("round dismiss filled");
+  await press("Dismiss recommendation");
+  await compare("round dismiss sent");
+  await press(/^Close$/);
+}
+await press("Change some limits");
+await compare("round limits asked");
+await press("Check (dry run)");
+await compare("round limits empty");
+await label("limitRange.container.max.cpu", "6");
+await press("Check (dry run)");
+await compare("round limits refused");
+await press(/^Mockup only: show a custom namespace's plan/);
+await compare("round limits custom plan");
+await press("Change limits");
+await compare("round limits sent");
+await press(/^Close$/);
+await press("Set every limit");
+await compare("round limits put asked");
+await press(/^Cancel$/);
+await both((page, which) => (which === "mock" ? page.locator(".seg[aria-label=Tier]") : page.getByRole("group", { name: "Catalog tier" })).getByRole("button", { name: /^small/ }).click());
+await compare("round tier small");
+await both((page, which) => (which === "mock" ? page.locator(".attn").filter({ hasText: "Its namespaces" }) : page.getByRole("group", { name: "Its namespaces" })).getByRole("button", { name: /^Outdated/ }).click());
+await compare("round tier outdated");
+await who("platform-operator");
+await compare("round tier as the operator");
+if (await has(/^Re-render \d+ outdated$/)) {
+  await press(/^Re-render \d+ outdated$/);
+  await compare("round tier rerender asked");
+  await press("Start the operation");
+  await compare("round tier rerender started");
+  await press(/^Close$/);
+}
+await tab("Capacity");
+await compare("round capacity");
+await press(/^Check$/);
+await compare("round capacity checked");
+await press(/^Rebalance reports$/);
+await compare("round capacity rebalance");
+await both((page, which) => (which === "mock" ? page.locator(".attn").filter({ hasText: "Verdict" }) : page.getByRole("group", { name: "Verdict" })).getByRole("button", { name: /^waste/ }).click());
+await compare("round capacity waste");
+await press("Run sweep now");
+await compare("round capacity sweep asked");
+await both((page) => page.getByRole("group", { name: /usage sweep now\?$/ }).getByRole("button", { name: "Run sweep now" }).click());
+await compare("round capacity sweep queued");
+await press(/^Close$/);
+await who("ola");
+await compare("round capacity as ola");
 
 // Each failure here is one string the mockup shows that the page does not.
 const failing = results.filter((r) => r.missing.length);

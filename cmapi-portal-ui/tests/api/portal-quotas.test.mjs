@@ -1,0 +1,739 @@
+#!/usr/bin/env node
+// The Quotas and Capacity rounds of PR #936 on the API (#15, #22, #26, #27, #29, #481), against the built portal (dist/), the
+// stand-in issuer and the stand-in API (standin.mjs with standin-quotas.mjs). Stage: built-mocked. It proves what the browser
+// does with the API's answers; it does not prove the real service, Keycloak or CRC. Each expectation is written from the
+// mockup's words (mockups/portal/Main.dc.html, nsExtras(), tiersView(), capExtras()) and the API's contract, not from the
+// page's code. PW_CHANNEL=chrome runs it in the installed Chrome; CHECK=Q-A,C- runs the checks whose names start with either.
+import assert from "node:assert/strict";
+import { mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { AxeBuilder } from "@axe-core/playwright";
+import { chromium } from "playwright";
+import { withoutProposed } from "../proposed.mjs";
+import { capacityFleet, policyFleet, REFERENCE_KEYS, rejectionsFrom, SA_ALLOW, SA_ROLES, SAMPLES, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
+import { KIND_OF, quotasRoundState, ridOf } from "./standin-quotas.mjs";
+
+const app = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const out = join(app, "test-output", "api-quotas");
+mkdirSync(out, { recursive: true });
+const shots = process.env.SHOTS ? join(app, "..", process.env.SHOTS) : null;
+if (shots) mkdirSync(shots, { recursive: true });
+
+let portal;
+const issuer = await startIssuer({ redirectUris: () => [portal.page] });
+const api = await startApi({ issuer, portalOrigin: () => portal.origin });
+const CONFIG = { apiUrl: api.url, issuer: issuer.url, clientId: "cmapi-portal", audience: "cmapi-nonprod", instance: "nonprod", displayName: "Non-production", environments: ["rnd", "dev"],
+  otherInstances: {} };
+portal = await servePortal(join(app, "dist"), () => CONFIG);
+const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: !process.env.PW_HEADED });
+let expectedStatus = [];
+
+// ---- the fixture: four namespaces with what each card needs, written from the contract's types (QuotaRow).
+const BASE = SAMPLES.operations.quotas_quotas.response.body.items[0];
+const TIERS = SAMPLES.operations.tiers_tiers.response.body;
+const hashOf = (env, tier) => TIERS.environments.dev.tiers.find((t) => t.name === tier)?.hash ?? null;
+const REASON = SAMPLES.operations.capacity_namespace_analysis.response.body.headline.reason;
+const row = (name, { env = "dev", tier = "small", verdict = "right-sized", resources = ["cpu"], openRequest = null, outdated = false, team = "payments", cpu = ["4", "8"], memory = ["6Gi", "16Gi"] } = {}) => ({
+  ...BASE, name, clusterId: "CRC", env, tier, team, cpu, memory, pods: ["10", "50"], openRequest, verdict, verdictKind: KIND_OF[verdict], verdictResources: resources,
+  verdictReason: verdict === "requests-oversized" ? REASON : `${name}: ${verdict}`, verdictDay: "2026-12-04", tierHash: outdated ? "0ld0ld0ld0ld" : hashOf(env, tier), tierOutdated: outdated, used: 0.5
+});
+const PAY = row("payments-dev", { verdict: "requests-oversized", resources: ["cpu", "memory"], outdated: true });
+const LEDGER = row("ledger-dev", { tier: "custom", verdict: "quota-tight", resources: ["memory"], cpu: ["15", "16"], memory: ["30Gi", "32Gi"] });
+const AUDIT = row("audit-dev", { verdict: "idle", outdated: true });
+const HELD = row("held-dev", { verdict: "quota-oversized", openRequest: "req-20261204-0021" });
+const QUOTAS = [AUDIT, HELD, LEDGER, PAY];
+// rnd offers the same tiers as dev here, with its own hashes, so the catalog has two environments to show.
+const TWO_ENVS = { ...TIERS, environments: { ...TIERS.environments, rnd: { ...TIERS.environments.dev, tiers: TIERS.environments.dev.tiers.map((t) => ({ ...t, hash: `r${t.hash.slice(1)}` })) } } };
+
+/** A new browser profile and a stand-in reset to the fixture. */
+async function fresh({ user = "requester", width = 1440, quotas = QUOTAS, tiers = TWO_ENVS, capacity = capacityFleet() } = {}) {
+  issuer.state.user = user && USERS[user];
+  issuer.state.sessions = true;
+  issuer.state.lifetime = 300;
+  Object.assign(api.state, { mode: "ok", items: SAMPLES.operations.requests_list_requests.response.body.items, delayMs: 0, hold: null, seen: [], answers: [], lose: new Set(), keys: new Map(), created: 0,
+    clusters: SAMPLES.operations.core_clusters.response.body.items, namespaces: [], tiers, plan: SAMPLES.operations["namespaces_create_namespace:dryRun"].response.body, quotas, etags: new Map(),
+    kpi: SAMPLES.operations.admin_kpi.response.body, expirations: [], never: false, metadataKeys: REFERENCE_KEYS, protection: new Map(), policies: policyFleet(), rejections: rejectionsFrom(3), capacity,
+    notModified: 0, usage: undefined, placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set(), decided: [],
+    serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok", tokenCapSeconds: null,
+    round: quotasRoundState() });
+  issuer.state.seen.length = 0;
+  expectedStatus = [];
+  const context = await browser.newContext({ viewport: { width, height: 1000 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  const errors = [];
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const status = /status of (\d{3})/.exec(m.text())?.[1];
+    if (!status || !expectedStatus.includes(Number(status))) errors.push(`${m.text()} (${m.location().url})`);
+  });
+  page.on("pageerror", (e) => errors.push(e.message));
+  return { context, page, errors };
+}
+
+const CHECK_TIMEOUT_MS = 90_000;
+const done = [];
+async function check(name, run) {
+  if (process.env.CHECK && !process.env.CHECK.split(",").some((prefix) => name.startsWith(prefix))) return;
+  let timer;
+  const started = performance.now();
+  const late = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`"${name}" did not end in ${CHECK_TIMEOUT_MS / 1000} s`)), CHECK_TIMEOUT_MS); });
+  try {
+    await Promise.race([run(), late]);
+  } catch (error) {
+    console.error(`not ok - ${name}`);
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+  done.push(name);
+  console.log(`ok - ${name} (${((performance.now() - started) / 1000).toFixed(1)} s of ${CHECK_TIMEOUT_MS / 1000} s)`);
+}
+
+const panel = (page) => page.getByRole("tabpanel");
+const card = (page, id) => page.locator(`#${id}`);
+const seen = (pred) => api.state.seen.filter(pred);
+const nsPath = (r, sub) => `/api/v1/clusters/${r.clusterId}/namespaces/${r.name}/${sub}`;
+/** A table's rows, cell by cell, as the page shows them. */
+const cellsOf = (page, label) => page.locator(`table[aria-label="${label}"] tbody tr`).evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim())));
+const toneOf = (locator) => locator.evaluate((el) => ["success", "warning", "danger", "info"].find((t) => el.classList.contains(`pf-m-${t}`)) ?? "grey");
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const today = () => new Date().toISOString().slice(0, 10);
+const plusDays = (n) => new Date(Date.parse(today()) + n * 864e5).toISOString().slice(0, 10);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayName = (iso) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
+
+/** The Quotas tab with one namespace's detail shown, and its round's cards loaded. */
+async function quotas(page, r = PAY) {
+  await page.goto(`${portal.page}#quotas?ns=${r.clusterId}/${r.name}`);
+  await page.locator("[role=tablist]").waitFor();
+  await card(page, "nx-drift").waitFor();
+}
+async function capacity(page) {
+  await page.goto(`${portal.page}#capacity`);
+  await page.locator("[role=tablist]").waitFor();
+  await card(page, "cx-history").waitFor();
+}
+
+try {
+  // ------------------------------------------------------------------ Drift from Git (#15, #948)
+  await check("Q-D drift: GET .../drift once, its differences and drifted keys cell by cell, the state's pill, words and foot; pending while a request holds the namespace; 503 is an error with Try again", async () => {
+    const { context, page, errors } = await fresh();
+    const drift = SAMPLES.operations.sync_namespace_drift.response.body;
+    api.state.round.drift.set("CRC/payments-dev", (base) => ({ ...base, driftedKeys: [{ key: "cmapi.net/cost-center", kind: "label", git: "cc-2201", live: "cc-2290" }] }));
+    await quotas(page);
+    const c = card(page, "nx-drift");
+    await c.locator("table").waitFor();
+    assert.deepEqual(await cellsOf(page, "Differences from Git"), [
+      ...drift.differences.map((d) => [d.object, d.field || "—", d.git ?? "—", d.live ?? "—"]), ["label cmapi.net/cost-center", "metadata", "cc-2201", "cc-2290"]], "#948: the Role and RoleBinding Git does not hold, then the drifted key");
+    assert.equal(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), "drift");
+    assert.equal(await toneOf(c.locator(".pf-v6-c-card__header .pf-v6-c-label")), "warning");
+    const text = await c.innerText();
+    assert.match(text, /Drift from Git · payments-dev/);
+    assert.match(text, /The cluster differs from Git\. Argo CD's self-heal, or the next request on the namespace, puts Git's values back\./);
+    assert.match(text, new RegExp(`GET /api/v1/clusters/CRC/namespaces/payments-dev/drift \\(objects:read\\): cmapi's own read of the cluster beside Git, compared on ${drift.compared.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}, at Git's default branch @ ${drift.gitCommit.slice(0, 7)}\\.`));
+    assert.equal(seen((x) => x.path === nsPath(PAY, "drift")).length, 1, "one read");
+    // In sync: no table.
+    api.state.round.drift.set("CRC/audit-dev", (base) => ({ ...base, state: "in-sync", differences: [], driftedKeys: [] }));
+    await quotas(page, AUDIT);
+    await c.getByText("Every field cmapi manages matches Git.").waitFor();
+    assert.equal(await c.locator("table").count(), 0);
+    assert.equal(await toneOf(c.locator(".pf-v6-c-card__header .pf-v6-c-label")), "success");
+    // A request holds the namespace: pending, with its words.
+    await quotas(page, HELD);
+    await c.getByText("req-20261204-0021 holds held-dev: the cluster may differ from Git until it is synced.").waitFor();
+    assert.equal(await toneOf(c.locator(".pf-v6-c-card__header .pf-v6-c-label")), "info");
+    // The cluster does not answer: an error, never an empty in-sync card; Try again reads it again.
+    expectedStatus = [503];
+    api.state.answers.push({ route: `GET ${nsPath(PAY, "drift")}`, status: 503, body: { type: "https://cmapi.ephico2real.com/problems/cluster-unreachable", title: "cluster-unreachable", status: 503, code: "cluster-unreachable", detail: "Cannot read payments-dev on CRC: connection refused" } });
+    await quotas(page);
+    await c.getByText("The drift did not load.").waitFor();
+    assert.match(await c.innerText(), /Cannot read payments-dev on CRC: connection refused/);
+    await c.getByRole("button", { name: "Try again" }).click();
+    await c.locator("table").waitFor();
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-P each card shows to a person with its read's permission in the namespace's environment: a requester limited to rnd has none of them on a dev namespace, and makes none of their calls", async () => {
+    const { context, page, errors } = await fresh({ user: "rndRequester" });
+    await page.goto(`${portal.page}#quotas?ns=CRC/payments-dev`);
+    await page.locator("[role=tablist]").waitFor();
+    await card(page, "tier-card").waitFor();
+    await page.waitForTimeout(400);
+    for (const id of ["nx-drift", "nx-analysis", "nx-limits", "nx-meta", "nx-roles"]) assert.equal(await card(page, id).count(), 0, `${id}: no card without its read in dev`);
+    assert.deepEqual(seen((x) => /\/namespaces\/payments-dev\/(drift|roles|rolebindings|usage|analysis|limitrange|metadata)$/.test(x.path)), [], "and no call");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // ------------------------------------------------------------------ Usage and analysis, the recommendation (#27, #29)
+  const rec = (r = PAY) => api.state.round.recs.get(`${r.clusterId}/${r.name}`);
+  await check("Q-A usage and analysis: the headline's pill, its reason, the 14-day figures cell by cell in cores and Gi, the sweep's day; the recommendation's rows in the mockup's words, with Apply and Dismiss", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    const c = card(page, "nx-analysis");
+    await c.locator("table").waitFor();
+    const u = SAMPLES.operations.capacity_namespace_usage.response.body;
+    const f = (n) => String(Math.round(n * 10) / 10);
+    assert.deepEqual(await cellsOf(page, "Usage over 14 days"), [
+      ["cpu (cores)", f(u.cpu.now / 1000), f(u.cpu.mean / 1000), f(u.cpu.p95 / 1000), f(u.cpu.peak / 1000), "4", "8"],
+      ["memory (Gi)", f(u.memory.now / 2 ** 30), f(u.memory.mean / 2 ** 30), f(u.memory.p95 / 2 ** 30), f(u.memory.peak / 2 ** 30), "6", "16"]], "now, mean, p95 and peak from Thanos; requested and quota from the watch");
+    const head = c.locator(".pf-v6-c-card__header .pf-v6-c-label");
+    assert.equal(await head.innerText(), "waste · requests-oversized");
+    assert.equal(await toneOf(head), "warning");
+    const text = await c.innerText();
+    assert.ok(text.includes(REASON), "the headline's reason");
+    assert.match(text, /Sweep of Dec 4 · complete · coverage 1 of 14 days · not measured: workloads, no-quota, requests-undersized, cpu-throttled, memory-limit-risk, zone-skew\. GET …\/namespaces\/payments-dev\/usage\?window=14d and …\/analysis \(capacity:read\)\./);
+    // The recommendation of GET .../analysis, in the mockup's rows.
+    const r = rec();
+    assert.match(r.id, UUID);
+    assert.match(text, new RegExp(`Recommendation ${r.id}`));
+    const kv = await c.locator(".pf-v6-c-description-list__group").evaluateAll((gs) => gs.map((g) => g.innerText.replace(/\s+/g, " ").trim()));
+    assert.deepEqual(kv, ["Direction decrease", "Proposed custom: 15 cores · 32 Gi · 220 pods", "Current 30 cores · 64 Gi · 220 pods (tier small)", "Frees 15 cores and 32 Gi of quota on CRC",
+      `Why ${r.evidence.verdicts.map((v) => v.reason).join(" ")}`, `Method ${r.evidence.method}`, `Expires ${dayName(r.expiresOn)}, if not acted on`]);
+    assert.ok(await c.getByRole("button", { name: "Apply", exact: true }).isEnabled());
+    assert.ok(await c.getByRole("button", { name: "Dismiss", exact: true }).isEnabled());
+    assert.match(text, /POST …\/recommendations\/\{rid\}:apply \(quotas:write\): \?dryRun=true for its plan, then the request with If-Match and an Idempotency-Key\. POST …\/recommendations\/\{rid\}:dismiss \(quotas:write\) with a reason and an end date; it has no dry run\./);
+    assert.equal(await page.getByText("Use this size").count(), 0, "decision 24, answer 2: the card replaces Use this size");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-A2 Apply and Dismiss follow /me: a viewer keeps each button aria-disabled with the API's answer in words; a held namespace keeps Apply off and Dismiss on; a closed recommendation says why", async () => {
+    {
+      const { context, page, errors } = await fresh({ user: "viewer" });
+      await quotas(page);
+      const c = card(page, "nx-analysis");
+      await c.getByRole("button", { name: "Apply", exact: true }).waitFor();
+      for (const [name, id, why] of [["Apply", "nx-apply-why", "Apply needs quotas:write in dev. The API answers 404 cluster-not-found."], ["Dismiss", "nx-dismiss-why", "Dismiss needs quotas:write in dev. The API answers 404 cluster-not-found."]]) {
+        const b = c.getByRole("button", { name, exact: true });
+        assert.equal(await b.getAttribute("aria-disabled"), "true", name);
+        assert.equal(await b.getAttribute("aria-describedby"), id);
+        assert.equal(await page.locator(`#${id}`).innerText(), why);
+        await b.click({ force: true });
+      }
+      assert.equal(await page.locator("#nx-rec-panel").count(), 0, "an off button opens nothing");
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await fresh();
+      await quotas(page, HELD);
+      const c = card(page, "nx-analysis");
+      await c.getByRole("button", { name: "Apply", exact: true }).waitFor();
+      assert.equal(await c.getByRole("button", { name: "Apply", exact: true }).getAttribute("aria-disabled"), "true");
+      assert.equal(await page.locator("#nx-apply-why").innerText(), 'A request holds held-dev: the API answers 409 change-pending: "req-20261204-0021 holds held-dev". Wait for it to end, or cancel it.');
+      assert.ok(await c.getByRole("button", { name: "Dismiss", exact: true }).isEnabled(), "a dismissal opens no request, so it stays");
+      // Dismissed elsewhere: no Apply, no Dismiss, and the callout says until when and why.
+      Object.assign(rec(HELD), { state: "dismissed", dismissedUntil: "2027-01-03", dismissedReason: "Month-end batch needs the headroom" });
+      await page.reload();
+      await c.getByText("Not open any more").waitFor();
+      assert.match(await c.innerText(), /Dismissed until Jan 3: Month-end batch needs the headroom\./);
+      assert.equal(await c.getByRole("button", { name: /^(Apply|Dismiss)$/ }).count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("Q-AP Apply: its confirmation in the card, the dry run with If-Match and no key, Apply recommendation off until a check passes, one POST with the key and the checked etag, the 202 in a live region that takes the focus, and Open at current step", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    const c = card(page, "nx-analysis");
+    await c.getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "nx-rec-why", "the focus moves into the confirmation");
+    const r = rec(), etag = api.state.etags.get("CRC/payments-dev");
+    assert.match(await p.innerText(), new RegExp(`Apply recommendation ${r.id} to payments-dev\\?`));
+    assert.match(await p.innerText(), new RegExp(`POST …/namespaces/payments-dev/recommendations/${r.id}:apply · If-Match "${etag}" · Idempotency-Key`));
+    assert.match(await p.innerText(), /requests\.cpu 30 → 15 · requests\.memory 64Gi → 32Gi · tier custom/);
+    const confirm = p.getByRole("button", { name: "Apply recommendation" });
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+    assert.equal(await page.locator("#nx-rec-status").innerText(), "Press Check (dry run) first: Apply recommendation stays off until a check passes.");
+    // The live region is in the panel before any message (ARIA22).
+    assert.equal(await p.locator("[role=status].cp-live").count(), 2);
+    const posts = () => seen((x) => x.method === "POST" && x.path === `${nsPath(PAY, "recommendations")}/${r.id}:apply`);
+    await confirm.click({ force: true });
+    assert.equal(posts().length, 0, "no send before a check");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    assert.deepEqual(posts().map((x) => [x.query, x.key, x.ifMatch]), [[{ dryRun: "true" }, null, `"${etag}"`]], "the dry run: If-Match quoted, no Idempotency-Key");
+    const checks = await p.locator(".pf-v6-c-list li").allInnerTexts();
+    assert.deepEqual(checks.map((t) => t.replace(/\s+/g, " ").trim()), [`✓ If-Match matches the ETag ${etag}`, "✓ Capacity on CRC fits: a decrease frees quota", "✓ New quota vs 14-day peak cpu 30× · memory 21.3×", "✓ Approval dev-change: none needed"]);
+    assert.match(await p.innerText(), /No approval needed: dev-change needs none, and the request is approved at once\./);
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
+    // The justification is not read by the dry run: a change keeps the check, and goes with the send.
+    await page.locator("#nx-rec-why").fill("Agreed with the team");
+    assert.equal(await confirm.getAttribute("aria-disabled"), null, "a justification keeps the check");
+    await confirm.dblclick();
+    await p.getByText(/^202 Accepted · req-/).waitFor();
+    const sent = posts().filter((x) => x.query.dryRun !== "true");
+    assert.equal(sent.length, 1, "one write for a double click");
+    assert.match(sent[0].key, UUID);
+    assert.equal(sent[0].ifMatch, `"${etag}"`);
+    assert.deepEqual(sent[0].body, { justification: "Agreed with the team" });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "status", "the answer takes the focus");
+    assert.match(await p.innerText(), /Approved at once: the bot's pull request opens now\. The recommendation is applied, with this request's ID\./);
+    assert.equal(rec().state, "applied");
+    const requestId = rec().requestId;
+    await p.getByRole("button", { name: "Open at current step" }).click();
+    await page.waitForURL((u) => u.hash === `#workflow?request=${requestId}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-AR Apply's refusals: a 412 of the dry run reads the namespace again and plans on its new etag, the stale etag sent once; a 409 recommendation-not-open at the send says so with nothing opened", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [409, 412];
+    await quotas(page);
+    const c = card(page, "nx-analysis");
+    await c.getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel");
+    const r = rec(), stale = api.state.etags.get("CRC/payments-dev");
+    api.state.etags.set("CRC/payments-dev", "f00dfeedf00dfeed");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    const dry = seen((x) => x.path.endsWith(`${r.id}:apply`) && x.query.dryRun === "true").map((x) => x.ifMatch);
+    assert.deepEqual(dry, [`"${stale}"`, '"f00dfeedf00dfeed"'], "the stale etag once, then the new one");
+    assert.match(await page.locator("#nx-rec-status").innerText(), /^The namespace changed in Git: it was read again, and checked again on its new ETag\./);
+    // Someone dismissed it meanwhile: the send is refused by its state.
+    rec().state = "dismissed";
+    await p.getByRole("button", { name: "Apply recommendation" }).click();
+    await p.getByText("409 recommendation-not-open · not sent").waitFor();
+    assert.match(await p.innerText(), new RegExp(`Recommendation ${r.id} is dismissed, not open\\. Nothing was opened; read the namespace again\\. No request was stored and nothing was written to Git\\.`));
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-X Dismiss: no dry run; the page's own checks send nothing; one POST with the reason and the date and no key; the 200 in the mockup's words; the focus back to Dismiss on Keep it open", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    const c = card(page, "nx-analysis");
+    await c.getByRole("button", { name: "Dismiss", exact: true }).click();
+    const p = page.locator("#nx-rec-panel");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "nx-rec-reason");
+    assert.equal(await p.getByRole("button", { name: "Check (dry run)" }).count(), 0, "a dismissal has no dry run");
+    const until = page.locator("#nx-rec-until");
+    assert.deepEqual([await until.getAttribute("min"), await until.getAttribute("max")], [plusDays(1), plusDays(180)]);
+    assert.equal(await page.locator("#nx-rec-until-hint").innerText(), `After today, at most 180 days away (${dayName(plusDays(180))}).`);
+    const confirm = p.getByRole("button", { name: "Dismiss recommendation" });
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+    assert.equal(await page.locator("#nx-rec-status").innerText(), "Before Dismiss recommendation: Reason: say why the team keeps this size. Dismissed until: a date after today, at most 180 days away.");
+    await confirm.click({ force: true });
+    await p.getByText("Not sent. Fix these:").waitFor();
+    const posts = () => seen((x) => x.method === "POST" && x.path.endsWith(":dismiss"));
+    assert.equal(posts().length, 0);
+    assert.equal(await page.locator("#nx-rec-reason").getAttribute("aria-invalid"), "true");
+    await page.locator("#nx-rec-reason").fill("Month-end batch needs the headroom");
+    await until.fill(plusDays(30));
+    await confirm.click();
+    await p.getByText(new RegExp(`^200 OK · ${rec().id} · dismissed until ${dayName(plusDays(30))}$`)).waitFor();
+    assert.deepEqual(posts().map((x) => [x.key, x.ifMatch, x.body]), [[null, null, { reason: "Month-end batch needs the headroom", until: plusDays(30) }]]);
+    assert.match(await p.innerText(), /The daily sweep makes no recommendation for payments-dev until then\./);
+    await p.getByRole("button", { name: "Close" }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.closest("#nx-analysis") !== null), true, "the focus stays in the card when Dismiss is gone");
+    // Keep it open gives the focus back to Dismiss.
+    await quotas(page, AUDIT);
+    await card(page, "nx-analysis").getByRole("button", { name: "Dismiss", exact: true }).click();
+    await page.locator("#nx-rec-panel").getByRole("button", { name: "Keep it open" }).click();
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Dismiss");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // ------------------------------------------------------------------ Container limits (#22)
+  await check("Q-L container limits: the tier's, Git's and the cluster's values cell by cell, the note; a named tier's dry run is refused with limits-with-named-tier and nothing is sent", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [422];
+    await quotas(page);
+    const c = card(page, "nx-limits");
+    await c.locator("table").waitFor();
+    const lr = TIERS.environments.dev.tiers.find((t) => t.name === "small").limitRange.container;
+    assert.deepEqual(await cellsOf(page, "Container limits"), ["default", "defaultRequest", "max"].flatMap((part) => ["cpu", "memory"].map((res) =>
+      [`limitRange.container.${part}.${res}`, lr[part][res], lr[part][res], lr[part][res]])));
+    assert.match(await c.innerText(), /Tier small: the namespace keeps its tier's LimitRange\. custom: false · no overrides · storage limits off/);
+    assert.equal(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), "tier small");
+    await c.getByRole("button", { name: "Change some limits" }).click();
+    const p = page.locator("#nx-lim-panel");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "nx-lim-cpu");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check did not run. Fix these:").waitFor();
+    assert.match(await p.innerText(), /Enter at least one value\./);
+    await page.locator("#nx-lim-cpu").fill("4 cores");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("max.cpu: '4 cores' is not a CPU quantity.").waitFor();
+    const calls = () => seen((x) => x.path === nsPath(PAY, "limitrange") && x.method !== "GET");
+    assert.equal(calls().length, 0, "the page's own checks send nothing");
+    await page.locator("#nx-lim-cpu").fill("4");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check failed: 422 policy-violation · nothing written").waitFor();
+    assert.match(await p.innerText(), /No request was stored and nothing was written to Git\. Tier small fixes its container limits: limits-with-named-tier\./);
+    assert.deepEqual(calls().map((x) => [x.method, x.query, x.body]), [["PATCH", { dryRun: "true" }, { limitRange: { container: { max: { cpu: "4" } } } }]]);
+    assert.equal(await p.getByRole("button", { name: "Change limits" }).getAttribute("aria-disabled"), "true");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-LW limits on the custom tier: PATCH's plan beyond the tier with its approval, one write with the key and If-Match; PUT of an empty form sends the empty set; 409 change-pending at the send; a viewer's button is off", async () => {
+    {
+      const { context, page, errors } = await fresh();
+      expectedStatus = [409];
+      await quotas(page, LEDGER);
+      const c = card(page, "nx-limits");
+      await c.locator("table").waitFor();
+      assert.match(await c.innerText(), /Tier custom: the namespace takes values of its own, each beyond the tier with its approval\. custom: true/);
+      await c.getByRole("button", { name: "Change some limits" }).click();
+      const p = page.locator("#nx-lim-panel");
+      await page.locator("#nx-lim-cpu").fill("4");
+      await p.getByRole("button", { name: "Check (dry run)" }).click();
+      await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+      assert.match(await p.innerText(), /A value beyond the tier: \+1 approver-platform \(Value beyond the tier\)\./);
+      assert.match(await p.innerText(), /Beyond the tier limitRange\.container\.max\.cpu 4 above tier custom's 2/);
+      const etag = api.state.etags.get("CRC/ledger-dev");
+      await p.getByRole("button", { name: "Change limits" }).click();
+      await p.getByText(/^202 Accepted · req-\d{8}-5\d+ · pending_approval$/).waitFor();
+      const writes = seen((x) => x.path === nsPath(LEDGER, "limitrange") && x.method === "PATCH" && x.query.dryRun !== "true");
+      assert.equal(writes.length, 1);
+      assert.match(writes[0].key, UUID);
+      assert.equal(writes[0].ifMatch, `"${etag}"`);
+      assert.match(await p.innerText(), /The request is open; its pull request changes the namespace's LimitRanges once it is approved\./);
+      await p.getByRole("button", { name: "Close" }).click();
+      assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Change some limits", "the focus back to the button that opened it");
+      // PUT with every field empty: the empty set, which removes every override; the namespace is held now (409 at the send).
+      await page.reload();
+      await c.locator("table").waitFor();
+      await page.waitForTimeout(200);
+      api.state.quotas = api.state.quotas.map((q) => (q.name === "ledger-dev" ? { ...q, openRequest: null } : q));
+      await page.reload();
+      await c.getByRole("button", { name: "Set every limit" }).click();
+      await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click();
+      await page.locator("#nx-lim-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+      const put = seen((x) => x.path === nsPath(LEDGER, "limitrange") && x.method === "PUT");
+      assert.deepEqual(put.map((x) => x.body), [{ limitRange: {} }]);
+      api.state.quotas = api.state.quotas.map((q) => (q.name === "ledger-dev" ? { ...q, openRequest: "req-20261204-0099" } : q));
+      await page.locator("#nx-lim-panel").getByRole("button", { name: "Set limits" }).click();
+      await page.locator("#nx-lim-panel").getByText("409 change-pending · not sent").waitFor();
+      assert.match(await page.locator("#nx-lim-panel").innerText(), /req-20261204-0099 holds ledger-dev No request was stored/);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await fresh({ user: "viewer" });
+      await quotas(page, LEDGER);
+      const off = card(page, "nx-limits").getByRole("button", { name: "Change some limits" });
+      await off.waitFor();
+      assert.equal(await off.getAttribute("aria-disabled"), "true");
+      assert.equal(await page.locator("#nx-lim-why").innerText(), "Changing limits needs quotas:write in dev. The API answers 403 forbidden.");
+      assert.equal(await card(page, "nx-limits").getByRole("button", { name: "Set every limit" }).count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  // ------------------------------------------------------------------ Labels and annotations (#481), Roles (#15)
+  await check("Q-M labels and annotations: every key of GET .../metadata with its kind, owner, Git and live value; a key the cluster changed is marked drift; read only: no field and no button", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    const c = card(page, "nx-meta");
+    await c.locator("table").waitFor();
+    const rows = await cellsOf(page, "Labels and annotations");
+    const view = SAMPLES.operations.metadata_get_metadata.response.body;
+    const want = { "cmapi.net/team": ["label", "governed", "payments", "payments"], "cmapi.net/tier": ["label", "system", "small", "small"], "kubernetes.io/metadata.name": ["label", "unmanaged", "—", "payments-dev"],
+      "cmapi.net/team-dl": ["annotation", "governed", view.annotations["cmapi.net/team-dl"].git, view.annotations["cmapi.net/team-dl"].value] };
+    for (const [key, cells] of Object.entries(want)) assert.deepEqual(rows.find((r) => r[0] === key), [key, ...cells], key);
+    assert.equal(rows.length, Object.keys(view.annotations).length + Object.keys(view.labels).length + 1, "each key of the answer once");
+    assert.equal(await c.locator("input, textarea, button").count(), 0, "read only: the Namespaces tab changes them (decision 24, answer 3)");
+    assert.match(await c.innerText(), /GET …\/namespaces\/payments-dev\/metadata \(objects:read\): each key with who owns it\. The portal's Namespaces tab changes them\./);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-R Roles and RoleBindings: each Role with what its rules allow, each binding with its role, subjects, who made it and the API's findings, cell by cell", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    await card(page, "nx-roles").locator("table").first().waitFor();
+    assert.deepEqual(await cellsOf(page, "Roles"), [["reader-crc", "get, list pods"]]);
+    assert.deepEqual(await cellsOf(page, "Role bindings"), [
+      ["cmapi-issuer", "ClusterRole cmapi-issuer", "ServiceAccount cmapi-system/cmapi-issuer", "cmapi", "none"],
+      ["pay-admins-crc", "ClusterRole admin", "Group payments-admins, ServiceAccount payments-dev/deployer, User pdoe", "cmapi", "User pdoe is bound directly: the grant outlives the person's offboarding"]]);
+    assert.equal(await toneOf(card(page, "nx-roles").locator("table[aria-label='Role bindings'] .pf-v6-c-label")), "warning");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // ------------------------------------------------------------------ The tier catalog (#26)
+  await check("Q-T the tier catalog: the named tiers, the tier in each environment cell by cell, its namespaces and their states, the state chips' counts and filter; Re-render offered to an operator only", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    const c = card(page, "tier-card");
+    await c.locator("table[aria-label='Namespaces on the tier'] tbody tr").first().waitFor();
+    assert.deepEqual((await c.getByRole("group", { name: "Catalog tier" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()),
+      ["small 8 cores · 16Gi", "medium 16 cores · 32Gi", "large 32 cores · 64Gi"], "the named tiers of the catalog: not custom");
+    await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+    await c.locator("table[aria-label='Namespaces on the tier'] tbody tr").nth(2).waitFor();
+    const small = TIERS.environments.dev.tiers.find((t) => t.name === "small"), lr = small.limitRange.container;
+    const line = (env) => [env, "8 cores", "16Gi", "50", "200Gi", `${lr.default.cpu} / ${lr.default.memory}`, `${lr.defaultRequest.cpu} / ${lr.defaultRequest.memory}`, `${lr.max.cpu} / ${lr.max.memory}`];
+    assert.deepEqual(await cellsOf(page, "The tier in each environment"), [line("rnd"), line("dev")], "the instance's environments, in its order");
+    assert.deepEqual(await cellsOf(page, "Namespaces on the tier"), [["audit-dev", "CRC", "dev", "payments", "outdated"], ["held-dev", "CRC", "dev", "payments", "current"], ["payments-dev", "CRC", "dev", "payments", "outdated"]]);
+    const chips = async () => (await c.getByRole("group", { name: "Its namespaces" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+    assert.deepEqual(await chips(), ["All 3", "Outdated 2", "Current 1"]);
+    assert.match(await c.innerText(), /GET \/api\/v1\/tiers\/small · GET \/api\/v1\/tiers\/small\/namespaces\?limit=10 \(objects:read\)\./);
+    await c.getByRole("group", { name: "Its namespaces" }).getByRole("button", { name: /^Outdated/ }).click();
+    await c.getByText(/tiers\/small\/namespaces\?state=outdated&limit=10/).waitFor();
+    assert.deepEqual((await cellsOf(page, "Namespaces on the tier")).map((r) => r[0]), ["audit-dev", "payments-dev"]);
+    assert.deepEqual(await chips(), ["All 3", "Outdated 2", "Current 1"], "the chips keep their counts");
+    assert.deepEqual(seen((x) => x.path === "/api/v1/tiers/small/namespaces").map((x) => x.query).at(-1), { limit: "10", state: "outdated" }, "the API filters");
+    // A requester may not start an operation: the button stays, off, with the API's answer.
+    const off = c.getByRole("button", { name: "Re-render outdated" });
+    assert.equal(await off.getAttribute("aria-disabled"), "true");
+    assert.equal(await page.locator("#tr-run-why").innerText(), "Re-rendering needs operations:run in rnd, dev. The API answers 403 forbidden.");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("Q-TR Re-render outdated: the operator's button names the count; its confirmation's call and body; one POST /api/v1/operations with the key; the 202; a 503 of the engine is Not sent, and the same start sent again keeps its key", async () => {
+    const { context, page, errors } = await fresh({ user: "operator" });
+    expectedStatus = [503];
+    await quotas(page);
+    const c = card(page, "tier-card");
+    await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+    await c.getByRole("button", { name: "Re-render 2 outdated" }).click();
+    const p = page.locator("#tr-run-panel");
+    assert.equal(await page.evaluate(() => document.activeElement?.id), "tr-run-panel");
+    assert.match(await p.innerText(), /Re-render the 2 outdated namespaces of tier small\?/);
+    assert.match(await p.innerText(), /\{"template":"tiers-rerender","parameters":\{"tier":"small","environments":\["rnd","dev"\]\}\}/);
+    api.state.round.engine = "down";
+    await p.getByRole("button", { name: "Start the operation" }).click();
+    await p.getByText("Not sent").waitFor();
+    assert.match(await p.innerText(), /The operations engine of this instance is unreachable Nothing was started\. Requests are not affected\./);
+    api.state.round.engine = "up";
+    await p.getByRole("button", { name: "Start the operation" }).click();
+    await p.getByText(/^202 Accepted · op-\d{8}-[0-9a-f]{8} · Running$/).waitFor();
+    const posts = seen((x) => x.method === "POST" && x.path === "/api/v1/operations");
+    assert.equal(posts.length, 2);
+    assert.match(posts[0].key, UUID);
+    assert.equal(posts[1].key, posts[0].key, "the same start keeps its key");
+    assert.deepEqual(posts[1].body, { template: "tiers-rerender", parameters: { tier: "small", environments: ["rnd", "dev"] } });
+    assert.match(await p.innerText(), /Its progress is on the Admin tab, under Operations\./);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // ------------------------------------------------------------------ The Capacity tab (#27, #29)
+  await check("C-H the commitment of the last 7 days by environment, a day with no snapshot as —; the forecast: insufficient history with no guess, and a trend with past warn", async () => {
+    const { context, page, errors } = await fresh();
+    await capacity(page);
+    const c = card(page, "cx-history");
+    await c.locator("table[aria-label='Forecast'] tbody tr").first().waitFor();
+    const days = [6, 5, 4, 3, 2, 1, 0].map((d) => plusDays(-d));
+    assert.deepEqual(await page.locator("table[aria-label='CPU commitment by day'] thead th").allInnerTexts(), ["Environment", ...days.slice(0, 6).map(dayName), "Today"]);
+    assert.deepEqual(await cellsOf(page, "CPU commitment by day"), [["dev", "30%", "31%", "32%", "33%", "34%", "35%", "36%"], ["rnd", "55%", "56%", "—", "57%", "58%", "59%", "60%"]]);
+    assert.deepEqual(await cellsOf(page, "Forecast"), [["dev", "insufficient-history", "1 days", "—", "—", "—", "—"], ["rnd", "ok", "44 days", "64% · +0.21 pt a day", "100 days", "148 days", "90% · past warn"]]);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("C-S Check a size: the cluster and tier chips, one POST /api/v1/capacity:check with them, the answer in the mockup's words in a live region that takes the focus; a new choice clears it", async () => {
+    const { context, page, errors } = await fresh();
+    await capacity(page);
+    const c = card(page, "cx-check");
+    await c.getByRole("group", { name: "Cluster to check" }).getByRole("button", { name: "CRC", exact: true }).click();
+    await c.getByRole("group", { name: "Size" }).getByRole("button", { name: /^medium/ }).click();
+    assert.match(await c.innerText(), /POST \/api\/v1\/capacity:check · \{"clusterId":"CRC","tier":"medium"\} \(capacity:read\)\. It changes nothing, so it needs no confirmation\./);
+    await c.getByRole("button", { name: "Check", exact: true }).click();
+    await c.getByText("200 OK · fits").waitFor();
+    assert.deepEqual(seen((x) => x.path === "/api/v1/capacity:check").map((x) => x.body), [{ clusterId: "CRC", tier: "medium" }]);
+    const crc = api.state.capacity.clusters.find((x) => x.clusterId === "CRC");
+    const pct = (x) => `${Math.round(x * 100)}%`;
+    const a = SAMPLES.operations.capacity_capacity_check.response.body;
+    assert.match(await c.innerText(), new RegExp(`Tier medium on CRC: CPU ${pct(crc.cpu.commitment)} → ${pct(a.commitment.cpu)}, memory ${pct(crc.memory.commitment)} → ${pct(a.commitment.memory)} committed; bound by cpu\\. Advisory: nothing is held\\.`));
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("role")), "status");
+    await c.getByRole("group", { name: "Size" }).getByRole("button", { name: /^small/ }).click();
+    assert.equal(await c.getByText("200 OK · fits").count(), 0, "a new choice is a new question");
+    api.state.round.check = () => ({ status: "unknown", commitment: null, bindingResource: null, fresh: false, reason: "no fresh complete snapshot of CRC" });
+    await c.getByRole("button", { name: "Check", exact: true }).click();
+    await c.getByText("200 OK · unknown").waitFor();
+    assert.match(await c.innerText(), /CRC has no fresh complete snapshot \(no fresh complete snapshot of CRC\): the check cannot say it fits\./);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("C-R stored reports: a requester sees which permission is missing and makes no call; an operator the placement backtests cell by cell, and the rebalance reports' empty state", async () => {
+    {
+      const { context, page, errors } = await fresh();
+      await capacity(page);
+      const c = card(page, "cx-reports");
+      await c.getByText("Not shown: reports:read is not granted").waitFor();
+      assert.match(await c.innerText(), /The stored reports need reports:read, which ola's roles do not grant \(cmapi-requester\)\. cmapi-operator and cmapi-admin hold it: ask the platform team\./);
+      assert.equal(seen((x) => x.path === "/api/v1/capacity/reports").length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await fresh({ user: "operator" });
+      await capacity(page);
+      const c = card(page, "cx-reports");
+      await c.locator("table").waitFor();
+      const r = SAMPLES.operations.capacity_capacity_reports.response.body.items[0];
+      assert.deepEqual(await cellsOf(page, "Placement backtests"), [[`${r.periodStart} → ${r.periodEnd}`, "1", "0", "0", "1", "not known yet"]]);
+      await c.getByRole("group", { name: "Report kind" }).getByRole("button", { name: "Rebalance reports" }).click();
+      await c.getByText("No rebalance report is stored for the nonprod instance yet. The weekly rebalance run writes one.").waitFor();
+      assert.deepEqual(seen((x) => x.path === "/api/v1/capacity/reports").map((x) => x.query.kind), ["placement-backtest", "rebalance"]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  await check("C-A usage analysis by cluster: the verdict chips count each kind (the answer with no kind), the rows of one kind cell by cell, Open in Quotas; Run sweep now off for a requester, queued then already queued for an operator", async () => {
+    {
+      const { context, page, errors } = await fresh();
+      await capacity(page);
+      const c = card(page, "cx-analysis");
+      await c.getByRole("group", { name: "Cluster to analyse" }).getByRole("button", { name: "CRC", exact: true }).click();
+      const chips = async () => (await c.getByRole("group", { name: "Verdict" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+      await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste 3/ }).waitFor();
+      assert.deepEqual(await chips(), ["risk 1", "waste 3", "info 0", "ok 0"], "each kind's count, beside the rows of one");
+      assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["ledger-dev", "payments", "quota-tight · memory", "risk", "—", "Open in Quotas"]]);
+      await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste/ }).click();
+      await c.getByText(/analysis\/namespaces\?kind=waste&limit=10/).waitFor();
+      assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["audit-dev", "payments", "idle · cpu", "waste", ridOf("CRC", "audit-dev"), "Open in Quotas"],
+        ["held-dev", "payments", "quota-oversized · cpu", "waste", ridOf("CRC", "held-dev"), "Open in Quotas"], ["payments-dev", "payments", "requests-oversized", "waste", ridOf("CRC", "payments-dev"), "Open in Quotas"]]);
+      assert.match(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), /^3 open recommendations on CRC$/);
+      assert.match(await c.innerText(), /GET \/api\/v1\/clusters\/CRC\/analysis\/namespaces\?kind=waste&limit=10 · GET …\/analysis\/recommendations\?state=open \(capacity:read\)\. POST …\/analysis\/sweeps:run \(operations:run\) runs the day's sweep now\. 1–3 of 3\./);
+      const off = c.getByRole("button", { name: "Run sweep now" });
+      assert.equal(await off.getAttribute("aria-disabled"), "true");
+      assert.equal(await page.locator("#cx-sweep-why").innerText(), "Run sweep now needs operations:run in dev. The API answers 404 cluster-not-found.");
+      await c.getByRole("button", { name: "Open payments-dev in Quotas" }).click();
+      await page.waitForURL((u) => u.hash === "#quotas?ns=CRC%2Fpayments-dev" || u.hash === "#quotas?ns=CRC/payments-dev");
+      await card(page, "nx-drift").waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      const { context, page, errors } = await fresh({ user: "operator" });
+      await capacity(page);
+      const c = card(page, "cx-analysis");
+      await c.getByRole("group", { name: "Cluster to analyse" }).getByRole("button", { name: "CRC", exact: true }).click();
+      await c.getByRole("button", { name: "Run sweep now" }).click();
+      const p = page.locator("#cx-sweep-panel");
+      assert.match(await p.innerText(), /Run CRC's usage sweep now\?/);
+      await p.getByRole("button", { name: "Run sweep now" }).click();
+      await p.getByText("202 Accepted · queued").waitFor();
+      await p.getByRole("button", { name: "Close" }).click();
+      await c.getByRole("button", { name: "Run sweep now" }).click();
+      await page.locator("#cx-sweep-panel").getByRole("button", { name: "Run sweep now" }).click();
+      await page.locator("#cx-sweep-panel").getByText("202 Accepted · already queued").waitFor();
+      assert.deepEqual(seen((x) => x.method === "POST" && x.path.endsWith("/analysis/sweeps:run")).map((x) => [x.path, x.key]), [["/api/v1/clusters/CRC/analysis/sweeps:run", null], ["/api/v1/clusters/CRC/analysis/sweeps:run", null]]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+  });
+
+  // ------------------------------------------------------------------ The mockup's words, both ways (#879's rule for built regions)
+  await check("Q-6 the round's cards say what the mockup's regions say, and add only what MOCKUP-CONTRACT.md lists", async () => {
+    const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
+    const region = (from, to) => mockup.slice(mockup.indexOf(from), mockup.indexOf(to) + to.length);
+    const textsOf = (block) => [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
+    const QUOTAS_ROUND = region('<div class="card" data-component="row-list" data-dataset="drift">', "renders it again through ordinary requests.</p>");
+    const CAPACITY_ROUND = region('<div class="card" data-component="row-list" data-dataset="fleetHistory">', "runs the day's sweep now. {{cx.an.range}}.</p>");
+    // The mockup's strings that the page does not show, with why (MOCKUP-CONTRACT.md, "Where the round's cards differ").
+    const MOCKUP_ONLY = ["at main @", "Mockup only: show a custom namespace's plan"];
+    const shown = [];
+    const take = async (page, ids) => shown.push(...await page.evaluate((sel) => [...document.querySelectorAll(sel)].flatMap((el) => {
+      const out = [];
+      const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) out.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
+      return out;
+    }), ids));
+    const { context, page, errors } = await fresh({ user: "operator" });
+    await quotas(page);
+    await card(page, "nx-roles").locator("table").first().waitFor();
+    await card(page, "nx-limits").locator("table").waitFor();
+    await card(page, "nx-analysis").locator("table").waitFor();
+    await card(page, "tier-card").locator("table[aria-label='Namespaces on the tier'] tbody tr").first().waitFor();
+    const QUOTA_IDS = "#nx-drift, #nx-analysis, #nx-limits, #nx-meta, #nx-roles, #tier-card";
+    await take(page, QUOTA_IDS);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    await page.locator("#nx-rec-panel").getByRole("button", { name: "Check (dry run)" }).click();
+    await page.locator("#nx-rec-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    await take(page, QUOTA_IDS);
+    await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
+    await take(page, QUOTA_IDS);
+    await page.locator("#tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click();
+    await take(page, QUOTA_IDS);
+    await capacity(page);
+    await card(page, "cx-reports").locator("table").waitFor();
+    await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
+    await card(page, "cx-check").getByText(/^200 OK/).waitFor();
+    await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click();
+    await take(page, "#cx-history, #cx-check, #cx-reports, #cx-analysis");
+    await context.close();
+    const fromMockup = [...textsOf(QUOTAS_ROUND), ...textsOf(CAPACITY_ROUND)].filter((t) => !MOCKUP_ONLY.includes(t));
+    const squeeze = (t) => t.replace(/\s+/g, "");
+    const all = squeeze(shown.join(" "));
+    assert.deepEqual(fromMockup.filter((t) => !all.includes(squeeze(t))), [], "each string of the mockup's regions is on the page");
+    // What the page says that the mockup's template does not: the mockup's logic builds it (nsExtras(), tiersView(),
+    // capExtras()) with the API's values, or the contract lists it as the portal's own.
+    const KNOWN = [/^(Drift from Git|Usage and analysis|Container limits|Labels and annotations|Roles and role bindings) · [a-z-]+$/, /^[✓!✕]$/, /^—$/, /^\d+(\.\d+)?$/, /^\d+%$/,
+      /^[a-z.\/-]+$/, /^[A-Za-z]+ [A-Za-z]+-?[a-z]*$/, /^\{|^"|^\}|^\]|^\[|^HTTP /];
+    const reference = squeeze([QUOTAS_ROUND, CAPACITY_ROUND].join(" ").replace(/<[^>]+>/g, " "));
+    const added = [...new Set(shown)].filter((t) => !reference.includes(squeeze(t)) && !KNOWN.some((re) => re.test(t)));
+    console.log(`  ${fromMockup.length} strings of the mockup's regions found; ${added.length} strings of the API's values or the portal's words: ${JSON.stringify(added.slice(0, 80))}`);
+    assert.deepEqual(errors, []);
+  });
+
+  // ------------------------------------------------------------------ Layout and axe, at three widths and in both themes
+  const VIEWS = [
+    ["detail", async (page) => { await quotas(page); await card(page, "nx-roles").locator("table").first().waitFor(); await card(page, "nx-analysis").locator("table").waitFor(); }],
+    ["apply checked", async (page) => { await quotas(page); await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+      await page.locator("#nx-rec-panel").getByRole("button", { name: "Check (dry run)" }).click(); await page.locator("#nx-rec-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor(); }],
+    ["dismiss refused", async (page) => { await quotas(page); await card(page, "nx-analysis").getByRole("button", { name: "Dismiss", exact: true }).click();
+      await page.locator("#nx-rec-panel").getByRole("button", { name: "Dismiss recommendation" }).click({ force: true }); await page.locator("#nx-rec-panel").getByText("Not sent. Fix these:").waitFor(); }],
+    ["limits refused", async (page) => { await quotas(page); await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click(); await page.locator("#nx-lim-cpu").fill("4");
+      await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click(); await page.locator("#nx-lim-panel").getByText(/^The check failed/).waitFor(); }],
+    ["tier rerender", async (page) => { await quotas(page); await card(page, "tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click(); await page.locator("#tr-run-panel").waitFor(); }],
+    ["capacity", async (page) => { await capacity(page); await card(page, "cx-reports").locator("table").waitFor(); await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
+      await card(page, "cx-check").getByText(/^200 OK/).waitFor(); await card(page, "cx-analysis").locator("table tbody tr").first().waitFor(); }],
+    ["sweep", async (page) => { await capacity(page); await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click(); await page.locator("#cx-sweep-panel").waitFor(); }]
+  ];
+  for (const width of [390, 820, 1440]) {
+    await check(`Q-V the round's views at ${width} px, light and dark: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding`, async () => {
+      let scans = 0;
+      for (const theme of ["light", "dark"]) {
+        for (const [name, reach] of VIEWS) {
+          const { context, page, errors } = await fresh({ user: "operator", width });
+          if (theme === "dark") await page.addInitScript(() => { try { localStorage.setItem("cmapi-theme", "dark"); } catch { /* none */ } });
+          await reach(page);
+          if (theme === "dark") await page.evaluate(() => document.documentElement.classList.add("pf-v6-theme-dark"));
+          await page.waitForTimeout(150);
+          const wide = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+            boxes: [...document.querySelectorAll("#root [id^=nx-] .pf-v6-c-scroll-inner-wrapper, #root #tier-card .pf-v6-c-scroll-inner-wrapper, #root [id^=cx-] .pf-v6-c-scroll-inner-wrapper")]
+              .map((b) => b.scrollWidth - b.clientWidth).filter((d) => d > 1) }));
+          assert.equal(wide.doc, 0, `${name} ${width} ${theme}: no sideways scroll of the page`);
+          assert.deepEqual(wide.boxes, [], `${name} ${width} ${theme}: no table scrolls sideways in its own box`);
+          const text = await page.locator("#root").innerText();
+          assert.ok(!/\{\{|undefined|NaN/.test(text), `${name} ${width} ${theme}: no leftover placeholder`);
+          const scan = await new AxeBuilder({ page }).include("#root").analyze();
+          scans++;
+          assert.deepEqual(scan.violations.filter((v) => v.impact === "serious" || v.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`), [], `axe on ${name} at ${width} ${theme}`);
+          if (shots) await page.screenshot({ path: join(shots, `${name.replace(/\s+/g, "-")}-${width}-${theme}.png`), fullPage: true });
+          assert.deepEqual(errors, []);
+          await context.close();
+        }
+      }
+      console.log(`  ${VIEWS.length} views, 2 themes, ${scans} axe scans`);
+    });
+  }
+
+  console.log(`ok - the Quotas and Capacity rounds on the API: ${done.length} checks, ${browser.browserType().name()} ${browser.version()}`);
+} catch (error) {
+  console.error(error);
+  process.exitCode = 1;
+} finally {
+  await Promise.race([browser.close(), new Promise((resolve) => setTimeout(resolve, 5000))]);
+  portal.close();
+  api.close();
+  issuer.close();
+  process.exit(process.exitCode ?? 0);
+}

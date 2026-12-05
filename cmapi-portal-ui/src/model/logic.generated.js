@@ -2233,11 +2233,8 @@ export class Component extends DCLogic {
       var b = pctBar(r[1][0], r[1][1]); return { k: r[0], used: fmt(r[1][0]) + r[2], hard: fmt(r[1][1]) + r[2], pct: b.pct, bar: b.bar, pctText: Math.round(b.r * 100) + "%", now: String(Math.round(b.r * 100)) };
     });
     function x2(a) { return a; }
-    var rec = cur.rec;
     var detail = { title: cur.ns + " on " + cur.cluster, ns: cur.ns, cluster: cur.cluster, env: cur.env, tier: cur.tier, etag: cur.etag, verdict: cur.verdict, vTone: cur.vTone, vNote: cur.vNote,
-      meta: cur.env + " · tier " + cur.tier + " · ResourceQuota " + cur.ns + "-quota · read from the watch cache, current to the second", rows: rows,
-      hasRec: !!rec, recId: rec ? rec.id : "", recText: rec ? rec.text : "",
-      useRec: function () { if (!rec) return; if (rec.tier) self.setState({ qns: qkey(cur), qsize: rec.tier, qplan: false, qsent: false }); else self.setState({ qns: qkey(cur), qsize: "custom", qcpuRaw: String(rec.cpu), qmemRaw: String(rec.mem), qplan: false, qsent: false }); } };
+      meta: cur.env + " · tier " + cur.tier + " · ResourceQuota " + cur.ns + "-quota · read from the watch cache, current to the second", rows: rows };
 
     var size = st.qsize || cur.tier;
     var rawC = st.qcpuRaw != null ? st.qcpuRaw : String(cur.cpu[1]), rawM = st.qmemRaw != null ? st.qmemRaw : String(cur.mem[1]);

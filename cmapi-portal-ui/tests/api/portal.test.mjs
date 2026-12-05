@@ -4827,6 +4827,11 @@ try {
 
   // The Service accounts block of the mockup, for the comparison below and to leave out of the Quotas tab's (#23, #24).
   const SA_FROM = '<sc-if value="{{qsa.canRead}}"', SA_TO = '<p class="foot">{{qsa.tokFoot}}</p>';
+  // The cards of the round of #936 (#15, #22, #26, #27, #29, #481) have their own comparisons (tests/api/portal-quotas.test.mjs):
+  // the Quotas and Capacity tabs' checks below leave them out of the mockup's block and of the page, as the Service accounts card.
+  const ROUND_TO = "renders it again through ordinary requests.</p>";
+  const OWN_CHECKS = "#sa-card, #nx-drift, #nx-analysis, #nx-limits, #nx-meta, #nx-roles, #tier-card";
+  const CAPACITY_ROUND = ['<div class="card" data-component="row-list" data-dataset="fleetHistory">', "runs the day's sweep now. {{cx.an.range}}.</p>"];
   const saBlock = () => {
     const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
     const block = mockup.slice(mockup.indexOf(SA_FROM), mockup.indexOf(SA_TO) + SA_TO.length);
@@ -5526,57 +5531,57 @@ try {
       const { context, page, errors } = await quotaFresh();
       const shown = [];
       await manage(page, target);
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       // The type-ahead, open with its matches, and with none.
       const box = page.getByRole("combobox", { name: "Find a namespace, team or app" });
       await box.fill("pay");
       await page.locator("#q-sug [role=option]:not([aria-disabled=true])").first().waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await box.fill("zzz");
       await page.getByRole("listbox").getByText('No namespace matches "zzz".').waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await box.press("Escape");
       await box.fill("ledger");
       await panel(page).getByRole("button", { name: "Show all matches" }).click();
       await panel(page).getByRole("button", { name: 'matching "ledger" ✕' }).waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await panel(page).getByRole("button", { name: 'matching "ledger" ✕' }).click();
       // The export, the plan, a custom size, the same size and the 202.
       await panel(page).getByRole("button", { name: "Export CSV" }).click();
       await panel(page).getByRole("link", { name: "Download" }).waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await panel(page).getByRole("button", { name: "Close" }).click();
       await manage(page, target);
       await planOf(page);
       await changeCard(page).getByText("The new size equals the current quota; pick another tier or custom values.").waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await changeCard(page).getByRole("group", { name: "New size" }).getByRole("button", { name: /^custom/ }).click();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await planOf(page, "medium");
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi" }).waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       await changeCard(page).getByRole("button", { name: "Submit change" }).click();
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "202 Accepted" }).waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       // A namespace that a request holds, and a stale cursor.
       await manage(page, locked);
       await changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "Change in progress" }).waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       expectedStatus = [400];
       api.state.answers.push({ route: "GET /api/v1/quotas", status: 400, body: { type: "https://cmapi.ephico2real.com/problems/invalid-cursor", title: "invalid-cursor", status: 400, code: "invalid-cursor", detail: "Filters or sort changed" } });
       await page.getByRole("button", { name: "Next ›" }).first().click();
       await panel(page).getByText("This page link is out of date").waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       // No namespace matches.
       api.state.mode = "empty";
       await panel(page).getByRole("group", { name: "Env" }).getByRole("button", { name: "dev", exact: true }).click();
       await panel(page).getByText("No namespace on the nonprod instance matches these filters.").waitFor();
-      shown.push(...await shownText(page, null, "#sa-card"));
+      shown.push(...await shownText(page, null, OWN_CHECKS));
       // The mockup's recommendation (docs/03 phase 6, #12), its cmapi-capacity footnote and its 02:00 sweep: not built (#310).
-      const MOCKUP_ONLY = ["Recommendation", "Use this size", "/quota · ETag",
+      const MOCKUP_ONLY = ["Recommendation", "/quota · ETag",
         "Read live from", "'s Thanos by cmapi-capacity for this plan; cached 10 minutes and not stored. Cluster headroom comes from the 17:00 snapshot, committed quota and reservations, with no Thanos call.",
         "Quota status from the watch cache, verdicts from the 02:00 usage sweep; no Thanos call. Pages follow a cursor on the sort key, so namespaces created or deleted between pages never cause a skip or a repeat. Bars turn amber at 80% and red at 95% of the hard limit."];
-      const fromMockup = mockupBlock("isQuotas", "isExpiration", [SA_FROM, SA_TO]).filter((t) => !MOCKUP_ONLY.includes(t));
+      const fromMockup = mockupBlock("isQuotas", "isExpiration", [SA_FROM, ROUND_TO]).filter((t) => !MOCKUP_ONLY.includes(t));
       const data = [...fleet.flatMap((r) => [r.name, r.clusterId, r.env, r.tier, r.openRequest, verdictText(r), r.verdictReason].filter(Boolean)), "rnd", "dev", "nonprod", "small", "medium", "large", "custom", "CRC", "pay", "zzz", "ledger",
         ...SAMPLES.operations.namespaces_update_namespace.response.body.approval.reasons, "approver-platform", "dev-change", "pending_approval", locked.openRequest];
       // The mockup's logic builds these (quotaView()): chips, sizes, range, pager call, detail, change, the 202 and the export.
@@ -6531,13 +6536,13 @@ try {
     const { context, page, errors } = await fresh({ capacity: fleet });
     await openCap(page);
     assert.deepEqual(await panel(page).getByRole("heading", { level: 1 }).allInnerTexts(), ["Capacity"], "the mockup's heading");
-    const shown = await shownText(page);
+    const shown = await shownText(page, null, "#cx-history, #cx-check, #cx-reports, #cx-analysis");
     await context.close();
     // The mockup's lede says the figures are the snapshots'; the commitment is live from the watch, and the snapshot is beside
     // it (#21). Its pill's sample time is the API's newest snapshot.
     const MOCKUP_ONLY = ["Cluster capacity from the latest complete snapshots, grouped by clusters.yaml metadata. CPU and memory are measured, committed and checked separately; a cluster is as full as its fuller resource. Headroom never crosses cluster boundaries, so the largest single placement is shown beside the total.",
       "snapshot 17:00 · every 30 min"];
-    const fromMockup = mockupBlock("isCapacity", "isKpis").filter((t) => !MOCKUP_ONLY.includes(t));
+    const fromMockup = mockupBlock("isCapacity", "isKpis", CAPACITY_ROUND).filter((t) => !MOCKUP_ONLY.includes(t));
     const data = fleet.clusters.flatMap((c) => [c.clusterId, c.env, ...(c.zones ?? []), c.stateDetail && `${c.clusterId}: ${c.stateDetail}.`, c.nodesDetail && `${c.clusterId} nodes: ${c.nodesDetail}.`])
       .concat(fleet.groups.map((g) => g.name)).filter(Boolean);
     // The mockup's logic builds these (the capacity view of renderVals and CAPACITY).

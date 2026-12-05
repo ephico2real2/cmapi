@@ -1165,3 +1165,6 @@ export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target
   const send = useOneAtATime(mutation.mutateAsync);
   return { ...outcomeOf(mutation), submit: (target, key) => send({ target, key }) };
 }
+
+// The helpers of this module that the hook modules of each portal group (src/api/hooks/*.ts) build on.
+export { ifMatchOf, outcomeOf, resultOf, useApi, useOneAtATime };
