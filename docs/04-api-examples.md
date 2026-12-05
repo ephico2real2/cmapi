@@ -3280,25 +3280,15 @@ The answer was 200 (`application/json`):
 {
   "clusterId": "CRC",
   "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
-  "differences": [
-    {
-      "field": "",
-      "git": null,
-      "live": "present",
-      "object": "Role/reader-crc",
-      "removal": false
-    }
-  ],
+  "differences": [],
   "driftedKeys": [],
-  "gitCommit": "d87ab6cf9e4be242df03ef9077c828d7f9986fda",
+  "gitCommit": "3aa59939843f46289fe643ce5f792779c1d603f4",
   "namespace": "payments-dev",
   "openRequest": null,
-  "readAt": "2026-12-04T20:46:46.504235Z",
-  "state": "drift"
+  "readAt": "2026-12-05T02:22:53.442303Z",
+  "state": "in-sync"
 }
 ```
-
-`body.differences` has 2 items in the run. The first is shown.
 
 ### Get how Argo CD delivers a cluster
 

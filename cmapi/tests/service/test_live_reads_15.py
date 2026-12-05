@@ -765,9 +765,7 @@ def test_one_drift_read_makes_each_call_once(two, keys, monkeypatch):
     body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/pay-dev/drift")
     assert (body["state"], body["differences"]) == ("in-sync", [])
     assert "3 RoleBindings" in body["compared"]
-    # One list of the namespace's RoleBindings serves the planned ones and the ones Git does not hold (#935); one of its Roles.
-    assert sorted(made) == [("Namespace", "pay-dev"), ("ResourceQuota", "pay-dev-quota"), ("Role", "list"),
-                            ("RoleBinding", "list")]
+    assert sorted(made) == [("Namespace", "pay-dev"), ("ResourceQuota", "pay-dev-quota"), ("RoleBinding", "list")]
 
 
 def test_drift_reads_only_the_namespace_and_the_objects_in_it(two, keys, monkeypatch):
@@ -785,9 +783,7 @@ def test_drift_reads_only_the_namespace_and_the_objects_in_it(two, keys, monkeyp
     git._sha("main")
     made = _calls(monkeypatch, kube)
     body = ok(client, keys, "/api/v1/clusters/CRC/namespaces/pay-dev/drift")
-    # The namespace's own Roles and RoleBindings are listed for the ones Git does not hold (#935).
-    assert sorted(made) == [("Namespace", "pay-dev"), ("ResourceQuota", "pay-dev-quota"), ("Role", "list"),
-                            ("RoleBinding", "list")]
+    assert sorted(made) == [("Namespace", "pay-dev"), ("ResourceQuota", "pay-dev-quota")]
     assert body["state"] == "drift" and body["driftedKeys"] == [], "another Namespace's document is not compared with this one"
     unread = {d["object"]: d["live"] for d in body["differences"] if d["git"] == "readable"}
     assert set(unread) == {"Namespace/other", "Node/node-1", "ResourceQuota/../other"}

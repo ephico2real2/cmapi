@@ -2006,9 +2006,7 @@ class NamespaceDrift(Api):
     compared: str = Field(description="What was compared, in words",
                           examples=["1 Namespace, 1 ResourceQuota and 1 LimitRange match the plan"])
     differences: list[DriftDifference] = Field(description="Each object or value of Git that the cluster does not hold as Git "
-                                                           "holds it, and each Role or RoleBinding of the namespace that Git "
-                                                           "does not hold (live `present`), other than the ones OpenShift makes "
-                                                           "in every namespace", examples=[[]])
+                                                           "holds it", examples=[[]])
     drifted_keys: list[DriftedKey] = Field(description="Each governed, extra or operator-only key of the Namespace whose value "
                                                        "differs, in either direction, leaving out the keys only the cluster "
                                                        "writes (liveOnlyKeys)", examples=[[]])

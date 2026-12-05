@@ -1008,11 +1008,6 @@ export interface paths {
          *     Each `differences` entry names the object, the field, Git's value and the live one. A namespace that Git no longer holds
          *     and that the cluster still has, labelled `cmapi.net/managed`, is one difference, a removal.
          *
-         *     Each Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`
-         *     (#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes
-         *     in every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are
-         *     left out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants.
-         *
          *     `driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of
          *     `GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes
          *     (liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a
@@ -7945,7 +7940,7 @@ export interface components {
             compared: string;
             /**
              * Differences
-             * @description Each object or value of Git that the cluster does not hold as Git holds it, and each Role or RoleBinding of the namespace that Git does not hold (live `present`), other than the ones OpenShift makes in every namespace
+             * @description Each object or value of Git that the cluster does not hold as Git holds it
              * @example []
              */
             differences: components["schemas"]["DriftDifference"][];
@@ -20361,28 +20356,13 @@ export interface operations {
                      * @example {
                      *       "clusterId": "CRC",
                      *       "compared": "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
-                     *       "differences": [
-                     *         {
-                     *           "field": "",
-                     *           "git": null,
-                     *           "live": "present",
-                     *           "object": "Role/reader-crc",
-                     *           "removal": false
-                     *         },
-                     *         {
-                     *           "field": "",
-                     *           "git": null,
-                     *           "live": "present",
-                     *           "object": "RoleBinding/pay-admins-crc",
-                     *           "removal": false
-                     *         }
-                     *       ],
+                     *       "differences": [],
                      *       "driftedKeys": [],
-                     *       "gitCommit": "d87ab6cf9e4be242df03ef9077c828d7f9986fda",
+                     *       "gitCommit": "3aa59939843f46289fe643ce5f792779c1d603f4",
                      *       "namespace": "payments-dev",
                      *       "openRequest": null,
-                     *       "readAt": "2026-12-04T20:46:46.504235Z",
-                     *       "state": "drift"
+                     *       "readAt": "2026-12-05T02:22:53.442303Z",
+                     *       "state": "in-sync"
                      *     }
                      */
                     "application/json": components["schemas"]["NamespaceDrift"];
