@@ -2,6 +2,14 @@
 
 Written by Opus 5.5, 2026-12-04.
 
+> **Superseded by the owner's decision 28 (2026-12-04), #973.** The owner: "Remember that cmapi should not concern itself with
+> things that it didnt create or owned for the role or clusterroles. It doenst have fo report drift on them." The drift read
+> covers only what cmapi creates and owns (Git's folder, `read_plan`) and lists no Role, RoleBinding or ClusterRole that cmapi
+> did not create. #973 removed what this record describes (`unheld_rbac`, `is_platform_binding`, the drift route's Role list,
+> `test_drift_unheld_rbac_935.py`), and the admin-risk sentence lost "; the drift read reports them" in the mockup, the portal
+> card and `cmapi-portal-ui/MOCKUP-CONTRACT.md`. The live RBAC reads of story #15 are unchanged. This record stays as the
+> history of #948.
+
 ## What was wrong
 
 The owner approved an admin grant "with one more approval and its risk in the plan" (2026-12-02). The approved mockup says the
