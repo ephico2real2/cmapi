@@ -1247,16 +1247,16 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|222-222": [
   "def scc_role_problem(role: Mapping[str, Any] | None, scc: str) -> str | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|299-299": [
-  "    return f\"{sa}-{role}\" if kind == \"ClusterRole\" else f\"{sa}-role-{role}\""
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|272-272": [
+  "def grant_name(sa: str, kind: str, role: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|303-303": [
-  "    return f\"{sa}-scc-{scc}\""
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|278-278": [
+  "def scc_grant_name(sa: str, scc: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|350-350": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|326-326": [
   "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|366-366": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|342-342": [
   "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|40-40": [
