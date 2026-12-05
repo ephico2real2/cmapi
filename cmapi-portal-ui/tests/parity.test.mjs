@@ -258,7 +258,8 @@ await both((page) => page.getByRole("group", { name: "Per page" }).getByRole("bu
 await compare("policies 50 a page");
 await both((page) => page.getByRole("group", { name: "Cluster" }).getByRole("button").nth(1).click());
 await compare("policies a cluster");
-await press(/^Clusters/);
+// The Policies section's toggle, in the page's main region: the mockup's proposed Clusters tab button (#15) also starts "Clusters".
+await both((page) => page.locator("main").getByRole("button", { name: /^Clusters/ }).first().click());
 await compare("policies clusters closed");
 
 // #150, #840: the event names table, the actions with their confirmation steps and answers, and the person switch.

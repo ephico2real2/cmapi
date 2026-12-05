@@ -1,0 +1,13 @@
+# origin/main 06568806 with the new test file only; PostgreSQL 16 cmapi_fp_935; 2026-12-04
+# pytest tests/service/test_drift_unheld_rbac_935.py -q -W ignore (the failure lines; the full log is in the workbench)
+E       AssertionError: assert 'in-sync' == 'drift'
+E       AssertionError: assert 'in-sync' == 'drift'
+E       AssertionError: assert [] == ['RoleBinding...age-builders']
+E       AssertionError: assert [] == [{'object': '...resent', ...}]
+E       AssertionError: assert 'in-sync' == 'drift'
+FAILED tests/service/test_drift_unheld_rbac_935.py::test_a_rolebinding_made_outside_git_is_a_difference
+FAILED tests/service/test_drift_unheld_rbac_935.py::test_a_role_made_outside_git_is_a_difference
+FAILED tests/service/test_drift_unheld_rbac_935.py::test_a_platform_name_that_grants_more_is_a_difference
+FAILED tests/service/test_drift_unheld_rbac_935.py::test_a_managed_rolebinding_that_git_dropped_is_a_removal
+FAILED tests/service/test_drift_unheld_rbac_935.py::test_a_role_list_the_cluster_refuses_is_a_difference_not_an_empty_namespace
+5 failed, 1 passed in 23.46s

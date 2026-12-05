@@ -18,7 +18,7 @@ The POST /webhooks/argocd receiver of the same plugin in docs/02 is not built he
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from fastapi import Depends
 
@@ -32,7 +32,7 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.live_read import scoped
 from cmapi.core.models import ClusterSync, NamespaceDrift
 from cmapi.core.pipeline import metadata_of, namespace_doc
-from cmapi.core.plan_read import Difference, Getter, Unreadable, read_plan
+from cmapi.core.plan_read import Difference, Getter, Unreadable, read_plan, unheld_rbac
 from cmapi.core.sync import _outside, application_name
 from cmapi.routers import ClusterId, NamespaceName, ctx, require
 
@@ -187,14 +187,14 @@ class _OnceReader:
         return self._objects[key]
 
 
-def _drift_getter(client: KubeClient, ns: str) -> Getter:
+def _drift_getter(reader: _OnceReader, ns: str) -> Getter:
     """read_plan's Getter for the drift of `ns`: the worker's (jobs/watch_sync.py `_live`), every object read live, each call
     made once, and nothing read but the Namespace `ns` and the objects in it. A folder is whatever Git holds, so a document
     that names another Namespace, a cluster-scoped kind or a name that is no path segment is Unreadable, a difference, never
     a read of that object: the same check that keeps an apply in its namespace (core/sync.py `_outside`)."""
     from cmapi.jobs.watch_sync import _live             # the jobs package imports the plugins' context: as ops/ does
 
-    live = _live(_OnceReader(client))
+    live = _live(reader)
 
     def get(kind: str, namespace: str | None, name: str) -> dict[str, Any] | None:
         if kind == "Namespace":
@@ -205,6 +205,17 @@ def _drift_getter(client: KubeClient, ns: str) -> Getter:
             raise Unreadable(why)
         return live(kind, namespace, name)
     return get
+
+
+def _rbac_lister(reader: _OnceReader, ns: str) -> Callable[[str], list[dict[str, Any]]]:
+    """unheld_rbac's list of one kind in `ns`, live through the reader, which may list Roles and RoleBindings (#748). A list
+    that the cluster answers with an error is Unreadable, a difference; a cluster that cannot be read propagates, a 503."""
+    def list_kind(kind: str) -> list[dict[str, Any]]:
+        try:
+            return list(reader.list(kind, namespace=ns)["items"])
+        except (KubeError, BadResponse, KeyError) as exc:
+            raise Unreadable(str(exc) or type(exc).__name__) from exc
+    return list_kind
 
 
 @router.read("/namespaces/{ns}/drift", summary="Get how a namespace on the cluster differs from Git",
@@ -220,6 +231,11 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
     Each `differences` entry names the object, the field, Git's value and the live one. A namespace that Git no longer holds
     and that the cluster still has, labelled `cmapi.net/managed`, is one difference, a removal.
 
+    Each Role and RoleBinding of the namespace that Git does not hold is a difference too, `git` null and `live` `present`
+    (#935): a ServiceAccount granted the ClusterRole admin can create them, outside Git. The RoleBindings that OpenShift makes
+    in every namespace (system:image-pullers, system:image-builders, system:deployers, with their own role and subjects) are
+    left out. `GET .../namespaces/{ns}/rolebindings` and `.../roles` show what each one grants.
+
     `driftedKeys` compares the Namespace's governed, extra and operator-only keys in both directions, as `sync` of
     `GET .../namespaces/{ns}` does, so a key that someone added on the cluster shows too. The keys that only the cluster writes
     (liveOnlyKeys of metadata-keys.yaml) are left out. `state` is `pending` while a request holds the namespace, since a
@@ -229,8 +245,8 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
 
     st = scoped(c, who, cluster_id, PERMISSION)
     files, sha = c.pipeline.read_folder(cluster_id, ns)
-    client = c.registry.cache(cluster_id).client         # 503 cluster-unreachable when the cluster is not connected
-    get = _drift_getter(client, ns)
+    reader = _OnceReader(c.registry.cache(cluster_id).client)   # 503 cluster-unreachable when the cluster is not connected
+    get = _drift_getter(reader, ns)
     try:
         try:
             live_ns = get("Namespace", None, ns)
@@ -241,11 +257,12 @@ def namespace_drift(cluster_id: ClusterId, ns: NamespaceName, who: Identity = De
                               extra={"retryAfter": 30}) from exc
             live_ns = None                               # read_plan names it as a difference
         found = read_plan(get, ns, files, None, child_metadata=True, **_rules(c))
+        unheld = unheld_rbac(_rbac_lister(reader, ns), ns, files) if files else []
     except ClusterUnreachable as exc:
         raise Problem(503, "cluster-unreachable", f"Cannot read {ns} on {cluster_id}: {str(exc)[:200]}",
                       extra={"retryAfter": 30}) from exc
     managed_live = live_ns is not None and ((live_ns.get("metadata") or {}).get("labels") or {}).get("cmapi.net/managed") == "true"
-    differences = [d.view() for d in found.differences]
+    differences = [d.view() for d in (*found.differences, *unheld)]
     if not files:
         if not managed_live:
             raise Problem(404, "object-not-found", f"{ns} is not in Git and not a namespace that cmapi manages on {cluster_id}")
