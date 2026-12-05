@@ -53,7 +53,7 @@ const pathOf = (clusterId: string, ns: string) => ({ cluster_id: clusterId, ns }
 const known = (...parts: string[]) => parts.every((p) => p !== "");
 
 /**
- * GET .../namespaces/{ns}/drift (#15, #948): the namespace's folder on Git's default branch against the cluster, read live from
+ * GET .../namespaces/{ns}/drift (#15): the namespace's folder on Git's default branch against the cluster, read live from
  * the API server, never from the watch cache. It is a read of the whole folder on each call, so it is not read again on its own:
  * the card's Reload reads it again.
  */

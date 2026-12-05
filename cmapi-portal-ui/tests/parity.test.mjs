@@ -343,8 +343,6 @@ await compare("round drift");
 if (await has(/^Dismiss$/)) {
   await press(/^Dismiss$/);
   await compare("round dismiss asked");
-  await press("Dismiss recommendation");
-  await compare("round dismiss not sent");
   await label("Reason (required)", "Month-end batch");
   await label("Dismissed until (required)", "2026-12-01");
   await compare("round dismiss filled");

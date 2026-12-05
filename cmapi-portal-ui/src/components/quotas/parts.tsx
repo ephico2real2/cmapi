@@ -37,14 +37,16 @@ function CellView({ c }: { c: Cell }) {
 }
 
 /**
- * A table of cells() rows. The rows stack below PatternFly's `md` breakpoint (`grid-md`), each cell with its column's name;
+ * A table of cells() rows. The rows stack below PatternFly's `lg` breakpoint (62rem, `grid-lg`), each cell with its column's
+ * name, as the Service accounts card's do: at 820 px a table of five to eight columns in a card is wider than the card, and in
+ * a scroll box of its own it would hide its first columns (check Q-V measures each box);
  * `wrap` lets a long cell wrap, as the mockup's `table.res.wrapcells` does. A column with no heading is named `blank` for a
  * screen reader and stays blank on screen.
  */
 export function CellsTable({ label, cols, rows, wrap = false, blank = "Action" }: { label: string; cols: string[]; rows: CellRow[]; wrap?: boolean; blank?: string }) {
   return (
     <InnerScrollContainer>
-      <Table aria-label={label} variant="compact" gridBreakPoint="grid-md">
+      <Table aria-label={label} variant="compact" gridBreakPoint="grid-lg">
         <Thead>
           <Tr>{cols.map((c, i) => (c ? <Th key={i} modifier={wrap ? "wrap" : "nowrap"}>{c}</Th> : <Th key={i} screenReaderText={blank} />))}</Tr>
         </Thead>

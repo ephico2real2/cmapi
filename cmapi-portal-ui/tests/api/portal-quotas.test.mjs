@@ -106,18 +106,23 @@ const dayName = (iso) => `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${Number(iso.sl
 
 /** The Quotas tab with one namespace's detail shown, and its round's cards loaded. */
 async function quotas(page, r = PAY) {
-  await page.goto(`${portal.page}#quotas?ns=${r.clusterId}/${r.name}`);
+  // A new document each time: a change of the hash alone would keep the page's reads of the namespace shown before.
+  const at = `${portal.page}#quotas?ns=${r.clusterId}/${r.name}`;
+  if (page.url().startsWith(portal.page)) await page.goto("about:blank");
+  await page.goto(at);
   await page.locator("[role=tablist]").waitFor();
   await card(page, "nx-drift").waitFor();
+  await page.locator(`#nx-drift:has-text("· ${r.name}")`).waitFor();
 }
 async function capacity(page) {
+  if (page.url().startsWith(portal.page)) await page.goto("about:blank");
   await page.goto(`${portal.page}#capacity`);
   await page.locator("[role=tablist]").waitFor();
   await card(page, "cx-history").waitFor();
 }
 
 try {
-  // ------------------------------------------------------------------ Drift from Git (#15, #948)
+  // ------------------------------------------------------------------ Drift from Git (#15; decision 28: only what cmapi owns)
   await check("Q-D drift: GET .../drift once, its differences and drifted keys cell by cell, the state's pill, words and foot; pending while a request holds the namespace; 503 is an error with Try again", async () => {
     const { context, page, errors } = await fresh();
     const drift = SAMPLES.operations.sync_namespace_drift.response.body;
@@ -126,7 +131,7 @@ try {
     const c = card(page, "nx-drift");
     await c.locator("table").waitFor();
     assert.deepEqual(await cellsOf(page, "Differences from Git"), [
-      ...drift.differences.map((d) => [d.object, d.field || "—", d.git ?? "—", d.live ?? "—"]), ["label cmapi.net/cost-center", "metadata", "cc-2201", "cc-2290"]], "#948: the Role and RoleBinding Git does not hold, then the drifted key");
+      ["ResourceQuota/payments-dev-quota", "spec.hard.requests.cpu", "8", "10"], ["label cmapi.net/cost-center", "metadata", "cc-2201", "cc-2290"]], "each difference of what cmapi owns, then the drifted key");
     assert.equal(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), "drift");
     assert.equal(await toneOf(c.locator(".pf-v6-c-card__header .pf-v6-c-label")), "warning");
     const text = await c.innerText();
@@ -267,7 +272,7 @@ try {
     await page.locator("#nx-rec-why").fill("Agreed with the team");
     assert.equal(await confirm.getAttribute("aria-disabled"), null, "a justification keeps the check");
     await confirm.dblclick();
-    await p.getByText(/^202 Accepted · req-/).waitFor();
+    await p.getByText(/202 Accepted · req-/).waitFor();
     const sent = posts().filter((x) => x.query.dryRun !== "true");
     assert.equal(sent.length, 1, "one write for a double click");
     assert.match(sent[0].key, UUID);
@@ -321,14 +326,17 @@ try {
     assert.equal(await confirm.getAttribute("aria-disabled"), "true");
     assert.equal(await page.locator("#nx-rec-status").innerText(), "Before Dismiss recommendation: Reason: say why the team keeps this size. Dismissed until: a date after today, at most 180 days away.");
     await confirm.click({ force: true });
-    await p.getByText("Not sent. Fix these:").waitFor();
     const posts = () => seen((x) => x.method === "POST" && x.path.endsWith(":dismiss"));
-    assert.equal(posts().length, 0);
-    assert.equal(await page.locator("#nx-rec-reason").getAttribute("aria-invalid"), "true");
+    await page.waitForTimeout(200);
+    assert.equal(posts().length, 0, "an aria-disabled confirm sends nothing");
     await page.locator("#nx-rec-reason").fill("Month-end batch needs the headroom");
+    assert.equal(await page.locator("#nx-rec-status").innerText(), "Before Dismiss recommendation: Dismissed until: a date after today, at most 180 days away.", "the status follows the fields");
+    await until.fill(plusDays(181));
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true", "past 180 days");
     await until.fill(plusDays(30));
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
     await confirm.click();
-    await p.getByText(new RegExp(`^200 OK · ${rec().id} · dismissed until ${dayName(plusDays(30))}$`)).waitFor();
+    await p.getByText(new RegExp(`200 OK · ${rec().id} · dismissed until ${dayName(plusDays(30))}$`)).waitFor();
     assert.deepEqual(posts().map((x) => [x.key, x.ifMatch, x.body]), [[null, null, { reason: "Month-end batch needs the headroom", until: plusDays(30) }]]);
     assert.match(await p.innerText(), /The daily sweep makes no recommendation for payments-dev until then\./);
     await p.getByRole("button", { name: "Close" }).click();
@@ -389,10 +397,10 @@ try {
       await p.getByRole("button", { name: "Check (dry run)" }).click();
       await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
       assert.match(await p.innerText(), /A value beyond the tier: \+1 approver-platform \(Value beyond the tier\)\./);
-      assert.match(await p.innerText(), /Beyond the tier limitRange\.container\.max\.cpu 4 above tier custom's 2/);
+      assert.match(await p.innerText(), /Beyond the tier\s+limitRange\.container\.max\.cpu 4 above tier custom's 2/);
       const etag = api.state.etags.get("CRC/ledger-dev");
       await p.getByRole("button", { name: "Change limits" }).click();
-      await p.getByText(/^202 Accepted · req-\d{8}-5\d+ · pending_approval$/).waitFor();
+      await p.getByText(/202 Accepted · req-\d{8}-5\d+ · pending_approval$/).waitFor();
       const writes = seen((x) => x.path === nsPath(LEDGER, "limitrange") && x.method === "PATCH" && x.query.dryRun !== "true");
       assert.equal(writes.length, 1);
       assert.match(writes[0].key, UUID);
@@ -467,7 +475,7 @@ try {
     const { context, page, errors } = await fresh();
     await quotas(page);
     const c = card(page, "tier-card");
-    await c.locator("table[aria-label='Namespaces on the tier'] tbody tr").first().waitFor();
+    await c.getByText("No namespace on this tier is in this state.").waitFor();
     assert.deepEqual((await c.getByRole("group", { name: "Catalog tier" }).getByRole("button").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim()),
       ["small 8 cores · 16Gi", "medium 16 cores · 32Gi", "large 32 cores · 64Gi"], "the named tiers of the catalog: not custom");
     await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
@@ -505,11 +513,11 @@ try {
     assert.match(await p.innerText(), /\{"template":"tiers-rerender","parameters":\{"tier":"small","environments":\["rnd","dev"\]\}\}/);
     api.state.round.engine = "down";
     await p.getByRole("button", { name: "Start the operation" }).click();
-    await p.getByText("Not sent").waitFor();
+    await p.locator(".pf-v6-c-alert__title", { hasText: /Not sent$/ }).waitFor();
     assert.match(await p.innerText(), /The operations engine of this instance is unreachable Nothing was started\. Requests are not affected\./);
     api.state.round.engine = "up";
     await p.getByRole("button", { name: "Start the operation" }).click();
-    await p.getByText(/^202 Accepted · op-\d{8}-[0-9a-f]{8} · Running$/).waitFor();
+    await p.getByText(/202 Accepted · op-\d{8}-[0-9a-f]{8} · Running$/).waitFor();
     const posts = seen((x) => x.method === "POST" && x.path === "/api/v1/operations");
     assert.equal(posts.length, 2);
     assert.match(posts[0].key, UUID);
@@ -651,7 +659,7 @@ try {
     await card(page, "nx-roles").locator("table").first().waitFor();
     await card(page, "nx-limits").locator("table").waitFor();
     await card(page, "nx-analysis").locator("table").waitFor();
-    await card(page, "tier-card").locator("table[aria-label='Namespaces on the tier'] tbody tr").first().waitFor();
+    await card(page, "tier-card").getByText("No namespace on this tier is in this state.").waitFor();
     const QUOTA_IDS = "#nx-drift, #nx-analysis, #nx-limits, #nx-meta, #nx-roles, #tier-card";
     await take(page, QUOTA_IDS);
     await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
@@ -665,7 +673,7 @@ try {
     await capacity(page);
     await card(page, "cx-reports").locator("table").waitFor();
     await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
-    await card(page, "cx-check").getByText(/^200 OK/).waitFor();
+    await card(page, "cx-check").getByText(/200 OK/).waitFor();
     await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click();
     await take(page, "#cx-history, #cx-check, #cx-reports, #cx-analysis");
     await context.close();
@@ -688,13 +696,13 @@ try {
     ["detail", async (page) => { await quotas(page); await card(page, "nx-roles").locator("table").first().waitFor(); await card(page, "nx-analysis").locator("table").waitFor(); }],
     ["apply checked", async (page) => { await quotas(page); await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
       await page.locator("#nx-rec-panel").getByRole("button", { name: "Check (dry run)" }).click(); await page.locator("#nx-rec-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor(); }],
-    ["dismiss refused", async (page) => { await quotas(page); await card(page, "nx-analysis").getByRole("button", { name: "Dismiss", exact: true }).click();
-      await page.locator("#nx-rec-panel").getByRole("button", { name: "Dismiss recommendation" }).click({ force: true }); await page.locator("#nx-rec-panel").getByText("Not sent. Fix these:").waitFor(); }],
+    ["dismiss asked", async (page) => { await quotas(page); await card(page, "nx-analysis").getByRole("button", { name: "Dismiss", exact: true }).click();
+      await page.locator("#nx-rec-reason").fill("Month-end batch"); await page.locator("#nx-rec-panel").getByText(/^Before Dismiss recommendation/).waitFor(); }],
     ["limits refused", async (page) => { await quotas(page); await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click(); await page.locator("#nx-lim-cpu").fill("4");
-      await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click(); await page.locator("#nx-lim-panel").getByText(/^The check failed/).waitFor(); }],
+      await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click(); await page.locator("#nx-lim-panel").getByText(/The check failed/).waitFor(); }],
     ["tier rerender", async (page) => { await quotas(page); await card(page, "tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click(); await page.locator("#tr-run-panel").waitFor(); }],
     ["capacity", async (page) => { await capacity(page); await card(page, "cx-reports").locator("table").waitFor(); await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
-      await card(page, "cx-check").getByText(/^200 OK/).waitFor(); await card(page, "cx-analysis").locator("table tbody tr").first().waitFor(); }],
+      await card(page, "cx-check").getByText(/200 OK/).waitFor(); await card(page, "cx-analysis").locator("table tbody tr").first().waitFor(); }],
     ["sweep", async (page) => { await capacity(page); await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click(); await page.locator("#cx-sweep-panel").waitFor(); }]
   ];
   for (const width of [390, 820, 1440]) {

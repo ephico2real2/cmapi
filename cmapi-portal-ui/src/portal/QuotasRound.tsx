@@ -1,4 +1,4 @@
-// The Quotas tab's cards of the approved round of PR #936 on the API: under the namespace detail, Drift from Git (#15, #948),
+// The Quotas tab's cards of the approved round of PR #936 on the API: under the namespace detail, Drift from Git (#15),
 // Usage and analysis with the recommendation's Apply and Dismiss (#27, #29; they replace "Use this size", the owner's decision 24,
 // answer 2), Container limits with its PATCH and PUT (#22), Labels and annotations, read only (#481; decision 24, answer 3), and
 // Roles and role bindings (#15); then the Tier catalog with Re-render outdated (#26). The words are the mockup's
@@ -429,7 +429,7 @@ function Roles({ where }: { where: Where }) {
       roles: (r?.items ?? []).map((x) => ({ key: x.name, cells: [cell(x.name), cell(rulesText(x))] })),
       bindings: (b?.items ?? []).map((x) => ({ key: x.name, cells: [cell(x.name), cell(`${x.roleRef.kind ?? "—"} ${x.roleRef.name ?? "—"}`), cell(subjectText(x)),
         cell(x.managedBy === "cmapi" ? "cmapi" : "not cmapi"),
-        x.findings.length ? pillCell(x.findings.join(" "), "warn") : x.exception ? cell(`exception: ${x.exception}`) : cell("none")] })),
+        x.findings.length ? pillCell(x.findings.join(" "), "warn") : cell("none")] })),
       gate: gate ?? undefined
     }} />
   );

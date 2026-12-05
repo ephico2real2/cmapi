@@ -190,7 +190,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
 
 /**
  * A write with no dry run (DirectRound, above). `todo` lists what the fields still need before the send, which stays
- * aria-disabled meanwhile; `send` makes the call; `doneOf` gives the 200 or 202; `refusedOf` the words of a refusal, which ends
+ * aria-disabled meanwhile, its status saying what is left; `send` makes the call; `doneOf` gives the 200 or 202; `refusedOf` the words of a refusal, which ends
  * the question as the mockup's does. No answer, or a 5xx, keeps the question, so the same call can be sent again.
  */
 export function DirectRound<T>({ text, specs, initial, todo, send, outcome, doneOf, refusedOf, failedText, close }: {
@@ -206,7 +206,6 @@ export function DirectRound<T>({ text, specs, initial, todo, send, outcome, done
   close: () => void;
 }) {
   const [values, setValues] = useState<Values>(initial);
-  const [tried, setTried] = useState(false);
   const [sentValues, setSentValues] = useState<Values | null>(null);
   const note = useRef<HTMLDivElement>(null);
   const left = todo(values);
@@ -215,7 +214,8 @@ export function DirectRound<T>({ text, specs, initial, todo, send, outcome, done
   useEffect(() => { if (sentValues && outcome.state !== "sending" && outcome.state !== "idle") note.current?.focus(); }, [outcome.state]);
   const onConfirm = () => {
     if (busy) return;
-    if (left.length) { setTried(true); return; }
+    // The confirm is aria-disabled while a field still needs something (PatternFly's isAriaDisabled takes no click); the status says what.
+    if (left.length) return;
     setSentValues(values);
     send(values);
   };
@@ -226,10 +226,10 @@ export function DirectRound<T>({ text, specs, initial, todo, send, outcome, done
         : null;
   const panel: RoundView = {
     title: text.title, lede: text.lede, danger: !!text.danger, rows: text.rows,
-    fields: fieldsOf(text.prefix, specs, values, set, busy, fieldsIn(tried ? left : [])),
+    fields: fieldsOf(text.prefix, specs, values, set, busy, new Set()),
     busy: null,
     note: sentValues && outcome.state === "error" ? { tone: "bad", title: "Not sent", text: `${outcome.cause} ${failedText}` }
-      : tried && left.length ? fixThese("Not sent. Fix these:", left) : null,
+      : null,
     list: [], body: null, alt: null,
     asking: done ? null : {
       check: null,

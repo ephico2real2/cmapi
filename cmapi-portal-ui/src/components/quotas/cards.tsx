@@ -17,7 +17,7 @@ export interface Offer { on: boolean; why: string }
 
 export interface DriftView { ns: string; cluster: string; state: string; tone: string; text: string; rows: CellRow[]; compared: string; gate?: ReactNode }
 
-/** Drift from Git (#15, #948): what the cluster holds that Git does not, as GET .../drift reads it live. */
+/** Drift from Git (#15): where the cluster differs from what cmapi owns in Git, as GET .../drift reads it live (decision 28). */
 export function DriftCard({ v }: { v: DriftView }) {
   return (
     <Panel id="nx-drift" focusable title={`Drift from Git · ${v.ns}`} pill={v.gate ? undefined : <Pill tone={v.tone}>{v.state}</Pill>}>
@@ -280,7 +280,7 @@ export function AnalysisListCard({ v }: { v: AnalysisListView }) {
       {v.down !== null && <Callout tone="warn" title="The cluster did not answer">{v.down}</Callout>}
       {v.gate ?? (
         <>
-          <CellsTable label="Namespaces by verdict" cols={["Namespace", "Team", "Verdict", "Kind", "Recommendation", ""]} rows={v.rows} blank="Open" />
+          <CellsTable label="Namespaces by verdict" cols={["Namespace", "Team", "Verdict", "Kind", "Recommendation", ""]} rows={v.rows} />
           {v.none && <Empty>No namespace on this cluster has this verdict today.</Empty>}
         </>
       )}
