@@ -105,7 +105,7 @@ A changed server default is not compared. To add a column: change the model, wri
 
 ## What the database does not hold
 
-- The names and the employee ID of a requester are in `change_requests.requester` only. They are never written to Git (`cmapi/src/cmapi/core/identity/claims.py:77-82`).
+- The names and the employee ID of a requester are in `change_requests.requester` only. They are never written to Git (`cmapi/src/cmapi/core/identity/claims.py:73-78`).
 - No token, password or client secret is in any table. `jwks_keys` holds public keys.
 - The live state of a namespace is not stored. It comes from the watch cache of each cluster, in the memory of the process.
 - The capacity ledger (the committed CPU and memory of each cluster) has no table. The watch cache builds it in memory as it admits each quota (`cmapi/src/cmapi/core/capacity_ledger.py`, #302). Only the holds of open requests are stored (`capacity_reservations`, #62), since they must outlive a process and be seen by every API pod.
@@ -222,7 +222,7 @@ One row is one action by one caller: `action` is for example `namespace.create`,
 
 ### `approval_notifications`
 
-One row is one notice of one channel for one request. `channel` is `portal` or `email`. `kind` is the kind of the `channel_notify` job: `pending`, `approved`, `rejected` or `timeout`. The comment in `models.py` says `pending | decision`, and the code stores the four values. `recipients` is the list that the channel reports. `link_id` is the signed link of an email, and `used_at` is for the single use of that link. No code sets `used_at` yet. A channel that fails records `detail.error` and stops no other channel (`cmapi/src/cmapi/jobs/channel_notify.py`).
+One row is one notice of one channel for one request. `channel` is `portal` or `email`. `kind` is the kind of the `channel_notify` job: `pending`, `approved`, `rejected` or `timeout`. `recipients` is the list that the channel reports. `link_id` is the signed link of an email, and `used_at` is for the single use of that link. No code sets `used_at` yet. A channel that fails records `detail.error` and stops no other channel (`cmapi/src/cmapi/jobs/channel_notify.py`).
 
 ### `expiration_notices`
 
@@ -329,7 +329,7 @@ Story #23. A namespace's ServiceAccounts and the grants cmapi writes for them ar
 
 | Object | File | Fields cmapi writes | Written by |
 |---|---|---|---|
-| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:197` (create), `change_metadata` (PATCH, PUT) |
+| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:196` (create), `change_metadata` (PATCH, PUT) |
 | RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:299`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:350`, `binding_doc` |
 | RoleBinding of an SCC grant | `rolebindings.yaml` | `metadata.name` `<sa>-scc-<scc>` (`cmapi/src/cmapi/core/access.py:303`); `roleRef` the ClusterRole `system:openshift:scc:<scc>` (`cmapi/src/cmapi/core/access.py:40`); the one ServiceAccount subject | `binding_doc` |
 
