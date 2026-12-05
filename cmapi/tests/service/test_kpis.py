@@ -12,7 +12,7 @@ from typing import Iterator
 import psycopg
 import pytest
 from psycopg.conninfo import conninfo_to_dict, make_conninfo
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 import cmapi.core.kpi as kpi_mod
 import conftest
@@ -197,6 +197,27 @@ def test_a_transaction_begun_after_the_reads_own_has_no_negative_age():
             age = float(reader.execute(kpi_mod.OLDEST_TRANSACTION).fetchone()[0])   # the read's first look at the activity
         reader.rollback()
     assert 0 <= age <= time.monotonic() - began + CLOCK_MARGIN_SECONDS
+
+
+def test_the_age_is_read_with_the_activity_snapshot_not_after_the_slower_figures(world):
+    """#974 review: "information about the current queries of all sessions is collected when any such information is first
+    requested within a transaction, and the same information will be displayed throughout the transaction" (PostgreSQL 16,
+    monitoring-stats 28.2.2), and clock_timestamp() does not stop there. So the age is read by the statement that takes that
+    snapshot: a figure that is slow to read in between (pg_database_size walks the database's files) is not added to it."""
+    client, ctx, git, kube, validator, keys = world
+    slow_seconds = 2.0
+
+    def slow_size(conn, cursor, statement, parameters, context, executemany):
+        if "pg_database_size" in statement:
+            time.sleep(slow_seconds)
+
+    event.listen(ctx.db.engine, "before_cursor_execute", slow_size)
+    try:
+        with open_transaction():
+            age = oldest_transaction(client, keys)
+    finally:
+        event.remove(ctx.db.engine, "before_cursor_execute", slow_size)
+    assert 0 <= age < slow_seconds
 
 
 def test_the_kpis_cover_the_last_30_days(world):
