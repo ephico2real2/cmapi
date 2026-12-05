@@ -5,7 +5,7 @@
 // mockup's words (mockups/portal/Main.dc.html, nsExtras(), tiersView(), capExtras()) and the API's contract, not from the
 // page's code. PW_CHANNEL=chrome runs it in the installed Chrome; CHECK=Q-A,C- runs the checks whose names start with either.
 import assert from "node:assert/strict";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -642,7 +642,7 @@ try {
   await check("Q-6 the round's cards say what the mockup's regions say, and add only what MOCKUP-CONTRACT.md lists", async () => {
     const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
     const region = (from, to) => mockup.slice(mockup.indexOf(from), mockup.indexOf(to) + to.length);
-    const textsOf = (block) => [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
+    const textsOf = (block) => [...new Set(block.replace(/<[^>]+>/g, "\n").replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
     const QUOTAS_ROUND = region('<div class="card" data-component="row-list" data-dataset="drift">', "renders it again through ordinary requests.</p>");
     const CAPACITY_ROUND = region('<div class="card" data-component="row-list" data-dataset="fleetHistory">', "runs the day's sweep now. {{cx.an.range}}.</p>");
     // The mockup's strings that the page does not show, with why (MOCKUP-CONTRACT.md, "Where the round's cards differ").
@@ -654,41 +654,114 @@ try {
       while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) out.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
       return out;
     }), ids));
-    const { context, page, errors } = await fresh({ user: "operator" });
-    await quotas(page);
-    await card(page, "nx-roles").locator("table").first().waitFor();
-    await card(page, "nx-limits").locator("table").waitFor();
-    await card(page, "nx-analysis").locator("table").waitFor();
-    await card(page, "tier-card").getByText("No namespace on this tier is in this state.").waitFor();
     const QUOTA_IDS = "#nx-drift, #nx-analysis, #nx-limits, #nx-meta, #nx-roles, #tier-card";
-    await take(page, QUOTA_IDS);
-    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
-    await page.locator("#nx-rec-panel").getByRole("button", { name: "Check (dry run)" }).click();
-    await page.locator("#nx-rec-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
-    await take(page, QUOTA_IDS);
-    await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
-    await take(page, QUOTA_IDS);
-    await page.locator("#tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click();
-    await take(page, QUOTA_IDS);
-    await capacity(page);
-    await card(page, "cx-reports").locator("table").waitFor();
-    await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
-    await card(page, "cx-check").getByText(/200 OK/).waitFor();
-    await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click();
-    await take(page, "#cx-history, #cx-check, #cx-reports, #cx-analysis");
-    await context.close();
+    const CAPACITY_IDS = "#cx-history, #cx-check, #cx-reports, #cx-analysis";
+    const ready = async (page) => {
+      await card(page, "nx-roles").locator("table").first().waitFor();
+      await card(page, "nx-limits").locator("table").waitFor();
+      await card(page, "nx-analysis").locator("table").waitFor();
+      await card(page, "tier-card").getByText(/^No namespace on this tier is in this state\.$|^\d+–\d+ of \d+$/).first().waitFor();
+    };
+    {
+      // An operator: every action offered, each confirmation asked, checked and answered.
+      const { context, page, errors } = await fresh({ user: "operator" });
+      await quotas(page);
+      await ready(page);
+      await take(page, QUOTA_IDS);
+      await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+      await page.locator("#nx-rec-panel").getByRole("button", { name: "Check (dry run)" }).click();
+      await page.locator("#nx-rec-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+      await take(page, QUOTA_IDS);
+      await page.locator("#nx-rec-panel").getByRole("button", { name: "Apply recommendation" }).click();
+      await card(page, "nx-analysis").getByText("Not open any more").waitFor();
+      await take(page, QUOTA_IDS);
+      await page.locator("#nx-rec-panel").getByRole("button", { name: "Close" }).click();
+      await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
+      await take(page, QUOTA_IDS);
+      await page.locator("#tier-card").getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+      await page.locator("#tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click();
+      await take(page, QUOTA_IDS);
+      await capacity(page);
+      await card(page, "cx-reports").locator("table").waitFor();
+      await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
+      await card(page, "cx-check").getByText(/200 OK/).waitFor();
+      await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click();
+      await take(page, CAPACITY_IDS);
+      await card(page, "cx-analysis").getByRole("group", { name: "Cluster to analyse" }).getByRole("button", { name: "OCP_GF9", exact: true }).click();
+      await card(page, "cx-analysis").getByText("The cluster did not answer").waitFor();
+      await take(page, CAPACITY_IDS);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
+    {
+      // A requester: the offers that are off, with why, and the reports it may not read.
+      const { context, page, errors } = await fresh();
+      await quotas(page);
+      await ready(page);
+      await take(page, QUOTA_IDS);
+      await capacity(page);
+      await card(page, "cx-reports").getByText("Not shown: reports:read is not granted").waitFor();
+      await take(page, CAPACITY_IDS);
+      assert.deepEqual(errors, []);
+      await context.close();
+    }
     const fromMockup = [...textsOf(QUOTAS_ROUND), ...textsOf(CAPACITY_ROUND)].filter((t) => !MOCKUP_ONLY.includes(t));
     const squeeze = (t) => t.replace(/\s+/g, "");
     const all = squeeze(shown.join(" "));
     assert.deepEqual(fromMockup.filter((t) => !all.includes(squeeze(t))), [], "each string of the mockup's regions is on the page");
     // What the page says that the mockup's template does not: the mockup's logic builds it (nsExtras(), tiersView(),
     // capExtras()) with the API's values, or the contract lists it as the portal's own.
-    const KNOWN = [/^(Drift from Git|Usage and analysis|Container limits|Labels and annotations|Roles and role bindings) · [a-z-]+$/, /^[✓!✕]$/, /^—$/, /^\d+(\.\d+)?$/, /^\d+%$/,
-      /^[a-z.\/-]+$/, /^[A-Za-z]+ [A-Za-z]+-?[a-z]*$/, /^\{|^"|^\}|^\]|^\[|^HTTP /];
+    // What the page says beyond the template's own text, each as the mockup's logic builds it (nsExtras(), tiersView(),
+    // capExtras(), roundPanel()) from the API's values, or as MOCKUP-CONTRACT.md lists it ("Where the round's cards differ").
+    // Matched whole: a looser pattern would let an invented sentence through.
+    const NS = "[a-z][a-z0-9-]+", CL = "[A-Z][A-Z0-9_]*", RID = "[0-9a-f-]{36}", REQ = "req-\\d{8}-\\d{4}", ETAG = "[0-9a-f]{16}", Q = "\\d+(\\.\\d+)?(m|Mi|Gi|Ki)?";
+    const KNOWN = [
+      // The library's words for screen readers, and the blank column's name.
+      /^(Success|Warning|Danger|Info) alert:$/, /^Action$/,
+      // The API's values in cells: names, quantities, keys, owners, days, counts and the JSON of an answer.
+      new RegExp(`^(${CL}|${NS}|${REQ}|${ETAG}|${Q}|${Q} \\/ ${Q}|\\d+ (cores|days)|\\d+%|cc-\\d+|[a-z.-]+@[a-z0-9.]+|Prune=confirm,ServerSideApply=true)$`),
+      new RegExp(`^(${CL}|${NS})\\/${NS}(-quota)?$`), /^ResourceQuota\/[a-z-]+-quota$/, /^limitRange\.container\.(default|defaultRequest|max)\.(cpu|memory)$/,
+      /^(cpu \(cores\)|memory \(Gi\))$/, /^(Direction|Proposed|Current|Frees|Adds|Changes|Why|Method|Expires|Call|Permission|Change|Body)$/,
+      /^(get, list pods|none|not cmapi|not compared|not known yet|All|Outdated|Current|Today|Open in Quotas|Open at current step|Cancel|Not now|Close|Approval|Capacity on [A-Z][A-Z0-9_]*|If-Match matches the ETag|New quota vs 14-day peak)$/,
+      /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+$/, /^\d{4}-\d{2}-\d{2} → \d{4}-\d{2}-\d{2}$/, /^\d+–\d+ of \d+$|^0 namespaces$/, /^\d+ cores · \d+Gi$/,
+      /^(ServiceAccount|Group|User) .+$/, /^User [a-z]+ is bound directly: the grant outlives the person's offboarding$/, /^(waste|risk|info|ok) · [a-z-]+( · (cpu|memory))?$/, /^[a-z-]+ · (cpu|memory)$/,
+      /^\d+ open recommendations? on [A-Z][A-Z0-9_]*$/, /^\{|^"|^\}|^\]|^\[|^HTTP \d{3} · application\//,
+      // The cards' sentences, each built from the API's answer as MOCKUP-CONTRACT.md lists it.
+      /^The cluster differs from Git\. Argo CD's self-heal, or the next request on the namespace, puts Git's values back\.$/,
+      new RegExp(`^GET /api/v1/clusters/${CL}/namespaces/${NS}/drift \\(objects:read\\): cmapi's own read of the cluster beside Git, compared on .+, at Git's default branch @ [0-9a-f]{7}\\.$`),
+      /^Pods request .+ over 14 days: \d+%, below [a-z]+'s floor of \d+%\.( Pods request .+)?$/,
+      new RegExp(`^Sweep of [A-Z][a-z]{2} \\d+ · (complete|partial|failed) · coverage [\\d.]+ of 14 days · not measured: [a-z, -]+\\. GET …/namespaces/${NS}/usage\\?window=14d and …/analysis \\(capacity:read\\)\\.$`),
+      new RegExp(`^Recommendation ${RID}$`), /^(custom|tier [a-z]+): \d+ cores · \d+ Gi · \d+ pods$/, /^\d+ cores · \d+ Gi · \d+ pods \(tier [a-z]+\)$/, /^\d+ cores and \d+ Gi of quota on [A-Z][A-Z0-9_]*$/,
+      /^CPU requests: p95 × headroom, .+$/, /^[A-Z][a-z]{2} \d+, if not acted on$/, new RegExp(`^Applied: request ${REQ} carries it\\.$`),
+      /^Tier [a-z]+: the namespace keeps its tier's LimitRange\. custom: false · no overrides · storage limits (on|off)$/,
+      new RegExp(`^GET …/namespaces/${NS}/(limitrange \\(objects:read\\)\\. PATCH changes some values|metadata \\(objects:read\\): each key|roles and …/rolebindings \\(objects:read\\), with the API's findings)`),
+      /^GET \/api\/v1\/tiers\/[a-z]+ · GET \/api\/v1\/tiers\/[a-z]+\/namespaces\?(state=[a-z]+&)?limit=10 \(objects:read\)\. A namespace is outdated/,
+      new RegExp(`^Apply recommendation ${RID} to ${NS}\\?$`), /^This opens an ordinary quota change through the pipeline, with the evidence in its pull request\. The approval rules decide it like any change\.$/,
+      new RegExp(`^POST …/namespaces/${NS}/recommendations/${RID}:apply · If-Match "${ETAG}" · Idempotency-Key$`), /^quotas:write( and namespaces:write)? in [a-z]+$/, /^operations:run in [a-z]+$/,
+      /^requests\.cpu \d+ → \d+ · requests\.memory \d+Gi → \d+Gi · tier [a-z]+$/, /^Justification \(optional\)$/, /^Added before the evidence in the request's justification\.$/,
+      /^The check passed \(dry run, 200\)\. Nothing is written yet\.$/, /^No approval needed: [a-z]+-change needs none, and the request is approved at once\.$/, /^fits: a decrease frees quota$/,
+      /^cpu [\d.]+× · memory [\d.]+×$/, /^[a-z]+-change: none needed$/, /^The check passed\. [A-Z][a-z ]+ sends this plan\.$/, /^Press Check \(dry run\) first: [A-Z][a-z ]+ stays off until a check passes\.$/,
+      new RegExp(`^202 Accepted · ${REQ} · (approved|pending_approval)$`), /^Approved at once: the bot's pull request opens now\. The recommendation is applied, with this request's ID\.$/,
+      new RegExp(`^Change container limits of ${NS}$`), /^PATCH changes the values you give and keeps the others\. A value beyond the tier adds the beyond-tier approval\.$/,
+      new RegExp(`^PATCH …/namespaces/${NS}/limitrange · If-Match "${ETAG}" · Idempotency-Key$`), /^A (CPU|memory) quantity, for example (4 or 500m|8Gi)\. Tier [a-z]+: [\dA-Za-z]+\.$/,
+      /^Re-render \d+ outdated$/, /^Re-render the \d+ outdated namespaces of tier [a-z]+\?$/, /^This starts the tiers-rerender operation\. /, /^POST \/api\/v1\/operations · Idempotency-Key$/, /^Start the operation$/,
+      /^\d+ days$/, /^\d+% · \+[\d.]+ pt a day$/, /^\d+% · (past warn|\d+ days to warn)$/,
+      /^GET \/api\/v1\/capacity\/history\?groupBy=environment&resolution=1d and GET \/api\/v1\/capacity\/forecast/,
+      /^200 OK · (fits|warn|exceeded|unknown)$/, /^Tier [a-z]+ on [A-Z][A-Z0-9_]*: CPU \d+% → \d+%, memory \d+% → \d+% committed; bound by (cpu|memory)\. Advisory: nothing is held\.$/,
+      /^POST \/api\/v1\/capacity:check · \{"clusterId":"[A-Z][A-Z0-9_]*","tier":"[a-z]+"\} \(capacity:read\)\. It changes nothing, so it needs no confirmation\.$/,
+      /^GET \/api\/v1\/capacity\/reports\?kind=[a-z-]+ \(reports:read\)\. A backtest replays/,
+      /^Run [A-Z][A-Z0-9_]*'s usage sweep now\?$/, /^The worker reads [A-Z][A-Z0-9_]*'s namespaces from its Thanos at one instant, /, /^POST \/api\/v1\/clusters\/[A-Z][A-Z0-9_]*\/analysis\/sweeps:run$/,
+      /^GET \/api\/v1\/clusters\/[A-Z][A-Z0-9_]*\/analysis\/namespaces\?kind=[a-z]+&limit=10 · GET …\/analysis\/recommendations\?state=open \(capacity:read\)\. POST …\/analysis\/sweeps:run \(operations:run\) runs the day's sweep now\. (\d+–\d+ of \d+|0 namespaces)\.$/,
+      /^[A-Z][A-Z0-9_]* is (unreachable|not imported): the last sweep's verdicts stay, dated, and the next sweep skips it\.$/,
+      /^Run sweep now needs operations:run in [a-z]+\. The API answers 404 cluster-not-found\.$/,
+      /^Re-rendering needs operations:run in [a-z, ]+\. The API answers 403 (forbidden|environment-forbidden)\.$/,
+      /^The stored reports need reports:read, which [a-z.]+'s roles do not grant \([a-z, -]+\)\. cmapi-operator and cmapi-admin hold it: ask the platform team\.$/
+    ];
     const reference = squeeze([QUOTAS_ROUND, CAPACITY_ROUND].join(" ").replace(/<[^>]+>/g, " "));
     const added = [...new Set(shown)].filter((t) => !reference.includes(squeeze(t)) && !KNOWN.some((re) => re.test(t)));
-    console.log(`  ${fromMockup.length} strings of the mockup's regions found; ${added.length} strings of the API's values or the portal's words: ${JSON.stringify(added.slice(0, 80))}`);
-    assert.deepEqual(errors, []);
+    writeFileSync(join(out, "q6-added.json"), JSON.stringify(added, null, 1));
+    assert.deepEqual(added, [], "no string that neither the mockup's regions nor the listed patterns have");
+    console.log(`  ${fromMockup.length} strings of the mockup's regions found on the page; ${new Set(shown).size} strings shown, each the mockup's or a listed pattern's`);
   });
 
   // ------------------------------------------------------------------ Layout and axe, at three widths and in both themes
@@ -700,7 +773,8 @@ try {
       await page.locator("#nx-rec-reason").fill("Month-end batch"); await page.locator("#nx-rec-panel").getByText(/^Before Dismiss recommendation/).waitFor(); }],
     ["limits refused", async (page) => { await quotas(page); await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click(); await page.locator("#nx-lim-cpu").fill("4");
       await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click(); await page.locator("#nx-lim-panel").getByText(/The check failed/).waitFor(); }],
-    ["tier rerender", async (page) => { await quotas(page); await card(page, "tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click(); await page.locator("#tr-run-panel").waitFor(); }],
+    ["tier rerender", async (page) => { await quotas(page); await card(page, "tier-card").getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+      await card(page, "tier-card").getByRole("button", { name: /^Re-render \d+ outdated$/ }).click(); await page.locator("#tr-run-panel").waitFor(); }],
     ["capacity", async (page) => { await capacity(page); await card(page, "cx-reports").locator("table").waitFor(); await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
       await card(page, "cx-check").getByText(/200 OK/).waitFor(); await card(page, "cx-analysis").locator("table tbody tr").first().waitFor(); }],
     ["sweep", async (page) => { await capacity(page); await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click(); await page.locator("#cx-sweep-panel").waitFor(); }]
