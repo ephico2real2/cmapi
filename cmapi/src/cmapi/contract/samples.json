@@ -10655,8 +10655,6 @@
               "annotations": {},
               "clusterId": "CRC",
               "createdAt": "2026-12-01T10:00:00Z",
-              "exception": null,
-              "findings": [],
               "labels": {},
               "managedBy": null,
               "name": "anyuid-crc",
@@ -10790,8 +10788,6 @@
               },
               "clusterId": "CRC",
               "createdAt": null,
-              "exception": null,
-              "findings": [],
               "labels": {
                 "cmapi.net/cluster-id": "CRC",
                 "cmapi.net/managed": "true"
@@ -10817,10 +10813,6 @@
               "annotations": {},
               "clusterId": "CRC",
               "createdAt": "2026-12-01T10:00:00Z",
-              "exception": null,
-              "findings": [
-                "User pdoe is bound directly: the grant outlives the person's offboarding"
-              ],
               "labels": {
                 "cmapi.net/managed": "true"
               },

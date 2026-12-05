@@ -1411,8 +1411,8 @@ export interface paths {
          * List the RoleBindings of a namespace
          * @description The RoleBindings of one namespace, by name. Each subject is listed once, as the authorizer matches it: a ServiceAccount
          *     that names no namespace is the binding's own. `managedBy` is `cmapi` for a binding made through cmapi
-         *     (`cmapi.net/managed: "true"`). Each User subject is a finding, a direct grant that outlives the person's offboarding,
-         *     unless the binding carries the annotation `cmapi.net/unmanaged-exception`.
+         *     (`cmapi.net/managed: "true"`), null for any other. A binding that cmapi did not create is listed as it is, with no
+         *     judgement of it.
          *
          *     **Requires** `objects:read`.
          */
@@ -3782,7 +3782,11 @@ export interface components {
             /** @description Paging */
             page: components["schemas"]["PageInfo"];
         };
-        /** BindingView */
+        /**
+         * BindingView
+         * @description A binding as it is on the cluster, and whether cmapi made it: a read passes no judgement on a binding that cmapi did
+         *     not create (#986).
+         */
         BindingView: {
             /**
              * Annotations
@@ -3804,18 +3808,6 @@ export interface components {
              * @example 2026-11-20T08:00:00Z
              */
             createdAt: string | null;
-            /**
-             * Exception
-             * @description The binding's cmapi.net/unmanaged-exception annotation: an exception that someone acknowledged on the object itself
-             * @example null
-             */
-            exception: string | null;
-            /**
-             * Findings
-             * @description Each User subject, a direct grant that outlives the person's offboarding; empty when the binding carries an exception
-             * @example []
-             */
-            findings: string[];
             /**
              * Labels
              * @description Its labels
@@ -17498,8 +17490,6 @@ export interface operations {
                      *           "annotations": {},
                      *           "clusterId": "CRC",
                      *           "createdAt": "2026-12-01T10:00:00Z",
-                     *           "exception": null,
-                     *           "findings": [],
                      *           "labels": {},
                      *           "managedBy": null,
                      *           "name": "anyuid-crc",
@@ -25322,8 +25312,6 @@ export interface operations {
                      *           },
                      *           "clusterId": "CRC",
                      *           "createdAt": null,
-                     *           "exception": null,
-                     *           "findings": [],
                      *           "labels": {
                      *             "cmapi.net/cluster-id": "CRC",
                      *             "cmapi.net/managed": "true"
@@ -25349,10 +25337,6 @@ export interface operations {
                      *           "annotations": {},
                      *           "clusterId": "CRC",
                      *           "createdAt": "2026-12-01T10:00:00Z",
-                     *           "exception": null,
-                     *           "findings": [
-                     *             "User pdoe is bound directly: the grant outlives the person's offboarding"
-                     *           ],
                      *           "labels": {
                      *             "cmapi.net/managed": "true"
                      *           },

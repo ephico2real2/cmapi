@@ -172,6 +172,10 @@ RBAC_PATHS = ("namespaces/payments-dev/roles", "namespaces/payments-dev/rolebind
               "sccs", "users", "groups", "users/pdoe/bindings", "groups/payments-admins/bindings")
 # Every route of the live reads that checks the cluster's environment (D6): each has its own check.
 LIVE_PATHS = (*RBAC_PATHS, "users/pdoe", "groups/payments-admins", "sync", "namespaces/pay-dev/drift")
+# What a binding of a live read carries: the object's metadata, its role and subjects, and whether cmapi made it. Nothing
+# more: the reads "show who has what and pass no judgement on objects cmapi did not create" (the owner's decision 29,
+# 2026-12-05), so no finding and no field for cmapi.net/unmanaged-exception (#986).
+BINDING_FIELDS = {"clusterId", "name", "namespace", "labels", "annotations", "createdAt", "roleRef", "subjects", "managedBy"}
 
 
 def test_every_read_answers_on_both_clusters_with_a_valid_cluster_id(two, keys):
@@ -200,13 +204,47 @@ def test_a_rolebinding_reads_as_the_authorizer_matches_it(two, keys):
         {"kind": "ServiceAccount", "name": "deployer", "namespace": "payments-dev", "apiGroup": None},
         {"kind": "User", "name": "pdoe", "namespace": None, "apiGroup": "rbac.authorization.k8s.io"}]
     assert b["managedBy"] == "cmapi" and b["roleRef"]["name"] == "admin"
-    assert b["findings"] == ["User pdoe is bound directly: the grant outlives the person's offboarding"]
+    assert set(b) == BINDING_FIELDS, "the User subject is listed, and no finding is made of it"
     crbs = {x["name"]: x for x in ok(client, keys, "/api/v1/clusters/CRC/clusterrolebindings")["items"]}
     sa = next(s for s in crbs["anyuid-crc"]["subjects"] if s["kind"] == "ServiceAccount")
     assert sa["namespace"] is None, "a ClusterRoleBinding gives a ServiceAccount subject no namespace"
     assert crbs["anyuid-crc"]["annotations"] == {}, "kubectl's copy of the object is not kept"
     roles = {x["name"]: x for x in ok(client, keys, "/api/v1/clusters/CRC/clusterroles")["items"]}
     assert roles["admin"]["aggregated"] is True and roles["admin"]["rules"][0]["verbs"] == ["*"]
+
+
+def test_the_reads_pass_no_judgement_on_objects_cmapi_did_not_create(two, keys):
+    """The owner's decision 29 (2026-12-05, under decision 28): a binding that cmapi did not create, here one that names a
+    User directly, reads with its role, its subjects and who made it, and no finding. cmapi.net/unmanaged-exception is an
+    annotation like any other: it shows in `annotations` and changes nothing else. The grant paths stay as they were."""
+    client, _, _, kubes = two
+    kube = kubes["CRC"]
+    seed(kube, "crc")
+    user = {"apiGroup": "rbac.authorization.k8s.io", "kind": "User", "name": "vic"}
+    admin = {"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": "admin"}
+    acknowledged = {"cmapi.net/unmanaged-exception": "agreed with the platform team"}
+    put(kube, "RoleBinding", "vic-admin", "payments-dev", roleRef=admin, subjects=[user])
+    put(kube, "RoleBinding", "vic-admin-acked", "payments-dev", roleRef=admin, subjects=[user],
+        metadata={"annotations": acknowledged})
+    put(kube, "ClusterRoleBinding", "vic-view", roleRef={**admin, "name": "view"}, subjects=[user])
+    for path in RBAC_PATHS:
+        for item in ok(client, keys, f"/api/v1/clusters/CRC/{path}")["items"]:
+            assert not {"findings", "exception"} & set(item), (path, item)
+    bindings = {b["name"]: b for b in ok(client, keys, "/api/v1/clusters/CRC/namespaces/payments-dev/rolebindings")["items"]}
+    crbs = {b["name"]: b for b in ok(client, keys, "/api/v1/clusters/CRC/clusterrolebindings")["items"]}
+    assert all(set(b) == BINDING_FIELDS for b in (*bindings.values(), *crbs.values()))
+    plain, acked = bindings["vic-admin"], bindings["vic-admin-acked"]
+    assert (plain["managedBy"], plain["subjects"]) == (None, [{**user, "namespace": None}])
+    assert acked["annotations"] == acknowledged
+    assert {**acked, "name": "vic-admin", "annotations": {}} == plain, "the annotation changes nothing but itself"
+    grants = ok(client, keys, "/api/v1/clusters/CRC/users/vic/bindings")["items"]
+    assert sorted((g["kind"], g["name"], g["path"], g["via"], g["managedBy"]) for g in grants
+                  if g["kind"] != "SecurityContextConstraints") == [
+        ("ClusterRoleBinding", "vic-view", "direct", None, None),
+        ("RoleBinding", "vic-admin", "direct", None, None),
+        ("RoleBinding", "vic-admin-acked", "direct", None, None)]
+    schemas = client.get("/openapi.json").json()["components"]["schemas"]
+    assert set(schemas["BindingView"]["properties"]) == BINDING_FIELDS, "the contract has no field for a judgement"
 
 
 def test_an_openshift_kind_on_plain_kubernetes_is_not_served_never_empty(two, keys):
