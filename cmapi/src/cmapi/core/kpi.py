@@ -161,6 +161,15 @@ def managed_coverage(registry: Any, reserved_patterns: Iterable[str]) -> tuple[f
     return (managed / total if total else None), total
 
 
+# The age of the oldest open transaction in cmapi's database, other than this read's own (#974). pg_stat_activity has a row for
+# each process of the server, so on a server that cmapi shares (docs/12) another database's transaction would read as cmapi's,
+# though it does not hold back the vacuum of cmapi's tables. 'idle in transaction' counts: an open transaction holds back vacuum.
+# clock_timestamp(), not now(): now() is when this read's transaction began, before its activity snapshot, so a transaction
+# begun in between would read a negative age. docs/17, "The database figures", quotes the sources.
+OLDEST_TRANSACTION = ("SELECT extract(epoch FROM clock_timestamp() - min(xact_start)) FROM pg_stat_activity "
+                      "WHERE datname = current_database() AND pid <> pg_backend_pid() AND state <> 'idle' "
+                      "AND xact_start IS NOT NULL")
+
 
 def database_figures(db: Any) -> dict[str, Any]:
     """Pool, connections, size and WAL; each unavailable when the query cannot run."""
@@ -177,8 +186,7 @@ def database_figures(db: Any) -> dict[str, Any]:
             out["connections"] = c.execute(text("SELECT count(*) FROM pg_stat_activity")).scalar()
             out["connectionsMax"] = int(c.execute(text("SHOW max_connections")).scalar())
             out["sizeBytes"] = int(c.execute(text("SELECT pg_database_size(current_database())")).scalar())
-            oldest = c.execute(text("SELECT extract(epoch FROM now() - min(xact_start)) FROM pg_stat_activity "
-                                    "WHERE state <> 'idle' AND xact_start IS NOT NULL")).scalar()
+            oldest = c.execute(text(OLDEST_TRANSACTION)).scalar()
             out["oldestTransactionSeconds"] = float(oldest) if oldest is not None else 0.0
             try:
                 out["walBytes"] = int(c.execute(text("SELECT coalesce(sum(size), 0) FROM pg_ls_waldir()")).scalar())

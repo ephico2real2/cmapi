@@ -155,7 +155,10 @@ class KpiDatabase(Api):
     connections_max: int | None = Field(description="The server's `max_connections`", examples=[100])
     size_bytes: int | None = Field(description="`pg_database_size` of cmapi's database", examples=[10255383])
     wal_bytes: int | None = Field(description="The size of the WAL folder. Null without the `pg_monitor` role", examples=[83886080])
-    oldest_transaction_seconds: float | None = Field(description="The age of the oldest open transaction", examples=[0.0])
+    oldest_transaction_seconds: float | None = Field(
+        description="The age in seconds of the oldest open transaction in cmapi's database, idle ones included, 0 when none is "
+                    "open. Not another database's on the same server. Without `pg_read_all_stats` (which `pg_monitor` has), "
+                    "only the sessions of cmapi's role are seen", examples=[0.0])
 
 
 class KpiWindow(Api):
