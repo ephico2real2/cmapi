@@ -57,7 +57,6 @@ class Target:
     env: str
     instance: str
     before: AccessFolder
-    namespace_labels: Mapping[str, str]
 
     @property
     def sources(self) -> dict[str, str]:
@@ -108,7 +107,7 @@ def _plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Cal
     if precondition:
         check_if_match(if_match, etag, precondition)
     labels = (ns_doc.get("metadata") or {}).get("labels") or {}
-    target = Target(p, who, cluster_id, ns, env, p.cfg.name, AccessFolder.read(prev, ns), labels)
+    target = Target(p, who, cluster_id, ns, env, p.cfg.name, AccessFolder.read(prev, ns))
     result = edit(target)
     base = folder(cluster_id, ns)
 
