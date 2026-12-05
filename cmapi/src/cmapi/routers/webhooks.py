@@ -244,7 +244,7 @@ async def argocd_webhook(request: Request, c: AppContext = Depends(ctx),
 
 def _receive_argocd(c: AppContext, n: Notification) -> ArgoReceipt:
     policy = c.registry.policies.get(n.cluster_id)
-    mode = (policy.delivery if policy else None) or c.delivery.mode
+    mode = c.delivery.mode_for(policy)
     template = c.delivery.argocd_root_application
     if policy is None or mode == "apply" or (mode == "gitops" and c.delivery.signal == "flux"):
         template = None

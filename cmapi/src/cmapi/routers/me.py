@@ -16,7 +16,7 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.metadata import MetadataKeys
 from cmapi.core.clients.kube import WatchCache
 from cmapi.core.models import ClusterHealth, ClusterList, ClusterView, Me, MetadataKeysView
-from cmapi.core.registry import ClusterState
+from cmapi.core.registry import ClusterPolicy, ClusterState
 from cmapi.plugins.expiration.rules import ExpirationRules
 from cmapi.routers import ClusterId, caller, ctx, require
 
@@ -37,23 +37,33 @@ def me(who: Identity = Depends(caller), c: AppContext = Depends(ctx)) -> dict:
             "operatorEnvironments": roles.operator_environments(who)}
 
 
+def _with_delivery(c: AppContext, view: dict[str, Any], policy: ClusterPolicy | None) -> dict[str, Any]:
+    """A cluster's view with its delivery mode (#968). The mode is configuration, read by the rule the worker delivers by
+    (DeliveryConfig.mode_for), so the list makes no call to a cluster or to Argo CD for it, and a cluster that does not answer
+    still shows it. GET .../sync stays the live read of Argo CD's own state."""
+    return {**view, "delivery": {"mode": c.delivery.mode_for(policy)}}
+
+
 @router.read("/clusters", summary="List known clusters",
-             returns="Every cluster with its environment, import status and the findings of its checks.",
+             returns="Every cluster with its environment, delivery mode, import status and the findings of its checks.",
              permission="clusters:read", response_model=ClusterList)
 def clusters(who: Identity = Depends(require("clusters:read")), c: AppContext = Depends(ctx)) -> dict:
     """Every cluster from clusters.yaml and every imported one, with its import status and the findings
-    of the six checks. A cluster with a policy entry but no import Secret shows not-imported."""
-    return {"items": [st.view() for st in c.registry.snapshots()]}
+    of the six checks. A cluster with a policy entry but no import Secret shows not-imported. `delivery.mode` is the
+    cluster's delivery mode from configuration (clusters.yaml `delivery`, else integrations.yaml `delivery.mode`): no call
+    to the cluster or to Argo CD is made for it."""
+    return {"items": [_with_delivery(c, st.view(), st.policy) for st in c.registry.snapshots()]}
 
 
 @router.read("/clusters/{cluster_id:cluster_id}", summary="Get one cluster",
-             returns="The cluster with its environment, import status and the findings of its checks.",
+             returns="The cluster with its environment, delivery mode, import status and the findings of its checks.",
              permission="clusters:read", response_model=ClusterView, problems=["cluster-not-found"])
 def get_cluster(cluster_id: ClusterId, who: Identity = Depends(require("clusters:read")), c: AppContext = Depends(ctx)) -> dict:
     """One cluster as `GET /api/v1/clusters` lists it: its clusters.yaml policy, its import status and the redacted findings of
     the six import checks, each with its fix. A cluster that neither clusters.yaml nor an import Secret names is 404
     `cluster-not-found`. Every holder of `clusters:read` sees it, as in the list."""
-    return c.registry.snapshot(cluster_id).view()
+    st = c.registry.snapshot(cluster_id)
+    return _with_delivery(c, st.view(), st.policy)
 
 
 def _watch_health(cache: WatchCache, kind: str, now: float) -> dict[str, Any]:
@@ -158,6 +168,7 @@ def probe(id: ClusterId, who: Identity = Depends(require("operations:run")), c: 
     """Run the relist checks on this cluster's last discovered import and return its current diagnostics.
     No Secret or cluster resource is changed. A known cluster without an import returns its not-imported view."""
     # An import without a configured environment can only be probed by an unrestricted grant.
-    if not c.cfg.roles.allowed(who, "operations:run", c.registry.get(id).environment or ""):
+    st = c.registry.get(id)
+    if not c.cfg.roles.allowed(who, "operations:run", st.environment or ""):
         raise Problem(404, "cluster-not-found", f"Unknown cluster {id}")
-    return c.registry.probe(id)
+    return _with_delivery(c, c.registry.probe(id), st.policy)
