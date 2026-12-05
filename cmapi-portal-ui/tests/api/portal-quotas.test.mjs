@@ -791,10 +791,11 @@ try {
       await card(page, "cx-check").getByText(/200 OK/).waitFor(); await card(page, "cx-analysis").locator("table tbody tr").first().waitFor(); }],
     ["sweep", async (page) => { await capacity(page); await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click(); await page.locator("#cx-sweep-panel").waitFor(); }]
   ];
-  for (const width of [390, 820, 1440]) {
-    await check(`Q-V the round's views at ${width} px, light and dark: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding`, async () => {
+  // One check for each width and theme: seven views each, under the check's 90 s in the installed Chrome too.
+  for (const width of [390, 820, 1440]) for (const theme of ["light", "dark"]) {
+    await check(`Q-V the round's views at ${width} px, ${theme}: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding`, async () => {
       let scans = 0;
-      for (const theme of ["light", "dark"]) {
+      {
         for (const [name, reach] of VIEWS) {
           const { context, page, errors } = await fresh({ user: "operator", width });
           expectedStatus = [422];
@@ -817,7 +818,7 @@ try {
           await context.close();
         }
       }
-      console.log(`  ${VIEWS.length} views, 2 themes, ${scans} axe scans`);
+      console.log(`  ${VIEWS.length} views, ${scans} axe scans`);
     });
   }
 
