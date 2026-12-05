@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-04 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-04, afternoon (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,35 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-04, 11:10Z
+## Current: 2026-12-04, afternoon (after 17:31Z)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies and review-record comments, the issue bodies and `workbench/cmapi/feature-push/RULES.md`; the coordinator checks it. Anything it could not read is marked "not verified". It adds to the 11:10Z section below.
+
+`main` is `64c12298` (PR #945, merged 2026-12-04T17:31:34Z). **Four PRs merged since the records PR #928 (`041e059e`, 11:45:31Z).** The check rollup of each shows successes and one skipped job. `REQUIRED_REVISION` is still `"0018"`: none adds a migration. The contract has **112 operations** (`python3` over `cmapi/contract/openapi.json` on origin/main), 80 of them with no mockup action (`docs/diagrams/portal-architecture/README.md`, lines 5 and 147). **Stories:** 8 of 17 closed, as before; each needs the owner's approval and a proof comment. No result below ran on CRC or kind.
+
+**Merged since PR #928 (4 PRs), in merge order.**
+
+| Area | Issues | PR (merge commit, time) | Proof and reviewers |
+|---|---|---|---|
+| **Apply-mode deliverer may bind ServiceAccounts** in managed namespaces, and nothing more (ClusterRole `cmapi-deliverer`, policy `cmapi-deliverer-managed-only`, `access.clusterRoles` and `access.sccs` values) | #898 (closes, sev:high), Part of #23 | #919 (`aca21b65`, 12-04 14:42Z) | CI. Fable 5.2 R1 and Opus 5.5 R2 (review record on the PR). Coordinator: `test_deliverer_policy_script` 2, `test_review_g_chart` 49, `test_plain_manifests` 75. Not run: kind locally, CRC. CI's kind job runs the 26-case policy script |
+| **Apply scope**: apply and prune write only the kinds cmapi writes (`WRITTEN_KINDS`, `kind-not-written` 409); the whole plan is checked before the first write | #924 (closes), Part of #23 | #947 (`6915c1d3`, 12-04 15:39Z) | CI. Fable 5.2 R1 and Opus 5.5 R2. Measured before the fix on PostgreSQL (PR body). Recovery gap filed as #949 |
+| **Labels-only change** from the Namespaces tab goes to `PATCH .../metadata`; falls back to the namespace PATCH where the metadata plugin is off | #930 (closes), Part of #22 | #946 (`debc95a2`, 12-04 16:37Z) | CI. Fable 5.2 R1 only (Medium regression fixed). Stand-in tests 11, `tsc` clean. Not run: installed Chrome, any cluster |
+| **ServiceAccount routes** re-check a replay's permission and apply the unmapped-cluster read rule (#908's helpers) | #923 (closes), Part of #23 | #945 (`64c12298`, 12-04 17:31Z) | CI. Fable 5.2 R1 and Opus 5.5 R2, no findings; 9 tests fail on main's router and pass at head |
+
+**Open PRs (2026-12-04, read from `gh`).**
+
+| PR | Story or issue | State |
+|---|---|---|
+| #948 | #935 (closes, sev:medium, security), Part of #23 | Head `4391e749`; CI success and one skipped job; `DIRTY` against main. The drift read reports the Roles and RoleBindings Git does not hold (`unheld_rbac`). Fable 5.2 R1 no findings; Opus 5.5 R2 one Low, fixed. **Lands next** (not verified that it merged after this was written) |
+| #936 | Mockup round for #15, #25, #26, #27, #29 (closes #932) | Head `999f9aa1`; CI green. **Waits for the owner's approval of the screens**: 72 files under `docs/reviews/2026-12-03-api-mockup-round/screenshots/` on branch `mockup/live-reads-analysis-round`. `DIRTY` against main; its counts (99) are older than main's 112 |
+
+**Issues filed since #928** (read from `gh`, 2026-12-04): #949 (sev:medium, Backlog: after a refused write on the merged path the request has no way out), #950 (sev:low, Backlog, an owner decision: record an adopted namespace's RoleBindings at adoption?), #951 (sev:low, Backlog: docs/02:2549 says the drift view uses the watch cache), #952 (sev:low, Backlog: the live Claude Doc "Technical Design v2" has fallen behind docs/02; #948's two edits mirrored at rev 394). Closed by the PRs above: #898, #923, #924, #930.
+
+**Next** (from the coordinator): land #948; the Medium backlog #949, #882 and #917, #883, #891, #895, #915; then #952.
+
+**Tooling lesson** (`workbench/cmapi/feature-push/RULES.md`, 2026-12-04): after a reviewer's fix that edits code a doc cites, run `scripts/doc-citations.py --relocate` and `test_doc_citations.py` before pushing (#919's CI service job failed on that one test, 4428 passed). The lesson "never edit a script while a run of it is live" is not in `RULES.md`: not verified.
+
+## Previous: 2026-12-04, 11:10Z (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies and the owner's decisions file; the coordinator checks it. Anything it could not read is marked "not verified". It adds to the 2026-12-03 section below.
 
