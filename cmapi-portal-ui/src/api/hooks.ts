@@ -859,10 +859,11 @@ export function useIssueToken(): Outcome<ServiceAccountToken> & {
 }
 
 /** GET /api/v1/tiers with no environment: the catalog of each environment that the instance serves. */
-export function useCatalog(): Result<TierCatalog> & { reload: () => void } {
+export function useCatalog(enabled = true): Result<TierCatalog> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
     queryKey: ["tiers", ""],
+    enabled,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET("/api/v1/tiers", { signal });
       if (!data) throw problemOf(response, error);

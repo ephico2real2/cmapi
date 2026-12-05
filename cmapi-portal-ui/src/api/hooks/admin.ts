@@ -77,10 +77,11 @@ export function useIntegrations(): Result<Integrations> & { reload: () => void }
 }
 
 /** GET /api/v1/admin/auto-approval (requests:read): whether the kill switch is on, who set it, when and why. */
-export function useAutoApproval(): Result<SwitchView> & { reload: () => void } {
+export function useAutoApproval(enabled: boolean): Result<SwitchView> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
     queryKey: ["auto-approval"],
+    enabled,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET("/api/v1/admin/auto-approval", { signal });
       if (!data) throw problemOf(response, error);
@@ -143,7 +144,15 @@ export function useSwitch(): Outcome<SwitchView> & { send: (pause: boolean, reas
   return { ...outcomeOf(mutation), send: (pause, reason) => send({ pause, reason }), error: mutation.error, reset: mutation.reset };
 }
 
-/** GET /api/v1/operations (operations:run): one page, newest first, keyed on its cursor; the old page stays while the next loads. */
+/** The phases in which a run has ended (core/operations.py, FINAL_RUN): its steps and its phase change no more. */
+export const FINAL_PHASES: ReadonlySet<Operation["phase"]> = new Set(["Succeeded", "Failed", "Error", "Stopped"]);
+/** How often a run that has not ended is read again, so the card follows its steps: the Workflow tab's interval for an open request. */
+const FOLLOW_MS = 5000;
+
+/**
+ * GET /api/v1/operations (operations:run): one page, newest first, keyed on its cursor; the old page stays while the next
+ * loads. A page with a run that has not ended is read again until each has.
+ */
 export function useOperations(params: OperationsQuery, enabled: boolean): Result<OperationPage> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
@@ -154,12 +163,16 @@ export function useOperations(params: OperationsQuery, enabled: boolean): Result
       const { data, error, response } = await api.GET("/api/v1/operations", { params: { query: params }, signal });
       if (!data) throw problemOf(response, error);
       return data;
-    }
+    },
+    refetchInterval: (q) => (q.state.data?.items.some((o) => !FINAL_PHASES.has(o.phase)) ? FOLLOW_MS : false),
   });
   return { ...resultOf(query), reload: () => void query.refetch() };
 }
 
-/** GET /api/v1/operations/{operation_id} (operations:run): the status of record of one run, each step row with its phase. */
+/**
+ * GET /api/v1/operations/{operation_id} (operations:run): the status of record of one run, each step row with its phase. A
+ * run that has not ended is read again until it has: nothing else tells the page that a step moved.
+ */
 export function useOperation(operationId: string | null): Result<Operation> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
@@ -169,7 +182,8 @@ export function useOperation(operationId: string | null): Result<Operation> & { 
       const { data, error, response } = await api.GET("/api/v1/operations/{operation_id}", { params: { path: { operation_id: operationId! } }, signal });
       if (!data) throw problemOf(response, error);
       return data;
-    }
+    },
+    refetchInterval: (q) => (q.state.data && !FINAL_PHASES.has(q.state.data.phase) ? FOLLOW_MS : false),
   });
   return { ...resultOf(query), reload: () => void query.refetch() };
 }

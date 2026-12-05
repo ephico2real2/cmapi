@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { withoutProposed } from "../proposed.mjs";
-import { adminState, OP_TEMPLATES, RELOADED as STAND_IN_RELOADED, RESTART as STAND_IN_RESTART } from "./standin-admin.mjs";
+import { adminState, OP_TEMPLATES, operationRow, RELOADED as STAND_IN_RELOADED, RESTART as STAND_IN_RESTART } from "./standin-admin.mjs";
 import { apiHandler, SAMPLES, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -134,6 +134,22 @@ try {
     const reconcile = await s.call("POST", "/api/v1/operations", "operator", { body: { template: "reconcile", parameters: {} }, key: "k4" });
     assert.equal(reconcile.body.detail, "Missing permission approvals:pause in every environment: this operation acts on the whole instance or on a cluster with no environment");
     assert.equal((await s.call("POST", "/api/v1/operations", "admin", { body: { template: "reconcile", parameters: {} }, key: "k5" })).status, 202);
+    // A replay is checked as the start was (start, `held`): the template's permissions too, for a grant narrower now.
+    USERS.admin.role = "cmapi-operator";
+    try {
+      const replay = await s.call("POST", "/api/v1/operations", "admin", { body: { template: "reconcile", parameters: {} }, key: "k5" });
+      assert.deepEqual([replay.status, replay.body.detail], [403, "Missing permission approvals:pause in every environment: this operation acts on the whole instance or on a cluster with no environment"]);
+    } finally {
+      USERS.admin.role = "cmapi-admin";
+    }
+    // cluster-onboard's start check (ops/__init__.py, _check_cluster_id): its cluster-id is a label value, the service's pattern.
+    const pattern = /^_CLUSTER_ID = re\.compile\(r"([^"]+)"\)/m.exec(source("cmapi/src/cmapi/core/operations.py"))?.[1];
+    assert.ok(pattern && source("cmapi-portal-ui/tests/api/standin-admin.mjs").includes(`/${pattern}/`), "the stand-in's pattern of a cluster ID is core/operations.py's");
+    const badId = await s.call("POST", "/api/v1/operations", "admin", { body: { template: "cluster-onboard", parameters: { "cluster-id": "not a cluster!" } }, key: "k7" });
+    assert.deepEqual([badId.status, badId.body.code, badId.body.errors.map((e) => e.field)], [422, "validation-failed", ["parameters.cluster-id"]]);
+    // OperationStart forbids a field it does not name (core/models.py, Api: extra="forbid").
+    assert.equal((await s.call("POST", "/api/v1/operations", "operator", { body: { ...tier, force: true }, key: "k8" })).body.code, "validation-failed");
+    assert.equal((await s.call("POST", "/api/v1/operations", "operator", { body: { template: "tiers-rerender", parameters: "small" }, key: "k9" })).body.code, "validation-failed");
     s.state.admin.engine = "down";
     assert.equal((await s.call("POST", "/api/v1/operations", "admin", { body: tier, key: "k6" })).body.code, "operations-engine-unavailable");
     // The list and one run: where the caller acts only.
@@ -158,7 +174,7 @@ try {
 
   // ---------------------------------------------------------------------------------------------------- in the browser
   // No browser for a run of the checks above alone (CHECK=A-F,A-T,A-W,A-S).
-  const BROWSER_CHECKS = ["A-L", "A-I", "A-R", "A-P", "A-O", "A-C", "A-G", "A-E", "R-K", "B-1", "A-6", "A-V1440", "A-V820", "A-V390"];
+  const BROWSER_CHECKS = ["A-L", "A-I", "A-R", "A-P", "A-O", "A-D", "A-N", "A-C", "A-G", "A-E", "R-K", "B-1", "A-6", "A-V1440", "A-V820", "A-V390"];
   if (!process.env.CHECK || BROWSER_CHECKS.some((name) => process.env.CHECK.split(",").some((prefix) => name.startsWith(prefix) || prefix.startsWith(name)))) {
     issuer = await startIssuer({ redirectUris: () => [portal.page] });
     api = await startApi({ issuer, portalOrigin: () => portal.origin });
@@ -205,6 +221,21 @@ try {
       assert.ok(!(await page.getByRole("tab").allInnerTexts()).includes("Admin"), "no Admin tab without clusters:read");
       await context.close();
       assert.deepEqual(errors, []);
+    }
+    {
+      // A site's own role with clusters:read alone: the tab shows, and no card that needs another permission is read.
+      const { context, page, errors } = await fresh({ user: "inventory" });
+      await open(page);
+      await card(page, "Plugins").locator("tbody tr").first().waitFor();
+      const sw = card(page, "Auto-approval");
+      await sw.getByText("Not shown: requests:read is not granted").waitFor();
+      assert.match(await sw.innerText(), /The switch needs requests:read, which site\.inventory's roles do not grant \(site-inventory\)\./);
+      assert.equal(await page.locator("#ad-sw").count(), 0, "no switch to press without its state");
+      await card(page, "Operations").getByText("Not shown: operations:run is not granted").waitFor();
+      assert.deepEqual(["/api/v1/admin/auto-approval", "/api/v1/tiers", "/api/v1/operations", "/api/v1/admin/git-log"].filter((path) => calls("GET", path).length), [],
+        "a card the person may not read sends no call");
+      assert.deepEqual(errors, []);
+      await context.close();
     }
     const { context, page, errors } = await fresh({ user: "viewer" });
     await open(page);
@@ -389,6 +420,16 @@ try {
     await panel.getByText(/202 Accepted · op-20261204-00000002/).waitFor();
     assert.equal(new Set(calls("POST", "/api/v1/operations").map((c) => c.key)).size, 2);
     await panel.getByRole("button", { name: "Close" }).click();
+    // The same start confirmed again after the API answered it is a new run with a new key, never a replay of the one before.
+    await page.locator("#ad-start-tiers-rerender").click();
+    await page.locator("#ad-start-tier").fill("small");
+    await page.locator("#ad-start-environments").fill("dev");
+    await panel.getByRole("button", { name: "Start the operation" }).click();
+    await panel.getByText(/202 Accepted · op-20261204-00000003/).waitFor();
+    assert.equal(new Set(calls("POST", "/api/v1/operations").map((c) => c.key)).size, 3, "an answered start used its key up");
+    assert.deepEqual(calls("POST", "/api/v1/operations").at(-1).body, calls("POST", "/api/v1/operations").at(-2).body, "the same template and parameters");
+    assert.equal(api.state.admin.operations.length, 5, "the API started a third run");
+    await panel.getByRole("button", { name: "Close" }).click();
     // A refusal is the API's problem, as it sent it.
     api.state.admin.engine = "down";
     expected = [503];
@@ -400,6 +441,87 @@ try {
     assert.match(await onboard.innerText(), /Nothing was started\. Requests are not affected\./);
     // The lost answer is the one error Chrome reports: the stand-in closed the socket on purpose.
     assert.deepEqual(errors.filter((e) => !/ERR_EMPTY_RESPONSE \(http:\/\/127\.0\.0\.1:\d+\/api\/v1\/operations\)/.test(e)), []);
+    await context.close();
+  });
+
+  await check("A-D a double click sends one call, and a field keeps what was sent while its call is in flight: pause, reload, start, cancel", async () => {
+    const { context, page, errors } = await fresh();
+    await open(page);
+    await card(page, "Operations").getByText("op-20261204-70b61e73 · tiers-rerender · steps").waitFor();
+    // The API holds its answer to one route, so the second click and the typing come while the call is in flight.
+    const inFlight = async (path, press, during = async () => undefined) => {
+      let answer;
+      api.state.hold = { match: (c) => c.method === "POST" && c.path === path, until: new Promise((resolve) => { answer = resolve; }) };
+      await press.dblclick();
+      for (let i = 0; i < 40 && !calls("POST", path).length; i++) await page.waitForTimeout(50);
+      await during();
+      await press.click();
+      await page.waitForTimeout(300);
+      api.state.hold = null;
+      answer();
+    };
+    const sent = (path) => calls("POST", path).map((c) => c.body);
+
+    await page.locator("#ad-sw").click();
+    const pause = confirmation(page, "Pause auto-approval on nonprod?");
+    await page.locator("#ad-sw-reason").fill("incident 4711");
+    await inFlight("/api/v1/admin/auto-approval:pause", pause.getByRole("button", { name: "Pause auto-approval" }), async () => {
+      await page.locator("#ad-sw-reason").pressSequentially(" and more");
+      assert.equal(await page.locator("#ad-sw-reason").inputValue(), "incident 4711", "the reason that was sent stays");
+    });
+    await pause.getByText("200 OK · paused").waitFor();
+    assert.deepEqual(sent("/api/v1/admin/auto-approval:pause"), [{ reason: "incident 4711" }], "one pause, with the reason that the field shows");
+    await pause.getByRole("button", { name: "Close" }).click();
+
+    await page.locator("#ad-reload").click();
+    const reload = confirmation(page, "Reload the nonprod instance's rules?");
+    await inFlight("/api/v1/admin/reload", reload.getByRole("button", { name: "Reload rules" }));
+    await reload.getByText("200 OK · reloaded").waitFor();
+    assert.equal(calls("POST", "/api/v1/admin/reload").length, 1, "one reload");
+    await reload.getByRole("button", { name: "Close" }).click();
+
+    await page.locator("#ad-start-tiers-rerender").click();
+    const start = confirmation(page, "Start tiers-rerender");
+    await page.locator("#ad-start-tier").fill("small");
+    await page.locator("#ad-start-environments").fill("dev");
+    await inFlight("/api/v1/operations", start.getByRole("button", { name: "Start the operation" }), async () => {
+      await page.locator("#ad-start-tier").pressSequentially("er");
+      assert.equal(await page.locator("#ad-start-tier").inputValue(), "small", "the tier that was sent stays");
+    });
+    await start.getByText(/202 Accepted · op-20261204-00000001/).waitFor();
+    assert.deepEqual(sent("/api/v1/operations"), [{ template: "tiers-rerender", parameters: { tier: "small", environments: ["dev"] } }], "one start");
+    assert.equal(api.state.admin.operations.length, 3, "the API started one run");
+    await start.getByRole("button", { name: "Close" }).click();
+
+    await page.locator("#ad-cancel").click();
+    const cancel = confirmation(page, "Cancel op-20261204-00000001?");
+    await inFlight("/api/v1/operations/op-20261204-00000001:cancel", cancel.getByRole("button", { name: "Cancel operation" }));
+    await cancel.getByText("200 OK · cancel asked").waitFor();
+    assert.equal(calls("POST", "/api/v1/operations/op-20261204-00000001:cancel").length, 1, "one cancel");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("A-N a run that has not ended is read again until it ends: its phase and its steps follow the API with nothing pressed", async () => {
+    const { context, page, errors } = await fresh({ user: "operator" });
+    await open(page);
+    const ops = card(page, "Operations");
+    const id = "op-20261204-70b61e73";
+    const run = ops.locator("table[aria-label='Operations'] tbody tr", { hasText: id });
+    await ops.getByText(`${id} · tiers-rerender · steps`).waitFor();
+    await run.getByText("Running", { exact: true }).waitFor();
+    // The worker ends the run. The page reads a run that has not ended at 5-second intervals (src/api/hooks/admin.ts, FOLLOW_MS).
+    api.state.admin.operations = api.state.admin.operations.map((r) => (r.operationId === id
+      ? operationRow({ ...r, phase: "Succeeded", finishedAt: "2026-12-04T09:00:09Z", steps: r.steps.map((s) => ({ ...s, phase: "Succeeded", finishedAt: "2026-12-04T09:00:09Z" })) }) : r));
+    await run.getByText("Succeeded", { exact: true }).waitFor({ timeout: 12_000 });
+    await ops.locator("table[aria-label='Steps'] tbody tr").getByText("Succeeded", { exact: true }).waitFor({ timeout: 12_000 });
+    await page.locator("#ad-cancel").waitFor({ state: "detached" });
+    // Every run on the page has ended: neither the list nor the run is read again.
+    const reads = () => [calls("GET", "/api/v1/operations").length, calls("GET", `/api/v1/operations/${id}`).length];
+    const before = reads();
+    await page.waitForTimeout(6000);
+    assert.deepEqual(reads(), before, "a run that ended is read no more");
+    assert.deepEqual(errors, []);
     await context.close();
   });
 

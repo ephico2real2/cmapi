@@ -17,7 +17,7 @@
 //      it says which.
 //   3. The confirm sends one call, one at a time. A start carries an Idempotency-Key (crypto.randomUUID) that belongs to the
 //      start: the same start sent again after a refusal or a lost answer keeps it, so the API starts it once; a changed one
-//      gets a new one.
+//      gets a new one, and so does the same one confirmed again after the API answered it.
 //   4. The answer is said in the confirmation's live region, present from its first render, and takes the focus: the API's
 //      2xx with an excerpt of its body, or the problem as the API sent it. A lost answer keeps the question, so the same call
 //      can be confirmed again. Close, Not now, Keep it running and Cancel give the focus back to the control that opened it.
@@ -25,7 +25,7 @@ import { Stack } from "@patternfly/react-core";
 import { useEffect, useRef, useState } from "react";
 import { useCatalog, useMe, usePlugins } from "../api/hooks";
 import type { Outcome, Result } from "../api/hooks";
-import { problemBody, useAutoApproval, useCancelOperation, useGitLog, useIntegrations, useOperation, useOperations, useReload, useStartOperation, useSwitch, useVersion } from "../api/hooks/admin";
+import { FINAL_PHASES as FINAL, problemBody, useAutoApproval, useCancelOperation, useGitLog, useIntegrations, useOperation, useOperations, useReload, useStartOperation, useSwitch, useVersion } from "../api/hooks/admin";
 import type { Operation, OperationStart, OperationSummary, ReloadView, SwitchView } from "../api/hooks/admin";
 import { PERMISSION } from "../api/permissions.generated";
 import { AdminHead, GitLogCard, InstanceCards, OperationsCard, ReloadCard, SwitchCard } from "../components/admin/AdminCards";
@@ -42,6 +42,8 @@ const OPS = PERMISSION["POST /api/v1/operations"];
 const RELOAD = PERMISSION["POST /api/v1/admin/reload"];
 const PAUSE = PERMISSION["POST /api/v1/admin/auto-approval:pause"];
 const GIT_LOG = PERMISSION["GET /api/v1/admin/git-log"];
+const SWITCH = PERMISSION["GET /api/v1/admin/auto-approval"];
+const TIERS = PERMISSION["GET /api/v1/tiers"];
 const LIST_LIMIT = 25;
 
 const J = (o: unknown): string => JSON.stringify(o, null, 2);
@@ -50,7 +52,6 @@ const problemText = (status: number, body: Record<string, unknown>): string => `
 
 const RUN_TONE: Record<string, string> = { Running: "info", Succeeded: "ok", Failed: "bad", Error: "bad", Pending: "", Stopped: "" };
 const STEP_TONE: Record<string, string> = { Succeeded: "ok", Running: "info", Waiting: "info", Pending: "", Failed: "bad", Error: "bad", Skipped: "", Stopped: "" };
-const FINAL = new Set(["Succeeded", "Failed", "Error", "Stopped"]);
 
 /** The status of a card's read: loading, an error with Try again, or the permission that the API refused. */
 function statusOf<T>(r: Result<T> & { reload: () => void }, words: { loading: string; error: string; forbidden: string }): CardStatus | null {
@@ -94,7 +95,9 @@ export function AdminTab({ config }: TabProps) {
   const version = useVersion();
   const integrations = useIntegrations();
   const plugins = usePlugins();
-  const sw = useAutoApproval();
+  // A card the person may not read sends no call: the tab needs clusters:read only, and a site's own role may hold no more.
+  const canSwitch = held(SWITCH);
+  const sw = useAutoApproval(canSwitch);
   const canOps = held(OPS);
   const [cursor, setCursor] = useState<string | null>(null);
   const ops = useOperations({ limit: LIST_LIMIT, ...(cursor ? { cursor } : {}) }, canOps);
@@ -103,7 +106,8 @@ export function AdminTab({ config }: TabProps) {
   const selected = list.find((o) => o.operationId === picked)?.operationId ?? picked ?? list[0]?.operationId ?? null;
   const op = useOperation(canOps ? selected : null);
   const gitLog = useGitLog(held(GIT_LOG));
-  const catalog = useCatalog();
+  // The tiers name the start's hint only: read by a person who may start a run and may read them.
+  const catalog = useCatalog(canOps && held(TIERS));
 
   const reload = useReload();
   const toggle = useSwitch();
@@ -259,7 +263,10 @@ export function AdminTab({ config }: TabProps) {
         if (todo.length) return;
         const print = JSON.stringify(body);
         if (startKey.current?.print !== print) startKey.current = { print, key: crypto.randomUUID() };
-        void start.start(body, startKey.current.key).then((d) => setPicked(d.operationId), () => undefined);
+        // An answered start used its key up: the API keeps it for as long as the run is kept, so the same template and
+        // parameters confirmed again must be a new run with a new key, never a replay of the one that ended (start_key: "A new
+        // random value for each new operation"). A refusal or a lost answer keeps the key, for the same start sent again.
+        void start.start(body, startKey.current.key).then((d) => { startKey.current = null; setPicked(d.operationId); }, () => undefined);
       };
       return { danger: false, title: `Start ${act.template}`, lede: `${def.lede} The run's steps that change a namespace open ordinary requests, which you cannot approve.`,
         rows: [{ k: "Call", v: "POST /api/v1/operations · Idempotency-Key" }, { k: "Permission", v: `${OPS}${def.perms.map((p) => ` and ${p} (cmapi-admin)`).join("")}` }],
@@ -290,7 +297,8 @@ export function AdminTab({ config }: TabProps) {
       <InstanceCards version={versionView} plugins={pluginRows} />
       <ReloadCard view={{ files, offer: reloadOffer, panel: at === "reload" ? panel : null }} noteRef={note} />
       <SwitchCard
-        view={statusOf(sw, { loading: "Loading the auto-approval switch…", error: "The auto-approval switch did not load.", forbidden: "Not shown: requests:read is not granted" }) ?? {
+        view={(self && !canSwitch ? { kind: "forbidden" as const, title: `Not shown: ${SWITCH} is not granted`,
+          text: `The switch needs ${SWITCH}, which ${self.username}'s roles do not grant (${self.roles.join(", ")}).` } : null) ?? statusOf(sw, { loading: "Loading the auto-approval switch…", error: "The auto-approval switch did not load.", forbidden: "Not shown: requests:read is not granted" }) ?? {
           tone: paused ? "warn" : "ok", state: paused ? "paused" : "running",
           text: paused ? `Paused by ${swData?.setBy ?? "—"} at ${when(swData?.setAt)}: ${swData?.reason ?? "—"}. Every request waits for a person.`
             : swData?.setAt ? `Resumed by ${swData.setBy ?? "—"} at ${when(swData.setAt)}: ${swData.reason ?? "—"}.` : "Running: approval-rules.yaml's auto-approval policies apply.",

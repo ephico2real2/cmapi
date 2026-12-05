@@ -178,13 +178,24 @@ export async function adminRoute(ctx) {
       if (a.engine === "down") return fail({ ...refuse(503, "operations-engine-unavailable", "The argo engine that integrations.yaml operations.engine names has no adapter in this build; the built-in engine runs the operations"), retryAfter: 30 });
       const key = call.key;
       if (!key || key.length > 100) return fail(refuse(400, "idempotency-key-required", key ? "Idempotency-Key is at most 100 characters" : "Idempotency-Key header is required on writes"));
-      const sent = JSON.stringify({ template: payload?.template, parameters: payload?.parameters ?? {} });
+      // OperationStart (routers/operations.py): `template`, a text, `parameters`, an object, and nothing else (Api forbids
+      // other fields). FastAPI refuses the body before the route looks at the key's run.
+      const shape = !payload || typeof payload !== "object" || Array.isArray(payload) ? "body" : typeof payload.template !== "string" ? "template"
+        : payload.parameters !== undefined && (payload.parameters === null || typeof payload.parameters !== "object" || Array.isArray(payload.parameters)) ? "parameters"
+          : Object.keys(payload).find((k) => k !== "template" && k !== "parameters") ?? null;
+      if (shape) return fail({ ...refuse(422, "validation-failed", "The request body is not valid"), errors: [{ field: shape, code: "invalid", message: "not a field of an operation's start, or not its type" }] });
+      const sent = JSON.stringify({ template: payload.template, parameters: payload.parameters ?? {} });
       const held = a.opKeys.get(`${user.sub} ${key}`);
       if (held) {
         const row = a.operations.find((r) => r.operationId === held.operationId);
         const replayDenied = require("operations:run", row.environments);
         if (replayDenied) return fail(replayDenied);
         if (held.sent !== sent) return fail({ ...refuse(409, "idempotency-replay", "Idempotency-Key was used for a different operation"), operationId: held.operationId });
+        // The replay is checked as the start was: each permission of the run's template where the run acts (start, `held`).
+        for (const permission of OP_TEMPLATES[row.template].perms) {
+          const refused = require(permission, row.environments);
+          if (refused) return fail(refused);
+        }
         return ok(row, 202);
       }
       const t = OP_TEMPLATES[payload?.template];
@@ -217,6 +228,11 @@ export async function adminRoute(ctx) {
       for (const permission of ["operations:run", ...t.perms]) {
         const refused = require(permission, envs);
         if (refused) return fail(refused);
+      }
+      // ops/__init__.py START_CHECKS, after the permissions: cluster-onboard's cluster-id is a label value (core/operations.py, _CLUSTER_ID).
+      if (payload.template === "cluster-onboard" && !/^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/.test(params["cluster-id"])) {
+        return fail({ ...refuse(422, "validation-failed", "cluster-id is not a cluster ID"),
+          errors: [{ field: "parameters.cluster-id", code: "invalid_value", message: "1 to 63 letters, digits, '-', '_' or '.', starting and ending with a letter or digit" }] });
       }
       if (payload.template === "tiers-rerender" && !["small", "medium", "large"].includes(params.tier)) return fail(refuse(422, "tier-unknown", `No tier ${params.tier} in ${envs[0]}`));
       const operationId = `op-20261204-${String(++a.started).padStart(8, "0")}`;
