@@ -42,6 +42,11 @@ from `drift` to `in-sync`. It cannot hide the object: the row stays in `differen
 RoleBinding `GET .../rolebindings` shows the same `exception`. cmapi does not check the value; it says who acknowledged the exception and
 why only as far as its writer put that in.
 
+Two limits, found by reviewer 1 (`cmapi/tests/service/test_review_966_r1.py`). The ServiceAccount can acknowledge any Role or
+RoleBinding of the namespace that Git does not hold, not only one it made. And the acknowledgement is of the object by its
+name, not of what it grants: after it, a change of the RoleBinding's subjects or of the Role's rules leaves the state
+`in-sync` and the row the same. `GET .../rolebindings` and `.../roles` show what the object grants now.
+
 This is the design's choice, not a gap: docs/02 puts the acknowledgement "on the object itself ... never by an allowlist
 inside cmapi", and the owner rejected the allowlist (record at adoption). It is the same trade Argo CD makes with its own
 per-object annotation. Argo CD, "Compare Options", "Ignoring Resources That Are Extraneous",
