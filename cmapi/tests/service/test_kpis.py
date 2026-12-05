@@ -3,17 +3,25 @@ formula that docs/17 gives. #174 (BUG-45), #173 (BUG-44)."""
 from __future__ import annotations
 
 import re
+import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Iterator
 
+import psycopg
 import pytest
-from sqlalchemy import text
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from sqlalchemy import event, text
 
 import cmapi.core.kpi as kpi_mod
+import conftest
 from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs
 
 DOC = Path(__file__).resolve().parents[3] / "docs" / "17-kpis.md"
 VIEWER = dict(roles=["cmapi-viewer"], groups=[])
+HELD_SECONDS = 1.0           # how long a test's transaction is open before the KPI is read
+CLOCK_MARGIN_SECONDS = 0.5   # the server's clock against the test's; on a Mac the database runs in a VM
 
 
 def documented() -> dict[str, str]:
@@ -127,6 +135,89 @@ def test_the_database_figures_are_numbers_and_the_report_needs_its_permission(wo
     refused = client.get("/api/v1/admin/kpi", headers=auth(keys, "vi", **VIEWER))
     assert refused.status_code == 403 and refused.json()["code"] == "forbidden"
     assert client.get("/api/v1/admin/kpi").status_code == 401
+
+
+def libpq(dbname: str | None = None) -> str:
+    """The suite's database in libpq's form, or the database `dbname` on the same server."""
+    url = re.sub(r"^postgres(?:ql)?\+\w+://", "postgresql://", conftest.DB_URL)
+    return make_conninfo(url, dbname=dbname) if dbname else url
+
+
+@contextmanager
+def open_transaction(dbname: str | None = None) -> Iterator[psycopg.Connection]:
+    """A session that began a transaction and took a transaction ID, and now waits: 'idle in transaction'."""
+    conn = psycopg.connect(libpq(dbname))
+    try:
+        conn.execute("SELECT txid_current()")
+        yield conn
+    finally:
+        conn.rollback()
+        conn.close()
+
+
+def oldest_transaction(client, keys) -> float:
+    r = client.get("/api/v1/admin/kpi", headers=auth(keys, "opal", **OPAL))
+    assert r.status_code == 200, r.text
+    return r.json()["database"]["oldestTransactionSeconds"]
+
+
+def test_a_transaction_in_another_database_of_the_server_is_not_cmapis(world):
+    """#974: pg_stat_activity has a row for each process of the server. On a server that cmapi shares (docs/12), a transaction
+    open in another database is not cmapi's, and the read's own transaction is not counted either: the figure is 0."""
+    client, ctx, git, kube, validator, keys = world
+    other = "template1" if conninfo_to_dict(libpq()).get("dbname") == "postgres" else "postgres"
+    with open_transaction(other) as held:
+        time.sleep(HELD_SECONDS)
+        assert held.info.transaction_status == psycopg.pq.TransactionStatus.INTRANS
+        assert oldest_transaction(client, keys) == 0.0
+
+
+def test_an_idle_transaction_in_cmapis_database_is_reported_with_its_age(world):
+    """#974: a transaction open in cmapi's database is reported, 'idle in transaction' included: an open transaction "prevents
+    vacuuming away recently-dead tuples" (PostgreSQL 16, idle_in_transaction_session_timeout)."""
+    client, ctx, git, kube, validator, keys = world
+    began = time.monotonic()
+    with open_transaction() as held, psycopg.connect(libpq(), autocommit=True) as observer:
+        time.sleep(HELD_SECONDS)
+        state = observer.execute("SELECT state FROM pg_stat_activity WHERE pid = %s", (held.info.backend_pid,)).fetchone()[0]
+        age = oldest_transaction(client, keys)
+    assert state == "idle in transaction"
+    assert HELD_SECONDS <= age <= time.monotonic() - began + CLOCK_MARGIN_SECONDS
+
+
+def test_a_transaction_begun_after_the_reads_own_has_no_negative_age():
+    """#974: the age is taken at clock_timestamp(). The read's now() is when its transaction began, and pg_stat_activity is
+    "collected when any such information is first requested within a transaction", later; a transaction begun in between has
+    an xact_start after now(), and now() - xact_start would be negative."""
+    with psycopg.connect(libpq()) as reader:
+        reader.execute("SELECT 1")                                    # the read's transaction begins: its now() is fixed here
+        time.sleep(0.2)
+        began = time.monotonic()
+        with open_transaction():
+            age = float(reader.execute(kpi_mod.OLDEST_TRANSACTION).fetchone()[0])   # the read's first look at the activity
+        reader.rollback()
+    assert 0 <= age <= time.monotonic() - began + CLOCK_MARGIN_SECONDS
+
+
+def test_the_age_is_read_with_the_activity_snapshot_not_after_the_slower_figures(world):
+    """#974 review: "information about the current queries of all sessions is collected when any such information is first
+    requested within a transaction, and the same information will be displayed throughout the transaction" (PostgreSQL 16,
+    monitoring-stats 28.2.2), and clock_timestamp() does not stop there. So the age is read by the statement that takes that
+    snapshot: a figure that is slow to read in between (pg_database_size walks the database's files) is not added to it."""
+    client, ctx, git, kube, validator, keys = world
+    slow_seconds = 2.0
+
+    def slow_size(conn, cursor, statement, parameters, context, executemany):
+        if "pg_database_size" in statement:
+            time.sleep(slow_seconds)
+
+    event.listen(ctx.db.engine, "before_cursor_execute", slow_size)
+    try:
+        with open_transaction():
+            age = oldest_transaction(client, keys)
+    finally:
+        event.remove(ctx.db.engine, "before_cursor_execute", slow_size)
+    assert 0 <= age < slow_seconds
 
 
 def test_the_kpis_cover_the_last_30_days(world):
