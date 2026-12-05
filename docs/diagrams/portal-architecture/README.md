@@ -2,13 +2,13 @@
 
 This folder holds one figure set. It shows the architecture of cmapi as the portal mockup sees it.
 
-The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`; rows 65 to 77, the Service accounts card of stories #23 and #24, were read from it at the commit of the pull request that builds the card. The list of built endpoints is `cmapi/contract/openapi.json`, which has 112 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
+The source is `mockups/portal/Main.dc.html`, read in full at commit `ecc5cb3`, with the rows of the later mockup rounds added from the file at `b8228655` and the round of 2026-12-03 (rows 65 on). The list of built endpoints is `cmapi/contract/openapi.json`, which has 112 operations. `cmapi/tests/service/test_portal_map.py` holds this map to that file: a row that says built names an operation of it, a row that says not built names none, and the counts and the list of unused operations are true.
 
-The map is held to the contract by a test. The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
+The map is held to the contract by a test. A row whose note starts "Proposed (#N)" is an action of a mockup round marked `data-proposed`: approved or awaiting approval, and not built in the portal, which does not call its endpoint yet (`cmapi-portal-ui/MOCKUP-CONTRACT.md`, "Proposed in the mockup, not built"). The portal that calls these endpoints is measured in `docs/09-portal-ui-testing.md`, each result with the cluster or the stand-in it ran on.
 
 **The figures are older than the code (#209).** The five PNG files and the text twins of figures 1 to 5 show the state of the mockup's demo build, before #204 (2026-11-14). They are not drawn again yet (#209 is open), and this README changes no PNG file. The table above and the lists below are true of `main` (2026-11-18). Where a figure says otherwise, the table decides:
 
-- **The portal** (`cmapi-portal-ui`, built from `main`) signs a person in through Keycloak and calls the API for all nine tabs: Workflow, New namespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity and KPIs (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx`). Each endpoint marked built that a tab needs is called by the portal. The figures draw those arrows dashed, and the portal as sample data.
+- **The portal** (`cmapi-portal-ui`, built from `main`) signs a person in through Keycloak and calls the API for all nine tabs: Workflow, New namespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity and KPIs (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx`). Each endpoint marked built that an action of a built tab needs is called by the portal; the endpoints of the rows marked "Proposed (#N)" are not called yet. The figures draw those arrows dashed, and the portal as sample data.
 - **The API** also has the plugins `capacity`, `expiration` and `policies` (`cmapi/src/cmapi/plugins/`), which figure 1 does not list.
 - **The worker** has the job kinds `push_branch`, `open_pr`, `open_revert`, `pr_checks`, `apply`, `merge`, `watch_sync`, `prune`, `git_cleanup`, `git_reconcile`, `approval_timeout`, `channel_notify` and `rejections_prune` (`HANDLERS` in `cmapi/src/cmapi/jobs/__init__.py`). Figure 1 lists fewer.
 - **Keycloak realm `cmapi`** is on CRC: imported on 2026-11-15 (`docs/15-keycloak-integration.md`, "Proof"). Figure 1 says it is not.
@@ -18,13 +18,15 @@ The map is held to the contract by a test. The portal that calls these endpoints
 
 | Item | Count |
 |---|---|
-| Tabs in the mockup | 9, and the page frame |
-| Actions in the mockup | 77 |
-| Actions that make no call | 17 |
-| Endpoints that the actions need | 34 |
-| Endpoints built, in `openapi.json` | 32 |
+| Tabs in the mockup | 12, and the page frame: 9 built, and Clusters, Access and Admin proposed (2026-12-03) |
+| Actions in the mockup | 121 |
+| Actions that make no call | 21 |
+| Endpoints that the actions need | 101 |
+| Endpoints built, in `openapi.json` | 99 |
 | Endpoints built, not in `openapi.json` (`/docs`, `/redoc`) | 2 |
 | Endpoints not built | 0 |
+
+Every endpoint that an action needs is built: the ServiceAccount routes of #23 merged in PR #901, and the token route of #24 before it. The proposed regions are portal screens still to build, not missing API routes.
 
 ## How to read the figures
 
@@ -97,7 +99,7 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 40 | Quotas | Back to the first page | `GET /api/v1/quotas` | built | 4 | After a 400 `invalid-cursor`. |
 | 41 | Quotas | Type in the search box | `GET /api/v1/quotas:suggest` | built | 4 | After two characters. |
 | 42 | Quotas | Export CSV | `GET /api/v1/quotas:export` | built | 4 |  |
-| 43 | Quotas | Manage (row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built | 4 | The quota in Git and on the cluster, with the namespace's ETag (story #22). The portal also reads `GET …/namespaces/{ns}` for the protection (#366). |
+| 43 | Quotas | Manage (row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}` | built<br>built | 4 | The quota in Git and on the cluster, with the namespace's ETag (story #22), and the namespace, for the protection (#366). |
 | 44 | Quotas | Plan change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>built | 4 | The design sends a tier to the namespace PATCH with `?dryRun=true` and a custom size to `…/quota`, and so does the portal (story #22). That Plan change is a dry run is inferred. |
 | 45 | Quotas | Submit change | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}`<br>`PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built<br>built | 4 | The design sends a tier to the namespace PATCH and a custom size to `…/quota`, and so does the portal (story #22), with `If-Match` and an `Idempotency-Key`. It also sends the protection label of an operator (`cmapi.net/protected`, #366) in the same PATCH. |
 | 46 | Quotas | Open at current step (namespace with an open request) | `GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events` | built<br>built | 4 | Shown when a request is open on the namespace. |
@@ -119,19 +121,63 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 62 | Policies | Show failures (row) | `GET /api/v1/policies/results` | built | 5 | With `policy=`. |
 | 63 | Capacity | Open the tab | `GET /api/v1/capacity` | built | 5 | The tab has no other action. Live from each cluster's watch of its quotas and nodes (#302); usage and history wait for cmapi-capacity's snapshots (#21). |
 | 64 | KPIs | Open the tab | `GET /api/v1/admin/kpi` | built | 5 | The tab has no other action. The built endpoint returns seven live KPIs from the database, the database's figures and the figures of one component (`cmapi/src/cmapi/core/kpi.py`). |
-| 65 | Quotas | The Service accounts card, under the detail (#23) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | 4 | One call: each row carries its `grants` and `sccs` (the owner's D1). The card also reads `GET /api/v1/admin/plugins`, which no mockup action names, to leave Issue token out where plugins.yaml turns sa-tokens off. |
-| 66 | Quotas | Create service account: Check (dry run) | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | 4 | With `?dryRun=true`, after the portal's own checks (the name, each governed key). |
-| 67 | Quotas | Create service account: Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | 4 | The checked body, with an `Idempotency-Key` and no `If-Match`. |
-| 68 | Quotas | Add role grant: Check (dry run) | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants` | built | 4 | `kind` and `name`; the dry run names the allowlist when it refuses (D2). |
-| 69 | Quotas | Add role grant: Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants` | built | 4 | With an `Idempotency-Key`. |
-| 70 | Quotas | Add SCC grant: Check (dry run) | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc` | built | 4 | `scc`. |
-| 71 | Quotas | Add SCC grant: Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc` | built | 4 | With an `Idempotency-Key`. |
-| 72 | Quotas | Remove a grant: the ✕ of its label, then Remove grant | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}` | built | 4 | The dry run when the confirmation opens, with `If-Match`; then the request with `If-Match` and an `Idempotency-Key`. A 412 reads the list again and plans on the new etag. |
-| 73 | Quotas | Remove an SCC grant: its ✕, then Remove SCC grant | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}` | built | 4 | As row 72. |
-| 74 | Quotas | Delete service account: the menu's item, then Delete service account | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}` | built | 4 | As row 72; the danger style, no typed name. |
-| 75 | Quotas | Issue token (#24) | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens` | built | 4 | `expirationSeconds` (four presets) and `audiences`; no `Idempotency-Key`, no dry run. The answer carries `Cache-Control: no-store`. |
-| 76 | Quotas | Open at current step (after a 202 of the card) | `GET /api/v1/requests/{request_id}`<br>`GET /api/v1/requests/{request_id}/events` | built<br>built | 4 | Then the Workflow tab shows the request. |
-| 77 | Quotas | A row's kebab menu and its items, Create service account, Kind of role, the fields, Lifetime, Copy token, Cancel, Keep, Close, Done · discard the token | None | No endpoint | 4 | They open, fill or close a panel of the card; Copy writes the token to the clipboard. |
+| 65 | Requests | Cancel, after its confirmation (row) | `POST /api/v1/requests/{request_id}:cancel` | built | — | Proposed (#150): mockup only, the portal does not call it. Offered to the requester or an operator before an apply or a merge starts. |
+| 66 | Requests | Retry, after its confirmation (row) | `POST /api/v1/requests/{request_id}:retry` | built | — | Proposed (#150). `requests:retry`, on failed, merge_failed or sync_failed. |
+| 67 | Requests | Revert, after its confirmation (row) | `POST /api/v1/requests/{request_id}:revert` | built | — | Proposed (#150). `requests:retry`, on a merged sync_failed request. |
+| 68 | Requests | Confirm prune, after the typed name (row) | `POST /api/v1/admin/prune:confirm` | built | — | Proposed (#150). `operations:run`, on a delete awaiting its prune in apply delivery. |
+| 69 | Workflow | Actions on this request: Cancel, Retry, Revert, Confirm prune | `POST /api/v1/requests/{request_id}:cancel`<br>`POST /api/v1/requests/{request_id}:retry`<br>`POST /api/v1/requests/{request_id}:revert`<br>`POST /api/v1/admin/prune:confirm` | built<br>built<br>built<br>built | — | Proposed (#150). The same four as the Requests row, on the request at the step in view. |
+| 70 | Quotas | Delete namespace, after its confirmation | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}` | built | — | Proposed (#150). The confirmation shows the `?dryRun=true` plan; the send carries If-Match and an Idempotency-Key. |
+| 71 | Workflow | Event names (open or close) | None | No endpoint | — | Proposed (#840). The table of event labels, in the browser. |
+| 72 | Page frame, on every | Signed in as | None | No endpoint | — | Proposed (#150). Mockup only: it changes the sample person. The portal reads `GET /api/v1/me` (row of the page frame's load). |
+| 73 | Quotas | Service accounts card (Manage, row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | — | Built (#23, #24): the portal's Service accounts card (PR #934) on the routes of PR #901. |
+| 74 | Quotas | Create service account: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts` | built | — | Proposed (#23). |
+| 75 | Quotas | Add role grant: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants` | built | — | Proposed (#23). |
+| 76 | Quotas | Add SCC grant: Check (dry run), Submit request | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc` | built | — | Proposed (#23). |
+| 77 | Quotas | Remove a role grant (✕ on its label) | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants/{grant}` | built | — | Proposed (#23). |
+| 78 | Quotas | Remove an SCC grant (✕ on its label) | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc/{scc}` | built | — | Proposed (#23). |
+| 79 | Quotas | Delete service account | `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}` | built | — | Proposed (#23). |
+| 80 | Quotas | Issue token, shown once with Copy | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens` | built | — | Proposed (#24). No Idempotency-Key and no dry run: a retry is a new token. |
+| 81 | Quotas | A service account's kebab menu (open or close) | None | No endpoint | — | Proposed (#23). In the browser. |
+| 82 | Page frame, on every | Load: who is signed in, and the tabs they may open | `GET /api/v1/me` | built | — | The portal calls it (#204). Its row was missing. |
+| 83 | Clusters | Open the tab | `GET /api/v1/clusters` | built | — | Proposed (#15): a new tab, mockup only. |
+| 84 | Clusters | Open (row) | `GET /api/v1/clusters/{cluster_id}`<br>`GET /api/v1/clusters/{cluster_id}/health`<br>`GET /api/v1/clusters/{cluster_id}/sync`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity/history`<br>`GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/adoption/candidates`<br>`GET /api/v1/clusters/{cluster_id}/adoption/skipped` | built<br>built<br>built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#15, #21, #26): the cluster's import and health, delivery, snapshot, namespaces and adoption candidates. |
+| 85 | Clusters | Probe now | `POST /api/v1/clusters/{id}:probe` | built | — | Proposed (#15). `operations:run`; no dry run. |
+| 86 | Clusters | Run snapshot now | `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run` | built | — | Proposed (#21). `operations:run`. |
+| 87 | Clusters | Search the cluster's namespaces | `GET /api/v1/clusters/{cluster_id}/namespaces` | built | — | Proposed (#15). With `q=`. |
+| 88 | Clusters | Scan for adoption: Check (dry run), Open adoption requests | `POST /api/v1/clusters/{cluster_id}/adoption:scan` | built | — | Proposed (#26). A dry run by default; `dryRun=false` with a Justification and an Idempotency-Key. `adoption:write`. |
+| 89 | Clusters | Open in Quotas (namespace row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built | — | Proposed (#15). Opens the namespace's detail, as Manage does. |
+| 90 | Access | Open the tab, and the Cluster chips | `GET /api/v1/clusters/{cluster_id}/users` | built | — | Proposed (#15): a new tab. Users is the first view. |
+| 91 | Access | Kind buttons and the filter | `GET /api/v1/clusters/{cluster_id}/clusterroles`<br>`GET /api/v1/clusters/{cluster_id}/clusterrolebindings`<br>`GET /api/v1/clusters/{cluster_id}/sccs`<br>`GET /api/v1/clusters/{cluster_id}/users`<br>`GET /api/v1/clusters/{cluster_id}/groups` | built<br>built<br>built<br>built<br>built | — | Proposed (#15). The filter sends `q=`. |
+| 92 | Access | Show grants (a user) | `GET /api/v1/clusters/{cluster_id}/users/{name}`<br>`GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built<br>built | — | Proposed (#15). |
+| 93 | Access | Show grants (a group) | `GET /api/v1/clusters/{cluster_id}/groups/{name}`<br>`GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings` | built<br>built | — | Proposed (#15). |
+| 94 | Access | Close (the grants) | None | No endpoint | — | Proposed (#15). In the browser. |
+| 95 | Access | Find a person (typing) | `GET /api/v1/directory/users` | built | — | Proposed (#15). From 2 characters; docs/02's PeoplePicker. |
+| 96 | Access | Pick a person | `GET /api/v1/directory/users/{username}` | built | — | Proposed (#15). |
+| 97 | Access | Show the person's grants | `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built | — | Proposed (#15). |
+| 98 | Quotas | Manage (row): the proposed cards of the detail | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` | built<br>built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#15, #27, #22, #481): drift, Roles and RoleBindings, usage and analysis, container limits, labels and annotations. |
+| 99 | Quotas | Apply a recommendation: Check (dry run), Apply recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` | built | — | Proposed (#29). `?dryRun=true` first; If-Match and an Idempotency-Key. It replaces "Use this size" when built. |
+| 100 | Quotas | Dismiss a recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss` | built | — | Proposed (#29). A reason and an end date; no dry run. |
+| 101 | Quotas | Change some limits: Check (dry run), Change limits | `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` | built | — | Proposed (#22). |
+| 102 | Quotas | Set every limit: Check (dry run), Set limits | `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` | built | — | Proposed (#22). |
+| 103 | Quotas | Tier catalog: tier buttons | `GET /api/v1/tiers/{tier}`<br>`GET /api/v1/tiers/{tier}/namespaces` | built<br>built | — | Proposed (#26). |
+| 104 | Quotas | Tier catalog: state chips | `GET /api/v1/tiers/{tier}/namespaces` | built | — | Proposed (#26). With `state=`. |
+| 105 | Quotas | Re-render outdated | `POST /api/v1/operations` | built | — | Proposed (#26). Starts tiers-rerender; `operations:run`. |
+| 106 | Policies | Bundle on each cluster (open or close) | `GET /api/v1/policies` | built | — | Proposed (#26). |
+| 107 | Capacity | Open the tab: the proposed cards | `GET /api/v1/capacity/history`<br>`GET /api/v1/capacity/forecast`<br>`GET /api/v1/capacity/reports`<br>`GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built<br>built<br>built<br>built | — | Proposed (#27, #29). The reports need `reports:read`. |
+| 108 | Capacity | Check a size | `POST /api/v1/capacity:check` | built | — | Proposed (#27). Advisory: it holds nothing, so no confirmation. |
+| 109 | Capacity | Report kind chips | `GET /api/v1/capacity/reports` | built | — | Proposed (#29). With `kind=`. |
+| 110 | Capacity | Analysis: cluster and verdict chips | `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built | — | Proposed (#27). With `kind=`. |
+| 111 | Capacity | Run sweep now | `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run` | built | — | Proposed (#27). `operations:run`. |
+| 112 | Admin | Open the tab | `GET /api/v1/version`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins`<br>`GET /api/v1/admin/auto-approval`<br>`GET /api/v1/operations`<br>`GET /api/v1/admin/git-log` | built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#26): a new tab. Each card is read with its own permission. |
+| 113 | Admin | Reload rules | `POST /api/v1/admin/reload` | built | — | Proposed (#26). `admin:reload`. |
+| 114 | Admin | Pause auto-approval | `POST /api/v1/admin/auto-approval:pause` | built | — | Proposed (#26). `approvals:pause`, with a reason. |
+| 115 | Admin | Resume auto-approval | `POST /api/v1/admin/auto-approval:resume` | built | — | Proposed (#26). |
+| 116 | Admin | Start an operation (template chips) | `POST /api/v1/operations` | built | — | Proposed (#26). With an Idempotency-Key. `reconcile` also needs `approvals:pause`, takes no parameter and pauses auto-approval first. |
+| 117 | Admin | Open (operation row) | `GET /api/v1/operations/{operation_id}` | built | — | Proposed (#26). |
+| 118 | Admin | Cancel operation | `POST /api/v1/operations/{operation_id}:cancel` | built | — | Proposed (#26). |
+| 119 | Every proposed confirmation | Cancel, Not now, Close, and "Mockup only" switches | None | No endpoint | — | Proposed. In the browser; "Mockup only" switches the sample answer. |
+| 120 | KPIs | Reports card (open the tab) | `GET /api/v1/reports/kpis`<br>`GET /api/v1/reports/namespaces`<br>`GET /api/v1/reports/quota-efficiency`<br>`GET /api/v1/reports/unmanaged-namespaces` | built<br>built<br>built<br>built | — | Proposed (#27): the monthly KPI export, the namespaces created in 30 days, the quota efficiency and the unmanaged namespaces by cluster. `reports:read`. |
+| 121 | KPIs | Reports: month chips | `GET /api/v1/reports/kpis` | built | — | Proposed (#27). With `month=`. |
 
 ## Actions with no endpoint in the design
 
@@ -144,37 +190,15 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 
 ## Built endpoints that no mockup action calls
 
-The mockup has no action for these 80 operations of `openapi.json`:
+The mockup has no action for these 13 operations of `openapi.json`, each for the reason given:
 
-- `GET /api/v1/me`, `GET /api/v1/version`, `GET /api/v1/clusters`
-- `POST /api/v1/clusters/{id}:probe`: recheck a held cluster import (#397); the mockup has no probe action
-- `GET /api/v1/clusters/{cluster_id}/namespaces`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}` and `DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}`
-- `GET /api/v1/requests/{request_id}/approval-status`
-- `POST /api/v1/requests/{request_id}:cancel`, `POST /api/v1/requests/{request_id}:retry` and `POST /api/v1/requests/{request_id}:revert`
-- `GET /api/v1/directory/users` and `GET /api/v1/directory/users/{username}`
-- `GET /api/v1/admin/auto-approval`, and `POST /api/v1/admin/auto-approval:pause` and `POST /api/v1/admin/auto-approval:resume`
-- `GET /api/v1/admin/git-log`, `GET /api/v1/admin/integrations`, `POST /api/v1/admin/prune:confirm`, `GET /api/v1/admin/plugins`
-- `GET /api/v1/clusters/{cluster_id}/capacity` and `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run`: one cluster's stored snapshot, and a run now (#21)
-- `GET /api/v1/clusters/{cluster_id}/adoption/candidates`, `GET /api/v1/clusters/{cluster_id}/adoption/skipped` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: story #26. Main.dc.html has no adoption screen; the portal's Adopt view calls them, from its own mockup, mockup-adopt.html in docs/reviews/2026-11-14-issue-26-adoption/
-- `POST /api/v1/operations`, `GET /api/v1/operations`, `GET /api/v1/operations/{operation_id}` and `POST /api/v1/operations/{operation_id}:cancel`: story #26, criterion 3 (the built-in operations engine). The mockup has no Operations view, so no portal screen calls them yet; a screen needs an approved mockup first
-- `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota`: the whole set of sizable values (story #22); the mockup's change is the PATCH
-- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`, `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange` and `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`: a custom namespace's container limits (story #22); the mockup has no limits form
-- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata`, `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata`: one namespace's labels and annotations (Epic #481). Main.dc.html has no Namespaces screen; the portal's Namespaces tab, from its own mockup (mockup-namespaces-tab.html in docs/reviews/2026-11-20-epic-481-metadata-patch/), sends its change with this PATCH, so the reference rule team-metadata applies to it (#930)
+- `GET /api/v1/requests/{request_id}/approval-status`: the cmapi check in CI asks it whether a request is approved and which plan hash its pull request must carry; a person reads the same on the request itself
 - `POST /api/v1/webhooks/git`: the Git host's webhook (#783). The host calls it, never a person, so no portal action ever will
-- `GET /api/v1/capacity/history`, `GET /api/v1/capacity/forecast`, `POST /api/v1/capacity:check`, `GET /api/v1/capacity/reports` and `GET /api/v1/clusters/{cluster_id}/capacity/history`: capacity over time, the advisory check and the stored rebalance and backtest reports (#27, #29)
-- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`, `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`, `GET /api/v1/clusters/{cluster_id}/analysis/recommendations` and `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run`: the usage analysis (#27). Main.dc.html shows a namespace's 14-day usage only as the plan's internal read of cmapi-capacity (its quota-change dialog), and has no action for these routes
-- `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` and `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss`: rightsizing (#29). Main.dc.html's quota detail shows a recommendation with "Use this size", which fills the quota change form and calls neither route
-- `GET /api/v1/clusters/{cluster_id}` and `GET /api/v1/clusters/{cluster_id}/health`: one cluster and its health (story #15)
-- `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`, `GET /api/v1/clusters/{cluster_id}/clusterroles`, `GET /api/v1/clusters/{cluster_id}/clusterrolebindings` and `GET /api/v1/clusters/{cluster_id}/sccs`: the live RBAC reads of story #15
-- `GET /api/v1/clusters/{cluster_id}/users`, `GET /api/v1/clusters/{cluster_id}/users/{name}`, `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings`, `GET /api/v1/clusters/{cluster_id}/groups`, `GET /api/v1/clusters/{cluster_id}/groups/{name}` and `GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings`: the live identity reads of story #15
-- `GET /api/v1/clusters/{cluster_id}/sync` and `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`: a cluster's Argo CD sync and a namespace's drift from Git (story #15). The mockup has no screen for these reads yet; a screen needs an approved mockup first
+- `POST /api/v1/webhooks/argocd`: Argo CD's notification (#26); Argo CD calls it, never a person
+- `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt`: one adoption; the portal's Adopt view calls it, from its own approved mockup (docs/reviews/2026-11-14-issue-26-adoption/mockup-adopt.html), and Main.dc.html's Clusters tab proposes the scan of many
+- `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota`: it sets every sizable value at once, for a client that holds the whole set; the Quotas tab's change sends only what changes (its PATCH, and the tier through the namespace PATCH, story #22)
+- `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata`: the portal's Namespaces tab changes labels and annotations, from its own approved mockup (#484), with the namespace PATCH; #930 records that its labels-only change should name the metadata plugin, as PATCH .../metadata does
 - `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/grants`, `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/scc`, and `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`, `PATCH /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata` and `PUT /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/metadata`: story #23. The Service accounts card (rows 65 to 77) reads one call for the namespace, each row with its grants and SCC grants (D1), so it needs none of the reads of one ServiceAccount; the approved mockup has no screen for a ServiceAccount's labels and annotations
-- `GET /api/v1/reports/namespaces`, `GET /api/v1/reports/quota-efficiency`, `GET /api/v1/reports/unmanaged-namespaces` and `GET /api/v1/reports/kpis`: story #27's reports and the monthly KPI export. The mockup has no Reports view, so no portal screen calls them yet; a screen needs an approved mockup first
-- `GET /api/v1/policies`: story #26, the policy bundle per cluster; the mockup's Policies tab reads the results and rejections lists, and has no bundle view yet
-- `GET /api/v1/tiers/{tier}` and `GET /api/v1/tiers/{tier}/namespaces`: story #26, one tier and the namespaces it renders; the mockup has no tier detail
-- `POST /api/v1/clusters/{cluster_id}/adoption:scan`: story #26, a scan of a cluster's candidates; the mockup adopts one namespace at a time
-- `POST /api/v1/webhooks/argocd`: story #26, Argo CD's notification; Argo CD calls it, never a person, so no portal action ever will
-- `POST /api/v1/admin/reload`: story #26, configuration reload; an administrator calls it, and the mockup has no admin screen for it
 
 ## Text twins
 

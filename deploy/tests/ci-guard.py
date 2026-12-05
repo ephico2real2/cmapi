@@ -128,6 +128,13 @@ check(bool(venv_body) and '"$here/locked-pip.sh" "$work/$1/bin/python" ||' in ve
 service_install = next((s.get("run", "") for s in ci["jobs"]["service"]["steps"] if s.get("name") == "Install"), "")
 check("pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt" in service_install,
       "service: the tests run on the image's hashed lock")
+# #958: front-door serves cmapi's app from the runner's Python. Its job holds exactly the image's two installs, as whole
+# lines, then pip check: a commented or echoed lock line, "|| true", an upgrade flag or one more pip install fails here.
+front_door_code = [line.split("#", 1)[0].strip() for s in ci["jobs"]["front-door"]["steps"] for line in s.get("run", "").splitlines()]
+front_door_pips = [line for line in front_door_code if re.search(r"\bpip[0-9.]*\s+(install|check)\b", line)]
+check(front_door_pips == ["python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt",
+                          "python -m pip install --no-deps --no-build-isolation --no-index -e cmapi", "python -m pip check"],
+      f"front-door: the hashed lock, then cmapi with no dependencies and no index, then pip check, and no other pip (#958): {front_door_pips}")
 # The image: exactly two installs. The lock by hash, wheels only, nothing resolved; then cmapi itself with the lock's build
 # backend and no index. Any other pip install line fails here. An index or a host needs no check: with --require-hashes pip
 # installs only the files whose SHA-256 the lock holds, wherever they come from (pip, "Secure installs").

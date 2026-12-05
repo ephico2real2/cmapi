@@ -392,6 +392,91 @@ test("#150 delete namespace: offered to a requester, not to a viewer, not on a p
   assert.match(view("prod", "ola", "OCP_GF1/payments-prod")[1].offText, /409 change-pending: "req-20261103-9c02 holds payments-prod"/);
 });
 
+// PR #936 review: the proposed screens against the service's own files.
+const service = join(repoRoot, "cmapi", "src", "cmapi");
+const contract = JSON.parse(readFileSync(join(repoRoot, "cmapi", "contract", "openapi.json"), "utf8"));
+const deref = (schema) => { let s = schema; while (s && s.$ref) s = contract.components.schemas[s.$ref.split("/").pop()]; return s; };
+const as = (instance, who, startTab) => new Component({ instance, startTab, who });
+const HOLDS = { ola: ["namespaces:write"], ops: ["namespaces:write", "operations:run"], vic: [], ada: ["namespaces:write", "operations:run", "approvals:pause"] };
+
+test("#936 an operation is offered to a person who holds what its template needs, with the template's required parameters", () => {
+  const dir = join(service, "ops", "templates");
+  const templates = {};
+  for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) {
+    const text = readFileSync(join(dir, file), "utf8");
+    const name = /^name: (\S+)$/m.exec(text)[1];
+    const perms = (/^permissions: \[(.*)\]$/m.exec(text) || [null, ""])[1].split(",").map((s) => s.trim()).filter(Boolean);
+    const params = [...text.slice(text.indexOf("\nparameters:"), text.indexOf("\nretry:")).matchAll(/\{name: ([\w-]+),[^\n]*required: true/g)].map((m) => m[1]);
+    const steps = [...text.slice(text.indexOf("\nsteps:")).matchAll(/^\s+- \{name: ([\w-]+)/gm)].map((m) => m[1]);
+    templates[name] = { perms, params, steps };
+  }
+  for (const who of ["ola", "ops", "vic", "ada"]) {
+    const c = as("nonprod", who, "admin");
+    const ops = c.renderVals().ad.ops;
+    assert.equal(ops.can, HOLDS[who].includes("operations:run"), who);
+    if (!ops.can) continue;
+    for (const chip of ops.templates) {
+      const t = templates[chip.label];
+      assert.ok(t, `${chip.label} is a template of the service`);
+      const may = t.perms.every((p) => HOLDS[who].includes(p));
+      assert.equal(chip.on, may, `${who}: ${chip.label} needs ${t.perms.join(", ") || "nothing more"}`);
+      chip.pick();
+      const panel = c.renderVals().ad.panel;
+      assert.equal(panel.show, may, `${who}: ${chip.label} opens only when offered`);
+      if (!may) { assert.match(chip.why, new RegExp(`Missing permission ${t.perms[0]}`)); continue; }
+      assert.deepEqual(panel.fields.map((f) => f.label.replace(" (required)", "")), t.params, `${chip.label}: the form asks for the template's required parameters`);
+      for (const p of t.perms) assert.match(panel.rows.find((r) => r.k === "Permission").v, new RegExp(p), `${chip.label} names ${p}`);
+      if (t.steps.includes("pause-auto-approval")) assert.match(panel.lede, /[Pp]auses auto-approval/, `${chip.label} says it pauses auto-approval`);
+      panel.keep();
+    }
+  }
+  // The sample runs show steps their templates have, started by a person who may start them.
+  for (const instance of INSTANCES) {
+    const c = as(instance, "ada", "admin");
+    for (const row of c.renderVals().ad.ops.rows) {
+      row.cells[6].pick();
+      const v = c.renderVals().ad.ops, [, template, , by] = row.cells.map((x) => x.t);
+      for (const s of v.steps) assert.ok(templates[template].steps.includes(s.cells[0].t), `${template} has no step ${s.cells[0].t}`);
+      if (templates[template].perms.length) assert.equal(by, "ada", `${template} was started by a person who holds ${templates[template].perms}`);
+    }
+  }
+});
+
+test("#936 the adoption lists show only to a holder of namespaces:write", () => {
+  for (const who of ["ola", "ops", "vic", "ada"]) {
+    const adopt = as("nonprod", who, "clusters").renderVals().cl.adopt, may = HOLDS[who].includes("namespaces:write");
+    assert.equal(adopt.forbidden, !may, who);
+    assert.equal(adopt.candidates.length > 0, may, `${who}: the candidates`);
+    assert.equal(adopt.hasSkipped, may, `${who}: the skipped`);
+    if (!may) assert.match(adopt.forbiddenText, /Missing permission namespaces:write/);
+  }
+});
+
+test("#936 a cluster's watches, its plugins and a subject's grants have the values the API gives", () => {
+  const health = deref(contract.paths["/api/v1/clusters/{cluster_id}/health"].get.responses["200"].content["application/json"].schema);
+  const states = deref(deref(health.properties.watches).items).properties.state.enum;
+  for (const instance of INSTANCES) {
+    const c = as(instance, "ops", "clusters");
+    for (const row of c.renderVals().cl.rows) {
+      row.cells[8].pick();
+      for (const w of c.renderVals().cl.watches) assert.ok(states.includes(w.cells[1].t), `${row.cells[0].t}: a watch is ${w.cells[1].t}, and the API's states are ${states}`);
+    }
+  }
+  const samples = JSON.parse(readFileSync(join(service, "contract", "samples.json"), "utf8")).operations;
+  const plugins = samples.admin_plugins.response.body.items;
+  const shown = as("nonprod", "ola", "admin").renderVals().ad.plugins.map((p) => [p.cells[0].t, p.cells[2].t === "core"]);
+  assert.deepEqual(shown, plugins.map((p) => [p.name, p.core]), "the plugins are the API's");
+  const candidate = Object.keys(samples.adoption_candidates.response.body.items[0]);
+  for (const invented of ["team", "findings"]) assert.ok(!candidate.includes(invented));
+  assert.doesNotMatch(source.slice(source.indexOf('aria-label="Adoption candidates"'), source.indexOf('aria-label="Adoption candidates"') + 200), /<th>Team<\/th>|Findings when last planned/, "a candidate has no team and no findings");
+  const via = samples.identity_read_user_bindings.response.body.items.find((i) => i.path === "scc-rbac" && i.namespace === null).via;
+  assert.match(via, /^ClusterRoleBinding\/\//);
+  const c = as("nonprod", "ola", "access");
+  c.setState({ asel: { kind: "User", name: "pdoe" } });
+  const reached = c.renderVals().ac.grants.map((g) => g.cells[5].t).filter((v) => v.startsWith("ClusterRoleBinding/"));
+  assert.ok(reached.length > 0 && reached.every((v) => v.startsWith("ClusterRoleBinding//")), `via reads ${reached}`);
+});
+
 test("the standalone runtime parses as ES2019", () => {
   parse(readFileSync(join(portal, "runtime", "dc-lite.js"), "utf8"), { ecmaVersion: 2019 });
 });
