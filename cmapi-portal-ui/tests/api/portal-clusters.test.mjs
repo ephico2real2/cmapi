@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
-import { clusterFleet, clustersState } from "./standin-clusters.mjs";
+import { clusterFleet, clusterOf, clustersState } from "./standin-clusters.mjs";
 import { Readable } from "node:stream";
 import { apiHandler, namespaceRecord, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
 
@@ -398,6 +398,104 @@ await check("AC-D find a person: two characters, the employee ID to an operator 
   assert.equal(await p.getByRole("button", { name: /^Show orders-lead's grants/ }).count(), 0);
   await s.page.locator("#ac-dir").fill("zz");
   await p.getByText('Nobody in the directory matches "zz".').waitFor();
+  await done(s);
+});
+
+// Review of PR #981: the checks that the fix adds to tests/api/portal-clusters.test.mjs (before CL-X).
+
+await check("R981-1 a card outside the person's environments says what its route answers, and asks nothing", async () => {
+  // An operator limited to rnd, on CRC (dev): capacity hides the cluster (404, capacity/router.py _scoped_cluster).
+  const s = await fresh({ user: "rndOperator" });
+  await open(s.page, "#clusters");
+  const p = panel(s.page);
+  await p.getByText("Not shown: capacity:read is not granted").waitFor();
+  await p.getByText("The snapshot needs capacity:read in dev. The API answers 404 cluster-not-found: \"Unknown cluster CRC\".").waitFor();
+  assert.equal(seen("/api/v1/clusters/CRC/capacity").length, 0);
+  assert.equal(seen("/api/v1/clusters/CRC/capacity/history").length, 0);
+  await done(s);
+  // The words are the route's: the stand-in answers the same call the same way.
+  const { handle, state } = apiHandler({ issuer: { whoHas: (token) => USERS[token] ?? null }, portalOrigin: () => "" });
+  state.clusters = clusterFleet();
+  const call = async (path, user) => {
+    const req = Readable.from([]);
+    Object.assign(req, { method: "GET", url: path, headers: { authorization: `Bearer ${user}` } });
+    let text = "";
+    await handle(req, { writeHead: () => undefined, end: (data = "") => { text = data; }, flushHeaders: () => undefined });
+    return JSON.parse(text);
+  };
+  const refused = await call("/api/v1/clusters/CRC/capacity", "rndOperator");
+  assert.deepEqual([refused.status, refused.code, refused.detail], [404, "cluster-not-found", "Unknown cluster CRC"]);
+  // A requester limited to rnd, on CRC (dev): the adoption lists are refused in the cluster's environment (adoption/router.py
+  // _authorized_environment), so the card asks nothing and says so.
+  const lists = await call("/api/v1/clusters/CRC/adoption/candidates", "rndRequester");
+  assert.deepEqual([lists.status, lists.code], [403, "environment-forbidden"]);
+  assert.equal((await call("/api/v1/clusters/NOPE/adoption/skipped", "requester")).code, "cluster-not-found");
+  const r = await fresh({ user: "rndRequester" });
+  await open(r.page, "#clusters");
+  await panel(r.page).getByText("The candidates and the skipped namespaces need namespaces:write in dev. The API answers 403 environment-forbidden: \"Your roles grant namespaces:write only in ['rnd'], not dev\".").waitFor();
+  assert.equal(seen("/api/v1/clusters/CRC/adoption/candidates").length, 0);
+  assert.equal(seen("/api/v1/clusters/CRC/adoption/skipped").length, 0);
+  await done(r);
+});
+
+await check("R981-2 a cluster with no clusters.yaml entry: no capacity and no adoption call, and each action off with the route's words", async () => {
+  // registry.py view(): no policy, so environment "" and writes false. capacity/router.py _scoped_cluster answers 404 for it and
+  // adoption/router.py _authorized_environment 403, whatever the role; :probe and the live reads take a role that no environment limits.
+  const clusters = [clusterOf("OCP_NEW", { environment: "", writes: false, findings: ["no clusters.yaml entry: writes are refused until the registry names it"] }), ...clusterFleet()];
+  const { handle, state } = apiHandler({ issuer: { whoHas: (token) => USERS[token] ?? null }, portalOrigin: () => "" });
+  state.clusters = clusters;
+  const call = async (method, path, user) => {
+    const req = Readable.from(method === "POST" ? ["{}"] : []);
+    Object.assign(req, { method, url: path, headers: { authorization: `Bearer ${user}` } });
+    let text = "";
+    await handle(req, { writeHead: () => undefined, end: (data = "") => { text = data; }, flushHeaders: () => undefined });
+    return JSON.parse(text);
+  };
+  for (const [method, path] of [["GET", "/capacity"], ["GET", "/capacity/history"], ["POST", "/capacity/snapshots:run"]]) {
+    assert.equal((await call(method, `/api/v1/clusters/OCP_NEW${path}`, "operator")).code, "cluster-not-found", `${method} ${path}`);
+  }
+  for (const [method, path] of [["GET", "/adoption/candidates"], ["GET", "/adoption/skipped"], ["POST", "/adoption:scan"]]) {
+    const body = await call(method, `/api/v1/clusters/OCP_NEW${path}`, "operator");
+    assert.deepEqual([body.code, body.detail], ["environment-forbidden", "OCP_NEW has no clusters.yaml entry, so no environment"], `${method} ${path}`);
+  }
+  assert.equal((await call("POST", "/api/v1/clusters/OCP_NEW:probe", "operator")).clusterId, "OCP_NEW", "an unlimited role probes it");
+  assert.equal((await call("GET", "/api/v1/clusters/OCP_NEW/sync", "operator")).clusterId, "OCP_NEW", "and reads it live");
+
+  const s = await fresh({ clusters });
+  await open(s.page, "#clusters?cluster=OCP_NEW");
+  const p = panel(s.page);
+  await p.getByText("Import and health · OCP_NEW").waitFor();
+  await p.getByText("OCP_NEW has no clusters.yaml entry, so no environment. The API answers 404 cluster-not-found: \"Unknown cluster OCP_NEW\".").first().waitFor();
+  assert.equal(await p.getByRole("button", { name: "Run snapshot now" }).count(), 0, "the card that is not shown offers no run");
+  assert.equal(await s.page.locator("#cl-scan-why").innerText(), "Scanning for adoption: OCP_NEW has no clusters.yaml entry, so no environment. The API answers 403 environment-forbidden: \"OCP_NEW has no clusters.yaml entry, so no environment\".");
+  await p.getByText("The candidates and the skipped namespaces: OCP_NEW has no clusters.yaml entry, so no environment. The API answers 403 environment-forbidden: \"OCP_NEW has no clusters.yaml entry, so no environment\".").waitFor();
+  assert.equal(await p.getByRole("button", { name: "Probe now" }).getAttribute("aria-disabled"), null, "Probe is offered to a role that no environment limits");
+  for (const path of ["/capacity", "/capacity/history", "/adoption/candidates", "/adoption/skipped"]) assert.equal(seen(`/api/v1/clusters/OCP_NEW${path}`).length, 0, path);
+  await done(s);
+});
+
+await check("R981-3 a write in flight: Not now and another cluster wait for its answer, so no press is lost and no answer is another's", async () => {
+  const s = await fresh();
+  await open(s.page, "#clusters");
+  const p = panel(s.page);
+  let release;
+  api.state.hold = { match: (c) => c.method === "POST" && c.path === "/api/v1/clusters/CRC:probe", until: new Promise((resolve) => { release = resolve; }) };
+  await p.getByRole("button", { name: "Probe now" }).click();
+  await p.getByRole("button", { name: "Probe", exact: true }).click();
+  await p.getByText("Sending…").waitFor();
+  const keep = p.getByRole("button", { name: "Not now" });
+  assert.equal(await keep.getAttribute("aria-disabled"), "true", "Not now is off while the call is in flight");
+  await keep.click({ force: true });
+  assert.equal(await p.getByRole("group", { name: "Probe CRC now?" }).count(), 1, "the confirmation stays until its answer");
+  await p.getByRole("button", { name: "Open OCP_RND" }).click({ force: true });
+  assert.equal(await p.getByRole("group", { name: "Probe CRC now?" }).count(), 1, "and so does its cluster");
+  release();
+  api.state.hold = null;
+  await p.getByText("200 OK · CRC · connected").waitFor();
+  assert.equal(seen("/api/v1/clusters/CRC:probe", "POST").length, 1);
+  await p.getByRole("button", { name: "Close" }).click();
+  await p.getByRole("button", { name: "Open OCP_RND" }).click();
+  await p.getByText("Import and health · OCP_RND · rnd").waitFor();
   await done(s);
 });
 

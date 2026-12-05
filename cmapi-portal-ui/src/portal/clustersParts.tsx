@@ -59,6 +59,20 @@ export function refusalOf(me: Me, permission: string, env: string, clusterId: st
   return `403 environment-forbidden: "Your roles grant ${permission} only in ${pyList(where)}, not ${env}"`;
 }
 
+/**
+ * A cluster that clusters.yaml does not name has no environment (core/registry.py view(): environment ""). Its capacity routes
+ * hide it from every caller (capacity/router.py _scoped_cluster: 404), and its adoption routes refuse every caller
+ * (adoption/router.py _authorized_environment: 403), whatever the role. `:probe` and the live reads take a role that no
+ * environment limits, which grantsIn already says.
+ */
+export const NO_ENVIRONMENT = (clusterId: string): string => `${clusterId} has no clusters.yaml entry, so no environment`;
+export const unnamedRefusal = (clusterId: string, hidden: boolean): string => (hidden
+  ? `404 cluster-not-found: "Unknown cluster ${clusterId}"` : `403 environment-forbidden: "${NO_ENVIRONMENT(clusterId)}"`);
+
+/** The offer of an action that no role has on a cluster with no environment: off, with the route's words. */
+export const unnamedOffer = (clusterId: string, label: string, hidden: boolean) =>
+  ({ offered: false, off: true, why: `${label}: ${NO_ENVIRONMENT(clusterId)}. The API answers ${unnamedRefusal(clusterId, hidden)}.` });
+
 /** The offer of one action, as the mockup's offer(): on, or off with the API's words for why (shown in text). */
 export function offerOf(me: Me, permission: string, env: string, clusterId: string, label: string, hidden = false) {
   const ok = grantsIn(me.access, permission, env);

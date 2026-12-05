@@ -111,7 +111,9 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
   /** core/authz.py require, then the environment (live_read.scoped, adoption _authorized_environment): 403 environment-forbidden outside it. */
   const scoped = (id, permission) => lacks(permission) ?? (cluster(id) ? envDenied(permission, cluster(id).environment) : refuse(...unknown(id)));
   /** capacity/router.py _scoped_cluster and me.py probe: a cluster outside the caller's environments is 404, as an unknown one. */
-  const hidden = (id, permission) => lacks(permission) ?? (cluster(id) && !envDenied(permission, cluster(id).environment) ? null : refuse(...unknown(id)));
+  // A cluster with no clusters.yaml entry has no environment (registry.py view(): ""), and _scoped_cluster hides it from every caller.
+  const hidden = (id, permission, named = false) => lacks(permission)
+    ?? (cluster(id) && (!named || cluster(id).environment) && !envDenied(permission, cluster(id).environment) ? null : refuse(...unknown(id)));
   const unreachable = (id, what) => ({ ...refuse(503, "cluster-unreachable", `${id} is ${cluster(id).status}: ${what}`), retryAfter: 30 });
 
   // ---------- routers/me.py: one cluster, its health, :probe
@@ -158,7 +160,7 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
   const capacity = /^\/api\/v1\/clusters\/([^/:]+)\/capacity(\/history)?$/.exec(url.pathname);
   if (capacity && req.method === "GET") {
     const id = capacity[1];
-    const denied = hidden(id, "capacity:read");
+    const denied = hidden(id, "capacity:read", true);
     if (denied) return send(denied);
     const c = cluster(id);
     if (!capacity[2]) {
@@ -184,7 +186,7 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
   const run = /^\/api\/v1\/clusters\/([^/:]+)\/capacity\/snapshots:run$/.exec(url.pathname);
   if (run && req.method === "POST") {
     const id = run[1];
-    const denied = hidden(id, "operations:run");
+    const denied = hidden(id, "operations:run", true);
     if (denied) return send(denied);
     if (state.pluginsOff.has(`capacity:${cluster(id).environment}`)) {
       return send({ ...refuse(422, "plugin-disabled", `plugins.yaml disables capacity in ${cluster(id).environment} on this instance`), plugin: "capacity", environment: cluster(id).environment });
@@ -204,7 +206,7 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
     const key = call.key;
     // _idem runs before the permission check of the environment: a write without a key is refused first.
     if (!dryRun && !key) return send(SAMPLES.operationProblems["adoption_scan:idempotency-key-required"].response.body);
-    const denied = scoped(id, "adoption:write");
+    const denied = adoptionDenied({ id, permission: "adoption:write", cluster: cluster(id), lacks, envDenied, refuse });
     if (denied) return send(denied);
     const names = Array.isArray(body?.namespaces) ? body.namespaces : null;
     const justification = body?.justification ?? null;
@@ -277,6 +279,16 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
     return ok(publicOf(p, permissions.includes("namespaces:protect")));
   }
   return false;
+}
+
+/**
+ * adoption/router.py _authorized_environment, after the route's permission: 404 for an unknown cluster, 403 environment-forbidden
+ * for one with no clusters.yaml entry (whatever the role) and for a role limited to other environments. standin.mjs uses it for
+ * the candidates and the skipped namespaces too.
+ */
+export function adoptionDenied({ id, permission, cluster, lacks, envDenied, refuse }) {
+  return lacks(permission) ?? (!cluster ? refuse(404, "cluster-not-found", `Unknown cluster ${id}`)
+    : !cluster.environment ? refuse(403, "environment-forbidden", `${id} has no clusters.yaml entry, so no environment`) : envDenied(permission, cluster.environment));
 }
 
 /** core/identity/claims.py Person.public: the employee ID to an operator only; for anyone else the field is not in the answer. */

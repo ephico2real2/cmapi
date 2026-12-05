@@ -24,7 +24,7 @@ import { cells, pill } from "../components/clusters/parts";
 import type { PanelView, RowView } from "../components/clusters/parts";
 import { Callout, focusAfter, focusBack } from "../components/ui";
 import { grantsIn } from "./access";
-import { blockedOf, J, keyFor, minuteOf, offerOf, pct, problemText, refusalOf, whenOf } from "./clustersParts";
+import { blockedOf, J, keyFor, minuteOf, NO_ENVIRONMENT, offerOf, pct, problemText, refusalOf, unnamedOffer, unnamedRefusal, whenOf } from "./clustersParts";
 import { isoDay } from "./format";
 import { MARK } from "./plan";
 import type { TabProps } from "./route";
@@ -79,15 +79,18 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   const id = sel?.clusterId ?? "";
   const env = sel?.environment ?? "";
   const can = (permission: string) => !!sel && grantsIn(me.access, permission, env);
+  // A cluster that clusters.yaml does not name has no environment: its capacity and adoption routes answer nobody (clustersParts).
+  const named = env !== "";
+  const canCap = named && can("capacity:read");
   // The mode of each cluster whose sync the person may read (objects:read in its environment); the others show "—".
   const modes = useClusterModes(items.filter((c) => grantsIn(me.access, "objects:read", c.environment)).map((c) => c.clusterId), true);
 
   const one = useCluster(id);
   const health = useClusterHealth(id);
   const sync = useClusterSync(id, can("objects:read"));
-  const cap = useClusterCapacity(id, can("capacity:read"));
+  const cap = useClusterCapacity(id, canCap);
   const [today] = useState(() => `${isoDay(new Date())}T00:00:00Z`);
-  const history = useClusterHistory(id, today, can("capacity:read"));
+  const history = useClusterHistory(id, today, canCap);
   const [typed, setTyped] = useState("");
   const [q, setQ] = useState("");
   useEffect(() => {
@@ -96,8 +99,9 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   }, [typed]);
   const nsQuery = { ...(q ? { q } : {}), limit: NS_LIMIT };
   const ns = useNamespaceList(id, nsQuery, can("objects:read"));
-  const candidates = useAdoptionList(id, "candidates", can("namespaces:write"));
-  const skipped = useAdoptionList(id, "skipped", can("namespaces:write"));
+  const canAdopt = named && can("namespaces:write");
+  const candidates = useAdoptionList(id, "candidates", canAdopt);
+  const skipped = useAdoptionList(id, "skipped", canAdopt);
 
   const [act, setAct] = useState<Act | null>(null);
   const probe = useProbe();
@@ -114,16 +118,22 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
     if (act && /ok|refused|lost/.test(answered)) noteRef.current?.focus();
   }, [answered]);
 
+  // A write in flight keeps its confirmation and its cluster until it is answered. Closing it, or opening another, would drop
+  // the answer (reset) while useOneAtATime still held the call: the next press sent nothing and showed nothing.
+  const inFlight = [probe, snapshot, check, scan].some((w) => w.answer.state === "sending");
   const OPENER = { probe: ["cl-health", "Probe now"], snap: ["cl-cap", "Run snapshot now"], scan: ["cl-adopt", "Scan for adoption"] } as const;
   const start = (where: Act["where"]) => {
+    if (inFlight) return;
     for (const w of [probe, snapshot, check, scan]) w.reset();
     focusAfter(() => setAct({ where, id, n: ++openings.current, why: "" }), where === "scan" ? `cl-${where}-why-text` : `cl-${where}`);
   };
   const close = () => {
+    if (inFlight) return;
     const where = act?.where;
     focusBack(() => setAct(null), () => (where ? [...document.querySelectorAll<HTMLElement>(`#${OPENER[where][0]} button`)].find((b) => b.textContent?.trim() === OPENER[where][1]) : null), where ? OPENER[where][0] : "cl-health");
   };
   const pick = (c: ClusterView) => {
+    if (inFlight) return;
     setAct(null);
     setTyped("");
     setQ("");
@@ -198,10 +208,9 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   });
 
   // ---------- adoption
-  const canAdopt = can("namespaces:write");
   const cand = candidates.state === "ok" ? candidates.data.items : [];
   const skip = skipped.state === "ok" ? skipped.data.items : [];
-  const scanOffer = offerOf(me, "adoption:write", env, id, "Scanning for adoption");
+  const scanOffer = named ? offerOf(me, "adoption:write", env, id, "Scanning for adoption") : unnamedOffer(id, "Scanning for adoption", false);
 
   // ---------- the open confirmation
   const panel = ((): PanelView => {
@@ -285,7 +294,8 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
       call: `GET /api/v1/clusters/${id}/namespaces?${q ? `q=${encodeURIComponent(q)}&` : ""}limit=${NS_LIMIT}` },
     adopt: {
       count: canAdopt ? `${cand.length} candidate${cand.length === 1 ? "" : "s"} · ${skip.length} skipped by a rule` : "not shown",
-      forbidden: !canAdopt, forbiddenText: `The candidates and the skipped namespaces need namespaces:write in ${env}. The API answers ${refusalOf(me, "namespaces:write", env, id)}.`,
+      forbidden: !canAdopt, forbiddenText: named ? `The candidates and the skipped namespaces need namespaces:write in ${env}. The API answers ${refusalOf(me, "namespaces:write", env, id)}.`
+        : `The candidates and the skipped namespaces: ${NO_ENVIRONMENT(id)}. The API answers ${unnamedRefusal(id, false)}.`,
       candidates: cand.map((x) => ({ cells: cells([x.name, (x.missingKeys ?? []).filter((m) => m.required).map((m) => m.key).join(", ") || "none", x.recognised.join(", ") || "none"]) })),
       none: canAdopt && candidates.state === "ok" && !cand.length, some: canAdopt && cand.length > 0,
       skipped: skip.map((x) => ({ k: x.name, v: x.rule ? `${x.rule}: ${x.detail}` : x.detail })), hasSkipped: canAdopt && skip.length > 0,
@@ -294,8 +304,9 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
     at: { probe: act?.where === "probe", snap: act?.where === "snap", scan: act?.where === "scan" }, panel
   };
 
-  const lacks = (permission: string, what: string) => (
-    <Callout tone="info" title={`Not shown: ${permission} is not granted`}>{`${what} need${what.endsWith("s") ? "" : "s"} ${permission} in ${env}. The API answers ${refusalOf(me, permission, env, id)}.`}</Callout>
+  // `hidden`: the route answers 404 cluster-not-found outside the caller's environments, as for an unknown cluster (capacity).
+  const lacks = (permission: string, what: string, hidden = false) => (
+    <Callout tone="info" title={`Not shown: ${permission} is not granted`}>{`${what} need${what.endsWith("s") ? "" : "s"} ${permission} in ${env}. The API answers ${refusalOf(me, permission, env, id, hidden)}.`}</Callout>
   );
   const listBlocked = blockedOf(list, { loading: "Loading clusters…", forbidden: "You do not have permission to see the clusters.", error: "The clusters did not load." });
   return (
@@ -305,7 +316,8 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
       health: blockedOf(one.state === "ok" ? health : one, { loading: "Loading the cluster…", forbidden: "You do not have permission to see this cluster.", error: "The cluster did not load." }),
       sync: !can("objects:read") ? lacks("objects:read", "The delivery") : unreachable ? undefined
         : blockedOf(sync, { loading: "Loading the delivery…", forbidden: "You do not have permission to see the delivery.", error: "The delivery did not load." }),
-      cap: !can("capacity:read") ? lacks("capacity:read", "The snapshot")
+      cap: !named ? <Callout tone="info" title="Not shown: the cluster has no environment">{`The snapshot: ${NO_ENVIRONMENT(id)}. The API answers ${unnamedRefusal(id, true)}.`}</Callout>
+        : !canCap ? lacks("capacity:read", "The snapshot", true)
         : blockedOf(cap.state === "ok" ? history : cap, { loading: "Loading the snapshot…", forbidden: "You do not have permission to see the snapshot.", error: "The snapshot did not load." }),
       ns: !can("objects:read") ? lacks("objects:read", "The namespaces")
         : blockedOf(ns, { loading: "Loading the namespaces…", forbidden: "You do not have permission to see the namespaces.", error: "The namespaces did not load." }),

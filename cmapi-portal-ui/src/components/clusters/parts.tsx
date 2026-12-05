@@ -106,7 +106,8 @@ export interface PanelField {
 /**
  * The confirmation of one write, as the mockup's roundPanel() returns it: what the call does, the call and its permission, its
  * fields, Check (dry run) where the API has one, then the send and the API's answer. The portal adds `busy` (the Checking… or
- * Sending… line) and leaves `flipLabel` empty: the mockup's "Mockup only" switch is the demo's.
+ * Sending… line; while it is set the button that closes the panel is off, so the answer is not dropped) and leaves `flipLabel`
+ * empty: the mockup's "Mockup only" switch is the demo's.
  */
 export interface PanelView {
   show: boolean;
@@ -189,7 +190,7 @@ export function RoundPanel({ id, panel, noteRef }: { id: string; panel: PanelVie
                 <Button variant={panel.confirmCls === "danger" ? "danger" : "primary"} isAriaDisabled={locked} isLoading={!!panel.sending} aria-describedby={`${id}-status`} onClick={panel.confirm}>
                   {panel.confirmLabel}
                 </Button>
-                <Button variant="secondary" onClick={panel.keep}>{panel.keepLabel}</Button>
+                <Button variant="secondary" isAriaDisabled={!!panel.busy} onClick={panel.keep}>{panel.keepLabel}</Button>
               </ActionGroup>
               <Hint id={`${id}-status`}>{panel.status}</Hint>
             </Stack>
