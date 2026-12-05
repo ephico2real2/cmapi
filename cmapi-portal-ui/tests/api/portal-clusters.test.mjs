@@ -40,6 +40,8 @@ async function fresh({ user = "operator", width = 1440, clusters = clusterFleet(
   page.on("console", (m) => {
     if (m.type() !== "error") return;
     const status = /status of (\d{3})/.exec(m.text())?.[1];
+    // A check that loses an answer on purpose names "lost": Chrome reports the empty answer too.
+    if (expectedStatus.includes("lost") && m.text().includes("ERR_EMPTY_RESPONSE")) return;
     if (!status || !expectedStatus.includes(Number(status))) errors.push(`${m.text()} (${m.location().url})`);
   });
   page.on("pageerror", (e) => errors.push(e.message));
@@ -52,7 +54,6 @@ const open = async (page, hash) => {
 const panel = (page) => page.getByRole("tabpanel");
 const seen = (path, method = "GET") => api.state.seen.filter((c) => c.path === path && c.method === method);
 const rowsOf = (page, label) => page.locator(`table[aria-label="${label}"] tbody tr`).evaluateAll((trs) => trs.map((tr) => [...tr.children].map((td) => td.innerText.replace(/\s+/g, " ").trim())));
-const cell = (row) => row.map((t) => t.replace(/^(Cluster|Env|Status|Writes|Delivery|Server|Token expires|Findings|Namespace|Team|Tier|Sync|Open request|Watch|State|Cache age|Detail|Scope|Hour|User|Full name|Identities|Groups|Group|Users|ClusterRole|Aggregated|What it allows|ClusterRoleBinding|Subjects|Managed by|SCC|Priority|Privileged|Run as user|Volumes|Kind|Name|Where|Role|How it reaches them|Via|Candidate|Required keys it lacks|Recognised|CPU allocatable|CPU quota committed|CPU used, peak|Memory allocatable|Memory quota committed|Memory used, peak|CPU commitment|Memory commitment|Snapshots in the hour)\s/, ""));
 const focused = (page) => page.evaluate(() => document.activeElement?.id || document.activeElement?.textContent?.trim().slice(0, 60) || document.activeElement?.tagName);
 const checks = [];
 // CHECK=<start of a name> runs only the checks whose names start with it (tests/api/mutants.mjs runs the ones a mutant breaks).
@@ -79,7 +80,7 @@ await check("CL-L the clusters list: each cluster's row, its delivery mode from 
   await p.getByText("3 clusters · 1 need attention").waitFor();
   await s.page.locator('table[aria-label="Clusters"] tbody tr').first().getByText("apply").waitFor();
   await s.page.locator('table[aria-label="Clusters"] tbody tr').nth(1).getByText("argocd").waitFor();
-  const rows = (await rowsOf(s.page, "Clusters")).map(cell);
+  const rows = (await rowsOf(s.page, "Clusters"));
   assert.deepEqual(rows[0].slice(0, 5), ["CRC", "dev", "connected", "yes", "apply"]);
   assert.deepEqual(rows[1].slice(0, 5), ["OCP_RND", "rnd", "connected", "yes", "argocd"]);
   assert.deepEqual(rows[2].slice(0, 5), ["OCP_DOWN", "dev", "unreachable since 15:30", "no", "—"], "an unreachable argocd cluster's sync is 503: no mode (#968)");
@@ -99,7 +100,7 @@ await check("CL-H import and health: the cluster's rows, its nodes and watches, 
   await p.getByText("Secret cmapi-imports/cmapi-cluster-crc · TLS trusted").waitFor();
   await p.getByText("Nodes: 1 nodes · 0 not ready · 0 cordoned · 0 tainted").waitFor();
   await p.getByText("yes · clusters/CRC").waitFor();
-  const watches = (await rowsOf(s.page, "Watches")).map(cell);
+  const watches = (await rowsOf(s.page, "Watches"));
   assert.deepEqual(watches.map((r) => r.slice(0, 2)), [["Namespace", "ok"], ["ResourceQuota", "ok"], ["LimitRange", "ok"]]);
   assert.equal(watches[0][2], "11.3 s");
   assert.equal(await s.page.locator("#cl-health .pf-v6-c-label.pf-m-success", { hasText: "healthy" }).count(), 1);
@@ -125,7 +126,7 @@ await check("CL-D delivery: argocd with its Applications, a failed sync's callou
   await open(s.page, "#clusters?cluster=OCP_RND");
   const p = panel(s.page);
   await p.getByText("Delivery · argocd").waitFor();
-  const apps = (await rowsOf(s.page, "Argo CD Applications")).map(cell);
+  const apps = (await rowsOf(s.page, "Argo CD Applications"));
   assert.deepEqual(apps, [["cluster-configs-OCP_RND", "openshift-gitops", "found", "OutOfSync", "Degraded", "9d41b07", "Failed"]]);
   await p.getByText("Argo CD reports a failed sync").waitFor();
   await p.getByText("admission webhook \"validate.kyverno.svc\" denied the request · out of sync: ResourceQuota orders-etl-rnd/orders-etl-rnd-quota").waitFor();
@@ -141,8 +142,8 @@ await check("CL-C capacity snapshot: by scope, today's commitment by hour from t
   await open(s.page, "#clusters");
   const p = panel(s.page);
   await p.getByText(/^snapshot \d\d:\d\d · complete$/).waitFor();
-  assert.deepEqual((await rowsOf(s.page, "Snapshot by scope")).map(cell), [["cluster", "8 cores", "46 cores", "—", "19 Gi", "96 Gi", "—"]]);
-  const hours = (await rowsOf(s.page, "Commitment by hour")).map(cell);
+  assert.deepEqual((await rowsOf(s.page, "Snapshot by scope")), [["cluster", "8 cores", "46 cores", "—", "19 Gi", "96 Gi", "—"]]);
+  const hours = (await rowsOf(s.page, "Commitment by hour"));
   const now = new Date();
   assert.equal(hours.length, now.getUTCHours() + 1, "one row for each hour of today, and none of yesterday");
   assert.deepEqual(hours[0], ["00:00", "36%", "30%", "2 of 2"]);
@@ -166,7 +167,7 @@ await check("CL-P Probe now: confirm, one POST with no key and no dry run, the 2
   await p.getByRole("button", { name: "Probe now" }).click();
   await p.getByRole("group", { name: "Probe CRC now?" }).waitFor();
   assert.equal(await focused(s.page), "cl-probe", "the confirmation takes the focus");
-  await p.getByText("POST /api/v1/clusters/CRC:probe").waitFor();
+  await p.getByText("POST /api/v1/clusters/CRC:probe", { exact: true }).waitFor();
   assert.equal(seen("/api/v1/clusters/CRC:probe", "POST").length, 0, "nothing is sent before the confirmation");
   await p.getByRole("button", { name: "Probe", exact: true }).click();
   await p.getByText("200 OK · CRC · connected").waitFor();
@@ -247,17 +248,17 @@ await check("CL-N namespaces on the cluster: the search is the API's q, and Open
   await open(s.page, "#clusters");
   const p = panel(s.page);
   await p.getByText("1–2 of 2").waitFor();
-  const rows = (await rowsOf(s.page, "Namespaces on the cluster")).map(cell);
+  const rows = (await rowsOf(s.page, "Namespaces on the cluster"));
   assert.equal(rows.length, 2);
   assert.equal(rows[0][0], "ledger-dev");
-  await p.getByRole("searchbox", { name: "Find a namespace or team on this cluster" }).fill("pay");
+  await p.getByLabel("Find a namespace or team on this cluster").fill("pay");
   await p.getByText("GET /api/v1/clusters/CRC/namespaces?q=pay&limit=10 (objects:read).", { exact: false }).waitFor();
   await p.getByText("1–1 of 1").waitFor();
   assert.deepEqual(seen("/api/v1/clusters/CRC/namespaces").at(-1).query, { q: "pay", limit: "10" });
-  await p.getByRole("searchbox", { name: "Find a namespace or team on this cluster" }).fill("zzz");
+  await p.getByLabel("Find a namespace or team on this cluster").fill("zzz");
   await p.getByText("No managed namespace on CRC matches this search.").waitFor();
-  await p.getByRole("searchbox", { name: "Find a namespace or team on this cluster" }).fill("");
-  await p.getByRole("button", { name: "Open payments-dev in Quotas" }).click();
+  await p.getByLabel("Find a namespace or team on this cluster").fill("");
+  await p.getByRole("button", { name: "Open in Quotas: payments-dev" }).click();
   await s.page.waitForURL(/#quotas\?ns=CRC%2Fpayments-dev$/);
   await done(s);
 });
@@ -267,7 +268,7 @@ await check("CL-A adoption: the candidates with the keys they lack, the skipped 
   await open(s.page, "#clusters");
   const p = panel(s.page);
   await p.getByText("1 candidate · 1 skipped by a rule").waitFor();
-  assert.deepEqual((await rowsOf(s.page, "Adoption candidates")).map(cell), [["abc-rnd", "cmapi.net/team, cmapi.net/team-dl", "company.net/provisioner=cluster-configs"]]);
+  assert.deepEqual((await rowsOf(s.page, "Adoption candidates")), [["abc-rnd", "cmapi.net/team, cmapi.net/team-dl", "company.net/provisioner=cluster-configs"]]);
   await p.getByText("tracked-elsewhere: The Argo CD Application legacy-tools tracks legacy-tools").waitFor();
   assert.equal(await s.page.locator("#cl-scan-why").innerText(),
     "Scanning for adoption needs adoption:write in dev. The API answers 403 forbidden: \"Missing permission adoption:write: no role in your token grants it (roles: ['cmapi-requester'])\".");
@@ -291,12 +292,15 @@ await check("CL-SC the scan: Check first, a Justification to open, one key for t
   const dry = seen("/api/v1/clusters/CRC/adoption:scan", "POST");
   assert.equal(dry.length, 1);
   assert.deepEqual([dry[0].query, dry[0].key, dry[0].body], [{ dryRun: "true" }, null, {}], "the dry run plans every candidate and holds no key");
-  await send.click();
-  await p.getByText("Not sent. Fix these:").waitFor();
+  // Off until the Justification is written: a press sends nothing, and the line it points to says why.
+  assert.equal(await send.getAttribute("aria-disabled"), "true");
+  await p.getByText("Before Open adoption requests: Justification: say why these namespaces come under cmapi.").waitFor();
+  await send.click({ force: true });
   assert.equal(seen("/api/v1/clusters/CRC/adoption:scan", "POST").length, 1, "nothing is sent without a Justification");
   await s.page.locator("#cl-scan-why-text").fill("Bring the platform's namespaces under cmapi");
   await p.getByText("The check passed. Open adoption requests sends this plan.").waitFor();
   // A lost answer: the same scan is sent again with the same key, and the API answers the requests it opened.
+  expectedStatus = [503, "lost"];
   api.state.lose.add("POST /api/v1/clusters/CRC/adoption:scan");
   await send.click();
   await p.getByText("No answer").waitFor();
@@ -320,20 +324,21 @@ await check("AC-L access lists: each kind's call and columns, the filter as q, t
   await open(s.page, "#access");
   const p = panel(s.page);
   await p.getByText("1–2 of 2 · User watch: ok, 0.2 s old").waitFor();
-  assert.deepEqual((await rowsOf(s.page, "Access objects")).map(cell), [["PDoe", "—", "none", "none", "Show grants"], ["pdoe", "Pat Doe", "ldap:pdoe", "payments-admins", "Show grants"]]);
+  assert.deepEqual((await rowsOf(s.page, "Access objects")), [["PDoe", "—", "none", "none", "Show grants"], ["pdoe", "Pat Doe", "ldap:pdoe", "payments-admins", "Show grants"]]);
   const pick = (name) => p.getByRole("group", { name: "What to list" }).getByRole("button", { name, exact: true }).click();
   await pick("ClusterRoles");
   await p.getByText("* on * (aggregated)").waitFor();
   await pick("ClusterRoleBindings");
   await p.getByText("Group payments-admins, ServiceAccount orphan").waitFor();
   await pick("SCCs");
-  assert.deepEqual((await rowsOf(s.page, "Access objects")).map(cell)[1].slice(0, 4), ["privileged", "—", "yes", "RunAsAny"]);
+  await p.getByText("RunAsAny").first().waitFor();
+  assert.deepEqual((await rowsOf(s.page, "Access objects"))[1].slice(0, 4), ["privileged", "—", "yes", "RunAsAny"]);
   await pick("Groups");
   await p.getByText("pdoe, zed").waitFor();
-  await p.getByRole("searchbox", { name: "Filter by name" }).fill("pay");
+  await p.getByLabel("Filter by name").fill("pay");
   await p.getByText("GET /api/v1/clusters/CRC/groups?q=pay (objects:read)", { exact: false }).waitFor();
   assert.deepEqual(seen("/api/v1/clusters/CRC/groups").at(-1).query, { q: "pay" });
-  await p.getByRole("searchbox", { name: "Filter by name" }).fill("nobody");
+  await p.getByLabel("Filter by name").fill("nobody");
   await p.getByText('No Group on CRC matches "nobody".').waitFor();
   await p.getByRole("group", { name: "Cluster" }).getByRole("button", { name: "OCP_DOWN" }).click();
   await p.getByText("The cluster did not answer").waitFor();
@@ -346,10 +351,10 @@ await check("AC-G a subject's grants: each with its path, and Close back to its 
   const s = await fresh();
   await open(s.page, "#access");
   const p = panel(s.page);
-  await p.getByRole("button", { name: "Show the grants of user pdoe" }).click();
+  await p.getByRole("button", { name: "Show grants: user pdoe", exact: true }).click();
   await p.getByText("User pdoe on CRC").waitFor();
   assert.equal(await focused(s.page), "ac-sel");
-  const grants = (await rowsOf(s.page, "Grants")).map(cell);
+  const grants = (await rowsOf(s.page, "Grants"));
   assert.equal(grants.length, 8);
   assert.deepEqual(grants[3], ["RoleBinding", "pay-admins-crc", "payments-dev", "ClusterRole admin", "bound to them by name (direct)", "—", "cmapi"]);
   assert.deepEqual(grants[6], ["SecurityContextConstraints", "privileged", "cluster-wide", "—", "named in the SCC's users (scc-users)", "—", "not cmapi"]);
@@ -357,7 +362,7 @@ await check("AC-G a subject's grants: each with its path, and Close back to its 
   assert.equal(seen("/api/v1/clusters/CRC/users/pdoe/bindings").length, 1);
   await p.getByRole("button", { name: "Close" }).click();
   assert.equal(await focused(s.page), "Show grants", "Close gives the focus back to the row's Show grants");
-  assert.equal(await s.page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Show the grants of user pdoe");
+  assert.equal(await s.page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Show grants: user pdoe");
   await done(s);
 });
 
@@ -400,9 +405,9 @@ await check("CL-X accessibility and layout: axe at 1440 and 390 px with a panel 
         await p.getByText("Import and health · CRC · dev").waitFor();
         await p.getByRole("button", { name: "Scan for adoption" }).click();
         await p.getByRole("button", { name: "Check (dry run)" }).click();
-        await p.getByText(/^The check passed \(dry run, 200\)/).waitFor();
+        await p.getByText(/The check passed \(dry run, 200\)/).waitFor();
       } else {
-        await p.getByRole("button", { name: "Show the grants of user pdoe" }).click();
+        await p.getByRole("button", { name: "Show grants: user pdoe", exact: true }).click();
         await p.getByText("User pdoe on CRC").waitFor();
       }
       const layout = await s.page.evaluate(() => {

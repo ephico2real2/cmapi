@@ -37,7 +37,7 @@ const NS_LIMIT = 10;
 const TYPE_MS = 300;
 
 /** The one open confirmation of the tab: which, for which cluster, and its fields. `n` counts the openings. */
-type Act = { where: "probe" | "snap" | "scan"; id: string; n: number; why: string; tried: boolean };
+type Act = { where: "probe" | "snap" | "scan"; id: string; n: number; why: string };
 
 const EMPTY_PANEL: PanelView = {
   show: false, tone: "", title: "", lede: "", rows: [], fields: [], asking: false, hasCheck: false, check: () => undefined, hasNote: false, noteTone: "", noteTitle: "",
@@ -117,7 +117,7 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   const OPENER = { probe: ["cl-health", "Probe now"], snap: ["cl-cap", "Run snapshot now"], scan: ["cl-adopt", "Scan for adoption"] } as const;
   const start = (where: Act["where"]) => {
     for (const w of [probe, snapshot, check, scan]) w.reset();
-    focusAfter(() => setAct({ where, id, n: ++openings.current, why: "", tried: false }), where === "scan" ? `cl-${where}-why-text` : `cl-${where}`);
+    focusAfter(() => setAct({ where, id, n: ++openings.current, why: "" }), where === "scan" ? `cl-${where}-why-text` : `cl-${where}`);
   };
   const close = () => {
     const where = act?.where;
@@ -194,7 +194,7 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   const nsRows = (nsPage?.items ?? []).map((x) => {
     const held = x.sync.openRequest?.requestId ?? x.openRequest;
     return { cells: cells([x.name, x.team, x.tier, held ? pill(`pending ${held}`, "warn") : pill("unknown"), held ?? "—",
-      { t: "Open in Quotas", btn: true, aria: `Open ${x.name} in Quotas`, pick: () => open("quotas", { ns: `${id}/${x.name}` }) }]) };
+      { t: "Open in Quotas", btn: true, aria: `Open in Quotas: ${x.name}`, pick: () => open("quotas", { ns: `${id}/${x.name}` }) }]) };
   });
 
   // ---------- adoption
@@ -241,8 +241,9 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
         value: why, isText: false, isArea: true, isDate: false, onChange: (e) => setAct({ ...act, why: e.target.value }) }],
       hasCheck: true, confirmLabel: "Open adoption requests", keepLabel: "Cancel", locked: blocked, sending: s.state === "sending",
       check: () => { if (s.state !== "sending") check.run({ clusterId: id, dryRun: true }); },
+      // isAriaDisabled swallows a press while it is off; the status line under it says what is missing.
       confirm: () => {
-        if (blocked) return setAct({ ...act, tried: true });
+        if (blocked) return;
         const write = { clusterId: id, namespaces: planned, justification: why.trim() };
         scan.run({ ...write, dryRun: false, key: keyFor(scanKey, J(write)) });
       },
@@ -251,7 +252,6 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
         : !passed ? "The check did not pass: change the form and check again."
         : todo.length ? `Before Open adoption requests: ${todo.join(" ")}` : "The check passed. Open adoption requests sends this plan." };
     if (s.state === "lost") Object.assign(p, LOST);
-    else if (act.tried && todo.length && passed) Object.assign(p, { hasNote: true, noteTone: "bad", noteTitle: "Not sent. Fix these:", noteText: todo.join(" ") });
     else if (c.state === "refused") {
       Object.assign(p, { hasNote: true, noteTone: "bad", noteTitle: `The check failed: ${c.status} ${c.code} · nothing written`, noteText: `No request was stored and nothing was written to Git. ${c.detail}.`,
         hasBody: true, body: problemText(c.status, c.problem) });

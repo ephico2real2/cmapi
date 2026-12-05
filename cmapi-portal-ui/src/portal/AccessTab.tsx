@@ -101,7 +101,7 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
   // ---------- the list
   const unreachable = page.state === "error" && page.code === "cluster-unreachable";
   const data: AccessPage | null = page.state === "ok" && page.data.kind === view ? page.data : null;
-  const showGrantsCell = (kind: SubjectKind, name: string) => ({ t: "Show grants", btn: true, aria: `Show the grants of ${kind.toLowerCase()} ${name}`, pick: () => showGrants(kind, name) });
+  const showGrantsCell = (kind: SubjectKind, name: string) => ({ t: "Show grants", btn: true, aria: `Show grants: ${kind.toLowerCase()} ${name}`, pick: () => showGrants(kind, name) });
   const table = ((): { cols: string[]; rows: RowView[] } => {
     if (!data) return { cols: [], rows: [] };
     switch (data.kind) {
@@ -155,7 +155,7 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
     selCall: sel ? `GET /api/v1/clusters/${id}/${sel.kind === "User" ? "users" : "groups"}/${sel.name} · …/bindings` : "",
     selInfo, grants: grantRows, noGrants: !!grantList && !grantRows.length,
     clearSel: () => {
-      const name = sel ? `Show the grants of ${sel.kind.toLowerCase()} ${sel.name}` : "";
+      const name = sel ? `Show grants: ${sel.kind.toLowerCase()} ${sel.name}` : "";
       focusBack(() => setSel(null), () => document.querySelector<HTMLElement>(`#ac-list button[aria-label="${CSS.escape(name)}"]`), "ac-list");
     },
     dir: {

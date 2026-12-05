@@ -334,6 +334,8 @@ for (const id of (await mock.page.locator('table[aria-label="Clusters"] tbody tr
   await compare(`clusters ${id}`);
 }
 await press("Open OCP_GF6");
+// Probe, the snapshot run and the scan are an operator's (operations:run, adoption:write).
+await who("platform-operator");
 const inGroup = (group, name) => both((page) => page.getByRole("group", { name: group }).getByRole("button", { name, exact: true }).click());
 await press("Probe now");
 await compare("clusters probe asked");
@@ -351,8 +353,6 @@ await press("Scan for adoption");
 await compare("clusters scan asked");
 await press("Check (dry run)");
 await compare("clusters scan checked");
-await inGroup(/^Scan OCP_GF6/, "Open adoption requests");
-await compare("clusters scan not sent");
 await both((page) => page.getByLabel("Justification (required to open the requests)").fill("Bring the platform's namespaces under cmapi"));
 await compare("clusters scan justified");
 await inGroup(/^Scan OCP_GF6/, "Open adoption requests");
@@ -373,7 +373,7 @@ for (const kind of ["ClusterRoles", "ClusterRoleBindings", "SCCs", "Groups", "Us
   await inGroup("What to list", kind);
   await compare(`access ${kind}`);
 }
-await press("Show the grants of user pdoe");
+await press("Show grants: user pdoe");
 await compare("access grants of pdoe");
 await press(/^Close$/);
 await both((page) => page.getByLabel("Filter by name").fill("zz"));
