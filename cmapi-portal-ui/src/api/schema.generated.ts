@@ -6784,7 +6784,7 @@ export interface components {
             connectionsMax: number | null;
             /**
              * Oldesttransactionseconds
-             * @description The age of the oldest open transaction
+             * @description The age in seconds of the oldest open transaction in cmapi's database, idle ones included, 0 when none is open. Not another database's on the same server. Without `pg_read_all_stats` (which `pg_monitor` has), only the sessions of cmapi's role are seen
              * @example 0
              */
             oldestTransactionSeconds: number | null;
