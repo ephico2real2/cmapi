@@ -128,6 +128,9 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             if status.state == "open" and (why := retargeted(ctx, status)) is not None:
                 repo.event(row, PR_RETARGETED, "cmapi-deliverer", why[:300], {"base": status.base})
                 return _stop(ctx, repo, jobs, row, job, why, started)
+            # The fence comes first, as in the merge job: a worker whose lease was taken over writes no mark for an apply it
+            # will never make. The mark commits in its own transaction, so this job's rollback would not undo it.
+            jobs.fence()
             if not mark_apply_started(ctx, row.request_id, head):
                 jobs.done(job)                   # a :cancel won the row first: nothing applied
                 return

@@ -57,10 +57,11 @@ const isSubdomain = (name: string): boolean => name.length <= 253 && SUBDOMAIN.t
 /**
  * What a grant of the ClusterRole admin lets the ServiceAccount do, the risk the plan names beside its approval (the owner's
  * decision of 2026-12-02). Kubernetes' user-facing roles: admin "allows read/write access to most resources in a namespace,
- * including the ability to create roles and role bindings within the namespace". The mockup's words: GET .../drift lists
- * each Role and RoleBinding of the namespace that Git does not hold (core/plan_read.py, unheld_rbac; #935).
+ * including the ability to create roles and role bindings within the namespace". The mockup's sentence. No clause about
+ * drift: GET .../drift covers only what cmapi creates (Git's folder, core/plan_read.py read_plan), never a Role or
+ * RoleBinding cmapi did not create (the owner's decision 28, 2026-12-04; #973).
  */
-const ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them";
+const ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace outside Git";
 /** The lifetimes of a token (D3): 600 s is the API server's floor, 3600 s the default, 86400 s cmapi's bound (sa_tokens). */
 const TOKEN_LIVES = [[600, "10 min", "the floor"], [3600, "1 hour", "default"], [28800, "8 hours", ""], [86400, "24 hours", "the most"]] as const;
 const DEFAULT_LIFE = 3600;

@@ -2582,7 +2582,7 @@ var NS_ROLES = { "secret-reader": [], "config-editor": [], "rbac-manager": ["it 
 // access.yaml's allowlists: docs/05's proposal, the file's own example of a narrower prod, and admin, which the owner allowed on
 // 2026-12-02 ("view, edit OR admin in its namespace"); an admin grant adds one approval (when: '"admin" in clusterRoles and action != "remove"').
 var SA_ALLOW = { clusterRoles: ["view", "edit", "admin"], sccs: ["nonroot-v2", "anyuid"], env: { prod: { sccs: ["nonroot-v2"] } } };
-var ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them";
+var ADMIN_RISK = "admin can create Roles and RoleBindings in this namespace outside Git";
 function allowOf(env) { var o = SA_ALLOW.env[env] || {}; return { clusterRoles: o.clusterRoles || SA_ALLOW.clusterRoles, sccs: o.sccs || SA_ALLOW.sccs }; }
 function pyList(a) { return "['" + a.join("', '") + "']"; }
 // plugins.yaml: docs/02's example override, "no self-service tokens in prod".

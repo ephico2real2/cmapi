@@ -1711,6 +1711,15 @@ class ClusterFinding(Api):
     fix: str = Field(description="Suggested corrective action", examples=["Supply the reader's token in the import Secret."])
 
 
+class ClusterDelivery(Api):
+    """How an approved change reaches the cluster, from configuration (#968). GET .../sync reads Argo CD's own state live."""
+    mode: Literal["argocd", "gitops", "apply"] = Field(
+        description="The cluster's delivery mode: its clusters.yaml `delivery`, else integrations.yaml `delivery.mode`. "
+                    "gitops: whatever applies Git main applies the folder. argocd: Argo CD applies it, and cmapi reads after "
+                    "Argo CD reports it Synced. apply: cmapi's worker applies it before the merge. Read from configuration "
+                    "alone, so a cluster that does not answer shows it too", examples=["argocd"])
+
+
 class ClusterView(Api):
     cluster_id: str = Field(description="Cluster ID", examples=["CRC"])
     environment: str = Field(description="Environment from clusters.yaml", examples=["dev"])
@@ -1730,6 +1739,8 @@ class ClusterView(Api):
     trust: ClusterTrust | None = Field(default=None, description="The TLS mode of the last check; null when the import Secret was "
                                                                "refused before one was chosen, or there is none",
                                        examples=[{"source": "caData", "downgrade": False, "serverName": None}])
+    delivery: ClusterDelivery = Field(description="How the cluster is delivered, from configuration: no call to the cluster or "
+                                                  "Argo CD", examples=[{"mode": "argocd"}])
 
 
 class ClusterList(Api):
@@ -2006,9 +2017,7 @@ class NamespaceDrift(Api):
     compared: str = Field(description="What was compared, in words",
                           examples=["1 Namespace, 1 ResourceQuota and 1 LimitRange match the plan"])
     differences: list[DriftDifference] = Field(description="Each object or value of Git that the cluster does not hold as Git "
-                                                           "holds it, and each Role or RoleBinding of the namespace that Git "
-                                                           "does not hold (live `present`), other than the ones OpenShift makes "
-                                                           "in every namespace", examples=[[]])
+                                                           "holds it", examples=[[]])
     drifted_keys: list[DriftedKey] = Field(description="Each governed, extra or operator-only key of the Namespace whose value "
                                                        "differs, in either direction, leaving out the keys only the cluster "
                                                        "writes (liveOnlyKeys)", examples=[[]])
