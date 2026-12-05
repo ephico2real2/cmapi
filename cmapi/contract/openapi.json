@@ -2064,6 +2064,7 @@
       },
       "BindingView": {
         "additionalProperties": false,
+        "description": "A binding as it is on the cluster, and whether cmapi made it: a read passes no judgement on a binding that cmapi did\nnot create (#986).",
         "properties": {
           "annotations": {
             "additionalProperties": {
@@ -2098,32 +2099,6 @@
               "2026-11-20T08:00:00Z"
             ],
             "title": "Createdat"
-          },
-          "exception": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "The binding's cmapi.net/unmanaged-exception annotation: an exception that someone acknowledged on the object itself",
-            "examples": [
-              null
-            ],
-            "title": "Exception"
-          },
-          "findings": {
-            "description": "Each User subject, a direct grant that outlives the person's offboarding; empty when the binding carries an exception",
-            "examples": [
-              []
-            ],
-            "items": {
-              "type": "string"
-            },
-            "title": "Findings",
-            "type": "array"
           },
           "labels": {
             "additionalProperties": {
@@ -2199,9 +2174,7 @@
           "createdAt",
           "roleRef",
           "subjects",
-          "managedBy",
-          "exception",
-          "findings"
+          "managedBy"
         ],
         "title": "BindingView",
         "type": "object"
@@ -28879,8 +28852,6 @@
                       "annotations": {},
                       "clusterId": "CRC",
                       "createdAt": "2026-12-01T10:00:00Z",
-                      "exception": null,
-                      "findings": [],
                       "labels": {},
                       "managedBy": null,
                       "name": "anyuid-crc",
@@ -44063,7 +44034,7 @@
     },
     "/api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings": {
       "get": {
-        "description": "The RoleBindings of one namespace, by name. Each subject is listed once, as the authorizer matches it: a ServiceAccount\nthat names no namespace is the binding's own. `managedBy` is `cmapi` for a binding made through cmapi\n(`cmapi.net/managed: \"true\"`). Each User subject is a finding, a direct grant that outlives the person's offboarding,\nunless the binding carries the annotation `cmapi.net/unmanaged-exception`.\n\n**Requires** `objects:read`.",
+        "description": "The RoleBindings of one namespace, by name. Each subject is listed once, as the authorizer matches it: a ServiceAccount\nthat names no namespace is the binding's own. `managedBy` is `cmapi` for a binding made through cmapi\n(`cmapi.net/managed: \"true\"`), null for any other. A binding that cmapi did not create is listed as it is, with no\njudgement of it.\n\n**Requires** `objects:read`.",
         "operationId": "rbac_read_list_rolebindings",
         "parameters": [
           {
@@ -44170,8 +44141,6 @@
                       },
                       "clusterId": "CRC",
                       "createdAt": null,
-                      "exception": null,
-                      "findings": [],
                       "labels": {
                         "cmapi.net/cluster-id": "CRC",
                         "cmapi.net/managed": "true"
@@ -44197,10 +44166,6 @@
                       "annotations": {},
                       "clusterId": "CRC",
                       "createdAt": "2026-12-01T10:00:00Z",
-                      "exception": null,
-                      "findings": [
-                        "User pdoe is bound directly: the grant outlives the person's offboarding"
-                      ],
                       "labels": {
                         "cmapi.net/managed": "true"
                       },

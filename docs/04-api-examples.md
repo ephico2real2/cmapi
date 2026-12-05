@@ -3724,8 +3724,6 @@ The answer was 200 (`application/json`):
       "annotations": {},
       "clusterId": "CRC",
       "createdAt": "2026-12-01T10:00:00Z",
-      "exception": null,
-      "findings": [],
       "labels": {},
       "managedBy": null,
       "name": "anyuid-crc",
@@ -3861,8 +3859,6 @@ The answer was 200 (`application/json`):
       },
       "clusterId": "CRC",
       "createdAt": null,
-      "exception": null,
-      "findings": [],
       "labels": {
         "cmapi.net/cluster-id": "CRC",
         "cmapi.net/managed": "true"
