@@ -477,6 +477,35 @@ test("#936 a cluster's watches, its plugins and a subject's grants have the valu
   assert.ok(reached.length > 0 && reached.every((v) => v.startsWith("ClusterRoleBinding//")), `via reads ${reached}`);
 });
 
+// #986, the owner's decision 29: the live reads say who has what and pass no judgement on an object cmapi did not create.
+test("#986 a binding reads with who made it and no finding, in the API's samples, the Access tab and the namespace detail", () => {
+  const samples = JSON.parse(readFileSync(join(service, "contract", "samples.json"), "utf8")).operations;
+  for (const op of ["rbac_read_list_rolebindings", "rbac_read_list_clusterrolebindings"]) {
+    for (const item of samples[op].response.body.items) assert.deepEqual(["findings", "exception"].filter((k) => k in item), [], op);
+  }
+  const unmarked = (rows, cols, where) => {
+    assert.ok(rows.length > 0, where);
+    for (const r of rows) assert.ok(r.cells.length === cols && r.cells.every((x) => !x.pill), `${where}: ${r.cells.map((x) => x.t)}`);
+  };
+  const access = as("nonprod", "ola", "access");
+  access.setState({ aview: "clusterrolebindings" });
+  const ac = access.renderVals().ac;
+  assert.deepEqual(ac.cols, ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"]);
+  unmarked(ac.rows, 4, "ClusterRoleBindings");
+  const direct = ac.rows.find((r) => r.cells[2].t === "User pdoe");
+  assert.deepEqual(direct.cells.map((x) => x.t), ["pdoe-admin", "admin", "User pdoe", "not cmapi"], "a User bound directly is listed, not judged");
+  access.setState({ aview: "sccs" });
+  unmarked(access.renderVals().ac.rows, 7, "SCCs");
+  const detail = as("nonprod", "ola", "quotas");
+  detail.setState({ qns: "OCP_GF15/payments-dev" });
+  const rbs = detail.renderVals().nx.rbs;
+  unmarked(rbs, 4, "the namespace's role bindings");
+  assert.ok(rbs.some((r) => r.cells[3].t === "not cmapi"), "a binding made by hand says who made it, and nothing more");
+  const table = source.slice(source.indexOf('aria-label="Role bindings"'), source.indexOf("</thead>", source.indexOf('aria-label="Role bindings"')));
+  assert.equal((table.match(/<th>/g) || []).length, 4, "the role bindings table has no Findings column");
+  assert.doesNotMatch(table, /Findings/);
+});
+
 test("the standalone runtime parses as ES2019", () => {
   parse(readFileSync(join(portal, "runtime", "dc-lite.js"), "utf8"), { ecmaVersion: 2019 });
 });

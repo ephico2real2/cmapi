@@ -20,12 +20,16 @@ access, each marked with its path") is computed here from the cached objects, by
 
 The groups that OpenShift gives every user (system:authenticated, system:authenticated:oauth) are not Group objects, and a
 user's grants through them are the same for every user, so they are not listed as the user's.
+
+The reads say who has what and pass no judgement on an object that cmapi did not create: no finding, and no annotation that
+acknowledges or silences one (the owner's decision 29, 2026-12-05, under decision 28: "cmapi should not concern itself with
+things that it didnt create or owned for the role or clusterroles"; #986).
 """
 from __future__ import annotations
 
 from typing import Any, Iterable, Mapping
 
-from cmapi.core.clients.access import EXCEPTION_ANNOTATION, MANAGED_LABEL, AccessCache, KindRead
+from cmapi.core.clients.access import MANAGED_LABEL, AccessCache, KindRead
 from cmapi.core.context import AppContext
 from cmapi.core.errors import Problem
 from cmapi.core.identity.claims import Identity
@@ -81,16 +85,11 @@ def page(c: AppContext, cluster_id: str, rows: list[dict[str, Any]], q: str, lim
 
 # --------------------------------------------------------------------------- the rows
 
-def binding_row(kind: str, b: Mapping[str, Any]) -> dict[str, Any]:
-    """A RoleBinding or ClusterRoleBinding as the read shows it, with who made it (docs/02, "Rules for every read":
-    cmapi.net/managed is cmapi's; an exception is "an annotation on the object itself (cmapi.net/unmanaged-exception)"), and
-    a finding for each User subject: "A User subject is a direct grant, reported as a finding because it survives
-    offboarding"."""
-    exception = b["annotations"].get(EXCEPTION_ANNOTATION) or None
-    users = [s["name"] for s in b["subjects"] if s["kind"] == "User"]
-    findings = [] if exception else [f"User {u} is bound directly: the grant outlives the person's offboarding" for u in users]
-    return {**b, "managedBy": "cmapi" if b["labels"].get(MANAGED_LABEL) == "true" else None, "exception": exception,
-            "findings": findings}
+def binding_row(b: Mapping[str, Any]) -> dict[str, Any]:
+    """A RoleBinding or ClusterRoleBinding as the read shows it, with who made it (docs/02, "Rules for every read": a binding
+    carrying cmapi.net/managed was made through cmapi). Nothing else is said of it: a binding that cmapi did not create is
+    listed as it is (decision 29)."""
+    return {**b, "managedBy": "cmapi" if b["labels"].get(MANAGED_LABEL) == "true" else None}
 
 
 def _matches(values: Iterable[str], wanted: str, wildcard: str = "*") -> bool:
