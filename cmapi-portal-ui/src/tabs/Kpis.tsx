@@ -1,5 +1,6 @@
 import { Card, CardBody, CardTitle, Gallery, Stack, Title } from "@patternfly/react-core";
-import { DataTable, Head, KV, Meter, Panel, Pill, Small } from "../components/ui";
+import { ReportsCard, rowsOfModel } from "../components/admin/AdminCards";
+import { Callout, DataTable, Head, KV, Meter, Panel, Pill, Small } from "../components/ui";
 import type { TabProps } from "../model/types";
 
 const Rule = ({ children }: { children: React.ReactNode }) => children ? <Small>{children}</Small> : null;
@@ -56,6 +57,15 @@ export function Kpis({ v }: TabProps) {
         />
         <Small>Shipped by the Helm chart as PersesDashboards in the cmapi namespace, reading the hub's Thanos Querier. Sites that use Grafana set dashboards.provider to grafana or both.</Small>
       </Panel>
+      <ReportsCard
+        forbidden={v.rp.forbidden ? v.rp.forbiddenText : null}
+        view={v.rp.can ? {
+          months: v.rp.months, exportRows: rowsOfModel(v.rp.export, "kpi"), exportFoot: v.rp.exportFoot,
+          created: { head: v.rp.createdHead, rows: rowsOfModel(v.rp.created, "created") },
+          efficiency: { head: v.rp.effHead, rows: rowsOfModel(v.rp.eff, "eff") },
+          unmanaged: rowsOfModel(v.rp.unmanaged, "unmanaged")
+        } : null}
+      />
     </Stack>
   );
 }
