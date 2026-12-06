@@ -198,10 +198,10 @@ def approve(request_id: RequestId, body: DecisionBody | None = None, who: Identi
         # As in reject: a role that does not cover this environment gets environment-forbidden, with where it does apply (#141).
         c.cfg.roles.require(who, "requests:approve", row.env)
         if row.status != S.PENDING_APPROVAL.value:
-            raise Problem.conflict("not-pending", f"{request_id} is {row.status}")
+            raise Problem.conflict("not-pending", f"{request_id} is {row.status}", state=row.status)
         ledger = repo.ledger(row)
         if ledger is None:
-            raise Problem.conflict("not-pending", f"{request_id} needs no approval")
+            raise Problem.conflict("not-pending", f"{request_id} needs no approval", state=row.status)
         met = ledger.approve(who, permitted=c.cfg.roles.allowed(who, "requests:approve", row.env), comment=comment,
                              automated=_automated(c, who))
         repo.record_approval(row, who, comment, None, ledger.counted_for())
@@ -240,7 +240,7 @@ def reject(request_id: RequestId, body: DecisionBody, who: Identity = Depends(re
         transition(S(row.status), E.REJECTED)                  # 409 not-pending unless pending_approval
         ledger = repo.ledger(row)
         if ledger is None:
-            raise Problem.conflict("not-pending", f"{request_id} needs no approval")
+            raise Problem.conflict("not-pending", f"{request_id} needs no approval", state=row.status)
         decided_for = ledger.reject(who, permitted=c.cfg.roles.allowed(who, "requests:reject", row.env),
                                     automated=_automated(c, who))
         repo.record_rejection(row, who, body.comment, decided_for)

@@ -223,7 +223,7 @@ The tests `test_environment_role_cannot_*` cover each route group (`test_review_
 
 ### Step 5: who can approve or reject
 
-An approval and a rejection have more checks than the permission, the same for both (`approvals.py:491-517`, `ApprovalLedger._eligible`, which starts with `decider_refusal`, `approvals.py:344-364`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
+An approval and a rejection have more checks than the permission, the same for both (`approvals.py:491-517`, `ApprovalLedger._eligible`, which starts with `decider_refusal`, `approvals.py:344-364`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`, with the request's current status in its `state` member (#998). An email approval link changes none of this: it only opens the request in the portal, and grants nothing by itself (owner decision 33; #997, `tests/service/test_email_links_grant_nothing_997.py`):
 
 | Check | Refusal |
 |---|---|
