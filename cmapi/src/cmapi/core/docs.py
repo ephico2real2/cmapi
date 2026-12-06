@@ -249,6 +249,9 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "idp-unavailable": {"retryAfter": 30},
     "cluster-unreachable": {"retryAfter": 30},
     "read-unavailable": {"kind": "User", "state": "not-served"},
+    # the state of the request or operation, as each route raises the two (routers/requests.py, core/lifecycle.py, #998)
+    "not-pending": {"state": "synced"},
+    "invalid-transition": {"state": "merged"},
     "validator-unavailable": {"retryAfter": 60},
     "validator-busy": {"retryAfter": 15},     # CMAPI_VALIDATOR_WAIT_SECONDS, here its default (core/validate, #708)
     "rate-limited": {"retryAfter": 2},

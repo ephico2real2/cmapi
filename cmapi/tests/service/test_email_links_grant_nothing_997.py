@@ -86,13 +86,18 @@ def test_the_link_names_the_request_in_its_fragment_and_its_id_is_the_recorded_o
     assert "This link opens the request; approving happens in the portal with your own sign-in." in sent[0]
 
 
-def test_no_route_takes_the_link_as_a_credential(world, monkeypatch):
-    """Every route of the service, with each path parameter filled in: the link as a query, as a bearer token and as a cookie
-    gets the answer that no credential gets, status and problem code. That is 401 on each route that takes a sign-in, the
-    decisions included; the Argo CD receiver, which takes a cluster's own token, refuses it as it refuses no token. Nothing of
-    the request, its events, its approvals, the audit or the job queue changes."""
+def test_no_route_takes_the_link_as_a_credential(world, monkeypatch, tmp_path):
+    """Every route and method of the service, HEAD included, with each path parameter filled in: the link as a query, as a
+    bearer token and as a cookie gets the answer that no credential gets, status and problem code. That is 401 on each route
+    that takes a sign-in, the decisions included. The two webhook receivers run with a secret, as a deployment that turns them
+    on does, so they refuse it with their own checks: Argo CD 401 webhook-token-invalid, the Git host 403
+    webhook-signature-invalid; without a secret both answer 404 before any check. Nothing of the request, its events, its
+    approvals, the audit or the job queue changes."""
     client, ctx, git, kube, validator, keys = world
     rid, link, _ = emailed(world, monkeypatch)
+    (tmp_path / "CRC").write_text("test-cluster-token")
+    monkeypatch.setattr(ctx.settings, "argocd_webhook_tokens_dir", tmp_path)
+    monkeypatch.setattr(ctx.settings, "git_webhook_secret", "test-git-secret")
     document = client.app.openapi()
     names = {p["name"].lower() for item in document["paths"].values() for op in item.values() if isinstance(op, dict)
              for p in op.get("parameters", [])}
@@ -103,7 +108,7 @@ def test_no_route_takes_the_link_as_a_credential(world, monkeypatch):
     answers: dict[tuple[str, str], list[tuple[int, str | None]]] = {}
     for route in api_routes(client.app):          # the routes of the included routers too (FastAPI 0.137.0 and later)
         path = re.sub(r"{(\w+)}", lambda m: values.get(m.group(1), "x"), route.path_format)
-        for method in sorted(route.methods - {"HEAD"}):
+        for method in sorted(route.methods):
             client.cookies.clear()
             plain = client.request(method, path)
             as_query = client.request(method, path, params=link)
@@ -111,8 +116,9 @@ def test_no_route_takes_the_link_as_a_credential(world, monkeypatch):
             client.cookies.set("link", link["link"])
             as_cookie = client.request(method, path, params={"request": rid})
             client.cookies.clear()
-            answers[(method, route.path_format)] = [(r.status_code, r.json().get("code") if is_problem(r) else None)
-                                                    for r in (plain, as_query, as_bearer, as_cookie)]
+            # A HEAD answer has the headers of its GET and no body (RFC 9110, 9.3.2), so it has no code to read.
+            answers[(method, route.path_format)] = [(r.status_code, r.json().get("code") if method != "HEAD" and is_problem(r)
+                                                     else None) for r in (plain, as_query, as_bearer, as_cookie)]
     assert len(answers) > 100, f"only {len(answers)} operations were tried"
     differs = {op: codes for op, codes in answers.items() if len(set(codes)) != 1}
     assert differs == {}, f"the link changed the answer of: {differs}"
@@ -122,8 +128,10 @@ def test_no_route_takes_the_link_as_a_credential(world, monkeypatch):
     assert len(signed_in) > 100 and signed_in <= set(answers), signed_in - set(answers)
     granted = {op: answers[op] for op in signed_in if answers[op] != [(401, "unauthenticated")] * 4}
     assert granted == {}, f"a route that takes a sign-in answered the link with something other than 401: {granted}"
-    receivers = {op: answers[op] for op, names in schemes.items() if names and "keycloak" not in names}
-    assert receivers and all(400 <= status < 500 for codes in receivers.values() for status, _ in codes), receivers
+    heads = {path: answers[("HEAD", path)] for method, path in signed_in if method == "GET"}
+    assert heads and all(codes == [(401, None)] * 4 for codes in heads.values()), heads
+    for path, expected in (("argocd", (401, "webhook-token-invalid")), ("git", (403, "webhook-signature-invalid"))):
+        assert answers[("POST", f"/api/v1/webhooks/{path}")] == [expected] * 4
     for verb in ("approve", "reject", "cancel"):
         assert answers[("POST", f"/api/v1/requests/{{request_id}}:{verb}")] == [(401, "unauthenticated")] * 4
     assert decision_state(ctx) == before
@@ -208,6 +216,20 @@ def test_a_decided_request_answers_409_with_its_current_state(world, monkeypatch
     assert [(r.status_code, r.json()["code"], r.json().get("state")) for r in late] == [(409, "not-pending", ending)] * 2, \
         [r.text for r in late]
     assert decision_state(ctx) == decided
+
+
+def test_the_api_document_shows_the_state_of_each_state_conflict(world):
+    """Each route raises 409 not-pending and invalid-transition with the request's or operation's `state` (#998), so every
+    example of the two codes in the API document shows it too, as read-unavailable shows its `state`."""
+    client, *_ = world
+    spec = client.get("/openapi.json").json()
+    shown = [(method, path, value["code"], value.get("state"))
+             for path, item in spec["paths"].items() for method, op in item.items() if isinstance(op, dict)
+             for answer in op.get("responses", {}).values() for media in answer.get("content", {}).values()
+             for value in (example.get("value") for example in media.get("examples", {}).values())
+             if isinstance(value, dict) and value.get("code") in ("not-pending", "invalid-transition")]
+    assert {code for _, _, code, _ in shown} == {"not-pending", "invalid-transition"}, shown
+    assert [s for s in shown if not s[3]] == []
 
 
 @pytest.mark.parametrize("people", [("amy", "bob"), ("amy", "amy")], ids=["two approvers", "one approver in two tabs"])
