@@ -680,6 +680,8 @@ try {
       while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) out.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
       return out;
     }), ids));
+    // The analysis card renders its rows or its empty sentence only after its own read: wait for one before reading (#1002).
+    const analysed = (page) => card(page, "cx-analysis").locator("table").or(card(page, "cx-analysis").getByText("No namespace on this cluster has this verdict today.")).first().waitFor();
     const QUOTA_IDS = "#nx-drift, #nx-analysis, #nx-limits, #nx-meta, #nx-roles, #tier-card";
     const CAPACITY_IDS = "#cx-history, #cx-check, #cx-reports, #cx-analysis";
     const ready = async (page) => {
@@ -709,6 +711,7 @@ try {
       await take(page, QUOTA_IDS);
       await capacity(page);
       await card(page, "cx-reports").locator("table").waitFor();
+      await analysed(page);
       await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
       await card(page, "cx-check").getByText(/200 OK/).waitFor();
       await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click();
@@ -727,6 +730,7 @@ try {
       await take(page, QUOTA_IDS);
       await capacity(page);
       await card(page, "cx-reports").getByText("Not shown: reports:read is not granted").waitFor();
+      await analysed(page);
       await take(page, CAPACITY_IDS);
       assert.deepEqual(errors, []);
       await context.close();
