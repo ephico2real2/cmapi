@@ -23,7 +23,7 @@ All three end the same way: a request is synced only when a read shows the clust
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Literal, Mapping
 
 from cmapi.core import kube_yaml
 from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, KubeClient, KubeError
@@ -31,6 +31,9 @@ from cmapi.core.plan_read import (Difference, Getter, PlanRead, Unreadable, defa
                                   removed_objects)
 from cmapi.core.ports import AppStatus
 from cmapi.core.render.manifests import WRITTEN_KINDS
+
+if TYPE_CHECKING:
+    from cmapi.core.registry import ClusterPolicy          # core/registry imports this module
 
 DeliveryMode = Literal["argocd", "gitops", "apply"]
 MODES: tuple[str, ...] = ("argocd", "gitops", "apply")
@@ -63,6 +66,12 @@ class DeliveryConfig:
             except (KeyError, IndexError, ValueError, AttributeError) as exc:
                 raise ValueError(f"integrations.yaml: delivery.{key} {template!r} takes only {{clusterId}} and "
                                  f"{{namespace}}: {type(exc).__name__} {exc}") from None
+
+    def mode_for(self, policy: ClusterPolicy | None) -> str:
+        """One cluster's delivery mode: its clusters.yaml `delivery`, else this file's `delivery.mode` (docs/18). The one rule
+        that the worker, the Argo CD webhook and GET /api/v1/clusters read it by, so the list shows the mode the worker
+        delivers the cluster with (#968). Configuration only: it never calls the cluster."""
+        return policy.delivery if policy is not None and policy.delivery else self.mode
 
     @classmethod
     def from_integrations(cls, raw: Mapping[str, Any] | None) -> "DeliveryConfig":
