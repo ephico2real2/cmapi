@@ -1,0 +1,8 @@
+ok - test_a_row_that_says_built_names_an_operation_of_the_contract_and_not_built_names_none
+ok - test_an_endpoint_has_one_status_in_each_row_that_names_it
+ok - test_each_row_has_one_status_for_each_endpoint
+ok - test_the_counts_of_the_map_are_the_counts_of_its_rows
+ok - test_the_map_says_how_many_operations_the_contract_has
+ok - test_the_operations_that_no_action_calls_are_the_ones_that_the_map_lists
+6 of 6 passed
+exit 0

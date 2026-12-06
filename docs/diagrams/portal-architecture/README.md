@@ -8,7 +8,7 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 
 **The figures are older than the code (#209).** The five PNG files and the text twins of figures 1 to 5 show the state of the mockup's demo build, before #204 (2026-11-14). They are not drawn again yet (#209 is open), and this README changes no PNG file. The table above and the lists below are true of `main` (2026-11-18). Where a figure says otherwise, the table decides:
 
-- **The portal** (`cmapi-portal-ui`, built from `main`) signs a person in through Keycloak and calls the API for its tabs: Workflow, New namespace, Namespaces, Quotas, Expiration, Requests, Approvals, Policies, Capacity, KPIs and, since #26, Admin (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx`). Each endpoint marked built that an action of a built tab needs is called by the portal; the endpoints of the rows marked "Proposed (#N)" are not called yet. The figures draw those arrows dashed, and the portal as sample data.
+- **The portal** (`cmapi-portal-ui`, built from `main`) signs a person in through Keycloak and calls the API for its tabs: Workflow, New namespace, Namespaces, Quotas, Expiration, Requests, Approvals, Policies, Capacity, KPIs, Clusters, Access and Admin (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx`). Each endpoint marked built that an action of a built tab needs is called by the portal; the endpoints of the rows marked "Proposed (#N)" are not called yet. The figures draw those arrows dashed, and the portal as sample data.
 - **The API** also has the plugins `capacity`, `expiration` and `policies` (`cmapi/src/cmapi/plugins/`), which figure 1 does not list.
 - **The worker** has the job kinds `push_branch`, `open_pr`, `open_revert`, `pr_checks`, `apply`, `merge`, `watch_sync`, `prune`, `git_cleanup`, `git_reconcile`, `approval_timeout`, `channel_notify` and `rejections_prune` (`HANDLERS` in `cmapi/src/cmapi/jobs/__init__.py`). Figure 1 lists fewer.
 - **Keycloak realm `cmapi`** is on CRC: imported on 2026-11-15 (`docs/15-keycloak-integration.md`, "Proof"). Figure 1 says it is not.
@@ -18,7 +18,7 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 
 | Item | Count |
 |---|---|
-| Tabs in the mockup | 12, and the page frame: 10 built (Admin since #26), and Clusters and Access proposed (2026-12-03) |
+| Tabs in the mockup | 12, and the page frame: all 12 built (Clusters, Access and Admin since the round of 2026-12-03); the portal also has Namespaces from its own approved mockup (#484) |
 | Actions in the mockup | 121 |
 | Actions that make no call | 21 |
 | Endpoints that the actions need | 101 |
@@ -139,21 +139,21 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 80 | Quotas | Issue token, shown once with Copy | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts/{sa}/tokens` | built | — | Proposed (#24). No Idempotency-Key and no dry run: a retry is a new token. |
 | 81 | Quotas | A service account's kebab menu (open or close) | None | No endpoint | — | Proposed (#23). In the browser. |
 | 82 | Page frame, on every | Load: who is signed in, and the tabs they may open | `GET /api/v1/me` | built | — | The portal calls it (#204). Its row was missing. |
-| 83 | Clusters | Open the tab | `GET /api/v1/clusters` | built | — | Proposed (#15): a new tab, mockup only. |
-| 84 | Clusters | Open (row) | `GET /api/v1/clusters/{cluster_id}`<br>`GET /api/v1/clusters/{cluster_id}/health`<br>`GET /api/v1/clusters/{cluster_id}/sync`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity/history`<br>`GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/adoption/candidates`<br>`GET /api/v1/clusters/{cluster_id}/adoption/skipped` | built<br>built<br>built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#15, #21, #26): the cluster's import and health, delivery, snapshot, namespaces and adoption candidates. |
-| 85 | Clusters | Probe now | `POST /api/v1/clusters/{id}:probe` | built | — | Proposed (#15). `operations:run`; no dry run. |
-| 86 | Clusters | Run snapshot now | `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run` | built | — | Proposed (#21). `operations:run`. |
-| 87 | Clusters | Search the cluster's namespaces | `GET /api/v1/clusters/{cluster_id}/namespaces` | built | — | Proposed (#15). With `q=`. |
-| 88 | Clusters | Scan for adoption: Check (dry run), Open adoption requests | `POST /api/v1/clusters/{cluster_id}/adoption:scan` | built | — | Proposed (#26). A dry run by default; `dryRun=false` with a Justification and an Idempotency-Key. `adoption:write`. |
-| 89 | Clusters | Open in Quotas (namespace row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built | — | Proposed (#15). Opens the namespace's detail, as Manage does. |
-| 90 | Access | Open the tab, and the Cluster chips | `GET /api/v1/clusters/{cluster_id}/users` | built | — | Proposed (#15): a new tab. Users is the first view. |
-| 91 | Access | Kind buttons and the filter | `GET /api/v1/clusters/{cluster_id}/clusterroles`<br>`GET /api/v1/clusters/{cluster_id}/clusterrolebindings`<br>`GET /api/v1/clusters/{cluster_id}/sccs`<br>`GET /api/v1/clusters/{cluster_id}/users`<br>`GET /api/v1/clusters/{cluster_id}/groups` | built<br>built<br>built<br>built<br>built | — | Proposed (#15). The filter sends `q=`. |
-| 92 | Access | Show grants (a user) | `GET /api/v1/clusters/{cluster_id}/users/{name}`<br>`GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built<br>built | — | Proposed (#15). |
-| 93 | Access | Show grants (a group) | `GET /api/v1/clusters/{cluster_id}/groups/{name}`<br>`GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings` | built<br>built | — | Proposed (#15). |
-| 94 | Access | Close (the grants) | None | No endpoint | — | Proposed (#15). In the browser. |
-| 95 | Access | Find a person (typing) | `GET /api/v1/directory/users` | built | — | Proposed (#15). From 2 characters; docs/02's PeoplePicker. |
-| 96 | Access | Pick a person | `GET /api/v1/directory/users/{username}` | built | — | Proposed (#15). |
-| 97 | Access | Show the person's grants | `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built | — | Proposed (#15). |
+| 83 | Clusters | Open the tab | `GET /api/v1/clusters` | built | — | Built (#15): the Clusters tab (`src/portal/ClustersTab.tsx`). Each row's Delivery is its `delivery.mode`, from configuration: no call per cluster (#968). |
+| 84 | Clusters | Open (row) | `GET /api/v1/clusters/{cluster_id}`<br>`GET /api/v1/clusters/{cluster_id}/health`<br>`GET /api/v1/clusters/{cluster_id}/sync`<br>`GET /api/v1/clusters/{cluster_id}/capacity`<br>`GET /api/v1/clusters/{cluster_id}/capacity/history`<br>`GET /api/v1/clusters/{cluster_id}/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/adoption/candidates`<br>`GET /api/v1/clusters/{cluster_id}/adoption/skipped` | built<br>built<br>built<br>built<br>built<br>built<br>built<br>built | — | Built (#15, #21, #26): the cluster's import and health, delivery, snapshot, namespaces and adoption candidates; each card asks its own permission in the cluster's environment. |
+| 85 | Clusters | Probe now | `POST /api/v1/clusters/{id}:probe` | built | — | Built (#15). `operations:run`; no dry run and no Idempotency-Key. |
+| 86 | Clusters | Run snapshot now | `POST /api/v1/clusters/{cluster_id}/capacity/snapshots:run` | built | — | Built (#21). `operations:run`. |
+| 87 | Clusters | Search the cluster's namespaces | `GET /api/v1/clusters/{cluster_id}/namespaces` | built | — | Built (#15). With `q=`. |
+| 88 | Clusters | Scan for adoption: Check (dry run), Open adoption requests | `POST /api/v1/clusters/{cluster_id}/adoption:scan` | built | — | Built (#26). A dry run first; `dryRun=false` with the candidates that passed, a Justification and an Idempotency-Key. `adoption:write`. |
+| 89 | Clusters | Open in Quotas (namespace row) | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/quota` | built | — | Built (#15). Opens the namespace's detail (`#quotas?ns=<cluster>/<ns>`), as Manage does. |
+| 90 | Access | Open the tab, and the Cluster chips | `GET /api/v1/clusters/{cluster_id}/users` | built | — | Built (#15): the Access tab (`src/portal/AccessTab.tsx`). Users is the first view. |
+| 91 | Access | Kind buttons and the filter | `GET /api/v1/clusters/{cluster_id}/clusterroles`<br>`GET /api/v1/clusters/{cluster_id}/clusterrolebindings`<br>`GET /api/v1/clusters/{cluster_id}/sccs`<br>`GET /api/v1/clusters/{cluster_id}/users`<br>`GET /api/v1/clusters/{cluster_id}/groups` | built<br>built<br>built<br>built<br>built | — | Built (#15). The filter sends `q=`; a list longer than a page has Previous and Next. Each object as it is, a binding with who made it: no Findings column (#986). |
+| 92 | Access | Show grants (a user) | `GET /api/v1/clusters/{cluster_id}/users/{name}`<br>`GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built<br>built | — | Built (#15). |
+| 93 | Access | Show grants (a group) | `GET /api/v1/clusters/{cluster_id}/groups/{name}`<br>`GET /api/v1/clusters/{cluster_id}/groups/{name}/bindings` | built<br>built | — | Built (#15). |
+| 94 | Access | Close (the grants) | None | No endpoint | — | Built (#15). In the browser. |
+| 95 | Access | Find a person (typing) | `GET /api/v1/directory/users` | built | — | Built (#15). From 2 characters; docs/02's PeoplePicker. |
+| 96 | Access | Pick a person | `GET /api/v1/directory/users/{username}` | built | — | Built (#15). Then the person's User on the cluster (`GET .../users/{username}`): a 404 says OpenShift has none yet. |
+| 97 | Access | Show the person's grants | `GET /api/v1/clusters/{cluster_id}/users/{name}/bindings` | built | — | Built (#15). |
 | 98 | Quotas | Manage (row): the proposed cards of the detail | `GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/drift`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/roles`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/usage`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/analysis`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/limitrange`<br>`GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/metadata` | built<br>built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#15, #27, #22, #481): drift, Roles and RoleBindings, usage and analysis, container limits, labels and annotations. |
 | 99 | Quotas | Apply a recommendation: Check (dry run), Apply recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:apply` | built | — | Proposed (#29). `?dryRun=true` first; If-Match and an Idempotency-Key. It replaces "Use this size" when built. |
 | 100 | Quotas | Dismiss a recommendation | `POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/recommendations/{rid}:dismiss` | built | — | Proposed (#29). A reason and an end date; no dry run. |

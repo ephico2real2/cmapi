@@ -1,0 +1,114 @@
+ok - every instance opens with scenarios that run start to end
+ok - the AI agent scenario has 13 steps, acts as bot-user, and ends refused with 403
+ok - only the nonprod instance offers the AI agent scenario
+ok - each instance's wrong-environment scenario returns 422 environment-not-served
+ok - quota paging visits every row once, in order, and comes back to the same pages
+ok - a letter jump opens at the first namespace with that letter
+ok - a namespace's lock shows the same approval count as its request (#148)
+ok - each KPI card has the name of a KPI of docs/17-kpis.md (#175)
+ok - #537 the numbered pages: every page up to 7, then the first, the last, the current page's neighbours and a gap
+ok - #537 each section opens and closes and shows its count; Results by policy starts closed
+ok - #537 Results by policy: 25 a page, the numbered pages, 25, 50 or 100 a page, and page 1 again after a new cluster or page size
+ok - #840 every event name the API writes has a label, and the table names no event the API does not write
+ok - #840 every event a scenario shows has a label, and its raw name stays beside it
+ok - #846 approver=me: the requester, the operation starter and a viewer are not listed; each listed card's checks all pass
+ok - #840 the rebuilt request says why it needs approval again and that its first approval was lost
+ok - #150 each request offers only what the person may do in its state
+ok - #150 the Workflow card says why each action is not offered
+ok - #858 Cancel follows the open PR's delivery marks in Workflow and Requests
+ok - #150 cancel: a built-in confirmation, then 200 cancelled; the mockup switch shows the API's 409 instead
+ok - #150 confirm prune: the button stays off until the namespace's name is typed
+ok - #150 delete namespace: offered to a requester, not to a viewer, not on a protected or held namespace
+ok - #936 an operation is offered to a person who holds what its template needs, with the template's required parameters
+ok - #936 the adoption lists show only to a holder of namespaces:write
+ok - #936 a cluster's watches, its plugins and a subject's grants have the values the API gives
+ok - #986 a binding reads with who made it and no finding, in the API's samples, the Access tab and the namespace detail
+ok - #968 a cluster's Delivery is its ClusterView's delivery.mode, one of the API's modes, in the list and on its card
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: nonprod
++ actual - expected
+
++ [
++   'Open in Quotas → Open billing-api-rnd in Quotas',
++   'Open in Quotas → Open billing-events-rnd in Quotas',
++   'Open in Quotas → Open billing-web-rnd in Quotas',
++   'Open in Quotas → Open catalog-batch-rnd in Quotas',
++   'Open in Quotas → Open catalog-ml-rnd in Quotas',
++   'Open in Quotas → Open catalog-notify-rnd in Quotas',
++   'Open in Quotas → Open catalog-worker-rnd in Quotas',
++   'Open in Quotas → Open checkout-batch-rnd in Quotas',
++   'Open in Quotas → Open checkout-events-rnd in Quotas',
++   'Open in Quotas → Open claims-audit-rnd in Quotas',
++   'Open in Quotas → Open accounts-admin-rnd in Quotas',
++   'Open in Quotas → Open accounts-cache-rnd in Quotas',
++   'Open in Quotas → Open accounts-edge-rnd in Quotas',
++   'Open in Quotas → Open accounts-etl-rnd in Quotas',
++   'Open in Quotas → Open accounts-events-rnd in Quotas',
++   'Open in Quotas → Open accounts-reports-rnd in Quotas',
++   'Open in Quotas → Open accounts-scheduler-rnd in Quotas',
++   'Open in Quotas → Open accounts-web-rnd in Quotas',
++   'Open in Quotas → Open billing-etl-rnd in Quotas',
++   'Open in Quotas → Open billing-reports-rnd in Quotas',
++   'Open in Quotas → Open accounts-batch-dev in Quotas',
++   'Open in Quotas → Open accounts-etl-dev in Quotas',
++   'Open in Quotas → Open accounts-sync-dev in Quotas',
++   'Open in Quotas → Open analytics-batch-dev in Quotas',
++   'Open in Quotas → Open analytics-edge-dev in Quotas',
++   'Open in Quotas → Open analytics-scheduler-dev in Quotas',
++   'Open in Quotas → Open analytics-web-dev in Quotas',
++   'Open in Quotas → Open billing-batch-dev in Quotas',
++   'Open in Quotas → Open billing-notify-dev in Quotas',
++   'Open in Quotas → Open billing-reports-dev in Quotas'
++ ]
+- []
+
+    at file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/label-before/tests/portal/logic.test.mjs:543:12
+    at test (file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/label-before/tests/portal/logic.test.mjs:25:3)
+    at file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/label-before/tests/portal/logic.test.mjs:529:1
+    at ModuleJob.run (node:internal/modules/esm/module_job:569:25)
+    at async node:internal/modules/esm/loader:650:26
+    at async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:101:5) {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [
+    'Open in Quotas → Open billing-api-rnd in Quotas',
+    'Open in Quotas → Open billing-events-rnd in Quotas',
+    'Open in Quotas → Open billing-web-rnd in Quotas',
+    'Open in Quotas → Open catalog-batch-rnd in Quotas',
+    'Open in Quotas → Open catalog-ml-rnd in Quotas',
+    'Open in Quotas → Open catalog-notify-rnd in Quotas',
+    'Open in Quotas → Open catalog-worker-rnd in Quotas',
+    'Open in Quotas → Open checkout-batch-rnd in Quotas',
+    'Open in Quotas → Open checkout-events-rnd in Quotas',
+    'Open in Quotas → Open claims-audit-rnd in Quotas',
+    'Open in Quotas → Open accounts-admin-rnd in Quotas',
+    'Open in Quotas → Open accounts-cache-rnd in Quotas',
+    'Open in Quotas → Open accounts-edge-rnd in Quotas',
+    'Open in Quotas → Open accounts-etl-rnd in Quotas',
+    'Open in Quotas → Open accounts-events-rnd in Quotas',
+    'Open in Quotas → Open accounts-reports-rnd in Quotas',
+    'Open in Quotas → Open accounts-scheduler-rnd in Quotas',
+    'Open in Quotas → Open accounts-web-rnd in Quotas',
+    'Open in Quotas → Open billing-etl-rnd in Quotas',
+    'Open in Quotas → Open billing-reports-rnd in Quotas',
+    'Open in Quotas → Open accounts-batch-dev in Quotas',
+    'Open in Quotas → Open accounts-etl-dev in Quotas',
+    'Open in Quotas → Open accounts-sync-dev in Quotas',
+    'Open in Quotas → Open analytics-batch-dev in Quotas',
+    'Open in Quotas → Open analytics-edge-dev in Quotas',
+    'Open in Quotas → Open analytics-scheduler-dev in Quotas',
+    'Open in Quotas → Open analytics-web-dev in Quotas',
+    'Open in Quotas → Open billing-batch-dev in Quotas',
+    'Open in Quotas → Open billing-notify-dev in Quotas',
+    'Open in Quotas → Open billing-reports-dev in Quotas'
+  ],
+  expected: [],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
+
+Node.js v26.9.0
+exit 1

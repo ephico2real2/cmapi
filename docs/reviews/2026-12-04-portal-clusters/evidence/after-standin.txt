@@ -1,0 +1,20 @@
+✔ an expiry replay after a rejection answers the rejected request, and needs If-Match (56.228928ms)
+✔ a namespace change replayed after a rejection answers the rejected request, and needs If-Match (19.297477ms)
+✔ a quota change replayed after a rejection answers the rejected request, and needs If-Match (18.075703ms)
+✔ a create replay answers the request as it is now; a create takes no If-Match (7.384125ms)
+✔ an expiry replay with another justification is the same request, as the API's fingerprint leaves it out (3.765966ms)
+✔ a first write takes `*` as 428 and an empty If-Match as 412, on each write that needs one (42.731151ms)
+✔ an adopted namespace can add exact missing name keys through PATCH (21.876465ms)
+✔ PATCH .../metadata: a team key is auto-approved by team-metadata, a governed key falls back, and the namespace PATCH names no metadata plugin (6.46291ms)
+✔ PATCH .../metadata takes labels and annotations only, needs the Idempotency-Key on a write, and binds the key to its route (5.028949ms)
+✔ PATCH .../metadata follows plugins.yaml: 422 plugin-disabled where an override stops it, no route where it is not enabled; the namespace PATCH stays (6.236562ms)
+✔ PATCH .../metadata: team-metadata does not approve a plan whose capacity is not fresh or does not fit (6.535641ms)
+ℹ tests 11
+ℹ suites 0
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 219.283316
+exit 0

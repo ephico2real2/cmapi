@@ -1,0 +1,9 @@
+not ok - CL-LN label in name: each row button's name starts with its visible words, on both tabs, and axe finds no mismatch
+  AssertionError [ERR_ASSERTION]: #clusters
+  + actual - expected
+  
+  + [
+  +   'label-content-name-mismatch: button[aria-label="Open payments-dev in Quotas"]'
+  + ]
+0 checks passed, with failures above
+exit 1
