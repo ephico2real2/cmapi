@@ -70,10 +70,6 @@ class Identity:
     # False for a token with no preferred_username (from_claims): it names no person, so it decides no request (#811).
     named: bool = True
 
-    @property
-    def label_value(self) -> str:
-        return label_value_of(self.username)
-
     def record(self) -> dict[str, Any]:
         """What change_requests stores about the requester (database only, never Git)."""
         return {"sub": self.sub, "username": self.username, "email": self.email,

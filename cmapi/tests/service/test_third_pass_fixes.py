@@ -17,7 +17,7 @@ from cmapi.core.git.base import GitUnavailable
 from cmapi.core.git.gitea import GiteaProvider
 from cmapi.core.git.github import GitHubProvider
 from cmapi.core.ports import AppStatus
-from cmapi.core.sync import not_synced
+from cmapi.core.sync import ArgoCdSignal, not_synced
 from cmapi.worker import MAX_ATTEMPTS, Worker
 from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs
 from test_review_d_delivery import run_until, status, run_until_merged
@@ -115,6 +115,22 @@ def test_a_previous_document_with_no_name_is_not_an_object():
                   resources=(("Namespace", "", "n", "Synced"),))
     assert not_synced(a, {"f/namespace.yaml": "kind: Namespace\nmetadata: {name: n}\n"},
                       {"f/kustomization.yaml": "kind: Kustomization\nresources: []\n", "f/list.yaml": "- a\n"}) == []
+
+
+def test_a_namespace_entry_with_no_name_does_not_fail_the_status_read():
+    """#985: the status read took r["name"] of each Namespace entry with requiresPruning, for a field nothing read
+    (AppStatus.prune_pending). An entry with no name raised KeyError, which watch_sync does not catch: a failed attempt
+    of five. Now the entry is one more resource, named "", which matches no planned object."""
+    class Client:
+        def get(self, path, params=None):
+            return {"status": {"sync": {"status": "OutOfSync", "revision": "r"}, "resources": [
+                {"kind": "Namespace", "status": "OutOfSync", "requiresPruning": True},
+                {"kind": "Namespace", "name": "n", "status": "Synced"}]}}
+
+    a = ArgoCdSignal(Client(), "argocd", "root").status("CRC")
+    assert (a.sync, a.revisions) == ("OutOfSync", frozenset({"r"}))
+    assert a.resources == (("Namespace", "", "", "OutOfSync"), ("Namespace", "", "n", "Synced"))
+    assert not_synced(a, {"f/namespace.yaml": "kind: Namespace\nmetadata: {name: n}\n"}) == []
 
 
 def test_argocd_a_neighbour_with_the_same_kind_and_name_does_not_count(world):

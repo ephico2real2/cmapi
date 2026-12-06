@@ -29,8 +29,6 @@ from cmapi.core.reports import quota_efficiency
 # https://www.postgresql.org/docs/16/limits.html, read 2026-12-02) and a row has seven, so a month with many teams is written
 # in several statements of the job's one transaction.
 BATCH = 1000
-EXPORTED = ("lead-time-auto-p90", "lead-time-approved-p90", "approval-turnaround-p50", "approval-turnaround-p90",
-            "auto-approval-rate", "self-service-rate", "change-failure-rate", "quota-efficiency")
 
 
 def month_bounds(month: date) -> tuple[datetime, datetime]:

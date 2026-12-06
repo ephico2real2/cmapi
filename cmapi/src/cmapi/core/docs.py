@@ -558,10 +558,6 @@ def _undocumented_parameters(route: RouteContext) -> list[str]:
     return out
 
 
-def problem_type(code: str) -> str:
-    return BASE + code
-
-
 def plugin_routers(routers: Sequence[APIRouter]) -> dict[str, DocumentedRouter]:
     """One entry per plugin among the routers the app includes: a plugin that is not included is not in the spec."""
     out: dict[str, DocumentedRouter] = {}
