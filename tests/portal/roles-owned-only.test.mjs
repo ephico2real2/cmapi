@@ -23,8 +23,8 @@ logic.setState({ qns: "OCP_GF15/payments-dev" });
 const rows = logic.renderVals().nx.rbs.map((r) => r.cells.map((c) => c.t));
 const byHand = rows.filter((r) => r[3] === "not cmapi");
 assert.equal(byHand.length, 1, "the sample has one RoleBinding that cmapi did not create");
-assert.deepEqual(byHand[0], ["ci-runner-admin", "ClusterRole admin", "ServiceAccount ci-runner", "not cmapi", "none"],
-  "it is listed, as the live read lists it, with no finding about Git");
+assert.deepEqual(byHand[0], ["ci-runner-admin", "ClusterRole admin", "ServiceAccount ci-runner", "not cmapi"],
+  "it is listed, as the live read lists it: who made it, and no finding (decision 29, #987)");
 for (const r of rows) assert.doesNotMatch(r.join(" "), /not in Git|drift/i, `no drift finding on a RoleBinding: ${r[0]}`);
 // The drift card's rows name no Role or RoleBinding either.
 for (const key of ["OCP_GF15/payments-dev", "OCP_GF8/ledger-rnd", "OCP_GF1/payments-prod"]) {
