@@ -59,7 +59,7 @@
         "body": {
           "code": "precondition-failed",
           "detail": "If-Match does not list the current ETag of this answer: read it again",
-          "etag": "c295d71bcc1d855f75fa52146ccf06d1",
+          "etag": "db91dd81a84e190997eb4dc7da9bb101",
           "status": 412,
           "title": "precondition failed",
           "type": "https://cmapi.ephico2real.com/problems/precondition-failed"
@@ -469,12 +469,12 @@
           "Authorization": "Bearer $TOKEN"
         },
         "method": "POST",
-        "path": "/api/v1/operations/op-20261205-850e9dfe:cancel"
+        "path": "/api/v1/operations/op-20261205-14f3178a:cancel"
       },
       "response": {
         "body": {
           "code": "invalid-transition",
-          "detail": "op-20261205-850e9dfe ended Stopped",
+          "detail": "op-20261205-14f3178a ended Stopped",
           "state": "Stopped",
           "status": 409,
           "title": "invalid transition",
@@ -636,7 +636,7 @@
               "cpuThrottledSeconds": null,
               "cpuUsageSeconds": null,
               "intervalSeconds": null,
-              "measuredAt": 1796506478.245563,
+              "measuredAt": 1796513053.389206,
               "memoryBytes": null,
               "memoryLimitBytes": null,
               "memoryRatio": null,
@@ -644,12 +644,12 @@
             }
           ],
           "database": {
-            "connections": 9,
+            "connections": 11,
             "connectionsMax": 100,
             "oldestTransactionSeconds": 0.0,
             "poolInUse": 0,
             "poolSize": 5,
-            "sizeBytes": 9452567,
+            "sizeBytes": 9477143,
             "walBytes": 83886080
           },
           "instance": "nonprod",
@@ -669,7 +669,7 @@
               },
               "unavailableReason": null,
               "unit": "seconds",
-              "value": 1.299694,
+              "value": 1.048255,
               "window": "30d"
             },
             {
@@ -1038,8 +1038,8 @@
           "unavailable": "a null value means not measured, never zero",
           "window": {
             "days": 30,
-            "since": "2026-11-05T21:34:38.245563Z",
-            "until": "2026-12-05T21:34:38.245563Z"
+            "since": "2026-11-05T23:24:13.389206Z",
+            "until": "2026-12-05T23:24:13.389206Z"
           }
         },
         "contentType": "application/json",
@@ -1062,7 +1062,7 @@
         "body": {
           "paused": true,
           "reason": "incident 1234",
-          "setAt": "2026-12-05T21:34:56.756370+00:00",
+          "setAt": "2026-12-05T23:24:32.750617+00:00",
           "setBy": "ada"
         },
         "contentType": "application/json",
@@ -1255,7 +1255,7 @@
           "approval": {
             "approvals": [
               {
-                "at": "2026-12-05T21:34:59.110610Z",
+                "at": "2026-12-05T23:24:34.589591Z",
                 "comment": "",
                 "relayedBy": null,
                 "sub": "sub-amy",
@@ -1282,81 +1282,81 @@
           "baseSha": "2a4c460848b78a07a752eb38c91ef5a7581181aa",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:58.970743Z",
+          "createdAt": "2026-12-05T23:24:34.470204Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:58.998890Z",
+              "at": "2026-12-05T23:24:34.497709Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
               "status": "pending_approval"
             },
             {
-              "at": "2026-12-05T21:34:59.142727Z",
+              "at": "2026-12-05T23:24:34.617474Z",
               "by": "amy",
               "event": "approval",
               "note": "",
               "status": "pending_approval"
             },
             {
-              "at": "2026-12-05T21:34:59.165634Z",
+              "at": "2026-12-05T23:24:34.635263Z",
               "by": "amy",
               "event": "approved",
               "note": "approval count met",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:59.301626Z",
+              "at": "2026-12-05T23:24:34.748460Z",
               "by": "cmapi-bot",
               "event": "branch_pushed",
               "note": "cmapi/CRC/req-20261205-0014 at bf065a5e on 2a4c4608 (created)",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:59.413027Z",
+              "at": "2026-12-05T23:24:34.847343Z",
               "by": "cmapi-bot",
               "event": "pr_opened",
               "note": "cmapi/CRC/req-20261205-0014 #13",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:59.463656Z",
+              "at": "2026-12-05T23:24:34.894055Z",
               "by": "ci",
               "event": "ci",
               "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:59.525756Z",
+              "at": "2026-12-05T23:24:34.973553Z",
               "by": "cmapi-bot",
               "event": "merge_started",
               "note": "merging bf065a5e into main",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:59.540759Z",
+              "at": "2026-12-05T23:24:34.986718Z",
               "by": "worker",
               "event": "merge_verified",
               "note": "merged bf065a5e; the folder at it is the plan's",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:59.558701Z",
+              "at": "2026-12-05T23:24:35.000608Z",
               "by": "cmapi-bot",
               "event": "merged",
               "note": "merged bf065a5e",
               "status": "merged"
             },
             {
-              "at": "2026-12-05T21:34:59.634096Z",
+              "at": "2026-12-05T23:24:35.076783Z",
               "by": "cmapi-deliverer",
               "event": "prune_pending",
               "note": "Prune=confirm: waiting for an operator to confirm the prune",
               "status": "awaiting_prune"
             },
             {
-              "at": "2026-12-05T21:34:59.798396Z",
+              "at": "2026-12-05T23:24:35.293688Z",
               "by": "opal",
               "event": "prune_confirm",
               "note": "operator confirmed the prune",
@@ -1406,7 +1406,7 @@
             "submittedByClient": null
           },
           "status": "awaiting_prune",
-          "updatedAt": "2026-12-05T21:34:59.630032Z"
+          "updatedAt": "2026-12-05T23:24:35.156996Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -1469,7 +1469,7 @@
         "body": {
           "paused": false,
           "reason": "incident 1234 closed",
-          "setAt": "2026-12-05T21:34:56.742725+00:00",
+          "setAt": "2026-12-05T23:24:32.727382+00:00",
           "setBy": "ada"
         },
         "contentType": "application/json",
@@ -1510,7 +1510,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "b9defe6d-a58d-4876-a75f-935add1e5487"
+          "Idempotency-Key": "22f1b949-ff19-493f-8748-3f7b87f100d0"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces/abc-rnd:adopt"
@@ -1563,11 +1563,11 @@
             ]
           },
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:16.500971Z",
+          "createdAt": "2026-12-05T23:24:51.900613Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:16.534133Z",
+              "at": "2026-12-05T23:24:51.940818Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 3)]",
@@ -1610,7 +1610,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:35:16.370928Z"
+          "updatedAt": "2026-12-05T23:24:51.807592Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -2014,7 +2014,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "c9424a8e-06d8-48fb-8d18-306e47618b42"
+          "Idempotency-Key": "e2251051-89e7-4e14-80b1-3662f6c03efd"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/adoption:scan?dryRun=false"
@@ -2185,7 +2185,7 @@
               "kind": "waste",
               "name": "payments-dev",
               "reason": "Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%. Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.",
-              "recommendationId": "2f305846-0ad9-4e35-91f0-b0fa32711052",
+              "recommendationId": "bdaf0c5b-1965-4cab-ac11-f6ffbcdade93",
               "resources": [
                 "cpu",
                 "memory"
@@ -2222,11 +2222,11 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "50a14e34-f078-4c27-ac1c-fb877719d597",
+          "Idempotency-Key": "03ce34d7-11af-4baf-8cdf-7c75693a0442",
           "If-Match": "\"c7ab13ba097c5e9d\""
         },
         "method": "POST",
-        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/2f305846-0ad9-4e35-91f0-b0fa32711052:apply"
+        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/bdaf0c5b-1965-4cab-ac11-f6ffbcdade93:apply"
       },
       "response": {
         "body": {
@@ -2247,11 +2247,11 @@
           "baseSha": "297ac24acf5a895f555b46742bad6dc16a20e49d",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:35.937740Z",
+          "createdAt": "2026-12-05T23:25:07.289916Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:36.032113Z",
+              "at": "2026-12-05T23:25:07.382587Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -2266,7 +2266,7 @@
             "clusters/CRC/namespaces/payments-dev/token-issuer-rolebinding.yaml": "unchanged"
           },
           "instance": "nonprod",
-          "justification": "Agreed with the team \u2014 Rightsizing recommendation 2f305846-0ad9-4e35-91f0-b0fa32711052 of 2026-12-05 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
+          "justification": "Agreed with the team \u2014 Rightsizing recommendation bdaf0c5b-1965-4cab-ac11-f6ffbcdade93 of 2026-12-05 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
           "links": {
             "events": "/api/v1/requests/req-20261205-0032/events",
             "self": "/api/v1/requests/req-20261205-0032"
@@ -2295,7 +2295,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:35.868695Z"
+          "updatedAt": "2026-12-05T23:25:07.249904Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -2309,7 +2309,7 @@
           "If-Match": "\"a96977d17262ae8c\""
         },
         "method": "POST",
-        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/2f305846-0ad9-4e35-91f0-b0fa32711052:apply?dryRun=true"
+        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/bdaf0c5b-1965-4cab-ac11-f6ffbcdade93:apply?dryRun=true"
       },
       "response": {
         "body": {
@@ -2382,7 +2382,7 @@
               "peak": 500,
               "quota": 30000
             },
-            "evaluatedAt": "2026-12-05T21:35:11.449531+00:00",
+            "evaluatedAt": "2026-12-05T23:24:47.529387+00:00",
             "memory": {
               "avg7d": 1073741824,
               "newOverPeak": 21.33,
@@ -2418,7 +2418,7 @@
         "body": {
           "clusters": [
             {
-              "asOf": "2026-12-05T21:35:00Z",
+              "asOf": "2026-12-05T23:24:00Z",
               "basis": "simulated",
               "boundBy": "cpu",
               "clusterId": "CRC",
@@ -2571,7 +2571,7 @@
         },
         "contentType": "application/json",
         "headers": {
-          "etag": "\"74fa76da59f3865c1b7d78caa1405ded\""
+          "etag": "\"103828928cfb8d2746f0b1c3168a5da8\""
         },
         "status": 200
       }
@@ -2704,15 +2704,15 @@
                     "clusterId": "CRC",
                     "environment": "dev",
                     "observations": 0,
-                    "placedAt": "2026-12-05T21:35:08.658653+00:00",
-                    "placementId": "pl-20261205-46248bdf",
+                    "placedAt": "2026-12-05T23:24:44.191191+00:00",
+                    "placementId": "pl-20261205-1681b372",
                     "replayedFirst": "CRC",
                     "team": "billing"
                   }
                 ],
                 "to": "2026-12-05"
               },
-              "createdAt": "2026-12-05T21:35:12.196536Z",
+              "createdAt": "2026-12-05T23:24:48.114710Z",
               "periodEnd": "2026-12-05",
               "periodStart": "2026-11-05",
               "summary": {
@@ -2788,7 +2788,7 @@
             "detail": null,
             "source": "api",
             "state": "ok",
-            "takenAt": "2026-12-05T21:30:00Z"
+            "takenAt": "2026-12-05T23:00:00Z"
           },
           "staleAfterSeconds": 3600
         },
@@ -2809,11 +2809,11 @@
         "body": {
           "clusterId": "CRC",
           "env": "dev",
-          "from": "2026-11-28T21:35:11.703132Z",
+          "from": "2026-11-28T23:24:47.770060Z",
           "intervalSeconds": 1800,
           "points": [
             {
-              "at": "2026-12-05T21:00:00Z",
+              "at": "2026-12-05T23:00:00Z",
               "complete": false,
               "cpu": {
                 "allocatable": 7800,
@@ -2855,7 +2855,7 @@
           ],
           "resolution": "1h",
           "scope": "cluster",
-          "to": "2026-12-05T21:35:11.703132Z"
+          "to": "2026-12-05T23:24:47.770060Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -2872,7 +2872,7 @@
           "Authorization": "Bearer $TOKEN"
         },
         "method": "POST",
-        "path": "/api/v1/clusters/CRC/namespaces/audit-dev/recommendations/cf2f8da0-c50c-4180-9166-37d7faf95d0c:dismiss"
+        "path": "/api/v1/clusters/CRC/namespaces/audit-dev/recommendations/cc419199-a8be-4e27-8ab8-6a1c31dc36be:dismiss"
       },
       "response": {
         "body": {
@@ -2897,7 +2897,7 @@
           "evidence": {
             "coverage": 1.0,
             "environment": "dev",
-            "evaluatedAt": "2026-12-05T21:35:36.799812+00:00",
+            "evaluatedAt": "2026-12-05T23:25:08.173377+00:00",
             "figures": {
               "cpu": {
                 "mean": 0.3,
@@ -2943,7 +2943,7 @@
               "quota": 8589934592
             }
           },
-          "id": "cf2f8da0-c50c-4180-9166-37d7faf95d0c",
+          "id": "cc419199-a8be-4e27-8ab8-6a1c31dc36be",
           "namespace": "audit-dev",
           "notifiedOn": null,
           "optedIn": false,
@@ -2965,7 +2965,7 @@
           },
           "requestId": null,
           "state": "dismissed",
-          "stateAt": "2026-12-05T21:35:37.329913Z",
+          "stateAt": "2026-12-05T23:25:08.746579Z",
           "stateBy": "ola",
           "workloads": null
         },
@@ -2984,7 +2984,7 @@
       },
       "response": {
         "body": {
-          "from": "2026-11-28T21:35:11.801412Z",
+          "from": "2026-11-28T23:24:47.854186Z",
           "groupBy": [
             "environment"
           ],
@@ -3034,7 +3034,7 @@
           ],
           "hiddenClusters": 0,
           "resolution": "1d",
-          "to": "2026-12-05T21:35:11.801412Z"
+          "to": "2026-12-05T23:24:47.854186Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -3095,7 +3095,7 @@
             "evidence": {
               "coverage": 1.0,
               "environment": "dev",
-              "evaluatedAt": "2026-12-05T21:35:10.379237+00:00",
+              "evaluatedAt": "2026-12-05T23:24:46.144459+00:00",
               "figures": {
                 "cpu": {
                   "mean": 0.3,
@@ -3142,7 +3142,7 @@
                 "quota": 34359738368
               }
             },
-            "id": "2f305846-0ad9-4e35-91f0-b0fa32711052",
+            "id": "bdaf0c5b-1965-4cab-ac11-f6ffbcdade93",
             "namespace": "payments-dev",
             "notifiedOn": null,
             "optedIn": false,
@@ -3164,7 +3164,7 @@
             },
             "requestId": null,
             "state": "open",
-            "stateAt": "2026-12-05T21:35:10.407267Z",
+            "stateAt": "2026-12-05T23:24:46.183657Z",
             "stateBy": null,
             "workloads": null
           },
@@ -3239,7 +3239,7 @@
             "requested": 4000
           },
           "environment": "dev",
-          "evaluatedAt": "2026-12-05T21:35:10.658781Z",
+          "evaluatedAt": "2026-12-05T23:24:46.472445Z",
           "memory": {
             "limits": 12884901888,
             "mean": 1073741824,
@@ -3278,11 +3278,11 @@
       },
       "response": {
         "body": {
-          "asOf": "2026-12-05T21:35:08Z",
+          "asOf": "2026-12-05T23:24:44Z",
           "clusterId": "CRC",
           "excluded": [],
-          "expiresAt": "2026-12-05T21:50:08.658653Z",
-          "placementId": "pl-20261205-46248bdf",
+          "expiresAt": "2026-12-05T23:39:44.191191Z",
+          "placementId": "pl-20261205-1681b372",
           "ranked": [
             {
               "basis": "simulated",
@@ -3311,7 +3311,7 @@
               },
               "reserved": true,
               "score": 30,
-              "snapshotAt": "2026-12-05T21:30:00Z"
+              "snapshotAt": "2026-12-05T23:00:00Z"
             }
           ],
           "request": {
@@ -3351,7 +3351,7 @@
       },
       "response": {
         "body": {
-          "asOf": "2026-12-05T21:35:08Z",
+          "asOf": "2026-12-05T23:24:43Z",
           "clusterId": null,
           "excluded": [],
           "expiresAt": null,
@@ -3384,7 +3384,7 @@
               },
               "reserved": false,
               "score": 40,
-              "snapshotAt": "2026-12-05T21:30:00Z"
+              "snapshotAt": "2026-12-05T23:00:00Z"
             }
           ],
           "request": {
@@ -3440,7 +3440,7 @@
               "evidence": {
                 "coverage": 1.0,
                 "environment": "dev",
-                "evaluatedAt": "2026-12-05T21:35:10.379237+00:00",
+                "evaluatedAt": "2026-12-05T23:24:46.144459+00:00",
                 "figures": {
                   "cpu": {
                     "mean": 0.3,
@@ -3487,7 +3487,7 @@
                   "quota": 34359738368
                 }
               },
-              "id": "2f305846-0ad9-4e35-91f0-b0fa32711052",
+              "id": "bdaf0c5b-1965-4cab-ac11-f6ffbcdade93",
               "namespace": "payments-dev",
               "notifiedOn": null,
               "optedIn": false,
@@ -3509,7 +3509,7 @@
               },
               "requestId": null,
               "state": "open",
-              "stateAt": "2026-12-05T21:35:10.407267Z",
+              "stateAt": "2026-12-05T23:24:46.183657Z",
               "stateBy": null,
               "workloads": null
             }
@@ -3597,12 +3597,12 @@
       },
       "response": {
         "body": {
-          "checkedAt": "2026-12-05T21:34:34.312950Z",
+          "checkedAt": "2026-12-05T23:24:09.010723Z",
           "clusterId": "CRC",
           "findings": [],
           "healthy": true,
           "nodes": {
-            "asOf": "2026-12-05T21:35:07.903248Z",
+            "asOf": "2026-12-05T23:24:42.725477Z",
             "cordoned": 0,
             "detail": null,
             "notReady": 0,
@@ -3612,25 +3612,25 @@
           },
           "serverVersion": "v1.35.6-fake",
           "status": "connected",
-          "statusSince": "2026-12-05T21:34:30.280434Z",
+          "statusSince": "2026-12-05T23:24:06.331500Z",
           "watches": [
             {
-              "asOf": "2026-12-05T21:35:14.480408Z",
-              "cacheAgeSeconds": 18.9,
+              "asOf": "2026-12-05T23:24:50.321841Z",
+              "cacheAgeSeconds": 14.7,
               "detail": null,
               "kind": "Namespace",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:10.235724Z",
-              "cacheAgeSeconds": 23.1,
+              "asOf": "2026-12-05T23:24:45.998179Z",
+              "cacheAgeSeconds": 19.1,
               "detail": null,
               "kind": "ResourceQuota",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:34:51.920070Z",
-              "cacheAgeSeconds": 41.4,
+              "asOf": "2026-12-05T23:24:28.049624Z",
+              "cacheAgeSeconds": 37.0,
               "detail": null,
               "kind": "LimitRange",
               "state": "ok"
@@ -3654,7 +3654,7 @@
         "body": {
           "items": [
             {
-              "checkedAt": "2026-12-05T21:34:30.280434Z",
+              "checkedAt": "2026-12-05T23:24:06.331500Z",
               "clusterId": "CRC",
               "delivery": {
                 "mode": "apply"
@@ -3666,11 +3666,11 @@
               "labels": {
                 "region": "us-central"
               },
-              "lastProbeAt": "2026-12-05T21:34:30.280434Z",
+              "lastProbeAt": "2026-12-05T23:24:06.331500Z",
               "secretName": "cmapi-cluster-crc",
               "serverVersion": "v1.35.6-fake",
               "status": "connected",
-              "statusSince": "2026-12-05T21:34:30.280434Z",
+              "statusSince": "2026-12-05T23:24:06.331500Z",
               "tokenExpiresAt": null,
               "trust": {
                 "downgrade": false,
@@ -3696,7 +3696,7 @@
       },
       "response": {
         "body": {
-          "checkedAt": "2026-12-05T21:34:34.312950Z",
+          "checkedAt": "2026-12-05T23:24:09.010723Z",
           "clusterId": "CRC",
           "delivery": {
             "mode": "apply"
@@ -3708,11 +3708,11 @@
           "labels": {
             "region": "us-central"
           },
-          "lastProbeAt": "2026-12-05T21:34:34.312950Z",
+          "lastProbeAt": "2026-12-05T23:24:09.010723Z",
           "secretName": "cmapi-cluster-crc",
           "serverVersion": "v1.35.6-fake",
           "status": "connected",
-          "statusSince": "2026-12-05T21:34:30.280434Z",
+          "statusSince": "2026-12-05T23:24:06.331500Z",
           "tokenExpiresAt": null,
           "trust": {
             "downgrade": false,
@@ -4118,7 +4118,7 @@
       },
       "response": {
         "body": {
-          "checkedAt": "2026-12-05T21:34:34.312950Z",
+          "checkedAt": "2026-12-05T23:24:09.010723Z",
           "clusterId": "CRC",
           "delivery": {
             "mode": "apply"
@@ -4130,11 +4130,11 @@
           "labels": {
             "region": "us-central"
           },
-          "lastProbeAt": "2026-12-05T21:34:34.312950Z",
+          "lastProbeAt": "2026-12-05T23:24:09.010723Z",
           "secretName": "cmapi-cluster-crc",
           "serverVersion": "v1.35.6-fake",
           "status": "connected",
-          "statusSince": "2026-12-05T21:34:30.280434Z",
+          "statusSince": "2026-12-05T23:24:06.331500Z",
           "tokenExpiresAt": null,
           "trust": {
             "downgrade": false,
@@ -4377,7 +4377,7 @@
         "body": {
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480656Z",
+              "asOf": "2026-12-05T23:25:05.207237Z",
               "cacheAgeSeconds": 0.8,
               "detail": null,
               "kind": "Group",
@@ -4414,14 +4414,14 @@
         "body": {
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480587Z",
+              "asOf": "2026-12-05T23:25:05.207170Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "User",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480656Z",
+              "asOf": "2026-12-05T23:25:05.207237Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "Group",
@@ -4462,35 +4462,35 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480185Z",
+              "asOf": "2026-12-05T23:25:05.206753Z",
               "cacheAgeSeconds": 0.9,
               "detail": null,
               "kind": "RoleBinding",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480436Z",
+              "asOf": "2026-12-05T23:25:05.207014Z",
               "cacheAgeSeconds": 0.9,
               "detail": null,
               "kind": "ClusterRoleBinding",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.479984Z",
+              "asOf": "2026-12-05T23:25:05.206537Z",
               "cacheAgeSeconds": 0.9,
               "detail": null,
               "kind": "Role",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480365Z",
+              "asOf": "2026-12-05T23:25:05.206949Z",
               "cacheAgeSeconds": 0.9,
               "detail": null,
               "kind": "ClusterRole",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480524Z",
+              "asOf": "2026-12-05T23:25:05.207105Z",
               "cacheAgeSeconds": 0.9,
               "detail": null,
               "kind": "SecurityContextConstraints",
@@ -4599,7 +4599,7 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480656Z",
+              "asOf": "2026-12-05T23:25:05.207237Z",
               "cacheAgeSeconds": 0.7,
               "detail": null,
               "kind": "Group",
@@ -4660,14 +4660,14 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480587Z",
+              "asOf": "2026-12-05T23:25:05.207170Z",
               "cacheAgeSeconds": 0.5,
               "detail": null,
               "kind": "User",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480656Z",
+              "asOf": "2026-12-05T23:25:05.207237Z",
               "cacheAgeSeconds": 0.5,
               "detail": null,
               "kind": "Group",
@@ -4732,42 +4732,42 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480185Z",
+              "asOf": "2026-12-05T23:25:05.206753Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "RoleBinding",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480436Z",
+              "asOf": "2026-12-05T23:25:05.207014Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "ClusterRoleBinding",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.479984Z",
+              "asOf": "2026-12-05T23:25:05.206537Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "Role",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480365Z",
+              "asOf": "2026-12-05T23:25:05.206949Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "ClusterRole",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480524Z",
+              "asOf": "2026-12-05T23:25:05.207105Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "SecurityContextConstraints",
               "state": "ok"
             },
             {
-              "asOf": "2026-12-05T21:35:33.480656Z",
+              "asOf": "2026-12-05T23:25:05.207237Z",
               "cacheAgeSeconds": 0.6,
               "detail": null,
               "kind": "Group",
@@ -5039,7 +5039,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "61d39df5-69e6-4567-abdd-a0145a16360b",
+          "Idempotency-Key": "bd234371-5dda-4a56-9304-0de661b8196f",
           "If-Match": "\"087776d9ea26be1a\""
         },
         "method": "PATCH",
@@ -5065,11 +5065,11 @@
           "baseSha": "067d87b51c00ece5fe99634ea443ddd6984feaa0",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:50.928903Z",
+          "createdAt": "2026-12-05T23:24:27.092371Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:51.055336Z",
+              "at": "2026-12-05T23:24:27.214378Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:team-metadata",
@@ -5113,7 +5113,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:50.891644Z"
+          "updatedAt": "2026-12-05T23:24:27.080844Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -5218,7 +5218,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "33a3274d-5c1c-4d50-9ed0-ec64263cbce3",
+          "Idempotency-Key": "8c4d6e50-3f8c-4c19-953d-3a8add75c668",
           "If-Match": "\"3652c240fc199bc7\""
         },
         "method": "PATCH",
@@ -5244,11 +5244,11 @@
           "baseSha": "228c2653e14b44966e9bfb41cecd30d7c97f0e3d",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:25.430474Z",
+          "createdAt": "2026-12-05T23:24:57.837383Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:25.551125Z",
+              "at": "2026-12-05T23:24:57.930115Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:team-metadata",
@@ -5294,7 +5294,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:25.379765Z"
+          "updatedAt": "2026-12-05T23:24:57.784408Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -5399,7 +5399,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "08ad9195-2b02-45ac-a87f-af087468af3b",
+          "Idempotency-Key": "aad39d94-fafc-4b56-9985-ff8a0199ea15",
           "If-Match": "\"d60b0a08faddacdf\""
         },
         "method": "PUT",
@@ -5425,11 +5425,11 @@
           "baseSha": "c89b0b4ac0c1b990b3811944fd16e59a811426c8",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:52.464049Z",
+          "createdAt": "2026-12-05T23:24:28.520267Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:52.593680Z",
+              "at": "2026-12-05T23:24:28.615956Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:team-metadata",
@@ -5473,7 +5473,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:52.429687Z"
+          "updatedAt": "2026-12-05T23:24:28.484205Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -5583,7 +5583,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "b913d445-9068-4087-984b-34cb6d739324",
+          "Idempotency-Key": "bf8a3b06-5f66-42cf-a548-5a672b44cc4e",
           "If-Match": "\"0a27084ed042e748\""
         },
         "method": "PUT",
@@ -5609,11 +5609,11 @@
           "baseSha": "a9e64c92fa36ab86be97f027ee49d8440aa290b8",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:26.678557Z",
+          "createdAt": "2026-12-05T23:24:59.048475Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:26.718360Z",
+              "at": "2026-12-05T23:24:59.094804Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:team-metadata",
@@ -5659,7 +5659,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:26.555570Z"
+          "updatedAt": "2026-12-05T23:24:58.962488Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -5767,7 +5767,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "7f47937c-f32b-4672-8bb6-63d2a608966f"
+          "Idempotency-Key": "483db59d-706c-49aa-b160-c55402e340e5"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces"
@@ -5792,11 +5792,11 @@
           "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:35.615897Z",
+          "createdAt": "2026-12-05T23:24:10.440446Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:35.833622Z",
+              "at": "2026-12-05T23:24:10.674853Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:baseline-rnd-namespace",
@@ -5840,7 +5840,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:35.660644Z"
+          "updatedAt": "2026-12-05T23:24:10.526399Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -6026,7 +6026,7 @@
       "request": {
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "01855dca-1735-4932-ab2c-513e03f3d67d",
+          "Idempotency-Key": "1598cee2-ea2a-45ca-857d-509e8e374c4e",
           "If-Match": "\"f3846b84ac31ab18\""
         },
         "method": "DELETE",
@@ -6062,11 +6062,11 @@
           "baseSha": "2a4c460848b78a07a752eb38c91ef5a7581181aa",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:58.970743Z",
+          "createdAt": "2026-12-05T23:24:34.470204Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:58.998890Z",
+              "at": "2026-12-05T23:24:34.497709Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -6110,7 +6110,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:34:58.834938Z"
+          "updatedAt": "2026-12-05T23:24:34.366403Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -6204,7 +6204,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "3f25ae9a-1052-4a80-b5ba-97e5f4b52743",
+          "Idempotency-Key": "0ff039b6-af7f-4f73-bc71-da81821fa90a",
           "If-Match": "\"25bab4ad2f91634a\""
         },
         "method": "POST",
@@ -6229,11 +6229,11 @@
           "baseSha": "f9f601e7bcaaa7eb219655f5a8087024d723f0d3",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:54.990890Z",
+          "createdAt": "2026-12-05T23:24:31.266386Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:55.110076Z",
+              "at": "2026-12-05T23:24:31.373362Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -6277,7 +6277,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:54.942213Z"
+          "updatedAt": "2026-12-05T23:24:31.241262Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -6580,7 +6580,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "9b3ceca6-b892-4354-a7ae-f4837f4efa10",
+          "Idempotency-Key": "2bca79a5-26d3-42c5-8865-a68358e77e1c",
           "If-Match": "\"dd731744c19c6fe7\""
         },
         "method": "POST",
@@ -6617,11 +6617,11 @@
           "baseSha": "3dc119a2a8edbc0907e4e2880680f10a740434dd",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:07.021745Z",
+          "createdAt": "2026-12-05T23:24:41.830700Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:07.134326Z",
+              "at": "2026-12-05T23:24:41.949524Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -6665,7 +6665,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:35:06.969729Z"
+          "updatedAt": "2026-12-05T23:24:41.817115Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -6771,7 +6771,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "12f3de72-bf69-4523-b9a3-61b0678d1b22",
+          "Idempotency-Key": "f0e31675-8922-4d7e-8e2f-a05c06854259",
           "If-Match": "\"509627ad7a19f8a3\""
         },
         "method": "POST",
@@ -6796,11 +6796,11 @@
           "baseSha": "12b3eb3898d73b96fdc9825e0b3b2365b135321b",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:04.709930Z",
+          "createdAt": "2026-12-05T23:24:39.856098Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:04.831935Z",
+              "at": "2026-12-05T23:24:40.077589Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -6844,7 +6844,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:04.667744Z"
+          "updatedAt": "2026-12-05T23:24:39.944347Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -6939,7 +6939,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "59f718f6-ff1f-474d-bda9-a8a4d838971f",
+          "Idempotency-Key": "81f5ed21-1150-4fc0-bd74-cb8c5ed52c85",
           "If-Match": "\"9bad0279bdf7fa56\""
         },
         "method": "PATCH",
@@ -6976,11 +6976,11 @@
           "baseSha": "8bf0154bcba9417c6c6306724cd7ab8ce5a47189",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:39.279439Z",
+          "createdAt": "2026-12-05T23:24:15.592030Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:39.392941Z",
+              "at": "2026-12-05T23:24:15.708326Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -7024,7 +7024,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:34:39.224531Z"
+          "updatedAt": "2026-12-05T23:24:15.573703Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -7169,11 +7169,11 @@
           "Authorization": "Bearer $TOKEN"
         },
         "method": "POST",
-        "path": "/api/v1/operations/op-20261205-850e9dfe:cancel"
+        "path": "/api/v1/operations/op-20261205-14f3178a:cancel"
       },
       "response": {
         "body": {
-          "cancelRequestedAt": "2026-12-05T21:35:32.097674Z",
+          "cancelRequestedAt": "2026-12-05T23:25:03.149030Z",
           "cancelRequestedBy": "opal",
           "engine": "builtin",
           "environments": [
@@ -7181,10 +7181,10 @@
           ],
           "finishedAt": null,
           "links": {
-            "cancel": "/api/v1/operations/op-20261205-850e9dfe:cancel",
-            "self": "/api/v1/operations/op-20261205-850e9dfe"
+            "cancel": "/api/v1/operations/op-20261205-14f3178a:cancel",
+            "self": "/api/v1/operations/op-20261205-14f3178a"
           },
-          "operationId": "op-20261205-850e9dfe",
+          "operationId": "op-20261205-14f3178a",
           "parameters": {
             "batchSize": 20,
             "environments": [
@@ -7202,8 +7202,8 @@
             "total": 1
           },
           "report": null,
-          "runName": "op-20261205-850e9dfe",
-          "startedAt": "2026-12-05T21:35:31.941440Z",
+          "runName": "op-20261205-14f3178a",
+          "startedAt": "2026-12-05T23:25:02.990786Z",
           "startedBy": "opal",
           "steps": [
             {
@@ -7214,7 +7214,7 @@
               "lastError": null,
               "outputs": null,
               "phase": "Running",
-              "startedAt": "2026-12-05T21:35:31.867696Z",
+              "startedAt": "2026-12-05T23:25:02.944188Z",
               "step": "select-outdated"
             }
           ],
@@ -7231,22 +7231,22 @@
           "Authorization": "Bearer $TOKEN"
         },
         "method": "GET",
-        "path": "/api/v1/operations/op-20261205-850e9dfe"
+        "path": "/api/v1/operations/op-20261205-14f3178a"
       },
       "response": {
         "body": {
-          "cancelRequestedAt": "2026-12-05T21:35:32.097674Z",
+          "cancelRequestedAt": "2026-12-05T23:25:03.149030Z",
           "cancelRequestedBy": "opal",
           "engine": "builtin",
           "environments": [
             "dev"
           ],
-          "finishedAt": "2026-12-05T21:35:32.258483Z",
+          "finishedAt": "2026-12-05T23:25:03.295071Z",
           "links": {
-            "cancel": "/api/v1/operations/op-20261205-850e9dfe:cancel",
-            "self": "/api/v1/operations/op-20261205-850e9dfe"
+            "cancel": "/api/v1/operations/op-20261205-14f3178a:cancel",
+            "self": "/api/v1/operations/op-20261205-14f3178a"
           },
-          "operationId": "op-20261205-850e9dfe",
+          "operationId": "op-20261205-14f3178a",
           "parameters": {
             "batchSize": 20,
             "environments": [
@@ -7274,21 +7274,21 @@
               }
             ]
           },
-          "runName": "op-20261205-850e9dfe",
-          "startedAt": "2026-12-05T21:35:31.941440Z",
+          "runName": "op-20261205-14f3178a",
+          "startedAt": "2026-12-05T23:25:02.990786Z",
           "startedBy": "opal",
           "steps": [
             {
               "attempts": 0,
               "clusterId": "",
-              "finishedAt": "2026-12-05T21:35:32.224303Z",
+              "finishedAt": "2026-12-05T23:25:03.268400Z",
               "item": "",
               "lastError": null,
               "outputs": {
                 "note": "stopped by opal"
               },
               "phase": "Stopped",
-              "startedAt": "2026-12-05T21:35:31.867696Z",
+              "startedAt": "2026-12-05T23:25:02.944188Z",
               "step": "select-outdated"
             }
           ],
@@ -7319,10 +7319,10 @@
               ],
               "finishedAt": null,
               "links": {
-                "cancel": "/api/v1/operations/op-20261205-850e9dfe:cancel",
-                "self": "/api/v1/operations/op-20261205-850e9dfe"
+                "cancel": "/api/v1/operations/op-20261205-14f3178a:cancel",
+                "self": "/api/v1/operations/op-20261205-14f3178a"
               },
-              "operationId": "op-20261205-850e9dfe",
+              "operationId": "op-20261205-14f3178a",
               "parameters": {
                 "batchSize": 20,
                 "environments": [
@@ -7339,8 +7339,8 @@
                 },
                 "total": 1
               },
-              "runName": "op-20261205-850e9dfe",
-              "startedAt": "2026-12-05T21:35:31.941440Z",
+              "runName": "op-20261205-14f3178a",
+              "startedAt": "2026-12-05T23:25:02.990786Z",
               "startedBy": "opal",
               "template": "tiers-rerender"
             }
@@ -7375,7 +7375,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "655bae42-ef9b-485a-b2e3-860953df5ec7"
+          "Idempotency-Key": "c3a7eda7-e283-4c43-ae17-f5bef2a89a5e"
         },
         "method": "POST",
         "path": "/api/v1/operations"
@@ -7390,10 +7390,10 @@
           ],
           "finishedAt": null,
           "links": {
-            "cancel": "/api/v1/operations/op-20261205-850e9dfe:cancel",
-            "self": "/api/v1/operations/op-20261205-850e9dfe"
+            "cancel": "/api/v1/operations/op-20261205-14f3178a:cancel",
+            "self": "/api/v1/operations/op-20261205-14f3178a"
           },
-          "operationId": "op-20261205-850e9dfe",
+          "operationId": "op-20261205-14f3178a",
           "parameters": {
             "batchSize": 20,
             "environments": [
@@ -7411,8 +7411,8 @@
             "total": 1
           },
           "report": null,
-          "runName": "op-20261205-850e9dfe",
-          "startedAt": "2026-12-05T21:35:31.941440Z",
+          "runName": "op-20261205-14f3178a",
+          "startedAt": "2026-12-05T23:25:02.990786Z",
           "startedBy": "opal",
           "steps": [
             {
@@ -7423,7 +7423,7 @@
               "lastError": null,
               "outputs": null,
               "phase": "Running",
-              "startedAt": "2026-12-05T21:35:31.867696Z",
+              "startedAt": "2026-12-05T23:25:02.944188Z",
               "step": "select-outdated"
             }
           ],
@@ -7446,7 +7446,7 @@
         "body": {
           "clusters": [
             {
-              "asOf": "2026-12-05T21:35:07.329967Z",
+              "asOf": "2026-12-05T23:24:42.143569Z",
               "bundle": {
                 "actionsDiffer": [],
                 "actionsDifferTotal": 0,
@@ -8641,7 +8641,7 @@
       },
       "response": {
         "body": {
-          "from": "2026-11-28T21:35:07.484329Z",
+          "from": "2026-11-28T23:24:42.301127Z",
           "items": [
             {
               "action": "create",
@@ -8660,9 +8660,9 @@
                   "source": "cmapi"
                 }
               ],
-              "firstAt": "2026-12-05T21:35:02.574362Z",
+              "firstAt": "2026-12-05T23:24:37.638189Z",
               "id": "rej-2",
-              "lastAt": "2026-12-05T21:35:02.574362Z",
+              "lastAt": "2026-12-05T23:24:37.638189Z",
               "namespace": "kube-tools",
               "outcome": "refused",
               "plugin": "namespaces",
@@ -8688,9 +8688,9 @@
                   "source": "cmapi"
                 }
               ],
-              "firstAt": "2026-12-05T21:34:57.681608Z",
+              "firstAt": "2026-12-05T23:24:33.430880Z",
               "id": "rej-1",
-              "lastAt": "2026-12-05T21:34:57.681608Z",
+              "lastAt": "2026-12-05T23:24:33.430880Z",
               "namespace": "search-dev",
               "outcome": "refused",
               "plugin": "namespaces",
@@ -8732,7 +8732,7 @@
         "body": {
           "clusters": [
             {
-              "asOf": "2026-12-05T21:35:07.329967Z",
+              "asOf": "2026-12-05T23:24:42.143569Z",
               "bundle": {
                 "actionsDiffer": [],
                 "actionsDifferTotal": 0,
@@ -9672,7 +9672,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "7e5e55fb-955c-4b64-8a43-9fc5f2a7b795",
+          "Idempotency-Key": "aef6951e-826d-4963-81e0-fa500f7fc954",
           "If-Match": "\"0009f5f8f9e0338b\""
         },
         "method": "PATCH",
@@ -9724,11 +9724,11 @@
             ]
           },
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:46.075740Z",
+          "createdAt": "2026-12-05T23:24:22.158403Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:46.182116Z",
+              "at": "2026-12-05T23:24:22.331397Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -9772,7 +9772,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:34:46.014918Z"
+          "updatedAt": "2026-12-05T23:24:22.189623Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -9901,7 +9901,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "5fe652d0-4370-4871-8334-9fbc668febbe",
+          "Idempotency-Key": "8cbd9ab2-5ef2-4db0-8338-0eeb1778c004",
           "If-Match": "\"cf2474cd000fcade\""
         },
         "method": "PATCH",
@@ -9926,11 +9926,11 @@
           "baseSha": "1d156b3d9ef8df6891758574f3f856cdda3ee5c9",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:42.265591Z",
+          "createdAt": "2026-12-05T23:24:18.219020Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:42.403006Z",
+              "at": "2026-12-05T23:24:18.313966Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -9974,7 +9974,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:42.233023Z"
+          "updatedAt": "2026-12-05T23:24:18.181222Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -10111,7 +10111,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "69d71d8c-188e-40eb-907e-8edff6aee072",
+          "Idempotency-Key": "070b63ed-06ba-4072-8cdf-705b58b1e097",
           "If-Match": "\"c08fd26dfe285452\""
         },
         "method": "PUT",
@@ -10163,11 +10163,11 @@
             ]
           },
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:47.941536Z",
+          "createdAt": "2026-12-05T23:24:24.259813Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:48.063881Z",
+              "at": "2026-12-05T23:24:24.366057Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -10211,7 +10211,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:34:47.899522Z"
+          "updatedAt": "2026-12-05T23:24:24.233597Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -10350,7 +10350,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "8e8eb5ad-53ab-4abb-979d-a7faf61788b6",
+          "Idempotency-Key": "fe4c4df3-ea02-44c1-a2b1-528f3fe2963c",
           "If-Match": "\"0c2f388f65fc33c7\""
         },
         "method": "PUT",
@@ -10375,11 +10375,11 @@
           "baseSha": "ac7dd45648467a05a127da4fda406047488ae3e9",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:43.831267Z",
+          "createdAt": "2026-12-05T23:24:19.577472Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:44.033706Z",
+              "at": "2026-12-05T23:24:19.695492Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -10423,7 +10423,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:43.868808Z"
+          "updatedAt": "2026-12-05T23:24:19.560643Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -10652,7 +10652,7 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480436Z",
+              "asOf": "2026-12-05T23:25:05.207014Z",
               "cacheAgeSeconds": 0.3,
               "detail": null,
               "kind": "ClusterRoleBinding",
@@ -10664,8 +10664,6 @@
               "annotations": {},
               "clusterId": "CRC",
               "createdAt": "2026-12-01T10:00:00Z",
-              "exception": null,
-              "findings": [],
               "labels": {},
               "managedBy": null,
               "name": "anyuid-crc",
@@ -10721,7 +10719,7 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480365Z",
+              "asOf": "2026-12-05T23:25:05.206949Z",
               "cacheAgeSeconds": 0.2,
               "detail": null,
               "kind": "ClusterRole",
@@ -10784,8 +10782,8 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480185Z",
-              "cacheAgeSeconds": 0.1,
+              "asOf": "2026-12-05T23:25:05.206753Z",
+              "cacheAgeSeconds": 0.2,
               "detail": null,
               "kind": "RoleBinding",
               "state": "ok"
@@ -10799,8 +10797,6 @@
               },
               "clusterId": "CRC",
               "createdAt": null,
-              "exception": null,
-              "findings": [],
               "labels": {
                 "cmapi.net/cluster-id": "CRC",
                 "cmapi.net/managed": "true"
@@ -10826,10 +10822,6 @@
               "annotations": {},
               "clusterId": "CRC",
               "createdAt": "2026-12-01T10:00:00Z",
-              "exception": null,
-              "findings": [
-                "User pdoe is bound directly: the grant outlives the person's offboarding"
-              ],
               "labels": {
                 "cmapi.net/managed": "true"
               },
@@ -10894,7 +10886,7 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.479984Z",
+              "asOf": "2026-12-05T23:25:05.206537Z",
               "cacheAgeSeconds": 0.1,
               "detail": null,
               "kind": "Role",
@@ -10958,7 +10950,7 @@
           "clusterId": "CRC",
           "coverage": [
             {
-              "asOf": "2026-12-05T21:35:33.480524Z",
+              "asOf": "2026-12-05T23:25:05.207105Z",
               "cacheAgeSeconds": 0.4,
               "detail": null,
               "kind": "SecurityContextConstraints",
@@ -11046,7 +11038,7 @@
       },
       "response": {
         "body": {
-          "exportedAt": "2026-12-05T21:35:09.975152Z",
+          "exportedAt": "2026-12-05T23:24:45.564796Z",
           "from": "2026-11-01T00:00:00Z",
           "items": [
             {
@@ -11156,31 +11148,31 @@
             "payments": 4
           },
           "createdSince": "30d",
-          "from": "2026-11-05T21:35:09.345030Z",
+          "from": "2026-11-05T23:24:44.785772Z",
           "items": [
             {
               "approval": "auto:baseline-rnd-namespace",
               "clusterId": "CRC",
-              "createdAt": "2026-12-05T21:35:03.279031Z",
+              "createdAt": "2026-12-05T23:24:38.281417Z",
               "environment": "dev",
-              "leadTimeSeconds": 0.342567,
+              "leadTimeSeconds": 0.374631,
               "namespace": "notes-dev",
               "requestId": "req-20261205-0017",
               "requestedBy": "ola",
-              "submittedAt": "2026-12-05T21:35:02.936464Z",
+              "submittedAt": "2026-12-05T23:24:37.906786Z",
               "team": "payments",
               "tier": "small"
             },
             {
               "approval": "auto:baseline-rnd-namespace",
               "clusterId": "CRC",
-              "createdAt": "2026-12-05T21:34:58.303662Z",
+              "createdAt": "2026-12-05T23:24:33.911495Z",
               "environment": "dev",
-              "leadTimeSeconds": 0.991021,
+              "leadTimeSeconds": 0.751864,
               "namespace": "search-dev",
               "requestId": "req-20261205-0013",
               "requestedBy": "ola",
-              "submittedAt": "2026-12-05T21:34:57.312641Z",
+              "submittedAt": "2026-12-05T23:24:33.159631Z",
               "team": "payments",
               "tier": "small"
             }
@@ -11188,12 +11180,12 @@
           "page": {
             "from": 1,
             "limit": 2,
-            "nextCursor": "eyJrIjpbLTE3OTY1MDY0OTguMzAzNjYyLCJzZWFyY2gtZGV2IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjUxOTE1MDFkM2E0ZDcyN2YifQI8wvaZYbdU-7ddSQ",
+            "nextCursor": "eyJrIjpbLTE3OTY1MTMwNzMuOTExNDk1LCJzZWFyY2gtZGV2IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjUxOTE1MDFkM2E0ZDcyN2Yife-x53ge56ga3UM5vA",
             "prevCursor": null,
             "to": 2,
             "total": 4
           },
-          "to": "2026-12-05T21:35:09.345030Z",
+          "to": "2026-12-05T23:24:44.785772Z",
           "total": 4
         },
         "contentType": "application/json",
@@ -11349,7 +11341,7 @@
           "approval": {
             "approvals": [
               {
-                "at": "2026-12-05T21:34:39.656935Z",
+                "at": "2026-12-05T23:24:15.970396Z",
                 "comment": "sizing reviewed",
                 "relayedBy": null,
                 "sub": "sub-amy",
@@ -11377,25 +11369,25 @@
           "baseSha": "8bf0154bcba9417c6c6306724cd7ab8ce5a47189",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:39.279439Z",
+          "createdAt": "2026-12-05T23:24:15.592030Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:39.392941Z",
+              "at": "2026-12-05T23:24:15.708326Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
               "status": "pending_approval"
             },
             {
-              "at": "2026-12-05T21:34:39.779204Z",
+              "at": "2026-12-05T23:24:16.117772Z",
               "by": "amy",
               "event": "approval",
               "note": "sizing reviewed",
               "status": "pending_approval"
             },
             {
-              "at": "2026-12-05T21:34:39.811607Z",
+              "at": "2026-12-05T23:24:16.154350Z",
               "by": "amy",
               "event": "approved",
               "note": "approval count met",
@@ -11439,7 +11431,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:39.641715Z"
+          "updatedAt": "2026-12-05T23:24:16.015820Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -11484,18 +11476,18 @@
           "baseSha": "bf065a5eacc3541df2dac6a99ada711d8250e3c2",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:56.034575Z",
+          "createdAt": "2026-12-05T23:24:32.111497Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:56.074315Z",
+              "at": "2026-12-05T23:24:32.150895Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
               "status": "pending_approval"
             },
             {
-              "at": "2026-12-05T21:34:56.585814Z",
+              "at": "2026-12-05T23:24:32.644529Z",
               "by": "ola",
               "event": "cancel",
               "note": "",
@@ -11539,7 +11531,7 @@
             "submittedByClient": null
           },
           "status": "cancelled",
-          "updatedAt": "2026-12-05T21:34:56.419951Z"
+          "updatedAt": "2026-12-05T23:24:32.509726Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -11558,63 +11550,63 @@
         "body": {
           "events": [
             {
-              "at": "2026-12-05T21:34:35.833622Z",
+              "at": "2026-12-05T23:24:10.674853Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:baseline-rnd-namespace",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:36.066943Z",
+              "at": "2026-12-05T23:24:10.891495Z",
               "by": "cmapi-bot",
               "event": "branch_pushed",
               "note": "cmapi/CRC/req-20261205-0001 at 8bf0154b on aaaaaaaa (created)",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:36.153452Z",
+              "at": "2026-12-05T23:24:10.976489Z",
               "by": "cmapi-bot",
               "event": "pr_opened",
               "note": "cmapi/CRC/req-20261205-0001 #1",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:36.226190Z",
+              "at": "2026-12-05T23:24:11.050087Z",
               "by": "ci",
               "event": "ci",
               "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:36.678024Z",
+              "at": "2026-12-05T23:24:11.274584Z",
               "by": "cmapi-deliverer",
               "event": "apply_started",
               "note": "applying 8bf0154b before the merge",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:36.852806Z",
+              "at": "2026-12-05T23:24:11.384686Z",
               "by": "cmapi-deliverer",
               "event": "applied",
               "note": "5 objects from cmapi/CRC/req-20261205-0001 at 8bf0154b, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
               "status": "applied"
             },
             {
-              "at": "2026-12-05T21:34:37.018965Z",
+              "at": "2026-12-05T23:24:11.582619Z",
               "by": "worker",
               "event": "merge_verified",
               "note": "merged 8bf0154b; the folder at it is the plan's",
               "status": "applied"
             },
             {
-              "at": "2026-12-05T21:34:37.057786Z",
+              "at": "2026-12-05T23:24:11.611564Z",
               "by": "cmapi-bot",
               "event": "merged",
               "note": "merged 8bf0154b",
               "status": "merged"
             },
             {
-              "at": "2026-12-05T21:34:37.112465Z",
+              "at": "2026-12-05T23:24:11.633899Z",
               "by": "cmapi-deliverer",
               "event": "synced",
               "note": "applied and confirmed by a read before the merge",
@@ -11657,67 +11649,67 @@
           "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:35.615897Z",
+          "createdAt": "2026-12-05T23:24:10.440446Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:35.833622Z",
+              "at": "2026-12-05T23:24:10.674853Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:baseline-rnd-namespace",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:36.066943Z",
+              "at": "2026-12-05T23:24:10.891495Z",
               "by": "cmapi-bot",
               "event": "branch_pushed",
               "note": "cmapi/CRC/req-20261205-0001 at 8bf0154b on aaaaaaaa (created)",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:36.153452Z",
+              "at": "2026-12-05T23:24:10.976489Z",
               "by": "cmapi-bot",
               "event": "pr_opened",
               "note": "cmapi/CRC/req-20261205-0001 #1",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:36.226190Z",
+              "at": "2026-12-05T23:24:11.050087Z",
               "by": "ci",
               "event": "ci",
               "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:36.678024Z",
+              "at": "2026-12-05T23:24:11.274584Z",
               "by": "cmapi-deliverer",
               "event": "apply_started",
               "note": "applying 8bf0154b before the merge",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:36.852806Z",
+              "at": "2026-12-05T23:24:11.384686Z",
               "by": "cmapi-deliverer",
               "event": "applied",
               "note": "5 objects from cmapi/CRC/req-20261205-0001 at 8bf0154b, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
               "status": "applied"
             },
             {
-              "at": "2026-12-05T21:34:37.018965Z",
+              "at": "2026-12-05T23:24:11.582619Z",
               "by": "worker",
               "event": "merge_verified",
               "note": "merged 8bf0154b; the folder at it is the plan's",
               "status": "applied"
             },
             {
-              "at": "2026-12-05T21:34:37.057786Z",
+              "at": "2026-12-05T23:24:11.611564Z",
               "by": "cmapi-bot",
               "event": "merged",
               "note": "merged 8bf0154b",
               "status": "merged"
             },
             {
-              "at": "2026-12-05T21:34:37.112465Z",
+              "at": "2026-12-05T23:24:11.633899Z",
               "by": "cmapi-deliverer",
               "event": "synced",
               "note": "applied and confirmed by a read before the merge",
@@ -11767,7 +11759,7 @@
             "submittedByClient": null
           },
           "status": "synced",
-          "updatedAt": "2026-12-05T21:34:36.931302Z"
+          "updatedAt": "2026-12-05T23:24:11.497723Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -11815,11 +11807,11 @@
               "baseSha": "8bf0154bcba9417c6c6306724cd7ab8ce5a47189",
               "beyondTier": null,
               "clusterId": "CRC",
-              "createdAt": "2026-12-05T21:34:39.279439Z",
+              "createdAt": "2026-12-05T23:24:15.592030Z",
               "env": "dev",
               "events": [
                 {
-                  "at": "2026-12-05T21:34:39.392941Z",
+                  "at": "2026-12-05T23:24:15.708326Z",
                   "by": "ola",
                   "event": "plan_needs_approval",
                   "note": "waiting for [('approver-platform', 1)]",
@@ -11863,7 +11855,7 @@
                 "submittedByClient": null
               },
               "status": "pending_approval",
-              "updatedAt": "2026-12-05T21:34:39.224531Z"
+              "updatedAt": "2026-12-05T23:24:15.573703Z"
             }
           ],
           "letters": {
@@ -11912,67 +11904,67 @@
               "baseSha": "12b3eb3898d73b96fdc9825e0b3b2365b135321b",
               "beyondTier": null,
               "clusterId": "CRC",
-              "createdAt": "2026-12-05T21:35:04.709930Z",
+              "createdAt": "2026-12-05T23:24:39.856098Z",
               "env": "dev",
               "events": [
                 {
-                  "at": "2026-12-05T21:35:04.831935Z",
+                  "at": "2026-12-05T23:24:40.077589Z",
                   "by": "ola",
                   "event": "plan_auto_approved",
                   "note": "none-required",
                   "status": "approved"
                 },
                 {
-                  "at": "2026-12-05T21:35:04.992643Z",
+                  "at": "2026-12-05T23:24:40.242841Z",
                   "by": "cmapi-bot",
                   "event": "branch_pushed",
                   "note": "cmapi/CRC/req-20261205-0018 at 3dc119a2 on 12b3eb38 (created)",
                   "status": "approved"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.059666Z",
+                  "at": "2026-12-05T23:24:40.318073Z",
                   "by": "cmapi-bot",
                   "event": "pr_opened",
                   "note": "cmapi/CRC/req-20261205-0018 #16",
                   "status": "pr_open"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.110625Z",
+                  "at": "2026-12-05T23:24:40.377944Z",
                   "by": "ci",
                   "event": "ci",
                   "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                   "status": "pr_open"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.243170Z",
+                  "at": "2026-12-05T23:24:40.501340Z",
                   "by": "cmapi-deliverer",
                   "event": "apply_started",
                   "note": "applying 3dc119a2 before the merge",
                   "status": "pr_open"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.341397Z",
+                  "at": "2026-12-05T23:24:40.663319Z",
                   "by": "cmapi-deliverer",
                   "event": "applied",
                   "note": "5 objects from cmapi/CRC/req-20261205-0018 at 3dc119a2, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                   "status": "applied"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.440725Z",
+                  "at": "2026-12-05T23:24:40.823638Z",
                   "by": "worker",
                   "event": "merge_verified",
                   "note": "merged 3dc119a2; the folder at it is the plan's",
                   "status": "applied"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.474780Z",
+                  "at": "2026-12-05T23:24:40.960008Z",
                   "by": "cmapi-bot",
                   "event": "merged",
                   "note": "merged 3dc119a2",
                   "status": "merged"
                 },
                 {
-                  "at": "2026-12-05T21:35:05.536267Z",
+                  "at": "2026-12-05T23:24:41.004132Z",
                   "by": "cmapi-deliverer",
                   "event": "synced",
                   "note": "applied and confirmed by a read before the merge",
@@ -12022,7 +12014,7 @@
                 "submittedByClient": null
               },
               "status": "synced",
-              "updatedAt": "2026-12-05T21:35:05.342011Z"
+              "updatedAt": "2026-12-05T23:24:40.860354Z"
             },
             {
               "action": "create",
@@ -12043,67 +12035,67 @@
               "baseSha": "69081d72322840ed59fb70ee9f22702ad1811327",
               "beyondTier": null,
               "clusterId": "CRC",
-              "createdAt": "2026-12-05T21:35:02.936464Z",
+              "createdAt": "2026-12-05T23:24:37.906786Z",
               "env": "dev",
               "events": [
                 {
-                  "at": "2026-12-05T21:35:02.982579Z",
+                  "at": "2026-12-05T23:24:37.943130Z",
                   "by": "ola",
                   "event": "plan_auto_approved",
                   "note": "auto:baseline-rnd-namespace",
                   "status": "approved"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.071681Z",
+                  "at": "2026-12-05T23:24:38.017703Z",
                   "by": "cmapi-bot",
                   "event": "branch_pushed",
                   "note": "cmapi/CRC/req-20261205-0017 at 12b3eb38 on 69081d72 (created)",
                   "status": "approved"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.135408Z",
+                  "at": "2026-12-05T23:24:38.071828Z",
                   "by": "cmapi-bot",
                   "event": "pr_opened",
                   "note": "cmapi/CRC/req-20261205-0017 #15",
                   "status": "pr_open"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.189415Z",
+                  "at": "2026-12-05T23:24:38.121891Z",
                   "by": "ci",
                   "event": "ci",
                   "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
                   "status": "pr_open"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.280511Z",
+                  "at": "2026-12-05T23:24:38.227856Z",
                   "by": "cmapi-deliverer",
                   "event": "apply_started",
                   "note": "applying 12b3eb38 before the merge",
                   "status": "pr_open"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.367023Z",
+                  "at": "2026-12-05T23:24:38.334419Z",
                   "by": "cmapi-deliverer",
                   "event": "applied",
                   "note": "5 objects from cmapi/CRC/req-20261205-0017 at 12b3eb38, before the merge, confirmed by a read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding",
                   "status": "applied"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.418728Z",
+                  "at": "2026-12-05T23:24:38.388149Z",
                   "by": "worker",
                   "event": "merge_verified",
                   "note": "merged 12b3eb38; the folder at it is the plan's",
                   "status": "applied"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.433840Z",
+                  "at": "2026-12-05T23:24:38.404554Z",
                   "by": "cmapi-bot",
                   "event": "merged",
                   "note": "merged 12b3eb38",
                   "status": "merged"
                 },
                 {
-                  "at": "2026-12-05T21:35:03.454556Z",
+                  "at": "2026-12-05T23:24:38.422624Z",
                   "by": "cmapi-deliverer",
                   "event": "synced",
                   "note": "applied and confirmed by a read before the merge",
@@ -12153,7 +12145,7 @@
                 "submittedByClient": null
               },
               "status": "synced",
-              "updatedAt": "2026-12-05T21:35:03.286948Z"
+              "updatedAt": "2026-12-05T23:24:38.287686Z"
             }
           ],
           "letters": {
@@ -12162,7 +12154,7 @@
           "page": {
             "from": 1,
             "limit": 2,
-            "nextCursor": "eyJrIjpbLTE3OTY1MDY1MDIuOTgyNTc5LCJyZXEtMjAyNjEyMDUtMDAxNyIsIkNSQyJdLCJkIjoibmV4dCIsImgiOiI4MzVmNWRmZTIyYTcxMTA0In0ilAo1DNPOl8Ri7Zg",
+            "nextCursor": "eyJrIjpbLTE3OTY1MTMwNzcuOTQzMTMsInJlcS0yMDI2MTIwNS0wMDE3IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjgzNWY1ZGZlMjJhNzExMDQifdFNqGcKylR-hQlqrA",
             "prevCursor": null,
             "to": 2,
             "total": 16
@@ -12214,18 +12206,18 @@
           "baseSha": "bf065a5eacc3541df2dac6a99ada711d8250e3c2",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:56.242810Z",
+          "createdAt": "2026-12-05T23:24:32.310681Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:56.286563Z",
+              "at": "2026-12-05T23:24:32.353028Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
               "status": "pending_approval"
             },
             {
-              "at": "2026-12-05T21:34:56.446609Z",
+              "at": "2026-12-05T23:24:32.515915Z",
               "by": "amy",
               "event": "rejected",
               "note": "Use the medium tier",
@@ -12269,7 +12261,7 @@
             "submittedByClient": null
           },
           "status": "rejected",
-          "updatedAt": "2026-12-05T21:34:56.279902Z"
+          "updatedAt": "2026-12-05T23:24:32.382087Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -12304,67 +12296,67 @@
           "baseSha": "bf065a5eacc3541df2dac6a99ada711d8250e3c2",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:34:57.312641Z",
+          "createdAt": "2026-12-05T23:24:33.159631Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:34:57.364943Z",
+              "at": "2026-12-05T23:24:33.197615Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:baseline-rnd-namespace",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:57.471986Z",
+              "at": "2026-12-05T23:24:33.264607Z",
               "by": "cmapi-bot",
               "event": "branch_pushed",
               "note": "cmapi/CRC/req-20261205-0013 at 2a4c4608 on bf065a5e (created)",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:34:57.533017Z",
+              "at": "2026-12-05T23:24:33.314661Z",
               "by": "cmapi-bot",
               "event": "pr_opened",
               "note": "cmapi/CRC/req-20261205-0013 #11",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:57.695058Z",
+              "at": "2026-12-05T23:24:33.444689Z",
               "by": "ci",
               "event": "ci",
               "note": "kubeconform: pass; kyverno: pass; cmapi check: fail",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:57.804349Z",
+              "at": "2026-12-05T23:24:33.473812Z",
               "by": "ci",
               "event": "head_moved",
               "note": "PR head moved from 2a4c4608 to 2583f324 after approval",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:34:57.828043Z",
+              "at": "2026-12-05T23:24:33.493036Z",
               "by": "ci",
               "event": "pr_failed",
               "note": "checks failed",
               "status": "failed"
             },
             {
-              "at": "2026-12-05T21:34:57.828121Z",
+              "at": "2026-12-05T23:24:33.493109Z",
               "by": "worker",
               "event": "pr_closed",
               "note": "#11: its checks failed; the request is failed and may be retried",
               "status": "failed"
             },
             {
-              "at": "2026-12-05T21:34:57.892567Z",
+              "at": "2026-12-05T23:24:33.541146Z",
               "by": "worker",
               "event": "branch_deleted",
               "note": "cmapi/CRC/req-20261205-0013 at 2583f324",
               "status": "failed"
             },
             {
-              "at": "2026-12-05T21:34:58.028057Z",
+              "at": "2026-12-05T23:24:33.651906Z",
               "by": "opal",
               "event": "retry",
               "note": "retry requested",
@@ -12414,7 +12406,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:34:57.864855Z"
+          "updatedAt": "2026-12-05T23:24:33.520461Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -12449,67 +12441,67 @@
           "baseSha": "bf065a5eacc3541df2dac6a99ada711d8250e3c2",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:00.054851Z",
+          "createdAt": "2026-12-05T23:24:35.507458Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:00.101957Z",
+              "at": "2026-12-05T23:24:35.545816Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "auto:baseline-rnd-namespace",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:35:00.302711Z",
+              "at": "2026-12-05T23:24:35.941324Z",
               "by": "cmapi-bot",
               "event": "branch_pushed",
               "note": "cmapi/CRC/req-20261205-0015 at 69081d72 on bf065a5e (created)",
               "status": "approved"
             },
             {
-              "at": "2026-12-05T21:35:00.392557Z",
+              "at": "2026-12-05T23:24:36.005960Z",
               "by": "cmapi-bot",
               "event": "pr_opened",
               "note": "cmapi/CRC/req-20261205-0015 #14",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:35:00.527786Z",
+              "at": "2026-12-05T23:24:36.066333Z",
               "by": "ci",
               "event": "ci",
               "note": "kubeconform: pass; kyverno: pass; cmapi check: pass",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:35:00.606697Z",
+              "at": "2026-12-05T23:24:36.122860Z",
               "by": "cmapi-bot",
               "event": "merge_started",
               "note": "merging 69081d72 into main",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:35:00.616383Z",
+              "at": "2026-12-05T23:24:36.135044Z",
               "by": "worker",
               "event": "merge_verified",
               "note": "merged 69081d72; the folder at it is the plan's",
               "status": "pr_open"
             },
             {
-              "at": "2026-12-05T21:35:00.627051Z",
+              "at": "2026-12-05T23:24:36.151997Z",
               "by": "cmapi-bot",
               "event": "merged",
               "note": "merged 69081d72",
               "status": "merged"
             },
             {
-              "at": "2026-12-05T21:35:00.818410Z",
+              "at": "2026-12-05T23:24:36.238418Z",
               "by": "worker",
               "event": "sync_timeout",
               "note": "orders-dev exists on the cluster and cmapi does not manage it; nothing applied",
               "status": "sync_failed"
             },
             {
-              "at": "2026-12-05T21:35:01.152176Z",
+              "at": "2026-12-05T23:24:36.514647Z",
               "by": "opal",
               "event": "revert_requested",
               "note": "",
@@ -12559,7 +12551,7 @@
             "submittedByClient": null
           },
           "status": "sync_failed",
-          "updatedAt": "2026-12-05T21:35:00.983816Z"
+          "updatedAt": "2026-12-05T23:24:36.378906Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -12575,7 +12567,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "70dc0c90-df6f-4846-aea7-007ac211f15e"
+          "Idempotency-Key": "2bee6af9-5ff0-443e-a0b1-1dbea5c96444"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces/payments-dev/serviceaccounts/payments-deployer/grants"
@@ -12610,11 +12602,11 @@
           "baseSha": "250ef566a643430757385d0274b4f821630a5d28",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:20.080753Z",
+          "createdAt": "2026-12-05T23:24:54.355892Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:20.173799Z",
+              "at": "2026-12-05T23:24:54.388665Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -12660,7 +12652,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:35:20.002294Z"
+          "updatedAt": "2026-12-05T23:24:54.256790Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -12753,7 +12745,7 @@
       "request": {
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "6f213077-2068-4b91-a27a-31096b0a2ee9",
+          "Idempotency-Key": "8f3ad38f-ddd6-4ec9-b500-8db98a5f7cd9",
           "If-Match": "\"6f77871e3f56b107\""
         },
         "method": "DELETE",
@@ -12778,11 +12770,11 @@
           "baseSha": "03971515e22dd71cdc80921b01537559e34c1721",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:29.076596Z",
+          "createdAt": "2026-12-05T23:25:00.901272Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:29.112606Z",
+              "at": "2026-12-05T23:25:00.934725Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -12828,7 +12820,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:28.949065Z"
+          "updatedAt": "2026-12-05T23:25:00.803219Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -12949,7 +12941,7 @@
             "https://vault.ephico2real.com"
           ],
           "clusterId": "CRC",
-          "expiresAt": "2026-12-05T22:35:35Z",
+          "expiresAt": "2026-12-06T00:25:06Z",
           "namespace": "audit-dev",
           "serviceAccount": "ci-deployer",
           "token": "fake-sa-token-for-the-recorded-sample"
@@ -12967,7 +12959,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "f7798531-3aac-4c04-8192-78af952b6b34"
+          "Idempotency-Key": "70f82205-438b-4f1f-a13c-a6f5b6bf08a8"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces/payments-dev/serviceaccounts/payments-deployer/scc"
@@ -13003,11 +12995,11 @@
           "baseSha": "a8760a2b1204ecc45aae8e4f3d86df818285c656",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:22.907173Z",
+          "createdAt": "2026-12-05T23:24:55.901507Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:22.962131Z",
+              "at": "2026-12-05T23:24:55.963638Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 2)]",
@@ -13053,7 +13045,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:35:22.797665Z"
+          "updatedAt": "2026-12-05T23:24:55.831165Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -13145,7 +13137,7 @@
       "request": {
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "1d8dbcae-384a-4d97-9e8f-0b142a07727a",
+          "Idempotency-Key": "473c8464-dce9-45f1-b6b7-ba41f16cb291",
           "If-Match": "\"97a209ef8ada8d01\""
         },
         "method": "DELETE",
@@ -13170,11 +13162,11 @@
           "baseSha": "9bd62fb817d47dc34ac1c8b54079c59a16d4f25d",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:27.767479Z",
+          "createdAt": "2026-12-05T23:25:00.051659Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:27.802874Z",
+              "at": "2026-12-05T23:25:00.082127Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -13220,7 +13212,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:27.639445Z"
+          "updatedAt": "2026-12-05T23:24:59.950529Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -13336,7 +13328,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "0290b416-84cc-435c-b62c-56bec400affa"
+          "Idempotency-Key": "7d08c298-5879-4eec-a55f-1cfb14e5b35b"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces/payments-dev/serviceaccounts"
@@ -13371,11 +13363,11 @@
           "baseSha": "56e1d4a95d4742229e8a26f5ae4245c13439fc7d",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:17.548404Z",
+          "createdAt": "2026-12-05T23:24:52.347723Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:17.587146Z",
+              "at": "2026-12-05T23:24:52.377967Z",
               "by": "ola",
               "event": "plan_needs_approval",
               "note": "waiting for [('approver-platform', 1)]",
@@ -13420,7 +13412,7 @@
             "submittedByClient": null
           },
           "status": "pending_approval",
-          "updatedAt": "2026-12-05T21:35:17.422516Z"
+          "updatedAt": "2026-12-05T23:24:52.247135Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -13533,7 +13525,7 @@
       "request": {
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "fe30cd19-ac64-436f-9e16-89726c0213e0",
+          "Idempotency-Key": "66d5404d-ac5e-45f3-8c99-6259269150d0",
           "If-Match": "\"0f53af58d05f3474\""
         },
         "method": "DELETE",
@@ -13558,11 +13550,11 @@
           "baseSha": "03135c7d10e195f2cb6e65ce7f2eece197e132eb",
           "beyondTier": null,
           "clusterId": "CRC",
-          "createdAt": "2026-12-05T21:35:30.386094Z",
+          "createdAt": "2026-12-05T23:25:01.739889Z",
           "env": "dev",
           "events": [
             {
-              "at": "2026-12-05T21:35:30.471881Z",
+              "at": "2026-12-05T23:25:01.807406Z",
               "by": "ola",
               "event": "plan_auto_approved",
               "note": "none-required",
@@ -13607,7 +13599,7 @@
             "submittedByClient": null
           },
           "status": "approved",
-          "updatedAt": "2026-12-05T21:35:30.310262Z"
+          "updatedAt": "2026-12-05T23:25:01.675384Z"
         },
         "contentType": "application/json",
         "headers": {},
@@ -13809,7 +13801,7 @@
           "clusterId": "CRC",
           "detail": "delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does",
           "mode": "apply",
-          "readAt": "2026-12-05T21:35:34.486405Z",
+          "readAt": "2026-12-05T23:25:06.231646Z",
           "state": "not-applicable"
         },
         "contentType": "application/json",
@@ -13834,7 +13826,7 @@
           "gitCommit": "3aa59939843f46289fe643ce5f792779c1d603f4",
           "namespace": "payments-dev",
           "openRequest": null,
-          "readAt": "2026-12-05T21:35:34.625135Z",
+          "readAt": "2026-12-05T23:25:06.372146Z",
           "state": "in-sync"
         },
         "contentType": "application/json",
@@ -14191,7 +14183,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "f764ae74-373f-45f3-b4b0-623a0b496f49",
+          "Idempotency-Key": "6e325e88-306b-42e8-9575-5bd63c2912c9",
           "If-Match": "\"44f57d80f1243271\""
         },
         "method": "PATCH",
@@ -14266,7 +14258,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "e5387d94-97ed-43e8-a6bc-c50e3c70292d",
+          "Idempotency-Key": "b7ef6f60-1121-4070-941c-ec0df08fcb08",
           "If-Match": "\"dd731744c19c6fe7\""
         },
         "method": "POST",
@@ -14383,7 +14375,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "b36ad930-5ecd-444b-a008-2a2804e31a54",
+          "Idempotency-Key": "c08ad0fa-20e9-4ea2-a5f7-e0fb0a23741e",
           "If-Match": "\"44f57d80f1243271\""
         },
         "method": "PATCH",
@@ -14465,7 +14457,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "224ab0ae-16cb-4939-80fe-18c06b61cfdf"
+          "Idempotency-Key": "2fd1d216-75eb-431b-b827-dfbd9edc3cd2"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces"
@@ -14605,7 +14597,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "8c461854-5477-4103-b54d-0b5b086754ea"
+          "Idempotency-Key": "bde61e68-0da1-4fe3-a2ce-e2c881940cd3"
         },
         "method": "POST",
         "path": "/api/v1/operations"
@@ -14642,7 +14634,7 @@
             "cmapi.net/team": "payments"
           },
           "namespace": "payments-placed",
-          "placementId": "pl-20261205-46248bdf",
+          "placementId": "pl-20261205-1681b372",
           "tier": "small"
         },
         "headers": {
@@ -14654,7 +14646,7 @@
       "response": {
         "body": {
           "code": "placement-mismatch",
-          "detail": "Placement pl-20261205-46248bdf was made for another target: the placement's team is 'billing', the create's 'payments'",
+          "detail": "Placement pl-20261205-1681b372 was made for another target: the placement's team is 'billing', the create's 'payments'",
           "status": 422,
           "title": "placement mismatch",
           "type": "https://cmapi.ephico2real.com/problems/placement-mismatch"
@@ -14753,7 +14745,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "2970eeac-7027-465d-bb59-ae0b9d4dc3e0",
+          "Idempotency-Key": "fede2908-489e-41da-bf3f-43ba0a592227",
           "If-Match": "\"stale\""
         },
         "method": "PATCH",
@@ -14781,7 +14773,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "cca0746c-6cfd-47ec-8441-43d79a9f653a"
+          "Idempotency-Key": "4b513d53-6569-4d85-8e5d-5707d079eaa3"
         },
         "method": "PATCH",
         "path": "/api/v1/clusters/CRC/namespaces/payments-dev"
@@ -14828,16 +14820,16 @@
       "request": {
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "756c96c0-cc16-4546-a637-10caf6fab294",
+          "Idempotency-Key": "d4f2b3a9-9270-4dab-b7e7-f1ac0c3be235",
           "If-Match": "\"c7ab13ba097c5e9d\""
         },
         "method": "POST",
-        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/2f305846-0ad9-4e35-91f0-b0fa32711052:apply"
+        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/bdaf0c5b-1965-4cab-ac11-f6ffbcdade93:apply"
       },
       "response": {
         "body": {
           "code": "recommendation-not-open",
-          "detail": "Recommendation 2f305846-0ad9-4e35-91f0-b0fa32711052 is applied, not open",
+          "detail": "Recommendation bdaf0c5b-1965-4cab-ac11-f6ffbcdade93 is applied, not open",
           "status": 409,
           "title": "recommendation not open",
           "type": "https://cmapi.ephico2real.com/problems/recommendation-not-open"
@@ -14864,7 +14856,7 @@
         },
         "headers": {
           "Authorization": "Bearer $TOKEN",
-          "Idempotency-Key": "4a340d52-768f-4eed-95c3-bef2acdac21f"
+          "Idempotency-Key": "a204acde-ba3c-4f27-9b82-cb8c225fbdc0"
         },
         "method": "POST",
         "path": "/api/v1/clusters/CRC/namespaces"
@@ -15082,7 +15074,7 @@
           "Authorization": "Bearer $TOKEN"
         },
         "method": "POST",
-        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/2f305846-0ad9-4e35-91f0-b0fa32711052:dismiss"
+        "path": "/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/bdaf0c5b-1965-4cab-ac11-f6ffbcdade93:dismiss"
       },
       "response": {
         "body": {
