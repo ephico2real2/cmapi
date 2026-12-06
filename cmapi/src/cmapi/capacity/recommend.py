@@ -36,7 +36,7 @@ Amounts here are cores and bytes, as the verdicts' evidence holds them (capacity
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Mapping
 
@@ -70,7 +70,6 @@ class Proposal:
     freed: dict[str, Any]                           # per resource: quota (cores or bytes) and nodes (requests that return)
     evidence: dict[str, Any]                        # the verdicts, figures, thresholds, factors and guardrails applied
     advice_only: bool                               # docs/03: prod and uat, and every increase
-    notes: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -182,7 +181,7 @@ def propose(env: str, sizing: Sizing, verdicts: list[Verdict], usage: NamespaceU
                           "quota: the larger of those and the requests now × buffer, up to whole cores and GiB",
                 "guardrails": applied}
     advice_only = env in ADVICE_ONLY or bool(ups)
-    return Proposal(direction, current, proposed, freed, evidence, advice_only, applied)
+    return Proposal(direction, current, proposed, freed, evidence, advice_only)
 
 
 def _within_guardrails(now: float, new: float, requested: float, risk: bool) -> bool:

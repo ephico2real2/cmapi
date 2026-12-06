@@ -27,7 +27,7 @@ The queries (docs/02, "Snapshot job"; `[iv]` is the interval). Their labels, rea
 - cAdvisor's container metrics get their `node` label from prometheus-operator's ServiceMonitor scrape config
   (pkg/prometheus/promcfg.go: "Relabel node labels with meta labels available with Prometheus >= v2.3", regex `Node;(.*)`
   over `__meta_kubernetes_endpoint_address_target_kind` and `_name`, target_label `node`), which OpenShift's monitoring uses.
-Whole-node usage (node-exporter) and storage are not queried yet: they are null and named in `NOT_QUERIED`.
+Whole-node usage (node-exporter) and storage are not queried yet: they are null.
 """
 from __future__ import annotations
 
@@ -55,7 +55,6 @@ MISMATCH = Decimal("0.05")               # docs/02: "differ by more than 5% (dat
 NODE_PAGE = 500
 ROLE_PREFIX = "node-role.kubernetes.io/"
 ROLES = {"worker": "worker", "infra": "infra", "master": "master", "control-plane": "master"}
-NOT_QUERIED = ("nodeUsedAvg", "storage")
 
 # docs/02, "Snapshot job", per node. A Pending pod with no node has node="" and counts toward the cluster row only.
 LIVE = 'max by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Running"} == 1)'

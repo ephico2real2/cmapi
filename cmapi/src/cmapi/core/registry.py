@@ -30,7 +30,6 @@ import hashlib
 import re
 import ssl
 import threading
-import time
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -1035,11 +1034,3 @@ class ClusterRegistry:
 
     def status_map(self) -> dict[str, str]:
         return {cid: st.status for cid, st in self.clusters.items()}
-
-
-def wait_for_caches(registry: ClusterRegistry, timeout: float = 20.0) -> None:
-    deadline = time.time() + timeout
-    for st in registry.connected():
-        cache = st.cache                    # once: the relist thread may clear it meanwhile (#402)
-        if cache is not None:
-            cache.wait_ready(max(0.1, deadline - time.time()))
