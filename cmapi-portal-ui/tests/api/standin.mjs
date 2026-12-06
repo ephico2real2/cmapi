@@ -10,6 +10,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { quotasRoundRoute, quotasRoundState } from "./standin-quotas.mjs";
+import { adoptionDenied, clustersRoutes, clustersState } from "./standin-clusters.mjs";
 import { adminRoute, adminState } from "./standin-admin.mjs";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -1038,6 +1039,7 @@ export function apiHandler({ issuer, portalOrigin }) {
     round: quotasRoundState(),
     deletePlan: SAMPLES.operations["namespaces_delete_namespace:dryRun"].response.body,
     deleted: SAMPLES.operations.namespaces_delete_namespace.response.body,
+    ...clustersState(),
     /** The Admin tab, the Reports card and the bundle card (#26, #27): tests/api/standin-admin.mjs. */
     admin: adminState()
   };
@@ -1125,6 +1127,7 @@ export function apiHandler({ issuer, portalOrigin }) {
     // first write and on a replay alike (#495, #571). An empty value lists no tag, so it is a 412 on a first write.
     const preconditionMissing = (ifMatch) => ifMatch == null || /^[ \t]*\*[ \t]*$/.test(ifMatch);
 
+    if (clustersRoutes({ url, req, res, call, body, state, ok, problem, refuse, lacks, envDenied, permissions, user, cors }) !== false) return;
     if (url.pathname === "/api/v1/me") {
       const me = SAMPLES.operations.core_me.response.body;
       // cmapi/src/cmapi/core/authz.py, is_operator and operator_environments: an operator holds namespaces:protect (#366).
@@ -1453,7 +1456,8 @@ export function apiHandler({ issuer, portalOrigin }) {
     // without the opt-in label. Self-service (#739): namespaces:write, the permission of every change of a namespace.
     const adoptionList = /^\/api\/v1\/clusters\/([^/]+)\/adoption\/(candidates|skipped)$/.exec(url.pathname);
     if (adoptionList && req.method === "GET") {
-      const denied = lacks("namespaces:write");
+      // In the cluster's environment (_authorized_environment), as the scan: before, a role limited to rnd read a dev cluster's.
+      const denied = adoptionDenied({ id: adoptionList[1], permission: "namespaces:write", cluster: state.clusters.find((c) => c.clusterId === adoptionList[1]), lacks, envDenied, refuse });
       if (denied) return problem(res, denied, cors);
       const sample = SAMPLES.operations[`adoption_${adoptionList[2]}`].response.body;
       return ok(state.mode === "empty" ? { ...sample, items: [], total: 0 } : sample);

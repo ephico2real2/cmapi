@@ -1,0 +1,8 @@
+ok   #986 a grant cmapi did not make is marked in a subject's grants - killed: AssertionError [ERR_ASSERTION]: no pill on a grant, cmapi's or not 
+ok   #986 a privileged SCC is marked in a subject's grants - killed: AssertionError [ERR_ASSERTION]: no pill on a grant, cmapi's or not 
+ok   #15 the Access lists are asked whatever the environment - killed: Timeout 8000ms exceeded.
+ok   #15 Sending… is in no live region - killed: AssertionError [ERR_ASSERTION]: both regions are in the panel before they have anything to say (ARIA22) 
+ok   #15 a cluster that does not answer is not an alert - killed: Timeout 8000ms exceeded.
+ok   #15 Close of a person's grants gives the focus to the list's row - killed: AssertionError [ERR_ASSERTION]: Close gives the focus back to the button that opened the grants + actual - expected
+6 mutants, 6 killed, 0 survived, 0 unverified. The source is restored and the portal is built again.
+exit 0
