@@ -1,0 +1,44 @@
+ok - Q-D drift: GET .../drift once, its differences and drifted keys cell by cell, the state's pill, words and foot; pending while a request holds the namespace; 503 is an error with Try again (8.5 s of 90 s)
+ok - Q-P each card shows to a person with its read's permission in the namespace's environment: a requester limited to rnd has none of them on a dev namespace, and makes none of their calls (1.5 s of 90 s)
+ok - Q-A usage and analysis: the headline's pill, its reason, the 14-day figures cell by cell in cores and Gi, the sweep's day; the recommendation's rows in the mockup's words, with Apply and Dismiss (1.5 s of 90 s)
+ok - Q-A2 Apply and Dismiss follow /me: a viewer keeps each button aria-disabled with the API's answer in words; a held namespace keeps Apply off and Dismiss on; a closed recommendation says why (4.0 s of 90 s)
+ok - Q-AP Apply: its confirmation in the card, the dry run with If-Match and no key, Apply recommendation off until a check passes, one POST with the key and the checked etag, the 202 in a live region that takes the focus, and Open at current step (2.6 s of 90 s)
+ok - Q-AR Apply's refusals: a 412 of the dry run reads the namespace again and plans on its new etag, the stale etag sent once; a 409 recommendation-not-open at the send says so with nothing opened (2.1 s of 90 s)
+ok - Q-X Dismiss: no dry run; the page's own checks send nothing; one POST with the reason and the date and no key; the 200 in the mockup's words; the focus back to Dismiss on Keep it open (3.7 s of 90 s)
+ok - Q-L container limits: the tier's, Git's and the cluster's values cell by cell, the note; a named tier's dry run is refused with limits-with-named-tier and nothing is sent (2.4 s of 90 s)
+ok - Q-LW limits on the custom tier: PATCH's plan beyond the tier with its approval, one write with the key and If-Match; PUT of an empty form sends the empty set; 409 change-pending at the send; a viewer's button is off (5.5 s of 90 s)
+ok - Q-M labels and annotations: every key of GET .../metadata with its kind, owner, Git and live value; a key the cluster changed is marked drift; read only: no field and no button (2.2 s of 90 s)
+ok - Q-R Roles and RoleBindings: each Role with what its rules allow, each binding with its role, subjects and who made it, cell by cell, and no finding on any (decision 29) (3.1 s of 90 s)
+ok - Q-T the tier catalog: the named tiers, the tier in each environment cell by cell, its namespaces and their states, the state chips' counts and filter; Re-render offered to an operator only (2.7 s of 90 s)
+ok - Q-TR Re-render outdated: the operator's button names the count; its confirmation's call and body; one POST /api/v1/operations with the key; the 202; a 503 of the engine is Not sent, and the same start sent again keeps its key (2.1 s of 90 s)
+ok - C-H the commitment of the last 7 days by environment, a day with no snapshot as —; the forecast: insufficient history with no guess, and a trend with past warn (1.5 s of 90 s)
+ok - C-S Check a size: the cluster and tier chips, one POST /api/v1/capacity:check with them, the answer in the mockup's words in a live region that takes the focus; a new choice clears it (2.1 s of 90 s)
+ok - C-R stored reports: a requester sees which permission is missing and makes no call; an operator the placement backtests cell by cell, and the rebalance reports' empty state (2.7 s of 90 s)
+ok - C-A usage analysis by cluster: the verdict chips count each kind from the kind's own answer (#994), the rows of one kind cell by cell, Open in Quotas; Run sweep now off for a requester, queued then already queued for an operator (4.4 s of 90 s)
+  104 strings of the mockup's regions found on the page; 321 strings shown, each the mockup's or a listed pattern's
+ok - Q-6 the round's cards say what the mockup's regions say, and add only what MOCKUP-CONTRACT.md lists (8.8 s of 90 s)
+  7 views, 7 axe scans
+ok - Q-V the round's views at 390 px, light: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding (79.2 s of 90 s)
+  7 views, 7 axe scans
+ok - Q-V the round's views at 390 px, dark: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding (72.5 s of 90 s)
+  7 views, 7 axe scans
+ok - Q-V the round's views at 820 px, light: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding (62.8 s of 90 s)
+  7 views, 7 axe scans
+ok - Q-V the round's views at 820 px, dark: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding (52.7 s of 90 s)
+  7 views, 7 axe scans
+ok - Q-V the round's views at 1440 px, light: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding (73.1 s of 90 s)
+  7 views, 7 axe scans
+ok - Q-V the round's views at 1440 px, dark: no sideways scroll of the page or of a table's own box, no placeholder, no serious or critical axe finding (46.1 s of 90 s)
+ok - R1-S a 412 at the send: the namespace is read again, the same write is planned on its new etag, the new plan is shown in place of the refusal, nothing is sent until the person confirms it, and the send keeps its key (1.9 s of 90 s)
+ok - R1-F a cluster chosen in the usage analysis keeps the focus on its chip; with the sweep's confirmation open, the choice closes it and the chip still holds the focus (1.2 s of 90 s)
+ok - R1-T the Re-render confirmation belongs to the tier it was opened for: another tier chosen closes it, and a tier with nothing outdated offers no start (1.4 s of 90 s)
+ok - R1-W the API's refusal in words, and as the API gives it: a viewer's POST of :apply, :dismiss and sweeps:run is 403 forbidden (no role grants the permission), and the 404 is for a role that grants it in another environment (2.5 s of 90 s)
+ok - R1-N Apply needs namespaces:write too: with quotas:write alone in the environment its button is off, with the API's 403 in words, and Dismiss stays on (1.9 s of 90 s)
+ok - R1-E Re-render needs operations:run in each environment of the run: held in rnd only, with the tier offered in rnd and dev, the button is off with the API's answer (1.6 s of 90 s)
+ok - R1-K #992 a Re-render whose answer was lost: closed and opened again, the same start keeps its Idempotency-Key, and exactly one operation results (2.7 s of 90 s)
+ok - R1-L Apply and Change some limits keep their key in the panel: after a lost answer, a confirmation opened again cannot make a second request (the recommendation is no longer open; the namespace is held: 409) (3.3 s of 90 s)
+ok - R1-R a 428 of the dry run is read as a 412 is: the namespace is read again and the same write is planned on the etag that was read (2.1 s of 90 s)
+ok - the Quotas and Capacity rounds on the API: 33 checks, chromium 156.0.8078.4
+exit 0
+......                                                                   [100%]
+6 passed in 0.71s

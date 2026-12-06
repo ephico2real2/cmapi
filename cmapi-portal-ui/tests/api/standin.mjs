@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { quotasRoundRoute, quotasRoundState } from "./standin-quotas.mjs";
 import { adoptionDenied, clustersRoutes, clustersState } from "./standin-clusters.mjs";
 import { adminRoute, adminState } from "./standin-admin.mjs";
 
@@ -1034,6 +1035,8 @@ export function apiHandler({ issuer, portalOrigin }) {
      * reused connection that closed before any answer), so the page is seen to deal with the lost answer.
      */
     cut: new Set(),
+    /** The Quotas and Capacity rounds of #936 (standin-quotas.mjs). */
+    round: quotasRoundState(),
     deletePlan: SAMPLES.operations["namespaces_delete_namespace:dryRun"].response.body,
     deleted: SAMPLES.operations.namespaces_delete_namespace.response.body,
     ...clustersState(),
@@ -1048,15 +1051,17 @@ export function apiHandler({ issuer, portalOrigin }) {
   const handle = async (req, res) => {
     const url = new URL(req.url, "http://api");
     // The API allows the portal's origin and no other, and takes no cookie. The headers are cmapi/src/cmapi/core/cors.py's.
+    // PUT is listed for the Container limits card's Set every limit (#22): cors.py does not list it yet (#970). The front door
+    // serves the portal on the API's own origin (#226), which needs no CORS, so the deployed portal sends PUT today.
     const cors = { "access-control-allow-origin": portalOrigin(), "access-control-allow-headers": "authorization, content-type, idempotency-key, if-match",
-      "access-control-allow-methods": "GET, POST, PATCH, DELETE", "access-control-expose-headers": "etag", vary: "origin" };
+      "access-control-allow-methods": "GET, POST, PATCH, PUT, DELETE", "access-control-expose-headers": "etag", vary: "origin" };
     if (req.method === "OPTIONS") {
       res.writeHead(204, cors);
       return res.end();
     }
     const bearer = /^Bearer (.+)$/.exec(req.headers.authorization ?? "")?.[1];
     const user = bearer ? issuer.whoHas(bearer) : null;
-    const body = req.method === "POST" || req.method === "PATCH" ? await bodyOf(req) : null;
+    const body = req.method === "POST" || req.method === "PATCH" || req.method === "PUT" ? await bodyOf(req) : null;
     const call = { method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams), user: user?.username ?? null, cookie: req.headers.cookie ?? null,
       origin: req.headers.origin ?? null, key: req.headers["idempotency-key"] ?? null, ifMatch: req.headers["if-match"] ?? null,
       ifNoneMatch: req.headers["if-none-match"] ?? null, body };
@@ -1900,6 +1905,8 @@ export function apiHandler({ issuer, portalOrigin }) {
       if (denied) return problem(res, denied, cors);
       return ok(state.kpi);
     }
+    if (quotasRoundRoute({ req, url, body, call, user, permissions, scope: ROLE_ENVIRONMENTS[user.role], state, SAMPLES, ok, problem: (b) => problem(res, b, cors), refuse,
+      preconditionMissing, replayRefused, replayed, fingerprint, requestWith })) return;
     if (await adminRoute({ url, req, user, payload: body, call, state, permissions, environments: ROLE_ENVIRONMENTS[user.role], refuse, lacks,
       ok: (value, status) => { ok(value, status); return true; }, fail: (p) => { problem(res, p, cors); return true; } })) return;
     return problem(res, { type: "https://cmapi.ephico2real.com/problems/not-found", title: "not-found", status: 404, code: "not-found", detail: "No such route." }, cors);

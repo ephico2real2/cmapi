@@ -1,6 +1,7 @@
 import { DescriptionList, DescriptionListDescription, DescriptionListGroup, DescriptionListTerm, Gallery, Stack } from "@patternfly/react-core";
 import { DataTable, Head, Meter, Panel, Pill, Small } from "../components/ui";
 import type { TabProps } from "../model/types";
+import { CapacityRound } from "./quotasRound";
 
 function Stat({ term, value, note }: { term: string; value: React.ReactNode; note: React.ReactNode }) {
   return (
@@ -47,6 +48,7 @@ export function Capacity({ v }: TabProps) {
         />
         <Small>{v.capFoot}</Small>
       </Panel>
+      <CapacityRound v={v} />
     </Stack>
   );
 }

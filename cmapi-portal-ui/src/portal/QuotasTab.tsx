@@ -19,6 +19,7 @@ import { barOf, countsOf, fmt, GIB, isoDay, policyOf, quantityOf } from "./forma
 import { capacityCheck, capacityLine, MARK, sentence } from "./plan";
 import { ServiceAccountsCard } from "./ServiceAccountsCard";
 import { DeleteNamespace } from "./DeleteNamespace";
+import { NamespaceRound, TierCatalog as TierCatalogCard } from "./QuotasRound";
 import type { TabProps } from "./route";
 
 const SORTS = [["name", "Name A–Z", "A–Z"], ["used", "% used", "most used first"], ["severity", "Needs attention", "most urgent first"]] as const;
@@ -309,6 +310,9 @@ export function QuotasTab({ config, params, setParams, open }: TabProps) {
       )}
       {/* The mockup's Service accounts card (#23, #24), under the detail; its Delete namespace card (#150) is not built. */}
       {shown && <ServiceAccountsCard key={`sa-${keyOf(shown)}`} row={shown} config={config} onOpen={(id) => open("workflow", { request: id })} />}
+      {/* The round of #936 (#15, #22, #27, #29, #481): the detail's drift, analysis, limits, labels and Roles; then the tier catalog (#26). */}
+      {shown && <NamespaceRound key={`nx-${keyOf(shown)}`} row={shown} config={config} onOpen={(id) => open("workflow", { request: id })} />}
+      <TierCatalogCard config={config} />
     </Stack>
   );
 }

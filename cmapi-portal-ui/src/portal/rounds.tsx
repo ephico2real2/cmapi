@@ -1,0 +1,255 @@
+// The confirmations of the round of PR #936 on the API (the mockup's roundPanel(), mockups/portal/Main.dc.html), shared by the
+// Quotas detail's cards (QuotasRound.tsx) and the Capacity tab's (CapacityRound.tsx). Two kinds, as the mockup has them:
+//   - PlannedRound: a write with a dry run and the namespace's etag (a recommendation's :apply, the LimitRange's PATCH and PUT).
+//     Check (dry run) sends the write with ?dryRun=true and If-Match; the confirm stays aria-disabled until a check of the form
+//     on the page passes. The send carries the checked write with its Idempotency-Key, one key per write (#282). A 412 or 428
+//     reads the namespace again and plans the same write on its new etag: the stale etag is never sent again, and the key stays.
+//   - DirectRound: a write with no dry run (a dismissal, an operation's start, a sweep): the page's own checks of the fields,
+//     then the send and the API's answer.
+// Each opens in its card, takes the focus (its first field, else the panel), says its answers in a live region that is in the
+// panel before them, gives the answer the focus, and gives the focus back to the control that opened it when it closes.
+import { List, ListItem } from "@patternfly/react-core";
+import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import type { ChangeRequest, Outcome, Plan } from "../api/hooks";
+import type { ProblemItem } from "../api/problem";
+import { useNsWritePlan, useSubmitNsWrite } from "../api/hooks/quotas";
+import type { PlannedNsWrite } from "../api/hooks/quotas";
+import { RoundPanel } from "../components/quotas/parts";
+import type { RoundField, RoundView } from "../components/quotas/parts";
+import type { Check } from "../components/ui";
+import { focusAfter, focusBack } from "../components/ui";
+import { MARK } from "./plan";
+
+export const J = (o: unknown): string => JSON.stringify(o, null, 2);
+export const check = (s: "pass" | "warn" | "fail", main: string, note = ""): Check => ({ s, mark: MARK[s], main, note });
+/** A refusal as the mockup's problemText() shows it. */
+export const problemBody = (o: { status: number; code: string; detail: string; errors: ProblemItem[] }): string =>
+  `HTTP ${o.status} · application/problem+json\n${J({ status: o.status, code: o.code, detail: o.detail, ...(o.errors.length ? { errors: o.errors } : {}) })}`;
+const errorsText = (errors: ProblemItem[]): string => (errors.length ? `: ${errors.map((e) => e.detail ?? e.code).join("; ")}` : "");
+/** The answers that say the etag is not the folder's now (docs/04, If-Match): read the namespace again. */
+const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
+
+/** One open confirmation of a card: which, the opening's count (a fresh state each time), and the name of the control that opened it. */
+export interface Opened<K extends string> { key: K; n: number; opener: string }
+
+/** The button of a card by its accessible name: its aria-label, or its text. */
+const buttonIn = (cardId: string, name: string): HTMLElement | undefined =>
+  [...document.querySelectorAll<HTMLElement>(`#${cardId} button`)].find((b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name);
+
+/**
+ * The one open confirmation of a card. `start` moves the focus into it (its first field, else the panel) before the click
+ * returns (focusAfter, #668); `close` gives the focus back to the control that opened it, else to the card (focusBack; WAI-ARIA
+ * APG, Dialog: "When a dialog closes, focus returns to the element that invoked the dialog unless … The invoking element no
+ * longer exists"). `drop` closes it and leaves the focus where it is: for a choice in the card (another cluster, another tier)
+ * that the confirmation no longer belongs to, where the control the person just pressed keeps the focus.
+ */
+export function useOpened<K extends string>(cardId: string) {
+  const [opened, setOpened] = useState<Opened<K> | null>(null);
+  const count = useRef(0);
+  const start = (key: K, focusId: string, opener: string) => focusAfter(() => setOpened({ key, n: ++count.current, opener }), focusId);
+  const close = () => {
+    const name = opened?.opener ?? "";
+    focusBack(() => setOpened(null), () => buttonIn(cardId, name), cardId);
+  };
+  const drop = () => setOpened(null);
+  return { opened, start, close, drop };
+}
+
+/** One key for each write (#282): the same write sent again keeps it, another write gets a new one. */
+export function useKeyOf() {
+  const held = useRef<{ key: string; write: string } | null>(null);
+  return (fingerprint: string): string => {
+    if (held.current?.write !== fingerprint) held.current = { key: crypto.randomUUID(), write: fingerprint };
+    return held.current.key;
+  };
+}
+
+/** A field of a confirmation, as its card describes it. `keepsPlan`: the dry run does not read it, so a change keeps the check. */
+export interface FieldSpec { name: string; label: string; kind: RoundField["kind"]; hint: string; min?: string; max?: string; keepsPlan?: boolean }
+
+type Values = Record<string, string>;
+/** A problem with the fields that the page finds itself: the field it is about, and its words. */
+export interface FieldProblem { field: string; text: string }
+
+/** The parts of a confirmation that do not change while it is open. */
+export interface RoundText { prefix: string; title: string; lede: string; rows: { k: string; v: string }[]; confirmLabel: string; keepLabel: string; danger?: boolean }
+
+const fieldsOf = (prefix: string, specs: FieldSpec[], values: Values, set: (name: string, v: string) => void, readOnly: boolean, invalid: Set<string>): RoundField[] =>
+  specs.map((f) => ({ id: `${prefix}-${f.name}`, label: f.label, kind: f.kind, hint: f.hint, min: f.min, max: f.max, value: values[f.name] ?? "",
+    onChange: (v: string) => set(f.name, v), readOnly, invalid: invalid.has(f.name) }));
+
+const fixThese = (title: string, problems: FieldProblem[]) => ({ tone: "bad", title, text: <List>{problems.map((p) => <ListItem key={p.text}>{p.text}</ListItem>)}</List> });
+const fieldsIn = (problems: FieldProblem[]) => new Set(problems.map((p) => p.field));
+
+/** The 202 of a write that opened a request, as the panel shows it. */
+export interface Sent { title: string; text: string; body: string }
+
+/**
+ * A write with a dry run (PlannedRound, above). `writeOf` builds the write from the fields and the etag; `local` lists the page's
+ * own problems with the fields, which send nothing; `planOf` says what a passing plan means; `sentOf` the 202.
+ */
+export function PlannedRound({ text, specs, initial, etag, local, writeOf, planOf, sentOf, refusedText, reread, onOpen, close }: {
+  text: RoundText;
+  specs: FieldSpec[];
+  initial: Values;
+  /** The namespace's etag now, from its last read; null until it is read. */
+  etag: string | null;
+  local: (v: Values) => FieldProblem[];
+  writeOf: (v: Values, etag: string) => PlannedNsWrite;
+  planOf: (plan: Plan, v: Values) => { tone: string; title: string; text: string; list: Check[]; body: string };
+  sentOf: (r: ChangeRequest) => Sent;
+  /** The words of a refusal of the send, by its code. */
+  refusedText: (code: string, detail: string) => string;
+  reread: () => void;
+  onOpen: (requestId: string) => void;
+  close: () => void;
+}) {
+  const [values, setValues] = useState<Values>(initial);
+  const [checked, setChecked] = useState<PlannedNsWrite | null>(null);
+  const [asked, setAsked] = useState(false);
+  const [sentAt, setSentAt] = useState<string | null>(null);
+  const [inFlight, setInFlight] = useState(false);
+  const plan = useNsWritePlan(checked);
+  const submit = useSubmitNsWrite();
+  const keyOf = useKeyOf();
+  const note = useRef<HTMLDivElement>(null);
+  const planned = new Set(specs.filter((f) => !f.keepsPlan).map((f) => f.name));
+  // What the dry run reads of the form: a field it does not read (a justification) keeps the check that passed.
+  const shapeOf = (v: Values) => JSON.stringify(Object.entries(v).filter(([k]) => planned.has(k)).sort());
+  const [checkedShape, setCheckedShape] = useState<string | null>(null);
+  const problems = local(values);
+  const isOfForm = checked !== null && checkedShape === shapeOf(values);
+  const planOk = isOfForm && plan.state === "ok" ? plan.data : null;
+  // The write that Submit sends: the checked one, at the etag it was planned at, with the fields the dry run does not read.
+  const write = planOk && checked ? writeOf(values, checked.etag) : null;
+  const fingerprint = write ? JSON.stringify({ ...write, etag: undefined }) : "";
+  const answered = sentAt !== null && sentAt === fingerprint ? submit : null;
+  const sent = answered?.state === "ok" ? answered.data : null;
+  const set = (name: string, v: string) => {
+    if (inFlight) return;
+    setValues((old) => ({ ...old, [name]: v }));
+    setSentAt(null);
+    if (planned.has(name)) { setAsked(false); setMoved(false); }
+  };
+  // The namespace read again (after a 412 or 428) has a new etag: the same write is planned on it, and the status says so.
+  // A send that was refused for its etag gives its place to that plan: the person confirms the plan made on the new etag,
+  // which the page shows, not a refusal with the confirm on beside it. The write is the same, so its key stays.
+  const [moved, setMoved] = useState(false);
+  const stale = (o: Outcome<unknown>) => o.state === "refused" && PRECONDITION.has(o.code);
+  const planStale = isOfForm && stale(plan), sendStale = answered !== null && stale(answered);
+  useEffect(() => {
+    if (!checked || !etag || checked.etag === etag) return;
+    setChecked({ ...checked, etag } as PlannedNsWrite);
+    setMoved(true);
+    if (sendStale) setSentAt(null);
+  }, [etag]);
+  useEffect(() => { if (planStale || sendStale) reread(); }, [planStale, sendStale]);
+  useEffect(() => { if (answered && answered.state !== "sending" && answered.state !== "idle") note.current?.focus(); }, [answered?.state]);
+
+  const onCheck = () => {
+    if (inFlight || etag === null) return;
+    setAsked(true);
+    setSentAt(null);
+    setMoved(false);
+    if (problems.length) { setChecked(null); setCheckedShape(null); return; }
+    const next = writeOf(values, etag);
+    // Each Check asks the server again, also for a write that was checked before (#527).
+    if (isOfForm && JSON.stringify(next) === JSON.stringify(checked)) plan.reload();
+    else { setChecked(next); setCheckedShape(shapeOf(values)); }
+  };
+  const onConfirm = () => {
+    if (!write || inFlight || sent) return;
+    setSentAt(fingerprint);
+    setInFlight(true);
+    submit.submit(write, keyOf(fingerprint)).catch(() => undefined).finally(() => setInFlight(false));
+  };
+
+  const refused = isOfForm && plan.state === "refused" ? plan : null;
+  const failed = isOfForm && plan.state === "error" ? plan : null;
+  const view = planOk ? planOf(planOk, values) : null;
+  const answer: RoundView["note"] = !answered ? null
+    : answered.state === "refused" ? { tone: "bad", title: `${answered.status} ${answered.code} · not sent`, text: `${refusedText(answered.code, answered.detail)} No request was stored and nothing was written to Git.` }
+      : answered.state === "error" ? { tone: "bad", title: "Not sent", text: `${answered.cause} Send it again: the same request is sent, and the API makes it at most once.` } : null;
+  const panel: RoundView = {
+    title: text.title, lede: text.lede, danger: !!text.danger, rows: text.rows,
+    fields: fieldsOf(text.prefix, specs, values, set, inFlight, fieldsIn(asked ? problems : [])),
+    busy: isOfForm && plan.state === "sending" ? "Checking…" : null,
+    note: answer ?? (asked && problems.length ? fixThese("The check did not run. Fix these:", problems)
+      : refused ? { tone: "bad", title: `The check failed: ${refused.status} ${refused.code} · nothing written`, text: `No request was stored and nothing was written to Git. ${refused.detail}${errorsText(refused.errors)}.` }
+        : failed ? { tone: "bad", title: "The check did not complete.", text: failed.cause }
+          : view ? { tone: view.tone, title: view.title, text: view.text } : null),
+    list: !answer && view ? view.list : [],
+    body: answered?.state === "refused" ? problemBody(answered) : refused ? problemBody(refused) : !answer && view ? view.body : null,
+    alt: null,
+    asking: sent ? null : {
+      check: onCheck,
+      confirm: { label: text.confirmLabel, locked: !planOk, loading: inFlight, onClick: onConfirm },
+      keep: { label: text.keepLabel, onClick: close },
+      status: sendStale || planStale || (moved && isOfForm) ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.` : "."}`
+        : !checked ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
+          : planOk ? `The check passed. ${text.confirmLabel} sends this plan.`
+            : plan.state === "sending" || !isOfForm ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
+              : "The check did not pass: change the form and check again."
+    },
+    done: sent ? { tone: "ok", ...sentOf(sent), actions: [{ label: "Open at current step", onClick: () => { close(); onOpen(sent.requestId); } }, { label: "Close", onClick: close }] } : null
+  };
+  return <RoundPanel prefix={text.prefix} panel={panel} noteRef={note} />;
+}
+
+/**
+ * A write with no dry run (DirectRound, above). `todo` lists what the fields still need before the send, which stays
+ * aria-disabled meanwhile, its status saying what is left; `send` makes the call; `doneOf` gives the 200 or 202; `refusedOf` the words of a refusal, which ends
+ * the question as the mockup's does. No answer, or a 5xx, keeps the question, so the same call can be sent again.
+ */
+export function DirectRound<T>({ text, specs, initial, todo, send, outcome, doneOf, refusedOf, failedText, close }: {
+  text: RoundText;
+  specs: FieldSpec[];
+  initial: Values;
+  todo: (v: Values) => FieldProblem[];
+  send: (v: Values) => void;
+  outcome: Outcome<T>;
+  doneOf: (data: T, v: Values) => Sent;
+  refusedOf: (code: string, detail: string) => string;
+  failedText: string;
+  close: () => void;
+}) {
+  const [values, setValues] = useState<Values>(initial);
+  const [sentValues, setSentValues] = useState<Values | null>(null);
+  const note = useRef<HTMLDivElement>(null);
+  const left = todo(values);
+  const busy = outcome.state === "sending";
+  const set = (name: string, v: string) => { if (!busy) setValues((old) => ({ ...old, [name]: v })); };
+  useEffect(() => { if (sentValues && outcome.state !== "sending" && outcome.state !== "idle") note.current?.focus(); }, [outcome.state]);
+  const onConfirm = () => {
+    if (busy) return;
+    // The confirm is aria-disabled while a field still needs something (PatternFly's isAriaDisabled takes no click); the status says what.
+    if (left.length) return;
+    setSentValues(values);
+    send(values);
+  };
+  const ended = sentValues !== null && (outcome.state === "ok" || outcome.state === "refused");
+  const done: RoundView["done"] = !ended || !sentValues ? null
+    : outcome.state === "ok" ? { tone: "ok", ...doneOf(outcome.data, sentValues), actions: [{ label: "Close", onClick: close }] }
+      : outcome.state === "refused" ? { tone: "bad", title: `${outcome.status} ${outcome.code} · not sent`, text: refusedOf(outcome.code, outcome.detail), body: problemBody(outcome), actions: [{ label: "Close", onClick: close }] }
+        : null;
+  const panel: RoundView = {
+    title: text.title, lede: text.lede, danger: !!text.danger, rows: text.rows,
+    fields: fieldsOf(text.prefix, specs, values, set, busy, new Set()),
+    busy: null,
+    note: sentValues && outcome.state === "error" ? { tone: "bad", title: "Not sent", text: `${outcome.cause} ${failedText}` }
+      : null,
+    list: [], body: null, alt: null,
+    asking: done ? null : {
+      check: null,
+      confirm: { label: text.confirmLabel, locked: left.length > 0, loading: busy, onClick: onConfirm },
+      keep: { label: text.keepLabel, onClick: close },
+      status: left.length ? `Before ${text.confirmLabel}: ${left.map((p) => p.text).join(" ")}` : ""
+    },
+    done
+  };
+  return <RoundPanel prefix={text.prefix} panel={panel} noteRef={note} />;
+}
+
+/** A section's state while its read has no answer: the portal's words, which the mockup's model never needs. */
+export type Gated = ReactNode;

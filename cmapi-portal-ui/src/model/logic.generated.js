@@ -2234,11 +2234,8 @@ export class Component extends DCLogic {
       var b = pctBar(r[1][0], r[1][1]); return { k: r[0], used: fmt(r[1][0]) + r[2], hard: fmt(r[1][1]) + r[2], pct: b.pct, bar: b.bar, pctText: Math.round(b.r * 100) + "%", now: String(Math.round(b.r * 100)) };
     });
     function x2(a) { return a; }
-    var rec = cur.rec;
     var detail = { title: cur.ns + " on " + cur.cluster, ns: cur.ns, cluster: cur.cluster, env: cur.env, tier: cur.tier, etag: cur.etag, verdict: cur.verdict, vTone: cur.vTone, vNote: cur.vNote,
-      meta: cur.env + " · tier " + cur.tier + " · ResourceQuota " + cur.ns + "-quota · read from the watch cache, current to the second", rows: rows,
-      hasRec: !!rec, recId: rec ? rec.id : "", recText: rec ? rec.text : "",
-      useRec: function () { if (!rec) return; if (rec.tier) self.setState({ qns: qkey(cur), qsize: rec.tier, qplan: false, qsent: false }); else self.setState({ qns: qkey(cur), qsize: "custom", qcpuRaw: String(rec.cpu), qmemRaw: String(rec.mem), qplan: false, qsent: false }); } };
+      meta: cur.env + " · tier " + cur.tier + " · ResourceQuota " + cur.ns + "-quota · read from the watch cache, current to the second", rows: rows };
 
     var size = st.qsize || cur.tier;
     var rawC = st.qcpuRaw != null ? st.qcpuRaw : String(cur.cpu[1]), rawM = st.qmemRaw != null ? st.qmemRaw : String(cur.mem[1]);
@@ -3028,7 +3025,7 @@ export class Component extends DCLogic {
         kinds: ["risk", "waste", "info", "ok"].map(function (k) { var on = k === ak; return { label: k, n: String(counts[k]), cls: (on ? "on " : "") + ({ risk: "bad", waste: "warn" }[k] || ""), on: on ? "true" : "false", pick: function () { self.setState({ anKind: k }); } }; }),
         up: anUp, down: !anUp, downText: an.id + " is " + an.m.status + ": the last sweep's verdicts stay, dated, and the next sweep skips it.",
         rows: picked.slice(0, 10).map(function (q) { return { cells: cells([q.ns, q.team, pill(q.verdict, q.vTone), VERDICT_KIND[q.verdict] || "info", q.rec ? q.rec.id : "—",
-          { t: "Open in Quotas", btn: true, aria: "Open " + q.ns + " in Quotas", pick: function () { self.setState({ tab: "quotas", qns: qkey(q), qat: [q.ns, q.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; }),
+          { t: "Open in Quotas", btn: true, aria: "Open in Quotas: " + q.ns, pick: function () { self.setState({ tab: "quotas", qns: qkey(q), qat: [q.ns, q.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; }),
         none: !picked.length, range: picked.length ? "1–" + Math.min(10, picked.length) + " of " + picked.length : "0 namespaces", recs: recs + " open recommendation" + (recs === 1 ? "" : "s") + " on " + an.id,
         call: "GET /api/v1/clusters/" + an.id + "/analysis/namespaces?kind=" + ak + "&limit=10 · GET …/analysis/recommendations?state=open", sweep: { offered: sweep.ok, off: !sweep.ok, why: sweep.why }, sweepStart: function () { self.roundStart("cap:sweep:" + an.id); } },
       panel: roundPanel(self, where, where.indexOf("cap:") === 0 ? spec : null) };
