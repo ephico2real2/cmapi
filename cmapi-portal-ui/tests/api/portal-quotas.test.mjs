@@ -13,6 +13,7 @@ import { chromium } from "playwright";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, policyFleet, REFERENCE_KEYS, rejectionsFrom, SA_ALLOW, SA_ROLES, SAMPLES, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
 import { KIND_OF, quotasRoundState, ridOf } from "./standin-quotas.mjs";
+import { adminState } from "./standin-admin.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const out = join(app, "test-output", "api-quotas");
@@ -56,7 +57,7 @@ async function fresh({ user = "requester", width = 1440, quotas = QUOTAS, tiers 
     kpi: SAMPLES.operations.admin_kpi.response.body, expirations: [], never: false, metadataKeys: REFERENCE_KEYS, protection: new Map(), policies: policyFleet(), rejections: rejectionsFrom(3), capacity,
     notModified: 0, usage: undefined, placement: null, placements: new Map(), placed: 0, reverts: new Set(), cut: new Set(), decided: [],
     serviceAccounts: new Map(), saAllow: SA_ALLOW, saRoles: SA_ROLES, plugins: SAMPLES.operations.admin_plugins.response.body, tokens: [], saMode: "ok", tokenMode: "ok", tokenCapSeconds: null,
-    round: quotasRoundState() });
+    round: quotasRoundState(), admin: adminState() });
   issuer.state.seen.length = 0;
   expectedStatus = [];
   const context = await browser.newContext({ viewport: { width, height: 1000 } });
@@ -520,11 +521,11 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.id), "tr-run-panel");
     assert.match(await p.innerText(), /Re-render the 2 outdated namespaces of tier small\?/);
     assert.match(await p.innerText(), /\{"template":"tiers-rerender","parameters":\{"tier":"small","environments":\["rnd","dev"\]\}\}/);
-    api.state.round.engine = "down";
+    api.state.admin.engine = "down";
     await p.getByRole("button", { name: "Start the operation" }).click();
     await p.locator(".pf-v6-c-alert__title", { hasText: /Not sent$/ }).waitFor();
-    assert.match(await p.innerText(), /The operations engine of this instance is unreachable Nothing was started\. Requests are not affected\./);
-    api.state.round.engine = "up";
+    assert.match(await p.innerText(), /operations\.engine names has no adapter in this build; the built-in engine runs the operations Nothing was started\. Requests are not affected\./);
+    api.state.admin.engine = "ok";
     await p.getByRole("button", { name: "Start the operation" }).click();
     await p.getByText(/202 Accepted · op-\d{8}-[0-9a-f]{8} · Running$/).waitFor();
     const posts = seen((x) => x.method === "POST" && x.path === "/api/v1/operations");
@@ -605,7 +606,7 @@ try {
     }
   });
 
-  await check("C-A usage analysis by cluster: the verdict chips count each kind (the answer with no kind), the rows of one kind cell by cell, Open in Quotas; Run sweep now off for a requester, queued then already queued for an operator", async () => {
+  await check("C-A usage analysis by cluster: the verdict chips count each kind from the kind's own answer (#994), the rows of one kind cell by cell, Open in Quotas; Run sweep now off for a requester, queued then already queued for an operator", async () => {
     {
       const { context, page, errors } = await fresh();
       await capacity(page);
@@ -617,6 +618,9 @@ try {
       assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["ledger-dev", "payments", "quota-tight · memory", "risk", "—", "Open in Quotas"]]);
       await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste/ }).click();
       await c.getByText(/analysis\/namespaces\?kind=waste&limit=10/).waitFor();
+      // #994: the kind's answer counts every kind over the other filters, so the chips need no second read.
+      assert.deepEqual(seen((x) => x.path === "/api/v1/clusters/CRC/analysis/namespaces").map((x) => x.query.kind ?? "(none)"), ["risk", "waste"], "one read for each kind chosen, and none without a kind");
+      assert.deepEqual(await chips(), ["risk 1", "waste 3", "info 0", "ok 0"], "the counts of the kind's answer");
       assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["audit-dev", "payments", "idle · cpu", "waste", ridOf("CRC", "audit-dev"), "Open in Quotas"],
         ["held-dev", "payments", "quota-oversized · cpu", "waste", ridOf("CRC", "held-dev"), "Open in Quotas"], ["payments-dev", "payments", "requests-oversized", "waste", ridOf("CRC", "payments-dev"), "Open in Quotas"]]);
       assert.match(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), /^3 open recommendations on CRC$/);
@@ -978,7 +982,7 @@ try {
     api.state.cut.add("POST /api/v1/operations");
     await page.locator("#tr-run-panel").getByRole("button", { name: "Start the operation" }).click();
     await page.locator("#tr-run-panel .pf-v6-c-alert__title", { hasText: /Not sent$/ }).waitFor();
-    assert.equal(api.state.round.operations.size, 1, "the API started it");
+    assert.equal(api.state.admin.started, 1, "the API started it");
     api.state.cut.clear();
     // The person closes the confirmation, opens it again and starts again.
     await page.locator("#tr-run-panel").getByRole("button", { name: "Not now" }).click();
@@ -989,7 +993,7 @@ try {
     assert.equal(posts.length, 2);
     assert.match(posts[0].key, UUID);
     assert.equal(posts[1].key, posts[0].key, "the start sent again keeps its key");
-    assert.equal(api.state.round.operations.size, 1, "exactly one operation: the API answered the second start with the first one's run");
+    assert.equal(api.state.admin.started, 1, "exactly one operation: the API answered the second start with the first one's run");
     // A final answer ends the key: the next start is a new run.
     await page.locator("#tr-run-panel").getByRole("button", { name: "Close" }).click();
     await c.getByRole("button", { name: "Re-render 2 outdated" }).click();

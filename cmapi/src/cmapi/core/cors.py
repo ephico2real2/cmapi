@@ -11,6 +11,7 @@ When an origin is listed, the policy is the narrow one:
 - Only the listed origins, each compared as exact text. Never `*`.
 - No credentials. The API reads no cookie, so `Access-Control-Allow-Credentials` is never sent, and a browser's cookies give a
   page of another origin nothing.
+- Only the methods that the instance's routes answer, read from the routes (allowed_methods, #970).
 - Only the request headers that the API reads, and only the response headers that a client needs.
 - `Vary: Origin` on each answer, also on one with no CORS header, so a shared cache keeps the two apart.
 """
@@ -19,13 +20,13 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping
 
+from fastapi import FastAPI
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.middleware.cors import CORSMiddleware
 from starlette.types import Message, Receive, Scope, Send
 
-# HEAD is a GET without content (main.py, _serve_head_with_get, #605). A HEAD with Authorization is preflighted, and
-# Starlette's CORSMiddleware answers 400 to a preflight whose Access-Control-Request-Method is not listed here.
-METHODS = ["GET", "HEAD", "POST", "PATCH", "DELETE"]
+from cmapi.core.docs import api_routes
+
 # Each makes the request one that needs a preflight, so no page of an origin that is not listed can send it at all.
 REQUEST_HEADERS = ["Authorization", "Content-Type", "Idempotency-Key", "If-Match", "If-None-Match", "X-Request-Id"]
 # ETag is the value of If-Match on a change; Allow, Retry-After and WWW-Authenticate say what to do after a 405, a 429, a
@@ -85,6 +86,22 @@ def allowed_origins(instance: Mapping[str, Any]) -> list[str]:
     if problems:
         raise CorsConfigError("instance.yaml cors.allowedOrigins: " + "; ".join(problems))
     return list(dict.fromkeys(listed))
+
+
+def allowed_methods(app: FastAPI) -> list[str]:
+    """Access-Control-Allow-Methods: each method that a route of the app answers, and no other. create_app calls it when every
+    route is added, HEAD included (main.py, _serve_head_with_get).
+
+    A fixed list left out PUT, which the plugins quotas, metadata and serviceaccounts answer, so Starlette answered the
+    preflight of each PUT from a listed origin with 400 "Disallowed CORS method" (#970). Starlette 1.10.0 refuses any method
+    that is not listed (starlette/middleware/cors.py:119-120, `if requested_method not in self.allow_methods`), GET, HEAD and
+    POST too, although Fetch needs only the others in the answer
+    (https://fetch.spec.whatwg.org/#cors-preflight-fetch: "If request's method is not in methods, request's method is not a
+    CORS-safelisted method, ... then return a network error"). A plugin that the instance does not enable adds no method.
+    Never `*`: Starlette reads it as each method of its ALL_METHODS (starlette/middleware/cors.py:11 and :28-29), with
+    OPTIONS and QUERY, which no route answers. The docs pages' static files answer GET and HEAD, which every GET route
+    answers too (#605)."""
+    return sorted({method for route in api_routes(app) for method in route.methods})
 
 
 class OriginVaryCORSMiddleware(CORSMiddleware):

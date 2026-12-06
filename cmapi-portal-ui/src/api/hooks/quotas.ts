@@ -122,12 +122,12 @@ export const useCapacityReports = (kind: "placement-backtest" | "rebalance", ena
 export const ANALYSIS_PAGE = 10;
 
 /**
- * GET /api/v1/clusters/{id}/analysis/namespaces?kind= (#27): one cluster's namespaces of one verdict kind, or of every kind
- * (null), with the counts of each kind over the filters of the call.
+ * GET /api/v1/clusters/{id}/analysis/namespaces?kind= (#27): one cluster's namespaces of one verdict kind, with the count of
+ * each kind over the other filters (#971, #994), which the verdict chips show.
  */
-export const useAnalysisList = (clusterId: string, kind: Kind | null, enabled: boolean): Reload<AnalysisPage> =>
-  useRead(["analysis-list", clusterId, kind ?? ""], enabled && known(clusterId), (api, signal) =>
-    api.GET("/api/v1/clusters/{cluster_id}/analysis/namespaces", { params: { path: { cluster_id: clusterId }, query: { ...(kind ? { kind } : {}), limit: ANALYSIS_PAGE } }, signal }));
+export const useAnalysisList = (clusterId: string, kind: Kind, enabled: boolean): Reload<AnalysisPage> =>
+  useRead(["analysis-list", clusterId, kind], enabled && known(clusterId), (api, signal) =>
+    api.GET("/api/v1/clusters/{cluster_id}/analysis/namespaces", { params: { path: { cluster_id: clusterId }, query: { kind, limit: ANALYSIS_PAGE } }, signal }));
 
 /** GET /api/v1/clusters/{id}/analysis/recommendations?state=open (#29): the cluster's open recommendations. */
 export const useOpenRecommendations = (clusterId: string, enabled: boolean): Reload<RecommendationList> =>

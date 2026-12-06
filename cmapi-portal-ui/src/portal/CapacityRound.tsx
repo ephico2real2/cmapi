@@ -176,13 +176,12 @@ function AnalysisByCluster({ page, me, open }: { page: CapacityPage; me: Me; ope
   const [kind, setKind] = useState<Kind>("risk");
   const cluster = page.clusters.find((c) => c.clusterId === clusterId) ?? page.clusters[0];
   const rows = useAnalysisList(cluster.clusterId, kind, true);
-  // The counts of each kind: the answer counts over its filters, the kind among them, so the chips read the answer with no kind.
-  const every = useAnalysisList(cluster.clusterId, null, true);
   const recs = useOpenRecommendations(cluster.clusterId, true);
   const rounds = useOpened<"sweep">("cx-analysis");
   const env = cluster.env ?? "";
   const p = rows.state === "ok" ? rows.data : null;
-  const counts = every.state === "ok" ? every.data.counts : null;
+  // Each kind's count over the other filters, in the kind's own answer (#971, #994).
+  const counts = p ? p.counts : null;
   const n = recs.state === "ok" ? recs.data.items.length : null;
   const down = cluster.state === "unreachable" || cluster.state === "not-imported"
     ? `${cluster.clusterId} is ${cluster.state === "unreachable" ? "unreachable" : "not imported"}: the last sweep's verdicts stay, dated, and the next sweep skips it.` : null;

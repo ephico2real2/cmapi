@@ -311,7 +311,7 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
           <button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}<sc-if value="{{t.hasCount}}" hint-placeholder-val="{{false}}"><span class="count">{{t.count}}</span></sc-if></button>
         </sc-for>
         <span class="proposal" data-proposed="15"><sc-for list="{{tabs15}}" as="t" hint-placeholder-count="2"><button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}<span class="proposed">proposed</span></button></sc-for></span>
-        <span class="proposal" data-proposed="26"><sc-for list="{{tabs26}}" as="t" hint-placeholder-count="1"><button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}<span class="proposed">proposed</span></button></sc-for></span>
+        <sc-for list="{{tabs26}}" as="t" hint-placeholder-count="1"><button type="button" class="tab {{t.cls}}" aria-current="{{t.current}}" onClick="{{t.pick}}">{{t.label}}</button></sc-for>
       </nav>
       <div class="who">
         <a class="doclink" href="{{inst.api}}/docs">Swagger</a>
@@ -1158,8 +1158,8 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
           </div>
         </div>
 
-        <div class="card" data-component="row-list" data-dataset="policyBundle" data-proposed="26">
-          <div class="sechead"><h3 class="lbl"><button type="button" class="disclose" id="pol-bundle-toggle" aria-controls="pol-bundle-content" aria-expanded="{{pb.open}}" onClick="{{pb.toggle}}">Bundle on each cluster</button><span class="proposed">proposed</span></h3><span class="count">{{pb.count}}</span></div>
+        <div class="card" data-component="row-list" data-dataset="policyBundle">
+          <div class="sechead"><h3 class="lbl"><button type="button" class="disclose" id="pol-bundle-toggle" aria-controls="pol-bundle-content" aria-expanded="{{pb.open}}" onClick="{{pb.toggle}}">Bundle on each cluster</button></h3><span class="count">{{pb.count}}</span></div>
           <div id="pol-bundle-content" hidden="{{pb.hidden}}" role="region" aria-labelledby="pol-bundle-toggle">
           <sc-if value="{{pb.show}}" hint-placeholder-val="{{false}}"><p class="muted" style="font-size: 0.86rem">Engine: {{pb.engine}}. Each cluster&#39;s policies against this instance&#39;s render, by each policy&#39;s digest.</p><div class="tablebox"><table class="res wrapcells" aria-label="Bundle on each cluster"><thead><tr><th>Cluster</th><th>Env</th><th>Mode</th><th>Bundle</th><th>Policies live</th><th>Ready</th><th>Missing</th><th>Differing</th><th>Reports</th></tr></thead><tbody><sc-for list="{{pb.rows}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div><p class="foot">{{pb.foot}}</p></sc-if>
           </div>
@@ -1358,8 +1358,8 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
           <p class="foot">Shipped by the Helm chart as PersesDashboards in the cmapi namespace, reading the hub's Thanos Querier. Sites that use Grafana set dashboards.provider to grafana or both.</p>
         </div>
 
-        <div class="card" data-component="row-list" data-dataset="kpiExport" data-proposed="27">
-          <h3 class="lbl">Reports<span class="proposed">proposed</span></h3>
+        <div class="card" data-component="row-list" data-dataset="kpiExport">
+          <h3 class="lbl">Reports</h3>
           <sc-if value="{{rp.forbidden}}" hint-placeholder-val="{{false}}"><div class="callout info"><b>Not shown: reports:read is not granted</b><span style="font-size: 0.88rem">{{rp.forbiddenText}}</span></div></sc-if>
           <sc-if value="{{rp.can}}" hint-placeholder-val="{{false}}"><div class="fgroup"><span class="flabel">Monthly KPI export</span><div class="chips" role="group" aria-label="Month"><sc-for list="{{rp.months}}" as="o" hint-placeholder-count="3"><button type="button" class="chip {{o.cls}}" aria-pressed="{{o.on}}" onClick="{{o.pick}}">{{o.label}}</button></sc-for></div></div><div class="tablebox"><table class="res wrapcells" aria-label="Monthly KPI export"><thead><tr><th>KPI</th><th>Scope</th><th>Value</th><th>Source</th></tr></thead><tbody><sc-for list="{{rp.export}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div><p class="foot">{{rp.exportFoot}}</p><div class="panel-head"><h3 class="lbl">Namespaces created · 30 days</h3><span class="pill wraps">{{rp.createdHead}}</span></div><div class="tablebox"><table class="res" aria-label="Namespaces created"><thead><tr><th>Namespace</th><th>Cluster</th><th>Env</th><th>Team</th><th>Tier</th><th>Approval</th><th>Lead time</th><th>Created</th></tr></thead><tbody><sc-for list="{{rp.created}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div><p class="foot">GET /api/v1/reports/namespaces?createdSince=30d: each namespace that a create request made and that reached synced.</p><div class="panel-head"><h3 class="lbl">Quota efficiency</h3><span class="pill wraps">{{rp.effHead}}</span></div><div class="tablebox"><table class="res" aria-label="Quota efficiency"><thead><tr><th>Namespace</th><th>Cluster</th><th>Env</th><th>Efficiency</th><th>CPU peak of quota</th><th>Memory peak of quota</th></tr></thead><tbody><sc-for list="{{rp.eff}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div><p class="foot">GET /api/v1/reports/quota-efficiency: the 14-day peak over the quota, the higher of CPU and memory, from each cluster&#39;s latest sweep. A namespace with no figure is listed as null, never 0.</p><h3 class="lbl">Unmanaged namespaces by cluster</h3><div class="tablebox"><table class="res" aria-label="Unmanaged namespaces"><thead><tr><th>Cluster</th><th>Env</th><th>Managed</th><th>Candidates</th><th>Skipped by a rule</th><th>Unlabelled</th><th>Measured</th></tr></thead><tbody><sc-for list="{{rp.unmanaged}}" as="row" hint-placeholder-count="3"><tr class="{{row.cls}}"><sc-for list="{{row.cells}}" as="cell" hint-placeholder-count="4"><td><sc-if value="{{cell.plain}}" hint-placeholder-val="{{true}}">{{cell.t}}</sc-if><sc-if value="{{cell.pill}}" hint-placeholder-val="{{false}}"><span class="pill {{cell.tone}}">{{cell.t}}</span></sc-if><sc-if value="{{cell.btn}}" hint-placeholder-val="{{false}}"><button type="button" class="rowbtn" aria-label="{{cell.aria}}" onClick="{{cell.pick}}">{{cell.t}}</button></sc-if></td></sc-for></tr></sc-for></tbody></table></div><p class="foot">GET /api/v1/reports/unmanaged-namespaces: unlabelled namespaces are reported, never adopted. A cluster that is not read is reported as not measured, never as empty.</p></sc-if>
           <p class="foot">The reports of story #27, each reports:read, in the caller&#39;s environments.</p>
@@ -1462,10 +1462,10 @@ table.res.wrapcells td { white-space: normal; min-width: 90px; }
     </sc-if>
 
     <sc-if value="{{isAdmin}}" hint-placeholder-val="{{false}}">
-      <div style="display: grid; gap: 18px" data-proposed="26">
+      <div style="display: grid; gap: 18px">
         <div class="head">
           <div>
-            <h1>Admin<span class="proposed">proposed</span></h1>
+            <h1>Admin</h1>
             <p class="lede">The {{inst.label}} instance itself: its version, integrations and plugins, the reload of its rules, the auto-approval switch, the operations that run on it and the recent commits of cluster-configs. Each card shows what your roles may read, and each action what they may do.</p>
           </div>
         </div>
@@ -2497,7 +2497,7 @@ var PEOPLE = {
   ola: { id: "ola", name: "ola", initial: "O", label: "ola", sub: "requester · approver", roles: ["cmapi-approver", "cmapi-requester"], groups: { nonprod: ["platform-leads"], staging: [], prod: ["prod-approvers"] } },
   ops: { id: "ops", name: "platform-operator", initial: "P", label: "platform-operator", sub: "operator · approver", roles: ["cmapi-approver", "cmapi-operator"], groups: { nonprod: ["platform-leads"], staging: ["platform-leads"], prod: ["platform-leads"] } },
   vic: { id: "vic", name: "vic", initial: "V", label: "vic", sub: "viewer, in the approving groups", roles: ["cmapi-viewer"], groups: { nonprod: ["platform-leads"], staging: ["qa-leads"], prod: ["prod-approvers"] } },
-  ada: { id: "ada", name: "ada", initial: "A", label: "ada", sub: "admin (proposed: Admin tab)", roles: ["cmapi-admin"], groups: { nonprod: [], staging: [], prod: [] } }
+  ada: { id: "ada", name: "ada", initial: "A", label: "ada", sub: "admin", roles: ["cmapi-admin"], groups: { nonprod: [], staging: [], prod: [] } }
 };
 function can(p, perm) { return p.roles.some(function (r) { return (ROLE_PERMS[r] || []).indexOf(perm) >= 0; }); }
 function forbidden(p, perm) { return "403 forbidden: \"Missing permission " + perm + ": no role in your token grants it (roles: ['" + p.roles.join("', '") + "'])\""; }
@@ -4625,7 +4625,8 @@ class Component extends DCLogic {
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
     var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; });
-    // The proposed tabs (#15, #26): after the built ones, each marked so the parity checks leave it out.
+    // The tabs of the round of 2026-12-03 (#15, #26), after the others: Clusters and Access marked proposed so the parity checks leave them
+    // out; Admin built (#26).
     var newTab = function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; };
     var tabs15 = [["clusters", "Clusters"], ["access", "Access"]].map(newTab), tabs26 = [["admin", "Admin"]].map(newTab);
     var person = PEOPLE[st.who] || PEOPLE.ola;

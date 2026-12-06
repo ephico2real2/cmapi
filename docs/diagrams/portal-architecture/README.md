@@ -8,7 +8,7 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 
 **The figures are older than the code (#209).** The five PNG files and the text twins of figures 1 to 5 show the state of the mockup's demo build, before #204 (2026-11-14). They are not drawn again yet (#209 is open), and this README changes no PNG file. The table above and the lists below are true of `main` (2026-11-18). Where a figure says otherwise, the table decides:
 
-- **The portal** (`cmapi-portal-ui`, built from `main`) signs a person in through Keycloak and calls the API for all nine tabs: Workflow, New namespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity and KPIs (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx`). Each endpoint marked built that an action of a built tab needs is called by the portal; the endpoints of the rows marked "Proposed (#N)" are not called yet. The figures draw those arrows dashed, and the portal as sample data.
+- **The portal** (`cmapi-portal-ui`, built from `main`) signs a person in through Keycloak and calls the API for its tabs: Workflow, New namespace, Namespaces, Quotas, Expiration, Requests, Approvals, Policies, Capacity, KPIs and, since #26, Admin (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx`). Each endpoint marked built that an action of a built tab needs is called by the portal; the endpoints of the rows marked "Proposed (#N)" are not called yet. The figures draw those arrows dashed, and the portal as sample data.
 - **The API** also has the plugins `capacity`, `expiration` and `policies` (`cmapi/src/cmapi/plugins/`), which figure 1 does not list.
 - **The worker** has the job kinds `push_branch`, `open_pr`, `open_revert`, `pr_checks`, `apply`, `merge`, `watch_sync`, `prune`, `git_cleanup`, `git_reconcile`, `approval_timeout`, `channel_notify` and `rejections_prune` (`HANDLERS` in `cmapi/src/cmapi/jobs/__init__.py`). Figure 1 lists fewer.
 - **Keycloak realm `cmapi`** is on CRC: imported on 2026-11-15 (`docs/15-keycloak-integration.md`, "Proof"). Figure 1 says it is not.
@@ -18,7 +18,7 @@ The map is held to the contract by a test. A row whose note starts "Proposed (#N
 
 | Item | Count |
 |---|---|
-| Tabs in the mockup | 12, and the page frame: 9 built, and Clusters, Access and Admin proposed (2026-12-03) |
+| Tabs in the mockup | 12, and the page frame: 10 built (Admin since #26), and Clusters and Access proposed (2026-12-03) |
 | Actions in the mockup | 120 |
 | Actions that make no call | 20 |
 | Endpoints that the actions need | 101 |
@@ -161,22 +161,22 @@ Three boxes were dashed because their state was not certain or not there. Argo C
 | 103 | Quotas | Tier catalog: tier buttons | `GET /api/v1/tiers/{tier}`<br>`GET /api/v1/tiers/{tier}/namespaces` | built<br>built | — | Built (#26): the Tier catalog card (`cmapi-portal-ui/src/portal/QuotasRound.tsx`). |
 | 104 | Quotas | Tier catalog: state chips | `GET /api/v1/tiers/{tier}/namespaces` | built | — | Built (#26). With `state=`. |
 | 105 | Quotas | Re-render outdated | `POST /api/v1/operations` | built | — | Built (#26). Starts tiers-rerender with an Idempotency-Key; `operations:run` in each environment of its parameters. |
-| 106 | Policies | Bundle on each cluster (open or close) | `GET /api/v1/policies` | built | — | Proposed (#26). |
-| 107 | Capacity | Open the tab: the proposed cards | `GET /api/v1/capacity/history`<br>`GET /api/v1/capacity/forecast`<br>`GET /api/v1/capacity/reports`<br>`GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built<br>built<br>built<br>built | — | Built (#27, #29): the Capacity tab's cards (`cmapi-portal-ui/src/portal/CapacityRound.tsx`). The reports need `reports:read`. The verdict chips count from the call with no `kind` (#971). |
+| 106 | Policies | Bundle on each cluster (open or close) | `GET /api/v1/policies` | built | — | Built in the portal (#26): `src/portal/BundleCard.tsx`. Closed at first; its count is read with the tab. |
+| 107 | Capacity | Open the tab: the proposed cards | `GET /api/v1/capacity/history`<br>`GET /api/v1/capacity/forecast`<br>`GET /api/v1/capacity/reports`<br>`GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built<br>built<br>built<br>built | — | Built (#27, #29): the Capacity tab's cards (`cmapi-portal-ui/src/portal/CapacityRound.tsx`). The reports need `reports:read`. The verdict chips count from the kind's own answer (`counts` over the other filters, #971, #994). |
 | 108 | Capacity | Check a size | `POST /api/v1/capacity:check` | built | — | Built (#27). Advisory: it holds nothing, so no confirmation. |
 | 109 | Capacity | Report kind chips | `GET /api/v1/capacity/reports` | built | — | Built (#29). With `kind=`. |
 | 110 | Capacity | Analysis: cluster and verdict chips | `GET /api/v1/clusters/{cluster_id}/analysis/namespaces`<br>`GET /api/v1/clusters/{cluster_id}/analysis/recommendations` | built<br>built | — | Built (#27). With `kind=`. |
 | 111 | Capacity | Run sweep now | `POST /api/v1/clusters/{cluster_id}/analysis/sweeps:run` | built | — | Built (#27). `operations:run` in the cluster's environment. |
-| 112 | Admin | Open the tab | `GET /api/v1/version`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins`<br>`GET /api/v1/admin/auto-approval`<br>`GET /api/v1/operations`<br>`GET /api/v1/admin/git-log` | built<br>built<br>built<br>built<br>built<br>built | — | Proposed (#26): a new tab. Each card is read with its own permission. |
-| 113 | Admin | Reload rules | `POST /api/v1/admin/reload` | built | — | Proposed (#26). `admin:reload`. |
-| 114 | Admin | Pause auto-approval | `POST /api/v1/admin/auto-approval:pause` | built | — | Proposed (#26). `approvals:pause`, with a reason. |
-| 115 | Admin | Resume auto-approval | `POST /api/v1/admin/auto-approval:resume` | built | — | Proposed (#26). |
-| 116 | Admin | Start an operation (template chips) | `POST /api/v1/operations` | built | — | Proposed (#26). With an Idempotency-Key. `reconcile` also needs `approvals:pause`, takes no parameter and pauses auto-approval first. |
-| 117 | Admin | Open (operation row) | `GET /api/v1/operations/{operation_id}` | built | — | Proposed (#26). |
-| 118 | Admin | Cancel operation | `POST /api/v1/operations/{operation_id}:cancel` | built | — | Proposed (#26). |
+| 112 | Admin | Open the tab | `GET /api/v1/version`<br>`GET /api/v1/admin/integrations`<br>`GET /api/v1/admin/plugins`<br>`GET /api/v1/admin/auto-approval`<br>`GET /api/v1/operations`<br>`GET /api/v1/admin/git-log` | built<br>built<br>built<br>built<br>built<br>built | — | Built in the portal (#26): `src/portal/AdminTab.tsx`. The tab shows to everyone with `clusters:read` (decision 24, answer 4); each card is read with its own permission, and a card the person may not read sends no call. |
+| 113 | Admin | Reload rules | `POST /api/v1/admin/reload` | built | — | Built in the portal (#26). `admin:reload`; no dry run. Its "Hash in use" needs a read the API lacks (#969). |
+| 114 | Admin | Pause auto-approval | `POST /api/v1/admin/auto-approval:pause` | built | — | Built in the portal (#26). `approvals:pause`, with a reason. |
+| 115 | Admin | Resume auto-approval | `POST /api/v1/admin/auto-approval:resume` | built | — | Built in the portal (#26). |
+| 116 | Admin | Start an operation (template chips) | `POST /api/v1/operations` | built | — | Built in the portal (#26). With an Idempotency-Key. `reconcile` also needs `approvals:pause`, takes no parameter and pauses auto-approval first. |
+| 117 | Admin | Open (operation row) | `GET /api/v1/operations/{operation_id}` | built | — | Built in the portal (#26). |
+| 118 | Admin | Cancel operation | `POST /api/v1/operations/{operation_id}:cancel` | built | — | Built in the portal (#26). |
 | 119 | Every proposed confirmation | Cancel, Not now, Close, and "Mockup only" switches | None | No endpoint | — | Proposed. In the browser; "Mockup only" switches the sample answer. |
-| 120 | KPIs | Reports card (open the tab) | `GET /api/v1/reports/kpis`<br>`GET /api/v1/reports/namespaces`<br>`GET /api/v1/reports/quota-efficiency`<br>`GET /api/v1/reports/unmanaged-namespaces` | built<br>built<br>built<br>built | — | Proposed (#27): the monthly KPI export, the namespaces created in 30 days, the quota efficiency and the unmanaged namespaces by cluster. `reports:read`. |
-| 121 | KPIs | Reports: month chips | `GET /api/v1/reports/kpis` | built | — | Proposed (#27). With `month=`. |
+| 120 | KPIs | Reports card (open the tab) | `GET /api/v1/reports/kpis`<br>`GET /api/v1/reports/namespaces`<br>`GET /api/v1/reports/quota-efficiency`<br>`GET /api/v1/reports/unmanaged-namespaces` | built<br>built<br>built<br>built | — | Built in the portal (#27): `src/portal/ReportsCard.tsx`, the monthly KPI export, the namespaces created in 30 days, the quota efficiency and the unmanaged namespaces by cluster. `reports:read`. |
+| 121 | KPIs | Reports: month chips | `GET /api/v1/reports/kpis` | built | — | Built in the portal (#27). With `month=`. |
 
 ## Actions with no endpoint in the design
 

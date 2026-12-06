@@ -132,7 +132,7 @@ function boundWhyOf(g: CapacityGroup): string {
 }
 
 /** The note of a group: each environment's overcommit, and which clusters are sized by clusters.yaml rather than measured. */
-function noteOf(g: CapacityGroup, members: CapacityCluster[], page: CapacityPage): string {
+function noteOf(members: CapacityCluster[], page: CapacityPage): string {
   const envs = [...new Set(members.map((c) => c.env))].sort();
   const over = envs.map((env) => page.targets.find((t) => t.env === env)).filter((t) => t !== undefined)
     .map((t) => `${t.env} overcommit: CPU ${ratioWord(t.overcommit.cpu)}, memory ${ratioWord(t.overcommit.memory)}.`);
@@ -206,7 +206,7 @@ export function CapacityTab({ config, open }: TabProps) {
                   <Stat term="Largest placement" value={largest} note={largestOn} />
                   <Stat term="Bound by" value={boundWord(g.boundBy)} note={boundWhyOf(g)} />
                 </DescriptionList>
-                <Small>{noteOf(g, membersOf(g), page)}</Small>
+                <Small>{noteOf(membersOf(g), page)}</Small>
               </Panel>
             );
           })}

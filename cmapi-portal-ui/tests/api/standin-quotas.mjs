@@ -41,10 +41,6 @@ export function quotasRoundState() {
     metadata: new Map(),
     /** "cluster/ns" → the namespace's LimitRange view overrides: { limitRange, live, overrides }. */
     limits: new Map(),
-    /** The operations engine: "up", or "down" (503 operations-engine-unavailable). */
-    engine: "up",
-    /** Each operation started, by the caller's sub and Idempotency-Key. */
-    operations: new Map(),
     /** The clusters whose sweep is queued and not run yet: a second :run queues nothing (JobRepo.enqueue's dedupe). */
     sweeps: new Set(),
     /** GET /api/v1/capacity/reports: the stored reports of each kind, newest first. */
@@ -308,32 +304,7 @@ export function quotasRoundRoute(x) {
     return answer({ items, facets, letters: {}, page: { limit, total: shown.length, from: items.length ? 1 : 0, to: items.length, nextCursor: shown.length > limit ? "not-modelled" : null, prevCursor: null } });
   }
 
-  // ---- operations (routers/operations.py start): the engine, the key and its replay, the template and its parameters, then
-  // operations:run in each environment of the run.
-  if (path === "/api/v1/operations" && method === "POST") {
-    if (!permissions.includes("operations:run")) return refused(refuse(403, "forbidden", `Missing permission operations:run: no role in your token grants it (roles: ['${user.role}'])`));
-    if (!call.key) return refused(SAMPLES.problems["idempotency-key-required"].response.body);
-    if (r.engine !== "up") return refused({ ...refuse(503, "operations-engine-unavailable", "The operations engine of this instance is unreachable"), retryAfter: 30 });
-    const sent = fingerprint({ template: body?.template, parameters: body?.parameters ?? {} });
-    const held = r.operations.get(`${user.sub} ${call.key}`);
-    if (held) {
-      if (held.fingerprint !== sent) return refused({ ...refuse(409, "idempotency-replay", "Idempotency-Key was used for a different operation"), operationId: held.op.operationId });
-      return answer(held.op, 202);
-    }
-    if (body?.template !== "tiers-rerender") return refused(SAMPLES.problems["operation-template-unknown"].response.body);
-    const p = body.parameters ?? {};
-    if (typeof p.tier !== "string" || !Array.isArray(p.environments) || !p.environments.length) return refused(refuse(422, "validation-failed", "tiers-rerender needs tier and environments"));
-    for (const env of p.environments) {
-      const denied = required("operations:run", env);
-      if (denied) return refused(denied);
-    }
-    const sample = SAMPLES.operations.operations_start.response.body;
-    const operationId = `op-${today().replaceAll("-", "")}-${createHash("sha256").update(call.key).digest("hex").slice(0, 8)}`;
-    const op = { ...clone(sample), operationId, runName: operationId, startedBy: user.username, startedAt: new Date().toISOString(), environments: [...p.environments].sort(),
-      parameters: { ...sample.parameters, tier: p.tier, environments: p.environments }, links: { self: `/api/v1/operations/${operationId}`, cancel: `/api/v1/operations/${operationId}:cancel` } };
-    r.operations.set(`${user.sub} ${call.key}`, { fingerprint: sent, op });
-    return answer(op, 202);
-  }
+  // POST /api/v1/operations (routers/operations.py, start) is standin-admin.mjs's: one model of the operations for every tab.
 
   // ---- the Capacity tab's reads (plugins/capacity/router.py)
   if (path === "/api/v1/capacity/history" && method === "GET") {
@@ -388,7 +359,8 @@ export function quotasRoundRoute(x) {
       const items = rows.map(recOf).filter((x) => x && x.state === wanted);
       return answer({ clusterId, shadowUntil: null, items });
     }
-    // analysis_namespaces: kind and verdict are filters; `counts` is counted over the filtered rows (core/listquery.py, filtered).
+    // analysis_namespaces: kind and verdict are filters; `counts` gives each kind over the other filters, the kind left out
+    // (#971, #994: faceted counts, as the tier catalog's `facets` are).
     const kind = url.searchParams.get("kind");
     if (kind !== null && !(kind in KIND_RANK)) return refused({ ...SAMPLES.problems["validation-failed"].response.body, detail: `The request is not valid: query.kind: Input should be 'risk', 'waste', 'info' or 'ok'` });
     const limit = Number(url.searchParams.get("limit") ?? 50);
@@ -398,7 +370,7 @@ export function quotasRoundRoute(x) {
         verdicts: [q.verdict], recommendationId: rec && rec.state === "open" ? rec.id : null, freedCpu: rec && rec.state === "open" ? rec.freed.cpu.quota : null };
     });
     const filtered = judged.filter((x) => !kind || x.kind === kind).sort((a, b) => KIND_RANK[b.kind] - KIND_RANK[a.kind] || (a.name < b.name ? -1 : 1));
-    const counts = Object.fromEntries(Object.keys(KIND_RANK).map((k) => [k, filtered.filter((x) => x.kind === k).length]));
+    const counts = Object.fromEntries(Object.keys(KIND_RANK).map((k) => [k, judged.filter((x) => x.kind === k).length]));
     const items = filtered.slice(0, limit);
     const base = SAMPLES.operations.capacity_analysis_namespaces.response.body;
     return answer({ clusterId, day: base.day, sweepStatus: base.sweepStatus, shadowUntil: null, reason: null, state: "ok", counts, items,

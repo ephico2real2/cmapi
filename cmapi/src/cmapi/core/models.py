@@ -2035,10 +2035,6 @@ class Health(Api):
     oldest_due_job_seconds: float | None = Field(default=None, description="Age of the oldest job no worker has claimed; it grows when the worker is dead. Null when the database cannot say", examples=[0.0])
 
 
-class Ok(Api):
-    ok: bool = Field(description="Always true", examples=[True])
-
-
 class TierCatalogView(BaseModel):
     """Body of GET /tiers: the catalog as core/tiers.py describes it."""
     model_config = ConfigDict(extra="allow")
@@ -2583,8 +2579,9 @@ class AnalysisPage(Api):
     day: date | None = Field(description="The latest sweep's UTC day", examples=[None])
     sweep_status: Literal["complete", "partial", "failed"] | None = Field(description="Its status", examples=[None])
     shadow_until: date | None = Field(description="The end of the shadow period, while it lasts", examples=[None])
-    counts: dict[str, int] = Field(description="Rows per kind over the filters", examples=[{"risk": 0, "waste": 1, "info": 0,
-                                                                                            "ok": 2}])
+    counts: dict[str, int] = Field(description="Rows per kind over the other filters, `verdict` and `team`: `kind` does not "
+                                               "narrow them, so they stay the same while one kind is listed",
+                                   examples=[{"risk": 0, "waste": 1, "info": 0, "ok": 2}])
     items: list[AnalysisRow] = Field(description="One page, worst first: risk, waste, info, ok, then by name")
     page: PageInfo = Field(description="Paging")
 
