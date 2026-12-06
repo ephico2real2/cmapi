@@ -182,6 +182,19 @@ data:
         - notProtected
         - noExtensionInLast24h
         - noticesSentAtLeast2
+      - name: rightsizing-decrease     # the weekly loop's decrease of an opted-in namespace (owner decision 30, #29)
+        enabled: true
+        match:
+          plugin: namespaces
+          actions:
+          - update
+          environments:
+          - rnd
+          reason: rightsizing           # only the requests the weekly rightsizing loop opens
+        guards:                         # docs/03; a decrease below what pods request gets approver-platform instead
+        - decreaseOnly
+        - noRiskVerdict
+        - decreaseAtMost50Pct
       - name: baseline-sa-grants
         enabled: false
         match:
@@ -354,6 +367,17 @@ data:
     environments:
       rnd: {}
       dev: {}
+  analysis.yaml: |
+    # examples/instances/nonprod/analysis.yaml: deployed as config/analysis.yaml on the nonprod instance
+    # allowedEnvironments: ['rnd', 'dev']. The usage analysis of docs/03 (docs/18, "analysis.yaml"): a value not here takes
+    # its default.
+    shadowDays: 30                     # docs/03 and story #29: verdicts and recommendations run 30 days before teams see them
+    rightsizing:
+      # Owner decision 30 (#29, 2026-12-05): automatic quota decreases are opt-in for rnd and qa only. A namespace labelled
+      # cmapi.net/rightsizing: auto gets the weekly loop's decrease, which the rightsizing-decrease policy of approval-rules.yaml
+      # approves; dev stays recommend-then-approve.
+      environments: [rnd]
+      autoApplyDecreases: true
   metadata-keys.yaml: |
     # Source: docs/02-technical-design-v2.md
     # cluster-configs/policies/metadata-keys.yaml

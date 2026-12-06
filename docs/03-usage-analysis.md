@@ -133,8 +133,8 @@ A waste or risk verdict with enough data produces a recommendation: the requests
 **From recommendation to change.**
 
 1. POST /api/v1/analysis/recommendations/{id}:apply opens an ordinary quota PATCH through the pipeline, with the evidence (verdict, window, p95, peak, thresholds) in the PR body.
-2. The normal approval rules apply. A rightsizing-decrease auto-approval policy covers rnd and qa decreases only; its guards are no risk verdict and at most 50%.
-3. The weekly rightsizing loop applies open rnd and qa decreases for namespaces whose team opted in with the governed label cmapi.net/rightsizing: auto. For everyone else it sends the recommendation to the cmapi.net/team-dl contact.
+2. The normal approval rules apply. A rightsizing-decrease auto-approval policy covers rnd and qa decreases only; its guards are no risk verdict and at most 50%. The instances that serve rnd or qa ship it (owner decision 30, #996). It names the reason rightsizing, so it covers only the requests the weekly loop opens, never a person's change, and its guards read the plan's own change as well as the recommendation. No key of the quota may lose more than half, and a decrease below what the pods request is never approved by a policy: the rules give it an approver of approver-platform (docs/18, "Auto-approval policies").
+3. The weekly rightsizing loop applies open rnd and qa decreases for namespaces whose team opted in with the governed label cmapi.net/rightsizing: auto. For everyone else it sends the recommendation to the cmapi.net/team-dl contact. It acts only after the cluster's 30-day shadow period, and only where analysis.yaml `rightsizing.autoApplyDecreases` is true: false in code, true in the shipped analysis.yaml of the instances that serve rnd or qa (nonprod for rnd, staging for qa; owner decision 30).
 4. A team can dismiss a recommendation with a reason and an end date. It comes back after that date if the verdict still holds.
 
 Recommendation states: open, applied (with its request ID), dismissed, superseded (newer data changed it) and expired (not acted on within 14 days and recomputed).
@@ -256,7 +256,7 @@ In this example the quota can only drop to 14 cores, because it never goes below
 | --- | --- |
 | Placement | Nothing at request time; placement uses the stored cluster snapshots |
 | Approval rules | requestToPeakRatio and the namespace's current verdicts as facts; a quota increase on a namespace that is already quota-oversized adds a reviewer |
-| Auto-approval | The rightsizing-decrease policy, guarded by no risk verdict |
+| Auto-approval | The rightsizing-decrease policy, rnd and qa decreases only, guarded by no risk verdict and at most 50% |
 | Expiration | Idle namespaces in rnd and qa get a suggested TTL; idle in prod is reported only |
 | Showback (roadmap) | Over-allocation and usage in core-hours and GiB-hours per team and cost center |
 | Events (optional) | cmapi.namespace.over-provisioned and cmapi.namespace.at-risk, when an event publisher is on |
@@ -280,4 +280,4 @@ In this example the quota can only drop to 14 cores, because it never goes below
 
 - Confirm the per-environment thresholds and factors in the Verdicts table, which are starting points.
 - Whether cmapi.net/app becomes a governed label, so lifecycle comparison is exact rather than inferred from names.
-- Whether teams may opt in to automatic rnd and qa decreases with cmapi.net/rightsizing: auto.
+- Decided: teams may opt in to automatic rnd and qa decreases with cmapi.net/rightsizing: auto (owner decision 30, 2026-12-05, on #29). Every other namespace stays recommend-then-approve.

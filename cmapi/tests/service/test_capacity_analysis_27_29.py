@@ -281,8 +281,8 @@ def test_with_the_switch_on_only_an_opted_in_decrease_of_a_rightsizing_environme
         row = s.get(ChangeRequestRow, applied[0]["requestId"])
         assert (row.reason, row.requester_username, row.requester_kind) == ("rightsizing", "cmapi-rightsizing", "service")
         assert row.plan["facts"]["rightsizing"] is True and row.plan["facts"]["rightsizingRiskVerdict"] is False
-        # dev's rule asks no approver for a change, and no rightsizing policy is shipped: a person decides cmapi's decrease
-        # (docs/03: "Rightsizing decreases may auto-approve: Yes, by policy"). Nothing is delivered before that.
+        # dev's rule asks no approver for a change, and the shipped rightsizing-decrease policy covers rnd and qa only (owner
+        # decision 30, #996): a person decides cmapi's decrease in dev. Nothing is delivered before that.
         assert row.status == "pending_approval"
     run_jobs(world[1])
     with world[1].db.session() as s:
