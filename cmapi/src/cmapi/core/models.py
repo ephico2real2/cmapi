@@ -1711,6 +1711,15 @@ class ClusterFinding(Api):
     fix: str = Field(description="Suggested corrective action", examples=["Supply the reader's token in the import Secret."])
 
 
+class ClusterDelivery(Api):
+    """How an approved change reaches the cluster, from configuration (#968). GET .../sync reads Argo CD's own state live."""
+    mode: Literal["argocd", "gitops", "apply"] = Field(
+        description="The cluster's delivery mode: its clusters.yaml `delivery`, else integrations.yaml `delivery.mode`. "
+                    "gitops: whatever applies Git main applies the folder. argocd: Argo CD applies it, and cmapi reads after "
+                    "Argo CD reports it Synced. apply: cmapi's worker applies it before the merge. Read from configuration "
+                    "alone, so a cluster that does not answer shows it too", examples=["argocd"])
+
+
 class ClusterView(Api):
     cluster_id: str = Field(description="Cluster ID", examples=["CRC"])
     environment: str = Field(description="Environment from clusters.yaml", examples=["dev"])
@@ -1730,6 +1739,8 @@ class ClusterView(Api):
     trust: ClusterTrust | None = Field(default=None, description="The TLS mode of the last check; null when the import Secret was "
                                                                "refused before one was chosen, or there is none",
                                        examples=[{"source": "caData", "downgrade": False, "serverName": None}])
+    delivery: ClusterDelivery = Field(description="How the cluster is delivered, from configuration: no call to the cluster or "
+                                                  "Argo CD", examples=[{"mode": "argocd"}])
 
 
 class ClusterList(Api):
@@ -1840,15 +1851,13 @@ class RoleRefView(Api):
 
 
 class BindingView(ObjectMeta):
+    """A binding as it is on the cluster, and whether cmapi made it: a read passes no judgement on a binding that cmapi did
+    not create (#986)."""
     role_ref: RoleRefView = Field(description="The role the binding grants")
     subjects: list[SubjectView] = Field(description="Each subject once, as the authorizer matches them")
     managed_by: Literal["cmapi"] | None = Field(
         description="cmapi when the binding carries cmapi.net/managed: \"true\" (made through cmapi); null otherwise",
         examples=[None])
-    exception: str | None = Field(description="The binding's cmapi.net/unmanaged-exception annotation: an exception that "
-                                              "someone acknowledged on the object itself", examples=[None])
-    findings: list[str] = Field(description="Each User subject, a direct grant that outlives the person's offboarding; empty "
-                                            "when the binding carries an exception", examples=[[]])
 
 
 class SccView(ObjectMeta):
@@ -2006,9 +2015,7 @@ class NamespaceDrift(Api):
     compared: str = Field(description="What was compared, in words",
                           examples=["1 Namespace, 1 ResourceQuota and 1 LimitRange match the plan"])
     differences: list[DriftDifference] = Field(description="Each object or value of Git that the cluster does not hold as Git "
-                                                           "holds it, and each Role or RoleBinding of the namespace that Git "
-                                                           "does not hold (live `present`), other than the ones OpenShift makes "
-                                                           "in every namespace", examples=[[]])
+                                                           "holds it", examples=[[]])
     drifted_keys: list[DriftedKey] = Field(description="Each governed, extra or operator-only key of the Namespace whose value "
                                                        "differs, in either direction, leaving out the keys only the cluster "
                                                        "writes (liveOnlyKeys)", examples=[[]])
@@ -2026,10 +2033,6 @@ class Health(Api):
     git: str = Field(description="Repository the bot writes to", examples=["cmapi/cluster-configs-nonprod"])
     clusters: dict[str, str] = Field(description="Cluster ID to import status", examples=[{"CRC": "connected"}])
     oldest_due_job_seconds: float | None = Field(default=None, description="Age of the oldest job no worker has claimed; it grows when the worker is dead. Null when the database cannot say", examples=[0.0])
-
-
-class Ok(Api):
-    ok: bool = Field(description="Always true", examples=[True])
 
 
 class TierCatalogView(BaseModel):

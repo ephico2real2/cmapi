@@ -4,10 +4,11 @@
 // MOCKUP-CONTRACT.md lists what the mockup has and the API does not.
 import { Alert, AlertActionLink, Card, CardBody, CardTitle, EmptyState, EmptyStateBody, Gallery, Skeleton, Stack, Title } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
-import { useKpi } from "../api/hooks";
+import { useKpi, useMe } from "../api/hooks";
 import type { KpiView } from "../api/hooks";
 import { Head, KV, Meter, Panel, Pill, Small } from "../components/ui";
 import { clockOf, fmt } from "./format";
+import { ReportsCard } from "./ReportsCard";
 import type { TabProps } from "./route";
 
 const MIB = 2 ** 20;
@@ -96,6 +97,7 @@ const Meters = ({ meters }: { meters: MeterView[] }) => <>{meters.map((m) => <Me
 
 export function KpisTab({ config }: TabProps) {
   const kpi = useKpi();
+  const me = useMe();
   const instance = kpi.state === "ok" ? kpi.data.instance : config.instance;
   const head = (
     <Head
@@ -167,6 +169,7 @@ export function KpisTab({ config }: TabProps) {
         ))}
       </Gallery>
       <Small>{kpi.data.unavailable}</Small>
+      {me.state === "ok" && <ReportsCard me={me.data} kpis={kpi.data} />}
     </Stack>
   );
 }

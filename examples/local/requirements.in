@@ -1,0 +1,18 @@
+# The reference code's direct pins. cmapi/lock.sh resolves this file into requirements.txt beside it, the hashed lock that
+# run.sh, CI's reference-code job and cmapi/audit.sh install with --require-hashes (#961): every transitive package at one
+# version, each file by its SHA-256. The image's lock (cmapi/requirements.txt) constrains it, so each package both hold is at
+# the image's version: opentelemetry-api, for one, stays at the release FastAPI 0.162.2 works with (#958).
+fastapi==0.162.2
+# Pinned on its own: FastAPI admits any Starlette from 0.46.0, and Starlette before 1.3.1 is in published advisories (#651).
+starlette==1.10.0
+uvicorn==0.32.1
+pyjwt[crypto]==2.15.1
+httpx==0.28.1
+pyyaml==6.0.2
+# RE2's own binding: the metadata validator matches each configured pattern in linear time (#348).
+google-re2==1.1.20251105
+# cmapi/pyproject.toml's test extra, at its pins: CI's service job takes its test tools from this lock too (#961).
+pytest==9.2.0
+# The tests of the reference code read the API document's labels and annotations schema with a JSON Schema 2020-12
+# validator (tests/core/test_metadata_schema_328.py, #328).
+jsonschema==4.26.0

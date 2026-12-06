@@ -139,7 +139,8 @@ cd cmapi-design/examples/local
 ```bash
 python3 -m venv $CMAPI_STACK/venv
 ../../cmapi/locked-pip.sh $CMAPI_STACK/venv/bin/python     # the image's pip, from cmapi's hashed lock (#658)
-$CMAPI_STACK/venv/bin/pip install -r requirements.txt
+$CMAPI_STACK/venv/bin/pip install --require-hashes --no-deps -r requirements.txt
+$CMAPI_STACK/venv/bin/pip check
 ```
 
 A new venv has the pip that its Python bundles, which can be years old: pip 25.0.1, which CI's runner bundles, is in six
@@ -147,9 +148,14 @@ published advisories. `locked-pip.sh` installs the pip that `cmapi/requirements.
 The Python Packaging User Guide says the same, unpinned: "Ensure pip is up to date ... `python3 -m pip install --upgrade pip`"
 (https://packaging.python.org/en/latest/tutorials/installing-packages/).
 
-`requirements.txt` pins each package to one version, FastAPI and Starlette among them (#651); the file is the
-list, so this page names no version. The cmapi modules themselves are not installed. They are imported
-from `../src` with `PYTHONPATH=../src:.`
+`requirements.txt` is a hashed lock (#961): every package, its dependencies included, at one version with the SHA-256 of
+each of its files, so pip installs exactly those files and resolves nothing. Each package that the image also ships is at the
+image's version. `cmapi/lock.sh` writes it from `requirements.in`, which holds the direct pins, FastAPI and Starlette among
+them (#651); the files are the list, so this page names no version. Where PyPI has no wheel, pip builds the package from
+its locked source archive: cryptography on an Intel Mac, which needs Rust and OpenSSL ("Building cryptography on macOS",
+https://cryptography.io/en/latest/installation/), and PyYAML 6.0.2 on Python 3.14. pip installs that build's own tools
+(maturin, cffi and setuptools; setuptools, wheel and Cython) from PyPI unpinned and without hashes, so only a Python 3.11
+to 3.13 on an Apple silicon Mac or Linux installs every file by hash. The cmapi modules themselves are not installed. They are imported from `../src` with `PYTHONPATH=../src:.`
 
 ### 4.2 Keycloak
 

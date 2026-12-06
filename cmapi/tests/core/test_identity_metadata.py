@@ -2,14 +2,12 @@ import pytest
 
 from cmapi.core.authz import ROLE_PERMISSIONS, RolePolicy
 from cmapi.core.errors import Problem
-from cmapi.core.identity.checks import check_team_dl, email_in_domains, resolve_requester
-from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, Person, is_automated
+from cmapi.core.identity.checks import resolve_requester
+from cmapi.core.identity.claims import DEFAULT_AUTOMATION_ROLES, Identity, Person, is_automated, label_value_of
 from cmapi.core.identity.directory import CachedDirectory, DirectoryProvider, DirectoryUnavailable, InMemoryDirectory
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory
 from cmapi.core.metadata import MetadataKeys
 from conftest import EX, person
-
-DOMAINS = ["ephico2real.com"]
 
 
 # ---- claims
@@ -18,7 +16,7 @@ def test_identity_from_claims():
                               "given_name": "Ola", "middle_name": "A", "family_name": "B", "employee_id": "123",
                               "azp": "cmapi-portal", "groups": ["/cmapi/app-cmapi-rbac-requester"],
                               "resource_access": {"cmapi-nonprod": {"roles": ["cmapi-requester"]}}}, "cmapi-nonprod")
-    assert i.kind == "user" and i.label_value == "ola" and i.employee_id == "123"
+    assert i.kind == "user" and label_value_of(i.username) == "ola" and i.employee_id == "123"
     assert i.roles == {"cmapi-requester"} and i.record()["middleName"] == "A"
     s = Identity.from_claims({"sub": "s1", "preferred_username": "service-account-svc-payments-ci",
                               "azp": "svc-payments-ci"}, "cmapi-nonprod")
@@ -88,17 +86,6 @@ def test_keycloak_admin_adapter():
     assert sum(1 for c in calls if c[1].endswith("/token")) == 1       # token reused
     with pytest.raises(DirectoryUnavailable):
         k.search("x")
-
-
-# ---- email domains and team DL
-def test_email_domains():
-    assert email_in_domains("payments-team@ephico2real.com", DOMAINS)
-    assert email_in_domains("Payments-Team@EPHICO2REAL.com", DOMAINS)
-    for bad in ["payments-team@other.com", "no-at-sign", "a@b@ephico2real.com", "@ephico2real.com"]:
-        assert not email_in_domains(bad, DOMAINS)
-    with pytest.raises(Problem) as e:
-        check_team_dl("dl@other.com", DOMAINS)
-    assert e.value.code == "invalid-team-dl"
 
 
 # ---- metadata keys

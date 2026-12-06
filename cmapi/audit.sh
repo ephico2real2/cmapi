@@ -11,8 +11,10 @@
 # Each installed set is checked against OSV (https://osv.dev) by pip-audit, which installs from its own hashed lock:
 #   1. the image's: cmapi/requirements.txt installed with --require-hashes as the Containerfile installs it, then cmapi
 #      itself with --no-deps; pip check proves that the lock still satisfies pyproject.toml's pins.
-#   2. the service tests': set 1 plus cmapi[test], as CI's service job installs them.
-#   3. the reference code's: examples/local/requirements.txt, as CI's reference-code job and examples/local/run.sh install it.
+#   2. the service tests': set 1 plus the test tools, from examples/local/requirements.txt with --require-hashes, as CI's
+#      service job installs them (#961).
+#   3. the reference code's: examples/local/requirements.txt with --require-hashes, as CI's reference-code job and
+#      examples/local/run.sh install it (#961).
 #   4. the SDK generator's: cmapi-sdk/requirements.txt with --require-hashes, as CI's service and sdk jobs install it (#28).
 # Any advisory fails the run. There is no ignore list; adding one (pip-audit --ignore-vuln) is a reviewed change that says
 # why the advisory cannot reach cmapi and when the entry expires.
@@ -72,15 +74,15 @@ else
   failed+=("pip check: cmapi/requirements.txt does not satisfy cmapi/pyproject.toml; run cmapi/lock.sh")
 fi
 
-step "2. The service tests' set: set 1 plus cmapi[test]"
-pip_install "$image" "$work/cmapi[test]" || exit 2
+step "2. The service tests' set: set 1 plus the test tools of examples/local/requirements.txt, with --require-hashes"
+pip_install "$image" --require-hashes --no-deps --only-binary "$binary" -r "$root/examples/local/requirements.txt" || exit 2
 "$image" -m pip uninstall --quiet --yes cmapi
-audit "the service tests' set (cmapi[test])" "$image"
+audit "the service tests' set (with examples/local/requirements.txt's test tools)" "$image"
 
-step "3. The reference code's set: examples/local/requirements.txt"
+step "3. The reference code's set: examples/local/requirements.txt with --require-hashes"
 venv examples
 examples=$work/examples/bin/python
-pip_install "$examples" -r "$root/examples/local/requirements.txt" || exit 2
+pip_install "$examples" --require-hashes --no-deps --only-binary "$binary" -r "$root/examples/local/requirements.txt" || exit 2
 audit "the reference code's set (examples/local/requirements.txt)" "$examples"
 
 step "4. The SDK generator's set: cmapi-sdk/requirements.txt with --require-hashes"

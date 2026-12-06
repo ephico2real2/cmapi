@@ -238,3 +238,13 @@ POST /api/v1/clusters/{cluster_id}/namespaces/{ns}/expiration:set `header` reque
 # every instance (jobs/__init__.py, RECURRING), and each cluster's own freshness is the enum of `clusters/items/snapshot/state`
 # (ok, stale, incomplete, none). The portal does not switch on it; only its generated types carry the value.
 GET /api/v1/capacity the `snapshotState` response property const value changed from `not-built` to `stored` for the status `200`
+
+# #986, accepted on 2026-12-05 by the owner (decision 29, under decision 28), before the first release: the two binding reads
+# no longer carry `findings` and `exception`. The live reads list who has what and pass no judgement on an object that cmapi
+# did not create, so the per-User-subject finding and the cmapi.net/unmanaged-exception annotation that silenced it are gone
+# from BindingView. A client that read either field must stop; the built portal reads neither (the Access tab is PR #981,
+# which lands after this without its Findings column).
+GET /api/v1/clusters/{cluster_id}/clusterrolebindings removed the required property `items/items/exception` from the response with the `200` status
+GET /api/v1/clusters/{cluster_id}/clusterrolebindings removed the required property `items/items/findings` from the response with the `200` status
+GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings removed the required property `items/items/exception` from the response with the `200` status
+GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings removed the required property `items/items/findings` from the response with the `200` status

@@ -961,7 +961,7 @@ Each item of `autoApproval.policies` has:
 | `requester.clients` | list of text | Any | The clients that can use the policy |
 | `guards` | list | `[]` | Extra guards: `noOpenRequest`, `notProtected`, `noExtensionInLast24h`, `noticesSentAtLeast2`. An unknown guard stops the start. Three of them read facts that the daily `expire_check` sets on the delete it opens (#263): `openRequestOnNamespace`, `lastExtensionHoursAgo` (whole hours since the last `:extend` or `:set` was asked, whatever became of it) and `noticesSent`. On a delete that a person asks for they are absent, so `noOpenRequest` and `noExtensionInLast24h` pass and `noticesSentAtLeast2` stops the policy. `notProtected` reads the fact `protected` of a delete |
 
-The first enabled policy that matches the request decides. When a guard stops that policy, cmapi does not try the next policy (`ApprovalRules._auto`). A policy approves only when no fixed guard and none of its own guards stops it. The fixed guards are in `FIXED_GUARDS` and `ApprovalRules._auto`, in this order:
+The first enabled policy that matches the request decides. When a guard stops that policy, cmapi does not try the next policy (`ApprovalRules._auto`). A policy approves only when no fixed guard and none of its own guards stops it. The fixed guards are in `ApprovalRules._auto`, in this order:
 
 | Guard | Stops the policy when |
 |---|---|
@@ -973,7 +973,7 @@ The first enabled policy that matches the request decides. When a guard stops th
 | `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode). A write of `.../metadata` that also changes another file of the folder has cmapi's own `objects_rendered_again`: the plan renders the quota of a tier-outdated namespace again (#710), and that change is approved as a quota change, not by a metadata policy |
 | `team-allowance` | The team reached `maxPerTeamPerDay` |
 
-The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`.
+The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`. A request rebuilt from Git after a restore (#762) is never approved by a policy: when one matches it, approved or stopped by a guard, `autoFallback` is `rebuilt` (`ApprovalRules.decide`).
 
 ---
 
@@ -1124,7 +1124,7 @@ A duration is a number with `s`, `m` or `h`, or a whole number of seconds (`_sec
 | `gitopsPath` | text | `clusters/<clusterId>` | Shown in `GET /api/v1/clusters`. The folder is always `clusters/<clusterId>/namespaces/<namespace>/` (`folder`, `core/render/manifests.py`), so any other value stops the start (#264); another folder is #766 |
 | `writes` | boolean | `true` | `false` makes the cluster read only. A value that is not a boolean stops the start: a quoted `"false"` is text, and it loaded as `true` before #264's review |
 | `syncSignal` | `poll` | `poll` | The worker polls each merged request (`jobs/watch_sync.py`), so `poll` is the only value; `notify` and any other stop the start (#264). `notify` for one cluster is #767 |
-| `delivery` | `gitops`, `argocd` or `apply` | The `delivery.mode` of `integrations.yaml` | The delivery mode of this cluster (`jobs/watch_sync.py`). Another value stops the start (`load_policies`) |
+| `delivery` | `gitops`, `argocd` or `apply` | The `delivery.mode` of `integrations.yaml` | The delivery mode of this cluster (`jobs/watch_sync.py`). `GET /api/v1/clusters` shows the mode in effect, this key or the default, as `delivery.mode` (#968). Another value stops the start (`load_policies`) |
 | `thanosUrl` | text | None | The Thanos Querier of the cluster, read when `capacity.yaml` `usage.source` is `thanos`. Without it, the host of the Route `thanos-querier` in `openshift-monitoring` (`capacity/thanos.py`, #310). An https URL with a host and no userinfo, because the reader's token goes to it; another value stops the start. It is verified with the cluster's own trust mode, as the Route is |
 | `labels` | mapping of text to text | `{}` | Labels that `match.clusterSelector` reads. `GET /api/v1/clusters` shows them. A key or a value that is not text stops the start: put a value such as `false` or `1` in quotes |
 | `metadata` | mapping | `{}` | Not built: no code reads a cluster's region, zones, datacenter, provider or labels from it, so a non-empty mapping stops the start (#264). Use `labels` for what `match.clusterSelector` reads. The cluster label set of docs/02, "Cluster metadata", is #768 |

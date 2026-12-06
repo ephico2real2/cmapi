@@ -23,7 +23,7 @@ All three end the same way: a request is synced only when a read shows the clust
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Literal, Mapping
 
 from cmapi.core import kube_yaml
 from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, KubeClient, KubeError
@@ -31,6 +31,9 @@ from cmapi.core.plan_read import (Difference, Getter, PlanRead, Unreadable, defa
                                   removed_objects)
 from cmapi.core.ports import AppStatus
 from cmapi.core.render.manifests import WRITTEN_KINDS
+
+if TYPE_CHECKING:
+    from cmapi.core.registry import ClusterPolicy          # core/registry imports this module
 
 DeliveryMode = Literal["argocd", "gitops", "apply"]
 MODES: tuple[str, ...] = ("argocd", "gitops", "apply")
@@ -63,6 +66,12 @@ class DeliveryConfig:
             except (KeyError, IndexError, ValueError, AttributeError) as exc:
                 raise ValueError(f"integrations.yaml: delivery.{key} {template!r} takes only {{clusterId}} and "
                                  f"{{namespace}}: {type(exc).__name__} {exc}") from None
+
+    def mode_for(self, policy: ClusterPolicy | None) -> str:
+        """One cluster's delivery mode: its clusters.yaml `delivery`, else this file's `delivery.mode` (docs/18). The one rule
+        that the worker, the Argo CD webhook and GET /api/v1/clusters read it by, so the list shows the mode the worker
+        delivers the cluster with (#968). Configuration only: it never calls the cluster."""
+        return policy.delivery if policy is not None and policy.delivery else self.mode
 
     @classmethod
     def from_integrations(cls, raw: Mapping[str, Any] | None) -> "DeliveryConfig":
@@ -242,9 +251,6 @@ class ApplyDelivery:
             self.client.delete(kind, namespace, name)
         return len(removed)
 
-    def delete_namespace(self, namespace: str) -> None:
-        self.client.delete("Namespace", None, namespace)
-
 
 def application_name(template: str, cluster_id: str, namespace: str) -> str:
     """The Application to read. Kubernetes refuses an upper-case object name (measured on 1.35.6) and a cluster id is
@@ -253,7 +259,7 @@ def application_name(template: str, cluster_id: str, namespace: str) -> str:
 
 
 class ArgoCdSignal:
-    """SyncSignal poll: the root Application's sync status and the prune-pending namespaces."""
+    """SyncSignal poll: the root Application's sync status and its resources."""
 
     def __init__(self, client: KubeClient, namespace: str, application: str):
         self.client, self.namespace, self.application = client, namespace, application
@@ -265,12 +271,10 @@ class ArgoCdSignal:
         st = app.get("status", {})
         sync = st.get("sync", {})
         op = st.get("operationState", {}) or {}
-        prune = frozenset(r["name"] for r in st.get("resources", []) if r.get("kind") == "Namespace"
-                          and r.get("requiresPruning"))
         revisions = frozenset(r for r in (sync.get("revisions") or [sync.get("revision")]) if r)
         return AppStatus(cluster_id=cluster_id, revision=sync.get("revision", ""),
                          sync=sync.get("status", "Unknown"), health=st.get("health", {}).get("status", "Unknown"),
-                         phase=op.get("phase"), prune_pending=prune, revisions=revisions,
+                         phase=op.get("phase"), revisions=revisions,
                          resources=tuple((r.get("kind", ""), r.get("namespace") or "", r.get("name", ""), r.get("status", "Unknown"))
                                          for r in st.get("resources", [])))
 

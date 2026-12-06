@@ -22,7 +22,6 @@ from cmapi.core.errors import Problem
 # The bucket classes. Every limited call takes one token from its caller's bucket of exactly one of the first five, so a
 # burst of type-ahead does not spend the budget of reads; "team" is the bucket of the team that a new change request is for.
 READ, WRITE, PLACE, SUGGEST, EXPORT, TEAM = "read", "write", "place", "suggest", "export", "team"
-CALLER_CLASSES = (READ, WRITE, PLACE, SUGGEST, EXPORT)
 WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # The custom methods that the design names (docs/01), each with a bucket of its own.
 CUSTOM_CLASSES = {":place": PLACE, ":suggest": SUGGEST, ":export": EXPORT}

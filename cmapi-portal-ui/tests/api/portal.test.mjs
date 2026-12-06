@@ -445,13 +445,14 @@ try {
   await check("5 a role sees the tabs that GET /api/v1/me permits: a viewer, an approver, a requester, an operator, and the approval relay with no capacity:read", async () => {
     // The stand-in's access token is an opaque string, so the browser cannot read a role from it.
     // Namespaces needs objects:read, the permission of its first call (GET .../namespaces): every role that reads objects (#484).
-    const base = ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity"];
+    // Admin is clusters:read, every role's but the approval relay's (the owner's decision 24, answer 4; #26).
+    const base = ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "Admin"];
     const want = {
       viewer: base,
-      approver: ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Approvals", "Policies", "Capacity"],
-      requester: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity"],
+      approver: ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Approvals", "Policies", "Capacity", "Admin"],
+      requester: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "Admin"],
       // KPIs is operator and above: reports:read (docs/14).
-      operator: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "KPIs"],
+      operator: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "KPIs", "Admin"],
       // requests:read and approvals:relay only (docs/14): no capacity:read, so no Capacity tab (#302).
       relay: ["Workflow", "Requests"]
     };
@@ -4295,8 +4296,8 @@ try {
     assert.equal(saCalls().filter((c) => c.method === "POST").length, 0);
     assert.match(await checkRole("cluster-admin"), /The check failed: 422 policy-violation · nothing written[\s\S]*ClusterRole cluster-admin is not on the dev allowlist: the ClusterRoles a ServiceAccount may get in dev are \['view', 'edit', 'admin'\]\./);
     const admin = await checkRole("admin");
-    // The mockup's sentence, whole: GET .../drift lists the Roles and RoleBindings that Git does not hold (#935).
-    assert.match(admin, /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git; the drift read reports them\n/);
+    // The mockup's sentence, with no clause about drift: GET .../drift covers only what cmapi creates (decision 28, #973).
+    assert.match(admin, /admin: its risk\s+admin can create Roles and RoleBindings in this namespace outside Git\n/);
     assert.match(admin, /2 approvals in cmapi from approver-platform\. dev create: 1 from approver-platform; threshold "admin" in clusterRoles and action != "remove": \+1 approver-platform\./);
     assert.match(admin, new RegExp(`From the dry run: clusters/CRC/namespaces/${saTarget.name}/rolebindings\\.yaml \\(added\\)`));
     assert.match(await checkRole("edit"), new RegExp(`The check failed: 409 grant-exists · nothing written[\\s\\S]*${deployer} already has ClusterRole edit through RoleBinding ${deployer}-edit\\.`));
@@ -5611,9 +5612,10 @@ try {
       const { context, page, errors } = await fresh({ user: "operator", kpi: podKpi });
       await open(page, "#kpis");
       await panel(page).getByRole("heading", { name: "cmapi-api" }).waitFor();
-      const shown = await shownText(page);
+      // The Reports card (#27) has its own comparison: tests/api/portal-admin.test.mjs, A-6.
+      const shown = await shownText(page, null, "#kpi-reports");
       const mockup = withoutProposed(readFileSync(join(app, "..", "mockups", "portal", "Main.dc.html"), "utf8"));
-      const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<p class="foot">Mockup with example data'));
+      const block = mockup.slice(mockup.indexOf('<sc-if value="{{isKpis}}"'), mockup.indexOf('<div class="card" data-component="row-list" data-dataset="kpiExport">'));
       const texts = [...new Set(block.replace(/<[^>]+>/g, "\n").split(/\n|\{\{[^}]+\}\}/).map((t) => t.replace(/\s+/g, " ").trim()).filter(Boolean))];
       // The mockup's event loop and recording rules, its worker's 30 s measure of the database and its dashboards: the API has
       // none (MOCKUP-CONTRACT.md). The 30-day window is the API's since #311.
@@ -5963,19 +5965,20 @@ try {
     await openPol(page);
     await page.locator("table[aria-label='Refused by cmapi'] tbody tr").first().waitFor();
     assert.deepEqual(await panel(page).getByRole("heading", { level: 1 }).allInnerTexts(), ["Policies"], "the mockup's heading");
-    shown.push(...await shownText(page));
+    shown.push(...await shownText(page, null, "#pol-bundle"));
     await openPolicies(page);
     await polCard(page, "Results by policy").locator("tbody tr").first().getByRole("button", { name: "Show failures" }).click();
     await polCard(page, "Results by policy").getByRole("button", { name: "Showing" }).waitFor();
-    shown.push(...await shownText(page));
+    shown.push(...await shownText(page, null, "#pol-bundle"));
     api.state.mode = "empty";
     await panel(page).getByRole("group", { name: "Cluster" }).getByRole("button", { name: "CRC", exact: true }).click();
     await panel(page).getByText("Nothing failing for this selection.").waitFor();
-    shown.push(...await shownText(page));
+    shown.push(...await shownText(page, null, "#pol-bundle"));
     await context.close();
     // The mockup's clusters footnote names a bundle tag and an alert that cmapi has not: the page says what it reads (MOCKUP-CONTRACT.md).
     const MOCKUP_ONLY = ["Kyverno not installed, an unreachable cluster, and results dropped by the report size breaker show as states, never as zero. A cluster on another bundle tag than the pinned one raises CmapiPolicyBundleDrift after 30 minutes."];
-    const fromMockup = mockupBlock("isPolicies", "isCapacity").filter((t) => !MOCKUP_ONLY.includes(t));
+    // The Bundle on each cluster card (#26) has its own comparison: tests/api/portal-admin.test.mjs, A-6.
+    const fromMockup = mockupBlock("isPolicies", "isCapacity", ['<div class="card" data-component="row-list" data-dataset="policyBundle">', "<p class=\"foot\">{{pb.foot}}</p></sc-if>"]).filter((t) => !MOCKUP_ONLY.includes(t));
     const data = [...fleet.clusters.flatMap((c) => [c.clusterId, c.env, c.mode, c.stateDetail && `${c.clusterId}: ${c.stateDetail}.`]), ...fleet.policies.flatMap((p) => [p.name, p.kind]),
       ...fleet.items.flatMap((r) => [r.namespace, r.policy, r.message, r.result, `${r.resource.kind}/${r.resource.name}`]),
       ...api.state.rejections.flatMap((r) => [r.username, `${r.clusterId} · ${r.namespace}`, ...r.findings.flatMap((f) => [f.policy, f.message]),
@@ -6075,6 +6078,8 @@ try {
         const where = `${width} ${theme}`;
         assert.deepEqual(await sectionsOf(page), [
           { title: "Clusters", count: String(fleet.clusters.length), expanded: "true" },
+          // #26: Bundle on each cluster, after Clusters and closed, as the mockup puts it; its count is GET /api/v1/policies' clusters.
+          { title: "Bundle on each cluster", count: String(api.state.admin.bundle.clusters.length), expanded: "false" },
           { title: SECTIONS[1], count: String(fleet.items.length), expanded: "true" },
           { title: SECTIONS[2], count: String(api.state.rejections.length), expanded: "true" },
           { title: SECTIONS[3], count: String(fleet.policies.length), expanded: "false" }], `${where}: the order, the counts and what is open`);
