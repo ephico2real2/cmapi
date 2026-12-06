@@ -55,7 +55,7 @@ class NamespaceSpec:
     env: str
     tier: str
     request_id: str
-    requested_by_user: str               # from the token (Identity.label_value), used at create
+    requested_by_user: str               # the requester's username as a label value (claims.label_value_of), used at create
     requested_by_email: str | None
     labels: dict[str, str] = field(default_factory=dict)        # required, extra and other keys of the requester
     annotations: dict[str, str] = field(default_factory=dict)   # the same, for annotations; derived keys are added at render
