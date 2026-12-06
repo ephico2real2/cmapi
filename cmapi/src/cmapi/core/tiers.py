@@ -309,9 +309,17 @@ class QuotaChange:
     def quota_increase_pct(self) -> float:      # the fact approval-rules.yaml thresholds read
         return max(self.increase_pct.values(), default=0.0)
 
+    @property
+    def quota_decrease_pct(self) -> float:
+        """The largest decrease of a sizable key, in percent, as a positive number; 0 when no key is lowered. Removing a
+        bound is a decrease of 100%. The rightsizing-decrease policy's guards read it (#29, owner decision 30: "at most
+        50%", docs/03)."""
+        return max([0.0, *(-pct for pct in self.increase_pct.values())])
+
     def facts(self) -> dict[str, Any]:
         """The approval facts, named as approval-rules.yaml reads them."""
         return {"tierChange": self.tier_change, "quotaIncreasePct": self.quota_increase_pct,
+                "quotaDecreasePct": self.quota_decrease_pct,
                 "quotaBelowRequested": bool(self.below_used or self.unknown_lowered)}
 
 

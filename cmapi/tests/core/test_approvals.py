@@ -477,3 +477,41 @@ def test_cmapis_rightsizing_decrease_needs_a_person_or_a_policy_that_names_it(ru
     monkeypatch.setattr(rules, "policies", [named])
     approved = rules.decide(rightsizing)
     assert approved.auto == "auto:rightsizing-decrease" and approved.slots == ()
+
+
+def test_the_rightsizing_decrease_guards_need_their_facts_and_read_the_plans_change():
+    """Owner decision 30 (#996; docs/03: "its guards are no risk verdict and at most 50%", decreases only). Each guard fails
+    closed: a request without the fact, or with a value of another type, is not covered."""
+    from cmapi.core.approvals import POLICY_GUARDS
+    ok = {"rightsizingDirection": "decrease", "rightsizingRiskVerdict": False, "quotaIncreasePct": 0.0,
+          "quotaDecreasePct": 50.0}
+    for guard in ("decreaseOnly", "noRiskVerdict", "decreaseAtMost50Pct"):
+        assert POLICY_GUARDS[guard](ok), guard
+        assert not POLICY_GUARDS[guard]({}), f"{guard} passed a request with none of its facts"
+    stops = {"decreaseOnly": [{"rightsizingDirection": "increase"}, {"rightsizingDirection": "mixed"},
+                              {"quotaIncreasePct": 10.0}, {"quotaDecreasePct": 0.0}, {"quotaIncreasePct": None},
+                              {"quotaDecreasePct": True}],
+             "noRiskVerdict": [{"rightsizingRiskVerdict": True}, {"rightsizingRiskVerdict": None},
+                               {"rightsizingRiskVerdict": 0}],
+             "decreaseAtMost50Pct": [{"quotaDecreasePct": 50.01}, {"quotaDecreasePct": 100.0}, {"quotaDecreasePct": "40"}]}
+    for guard, cases in stops.items():
+        for change in cases:
+            assert not POLICY_GUARDS[guard]({**ok, **change}), (guard, change)
+
+
+def test_a_policy_with_the_rightsizing_guards_loads_and_a_threshold_may_read_the_decrease():
+    raw = {"environments": {"rnd": {"change": 0}},
+           "thresholds": [{"when": "quotaDecreasePct > 40", "add": 0}],
+           "autoApproval": {"enabled": True, "policies": [
+               {"name": "rightsizing-decrease", "match": {"plugin": "namespaces", "actions": ["update"],
+                                                         "environments": ["rnd"], "reason": "rightsizing"},
+                "guards": ["decreaseOnly", "noRiskVerdict", "decreaseAtMost50Pct"]}]}}
+    rules = ApprovalRules(raw, {"rnd"})
+    decided = rules.decide(facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
+                                 rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=-37.5,
+                                 quotaDecreasePct=50.0))
+    assert decided.auto == "auto:rightsizing-decrease" and decided.slots == ()
+    held = rules.decide(facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
+                              rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=0.0,
+                              quotaDecreasePct=62.5))
+    assert held.auto is None and held.auto_fallback == "decreaseAtMost50Pct" and held.total == 1

@@ -26,7 +26,7 @@ _CMP = {ast.Eq: operator.eq, ast.NotEq: operator.ne, ast.Gt: operator.gt, ast.Gt
 KNOWN_FACTS = frozenset({
     "plugin", "action", "environment", "reason", "namespace", "clusterId", "team", "tier",
     "rightsizing", "rightsizingDirection", "rightsizingRiskVerdict",
-    "tierChange", "quotaIncreasePct", "requestToPeakRatio", "capacity", "capacityFresh",
+    "tierChange", "quotaIncreasePct", "quotaDecreasePct", "requestToPeakRatio", "capacity", "capacityFresh",
     "quotaBelowRequested", "namespaceAgeDays", "pods", "pvcs", "keyClasses",
     "expirationAction", "expirationBeyondLimits",
     "sensitiveKeyChanged", "warnings", "clusterRoles", "requesterClient", "protected", "automated",

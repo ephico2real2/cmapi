@@ -105,6 +105,14 @@ autoApproval:
         reason: expired                   # only deletes opened by expire_check
       guards: [noOpenRequest, notProtected, noExtensionInLast24h, noticesSentAtLeast2]
       # Argo CD still waits for an operator to confirm the prune (Prune=confirm).
+    - name: rightsizing-decrease       # the weekly loop's decrease of an opted-in namespace (owner decision 30, #29)
+      enabled: true
+      match:
+        plugin: namespaces
+        actions: [update]
+        environments: [rnd, qa]           # never dev, uat or prod: they stay recommend-then-approve
+        reason: rightsizing               # only the requests the weekly rightsizing loop opens
+      guards: [decreaseOnly, noRiskVerdict, decreaseAtMost50Pct]   # docs/03; quotaBelowRequested adds an approver
     - name: baseline-sa-grants
       enabled: false                   # written, not yet switched on
       match:

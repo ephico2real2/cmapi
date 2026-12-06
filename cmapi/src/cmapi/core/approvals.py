@@ -74,11 +74,42 @@ ADOPTION = "adoption"                                    # the plugin of an adop
 # Their creates and changes need "fits" on fresh data. Every plan of a namespace's change renders its tier again, so a change
 # of the metadata of a tier-outdated namespace can raise its quota too (#710): its plugin is here as well.
 CAPACITY_PLUGINS = frozenset({"namespaces", "quotas", "metadata"})
+RIGHTSIZING_MAX_DECREASE_PCT = 50   # docs/03: the rightsizing-decrease policy's "guards are no risk verdict and at most 50%"
+
+
+def _pct(f: Mapping[str, Any], name: str) -> float | None:
+    value = f.get(name)
+    return None if isinstance(value, bool) or not isinstance(value, (int, float)) else float(value)
+
+
+# The guards of the rightsizing-decrease policy (#29, owner decision 30; docs/03: "A rightsizing-decrease auto-approval policy
+# covers rnd and qa decreases only; its guards are no risk verdict and at most 50%"). Each reads the plan's own change, which
+# is what merges, beside the recommendation's facts (capacity/rightsizing.py, facts_of), and fails closed: a request that
+# lacks a fact is not covered.
+def _decrease_only(f: Mapping[str, Any]) -> bool:
+    """A decrease that lowers a sizable key and raises none (docs/03: "An increase always goes to the owning team, never
+    auto-applied")."""
+    up, down = _pct(f, "quotaIncreasePct"), _pct(f, "quotaDecreasePct")
+    return f.get("rightsizingDirection") == "decrease" and up is not None and up <= 0 and down is not None and down > 0
+
+
+def _no_risk_verdict(f: Mapping[str, Any]) -> bool:
+    return f.get("rightsizingRiskVerdict") is False
+
+
+def _decrease_at_most_50_pct(f: Mapping[str, Any]) -> bool:
+    down = _pct(f, "quotaDecreasePct")
+    return down is not None and down <= RIGHTSIZING_MAX_DECREASE_PCT
+
+
 POLICY_GUARDS = {
     "noOpenRequest": lambda f: not f.get("openRequestOnNamespace", False),
     "notProtected": lambda f: not f.get("protected", False),
     "noExtensionInLast24h": lambda f: f.get("lastExtensionHoursAgo") is None or f["lastExtensionHoursAgo"] >= 24,
     "noticesSentAtLeast2": lambda f: f.get("noticesSent", 0) >= 2,
+    "decreaseOnly": _decrease_only,
+    "noRiskVerdict": _no_risk_verdict,
+    "decreaseAtMost50Pct": _decrease_at_most_50_pct,
 }
 
 
