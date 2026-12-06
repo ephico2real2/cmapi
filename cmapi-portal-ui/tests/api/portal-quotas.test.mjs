@@ -464,15 +464,17 @@ try {
     await context.close();
   });
 
-  await check("Q-R Roles and RoleBindings: each Role with what its rules allow, each binding with its role, subjects, who made it and the API's findings, cell by cell", async () => {
+  await check("Q-R Roles and RoleBindings: each Role with what its rules allow, each binding with its role, subjects and who made it, cell by cell, and no finding on any (decision 29)", async () => {
     const { context, page, errors } = await fresh();
     await quotas(page);
     await card(page, "nx-roles").locator("table").first().waitFor();
     assert.deepEqual(await cellsOf(page, "Roles"), [["reader-crc", "get, list pods"]]);
     assert.deepEqual(await cellsOf(page, "Role bindings"), [
-      ["cmapi-issuer", "ClusterRole cmapi-issuer", "ServiceAccount cmapi-system/cmapi-issuer", "cmapi", "none"],
-      ["pay-admins-crc", "ClusterRole admin", "Group payments-admins, ServiceAccount payments-dev/deployer, User pdoe", "cmapi", "User pdoe is bound directly: the grant outlives the person's offboarding"]]);
-    assert.equal(await toneOf(card(page, "nx-roles").locator("table[aria-label='Role bindings'] .pf-v6-c-label")), "warning");
+      ["cmapi-issuer", "ClusterRole cmapi-issuer", "ServiceAccount cmapi-system/cmapi-issuer", "cmapi"],
+      ["pay-admins-crc", "ClusterRole admin", "Group payments-admins, ServiceAccount payments-dev/deployer, User pdoe", "cmapi"]]);
+    assert.deepEqual(await page.locator("table[aria-label='Role bindings'] thead th").allInnerTexts(), ["RoleBinding", "Role", "Subject", "Managed by"], "no Findings column");
+    assert.equal(await card(page, "nx-roles").locator("table .pf-v6-c-label").count(), 0, "no mark on any binding");
+    assert.match(await card(page, "nx-roles").innerText(), /GET …\/namespaces\/payments-dev\/roles and …\/rolebindings \(objects:read\): each binding as it is, with who made it\./);
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -737,7 +739,7 @@ try {
       /^(cpu \(cores\)|memory \(Gi\))$/, /^(Direction|Proposed|Current|Frees|Adds|Changes|Why|Method|Expires|Call|Permission|Change|Body)$/,
       /^(past warn|get, list pods|none|not cmapi|not compared|not known yet|All|Outdated|Current|Today|Open in Quotas|Open at current step|Cancel|Not now|Close|Approval|Capacity on [A-Z][A-Z0-9_]*|If-Match matches the ETag|New quota vs 14-day peak)$/,
       /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d+$/, /^\d{4}-\d{2}-\d{2} → \d{4}-\d{2}-\d{2}$/, /^\d+–\d+ of \d+$|^0 namespaces$/, /^\d+ cores · \d+Gi$/,
-      /^(ServiceAccount|Group|User) .+$/, /^User [a-z]+ is bound directly: the grant outlives the person's offboarding$/, /^(waste|risk|info|ok) · [a-z-]+( · (cpu|memory))?$/, /^[a-z-]+ · (cpu|memory)$/,
+      /^(ServiceAccount|Group|User) .+$/, /^(waste|risk|info|ok) · [a-z-]+( · (cpu|memory))?$/, /^[a-z-]+ · (cpu|memory)$/,
       /^\d+ open recommendations? on [A-Z][A-Z0-9_]*$/, /^\{|^"|^\}|^\]|^\[|^HTTP \d{3} · application\//,
       // The cards' sentences, each built from the API's answer as MOCKUP-CONTRACT.md lists it.
       /^The cluster differs from Git\. Argo CD's self-heal, or the next request on the namespace, puts Git's values back\.$/,
@@ -747,7 +749,7 @@ try {
       new RegExp(`^Recommendation ${RID}$`), /^(custom|tier [a-z]+): \d+ cores · \d+ Gi · \d+ pods$/, /^\d+ cores · \d+ Gi · \d+ pods \(tier [a-z]+\)$/, /^\d+ cores and \d+ Gi of quota on [A-Z][A-Z0-9_]*$/,
       /^CPU requests: p95 × headroom, .+$/, /^[A-Z][a-z]{2} \d+, if not acted on$/, new RegExp(`^Applied: request ${REQ} carries it\\.$`),
       /^Tier [a-z]+: the namespace keeps its tier's LimitRange\. custom: false · no overrides · storage limits (on|off)$/,
-      new RegExp(`^GET …/namespaces/${NS}/(limitrange \\(objects:read\\)\\. PATCH changes some values|metadata \\(objects:read\\): each key|roles and …/rolebindings \\(objects:read\\), with the API's findings)`),
+      new RegExp(`^GET …/namespaces/${NS}/(limitrange \\(objects:read\\)\\. PATCH changes some values|metadata \\(objects:read\\): each key|roles and …/rolebindings \\(objects:read\\): each binding as it is, with who made it\\.$)`),
       /^GET \/api\/v1\/tiers\/[a-z]+ · GET \/api\/v1\/tiers\/[a-z]+\/namespaces\?(state=[a-z]+&)?limit=10 \(objects:read\)\. A namespace is outdated/,
       new RegExp(`^Apply recommendation ${RID} to ${NS}\\?$`), /^This opens an ordinary quota change through the pipeline, with the evidence in its pull request\. The approval rules decide it like any change\.$/,
       new RegExp(`^POST …/namespaces/${NS}/recommendations/${RID}:apply · If-Match "${ETAG}" · Idempotency-Key$`), /^quotas:write( and namespaces:write)? in [a-z]+$/, /^operations:run in [a-z]+$/,

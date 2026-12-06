@@ -1822,7 +1822,7 @@ var ADOPT = {
    person on one of the API's paths: direct, group, scc-users, scc-groups or scc-rbac (identity_read's bindings). */
 // dataset access: GET /api/v1/clusters/{id}/clusterroles, /clusterrolebindings, /sccs, /users, /groups → { items: T[]; page: Page; letters; coverage: Watch[] }
 // type ClusterRole = { name: string; aggregated: boolean|null; rules: { apiGroups: string[]; resources: string[]; verbs: string[] }[]; createdAt: string }
-// type Binding = { name: string; namespace: string|null; roleRef: { kind: string; name: string }; subjects: { kind: string; name: string; namespace: string|null }[]; managedBy: string|null; findings: string[] }
+// type Binding = { name: string; namespace: string|null; roleRef: { kind: string; name: string }; subjects: { kind: string; name: string; namespace: string|null }[]; managedBy: string|null }
 // type Scc = { name: string; priority: number|null; allowPrivilegedContainer: boolean; runAsUser: string; users: string[]; groups: string[]; volumes: string[] }
 // type User = { name: string; fullName: string|null; identities: string[]; groups: string[] }; type Group = { name: string; users: string[] }
 // dataset subjectGrants: GET /api/v1/clusters/{id}/users/{name}/bindings (or groups/{name}/bindings) → { subject; items: { kind; name; namespace; roleRef; path; via; managedBy }[] }
@@ -1833,10 +1833,10 @@ var RB_CROLES = [
   ["system:openshift:scc:anyuid", false, "use on securitycontextconstraints anyuid"], ["system:openshift:scc:nonroot-v2", false, "use on securitycontextconstraints nonroot-v2"], ["view", true, "get, list, watch on most namespaced kinds (aggregated)"]
 ];
 var RB_CRBS = [
-  { name: "cluster-admins", role: "cluster-admin", subjects: [["Group", "system:cluster-admins"]], by: null, findings: [] },
-  { name: "cmapi-reader", role: "cmapi-reader", subjects: [["ServiceAccount", "cmapi-system/cmapi-reader"]], by: "cluster-baseline", findings: [] },
-  { name: "anyuid-payments", role: "system:openshift:scc:anyuid", subjects: [["Group", "payments-admins"]], by: null, findings: [] },
-  { name: "pdoe-admin", role: "admin", subjects: [["User", "pdoe"]], by: null, findings: ["User pdoe is bound directly: the grant outlives the person's offboarding"] }
+  { name: "cluster-admins", role: "cluster-admin", subjects: [["Group", "system:cluster-admins"]], by: null },
+  { name: "cmapi-reader", role: "cmapi-reader", subjects: [["ServiceAccount", "cmapi-system/cmapi-reader"]], by: "cluster-baseline" },
+  { name: "anyuid-payments", role: "system:openshift:scc:anyuid", subjects: [["Group", "payments-admins"]], by: null },
+  { name: "pdoe-admin", role: "admin", subjects: [["User", "pdoe"]], by: null }
 ];
 var RB_SCCS = [
   ["anyuid", 10, false, "RunAsAny", [], ["system:cluster-admins"], "configMap, secret, emptyDir, persistentVolumeClaim"],
@@ -1848,8 +1848,8 @@ var RB_SCCS = [
 var RB_USERS = [["ola", "Ola Adeyemi", ["ldap:ola"], ["payments-admins", "platform-leads"]], ["pdoe", "Pat Doe", ["ldap:pdoe"], ["payments-admins"]], ["platform-operator", "Platform Operator", ["ldap:platform-operator"], ["platform-leads"]], ["vic", "Vic Hale", ["ldap:vic"], ["ledger-devs"]]];
 var RB_GROUPS = [["empty", []], ["ledger-devs", ["vic"]], ["payments-admins", ["ola", "pdoe"]], ["platform-leads", ["ola", "platform-operator"]]];
 // RoleBindings in the namespaces of the sample: <team>-admins gives the team's group admin in its namespace (cmapi's), cmapi-issuer.
-var RB_NS = [["payments-dev", "pay-admins", "ClusterRole", "admin", [["Group", "payments-admins"]], "cmapi", []], ["payments-dev", "pay-privileged", "ClusterRole", "system:openshift:scc:privileged", [["Group", "payments-admins"]], null, ["A hand-made binding to an SCC's ClusterRole: cmapi did not grant it"]],
-  ["ledger-rnd", "ledger-devs-edit", "ClusterRole", "edit", [["Group", "ledger-devs"]], "cmapi", []]];
+var RB_NS = [["payments-dev", "pay-admins", "ClusterRole", "admin", [["Group", "payments-admins"]], "cmapi"], ["payments-dev", "pay-privileged", "ClusterRole", "system:openshift:scc:privileged", [["Group", "payments-admins"]], null],
+  ["ledger-rnd", "ledger-devs-edit", "ClusterRole", "edit", [["Group", "ledger-devs"]], "cmapi"]];
 var PATH_WORDS = { direct: "bound to them by name", group: "through a group", "scc-users": "named in the SCC's users", "scc-groups": "a group named in the SCC's groups", "scc-rbac": "an RBAC grant of the SCC's use" };
 // Every grant that reaches a user or a group, as GET .../users/{name}/bindings and .../groups/{name}/bindings list them.
 function grantsOf(kind, name) {
@@ -2826,8 +2826,8 @@ export class Component extends DCLogic {
     var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show the grants of " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
     var T = {
       clusterroles: { cols: ["ClusterRole", "Aggregated", "What it allows"], rows: RB_CROLES.filter(function (r) { return match(r[0]); }).map(function (r) { return [r[0], r[1] ? "yes" : "no", r[2]]; }) },
-      clusterrolebindings: { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by", "Findings"], rows: RB_CRBS.filter(function (b) { return match(b.name) || match(b.role); }).map(function (b) { return [b.name, b.role, b.subjects.map(function (s) { return s[0] + " " + s[1]; }).join(", "), b.by || "not cmapi", b.findings.length ? pill(b.findings[0], "warn") : "none"]; }) },
-      sccs: { cols: ["SCC", "Priority", "Privileged", "Run as user", "Users", "Groups", "Volumes"], rows: RB_SCCS.filter(function (x) { return match(x[0]); }).map(function (x) { return [x[0], x[1] == null ? "—" : String(x[1]), x[2] ? pill("yes", "bad") : "no", x[3], x[4].join(", ") || "none", x[5].join(", ") || "none", x[6]]; }) },
+      clusterrolebindings: { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"], rows: RB_CRBS.filter(function (b) { return match(b.name) || match(b.role); }).map(function (b) { return [b.name, b.role, b.subjects.map(function (s) { return s[0] + " " + s[1]; }).join(", "), b.by || "not cmapi"]; }) },
+      sccs: { cols: ["SCC", "Priority", "Privileged", "Run as user", "Users", "Groups", "Volumes"], rows: RB_SCCS.filter(function (x) { return match(x[0]); }).map(function (x) { return [x[0], x[1] == null ? "—" : String(x[1]), x[2] ? "yes" : "no", x[3], x[4].join(", ") || "none", x[5].join(", ") || "none", x[6]]; }) },
       users: { cols: ["User", "Full name", "Identities", "Groups", ""], rows: RB_USERS.filter(function (u) { return match(u[0]) || match(u[1]); }).map(function (u) { return [u[0], u[1], u[2].join(", "), u[3].join(", "), showGrants("User", u[0])]; }) },
       groups: { cols: ["Group", "Users", ""], rows: RB_GROUPS.filter(function (g) { return match(g[0]); }).map(function (g) { return [g[0], g[1].join(", ") || "none", showGrants("Group", g[0])]; }) }
     };
@@ -2862,11 +2862,11 @@ export class Component extends DCLogic {
     var drift = { state: driftState, tone: { pending: "info", drift: "warn", "in-sync": "ok" }[driftState], compared: "1 Namespace, 1 ResourceQuota and 1 LimitRange, at main @ " + (SYNC_REV[cur.cluster] || "41c7e9b"),
       text: { pending: lock ? lock.id + " holds " + cur.ns + ": the cluster may differ from Git until it is synced." : "", drift: "The cluster differs from Git. Argo CD's self-heal, or the next request on the namespace, puts Git's values back.", "in-sync": "Every field cmapi manages matches Git." }[driftState],
       rows: dr ? dr.diffs.map(function (d) { return { cells: cells([d[0], d[1], d[2], d[3]]) }; }).concat(dr.keys.map(function (k) { return { cells: cells([k[0] + " " + k[1], "metadata", k[2], k[3]]) }; })) : [], has: !!dr };
-    // Live Roles and RoleBindings (rbac_read): the namespace's Roles, cmapi's bindings and any made by hand, with the API's findings.
-    // A binding made by hand is listed as "not cmapi" and nothing more: no finding says it is not in Git (decision 28, #973).
+    // Live Roles and RoleBindings (rbac_read): the namespace's Roles, and its bindings, cmapi's and any made by hand, each with who
+    // made it and no finding: the reads pass no judgement on an object cmapi did not create (owner decision 29, #986).
     var roles = Object.keys(NS_ROLES).map(function (r) { return { cells: cells([r, NS_ROLES[r].length ? pill("writes RBAC: cannot be granted to a ServiceAccount", "warn") : "reads and writes its kinds only"]) }; });
-    var rbs = [[cur.team + "-admins", "ClusterRole admin", "Group " + cur.team + "-admins", "cmapi", "none"], ["cmapi-issuer", "ClusterRole cmapi-issuer", "ServiceAccount cmapi-system/cmapi-issuer", "cmapi", "none"]]
-      .concat(saRowsOf(cur).filter(function (s) { return s.by !== "platform"; }).reduce(function (out, s) { return out.concat(s.grants.map(function (g) { return [g.name, g.kind + " " + g.role, "ServiceAccount " + s.name, s.by === "hand" ? "not cmapi" : "cmapi", "none"]; })); }, []))
+    var rbs = [[cur.team + "-admins", "ClusterRole admin", "Group " + cur.team + "-admins", "cmapi"], ["cmapi-issuer", "ClusterRole cmapi-issuer", "ServiceAccount cmapi-system/cmapi-issuer", "cmapi"]]
+      .concat(saRowsOf(cur).filter(function (s) { return s.by !== "platform"; }).reduce(function (out, s) { return out.concat(s.grants.map(function (g) { return [g.name, g.kind + " " + g.role, "ServiceAccount " + s.name, s.by === "hand" ? "not cmapi" : "cmapi"]; })); }, []))
       .map(function (r) { return { cells: cells(r) }; });
     // Usage and analysis (#27). The figures are the sweep's 14 days; requested and quota are the watch's.
     var u = cur.usage, kind = VERDICT_KIND[cur.verdict] || "info";

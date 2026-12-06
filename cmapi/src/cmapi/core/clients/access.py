@@ -43,7 +43,6 @@ KINDS = RBAC_KINDS + tuple(k for kinds in OPENSHIFT_GROUPS.values() for k in kin
 GROUP_OF = {kind: gv for gv, kinds in OPENSHIFT_GROUPS.items() for kind in kinds}
 AVAILABLE = ("ok", "stale")                     # the states whose items are served
 MANAGED_LABEL = "cmapi.net/managed"
-EXCEPTION_ANNOTATION = "cmapi.net/unmanaged-exception"
 # The copy of the whole object that `kubectl apply` keeps: it doubles the size and shows nothing the fields do not.
 LAST_APPLIED = "kubectl.kubernetes.io/last-applied-configuration"
 

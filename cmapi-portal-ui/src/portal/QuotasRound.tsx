@@ -405,7 +405,7 @@ function rulesText(r: RoleView): string {
 
 const subjectText = (b: BindingView): string => b.subjects.map((s) => `${s.kind} ${s.namespace && s.kind === "ServiceAccount" ? `${s.namespace}/` : ""}${s.name}`).join(", ") || "none";
 
-/** Roles and role bindings (#15): the namespace's Roles with what they allow, and each binding with the API's findings. */
+/** Roles and role bindings (#15): the namespace's Roles with what they allow, and each binding with who made it. */
 function Roles({ where }: { where: Where }) {
   const { row } = where;
   const roles = useNsRoles(row.clusterId, row.name, true);
@@ -422,8 +422,7 @@ function Roles({ where }: { where: Where }) {
       ns: row.name, notes,
       roles: (r?.items ?? []).map((x) => ({ key: x.name, cells: [cell(x.name), cell(rulesText(x))] })),
       bindings: (b?.items ?? []).map((x) => ({ key: x.name, cells: [cell(x.name), cell(`${x.roleRef.kind ?? "—"} ${x.roleRef.name ?? "—"}`), cell(subjectText(x)),
-        cell(x.managedBy === "cmapi" ? "cmapi" : "not cmapi"),
-        x.findings.length ? pillCell(x.findings.join(" "), "warn") : cell("none")] })),
+        cell(x.managedBy === "cmapi" ? "cmapi" : "not cmapi")] })),
       gate: gate ?? undefined
     }} />
   );

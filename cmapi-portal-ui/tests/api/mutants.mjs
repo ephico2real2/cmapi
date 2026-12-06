@@ -471,7 +471,6 @@ const MUTANTS = [
   ["QR PUT sends PATCH", "src/api/hooks/quotas.ts", "return w.method === \"PUT\"", "return false", "portal-quotas", "Q-LW"],
   ["QR the limits' Git and live columns swap", "src/portal/QuotasRound.tsx", "cell(limitOf(v.limitRange, type, part, res)), cell(limitOf(v.live?.limitRange, type, part, res))", "cell(limitOf(v.live?.limitRange, type, part, res)), cell(limitOf(v.limitRange, type, part, res))", "portal-quotas", "Q-L"],
   ["QR a key the cluster changed is not marked", "src/portal/QuotasRound.tsx", "const drift = k.owner !== \"unmanaged\" && k.git !== k.value;", "const drift = false;", "portal-quotas", "Q-M"],
-  ["QR the bindings' findings are dropped", "src/portal/QuotasRound.tsx", "x.findings.length ? pillCell(x.findings.join(\" \"), \"warn\")", "false ? pillCell(x.findings.join(\" \"), \"warn\")", "portal-quotas", "Q-R"],
   ["QR the custom tier is a choice", "src/portal/QuotasRound.tsx", "if (typeof t.name !== \"string\" || t.custom === true || out.some((x) => x.name === t.name)) continue;", "if (typeof t.name !== \"string\" || out.some((x) => x.name === t.name)) continue;", "portal-quotas", "Q-T "],
   ["QR the state chip filters in the browser", "src/api/hooks/quotas.ts", "query: { limit: TIER_PAGE, ...(state ? { state } : {}) }", "query: { limit: TIER_PAGE }", "portal-quotas", "Q-T "],
   ["QR Re-render offered without operations:run", "src/portal/QuotasRound.tsx", "const canRun = runEnvs.every((e) => grantsIn(me.data.access, P.start, e));", "const canRun = true;", "portal-quotas", "Q-T "],

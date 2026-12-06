@@ -66,7 +66,7 @@ export const useNsRoles = (clusterId: string, ns: string, enabled: boolean): Rel
   useRead(["ns-roles", clusterId, ns], enabled && known(clusterId, ns), (api, signal) =>
     api.GET("/api/v1/clusters/{cluster_id}/namespaces/{ns}/roles", { params: { path: pathOf(clusterId, ns), query: { limit: 100 } }, signal }));
 
-/** GET .../namespaces/{ns}/rolebindings (#15): each RoleBinding with its role, its subjects, who made it and the API's findings. */
+/** GET .../namespaces/{ns}/rolebindings (#15): each RoleBinding with its role, its subjects and who made it. */
 export const useNsRoleBindings = (clusterId: string, ns: string, enabled: boolean): Reload<BindingList> =>
   useRead(["ns-rolebindings", clusterId, ns], enabled && known(clusterId, ns), (api, signal) =>
     api.GET("/api/v1/clusters/{cluster_id}/namespaces/{ns}/rolebindings", { params: { path: pathOf(clusterId, ns), query: { limit: 100 } }, signal }));

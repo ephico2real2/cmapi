@@ -130,18 +130,18 @@ export function MetadataCard({ v }: { v: MetadataView }) {
 
 export interface RolesView { ns: string; roles: CellRow[]; bindings: CellRow[]; notes?: string[]; gate?: ReactNode }
 
-/** Roles and role bindings (#15), read live, with the API's findings on each binding. */
+/** Roles and role bindings (#15), read live: each binding as it is, with who made it (no finding: the owner's decision 29, #986). */
 export function RolesCard({ v }: { v: RolesView }) {
   return (
     <Panel id="nx-roles" focusable title={`Roles and role bindings · ${v.ns}`} pill={<Pill>read live</Pill>}>
       {v.gate ?? (
         <>
           <CellsTable label="Roles" cols={["Role", "What it allows"]} rows={v.roles} wrap />
-          <CellsTable label="Role bindings" cols={["RoleBinding", "Role", "Subject", "Managed by", "Findings"]} rows={v.bindings} wrap />
+          <CellsTable label="Role bindings" cols={["RoleBinding", "Role", "Subject", "Managed by"]} rows={v.bindings} wrap />
           {(v.notes ?? []).map((n) => <Small key={n}>{n}</Small>)}
         </>
       )}
-      <Small>{`GET …/namespaces/${v.ns}/roles and …/rolebindings (objects:read), with the API's findings on each binding.`}</Small>
+      <Small>{`GET …/namespaces/${v.ns}/roles and …/rolebindings (objects:read): each binding as it is, with who made it.`}</Small>
     </Panel>
   );
 }
