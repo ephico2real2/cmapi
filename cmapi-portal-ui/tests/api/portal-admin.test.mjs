@@ -20,6 +20,14 @@ const out = join(app, "test-output", "api", "admin");
 mkdirSync(out, { recursive: true });
 const source = (path) => readFileSync(join(repo, path), "utf8");
 const { RELOADED, RESTART, TEMPLATES, instanceForbiddenText } = await import("../../src/portal/admin.ts");
+// What the stand-in answers from samples.json (standin-admin.mjs): the running operation it seeds from operations_start, the
+// commit log of admin_git_log and the namespaces of reports_namespaces. Each regeneration of samples.json records a real run, with
+// a new operation id, merge commit, request id and creation time, so these are read from the sample, never written here (#993).
+const RUN_ID = SAMPLES.operations.operations_start.response.body.operationId;
+const GIT_LOG = SAMPLES.operations.admin_git_log.response.body.log;
+const CREATED = SAMPLES.operations.reports_namespaces.response.body.items;
+// The day that the Namespaces created table shows for a creation time: its UTC date, as Dec 4.
+const createdDay = (iso) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 const CHECK_TIMEOUT_MS = 90_000;
 const done = [];
@@ -374,9 +382,9 @@ try {
     await table.locator("tbody tr").first().waitFor();
     // The parameters in the order of the API's answer (the recorded sample's).
     assert.deepEqual((await rowsOf(table)).map((r) => r.slice(0, 4).concat(r[5], r[6])), [
-      ["op-20261204-70b61e73", "tiers-rerender", "Running", "opal", "batchSize: 20 · environments: dev · maxOpenPerCluster: 5 · tier: small", "Selected"],
+      [RUN_ID, "tiers-rerender", "Running", "opal", "batchSize: 20 · environments: dev · maxOpenPerCluster: 5 · tier: small", "Selected"],
       ["op-20261203-a1b2c3d4", "reconcile", "Succeeded", "cmapi.admin", "none", "Open"]]);
-    await ops.getByText("op-20261204-70b61e73 · tiers-rerender · steps").waitFor();
+    await ops.getByText(`${RUN_ID} · tiers-rerender · steps`).waitFor();
     assert.deepEqual(await rowsOf(ops.locator("table[aria-label='Steps']")), [["select-outdated", "—", "—", "Running", "0", "—", "—"]]);
     await ops.getByRole("button", { name: "Open op-20261203-a1b2c3d4" }).click();
     await ops.getByText("op-20261203-a1b2c3d4 · reconcile · steps").waitFor();
@@ -447,7 +455,7 @@ try {
   await check("A-D a double click sends one call, and a field keeps what was sent while its call is in flight: pause, reload, start, cancel", async () => {
     const { context, page, errors } = await fresh();
     await open(page);
-    await card(page, "Operations").getByText("op-20261204-70b61e73 · tiers-rerender · steps").waitFor();
+    await card(page, "Operations").getByText(`${RUN_ID} · tiers-rerender · steps`).waitFor();
     // The API holds its answer to one route, so the second click and the typing come while the call is in flight.
     const inFlight = async (path, press, during = async () => undefined) => {
       let answer;
@@ -506,18 +514,17 @@ try {
     const { context, page, errors } = await fresh({ user: "operator" });
     await open(page);
     const ops = card(page, "Operations");
-    const id = "op-20261204-70b61e73";
-    const run = ops.locator("table[aria-label='Operations'] tbody tr", { hasText: id });
-    await ops.getByText(`${id} · tiers-rerender · steps`).waitFor();
+    const run = ops.locator("table[aria-label='Operations'] tbody tr", { hasText: RUN_ID });
+    await ops.getByText(`${RUN_ID} · tiers-rerender · steps`).waitFor();
     await run.getByText("Running", { exact: true }).waitFor();
     // The worker ends the run. The page reads a run that has not ended at 5-second intervals (src/api/hooks/admin.ts, FOLLOW_MS).
-    api.state.admin.operations = api.state.admin.operations.map((r) => (r.operationId === id
+    api.state.admin.operations = api.state.admin.operations.map((r) => (r.operationId === RUN_ID
       ? operationRow({ ...r, phase: "Succeeded", finishedAt: "2026-12-04T09:00:09Z", steps: r.steps.map((s) => ({ ...s, phase: "Succeeded", finishedAt: "2026-12-04T09:00:09Z" })) }) : r));
     await run.getByText("Succeeded", { exact: true }).waitFor({ timeout: 12_000 });
     await ops.locator("table[aria-label='Steps'] tbody tr").getByText("Succeeded", { exact: true }).waitFor({ timeout: 12_000 });
     await page.locator("#ad-cancel").waitFor({ state: "detached" });
     // Every run on the page has ended: neither the list nor the run is read again.
-    const reads = () => [calls("GET", "/api/v1/operations").length, calls("GET", `/api/v1/operations/${id}`).length];
+    const reads = () => [calls("GET", "/api/v1/operations").length, calls("GET", `/api/v1/operations/${RUN_ID}`).length];
     const before = reads();
     await page.waitForTimeout(6000);
     assert.deepEqual(reads(), before, "a run that ended is read no more");
@@ -529,22 +536,22 @@ try {
     const { context, page, errors } = await fresh();
     await open(page);
     const ops = card(page, "Operations");
-    await ops.getByText("op-20261204-70b61e73 · tiers-rerender · steps").waitFor();
+    await ops.getByText(`${RUN_ID} · tiers-rerender · steps`).waitFor();
     await page.locator("#ad-cancel").click();
-    const panel = confirmation(page, "Cancel op-20261204-70b61e73?");
+    const panel = confirmation(page, `Cancel ${RUN_ID}?`);
     assert.equal((await focused(page)).id, "ad-cancel-h-panel");
     await panel.getByRole("button", { name: "Cancel operation" }).click();
     await panel.getByText("200 OK · cancel asked").waitFor();
-    assert.equal(calls("POST", "/api/v1/operations/op-20261204-70b61e73:cancel").length, 1);
+    assert.equal(calls("POST", `/api/v1/operations/${RUN_ID}:cancel`).length, 1);
     await ops.locator("table[aria-label='Operations'] tbody tr", { hasText: "Running · cancel asked" }).waitFor();
     assert.equal(await page.locator("#ad-cancel").count(), 0, "cancel is asked once");
     await panel.getByRole("button", { name: "Close" }).click();
     assert.equal((await focused(page)).id, "ad-ops", "Cancel operation is gone: the card takes the focus");
     // A page read before the run ended offers Cancel; the API refuses by state, and the panel says so.
-    api.state.admin.operations = api.state.admin.operations.map((r) => (r.operationId === "op-20261204-70b61e73" ? { ...r, cancelRequestedAt: null } : r));
+    api.state.admin.operations = api.state.admin.operations.map((r) => (r.operationId === RUN_ID ? { ...r, cancelRequestedAt: null } : r));
     await page.reload();
     await page.locator("#ad-cancel").waitFor();
-    api.state.answers.push({ route: "POST /api/v1/operations/op-20261204-70b61e73:cancel", status: 409, body: { type: "https://cmapi.ephico2real.com/problems/invalid-transition", title: "invalid transition", status: 409, code: "invalid-transition", detail: "op-20261204-70b61e73 ended Succeeded", state: "Succeeded" } });
+    api.state.answers.push({ route: `POST /api/v1/operations/${RUN_ID}:cancel`, status: 409, body: { type: "https://cmapi.ephico2real.com/problems/invalid-transition", title: "invalid transition", status: 409, code: "invalid-transition", detail: `${RUN_ID} ended Succeeded`, state: "Succeeded" } });
     expected = [409];
     await page.locator("#ad-cancel").click();
     await panel.getByRole("button", { name: "Cancel operation" }).click();
@@ -573,8 +580,8 @@ try {
     assert.match(await log.innerText(), /The Git host did not answer: connection refused/);
     api.state.admin.gitMode = "ok";
     await log.getByRole("button", { name: "Try again" }).click();
-    await log.getByText("18e22c6c Merge cmapi/CRC/req-20261204-0001").waitFor();
-    assert.equal(await log.locator("pre, code").first().innerText().then((t) => t.trim()), "18e22c6c Merge cmapi/CRC/req-20261204-0001\naaaaaaaa initial");
+    await log.getByText(GIT_LOG[0]).waitFor();
+    assert.equal(await log.locator("pre, code").first().innerText().then((t) => t.trim()), GIT_LOG.join("\n"));
     assert.deepEqual(errors, []);
     await context.close();
   });
@@ -616,7 +623,7 @@ try {
     await reports.getByText(/kpis\?month=2026-10 ·/).waitFor();
     assert.deepEqual(calls("GET", "/api/v1/reports/kpis").at(-1).query, { month: "2026-10" });
     await reports.getByText("2 in 30 days · dev 2 · auto:baseline-rnd-namespace 2").waitFor();
-    assert.deepEqual((await rowsOf(reports.locator("table[aria-label='Namespaces created']")))[0], ["notes-dev", "CRC", "dev", "payments", "small", "auto:baseline-rnd-namespace", "0 min", "Dec 4"]);
+    assert.deepEqual((await rowsOf(reports.locator("table[aria-label='Namespaces created']")))[0], ["notes-dev", "CRC", "dev", "payments", "small", "auto:baseline-rnd-namespace", "0 min", createdDay(CREATED[0].createdAt)]);
     assert.deepEqual(calls("GET", "/api/v1/reports/namespaces")[0].query, { createdSince: "30d", limit: "25" });
     await reports.getByText("median 30% · target over 40% · 1 measured · lowest first").waitFor();
     assert.deepEqual(await rowsOf(reports.locator("table[aria-label='Quota efficiency']")), [
@@ -698,10 +705,10 @@ try {
     }
     const { context, page, errors } = await fresh();
     await open(page);
-    await card(page, "Operations").getByText("op-20261204-70b61e73 · tiers-rerender · steps").waitFor();
+    await card(page, "Operations").getByText(`${RUN_ID} · tiers-rerender · steps`).waitFor();
     await card(page, "Recent commits · cluster-configs").getByText(/initial/).waitFor();
     shown.push(...await shownText(page));
-    for (const [opener, title, confirm] of [["#ad-reload", "Reload the nonprod instance's rules?", "Reload rules"], ["#ad-cancel", "Cancel op-20261204-70b61e73?", "Cancel operation"], ["#ad-start-reconcile", "Start reconcile", "Start the operation"]]) {
+    for (const [opener, title, confirm] of [["#ad-reload", "Reload the nonprod instance's rules?", "Reload rules"], ["#ad-cancel", `Cancel ${RUN_ID}?`, "Cancel operation"], ["#ad-start-reconcile", "Start reconcile", "Start the operation"]]) {
       await page.locator(opener).click();
       shown.push(...await shownText(page));
       await confirmation(page, title).getByRole("button", { name: confirm, exact: true }).click();
@@ -719,8 +726,8 @@ try {
     const MOCKUP_ONLY = ["Check (dry run)"];
     const data = [
       ...SAMPLES.operations.admin_plugins.response.body.items.flatMap((p) => [p.name, p.version]), "unknown", "api", "builtin", "none", "kyverno", "CRC", "connected", "apply", "poll", "1s", "dev", "rnd", "nonprod", "opal",
-      "cmapi.admin", "cmapi.viewer", "cmapi.operator", "rnd.operator", "cmapi-viewer", "cmapi-operator-rnd", "18e22c6c Merge cmapi/CRC/req-20261204-0001", "aaaaaaaa initial",
-      ...Object.values(SAMPLES.operations.admin_reload.response.body.hashes).filter(Boolean), "op-20261204-70b61e73", "op-20261203-a1b2c3d4", "select-outdated", "pause-auto-approval", "find-unrecorded",
+      "cmapi.admin", "cmapi.viewer", "cmapi.operator", "rnd.operator", "cmapi-viewer", "cmapi-operator-rnd", ...GIT_LOG,
+      ...Object.values(SAMPLES.operations.admin_reload.response.body.hashes).filter(Boolean), RUN_ID, "op-20261203-a1b2c3d4", "select-outdated", "pause-auto-approval", "find-unrecorded",
       "0 bot branches the database lacks", "paused", "tiers-rerender", "reconcile", "cluster-onboard", "batchSize", "maxOpenPerCluster", "small", "medium", "large", "Running", "Succeeded", "Stopped",
       "outcome", "changed", "reloadedFiles", "othersWithinSeconds", "operationId", "template", "phase", "engine", "parameters", "cancelRequestedAt", "cancelRequestedBy", "reloaded",
       "HTTP", "OK", "Accepted", "application/json", "excerpt", "true", "false", "null", ...RELOADED, ...RESTART];
@@ -752,7 +759,7 @@ try {
       const fromReports = mockupBlock('<div class="card" data-component="row-list" data-dataset="kpiExport">', "\n    </sc-if>").filter((t) => !["Not shown: reports:read is not granted"].includes(t));
       const kpis = SAMPLES.operations.admin_kpi.response.body.kpis;
       const reportData = [...kpis.flatMap((k) => [k.name, k.source]), "instance", "2026-11", "2026-10", "notes-dev", "search-dev", "payments-dev", "CRC", "dev", "payments", "small", "auto:baseline-rnd-namespace",
-        "Dec 4", "over 40%", "measured", "null: not measured", "4.2 min", "84%", "30%", "25%"];
+        ...CREATED.map((r) => createdDay(r.createdAt)), "over 40%", "measured", "null: not measured", "4.2 min", "84%", "30%", "25%"];
       const REPORT_LOGIC = logicWords("reportsView");
       const REPORT_ADDED = ["cores", "Gi", "of", "in 30 days", "min", "lowest first", "target", "median"];
       compare("Reports", fromReports, reportText, [...LIBRARY, ...reportData, ...REPORT_LOGIC, ...REPORT_ADDED]);
