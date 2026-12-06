@@ -623,6 +623,10 @@ try {
       assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["ledger-dev", "payments", "quota-tight · memory", "risk", "—", "Open in Quotas"]]);
       await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste/ }).click();
       await c.getByText(/analysis\/namespaces\?kind=waste&limit=10/).waitFor();
+      // The chips read "…" until the kind's own answer arrives (#994), after the footer names its query: wait for the counts and
+      // the rows, not the footer (#1002; CI read them in that gap).
+      await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste 3/ }).waitFor();
+      await c.locator("table[aria-label='Namespaces by verdict'] tbody tr").filter({ hasText: "audit-dev" }).waitFor();
       // #994: the kind's answer counts every kind over the other filters, so the chips need no second read.
       assert.deepEqual(seen((x) => x.path === "/api/v1/clusters/CRC/analysis/namespaces").map((x) => x.query.kind ?? "(none)"), ["risk", "waste"], "one read for each kind chosen, and none without a kind");
       assert.deepEqual(await chips(), ["risk 1", "waste 3", "info 0", "ok 0"], "the counts of the kind's answer");
