@@ -22,5 +22,5 @@ def test_the_running_instance_names_both_links(world, monkeypatch, instance):
     link_id = email.notify_pending(REQUEST, ["approver-prod"])["linkId"]
     email.notify_decision(REQUEST, "approved")
     assert f"https://portal.example.com/#{instance}/approvals?request=req-20261114-0001&link={link_id}" in sent[0]
-    assert f"https://portal.example.com/#{instance}/requests?request=req-20261114-0001" in sent[1]
+    assert f"https://portal.example.com/#{instance}/workflow?request=req-20261114-0001" in sent[1]
     assert "#nonprod" not in "".join(sent)

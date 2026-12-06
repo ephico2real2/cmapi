@@ -1349,7 +1349,7 @@
   "In the memory of each replica, not shared: each API pod enforces the limits on the calls that reach it, so with N pods",
   "behind the front door a caller can reach up to N times a limit (docs/18, \"Rate limits\"; #689)."
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/jobs/channel_notify.py|30-30": [
+ "docs/16-data-model.md|cmapi/src/cmapi/jobs/channel_notify.py|31-31": [
   "        s.add(ApprovalNotificationRow(request_id=row.request_id, channel=ch.name, kind=kind,"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|168-168": [

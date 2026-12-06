@@ -4,7 +4,7 @@
 // such as 409 self-approval, and never decides that itself.
 import { ActionGroup, Alert, AlertActionLink, Button, EmptyState, EmptyStateBody, FormGroup, Grid, GridItem, List, ListItem, Skeleton, Stack, TextArea } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useApprove, useMe, useReject, useRequests } from "../api/hooks";
 import type { ChangeRequest, Me } from "../api/hooks";
 import { PERMISSION } from "../api/permissions.generated";
@@ -20,8 +20,11 @@ const RECENT = { decidedSince: "7d", limit: 10 } as const;
 const MARK = { pass: "✓", warn: "!", fail: "✕" } as const;
 type Verdict = "approved" | "rejected";
 
-export function ApprovalsTab({ config, open }: TabProps) {
+export function ApprovalsTab({ config, params, open }: TabProps) {
   const me = useMe();
+  // The request an emailed link opens, "#<instance>/approvals?request=…" (core/channels.py, EmailChannel; #236). The link
+  // grants nothing: Approve here is the person's own call with their own sign-in (owner decision 33, #997).
+  const wanted = params.get("request");
   const pending = useRequests({ status: "pending_approval", approver: "me", limit: LIMIT });
   const recent = useRequests(RECENT);
   // Each decision made here, with the request as the API answered it. The card stays, with its callout, until the tab
@@ -58,6 +61,7 @@ export function ApprovalsTab({ config, open }: TabProps) {
         <ApprovalCard
           key={r.requestId}
           request={decided[r.requestId]?.request ?? r}
+          focus={r.requestId === wanted}
           decision={decided[r.requestId]}
           me={me.data}
           onDecided={(verdict, request, comment) => setDecided((d) => ({ ...d, [r.requestId]: { verdict, request, comment } }))}
@@ -137,13 +141,15 @@ const WHERE: Partial<Record<ChangeRequest["status"], (r: ChangeRequest) => strin
 
 interface CardProps {
   request: ChangeRequest;
+  /** The request of the address: its card takes the focus when it appears. */
+  focus: boolean;
   decision?: { verdict: Verdict; comment: string };
   me: Me;
   onDecided: (verdict: Verdict, request: ChangeRequest, comment: string) => void;
   onOpen: () => void;
 }
 
-function ApprovalCard({ request: r, decision, me, onDecided, onOpen }: CardProps) {
+function ApprovalCard({ request: r, focus, decision, me, onDecided, onOpen }: CardProps) {
   const approve = useApprove();
   const reject = useReject();
   const [rejecting, setRejecting] = useState(false);
@@ -153,6 +159,9 @@ function ApprovalCard({ request: r, decision, me, onDecided, onOpen }: CardProps
   const sending = approve.state === "sending" || reject.state === "sending";
   const refusal = [approve, reject].find((o) => o.state === "refused" || o.state === "error");
   const field = `rej-${r.requestId}`;
+  const card = `approval-${r.requestId}`;
+  // focus() also scrolls the card into view; Panel's `focusable` (tabIndex -1) keeps it out of the Tab order.
+  useEffect(() => { if (focus) document.getElementById(card)?.focus(); }, [focus, card]);
   const who = r.requester.requester;
 
   // The answer of the API is the decision: the card shows the request as it came back. A refusal stays in the hook's state.
@@ -188,7 +197,7 @@ function ApprovalCard({ request: r, decision, me, onDecided, onOpen }: CardProps
   return (
     <Grid hasGutter>
       <GridItem md={12} lg={8}>
-        <Panel title={`${r.requestId} · ${r.namespace} on ${r.clusterId}`} pill={<Pill tone={decision?.verdict === "rejected" ? "bad" : decision && have >= need ? "ok" : "warn"}>{decision?.verdict === "rejected" ? "rejected" : `${have} of ${need} approvals`}</Pill>}>
+        <Panel id={card} focusable={focus} title={`${r.requestId} · ${r.namespace} on ${r.clusterId}`} pill={<Pill tone={decision?.verdict === "rejected" ? "bad" : decision && have >= need ? "ok" : "warn"}>{decision?.verdict === "rejected" ? "rejected" : `${have} of ${need} approvals`}</Pill>}>
           <Small>{`${r.action}${r.reason ? ` (${r.reason})` : ""} · requested by ${who.email ?? who.username} · ${whenOf(r.createdAt, new Date())}`}</Small>
           <b>Why it needs approval</b>
           <List>{(r.approval?.reasons ?? []).map((reason, i) => <ListItem key={i}>{reason}</ListItem>)}</List>
