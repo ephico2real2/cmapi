@@ -499,6 +499,11 @@ try {
     assert.match(await c.innerText(), /GET \/api\/v1\/tiers\/small · GET \/api\/v1\/tiers\/small\/namespaces\?limit=10 \(objects:read\)\./);
     await c.getByRole("group", { name: "Its namespaces" }).getByRole("button", { name: /^Outdated/ }).click();
     await c.getByText(/tiers\/small\/namespaces\?state=outdated&limit=10/).waitFor();
+    // The footer names the new query before its rows arrive, and the table is empty while they load: wait for the rows,
+    // not the footer (CI read the table in that gap and found it empty).
+    const rows = c.locator("table[aria-label='Namespaces on the tier'] tbody tr");
+    await rows.filter({ hasText: "payments-dev" }).waitFor();
+    await rows.filter({ hasText: "held-dev" }).waitFor({ state: "detached" });
     assert.deepEqual((await cellsOf(page, "Namespaces on the tier")).map((r) => r[0]), ["audit-dev", "payments-dev"]);
     assert.deepEqual(await chips(), ["All 3", "Outdated 2", "Current 1"], "the chips keep their counts");
     assert.deepEqual(seen((x) => x.path === "/api/v1/tiers/small/namespaces").map((x) => x.query).at(-1), { limit: "10", state: "outdated" }, "the API filters");
