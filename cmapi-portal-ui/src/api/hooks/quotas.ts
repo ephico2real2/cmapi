@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiProblem, problemOf } from "../problem";
 import type { components } from "../schema.generated";
-import { ifMatchOf, outcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
+import { ifMatchOf, oneInFlight, outcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
 import type { ChangeRequest, Outcome, Plan, Result } from "../hooks";
 import type { Api } from "../client";
 
@@ -238,23 +238,51 @@ export function useDismiss(): Outcome<Recommendation> & { dismiss: (d: Dismissal
 export interface RerenderStart { tier: string; environments: string[] }
 
 /**
- * POST /api/v1/operations with the tiers-rerender template (#26): the run opens one ordinary request for each outdated namespace.
- * It takes an Idempotency-Key (routers/operations.py, start_key) and has no dry run: a start is not a plan of a request.
+ * The Idempotency-Key of each start that has no final answer yet, by its body (#992). It outlives the confirmation that sent
+ * it: a start whose answer was lost (no answer, a cut answer, a 5xx) may have started the run, so the same start sent again,
+ * from the same confirmation or from one opened again, carries the same key, and the API answers it with that run
+ * (routers/operations.py, start: "Of two starts with one key ... the second ... finds the first one's run"). A final answer, a
+ * 202 or a refusal, ends it; the next start of the same body is a new run with a new key.
  */
-export function useStartRerender(): Outcome<Operation> & { start: (s: RerenderStart, key: string) => Promise<Operation>; reset: () => void } {
+const pendingStarts = new Map<string, string>();
+const startKeyOf = (fingerprint: string): string => {
+  const held = pendingStarts.get(fingerprint);
+  if (held) return held;
+  const key = crypto.randomUUID();
+  pendingStarts.set(fingerprint, key);
+  return key;
+};
+
+/**
+ * POST /api/v1/operations with the tiers-rerender template (#26): the run opens one ordinary request for each outdated namespace.
+ * It takes an Idempotency-Key (routers/operations.py, start_key), kept until the start has a final answer (#992), and has no
+ * dry run: a start is not a plan of a request. One call in flight for each start, across the confirmations that send it.
+ */
+export function useStartRerender(): Outcome<Operation> & { start: (s: RerenderStart) => Promise<Operation>; reset: () => void } {
   const api = useApi();
   const client = useQueryClient();
   const mutation = useMutation({
-    mutationFn: async ({ s, key }: { s: RerenderStart; key: string }) => {
-      const { data, error, response } = await api.POST("/api/v1/operations", {
-        params: { header: { "Idempotency-Key": key } }, body: { template: "tiers-rerender", parameters: { tier: s.tier, environments: s.environments } } });
-      if (!data) throw problemOf(response, error);
-      return data;
+    mutationFn: async (s: RerenderStart) => {
+      const body = { template: "tiers-rerender", parameters: { tier: s.tier, environments: s.environments } };
+      const fingerprint = JSON.stringify(body);
+      const key = startKeyOf(fingerprint);
+      return oneInFlight(`operations ${key}`, async () => {
+        let answered: Response | undefined;
+        try {
+          const { data, error, response } = await api.POST("/api/v1/operations", { params: { header: { "Idempotency-Key": key } }, body });
+          answered = response;
+          if (!data) throw problemOf(response, error);
+          return data;
+        } finally {
+          // A 2xx or a 4xx is the API's final answer; no answer or a 5xx leaves the key for the same start sent again.
+          if (answered && answered.status < 500) pendingStarts.delete(fingerprint);
+        }
+      });
     },
-    onSuccess: (_, { s }) => void client.invalidateQueries({ queryKey: ["tier-namespaces", s.tier], refetchType: "none" })
+    onSuccess: (_, s) => void client.invalidateQueries({ queryKey: ["tier-namespaces", s.tier], refetchType: "none" })
   });
   const send = useOneAtATime(mutation.mutateAsync);
-  return { ...outcomeOf(mutation), start: (s, key) => send({ s, key }), reset: mutation.reset };
+  return { ...outcomeOf(mutation), start: send, reset: mutation.reset };
 }
 
 /** POST /api/v1/clusters/{id}/analysis/sweeps:run (#27): queues the cluster's usage sweep now. No dry run, no Idempotency-Key. */

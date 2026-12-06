@@ -1,0 +1,12 @@
+ok   QR a new key for each send - killed: AssertionError [ERR_ASSERTION]: the same write keeps its key + actual - expected
+ok   QR #992 a start sent again gets a new key - killed: AssertionError [ERR_ASSERTION]: the start sent again keeps its key + actual - expected
+ok   QR #992 the key ends with no final answer - killed: AssertionError [ERR_ASSERTION]: the start sent again keeps its key + actual - expected
+ok   QR F1 a 412 at the send keeps its refusal on screen - killed: AssertionError [ERR_ASSERTION]: the plan made on the new etag is shown + actual - expected
+ok   QR F3 a cluster chip moves the focus - killed: AssertionError [ERR_ASSERTION]: the chip that was pressed keeps the focus + actual - expected
+ok   QR F4 a tier chip keeps the confirmation - killed: AssertionError [ERR_ASSERTION]: and no confirmation left open from small 
+FAIL QR F5 a missing permission reads as a 404 - SURVIVED
+ok   QR a 412 is not planned again - killed: Timeout 8000ms exceeded.
+8 mutants, 7 killed, 1 survived, 0 unverified. The source is restored and the portal is built again.
+exit 1
+ok   QR F5 a missing permission reads as a 404 - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: + actual - expected
+1 mutants, 1 killed, 0 survived, 0 unverified. The source is restored and the portal is built again.

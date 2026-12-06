@@ -966,6 +966,39 @@ try {
     await context.close();
   });
 
+  await check("R1-K #992 a Re-render whose answer was lost: closed and opened again, the same start keeps its Idempotency-Key, and exactly one operation results", async () => {
+    const { context, page, errors } = await fresh({ user: "operator" });
+    await quotas(page);
+    const c = card(page, "tier-card");
+    await c.getByRole("group", { name: "Catalog tier" }).getByRole("button", { name: /^small/ }).click();
+    await c.getByRole("button", { name: "Re-render 2 outdated" }).click();
+    // The API starts the run, and its answer is cut on the way back.
+    api.state.cut.add("POST /api/v1/operations");
+    await page.locator("#tr-run-panel").getByRole("button", { name: "Start the operation" }).click();
+    await page.locator("#tr-run-panel .pf-v6-c-alert__title", { hasText: /Not sent$/ }).waitFor();
+    assert.equal(api.state.round.operations.size, 1, "the API started it");
+    api.state.cut.clear();
+    // The person closes the confirmation, opens it again and starts again.
+    await page.locator("#tr-run-panel").getByRole("button", { name: "Not now" }).click();
+    await c.getByRole("button", { name: "Re-render 2 outdated" }).click();
+    await page.locator("#tr-run-panel").getByRole("button", { name: "Start the operation" }).click();
+    await page.locator("#tr-run-panel").getByText(/202 Accepted · op-\d{8}-[0-9a-f]{8} · Running$/).waitFor();
+    const posts = seen((x) => x.method === "POST" && x.path === "/api/v1/operations");
+    assert.equal(posts.length, 2);
+    assert.match(posts[0].key, UUID);
+    assert.equal(posts[1].key, posts[0].key, "the start sent again keeps its key");
+    assert.equal(api.state.round.operations.size, 1, "exactly one operation: the API answered the second start with the first one's run");
+    // A final answer ends the key: the next start is a new run.
+    await page.locator("#tr-run-panel").getByRole("button", { name: "Close" }).click();
+    await c.getByRole("button", { name: "Re-render 2 outdated" }).click();
+    await page.locator("#tr-run-panel").getByRole("button", { name: "Start the operation" }).click();
+    await page.locator("#tr-run-panel").getByText(/202 Accepted · op-/).waitFor();
+    const third = seen((x) => x.method === "POST" && x.path === "/api/v1/operations").at(-1);
+    assert.notEqual(third.key, posts[0].key, "after the 202 a new start gets a new key");
+    assert.deepEqual(errors.filter((e) => !/net::ERR_(CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING|EMPTY_RESPONSE|CONNECTION_RESET)/.test(e)), []);
+    await context.close();
+  });
+
   await check("R1-R a 428 of the dry run is read as a 412 is: the namespace is read again and the same write is planned on the etag that was read", async () => {
     const { context, page, errors } = await fresh();
     expectedStatus = [428];

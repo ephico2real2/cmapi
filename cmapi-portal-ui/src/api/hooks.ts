@@ -1167,4 +1167,4 @@ export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target
 }
 
 // The helpers of this module that the hook modules of each portal group (src/api/hooks/*.ts) build on.
-export { ifMatchOf, outcomeOf, resultOf, useApi, useOneAtATime };
+export { ifMatchOf, oneInFlight, outcomeOf, resultOf, useApi, useOneAtATime };

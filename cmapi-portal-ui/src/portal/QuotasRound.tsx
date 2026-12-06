@@ -25,7 +25,7 @@ import type { Choice } from "../components/ui";
 import { deniedCode, grantsIn } from "./access";
 import { dayName, fmt, GIB, isoDay, policyOf, quantityOf } from "./format";
 import type { PortalConfig } from "./config";
-import { check, DirectRound, J, PlannedRound, useKeyOf, useOpened } from "./rounds";
+import { check, DirectRound, J, PlannedRound, useOpened } from "./rounds";
 import type { FieldProblem, FieldSpec, RoundText } from "./rounds";
 
 const P = {
@@ -496,7 +496,6 @@ export function TierCatalog({ config }: { config: PortalConfig }) {
 
 function RerenderRound({ tier, outdated, environments, close }: { tier: string; outdated: number; environments: string[]; close: () => void }) {
   const start = useStartRerender();
-  const keyOf = useKeyOf();
   const body = { template: "tiers-rerender", parameters: { tier, environments } };
   const text: RoundText = {
     prefix: "tr-run", confirmLabel: "Start the operation", keepLabel: "Not now",
@@ -506,7 +505,7 @@ function RerenderRound({ tier, outdated, environments, close }: { tier: string; 
   };
   return (
     <DirectRound text={text} specs={[]} initial={{}} todo={() => []} outcome={start} close={close}
-      send={() => { start.start({ tier, environments }, keyOf(JSON.stringify(body))).catch(() => undefined); }}
+      send={() => { start.start({ tier, environments }).catch(() => undefined); }}
       doneOf={(op) => ({ title: `202 Accepted · ${op.operationId} · ${op.phase}`, text: "Its progress is on the Admin tab, under Operations.",
         body: `HTTP 202 · application/json (excerpt)\n${J({ operationId: op.operationId, template: op.template, phase: op.phase, engine: op.engine, parameters: op.parameters })}` })}
       refusedOf={(_, detail) => `${detail} Nothing was started.`}
