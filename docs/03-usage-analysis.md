@@ -225,7 +225,7 @@ All reads are filtered to the caller's scope bindings, like every other read.
 | --- | --- | --- |
 | GET /api/v1/clusters/{id}/namespaces/{ns}/analysis | Verdicts with evidence, the latest recommendation, the top workloads; ?live=true re-reads the namespace from Thanos | capacity:read on that namespace |
 | GET /api/v1/clusters/{id}/namespaces/{ns}/usage?window=14d | Live usage, requests, limits and coverage | capacity:read on that namespace |
-| GET /api/v1/clusters/{id}/analysis/namespaces?verdict=&kind=&team= | That cluster's namespaces matching the filters, worst first, within the caller's namespace patterns | capacity:read on that cluster |
+| GET /api/v1/clusters/{id}/analysis/namespaces?verdict=&kind=&team= | That cluster's namespaces matching the filters, worst first, within the caller's namespace patterns, and `counts`: the namespaces of each kind over the other filters, so `kind` narrows the rows and not the counts (#971) | capacity:read on that cluster |
 | GET /api/v1/analysis/summary?groupBy=environment\|region\|zone\|cluster\|team\|label:\<key>&clusterSelector= | Rollups across the clusters in the caller's scope | capacity:read |
 | GET /api/v1/analysis/apps/{app} | One app across rnd, qa, uat and prod, within scope | capacity:read |
 | GET /api/v1/clusters/{id}/analysis/recommendations?state=open | Open recommendations with freed capacity | capacity:read on that cluster |

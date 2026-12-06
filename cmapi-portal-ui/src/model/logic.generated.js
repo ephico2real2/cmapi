@@ -983,7 +983,7 @@ var PEOPLE = {
   ola: { id: "ola", name: "ola", initial: "O", label: "ola", sub: "requester · approver", roles: ["cmapi-approver", "cmapi-requester"], groups: { nonprod: ["platform-leads"], staging: [], prod: ["prod-approvers"] } },
   ops: { id: "ops", name: "platform-operator", initial: "P", label: "platform-operator", sub: "operator · approver", roles: ["cmapi-approver", "cmapi-operator"], groups: { nonprod: ["platform-leads"], staging: ["platform-leads"], prod: ["platform-leads"] } },
   vic: { id: "vic", name: "vic", initial: "V", label: "vic", sub: "viewer, in the approving groups", roles: ["cmapi-viewer"], groups: { nonprod: ["platform-leads"], staging: ["qa-leads"], prod: ["prod-approvers"] } },
-  ada: { id: "ada", name: "ada", initial: "A", label: "ada", sub: "admin (proposed: Admin tab)", roles: ["cmapi-admin"], groups: { nonprod: [], staging: [], prod: [] } }
+  ada: { id: "ada", name: "ada", initial: "A", label: "ada", sub: "admin", roles: ["cmapi-admin"], groups: { nonprod: [], staging: [], prod: [] } }
 };
 function can(p, perm) { return p.roles.some(function (r) { return (ROLE_PERMS[r] || []).indexOf(perm) >= 0; }); }
 function forbidden(p, perm) { return "403 forbidden: \"Missing permission " + perm + ": no role in your token grants it (roles: ['" + p.roles.join("', '") + "'])\""; }
@@ -3115,8 +3115,7 @@ export class Component extends DCLogic {
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
     var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; });
-    // The tabs of the round of 2026-12-03, after the first nine: Clusters and Access (#15, built), and Admin (#26, proposed and
-    // marked so the parity checks leave it out).
+    // The tabs of the round of 2026-12-03, after the first nine: Clusters and Access (#15) and Admin (#26), all built.
     var newTab = function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; };
     var tabs15 = [["clusters", "Clusters"], ["access", "Access"]].map(newTab), tabs26 = [["admin", "Admin"]].map(newTab);
     var person = PEOPLE[st.who] || PEOPLE.ola;

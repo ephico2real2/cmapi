@@ -30,10 +30,8 @@ class InMemoryDirectory:
     def __init__(self, people: list[Person]):
         self.people = {p.username: p for p in people}
         self.down = False
-        self.calls = 0
 
     def _check(self) -> None:
-        self.calls += 1
         if self.down:
             raise DirectoryUnavailable("directory down")
 

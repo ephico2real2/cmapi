@@ -163,7 +163,7 @@ class ApprovalNotificationRow(Base):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     request_id: Mapped[str] = mapped_column(String(40), ForeignKey("change_requests.request_id"), nullable=False)
     channel: Mapped[str] = mapped_column(String(40), nullable=False)
-    kind: Mapped[str] = mapped_column(String(20), nullable=False)       # pending | decision
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)       # pending | approved | rejected | timeout
     recipients: Mapped[list[str]] = mapped_column(JSONB, nullable=False)
     link_id: Mapped[str | None] = mapped_column(String(64))
     used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

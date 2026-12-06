@@ -93,6 +93,7 @@ export type Outcome<T> =
 const ApiContext = createContext<Api | null>(null);
 export const ApiProvider = ApiContext.Provider;
 
+// useApi, resultOf, outcomeOf and useOneAtATime are shared with the hook modules of src/api/hooks/ (admin.ts, #26).
 export function useApi(): Api {
   const api = useContext(ApiContext);
   if (!api) throw new Error("No API client: the component is outside ApiProvider.");
@@ -110,7 +111,7 @@ export function resultOf<T>(query: { data: T | undefined; error: unknown; isPlac
   return { state: "ok", data: query.data, refreshing: query.isPlaceholderData };
 }
 
-function outcomeOf<T>(run: { isPending: boolean; isIdle: boolean; error: unknown; data: T | undefined }): Outcome<T> {
+export function outcomeOf<T>(run: { isPending: boolean; isIdle: boolean; error: unknown; data: T | undefined }): Outcome<T> {
   const { error } = run;
   if (error instanceof ApiProblem) {
     // A 5xx says that the API could not answer, not that it refused: the person may send the same call again.
@@ -858,10 +859,11 @@ export function useIssueToken(): Outcome<ServiceAccountToken> & {
 }
 
 /** GET /api/v1/tiers with no environment: the catalog of each environment that the instance serves. */
-export function useCatalog(): Result<TierCatalog> & { reload: () => void } {
+export function useCatalog(enabled = true): Result<TierCatalog> & { reload: () => void } {
   const api = useApi();
   const query = useQuery({
     queryKey: ["tiers", ""],
+    enabled,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.GET("/api/v1/tiers", { signal });
       if (!data) throw problemOf(response, error);

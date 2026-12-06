@@ -392,7 +392,7 @@ test("#150 delete namespace: offered to a requester, not to a viewer, not on a p
   assert.match(view("prod", "ola", "OCP_GF1/payments-prod")[1].offText, /409 change-pending: "req-20261103-9c02 holds payments-prod"/);
 });
 
-// PR #936 review: the proposed screens against the service's own files.
+// PR #936 review: the screens of 2026-12-03 (Admin, built for #26; Clusters and Access, proposed for #15) against the service's own files.
 const service = join(repoRoot, "cmapi", "src", "cmapi");
 const contract = JSON.parse(readFileSync(join(repoRoot, "cmapi", "contract", "openapi.json"), "utf8"));
 const deref = (schema) => { let s = schema; while (s && s.$ref) s = contract.components.schemas[s.$ref.split("/").pop()]; return s; };

@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
 import { chromium } from "playwright";
 import { distPage, serve, TABS } from "../../tests/portal/views.mjs";
+import { walkAdmin } from "./parity-admin.mjs";
 import { compareState } from "./parity-read.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -57,9 +58,11 @@ const typeInto = (selector, text) => both(async (page) => {
   await page.keyboard.type(text);
 });
 
+// The tabs of the mockup that the page builds: TABS, and Clusters, Access and Admin of the round of 2026-12-03 (#15, #26).
+const BUILT_TABS = [...Object.values(TABS), "Clusters", "Access", "Admin"];
 for (const name of ["nonprod", "staging", "prod"]) {
   await instance(name);
-  for (const label of Object.values(TABS)) {
+  for (const label of BUILT_TABS) {
     await tab(label);
     await compare(`${name} ${label}`);
   }
@@ -395,6 +398,8 @@ await compare("access unreachable");
 await who("platform-operator");
 await compare("access as the operator");
 await who("ola");
+// #26, #27: the Admin tab, the KPIs tab's Reports card and the Policies tab's bundle card.
+await walkAdmin({ both, press, tab, instance, who, compare, mock, real });
 
 // Each failure here is one string the mockup shows that the page does not.
 const failing = results.filter((r) => r.missing.length);
@@ -411,7 +416,7 @@ for (const s of invented.slice(0, 40)) console.log(`  added: ${s.slice(0, 140)}`
 
 const page = real.page;
 const findings = [];
-const tabs = [...Object.values(TABS), "Clusters", "Access"];
+const tabs = BUILT_TABS;
 for (const width of [1440, 820, 390]) {
   await page.setViewportSize({ width, height: 1000 });
   for (const label of tabs) {

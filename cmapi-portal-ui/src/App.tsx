@@ -4,6 +4,7 @@ import { usePortal } from "./model/usePortal";
 import type { ComponentType } from "react";
 import type { TabProps } from "./model/types";
 import { Access } from "./tabs/Access";
+import { Admin } from "./tabs/Admin";
 import { Approvals } from "./tabs/Approvals";
 import { Capacity } from "./tabs/Capacity";
 import { Clusters } from "./tabs/Clusters";
@@ -17,7 +18,7 @@ import { Workflow } from "./tabs/Workflow";
 
 const PANELS = [Workflow, NewNamespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity, Kpis];
 // The tabs of later mockup rounds, after the first nine: each list of the model's tabs with its panels, in the mockup's order.
-const LATER: [string, ComponentType<TabProps>[]][] = [["tabs15", [Clusters, Access]]];
+const LATER: [string, ComponentType<TabProps>[]][] = [["tabs15", [Clusters, Access]], ["tabs26", [Admin]]];
 
 export function App() {
   const { v, session } = usePortal();

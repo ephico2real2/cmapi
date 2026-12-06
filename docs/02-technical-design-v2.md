@@ -2525,6 +2525,31 @@ that another manager co-owns. The design, with its primary sources: `docs/review
 validate (`docs/reviews/2026-11-27-issue-751/should-cmapi-apply-directly.md`). The default stays `argocd`, so a file that
 names no mode keeps its behaviour.
 
+**Who writes in apply mode: the hub's own identity writes the hub alone (#983).** The worker writes a cluster with that
+cluster's deliverer Secret, mounted at `/etc/cmapi/deliverer/<clusterId>` (`token`, `apiUrl`, `ca.crt`), or, with none, with
+its own ServiceAccount (`_deliverer`, `jobs/watch_sync.py`). The chart mounts no deliverer Secret. The worker's own identity
+reaches only the cluster its pod runs on, the hub: "pods may reference `kubernetes.default.svc` as a DNS name for the local
+API server" (Kubernetes, [Accessing the Kubernetes API from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/),
+fetched 2026-12-05). So it writes a cluster only when that cluster's own reader reads the hub's `kube-system` namespace uid
+(`_hub_deliverer`), the cluster id that KEP-2149 recommends: "A recommended option that meets these broad restrictions is a
+cluster's kube-system.uuid" ([KEP-2149, ClusterId](https://github.com/kubernetes/enhancements/tree/master/keps/sig-multicluster/2149-clusterid),
+fetched 2026-12-05). No other cluster holds that uid ("Kubernetes UIDs are universally unique identifiers (also known as
+UUIDs)", [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids), fetched
+2026-12-05), and it lasts as long as the cluster, whose admission "prevents deletion of three system reserved namespaces
+`default`, `kube-system`, `kube-public`" ([NamespaceLifecycle](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/#namespacelifecycle),
+fetched 2026-12-05). Another cluster with no Secret is refused as a cluster with no deliverer credential, before any write,
+at each place the worker writes, after the worker's five attempts: the apply before the merge (`jobs/apply.py`) ends the
+request `failed` and closes its PR; watch_sync's apply after a merge, and a delete's prune, end it `sync_failed`, and the
+prune deletes nothing. A cluster whose reader is not connected, or does not answer, is a wait (`ClusterUnreachable`), never a
+write. The uid is an identifier, not a secret: it shows which cluster the reader's verified connection reaches, and trusts
+that cluster's API server to answer truly. So a reader in the `insecure` mode (`insecure: "true"`, "TLS: one mode per
+cluster"), which authenticates no server, is refused before any read and before a hub client is built, the hub itself
+included (`KubeClient.verified`), as the issuer's TokenRequest refuses it. A delete's prune
+also reads the namespace with the identity that deletes it, and deletes only one cmapi manages: the reader's answer may
+be older than an import re-pointed since. Both uids are read on each delivery and never cached, because an
+import Secret can point the same cluster id at another cluster. Before #983, every cluster in apply mode with no Secret was
+written on the hub: a second cluster's create landed there, and its delete removed the hub's namespace of the same name.
+
 **What apply mode writes and prunes (#756, #924).** A folder is whatever Git holds, and the renderer keeps some files as Git
 holds them (each ResourceQuota and LimitRange that is not cmapi's own, `serviceaccounts.yaml`, `rolebindings.yaml`) and
 drops each file it does not write. So before the first write the worker checks every document the plan writes and every

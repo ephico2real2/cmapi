@@ -17,6 +17,7 @@ import type { ReturnState } from "./auth";
 import { ConfigError, loadConfig } from "./config";
 import type { PortalConfig } from "./config";
 import { AccessTab } from "./AccessTab";
+import { AdminTab } from "./AdminTab";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { CapacityTab } from "./CapacityTab";
 import { ClustersTab } from "./ClustersTab";
@@ -54,7 +55,9 @@ const TABS: TabDef[] = [
   { id: "capacity", label: "Capacity", needs: PERMISSION["GET /api/v1/capacity"], panel: CapacityTab },
   { id: "kpis", label: "KPIs", needs: PERMISSION["GET /api/v1/admin/kpi"], panel: KpisTab },
   { id: "clusters", label: "Clusters", needs: PERMISSION["GET /api/v1/clusters"], panel: ClustersTab },
-  { id: "access", label: "Access", needs: PERMISSION["GET /api/v1/clusters/{cluster_id}/users"], panel: AccessTab }
+  { id: "access", label: "Access", needs: PERMISSION["GET /api/v1/clusters/{cluster_id}/users"], panel: AccessTab },
+  // The owner's decision 24, answer 4: the Admin tab shows to everyone with clusters:read; each card and action has its own (#26).
+  { id: "admin", label: "Admin", needs: PERMISSION["GET /api/v1/admin/plugins"], panel: AdminTab }
 ];
 
 const Waiting = ({ children }: { children: string }) => <Bullseye><span role="status">{children}</span></Bullseye>;
