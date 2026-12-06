@@ -668,7 +668,8 @@ await check("CL-T the tabs show to the holders of their first call's permission 
   const v = await fresh({ user: "viewer" });
   await open(v.page, "#workflow");
   const all = await v.page.getByRole("tab").allInnerTexts();
-  assert.deepEqual(all.slice(-2), ["Clusters", "Access"], "after KPIs, in the mockup's order");
+  // The round of 2026-12-03 comes last, in the mockup's order: Clusters and Access (#15), then Admin (#26).
+  assert.deepEqual(all.slice(-3), ["Clusters", "Access", "Admin"], "after KPIs, in the mockup's order");
   await done(v);
 });
 
