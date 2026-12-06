@@ -467,6 +467,13 @@ const MUTANTS = [
   ["#986 a binding gets a Findings column again", "src/portal/AccessTab.tsx", `["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"]`, `["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by", "Findings"]`, "portal-clusters", "AC-L"],
   ["#986 a privileged SCC is marked", "src/portal/AccessTab.tsx", `x.allowPrivilegedContainer ? "yes" : "no"`, `x.allowPrivilegedContainer ? { t: "yes", pill: true, tone: "bad" } : "no"`, "portal-clusters", "AC-L"],
   ["2.5.3 Open in Quotas is named with the namespace first", "src/portal/ClustersTab.tsx", "aria: `Open in Quotas: ${x.name}`", "aria: `Open ${x.name} in Quotas`", "portal-clusters", "CL-LN"],
+  // Review of PR #981 (reviewer 1): each survived the pull request's 20 checks; R1F-1 to R1F-3 see them.
+  ["#986 a grant cmapi did not make is marked in a subject's grants", "src/portal/AccessTab.tsx", `g.via ?? "—", g.managedBy ?? "not cmapi"]) }));`, `g.via ?? "—", g.managedBy ?? { t: "not cmapi", pill: true, tone: "warn" }]) }));`, "portal-clusters", "R1F-1"],
+  ["#986 a privileged SCC is marked in a subject's grants", "src/portal/AccessTab.tsx", `cells([g.kind, g.name, g.namespace ?? "cluster-wide",`, `cells([g.kind, g.name === "privileged" ? { t: g.name, pill: true, tone: "bad" } : g.name, g.namespace ?? "cluster-wide",`, "portal-clusters", "R1F-1"],
+  ["#15 the Access lists are asked whatever the environment", "src/portal/AccessTab.tsx", `const allowed = !!c && grantsIn(me.access, "objects:read", c.environment);`, `const allowed = !!c;`, "portal-clusters", "R1F-2"],
+  ["#15 Sending… is in no live region", "src/components/clusters/parts.tsx", `<span role="status" className="cp-live">{panel.asking ? panel.busy : null}</span>`, `<span className="cp-live">{panel.asking ? panel.busy : null}</span>`, "portal-clusters", "R1F-3"],
+  ["#15 a cluster that does not answer is not an alert", "src/components/clusters/AccessView.tsx", `{ac.down && <div role="alert"><Callout`, `{ac.down && <div><Callout`, "portal-clusters", "R1F-3"],
+  ["#15 Close of a person's grants gives the focus to the list's row", "src/portal/AccessTab.tsx", `showGrants("User", dsel, "person");`, `showGrants("User", dsel, "row");`, "portal-clusters", "R1F-4"],
 ];
 
 const SUITE_TIMEOUT_MS = 240_000;

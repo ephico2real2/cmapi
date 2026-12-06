@@ -67,14 +67,16 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
   }, [typed]);
   const page = useAccessList(id, view, q, cursor, allowed);
 
-  const [sel, setSel] = useState<{ kind: SubjectKind; name: string } | null>(null);
+  // `from`: the control that opened the grants, a row's Show grants or Find a person's "Show <name>'s grants". Close gives it the
+  // focus back (WCAG 2.2, 2.4.3; WAI-ARIA APG, Dialog pattern: "focus returns to the element that invoked the dialog").
+  const [sel, setSel] = useState<{ kind: SubjectKind; name: string; from: "row" | "person" } | null>(null);
   const [grantCursor, setGrantCursor] = useState<string | null>(null);
   const subject = useSubject(id, sel?.kind ?? "User", sel?.name ?? "", allowed && !!sel);
   const grants = useSubjectGrants(id, sel?.kind ?? "User", sel?.name ?? "", grantCursor, allowed && !!sel);
   const selRef = useRef<HTMLDivElement>(null);
-  const showGrants = (kind: SubjectKind, name: string) => {
+  const showGrants = (kind: SubjectKind, name: string, from: "row" | "person") => {
     setGrantCursor(null);
-    focusAfter(() => setSel({ kind, name }), "ac-sel");
+    focusAfter(() => setSel({ kind, name, from }), "ac-sel");
   };
 
   const [dirTyped, setDirTyped] = useState("");
@@ -103,7 +105,7 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
   // ---------- the list
   const unreachable = page.state === "error" && page.code === "cluster-unreachable";
   const data: AccessPage | null = page.state === "ok" && page.data.kind === view ? page.data : null;
-  const showGrantsCell = (kind: SubjectKind, name: string) => ({ t: "Show grants", btn: true, aria: `Show grants: ${kind.toLowerCase()} ${name}`, pick: () => showGrants(kind, name) });
+  const showGrantsCell = (kind: SubjectKind, name: string) => ({ t: "Show grants", btn: true, aria: `Show grants: ${kind.toLowerCase()} ${name}`, pick: () => showGrants(kind, name, "row") });
   const table = ((): { cols: string[]; rows: RowView[] } => {
     if (!data) return { cols: [], rows: [] };
     switch (data.kind) {
@@ -157,8 +159,11 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
     selCall: sel ? `GET /api/v1/clusters/${id}/${sel.kind === "User" ? "users" : "groups"}/${sel.name} · …/bindings` : "",
     selInfo, grants: grantRows, noGrants: !!grantList && !grantRows.length,
     clearSel: () => {
-      const name = sel ? `Show grants: ${sel.kind.toLowerCase()} ${sel.name}` : "";
-      focusBack(() => setSel(null), () => document.querySelector<HTMLElement>(`#ac-list button[aria-label="${CSS.escape(name)}"]`), "ac-list");
+      if (!sel) return;
+      const row = () => document.querySelector<HTMLElement>(`#ac-list button[aria-label="${CSS.escape(`Show grants: ${sel.kind.toLowerCase()} ${sel.name}`)}"]`);
+      const person = () => [...document.querySelectorAll<HTMLElement>("button")].find((b) => b.textContent?.trim() === `Show ${sel.name}'s grants on ${id}`);
+      // The opener, else the subject's row, else the list: "focus is set on another element that provides logical work flow".
+      focusBack(() => setSel(null), () => (sel.from === "person" ? person() ?? row() : row()), "ac-list");
     },
     dir: {
       q: dirTyped, onType: (e) => { setDirTyped(e.target.value); setDsel(""); },
@@ -167,7 +172,7 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
       none: dq.length >= 2 && !dsel && found.state === "ok" && !people.length,
       has: !!p, rows: p ? [{ k: "Name", v: p.name }, { k: "Email", v: p.email ?? "—" }, { k: "Employee ID", v: "employeeId" in p ? p.employeeId ?? "—" : "shown to an operator only" }] : [],
       isUser, notUser: !!p && !isUser && allowed, notUserText: userText,
-      grants: () => { if (view !== "users") pickView("users"); showGrants("User", dsel); }, grantsLabel: `Show ${dsel}'s grants on ${id}`
+      grants: () => { if (view !== "users") pickView("users"); showGrants("User", dsel, "person"); }, grantsLabel: `Show ${dsel}'s grants on ${id}`
     }
   };
 

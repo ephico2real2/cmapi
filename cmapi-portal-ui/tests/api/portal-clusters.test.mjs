@@ -536,6 +536,79 @@ await check("R981-3 a write in flight: Not now and another cluster wait for its 
   await done(s);
 });
 
+await check("R1F-1 a subject's grants carry no mark: who made each grant, and each SCC, is plain text (decision 29, #986)", async () => {
+  const s = await fresh();
+  await open(s.page, "#access");
+  const p = panel(s.page);
+  await p.getByRole("button", { name: "Show grants: user pdoe", exact: true }).click();
+  await p.getByText("User pdoe on CRC").waitFor();
+  await s.page.locator('table[aria-label="Grants"] tbody tr').first().waitFor();
+  assert.equal((await rowsOf(s.page, "Grants")).some((r) => r.at(-1) === "not cmapi"), true, "a grant that cmapi did not make is listed");
+  assert.equal(await s.page.locator("#ac-sel .pf-v6-c-label").count(), 0, "no pill on a grant, cmapi's or not");
+  assert.equal(await s.page.locator("#ac-sel .pf-v6-c-alert").count(), 0, "and no finding beside them");
+  await done(s);
+});
+
+await check("R1F-2 the Access tab outside the person's environments: the lists, a subject and a person's User ask nothing of that cluster", async () => {
+  // An operator limited to rnd, on CRC (dev): objects:read is not theirs there (403 environment-forbidden), so nothing is asked.
+  const s = await fresh({ user: "rndOperator" });
+  await open(s.page, "#access?cluster=CRC&view=clusterrolebindings");
+  const p = panel(s.page);
+  await p.getByText("Not shown: objects:read is not granted").waitFor();
+  await p.getByText("The lists of CRC need objects:read in dev.").waitFor();
+  await s.page.locator("#ac-dir").fill("pd");
+  await p.getByRole("list", { name: "People found" }).getByRole("button", { name: "pdoe" }).click();
+  await p.getByText("pdoe@ephico2real.com").waitFor();
+  await s.page.waitForTimeout(500);
+  assert.deepEqual(api.state.seen.filter((c) => c.path.startsWith("/api/v1/clusters/CRC/")).map((c) => c.path), [], "no read of a cluster that is not theirs to read");
+  assert.equal(await s.page.locator('table[aria-label="Access objects"]').count(), 0);
+  assert.equal(await p.getByRole("button", { name: /^Show pdoe's grants/ }).count(), 0);
+  // Their own environment's cluster is read as usual.
+  await p.getByRole("group", { name: "Cluster" }).getByRole("button", { name: "OCP_RND" }).click();
+  await p.getByText("Not shown: objects:read is not granted").waitFor({ state: "detached" });
+  await s.page.locator('table[aria-label="Access objects"]').waitFor();
+  assert.equal(seen("/api/v1/clusters/OCP_RND/clusterrolebindings").length >= 1, true);
+  await done(s);
+});
+
+await check("R1F-3 live regions: Sending… is said in a status region, and a cluster that does not answer in an alert (WCAG 4.1.3)", async () => {
+  const s = await fresh();
+  await open(s.page, "#clusters");
+  const p = panel(s.page);
+  let release;
+  api.state.hold = { match: (c) => c.method === "POST" && c.path === "/api/v1/clusters/CRC:probe", until: new Promise((resolve) => { release = resolve; }) };
+  await p.getByRole("button", { name: "Probe now" }).click();
+  assert.equal(await s.page.locator("#cl-probe [role=status]").count(), 2, "both regions are in the panel before they have anything to say (ARIA22)");
+  await p.getByRole("button", { name: "Probe", exact: true }).click();
+  await s.page.locator("#cl-probe [role=status]", { hasText: "Sending…" }).first().waitFor();
+  release();
+  api.state.hold = null;
+  await s.page.locator("#cl-probe [role=status]", { hasText: "200 OK · CRC · connected" }).waitFor();
+  await open(s.page, "#access?cluster=OCP_DOWN");
+  await s.page.locator("#ac-list [role=alert]", { hasText: "The cluster did not answer" }).waitFor();
+  await done(s);
+});
+
+// Review of PR #981 (reviewer 1, Low): WCAG 2.2, 2.4.3 Focus Order, and the WAI-ARIA APG Dialog pattern: "When a dialog closes,
+// focus returns to the element that invoked the dialog". Grants opened from Find a person used to give it to the list's row.
+await check("R1F-4 Close of the grants that Show <name>'s grants opened gives the focus back to that button, and a row's to its row", async () => {
+  const s = await fresh();
+  await open(s.page, "#access");
+  const p = panel(s.page);
+  await s.page.locator("#ac-dir").fill("pd");
+  await p.getByRole("list", { name: "People found" }).getByRole("button", { name: "pdoe" }).click();
+  await p.getByRole("button", { name: "Show pdoe's grants on CRC" }).click();
+  await p.getByText("User pdoe on CRC").waitFor();
+  assert.equal(await focused(s.page), "ac-sel", "the grants take the focus");
+  await p.getByRole("button", { name: "Close" }).click();
+  assert.equal(await focused(s.page), "Show pdoe's grants on CRC", "Close gives the focus back to the button that opened the grants");
+  await p.getByRole("button", { name: "Show grants: user pdoe", exact: true }).click();
+  await p.getByText("User pdoe on CRC").waitFor();
+  await p.getByRole("button", { name: "Close" }).click();
+  assert.equal(await s.page.evaluate(() => document.activeElement?.getAttribute("aria-label")), "Show grants: user pdoe", "and a row's Show grants gets it back too");
+  await done(s);
+});
+
 await check("CL-X accessibility and layout: axe at 1440 and 390 px with a panel open, no sideways scroll at 390, 820 and 1440", async () => {
   /** One state of a tab: no sideways scroll and no placeholder at every width, axe at 1440 and 390, and its screenshots. */
   const inspect = async (s, width, name) => {
