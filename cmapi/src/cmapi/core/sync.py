@@ -251,9 +251,6 @@ class ApplyDelivery:
             self.client.delete(kind, namespace, name)
         return len(removed)
 
-    def delete_namespace(self, namespace: str) -> None:
-        self.client.delete("Namespace", None, namespace)
-
 
 def application_name(template: str, cluster_id: str, namespace: str) -> str:
     """The Application to read. Kubernetes refuses an upper-case object name (measured on 1.35.6) and a cluster id is
@@ -262,7 +259,7 @@ def application_name(template: str, cluster_id: str, namespace: str) -> str:
 
 
 class ArgoCdSignal:
-    """SyncSignal poll: the root Application's sync status and the prune-pending namespaces."""
+    """SyncSignal poll: the root Application's sync status and its resources."""
 
     def __init__(self, client: KubeClient, namespace: str, application: str):
         self.client, self.namespace, self.application = client, namespace, application
@@ -274,12 +271,10 @@ class ArgoCdSignal:
         st = app.get("status", {})
         sync = st.get("sync", {})
         op = st.get("operationState", {}) or {}
-        prune = frozenset(r["name"] for r in st.get("resources", []) if r.get("kind") == "Namespace"
-                          and r.get("requiresPruning"))
         revisions = frozenset(r for r in (sync.get("revisions") or [sync.get("revision")]) if r)
         return AppStatus(cluster_id=cluster_id, revision=sync.get("revision", ""),
                          sync=sync.get("status", "Unknown"), health=st.get("health", {}).get("status", "Unknown"),
-                         phase=op.get("phase"), prune_pending=prune, revisions=revisions,
+                         phase=op.get("phase"), revisions=revisions,
                          resources=tuple((r.get("kind", ""), r.get("namespace") or "", r.get("name", ""), r.get("status", "Unknown"))
                                          for r in st.get("resources", [])))
 

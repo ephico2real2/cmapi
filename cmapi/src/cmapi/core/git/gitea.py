@@ -443,15 +443,3 @@ class GiteaProvider(HostGitProvider):
 
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode()).decode()
-
-
-def _common_folder(files: Mapping[str, Any]) -> str:
-    paths = list(files)
-    if not paths:
-        return ""
-    parts = paths[0].split("/")[:-1]
-    for p in paths[1:]:
-        q = p.split("/")[:-1]
-        while parts and parts != q[:len(parts)]:
-            parts = parts[:-1]
-    return "/".join(parts)

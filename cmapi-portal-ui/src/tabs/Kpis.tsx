@@ -3,8 +3,7 @@ import { ReportsCard, rowsOfModel } from "../components/admin/AdminCards";
 import { Callout, DataTable, Head, KV, Meter, Panel, Pill, Small } from "../components/ui";
 import type { TabProps } from "../model/types";
 
-const Rule = ({ cls, children }: { cls?: string; children: React.ReactNode }) =>
-  children ? <Small>{children}</Small> : null;
+const Rule = ({ children }: { children: React.ReactNode }) => children ? <Small>{children}</Small> : null;
 
 export function Kpis({ v }: TabProps) {
   return (
@@ -20,7 +19,7 @@ export function Kpis({ v }: TabProps) {
             <Panel key={c.name} title={c.name} pill={<Pill tone={c.tone}>{c.badge}</Pill>}>
               <Small>{c.meta}</Small>
               {c.meters.map((m: any) => <Meter key={m.label} title={m.label} label={m.value} value={m.now} pct={m.pct} bar={m.bar} mark={m.mark} />)}
-              <Rule cls={c.ruleCls}>{c.rule}</Rule>
+              <Rule>{c.rule}</Rule>
             </Panel>
           ))}
         </Gallery>
@@ -31,7 +30,7 @@ export function Kpis({ v }: TabProps) {
           {v.db.meters.map((m: any) => <Meter key={m.label} title={m.label} label={m.value} value={m.now} pct={m.pct} bar={m.bar} mark={m.mark} />)}
         </Gallery>
         <KV rows={v.db.rows} />
-        <Rule cls={v.db.ruleCls}>{v.db.rule}</Rule>
+        <Rule>{v.db.rule}</Rule>
         <Small>Measured every 30 s by the worker that holds the discovery lock (pg_monitor role); volume fill from kubelet_volume_stats through the hub's Thanos. A value nothing reports reads unavailable, never 0.</Small>
       </Panel>
       <Gallery hasGutter minWidths={{ default: "240px" }}>

@@ -325,7 +325,6 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
     if origins:
         app.add_middleware(OriginVaryCORSMiddleware, allow_origins=origins, allow_methods=METHODS, allow_headers=REQUEST_HEADERS,
                            expose_headers=EXPOSED_HEADERS, allow_credentials=False, max_age=MAX_AGE)
-    app.state.cors_origins = origins
 
     def validation_failed(errors: list[dict[str, Any]]) -> Problem:
         return Problem(422, "validation-failed",

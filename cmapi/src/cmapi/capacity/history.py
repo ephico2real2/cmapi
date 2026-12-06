@@ -35,7 +35,6 @@ from typing import Any, Iterable, Mapping, Sequence
 from cmapi.capacity.snapshots import floor_to_interval
 
 RESOLUTIONS = {"interval": None, "1h": 3600, "1d": 86_400}
-FLEET_RESOLUTIONS = ("1h", "1d")
 # The longest span one call may ask for, per resolution: about 1,500 points of a 30-minute interval, and 13 months by day.
 MAX_SPAN = {"interval": timedelta(days=31), "1h": timedelta(days=93), "1d": timedelta(days=395)}
 GAUGES = ("capacity", "allocatable", "requested", "limits", "quotaCommitted", "usedAvg")
