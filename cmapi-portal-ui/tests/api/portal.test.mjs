@@ -446,18 +446,19 @@ try {
     // The stand-in's access token is an opaque string, so the browser cannot read a role from it.
     // Namespaces needs objects:read, the permission of its first call (GET .../namespaces): every role that reads objects (#484).
     // Admin is clusters:read, every role's but the approval relay's (the owner's decision 24, answer 4; #26).
-    const base = ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "Admin"];
+    const base = ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity"];
     const want = {
       viewer: base,
-      approver: ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Approvals", "Policies", "Capacity", "Admin"],
-      requester: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "Admin"],
+      approver: ["Workflow", "Namespaces", "Quotas", "Expiration", "Requests", "Approvals", "Policies", "Capacity"],
+      requester: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity"],
       // KPIs is operator and above: reports:read (docs/14).
-      operator: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "KPIs", "Admin"],
+      operator: ["Workflow", "New namespace", "Namespaces", "Quotas", "Expiration", "Requests", "Policies", "Capacity", "KPIs"],
       // requests:read and approvals:relay only (docs/14): no capacity:read, so no Capacity tab (#302).
       relay: ["Workflow", "Requests"]
     };
-    // Clusters (clusters:read) and Access (objects:read) come last, as in the mockup (#15): every role that reads objects.
-    for (const user of ["viewer", "approver", "requester", "operator"]) want[user] = [...want[user], "Clusters", "Access"];
+    // The tabs of the round of 2026-12-03 come last, in the mockup's order: Clusters (clusters:read) and Access (objects:read)
+    // (#15), then Admin (clusters:read; #26): every role that reads objects, which the relay does not.
+    for (const user of ["viewer", "approver", "requester", "operator"]) want[user] = [...want[user], "Clusters", "Access", "Admin"];
     for (const [user, tabs] of Object.entries(want)) {
       const { context, page, errors } = await fresh({ user });
       await open(page);
