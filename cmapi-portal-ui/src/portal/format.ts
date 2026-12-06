@@ -66,9 +66,6 @@ export function isoDay(now: Date, days = 0): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) + days * 864e5).toISOString().slice(0, 10);
 }
 
-/** Whole days from today (UTC) to a date, the mockup's dayDiff(). */
-export const daysUntil = (iso: string, now: Date): number => Math.round((Date.parse(iso) - Date.parse(isoDay(now))) / 864e5);
-
 /** Approvals needed and recorded: "need" from the slots, "have" as need minus what remains. */
 export function countsOf(r: Pick<ChangeRequest, "approval">): { need: number; have: number } {
   const a = r.approval;

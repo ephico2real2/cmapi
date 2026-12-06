@@ -961,7 +961,7 @@ Each item of `autoApproval.policies` has:
 | `requester.clients` | list of text | Any | The clients that can use the policy |
 | `guards` | list | `[]` | Extra guards: `noOpenRequest`, `notProtected`, `noExtensionInLast24h`, `noticesSentAtLeast2`. An unknown guard stops the start. Three of them read facts that the daily `expire_check` sets on the delete it opens (#263): `openRequestOnNamespace`, `lastExtensionHoursAgo` (whole hours since the last `:extend` or `:set` was asked, whatever became of it) and `noticesSent`. On a delete that a person asks for they are absent, so `noOpenRequest` and `noExtensionInLast24h` pass and `noticesSentAtLeast2` stops the policy. `notProtected` reads the fact `protected` of a delete |
 
-The first enabled policy that matches the request decides. When a guard stops that policy, cmapi does not try the next policy (`ApprovalRules._auto`). A policy approves only when no fixed guard and none of its own guards stops it. The fixed guards are in `FIXED_GUARDS` and `ApprovalRules._auto`, in this order:
+The first enabled policy that matches the request decides. When a guard stops that policy, cmapi does not try the next policy (`ApprovalRules._auto`). A policy approves only when no fixed guard and none of its own guards stops it. The fixed guards are in `ApprovalRules._auto`, in this order:
 
 | Guard | Stops the policy when |
 |---|---|
@@ -973,7 +973,7 @@ The first enabled policy that matches the request decides. When a guard stops th
 | `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode). A write of `.../metadata` that also changes another file of the folder has cmapi's own `objects_rendered_again`: the plan renders the quota of a tier-outdated namespace again (#710), and that change is approved as a quota change, not by a metadata policy |
 | `team-allowance` | The team reached `maxPerTeamPerDay` |
 
-The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`.
+The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`. A request rebuilt from Git after a restore (#762) is never approved by a policy: when one matches it, approved or stopped by a guard, `autoFallback` is `rebuilt` (`ApprovalRules.decide`).
 
 ---
 
@@ -1278,7 +1278,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 | `imports.namespace`, `imports.createNamespace` | | `cmapi-imports`, `true` | `CMAPI_IMPORTS_NAMESPACE`, and whether the chart creates it |
 | `delivery.mode`, `.syncTimeout`, `.pollInterval`, `.signal`, `.flux` | | `argocd`, `30m`, `30s`, `none`, `{namespace: flux-system, kustomization: cluster-configs-{clusterId}}` | `integrations.yaml` `delivery` and `syncSignal` |
 | `delivery.gitops.delivererServiceAccount`, `.acknowledgeUncontainedDeliverer` | text, boolean | `""`, `false` | Needed in `gitops` mode: `system:serviceaccount:<namespace>:<name>` of the deliverer that applies Git main on the hub (Flux's `kustomize-controller`, Argo CD's application controller). `cmapi-deliverer-managed-only` then contains it as it contains Argo CD's controller in `argocd` mode. The chart refuses an empty value unless `acknowledgeUncontainedDeliverer` is `true`, and refuses a value of another form |
-| `delivery.hubDeliverer.enabled`, `.acknowledgeDirectWrites` | boolean | `false`, `false` | `delivery.mode: apply` makes the worker a cluster-wide writer. The chart refuses `apply` unless `acknowledgeDirectWrites` is `true`. `enabled` gives the worker the writer ClusterRole (`templates/rbac.yaml`) |
+| `delivery.hubDeliverer.enabled`, `.acknowledgeDirectWrites` | boolean | `false`, `false` | `delivery.mode: apply` makes the worker a cluster-wide writer. The chart refuses `apply` unless `acknowledgeDirectWrites` is `true`. `enabled` gives the worker the writer ClusterRole (`templates/rbac.yaml`). That identity writes the hub alone (#983): a cluster in `apply` with no deliverer Secret at `/etc/cmapi/deliverer/<clusterId>` is written with it only when the cluster's reader, over verified TLS (not `insecure: "true"`), reads the hub's `kube-system` namespace uid. Another cluster, or one read with `insecure: "true"`, is refused and nothing is written; one whose reader is not connected waits (`_hub_deliverer`, `jobs/watch_sync.py`). The chart mounts no deliverer Secret |
 | `argocd.namespace`, `argocd.rootApplication` | text | `openshift-gitops`, `cluster-configs-{clusterId}` | `integrations.yaml` `delivery.argocd` |
 | `argocd.controllerServiceAccount` | text | `""` | Needed in `argocd` mode: `system:serviceaccount:<namespace>:<name>` of the Argo CD controller. The chart refuses an empty value unless `argocd.acknowledgeUncontainedController` is `true` |
 | `capacity.mode`, `.snapshotInterval`, `.overcommit`, `.targets`, `.countTaints`, `.usage` | | `embedded`, `30m`, the `rnd` and `dev` entries of `values.yaml`, `[]`, `{source: none}` | `capacity.yaml`. No built code reads `mode`. The chart writes `countTaints` only when it is not empty |

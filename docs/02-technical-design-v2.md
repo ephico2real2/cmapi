@@ -886,7 +886,7 @@ Each refusal is a finding on that cluster only; the other clusters keep being re
 | GroupSync | redhatcop.redhat.io/v1alpha1 groupsyncs | spec.providers\[\].name, schedule, status.lastSyncSuccessTime, conditions | The CRD may be absent, which is a normal state reported as unavailable, not as zero. ReconcileError and ReconcileSuccess both stay True forever; the current state is the newer lastTransitionTime at the current observedGeneration. |
 | NamespaceConfig, GroupConfig | redhatcop.redhat.io/v1alpha1 | conditions | The same sticky conditions and the same absent-CRD rule |
 | OAuth | config.openshift.io/v1 oauths/cluster | identityProviders\[\].name, ldap.url | The login-gate group sits in the LDAP URL's filter as memberOf or isMemberOf, depending on the directory; match both, case-insensitively |
-| RoleBinding, ClusterRoleBinding | rbac.authorization.k8s.io/v1 | roleRef, subjects\[\], labels, annotations | Flatten to one row per subject. A ServiceAccount subject without a namespace takes the RoleBinding's own, as the authorizer does. A subject named twice (OLM does this) is one row. A User subject is a direct grant, reported as a finding because it survives offboarding. |
+| RoleBinding, ClusterRoleBinding | rbac.authorization.k8s.io/v1 | roleRef, subjects\[\], labels, annotations | Flatten to one row per subject. A ServiceAccount subject without a namespace takes the RoleBinding's own, as the authorizer does. A subject named twice (OLM does this) is one row. A binding is listed as it is, with whether cmapi made it: the read passes no judgement on one that cmapi did not create. |
 | SecurityContextConstraints | security.openshift.io/v1 | users, groups, priority | Access to an SCC comes through its own users and groups fields or through RBAC use on it; report both paths |
 | ClusterResourceQuota | quota.openshift.io/v1 | selector, status.total | Team-level quota across namespaces; feeds usage analysis |
 
@@ -894,7 +894,7 @@ Each refusal is a finding on that cluster only; the other clusters keep being re
 
 - A 403 on an optional read is reported as unavailable, distinct from an empty list, and named in the response's coverage block. It is never shown as "no users" or "no groups".
 - A missing CRD is detected only from a 404 on that CRD's own path, checked at the start of the message. A 500 whose body happens to mention 404 must not read as "operator absent".
-- Provenance: a binding carrying cmapi.net/managed was made through cmapi; one carrying the namespace-configuration-operator's labels was made by its templates; anything else is unmanaged. An exception is acknowledged by an annotation on the object itself (cmapi.net/unmanaged-exception), never by an allowlist inside cmapi. system: groups are left out of unmanaged findings.
+- Provenance: a binding carrying cmapi.net/managed was made through cmapi; one carrying the namespace-configuration-operator's labels was made by its templates. The reads show who has what and pass no judgement on an object that cmapi did not create: no finding on it, and no annotation that acknowledges or silences one (the owner's decisions 28 and 29, 2026-12-04 and 2026-12-05; #986).
 - Effective access: GET /users/{name}/bindings returns direct grants, grants through each of the user's groups, and SCC access, each marked with its path. For "who can do this here" questions, cmapi can ask OpenShift's own localresourceaccessreviews rather than re-implementing RBAC. That is a query that stores nothing, and it needs an extra create grant on the review resource only. A SubjectAccessReview, if one is ever used, must carry spec.groups: it does not resolve group membership on its own.
 
 ## Schemas
@@ -2524,6 +2524,31 @@ that another manager co-owns. The design, with its primary sources: `docs/review
 `gitops` is the mode for a cluster that has a deliverer; `apply` is for one with none; GitHub Actions never apply, they only
 validate (`docs/reviews/2026-11-27-issue-751/should-cmapi-apply-directly.md`). The default stays `argocd`, so a file that
 names no mode keeps its behaviour.
+
+**Who writes in apply mode: the hub's own identity writes the hub alone (#983).** The worker writes a cluster with that
+cluster's deliverer Secret, mounted at `/etc/cmapi/deliverer/<clusterId>` (`token`, `apiUrl`, `ca.crt`), or, with none, with
+its own ServiceAccount (`_deliverer`, `jobs/watch_sync.py`). The chart mounts no deliverer Secret. The worker's own identity
+reaches only the cluster its pod runs on, the hub: "pods may reference `kubernetes.default.svc` as a DNS name for the local
+API server" (Kubernetes, [Accessing the Kubernetes API from a Pod](https://kubernetes.io/docs/tasks/run-application/access-api-from-pod/),
+fetched 2026-12-05). So it writes a cluster only when that cluster's own reader reads the hub's `kube-system` namespace uid
+(`_hub_deliverer`), the cluster id that KEP-2149 recommends: "A recommended option that meets these broad restrictions is a
+cluster's kube-system.uuid" ([KEP-2149, ClusterId](https://github.com/kubernetes/enhancements/tree/master/keps/sig-multicluster/2149-clusterid),
+fetched 2026-12-05). No other cluster holds that uid ("Kubernetes UIDs are universally unique identifiers (also known as
+UUIDs)", [Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#uids), fetched
+2026-12-05), and it lasts as long as the cluster, whose admission "prevents deletion of three system reserved namespaces
+`default`, `kube-system`, `kube-public`" ([NamespaceLifecycle](https://kubernetes.io/docs/reference/access-authn-authz/admission-controllers/#namespacelifecycle),
+fetched 2026-12-05). Another cluster with no Secret is refused as a cluster with no deliverer credential, before any write,
+at each place the worker writes, after the worker's five attempts: the apply before the merge (`jobs/apply.py`) ends the
+request `failed` and closes its PR; watch_sync's apply after a merge, and a delete's prune, end it `sync_failed`, and the
+prune deletes nothing. A cluster whose reader is not connected, or does not answer, is a wait (`ClusterUnreachable`), never a
+write. The uid is an identifier, not a secret: it shows which cluster the reader's verified connection reaches, and trusts
+that cluster's API server to answer truly. So a reader in the `insecure` mode (`insecure: "true"`, "TLS: one mode per
+cluster"), which authenticates no server, is refused before any read and before a hub client is built, the hub itself
+included (`KubeClient.verified`), as the issuer's TokenRequest refuses it. A delete's prune
+also reads the namespace with the identity that deletes it, and deletes only one cmapi manages: the reader's answer may
+be older than an import re-pointed since. Both uids are read on each delivery and never cached, because an
+import Secret can point the same cluster id at another cluster. Before #983, every cluster in apply mode with no Secret was
+written on the hub: a second cluster's create landed there, and its delete removed the hub's namespace of the same name.
 
 **What apply mode writes and prunes (#756, #924).** A folder is whatever Git holds, and the renderer keeps some files as Git
 holds them (each ResourceQuota and LimitRange that is not cmapi's own, `serviceaccounts.yaml`, `rolebindings.yaml`) and

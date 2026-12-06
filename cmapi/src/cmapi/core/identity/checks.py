@@ -1,4 +1,4 @@
-"""Request-time identity checks: who the request is for, and the email-domain rule.
+"""Request-time identity checks: who the request is for.
 
 - A person calling with their own token is the requester; sending onBehalfOf is refused.
 - A service client (a bot: a Keycloak service-account client such as svc-payments-ci) may request
@@ -17,12 +17,11 @@
   its service client (#807; revert_payload, with_initiator): the person who asks for a revert does not approve it alone.
   The caller is checked at :revert as on its own request, except that it names no person: the request is for the original
   requester, so requireOnBehalfOf is met (#816). The rules read the caller's automated and client (initiator_facts, #815).
-- Email-valued governed keys (cmapi.net/team-dl) must be an address in one of emailDomains from
-  metadata-keys.yaml. Format only: DLs are never looked up.
+- The email-domain rule of a governed key such as cmapi.net/team-dl (format email-in-domains, emailDomains in
+  metadata-keys.yaml) is core/metadata.py's: format only, a DL is never looked up.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 from typing import Any, Iterable, Mapping
 
@@ -34,16 +33,6 @@ from cmapi.core.identity.owners import ClientOwners, OwnerSnapshot
 # What the request's record holds for the approval ledger only: stable identifiers, not part of the public contract. They stay in
 # the row and out of every response (public_record).
 PRIVATE_RECORD_KEYS = frozenset({"submittedBySub", "clientOwners", "starterClientOwners"})
-
-_LOCAL = re.compile(r"^[A-Za-z0-9!#$%&'*+/=?^_`{|}~.-]+$")
-
-
-def email_in_domains(value: str, domains: Iterable[str]) -> bool:
-    if value.count("@") != 1:
-        return False
-    local, domain = value.split("@")
-    return bool(local) and bool(_LOCAL.fullmatch(local)) and \
-        domain.lower() in {d.lower() for d in domains}
 
 
 @dataclass(frozen=True)
@@ -141,16 +130,6 @@ def add_client_owners(requester: Requester, owners: ClientOwners,
         return requester
     snapshot = owners.resolve(caller.client_id, directory)
     return requester if snapshot is None else replace(requester, client_owners=snapshot)
-
-
-def check_team_dl(value: str | None, domains: Iterable[str]) -> None:
-    if not value:
-        raise Problem.policy_violation("cmapi.net/team-dl is required",
-                                       [{"code": "missing_required_key", "key": "cmapi.net/team-dl"}])
-    if not email_in_domains(value, domains):
-        raise Problem.unprocessable("invalid-team-dl",
-                                    f"{value} is not an address in {sorted(domains)}",
-                                    emailDomains=sorted(domains))
 
 
 def revert_payload(initiator: Requester) -> dict[str, Any]:

@@ -1,10 +1,13 @@
 import { Stack } from "@patternfly/react-core";
+import { BundleSection, rowsOfModel } from "../components/admin/AdminCards";
 import { Choices, DataTable, Empty, Head, NumberedPager, Pill, RowButton, Section, Small } from "../components/ui";
 import type { TabProps } from "../model/types";
 
 export function Policies({ v }: TabProps) {
   const pol = v.pol;
   const { sec, pg } = pol;
+  // renderVals() adds the bundle card's disclosure to bundleView()'s answer, which inference does not follow.
+  const pb = v.pb as typeof v.pb & { show: boolean; toggle: () => void };
   return (
     <Stack hasGutter>
       <Head
@@ -21,6 +24,7 @@ export function Policies({ v }: TabProps) {
         />
         <Small>Kyverno not installed, an unreachable cluster, and results dropped by the report size breaker show as states, never as zero. A cluster on another bundle tag than the pinned one raises CmapiPolicyBundleDrift after 30 minutes.</Small>
       </Section>
+      <BundleSection open={pb.show} onToggle={pb.toggle} view={{ engine: pb.engine, rows: rowsOfModel(pb.rows, "bundle"), foot: pb.foot }} />
       <Section title={pol.failTitle} count={sec.fails.count} open={sec.fails.show} onToggle={sec.fails.toggle}>
         <DataTable
           label="Failing resources"

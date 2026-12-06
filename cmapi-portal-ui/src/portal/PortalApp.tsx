@@ -16,6 +16,7 @@ import { oidcSettings } from "./auth";
 import type { ReturnState } from "./auth";
 import { ConfigError, loadConfig } from "./config";
 import type { PortalConfig } from "./config";
+import { AdminTab } from "./AdminTab";
 import { ApprovalsTab } from "./ApprovalsTab";
 import { CapacityTab } from "./CapacityTab";
 import { ExpirationTab } from "./ExpirationTab";
@@ -50,7 +51,9 @@ const TABS: TabDef[] = [
   { id: "approvals", label: "Approvals", needs: PERMISSION["POST /api/v1/requests/{request_id}:approve"], panel: ApprovalsTab },
   { id: "policies", label: "Policies", needs: PERMISSION["GET /api/v1/policies/results"], panel: PoliciesTab },
   { id: "capacity", label: "Capacity", needs: PERMISSION["GET /api/v1/capacity"], panel: CapacityTab },
-  { id: "kpis", label: "KPIs", needs: PERMISSION["GET /api/v1/admin/kpi"], panel: KpisTab }
+  { id: "kpis", label: "KPIs", needs: PERMISSION["GET /api/v1/admin/kpi"], panel: KpisTab },
+  // The owner's decision 24, answer 4: the Admin tab shows to everyone with clusters:read; each card and action has its own (#26).
+  { id: "admin", label: "Admin", needs: PERMISSION["GET /api/v1/admin/plugins"], panel: AdminTab }
 ];
 
 const Waiting = ({ children }: { children: string }) => <Bullseye><span role="status">{children}</span></Bullseye>;

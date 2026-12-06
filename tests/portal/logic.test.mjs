@@ -392,7 +392,7 @@ test("#150 delete namespace: offered to a requester, not to a viewer, not on a p
   assert.match(view("prod", "ola", "OCP_GF1/payments-prod")[1].offText, /409 change-pending: "req-20261103-9c02 holds payments-prod"/);
 });
 
-// PR #936 review: the proposed screens against the service's own files.
+// PR #936 review: the screens of 2026-12-03 (Admin, built for #26; Clusters and Access, proposed for #15) against the service's own files.
 const service = join(repoRoot, "cmapi", "src", "cmapi");
 const contract = JSON.parse(readFileSync(join(repoRoot, "cmapi", "contract", "openapi.json"), "utf8"));
 const deref = (schema) => { let s = schema; while (s && s.$ref) s = contract.components.schemas[s.$ref.split("/").pop()]; return s; };
@@ -475,6 +475,35 @@ test("#936 a cluster's watches, its plugins and a subject's grants have the valu
   c.setState({ asel: { kind: "User", name: "pdoe" } });
   const reached = c.renderVals().ac.grants.map((g) => g.cells[5].t).filter((v) => v.startsWith("ClusterRoleBinding/"));
   assert.ok(reached.length > 0 && reached.every((v) => v.startsWith("ClusterRoleBinding//")), `via reads ${reached}`);
+});
+
+// #986, the owner's decision 29: the live reads say who has what and pass no judgement on an object cmapi did not create.
+test("#986 a binding reads with who made it and no finding, in the API's samples, the Access tab and the namespace detail", () => {
+  const samples = JSON.parse(readFileSync(join(service, "contract", "samples.json"), "utf8")).operations;
+  for (const op of ["rbac_read_list_rolebindings", "rbac_read_list_clusterrolebindings"]) {
+    for (const item of samples[op].response.body.items) assert.deepEqual(["findings", "exception"].filter((k) => k in item), [], op);
+  }
+  const unmarked = (rows, cols, where) => {
+    assert.ok(rows.length > 0, where);
+    for (const r of rows) assert.ok(r.cells.length === cols && r.cells.every((x) => !x.pill), `${where}: ${r.cells.map((x) => x.t)}`);
+  };
+  const access = as("nonprod", "ola", "access");
+  access.setState({ aview: "clusterrolebindings" });
+  const ac = access.renderVals().ac;
+  assert.deepEqual(ac.cols, ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"]);
+  unmarked(ac.rows, 4, "ClusterRoleBindings");
+  const direct = ac.rows.find((r) => r.cells[2].t === "User pdoe");
+  assert.deepEqual(direct.cells.map((x) => x.t), ["pdoe-admin", "admin", "User pdoe", "not cmapi"], "a User bound directly is listed, not judged");
+  access.setState({ aview: "sccs" });
+  unmarked(access.renderVals().ac.rows, 7, "SCCs");
+  const detail = as("nonprod", "ola", "quotas");
+  detail.setState({ qns: "OCP_GF15/payments-dev" });
+  const rbs = detail.renderVals().nx.rbs;
+  unmarked(rbs, 4, "the namespace's role bindings");
+  assert.ok(rbs.some((r) => r.cells[3].t === "not cmapi"), "a binding made by hand says who made it, and nothing more");
+  const table = source.slice(source.indexOf('aria-label="Role bindings"'), source.indexOf("</thead>", source.indexOf('aria-label="Role bindings"')));
+  assert.equal((table.match(/<th>/g) || []).length, 4, "the role bindings table has no Findings column");
+  assert.doesNotMatch(table, /Findings/);
 });
 
 test("the standalone runtime parses as ES2019", () => {
