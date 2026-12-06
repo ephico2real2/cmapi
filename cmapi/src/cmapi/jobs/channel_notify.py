@@ -1,9 +1,10 @@
 """channel_notify: tell the approval channels about a pending request or a decision.
 
-The portal channel is the Approvals tab and needs no message. The email channel sends a
-signed, single-use link to the approving groups' mailboxes through the Notifier when SMTP is
-configured (core/channels); until then every notification is recorded in approval_notifications
-with channel=portal, so the Approvals tab can say how approvers were told."""
+The portal channel is the Approvals tab and needs no message. The email channel sends a link
+that opens the request to the approving groups' mailboxes through the Notifier when SMTP is
+configured (core/channels); the link grants nothing (#997). Until then every notification is
+recorded in approval_notifications with channel=portal, so the Approvals tab can say how
+approvers were told."""
 from __future__ import annotations
 
 from sqlalchemy.orm import Session

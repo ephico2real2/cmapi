@@ -1,4 +1,5 @@
-// The view in the address: "#requests?q=pay&state=open". A person can share it, and a reload keeps it.
+// The view in the address: "#requests?q=pay&state=open", or "#nonprod/requests?q=pay" with the instance first. A person can
+// share it, and a reload keeps it.
 import { useCallback, useEffect, useState } from "react";
 import type { PortalConfig } from "./config";
 
@@ -22,7 +23,13 @@ export interface TabProps {
 }
 
 function read(): Route {
-  const [name, query = ""] = location.hash.slice(1).split("?");
+  const [path, query = ""] = location.hash.slice(1).split("?");
+  // "#<tab>", or "#<instance>/<tab>": an emailed link names its instance first, "#prod/approvals?request=…" (cmapi/src/cmapi/
+  // core/channels.py, EmailChannel), so each link already in a mailbox opens its tab (#236). Any other path names no tab: an
+  // empty instance, more segments, or an encoded slash in the instance (Codex's review of PR #1001).
+  const parts = path.split("/");
+  const instanceFirst = parts.length === 2 && parts[0] !== "" && !/%2f/i.test(parts[0]);
+  const name = parts.length === 1 ? parts[0] : instanceFirst ? parts[1] : "";
   return { tab: (TAB_IDS as readonly string[]).includes(name) ? (name as TabId) : null, params: new URLSearchParams(query) };
 }
 
