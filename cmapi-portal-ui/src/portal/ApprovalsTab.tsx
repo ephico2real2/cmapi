@@ -5,7 +5,7 @@
 import { ActionGroup, Alert, AlertActionLink, Button, EmptyState, EmptyStateBody, FormGroup, Grid, GridItem, List, ListItem, Skeleton, Stack, TextArea } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import { useEffect, useState } from "react";
-import { useApprove, useMe, useReject, useRequests } from "../api/hooks";
+import { useApprove, useLinkedPendingApproval, useMe, useReject, useRequests } from "../api/hooks";
 import type { ChangeRequest, Me } from "../api/hooks";
 import { PERMISSION } from "../api/permissions.generated";
 import { Callout, Checks, Head, Hint, KV, Panel, Pill, Small } from "../components/ui";
@@ -30,7 +30,11 @@ export function ApprovalsTab({ config, params, open }: TabProps) {
   // Each decision made here, with the request as the API answered it. The card stays, with its callout, until the tab
   // is left: the list is not read again at once, so the decision does not vanish from under the person who made it.
   const [decided, setDecided] = useState<Record<string, { verdict: Verdict; request: ChangeRequest; comment: string }>>({});
-  const items = pending.state === "ok" ? pending.data.items : [];
+  const rows = pending.state === "ok" ? pending.data.items : [];
+  // The linked request beyond the first page (Codex's review of PR #1001): looked up through the same filter, then shown last.
+  const beyond = wanted && pending.state === "ok" && pending.data.page.nextCursor && !rows.some((r) => r.requestId === wanted) ? wanted : null;
+  const linked = useLinkedPendingApproval(beyond);
+  const items = beyond && linked.state === "ok" && linked.data ? [...rows, linked.data] : rows;
   const waiting = items.filter((r) => !decided[r.requestId]).length;
 
   const head = (
@@ -56,6 +60,11 @@ export function ApprovalsTab({ config, params, open }: TabProps) {
       {pending.state === "loading" && <Stack hasGutter><span role="status">Loading approvals…</span><Skeleton /><Skeleton /><Skeleton /></Stack>}
       {pending.state === "error" && (
         <Alert variant="danger" isInline title="The approvals did not load." actionLinks={<AlertActionLink onClick={pending.reload}>Try again</AlertActionLink>}>{pending.cause}</Alert>
+      )}
+      {beyond && (linked.state === "error" || linked.state === "forbidden") && (
+        <Alert variant="danger" isInline title="The linked request did not load." actionLinks={<AlertActionLink onClick={linked.reload}>Try again</AlertActionLink>}>
+          {linked.state === "error" ? linked.cause : linked.detail}
+        </Alert>
       )}
       {me.state === "ok" && items.map((r) => (
         <ApprovalCard

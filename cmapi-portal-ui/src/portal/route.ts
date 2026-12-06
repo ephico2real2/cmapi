@@ -24,9 +24,12 @@ export interface TabProps {
 
 function read(): Route {
   const [path, query = ""] = location.hash.slice(1).split("?");
-  // The tab is the last segment. An emailed link names its instance first, "#prod/approvals?request=…" (cmapi/src/cmapi/core/
-  // channels.py, EmailChannel), so each link already in a mailbox opens its tab (#236).
-  const name = path.slice(path.lastIndexOf("/") + 1);
+  // "#<tab>", or "#<instance>/<tab>": an emailed link names its instance first, "#prod/approvals?request=…" (cmapi/src/cmapi/
+  // core/channels.py, EmailChannel), so each link already in a mailbox opens its tab (#236). Any other path names no tab: an
+  // empty instance, more segments, or an encoded slash in the instance (Codex's review of PR #1001).
+  const parts = path.split("/");
+  const instanceFirst = parts.length === 2 && parts[0] !== "" && !/%2f/i.test(parts[0]);
+  const name = parts.length === 1 ? parts[0] : instanceFirst ? parts[1] : "";
   return { tab: (TAB_IDS as readonly string[]).includes(name) ? (name as TabId) : null, params: new URLSearchParams(query) };
 }
 

@@ -1726,6 +1726,39 @@ try {
     await context.close();
   });
 
+  await check("236 a malformed address falls back to the first permitted tab; the tab alone and the instance then the tab still open it", async () => {
+    // Codex's review of PR #1001: the last segment of any path selected its tab. Only "#<tab>" and "#<instance>/<tab>" name one.
+    const { context, page, errors } = await fresh({ user: "approver", items: [ola] });
+    try {
+      for (const hash of ["#", "#unknown", "#one/two/approvals", "#/approvals", "#//evil.example/approvals", "#one%2Ftwo/approvals", "#one%2Fapprovals"]) {
+        await open(page, "#approvals");
+        await page.getByRole("tab", { name: "Approvals", selected: true }).waitFor();
+        await page.evaluate((value) => { location.hash = value; }, hash);
+        await page.getByRole("tab", { name: "Workflow", selected: true }).waitFor();
+      }
+      for (const hash of ["#approvals", `#${CONFIG.instance}/approvals`]) {
+        await open(page, "#workflow");
+        await page.evaluate((value) => { location.hash = value; }, hash);
+        await page.getByRole("tab", { name: "Approvals", selected: true }).waitFor();
+      }
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("236 a linked request beyond the first page of approvals is found through the same approver=me filter and takes the focus", async () => {
+    // Codex's review of PR #1001: the tab reads 25 requests, so the 26th had no card to open.
+    const firstPage = Array.from({ length: 25 }, (_, i) => ({ ...ola, requestId: `req-20261115-${3000 + i}` }));
+    const { context, page, errors } = await fresh({ user: "approver", items: [...firstPage, second] });
+    try {
+      await open(page, `#${CONFIG.instance}/approvals?request=${second.requestId}`);
+      await page.waitForFunction((rid) => document.activeElement?.id === `approval-${rid}`, second.requestId);
+      assert.deepEqual(calls("/api/v1/requests").map((c) => c.query).filter((q) => q.q),
+        [{ status: "pending_approval", approver: "me", q: second.requestId }], "one lookup, under the first page's filter");
+      assert.deepEqual(api.state.seen.filter((c) => c.method !== "GET"), [], "the link opens the request and writes nothing");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("236 an emailed link opens its request through the sign-in: the instance first, then the tab; the request's Approvals card takes the focus, the link reaches no server, and the decision link opens the request's Workflow", async () => {
     // The two links of cmapi/src/cmapi/core/channels.py, EmailChannel: the instance first, then the tab and the request.
     const id = "1764892800.0123456789abcdef01234567";
