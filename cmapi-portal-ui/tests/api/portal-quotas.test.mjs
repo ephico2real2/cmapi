@@ -999,6 +999,59 @@ try {
     await context.close();
   });
 
+  await check("R1-L Apply and Change some limits keep their key in the panel: after a lost answer, a confirmation opened again cannot make a second request (the recommendation is no longer open; the namespace is held: 409)", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [409];
+    const lost = /net::ERR_(CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING|EMPTY_RESPONSE|CONNECTION_RESET)/;
+    const made = (ns) => api.state.items.filter((r) => r.namespace === ns && /^req-\d{8}-[57]\d{3}$/.test(r.requestId));
+    // Apply: the write is done by the API, and its answer is cut on the way back.
+    await quotas(page);
+    const r = rec(), applyRoute = `POST ${nsPath(PAY, "recommendations")}/${r.id}:apply`;
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    let p = page.locator("#nx-rec-panel");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    api.state.cut.add(applyRoute);
+    await p.getByRole("button", { name: "Apply recommendation" }).click();
+    await p.locator(".pf-v6-c-alert__title", { hasText: /Not sent$/ }).waitFor();
+    api.state.cut.clear();
+    assert.equal(made("payments-dev").length, 1, "the API made the request");
+    await p.getByRole("button", { name: "Cancel" }).click();
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    p = page.locator("#nx-rec-panel");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check failed: 409 recommendation-not-open · nothing written").waitFor();
+    assert.equal(await p.getByRole("button", { name: "Apply recommendation" }).getAttribute("aria-disabled"), "true", "nothing to confirm");
+    assert.equal(made("payments-dev").length, 1, "no second request");
+    // Change some limits on the custom tier: the same, and the second send is refused by the request the first one opened.
+    await quotas(page, LEDGER);
+    const limitsRoute = `PATCH ${nsPath(LEDGER, "limitrange")}`;
+    const ask = async () => {
+      await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
+      await page.locator("#nx-lim-cpu").fill("4");
+      await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click();
+      await page.locator("#nx-lim-panel").getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    };
+    await ask();
+    api.state.cut.add(limitsRoute);
+    await page.locator("#nx-lim-panel").getByRole("button", { name: "Change limits" }).click();
+    await page.locator("#nx-lim-panel .pf-v6-c-alert__title", { hasText: /Not sent$/ }).waitFor();
+    api.state.cut.clear();
+    assert.equal(made("ledger-dev").length, 1, "the API made the request");
+    const firstKey = seen((x) => x.method === "PATCH" && x.path === nsPath(LEDGER, "limitrange") && x.query.dryRun !== "true")[0].key;
+    await page.locator("#nx-lim-panel").getByRole("button", { name: "Cancel" }).click();
+    await ask();
+    await page.locator("#nx-lim-panel").getByRole("button", { name: "Change limits" }).click();
+    await page.locator("#nx-lim-panel").getByText("409 change-pending · not sent").waitFor();
+    const writes = seen((x) => x.method === "PATCH" && x.path === nsPath(LEDGER, "limitrange") && x.query.dryRun !== "true");
+    assert.equal(writes.length, 2);
+    assert.notEqual(writes[1].key, firstKey, "the confirmation opened again sends a new key");
+    assert.equal(writes[1].ifMatch, writes[0].ifMatch, "with the same If-Match: the request is open, Git has not moved");
+    assert.equal(made("ledger-dev").length, 1, "and is refused: never a second accepted request");
+    assert.deepEqual(errors.filter((e) => !lost.test(e)), []);
+    await context.close();
+  });
+
   await check("R1-R a 428 of the dry run is read as a 412 is: the namespace is read again and the same write is planned on the etag that was read", async () => {
     const { context, page, errors } = await fresh();
     expectedStatus = [428];
