@@ -119,6 +119,15 @@ export function AdminTab({ config }: TabProps) {
   // The key of a start belongs to the start (its template and parameters): the same start sent again keeps it.
   const startKey = useRef<{ print: string; key: string } | null>(null);
   const note = useRef<HTMLDivElement>(null);
+  // The writes whose call is in flight, from the click that sends each one to its answer. A write hook's "sending" reaches React
+  // a task after the call, later on a loaded machine (TanStack Query notifies on a timer), and until then a field would take
+  // keystrokes that the call did not send (#995). A flag set in the click's own handler is rendered before the next event
+  // (react.dev: "React does not batch across multiple intentional events like clicks"), as ServiceAccountsCard.tsx does.
+  const [inFlight, setInFlight] = useState<ReadonlySet<Act["where"]>>(() => new Set());
+  const sendFrom = (where: Act["where"], call: () => Promise<unknown>) => {
+    setInFlight((s) => new Set(s).add(where));
+    void call().catch(() => undefined).finally(() => setInFlight((s) => { const left = new Set(s); left.delete(where); return left; }));
+  };
 
   // Each write's outcome while its confirmation is open; the hooks are reset when another opens.
   const outcome = act?.where === "reload" ? reload : act?.where === "switch" ? toggle : act?.where === "start" ? start : act?.where === "cancel" ? cancel : null;
@@ -223,7 +232,7 @@ export function AdminTab({ config }: TabProps) {
       return { danger: false, title: `Reload the ${instance} instance's rules?`,
         lede: "cmapi reads its config files again, checks them all together as the start does, and puts the new rules in place in the process that answers. The other processes follow within 30 seconds. A request being planned keeps the rules it started with.",
         rows: [{ k: "Call", v: "POST /api/v1/admin/reload" }, { k: "Permission", v: "admin:reload (cmapi-admin)" }, { k: "Reloads", v: `${RELOADED.join(", ")}, and renders the Kyverno bundle again` }, { k: "Needs a restart", v: RESTART.join(", ") }],
-        asking: a.done ? null : { fields: [], check: null, confirm: { label: "Reload rules", locked: false, loading: reload.state === "sending", onClick: () => void reload.reload().catch(() => undefined) }, keep: keep("Not now"), status: "" },
+        asking: a.done ? null : { fields: [], check: null, confirm: { label: "Reload rules", locked: false, loading: inFlight.has("reload"), onClick: () => sendFrom("reload", reload.reload) }, keep: keep("Not now"), status: "" },
         note: a.note, list: [], body: null, done: a.done && { ...a.done, actions: closeOnly } };
     }
     if (act.where === "switch") {
@@ -233,7 +242,7 @@ export function AdminTab({ config }: TabProps) {
         title: `200 OK · ${d.paused ? "paused" : "running"}`, text: d.paused ? "Auto-approval is paused. Every new request waits for its approvers." : "Auto-approval runs again.",
         body: excerpt(200, d)
       }), (_, code, detail) => (code === "rate-limited" ? "Nothing changed. Try again after the wait." : detail));
-      const sending = toggle.state === "sending";
+      const sending = inFlight.has("switch");
       const field: RoundField = { id: "ad-sw-reason", hintId: "ad-sw-reason-hint", label: "Reason (required)", value: act.reason, readOnly: sending,
         hint: `Stored with who ${pausing ? "paused" : "resumed"} it, and shown on this card, for example an incident number.`,
         onChange: (value) => { if (!sending) setAct({ ...act, reason: value }); } };
@@ -241,7 +250,7 @@ export function AdminTab({ config }: TabProps) {
       return { danger: pausing, title: `${pausing ? "Pause" : "Resume"} auto-approval on ${instance}?`,
         lede: pausing ? "From now every request waits for a person, whatever approval-rules.yaml says, until someone resumes it. It takes effect at once, with no pull request, and overrides Git." : "The auto-approval policies of approval-rules.yaml apply again to new plans.",
         rows: [{ k: "Call", v: `POST /api/v1/admin/auto-approval:${pausing ? "pause" : "resume"}` }, { k: "Permission", v: "approvals:pause (cmapi-admin)" }],
-        asking: a.done ? null : { fields: [field], check: null, confirm: { label, locked: todo.length > 0, loading: sending, onClick: () => { if (!todo.length) void toggle.send(pausing, reason).catch(() => undefined); } },
+        asking: a.done ? null : { fields: [field], check: null, confirm: { label, locked: todo.length > 0, loading: sending, onClick: () => { if (!todo.length) sendFrom("switch", () => toggle.send(pausing, reason)); } },
           keep: keep("Not now"), status: todo.length ? `Before ${label}: ${todo.join(" ")}` : "" },
         note: a.note, list: [], body: null, done: a.done && { ...a.done, actions: closeOnly } };
     }
@@ -254,7 +263,7 @@ export function AdminTab({ config }: TabProps) {
         title: `202 Accepted · ${d.operationId} · ${d.phase}`, text: "Its steps show below as they run.",
         body: excerpt(202, { operationId: d.operationId, template: d.template, phase: d.phase, engine: d.engine, parameters: d.parameters })
       }), (_, code, detail) => (code === "operations-engine-unavailable" ? "Nothing was started. Requests are not affected." : detail));
-      const sending = start.state === "sending";
+      const sending = inFlight.has("start");
       // The catalog's named tiers: the custom tier has no values of the catalog to render again.
       const tiers = catalog.state === "ok" ? [...new Set(Object.values(catalog.data.environments).flatMap((e) => ((e as { tiers?: { name: string; custom?: boolean }[] }).tiers ?? []).filter((t) => !t.custom).map((t) => t.name)))] : [];
       const hints: Record<string, string> = { tier: tiers.length ? orList(tiers) : "a tier of GET /api/v1/tiers", environments: `comma-separated, of ${served.join(", ")}`,
@@ -266,7 +275,8 @@ export function AdminTab({ config }: TabProps) {
         // An answered start used its key up: the API keeps it for as long as the run is kept, so the same template and
         // parameters confirmed again must be a new run with a new key, never a replay of the one that ended (start_key: "A new
         // random value for each new operation"). A refusal or a lost answer keeps the key, for the same start sent again.
-        void start.start(body, startKey.current.key).then((d) => { startKey.current = null; setPicked(d.operationId); }, () => undefined);
+        const key = startKey.current.key;
+        sendFrom("start", () => start.start(body, key).then((d) => { startKey.current = null; setPicked(d.operationId); }));
       };
       return { danger: false, title: `Start ${act.template}`, lede: `${def.lede} The run's steps that change a namespace open ordinary requests, which you cannot approve.`,
         rows: [{ k: "Call", v: "POST /api/v1/operations · Idempotency-Key" }, { k: "Permission", v: `${OPS}${def.perms.map((p) => ` and ${p} (cmapi-admin)`).join("")}` }],
@@ -284,7 +294,7 @@ export function AdminTab({ config }: TabProps) {
     }), (_, code, detail) => (code === "invalid-transition" ? "It finished before the call: there is nothing to cancel." : detail));
     return { danger: true, title: `Cancel ${id}?`, lede: "The run stops after the step it is on. Requests that it opened stay as they are: cancel each one on the Requests tab if it should not go on.",
       rows: [{ k: "Call", v: `POST /api/v1/operations/${id}:cancel` }, { k: "Permission", v: OPS }],
-      asking: a.done ? null : { fields: [], check: null, confirm: { label: "Cancel operation", locked: false, loading: cancel.state === "sending", onClick: () => void cancel.cancel(id).catch(() => undefined) },
+      asking: a.done ? null : { fields: [], check: null, confirm: { label: "Cancel operation", locked: false, loading: inFlight.has("cancel"), onClick: () => sendFrom("cancel", () => cancel.cancel(id)) },
         keep: keep("Keep it running"), status: "" },
       note: a.note, list: [], body: null, done: a.done && { ...a.done, actions: closeOnly } };
   })();

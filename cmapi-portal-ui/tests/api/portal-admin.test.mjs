@@ -456,13 +456,21 @@ try {
     const { context, page, errors } = await fresh();
     await open(page);
     await card(page, "Operations").getByText(`${RUN_ID} · tiers-rerender · steps`).waitFor();
-    // The API holds its answer to one route, so the second click and the typing come while the call is in flight.
+    // The API holds its answer to one route, so the second click and the typing come while the call is in flight. Meanwhile the
+    // page's zero-delay timers run a second late, as on a loaded runner (#995, CI run 47588587391): TanStack Query tells React
+    // that a call is in flight on such a timer (notifyManager, setTimeout 0), so a field must lock from the click that sends.
     const inFlight = async (path, press, during = async () => undefined) => {
       let answer;
       api.state.hold = { match: (c) => c.method === "POST" && c.path === path, until: new Promise((resolve) => { answer = resolve; }) };
+      await page.evaluate(() => {
+        const set = window.setTimeout;
+        window.cmapiOnTime = () => { window.setTimeout = set; };
+        window.setTimeout = (run, ms, ...args) => set(run, ms || 1000, ...args);
+      });
       await press.dblclick();
       for (let i = 0; i < 40 && !calls("POST", path).length; i++) await page.waitForTimeout(50);
       await during();
+      await page.evaluate(() => window.cmapiOnTime());
       await press.click();
       await page.waitForTimeout(300);
       api.state.hold = null;
