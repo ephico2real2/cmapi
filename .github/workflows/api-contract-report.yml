@@ -104,10 +104,19 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      # Not editable: the report then also proves that the package carries its reference instance.
+      # Not editable: the report then also proves that the package carries its reference instance. As the image installs it
+      # (#961): the hashed lock of that cmapi, then cmapi with no dependencies, the lock's build backend and no index, then
+      # pip check. An install that resolves takes whatever PyPI published last, as opentelemetry-api 1.46.0 broke FastAPI
+      # 0.162.2 on its release day (#958).
       - name: cmapi-tools
         run: |
-          python -m pip install "$CMAPI_SRC/cmapi"
+          if [ ! -f "$CMAPI_SRC/cmapi/requirements.txt" ]; then
+            echo "::error::$CMAPI_SRC/cmapi has no hashed lock (cmapi/requirements.txt, #655): set cmapi-ref to a later commit"
+            exit 1
+          fi
+          python -m pip install --require-hashes --no-deps --only-binary :all: -r "$CMAPI_SRC/cmapi/requirements.txt"
+          python -m pip install --no-deps --no-build-isolation --no-index "$CMAPI_SRC/cmapi"
+          python -m pip check
           cmapi-tools openapi render --help >/dev/null
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:

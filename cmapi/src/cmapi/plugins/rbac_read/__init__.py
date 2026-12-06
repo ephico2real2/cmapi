@@ -54,11 +54,11 @@ def list_rolebindings(cluster_id: ClusterId, ns: NamespaceName, q: Text = "", li
                       who: Identity = Depends(require(PERMISSION)), c: AppContext = Depends(ctx)) -> dict:
     """The RoleBindings of one namespace, by name. Each subject is listed once, as the authorizer matches it: a ServiceAccount
     that names no namespace is the binding's own. `managedBy` is `cmapi` for a binding made through cmapi
-    (`cmapi.net/managed: "true"`). Each User subject is a finding, a direct grant that outlives the person's offboarding,
-    unless the binding carries the annotation `cmapi.net/unmanaged-exception`."""
+    (`cmapi.net/managed: "true"`), null for any other. A binding that cmapi did not create is listed as it is, with no
+    judgement of it."""
     scoped(c, who, cluster_id, PERMISSION)
     reads = read_kinds(c, cluster_id, ("RoleBinding",))
-    rows = [binding_row("RoleBinding", b) for b in _in_namespace(reads["RoleBinding"].items, ns)]
+    rows = [binding_row(b) for b in _in_namespace(reads["RoleBinding"].items, ns)]
     return page(c, cluster_id, rows, q, limit, cursor, {"namespace": ns, "kind": "RoleBinding"}, reads)
 
 
@@ -85,7 +85,7 @@ def list_clusterrolebindings(cluster_id: ClusterId, q: Text = "", limit: Limit =
     subject that names no namespace keeps none here, as the authorizer reads it: it matches no ServiceAccount."""
     scoped(c, who, cluster_id, PERMISSION)
     reads = read_kinds(c, cluster_id, ("ClusterRoleBinding",))
-    rows = [binding_row("ClusterRoleBinding", b) for b in reads["ClusterRoleBinding"].items]
+    rows = [binding_row(b) for b in reads["ClusterRoleBinding"].items]
     return page(c, cluster_id, rows, q, limit, cursor, {"kind": "ClusterRoleBinding"}, reads)
 
 
