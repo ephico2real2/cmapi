@@ -1,0 +1,19 @@
+Q-D exit 1: not ok - Q-D drift: GET .../drift once, its differences and  | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-P exit 1: not ok - Q-P each card shows to a person with its read's per | [2m  - waiting for locator('#tier-card') to be visible[22m
+Q-A exit 1: not ok - Q-A usage and analysis: the headline's pill, its re | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-A2 exit 1: not ok - Q-A2 Apply and Dismiss follow /me: a viewer keeps e | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-AP exit 1: not ok - Q-AP Apply: its confirmation in the card, the dry r | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-AR exit 1: not ok - Q-AR Apply's refusals: a 412 of the dry run reads t | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-X exit 1: not ok - Q-X Dismiss: no dry run; the page's own checks send | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-L exit 1: not ok - Q-L container limits: the tier's, Git's and the clu | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-LW exit 1: not ok - Q-LW limits on the custom tier: PATCH's plan beyond | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-M exit 1: not ok - Q-M labels and annotations: every key of GET .../me | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-R exit 1: not ok - Q-R Roles and RoleBindings: each Role with what its | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-T exit 1: not ok - Q-T the tier catalog: the named tiers, the tier in  | [2m  - waiting for locator('#nx-drift') to be visible[22m
+Q-TR exit 1: not ok - Q-TR Re-render outdated: the operator's button name | [2m  - waiting for locator('#nx-drift') to be visible[22m
+C-H exit 1: not ok - C-H the commitment of the last 7 days by environmen | [2m  - waiting for locator('#cx-history') to be visible[22m
+C-S exit 1: not ok - C-S Check a size: the cluster and tier chips, one P | [2m  - waiting for locator('#cx-history') to be visible[22m
+C-R exit 1: not ok - C-R stored reports: a requester sees which permissi | [2m  - waiting for locator('#cx-history') to be visible[22m
+C-A exit 1: not ok - C-A usage analysis by cluster: the verdict chips co | [2m  - waiting for locator('#cx-history') to be visible[22m
+Q-6 exit 1: not ok - Q-6 the round's cards say what the mockup's regions | [2m  - waiting for locator('#nx-drift') to be visible[22m
+done

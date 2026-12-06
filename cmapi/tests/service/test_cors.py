@@ -5,6 +5,7 @@ a browser reads: Access-Control-Allow-Origin on the answer, or the browser hides
 """
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 import yaml
 
 from cmapi.core.cors import EXPOSED_HEADERS, CorsConfigError, allowed_origins
+from cmapi.core.docs import api_routes
 from conftest import build_world
 from test_flow import NS, OLA, auth
 
@@ -19,6 +21,15 @@ PORTAL = "https://portal-dev.ephico2real.com"              # a portal on another
 OTHER = "https://evil.example"
 URL = "/api/v1/clusters/CRC/namespaces"
 ACAO, ACAC = "access-control-allow-origin", "access-control-allow-credentials"
+ACAM = "access-control-allow-methods"
+LIMITRANGE = URL + "/payments-dev/limitrange"
+CONTRACT = Path(__file__).resolve().parents[2] / "contract" / "openapi.json"
+HTTP_METHODS = {"get", "put", "post", "delete", "options", "head", "patch", "trace"}   # the operations of an OpenAPI 3.1 Path Item
+
+
+def served(app) -> set[str]:
+    """Each method that a route of the app answers."""
+    return {method for route in api_routes(app) for method in route.methods}
 
 
 def preflight(client, origin: str, method: str = "POST", headers: str = "authorization,content-type,idempotency-key", path: str = URL):
@@ -56,6 +67,41 @@ def test_a_preflight_from_the_portal_passes(world):
     assert {"authorization", "content-type", "idempotency-key", "if-match"} <= set(allowed)
     assert r.headers["access-control-max-age"] == "600"
     assert ACAC not in r.headers                        # no cookie is ever read, so credentials are never allowed
+
+
+def test_a_preflight_of_put_from_the_portal_passes(world):
+    """#970: "Set every limit" of the portal's Container limits card (story #22) is PUT .../limitrange. PUT is not a
+    CORS-safelisted method (https://fetch.spec.whatwg.org/#cors-safelisted-method: "`GET`, `HEAD`, or `POST`"), so a browser
+    sends the call only after a preflight whose Access-Control-Allow-Methods lists PUT. The answer to the call carries the
+    origin too, so the page reads it: here the refusal of a body with no limitRange."""
+    client, ctx, git, kube, validator, keys = world
+    r = preflight(client, PORTAL, method="PUT", headers="authorization,content-type,idempotency-key,if-match", path=LIMITRANGE)
+    assert r.status_code == 200, r.text
+    assert r.headers[ACAO] == PORTAL and "PUT" in r.headers[ACAM].split(", ")
+    put = client.put(LIMITRANGE, json={}, headers={**auth(keys, "ola", **OLA), "Origin": PORTAL})
+    assert (put.status_code, put.json()["code"], put.headers[ACAO]) == (422, "validation-failed", PORTAL), put.text
+
+
+def test_the_methods_are_the_ones_that_the_routes_answer(world):
+    """#970: Access-Control-Allow-Methods is read from the routes, so a method that a route answers is not left out, as PUT
+    was, and a method that no route answers is not listed. With every plugin on, the routes answer the methods of the
+    contract, with HEAD, which every GET answers (#605) and the document does not list."""
+    client, *_ = world
+    allowed = preflight(client, PORTAL).headers[ACAM].split(", ")
+    documented = {m.upper() for item in json.loads(CONTRACT.read_text())["paths"].values() for m in item if m in HTTP_METHODS}
+    assert sorted(allowed) == sorted(served(client.app)) == sorted(documented | {"HEAD"})
+    assert sorted(allowed) == ["DELETE", "GET", "HEAD", "PATCH", "POST", "PUT"]
+
+
+def test_an_instance_with_no_put_route_does_not_allow_put(test_config, tmp_path, fresh_db, keys, monkeypatch):
+    """The methods are the instance's own: the plugins with a PUT route (quotas, metadata, serviceaccounts) are off in this
+    plugins.yaml, so no route answers PUT, the preflight does not list it, and a preflight for it is refused."""
+    d = with_instance(test_config, tmp_path, lambda i: i.update({"cors": {"allowedOrigins": [PORTAL]}}))
+    (d / "plugins.yaml").write_text(yaml.safe_dump({"enabled": ["namespaces", "tiers", "directory"]}))
+    with build_world(d, keys, monkeypatch) as (client, *_):
+        allowed = preflight(client, PORTAL).headers[ACAM].split(", ")
+        assert "PUT" not in served(client.app) and sorted(allowed) == sorted(served(client.app))
+        assert preflight(client, PORTAL, method="PUT", path=LIMITRANGE).status_code == 400
 
 
 def test_a_call_from_the_portal_can_read_the_answer_and_the_etag(world):
@@ -115,10 +161,13 @@ def test_another_origin_gets_no_cors_header(world, origin):
 
 
 def test_a_preflight_for_a_header_or_a_method_that_is_not_listed_is_refused(world):
+    """No route answers these methods. QUERY and OPTIONS are in Starlette's list for `*` (ALL_METHODS); a browser does not
+    normalize `patch` to PATCH (https://fetch.spec.whatwg.org/#concept-method-normalize), and the router matches the exact
+    text, so no route answers it either."""
     client, *_ = world
     assert preflight(client, PORTAL, headers="authorization,x-evil").status_code == 400
-    assert preflight(client, PORTAL, method="PUT").status_code == 400
-    assert preflight(client, PORTAL, method="TRACE").status_code == 400
+    for method in ("TRACE", "CONNECT", "OPTIONS", "QUERY", "patch"):
+        assert preflight(client, PORTAL, method=method).status_code == 400, method
 
 
 def test_a_call_with_no_origin_has_no_cors_header(world):

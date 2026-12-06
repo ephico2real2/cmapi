@@ -58,8 +58,8 @@ const typeInto = (selector, text) => both(async (page) => {
   await page.keyboard.type(text);
 });
 
-// The tabs of the mockup that the page builds: TABS, and the Admin tab of the round of 2026-12-03 (#26).
-const BUILT_TABS = [...Object.values(TABS), "Admin"];
+// The tabs of the mockup that the page builds: TABS, and Clusters, Access and Admin of the round of 2026-12-03 (#15, #26).
+const BUILT_TABS = [...Object.values(TABS), "Clusters", "Access", "Admin"];
 for (const name of ["nonprod", "staging", "prod"]) {
   await instance(name);
   for (const label of BUILT_TABS) {
@@ -153,8 +153,10 @@ await both((page, which) => (which === "mock"
   : page.getByRole("group", { name: "Needs attention", exact: true }).getByRole("button", { name: /^Recommendation/ }).click()));
 await both((page) => page.locator("table tbody tr button").nth(1).click());
 await compare("quotas recommendation");
-await press("Use this size");
-await compare("quotas recommendation used");
+// The recommendation's Apply replaces "Use this size" (the owner's decision 24, answer 2).
+await press(/^Apply$/);
+await compare("quotas recommendation apply asked");
+await press(/^Cancel$/);
 await press("Export CSV");
 await compare("quotas export open");
 await press(/^Close$/);
@@ -321,6 +323,157 @@ await compare("approvals as the viewer");
 await who("ola");
 await compare("approvals as ola");
 
+// The round of #936 (#15, #22, #26, #27, #29, #481): the Quotas detail's cards and the tier catalog, then the Capacity tab's,
+// each action with its confirmation, its check, its answer and its refusal.
+const label = (text, value) => both((page) => page.getByLabel(text, { exact: true }).fill(value));
+await tab("Quotas");
+await typeInto("#q-search", "payments-dev");
+await both(async (page) => { await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); });
+await compare("round detail");
+await press(/^Apply$/);
+await compare("round apply asked");
+await press("Check (dry run)");
+await compare("round apply checked");
+await press("Apply recommendation");
+await compare("round apply sent");
+await press(/^Mockup only: show the 409/);
+await compare("round apply refused");
+await press(/^Close$/);
+await compare("round apply closed");
+await typeInto("#q-search", "ledger-rnd");
+await both(async (page) => { await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter"); });
+await compare("round drift");
+if (await has(/^Dismiss$/)) {
+  await press(/^Dismiss$/);
+  await compare("round dismiss asked");
+  await label("Reason (required)", "Month-end batch");
+  await label("Dismissed until (required)", "2026-12-01");
+  await compare("round dismiss filled");
+  await press("Dismiss recommendation");
+  await compare("round dismiss sent");
+  await press(/^Close$/);
+}
+await press("Change some limits");
+await compare("round limits asked");
+await press("Check (dry run)");
+await compare("round limits empty");
+await label("limitRange.container.max.cpu", "6");
+await press("Check (dry run)");
+await compare("round limits refused");
+await press(/^Mockup only: show a custom namespace's plan/);
+await compare("round limits custom plan");
+await press("Change limits");
+await compare("round limits sent");
+await press(/^Close$/);
+await press("Set every limit");
+await compare("round limits put asked");
+await press(/^Cancel$/);
+await both((page, which) => (which === "mock" ? page.locator(".seg[aria-label=Tier]") : page.getByRole("group", { name: "Catalog tier" })).getByRole("button", { name: /^small/ }).click());
+await compare("round tier small");
+await both((page, which) => (which === "mock" ? page.locator(".attn").filter({ hasText: "Its namespaces" }) : page.getByRole("group", { name: "Its namespaces" })).getByRole("button", { name: /^Outdated/ }).click());
+await compare("round tier outdated");
+await who("platform-operator");
+await compare("round tier as the operator");
+if (await has(/^Re-render \d+ outdated$/)) {
+  await press(/^Re-render \d+ outdated$/);
+  await compare("round tier rerender asked");
+  await press("Start the operation");
+  await compare("round tier rerender started");
+  await press(/^Close$/);
+}
+await tab("Capacity");
+await compare("round capacity");
+await press(/^Check$/);
+await compare("round capacity checked");
+await press(/^Rebalance reports$/);
+await compare("round capacity rebalance");
+await both((page, which) => (which === "mock" ? page.locator(".attn").filter({ hasText: "Verdict" }) : page.getByRole("group", { name: "Verdict" })).getByRole("button", { name: /^waste/ }).click());
+await compare("round capacity waste");
+await press("Run sweep now");
+await compare("round capacity sweep asked");
+await both((page) => page.getByRole("group", { name: /usage sweep now\?$/ }).getByRole("button", { name: "Run sweep now" }).click());
+await compare("round capacity sweep queued");
+await press(/^Close$/);
+await who("ola");
+await compare("round capacity as ola");
+
+// #15, #21, #26: the Clusters and Access tabs on each instance; each cluster opened; each confirmation asked, answered and refused;
+// the namespace search; each kind of the Access tab, a subject's grants, the directory, an unreachable cluster; and the off reasons.
+for (const name of ["nonprod", "staging", "prod"]) {
+  await instance(name);
+  for (const label of ["Clusters", "Access"]) {
+    await tab(label);
+    await compare(`${name} ${label}`);
+  }
+}
+await instance("nonprod");
+await tab("Clusters");
+for (const id of (await mock.page.locator('table[aria-label="Clusters"] tbody tr td:first-child').allInnerTexts()).slice(1)) {
+  await press(`Open ${id}`);
+  await compare(`clusters ${id}`);
+}
+await press("Open OCP_GF6");
+// Probe, the snapshot run and the scan are an operator's (operations:run, adoption:write).
+await who("platform-operator");
+const inGroup = (group, name) => both((page) => page.getByRole("group", { name: group }).getByRole("button", { name, exact: true }).click());
+await press("Probe now");
+await compare("clusters probe asked");
+await inGroup(/^Probe OCP_GF6/, "Probe");
+await compare("clusters probed");
+await press(/^Mockup only: show the 429/);
+await compare("clusters probe refused");
+await press(/^Close$/);
+await press("Run snapshot now");
+await compare("clusters snapshot asked");
+await inGroup(/^Take a capacity snapshot/, "Run snapshot now");
+await compare("clusters snapshot queued");
+await press(/^Close$/);
+await press("Scan for adoption");
+await compare("clusters scan asked");
+await press("Check (dry run)");
+await compare("clusters scan checked");
+await both((page) => page.getByLabel("Justification (required to open the requests)").fill("Bring the platform's namespaces under cmapi"));
+await compare("clusters scan justified");
+await inGroup(/^Scan OCP_GF6/, "Open adoption requests");
+await compare("clusters scan opened");
+await press(/^Mockup only: show the 503/);
+await compare("clusters scan refused");
+await press(/^Close$/);
+await both((page) => page.getByLabel("Find a namespace or team on this cluster").fill("pay"));
+await compare("clusters namespaces search");
+await both((page) => page.getByLabel("Find a namespace or team on this cluster").fill("zzz"));
+await compare("clusters namespaces none");
+await who("vic");
+await compare("clusters as the viewer");
+await who("ola");
+await compare("clusters as ola");
+await tab("Access");
+for (const kind of ["ClusterRoles", "ClusterRoleBindings", "SCCs", "Groups", "Users"]) {
+  await inGroup("What to list", kind);
+  await compare(`access ${kind}`);
+}
+await press("Show grants: user pdoe");
+await compare("access grants of pdoe");
+await press(/^Close$/);
+await both((page) => page.getByLabel("Filter by name").fill("zz"));
+await compare("access no match");
+await both((page) => page.getByLabel("Filter by name").fill(""));
+await both((page) => page.locator("#ac-dir").fill("pd"));
+await compare("access directory found");
+await both((page) => page.getByRole("list", { name: "People found" }).getByRole("button", { name: "pdoe" }).click());
+await compare("access directory picked");
+await press("Show pdoe's grants on OCP_GF6");
+await compare("access directory grants");
+await both((page) => page.locator("#ac-dir").fill("orders-lead"));
+await both((page) => page.getByRole("list", { name: "People found" }).getByRole("button", { name: "orders-lead" }).click());
+await compare("access directory no user");
+await both((page) => page.locator("#ac-dir").fill("qq"));
+await compare("access directory none");
+await both((page) => page.getByRole("group", { name: "Cluster", exact: true }).getByRole("button", { name: "OCP_GF7" }).click());
+await compare("access unreachable");
+await who("platform-operator");
+await compare("access as the operator");
+await who("ola");
 // #26, #27: the Admin tab, the KPIs tab's Reports card and the Policies tab's bundle card.
 await walkAdmin({ both, press, tab, instance, who, compare, mock, real });
 

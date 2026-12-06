@@ -1,4 +1,4 @@
-"""HEAD on every GET route (#605): main.py, _serve_head_with_get; core/docs.py, build_openapi; core/cors.py, METHODS.
+"""HEAD on every GET route (#605): main.py, _serve_head_with_get; core/docs.py, build_openapi; core/cors.py, allowed_methods.
 
 RFC 9110 (https://www.rfc-editor.org/rfc/rfc9110.txt, read 2026-11-23), section 9.1: "All general-purpose servers MUST
 support the methods GET and HEAD." Section 9.3.2: "The HEAD method is identical to GET except that the server MUST NOT send

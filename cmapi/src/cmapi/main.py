@@ -36,7 +36,7 @@ from cmapi.core.context import AppContext, build_context
 from cmapi.core.db.repo import RequestRepo
 from cmapi.core.identity.owners import check_at_start
 from cmapi.core.changelog import changelog_html
-from cmapi.core.cors import EXPOSED_HEADERS, MAX_AGE, METHODS, REQUEST_HEADERS, OriginVaryCORSMiddleware, allowed_origins
+from cmapi.core.cors import EXPOSED_HEADERS, MAX_AGE, REQUEST_HEADERS, OriginVaryCORSMiddleware, allowed_methods, allowed_origins
 from cmapi.core.docs import PROBLEMS, URL_VARIABLE, InstanceFacts, api_routes, build_openapi, check_documented, plugin_routers
 from cmapi.core.errors import Problem, type_base
 from cmapi.core.etag import etag_of, not_modified
@@ -319,12 +319,10 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
     app.add_middleware(RefuseNulMiddleware, problem_response=problem_response)
 
     instrument(app)
-    # CORS is added after the request middleware, so it is the outer one: each answer that the application makes has the
-    # headers, a problem and a rate limit refusal too. Without them a browser hides the status and the body from the portal.
+    # A value of cors.allowedOrigins that is not an origin stops the start here. The CORS middleware is added at the end, when
+    # every route is in place, so that it allows the methods that they answer (#970).
     origins = allowed_origins(ctx.cfg.raw_instance["instance"])
-    if origins:
-        app.add_middleware(OriginVaryCORSMiddleware, allow_origins=origins, allow_methods=METHODS, allow_headers=REQUEST_HEADERS,
-                           expose_headers=EXPOSED_HEADERS, allow_credentials=False, max_age=MAX_AGE)
+    app.state.cors_origins = origins
 
     def validation_failed(errors: list[dict[str, Any]]) -> Problem:
         return Problem(422, "validation-failed",
@@ -435,6 +433,13 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
     if docs_enabled:
         _add_docs(app, ctx, docs_cfg, authed, problem_response)
     _serve_head_with_get(app)
+    # CORS is added after the request middleware, so it is the outer one: each answer that the application makes has the
+    # headers, a problem and a rate limit refusal too. Without them a browser hides the status and the body from the portal.
+    # It is added after every route and its HEAD too, so its methods are exactly the ones that the routes answer (#970).
+    if origins:
+        app.add_middleware(OriginVaryCORSMiddleware, allow_origins=origins, allow_methods=allowed_methods(app),
+                           allow_headers=REQUEST_HEADERS, expose_headers=EXPOSED_HEADERS, allow_credentials=False,
+                           max_age=MAX_AGE)
     return app
 
 
