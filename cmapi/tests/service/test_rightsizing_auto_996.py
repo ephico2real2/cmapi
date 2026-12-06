@@ -144,7 +144,7 @@ def told_not_applied(world) -> None:
 def auto_approved_and_merged(world) -> ChangeRequestRow:
     """The loop applied the recommendation as cmapi's own request, which the rightsizing-decrease policy approved with no
     approver slot and no person's approval; the normal pipeline then delivered it to synced, and the new quota is live."""
-    client, ctx, kube = world[0], world[1], world[3]
+    ctx, kube = world[1], world[3]
     reco = recommendation(ctx)
     assert (reco.state, reco.state_by) == ("applied", "cmapi-rightsizing")
     [row] = rightsizing_requests(ctx)
