@@ -286,7 +286,7 @@ def test_tier_compare_names_the_approval_fact():
                      used={"requests.cpu": "12", "requests.memory": "10Gi", "pods": "30"})
     # quotaDecreasePct reads every key: requests.storage goes from 1Ti to 200Gi, 80.46875%, more than any sizable key's 75%.
     assert ch.facts() == {"tierChange": "down", "quotaIncreasePct": -75.0, "quotaDecreasePct": 80.46875,
-                          "quotaBelowRequested": True}
+                          "quotaRaisedKeys": [], "quotaBelowRequested": True}
 
 
 def test_an_access_edit_writes_an_unchanged_object_back_as_git_holds_it():

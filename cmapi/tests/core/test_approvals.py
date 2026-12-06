@@ -484,7 +484,7 @@ def test_the_rightsizing_decrease_guards_need_their_facts_and_read_the_plans_cha
     closed: a request without the fact, or with a value of another type, is not covered."""
     from cmapi.core.approvals import POLICY_GUARDS
     ok = {"rightsizingDirection": "decrease", "rightsizingRiskVerdict": False, "quotaIncreasePct": 0.0,
-          "quotaDecreasePct": 50.0}
+          "quotaDecreasePct": 50.0, "quotaRaisedKeys": []}
     for guard in ("decreaseOnly", "noRiskVerdict", "decreaseAtMost50Pct"):
         assert POLICY_GUARDS[guard](ok), guard
         assert not POLICY_GUARDS[guard]({}), f"{guard} passed a request with none of its facts"
@@ -509,11 +509,11 @@ def test_a_policy_with_the_rightsizing_guards_loads_and_a_threshold_may_read_the
     rules = ApprovalRules(raw, {"rnd"})
     decided = rules.decide(facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
                                  rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=-37.5,
-                                 quotaDecreasePct=50.0, quotaBelowRequested=False))
+                                 quotaDecreasePct=50.0, quotaRaisedKeys=[], quotaBelowRequested=False))
     assert decided.auto == "auto:rightsizing-decrease" and decided.slots == ()
     held = rules.decide(facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
                               rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=0.0,
-                              quotaDecreasePct=62.5, quotaBelowRequested=False))
+                              quotaDecreasePct=62.5, quotaRaisedKeys=[], quotaBelowRequested=False))
     assert held.auto is None and held.auto_fallback == "decreaseAtMost50Pct" and held.total == 1
 
 
@@ -531,7 +531,7 @@ def test_no_policy_covers_a_rightsizing_decrease_below_what_the_pods_request_wha
     rules = ApprovalRules(raw, {"rnd"})
     decrease = dict(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
                     rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=-37.5,
-                    quotaDecreasePct=50.0)
+                    quotaDecreasePct=50.0, quotaRaisedKeys=[])
     assert rules.decide(facts(**decrease, quotaBelowRequested=False)).auto == "auto:rightsizing-decrease"
     for below in ({"quotaBelowRequested": True}, {}, {"quotaBelowRequested": None}):
         held = rules.decide(facts(**decrease, **below))
@@ -558,6 +558,19 @@ def test_the_rightsizing_guards_refuse_a_percentage_no_plan_can_give(guard, chan
     no guard raises on it."""
     from cmapi.core.approvals import POLICY_GUARDS
     ok = {"rightsizingDirection": "decrease", "rightsizingRiskVerdict": False, "quotaIncreasePct": -100,
-          "quotaDecreasePct": 50}
+          "quotaDecreasePct": 50, "quotaRaisedKeys": []}
     assert POLICY_GUARDS[guard](ok), "every sizable key down to nothing is still a decrease"
     assert not POLICY_GUARDS[guard]({**ok, **change})
+
+
+@pytest.mark.parametrize("raised", [["requests.storage"], ["persistentvolumeclaims", "requests.cpu"], None, "requests.storage",
+                                    "missing"], ids=["storage", "two-keys", "null", "not-a-list", "missing"])
+def test_decrease_only_covers_no_plan_that_raises_any_key_of_the_quota(raised):
+    """Found by the coordinator on #1000, the mirror of C1: quotaIncreasePct reads the sizable keys alone, so a decrease of CPU
+    that re-renders requests.storage above what Git holds read as decrease-only. decreaseOnly now needs quotaRaisedKeys, every
+    key the plan raises or removes, to be an empty list."""
+    from cmapi.core.approvals import POLICY_GUARDS
+    ok = {"rightsizingDirection": "decrease", "quotaIncreasePct": -37.5, "quotaDecreasePct": 50.0, "quotaRaisedKeys": []}
+    assert POLICY_GUARDS["decreaseOnly"](ok)
+    held = {k: v for k, v in ok.items() if k != "quotaRaisedKeys"} if raised == "missing" else {**ok, "quotaRaisedKeys": raised}
+    assert not POLICY_GUARDS["decreaseOnly"](held)

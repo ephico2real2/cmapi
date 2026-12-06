@@ -35,8 +35,12 @@ NAME = NS["namespace"]
 QUOTA = ("ResourceQuota", NAME, f"{NAME}-quota")
 POLICY = "auto:rightsizing-decrease"
 INSTANCE_FILES = ("instance.yaml", "approval-rules.yaml", "authz-roles.yaml", "tiers.yaml", "expiration.yaml")
-APPROVERS = {"qa": ("quinn", dict(roles=["cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-qa"])),
-             "prod": ("pat", dict(roles=["cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-prod"]))}
+PLATFORM = dict(roles=["cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-platform"])
+# Who approves a create that a policy does not: qa's and prod's own approver, and on rnd two of approver-platform (a custom
+# create with a value beyond its tier asks the environment's one and the beyondTier rule's one).
+APPROVERS = {"qa": [("quinn", dict(roles=["cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-qa"]))],
+             "prod": [("pat", dict(roles=["cmapi-approver"], groups=["/cmapi/app-cmapi-rbac-approver-prod"]))],
+             "rnd": [("amy", PLATFORM), ("abe", PLATFORM)]}
 # WASTEFUL's CPU with a 14-day memory peak of 16 GiB: memory goes up to 20 GiB while CPU goes down, so the recommendation
 # raises a key ("mixed"). With memory quota-tight too, a risk verdict holds the CPU decrease and memory goes up ("increase").
 RAISES_MEMORY = Fake(cpu=WASTEFUL.cpu, memory=(GiB, GiB, GiB, 16 * GiB, None), quota=WASTEFUL.quota, pods=WASTEFUL.pods)
@@ -73,18 +77,20 @@ def shipped_config(tmp_path: Path, instance: str, environment: str) -> Path:
 
 @pytest.fixture
 def on_instance(fresh_db, keys, monkeypatch, tmp_path):
-    """on_instance(instance, environment, tier): the app on that instance's shipped files, payments-dev created there in
-    `tier` (small unless named) and synced."""
+    """on_instance(instance, environment, tier, body): the app on that instance's shipped files, payments-dev created there
+    in `tier` (small unless named), or from `body`, approved by each approver it asks for, and synced."""
     with ExitStack() as stack:
-        def make(instance: str, environment: str, tier: str = "small"):
+        def make(instance: str, environment: str, tier: str = "small", body: dict | None = None):
             world = stack.enter_context(build_world(shipped_config(tmp_path, instance, environment), keys, monkeypatch))
             client, ctx = world[0], world[1]
-            r = client.post("/api/v1/clusters/CRC/namespaces", json={**NS, "tier": tier}, headers=auth(keys, "ola", **OLA))
+            r = client.post("/api/v1/clusters/CRC/namespaces", json=body or {**NS, "tier": tier},
+                            headers=auth(keys, "ola", **OLA))
             assert r.status_code == 202, r.text
-            if r.json()["status"] != "approved":                 # qa and prod: a create needs the environment's approver
-                user, who = APPROVERS[environment]
+            for user, who in APPROVERS[environment] if r.json()["status"] != "approved" else ():
                 ok = client.post(f"/api/v1/requests/{r.json()['requestId']}:approve", json={}, headers=auth(keys, user, **who))
                 assert ok.status_code == 200, ok.text
+                if ok.json()["status"] == "approved":
+                    break
             run_jobs(ctx)
             assert world[3].objects.get(QUOTA), "the namespace is live"
             return world
@@ -384,3 +390,45 @@ def test_a_recommendation_is_risk_free_only_on_waste_verdicts_it_names(evidence)
     check nor the policy's noRiskVerdict (facts_of) takes it as one."""
     assert risk_free(SimpleNamespace(evidence={"verdicts": [{"kind": "waste"}, {"kind": "waste"}]}))
     assert not risk_free(SimpleNamespace(evidence=evidence))
+
+
+RQ_FILE = f"clusters/CRC/namespaces/{NAME}/resourcequota-{NAME}-quota.yaml"
+
+
+def rendered_hard(p) -> dict:
+    return yaml.safe_load(p.files[RQ_FILE])["spec"]["hard"]
+
+
+def test_a_decrease_that_raises_another_quota_key_back_to_the_catalog_keeps_a_person(on_instance):
+    """Found by the coordinator on #1000, the mirror of C1. Git holds small with requests.storage at 100Gi, under the
+    catalog's 200Gi (an older catalog, or a hand edit). The loop's custom quota of 5 cores and 8 GiB lowers every sizable key
+    and renders storage at the default: a raise that quotaIncreasePct, over the sizable keys, does not see. quotaRaisedKeys
+    does, and decreaseOnly stops the policy."""
+    world = on_instance("nonprod", "rnd")
+    git = world[2]
+    quota = yaml.safe_load(git.branches["main"][RQ_FILE])
+    quota["spec"]["hard"]["requests.storage"] = "100Gi"
+    git.tamper("main", RQ_FILE, yaml.safe_dump(quota, sort_keys=False))
+    world[3].objects[QUOTA]["status"]["used"].update({"requests.cpu": "2", "requests.memory": "4Gi"})
+    relist(world[1])
+    p = plan(world, DECREASE)
+    assert rendered_hard(p)["requests.storage"] == "200Gi" and p.facts["quotaIncreasePct"] <= 0
+    assert (p.requirement.auto, p.requirement.auto_fallback) == (None, "decreaseOnly"), p.requirement
+    assert p.requirement.total >= 1, "a person decides it"
+    assert p.facts["quotaRaisedKeys"] == ["requests.storage"], p.facts
+
+
+def test_a_custom_namespaces_approved_storage_is_kept_by_its_rightsizing_plan(on_instance):
+    """The case the coordinator asked to establish: a custom namespace with requests.storage approved at 100Gi, under the
+    defaults' 200Gi. Its rightsizing plan merges the sizes over the approved values (Pipeline._plan_namespace, #214), so
+    storage stays at 100Gi, nothing is raised, and the policy approves the decrease. It passes before the fix too."""
+    custom = {**NS, "tier": "custom", "quota": {"requests.cpu": "8", "requests.memory": "16Gi", "pods": "50",
+                                                "requests.storage": "100Gi"}}
+    world = on_instance("nonprod", "rnd", body=custom)
+    world[3].objects[QUOTA]["status"]["used"].update({"requests.cpu": "2", "requests.memory": "4Gi"})
+    relist(world[1])
+    assert yaml.safe_load(world[2].branches["main"][RQ_FILE])["spec"]["hard"]["requests.storage"] == "100Gi"
+    p = plan(world, DECREASE)
+    assert rendered_hard(p)["requests.storage"] == "100Gi"
+    assert (p.requirement.auto, p.requirement.slots) == (POLICY, ()), p.requirement
+    assert p.facts["quotaRaisedKeys"] == [], p.facts

@@ -89,11 +89,12 @@ def _pct(f: Mapping[str, Any], name: str) -> int | float | None:
 # lacks a fact, or holds a value no plan can give (outside -100 to 0 for an increase of a decrease, 0 to 100 for a decrease,
 # NaN), is not covered.
 def _decrease_only(f: Mapping[str, Any]) -> bool:
-    """A decrease that lowers a quota key and raises no sizable key (docs/03: "An increase always goes to the owning team,
-    never auto-applied"); the weekly loop refuses a raised or removed bound of any key before it submits."""
-    up, down = _pct(f, "quotaIncreasePct"), _pct(f, "quotaDecreasePct")
+    """A decrease that lowers a quota key and raises none, sizable or not (docs/03: "An increase always goes to the owning
+    team, never auto-applied"). quotaRaisedKeys is every key whose bound the plan raises or removes; the weekly loop refuses
+    such a plan before it submits too (capacity/rightsizing.py, raised_bounds)."""
+    up, down, raised = _pct(f, "quotaIncreasePct"), _pct(f, "quotaDecreasePct"), f.get("quotaRaisedKeys")
     return (f.get("rightsizingDirection") == "decrease" and up is not None and -100 <= up <= 0
-            and down is not None and 0 < down <= 100)
+            and down is not None and 0 < down <= 100 and isinstance(raised, list) and not raised)
 
 
 def _no_risk_verdict(f: Mapping[str, Any]) -> bool:

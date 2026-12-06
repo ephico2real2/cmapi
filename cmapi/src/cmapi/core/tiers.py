@@ -309,6 +309,10 @@ class QuotaChange:
     # 50%", docs/03). Every key, not only the sizable ones: a custom tier's defaults can cut requests.storage by more than
     # half while each sizable key stays within it (the review of #1000).
     quota_decrease_pct: float = 0.0
+    # The keys of the quota, sizable or not, whose bound the change raises or removes (compare): quotaIncreasePct reads the
+    # sizable keys alone, and a re-render can raise requests.storage or persistentvolumeclaims back to the catalog's value
+    # (the review of #1000). The rightsizing-decrease policy's decreaseOnly covers a plan only when it is empty.
+    raised_keys: list[str] = field(default_factory=list)
 
     @property
     def quota_increase_pct(self) -> float:      # the fact approval-rules.yaml thresholds read
@@ -317,7 +321,7 @@ class QuotaChange:
     def facts(self) -> dict[str, Any]:
         """The approval facts, named as approval-rules.yaml reads them."""
         return {"tierChange": self.tier_change, "quotaIncreasePct": self.quota_increase_pct,
-                "quotaDecreasePct": self.quota_decrease_pct,
+                "quotaDecreasePct": self.quota_decrease_pct, "quotaRaisedKeys": list(self.raised_keys),
                 "quotaBelowRequested": bool(self.below_used or self.unknown_lowered)}
 
 
@@ -827,8 +831,9 @@ class TierCatalog:
         # Each key that Git's quota bounds above 0, sizable or not; a key the new quota does not hold is 0, as for pct.
         cut = max([0.0, *(float((qty(was) - qty(new_hard.get(key, "0"))) / qty(was) * 100)
                           for key, was in current_hard.items() if qty(was) > 0)])
+        raised = sorted(key for key, was in current_hard.items() if key not in new_hard or qty(new_hard[key]) > qty(was))
         return QuotaChange(tier_change=change, increase_pct=pct, delta=delta, below_used=below, unknown_lowered=unknown,
-                           quota_decrease_pct=cut)
+                           quota_decrease_pct=cut, raised_keys=raised)
 
     def is_outdated(self, env: str, tier: str, rendered_hash: str | None) -> bool:
         """True when the namespace's cmapi.net/tier-hash is not the catalog's current one."""
