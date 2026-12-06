@@ -4,6 +4,40 @@
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
+## State on 2026-12-06 (after 15:20Z)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies and review-record comments, the owner's decisions file and `workbench/cmapi/feature-push/RULES.md`; the coordinator checks it. Details, sources and the story table are in the build tracker's section "Current: 2026-12-06". Anything the drafter could not read is marked "not verified". The "Resume here" sections below are history; this section wins where they differ.
+
+- **`main`** is `baa43b73` (PR #990, merged 2026-12-06T13:48:59Z). Seventeen PRs merged since #945: #959, #948, #936, #953, #978, #960, #979, #982, #964, #987, #985, #980, #988, #991, #994, #981, #990. `REQUIRED_REVISION` is still `"0018"`; the contract has 112 operations. Nothing built since 2026-12-01 has run on CRC or kind, as far as the PR bodies say (#991's body: not verified).
+- **Main's CI is red on its last two pushes.** `d23fdac6` (#981): `service` failed on `test_policies_302.py::test_a_refusal_is_stored_with_the_username_only` (open issue #850 names this check; same cause: not verified). `baa43b73` (#990): `portal-ui` failed on check C-A of `portal-quotas.test.mjs`, which is #1002 (sev:medium, open). The 12 runs before them succeeded.
+- **The portal is complete against the mockup.** All 12 mockup tabs are built (`TABS` in `cmapi-portal-ui/src/portal/PortalApp.tsx` lists 13, with Namespaces). One region stays `data-proposed`: #840 (waits for #915). Every portal result is against the stand-in API.
+- **Stories:** 8 of 17 closed; #15, #16 and #23 to #29 are open. 21 of 30 criteria proven, 4 built-not-proven, 2 in flight (#27 criterion 3 in #1001, #29 criterion 3 in #1000), 3 not built (#16 criterion 1, #28 criteria 4 and 5). Eight of the nine stories need CRC for their last proof; #27 needs it in part. None may close without the owner's approval.
+
+**What is open, and its next step.**
+
+| Item | State | Next step |
+|---|---|---|
+| Fix for #1002 | Branch `fix/1002-ca-wait` is local only: `git ls-remote --heads origin fix/1002-ca-wait` returns nothing. Content not verified | **Land it first.** Push it, open the PR, wait for CI. It unblocks `portal-ui` on every branch |
+| #1000 (closes #996; Part of #29; decision 30) | Head `c6c021db`; `BLOCKED`; only `portal-ui` is red (#1002). Reviewed by Fable 5.2 and Codex; C1 High, C2, C3, F1 Medium, F2 Low fixed | After the #1002 fix lands, merge main into the branch (`git merge origin/main`, no rebase, no force-push), wait for green, then land. Review of the head: not verified |
+| #1001 (closes #997, #998, #236; Part of #27; decision 33) | Head `4d309162`; `CLEAN`; all jobs green. Reviewed by Codex and Opus 5.5; 2 Medium and 2 Low fixed | Land it (merge main in first if the #1002 fix lands before it) |
+
+**The owner's open items: none pending.** Decisions 24 to 33 are recorded in `workbench/cmapi/decisions/2026-12-01-owner-answers.md` (28 superseded 25 to 27; 29 removed the RBAC findings; 30 opt-in automatic rnd and qa decreases; 31 #24 criterion 3 met; 32 21 KPIs; 33 email links open the request). The owner's approval to close any story is still needed and has not been asked.
+
+**What a new session does first.**
+
+1. Read `CLAUDE.md`, this section and the tracker's "Current: 2026-12-06".
+2. `git fetch origin`; check `git log origin/main -1` against `baa43b73`; `gh pr list --state open` (expect #1000 and #1001, and the #1002 fix if pushed); `gh run list --branch main --limit 3`.
+3. Land the #1002 fix, then #1000 and #1001, each after a green CI on its own head.
+4. Follow `feature-push/RULES.md`: no force-push, no hook bypass, `portal.html` is generated (take main's copy and rebuild), run tests behind the shared gate, and after a merge run the portal test files the merge touched.
+
+**Known follow-ups** (all filed; read from `gh`, 2026-12-06):
+
+- #952 (low, Backlog): the live Claude Doc "Technical Design v2" lags docs/02. Mirrored live by the coordinator: #987's decision-29 sentences (rev 399) and #1001's #236 sentence (rev 400); the live docs/01 has #1001's email-link wording (rev 198) and #1000's answer to the rightsizing opt-in question (rev 199). Still missing from the live docs/02: #979's and #982's sentences and the whole delivery-modes section (#751, #988's 'Who writes in apply mode'); re-sync them together.
+- #989 (low, Backlog): docs/13:301 lists too few deliverer verbs.
+- #999 (low, Backlog): an opted-in decrease on a cluster with `writes: false` is never applied nor sent to the team; it matters once #1000 turns the loop on.
+- #949 (medium, Backlog) and the rest of the Medium backlog: #882 and #917, #883, #891, #895, #915. The Low backlog: #951, #957, #962, #963, #965, #969, #972, #975, #977, #984.
+- #850 (the flaky `test_policies_302` check) and #1002.
+
 ## Resume here: 2026-12-04, afternoon (after 17:31Z)
 
 The drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies and review-record comments, the issue bodies, `workbench/cmapi/feature-push/RULES.md` and `cmapi/contract/openapi.json`; the coordinator checks it. It adds to the 11:10Z section below, which is still true for everything this section does not change. Anything the drafter could not read is marked "not verified".
