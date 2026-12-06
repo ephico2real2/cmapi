@@ -1,0 +1,20 @@
+not ok - C-A usage analysis by cluster: the verdict chips count each kind (the answer with no kind), the rows of one kind cell by cell, Open in Quotas; Run sweep now off for a requester, queued then already queued for an operator
+AssertionError [ERR_ASSERTION]: one read for each kind chosen, and none without a kind
++ actual - expected
+
+  [
+    'risk',
++   '(none)',
+    'waste'
+  ]
+
+    at file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-portal-quotas/cmapi-portal-ui/tests/api/portal-quotas.test.mjs:622:14
+    at async check (file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-portal-quotas/cmapi-portal-ui/tests/api/portal-quotas.test.mjs:84:5)
+    at async file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-portal-quotas/cmapi-portal-ui/tests/api/portal-quotas.test.mjs:609:3 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: [Array],
+  expected: [Array],
+  operator: 'deepStrictEqual',
+  diff: 'simple'
+}
