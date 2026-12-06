@@ -50,9 +50,6 @@ FACTORS = ("quotaHeadroom", "usageHeadroom", "balance", "teamAffinity", "zoneSpr
 DEFAULT_WEIGHTS = {"quotaHeadroom": 40, "usageHeadroom": 25, "balance": 15, "teamAffinity": 10, "zoneSpread": 10}
 DEFAULT_RESERVATION_SECONDS = 900               # docs/02: "takes a 15-minute reservation on the top one"
 MAX_ACTIVE_PLACEMENTS = 3                       # docs/01: "at most 3 active placements per team and environment"
-REASONS = ("not-connected", "not-writable", "placement-disabled", "outside-region", "outside-zones", "outside-selector",
-           "stale-data", "partial-data", "no-size", "max-namespaces", "no-cpu-headroom", "no-memory-headroom",
-           "zone-failure-headroom")
 
 
 class PlacementSettings:
@@ -145,7 +142,6 @@ class Ranked:
     factors: dict[str, float]
     figures: dict[str, dict[str, Any]]          # resource -> headroom before and after, zone-failure, p95, in API units
     bound_by: str
-    commitment_after: dict[str, Decimal]
     snapshot_at: datetime | None
     basis: str | None
     reserved: bool = False
@@ -278,7 +274,7 @@ def rank(ask: Ask, candidates: Sequence[Candidate], settings: PlacementSettings,
                           "usageP95": (c.usage_p95 or {}).get(r)}
         bound = "both" if round(commitment["cpu"], 3) == round(commitment["memory"], 3) else \
             "cpu" if commitment["cpu"] > commitment["memory"] else "memory"
-        ranked.append(Ranked(c.cluster_id, score, {f: round(factors[f], 4) for f in FACTORS}, figures, bound, commitment,
-                             c.snapshot_at, c.basis))
+        ranked.append(Ranked(c.cluster_id, score, {f: round(factors[f], 4) for f in FACTORS}, figures, bound, c.snapshot_at,
+                             c.basis))
     ranked.sort(key=lambda x: (-x.score, x.cluster_id))
     return ranked, excluded

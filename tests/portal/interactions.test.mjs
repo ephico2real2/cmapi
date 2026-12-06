@@ -200,21 +200,36 @@ async function walkExpiration() {
   assert.match(await text("main"), /Production namespaces never expire/);
 }
 
-// #537: the sections open and close from the keyboard, Results by policy is last and closed, and its pages are numbered.
+// #537, #26: the sections open and close from the keyboard; Bundle on each cluster, after Clusters, starts closed; Results by
+// policy is last and closed, and its pages are numbered.
 async function walkPolicies() {
   await reload();
   await gotoView(page, { instance: "nonprod", tab: "policies" });
-  // Every built section, in a card or not; only a toggle inside a region proposed for approval and not built (data-proposed, #879),
-  // such as Bundle on each cluster, is left out.
+  // Every built section, in a card or not. A toggle inside a region proposed for approval and not built (data-proposed, #879) is
+  // left out; since Bundle on each cluster was built (#26), the tab has none.
   const toggles = page.locator("main button.disclose:not([data-proposed] button.disclose)");
-  assert.deepEqual(await toggles.allTextContents(), ["Clusters", "Failing, warning and erroring resources", "Refused by cmapi before Git · last 7 days", "Results by policy"], "the order of the sections");
-  assert.deepEqual(await toggles.evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-expanded"))), ["true", "true", "true", "false"]);
-  assert.equal(await page.locator("main table.res").count(), 3, "Results by policy starts closed");
-  const results = toggles.nth(3);
+  assert.deepEqual(await toggles.allTextContents(), ["Clusters", "Bundle on each cluster", "Failing, warning and erroring resources", "Refused by cmapi before Git · last 7 days", "Results by policy"], "the order of the sections");
+  assert.deepEqual(await toggles.evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-expanded"))), ["true", "false", "true", "true", "false"]);
+  assert.equal(await page.locator("main table.res").count(), 3, "Bundle on each cluster and Results by policy start closed");
+
+  const bundle = toggles.nth(1);
+  const bundleRows = page.locator("#pol-bundle-content table.res tbody tr");
+  await step("policies: focus Bundle on each cluster", () => bundle.focus());
+  await step("policies: open Bundle with Enter", () => page.keyboard.press("Enter"));
+  assert.equal(await bundle.getAttribute("aria-expanded"), "true");
+  assert.ok(await bundle.evaluate((el) => el === document.activeElement), "the toggle keeps the focus");
+  const counted = Number(await page.locator(".card:has(#pol-bundle-toggle) .sechead .count").innerText());
+  assert.ok(counted > 0, `the sample has clusters to list (${counted})`);
+  assert.equal(await bundleRows.count(), counted, "a row for each cluster counted");
+  await step("policies: close Bundle with Space", () => page.keyboard.press(" "));
+  assert.equal(await bundle.getAttribute("aria-expanded"), "false");
+  assert.equal(await bundleRows.count(), 0, "a closed Bundle drops its table");
+
+  const results = toggles.nth(4);
   await step("policies: focus Results by policy", () => results.focus());
   await step("policies: open with Enter", () => page.keyboard.press("Enter"));
   assert.equal(await results.getAttribute("aria-expanded"), "true");
-  const rows = () => page.locator("main table.res").nth(3).locator("tbody tr");
+  const rows = () => page.locator("#pol-policies-content table.res tbody tr");
   assert.equal(await rows().count(), 25, "page 1 has 25 rows");
   const range = () => page.locator("main .pager:has(nav.pagenav) .meta").innerText();
   const total = Number(/of (\d+)/.exec(await range())[1]);
@@ -235,7 +250,7 @@ async function walkPolicies() {
   assert.equal(await page.locator("main table.res").count(), 3);
 }
 
-// PR #936 review: the proposed Reports card shows to a holder of reports:read, so the phone width is checked as an operator.
+// PR #936 review: the Reports card (#27) shows to a holder of reports:read, so the phone width is checked as an operator.
 async function narrowReports() {
   await reload();
   await page.getByRole("group", { name: "Signed in as" }).getByRole("button", { name: /^platform-operator/ }).click();

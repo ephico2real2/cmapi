@@ -1,7 +1,8 @@
 """F1: ClusterRole cmapi-deliverer grants only what the worker's deliverer identity calls.
 
-The deliverer client (jobs/watch_sync.py, _deliverer) is used for one Namespace read (watch_sync: the live check before the apply),
-server-side apply (core/sync.py ApplyDelivery.apply_folder: PATCH application/apply-patch+yaml, which is RBAC patch, and create
+The deliverer client (jobs/watch_sync.py, _deliverer) is used for one Namespace read (watch_sync: the live check before the apply;
+the worker's own identity also gets kube-system, whose uid shows that the cluster is the hub, #983, the same get on namespaces,
+held by test_hub_deliverer_writes_only_the_hub.py), server-side apply (core/sync.py ApplyDelivery.apply_folder: PATCH application/apply-patch+yaml, which is RBAC patch, and create
 when the object is new) and delete (ApplyDelivery.prune_objects, prune's namespace delete). The watch cache and every confirming
 read go through the reader import (registry.cache), never the deliverer: the full-plan read of #751 lists ServiceAccounts and
 RoleBindings with the reader (jobs/watch_sync.py _live), and the deliverer is granted no list for it. So list and watch, granted cluster-wide on

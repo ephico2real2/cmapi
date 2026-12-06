@@ -74,7 +74,6 @@ class AppStatus:
     phase: str | None
     revisions: frozenset[str] = frozenset()       # status.sync.revisions (multi-source) or {status.sync.revision}
     resources: tuple[tuple[str, str, str, str], ...] = ()   # (kind, namespace, name, status) from status.resources
-    prune_pending: frozenset[str] = frozenset()   # namespaces waiting on Prune=confirm
 
 
 @dataclass(frozen=True)

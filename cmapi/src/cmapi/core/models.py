@@ -1851,15 +1851,13 @@ class RoleRefView(Api):
 
 
 class BindingView(ObjectMeta):
+    """A binding as it is on the cluster, and whether cmapi made it: a read passes no judgement on a binding that cmapi did
+    not create (#986)."""
     role_ref: RoleRefView = Field(description="The role the binding grants")
     subjects: list[SubjectView] = Field(description="Each subject once, as the authorizer matches them")
     managed_by: Literal["cmapi"] | None = Field(
         description="cmapi when the binding carries cmapi.net/managed: \"true\" (made through cmapi); null otherwise",
         examples=[None])
-    exception: str | None = Field(description="The binding's cmapi.net/unmanaged-exception annotation: an exception that "
-                                              "someone acknowledged on the object itself", examples=[None])
-    findings: list[str] = Field(description="Each User subject, a direct grant that outlives the person's offboarding; empty "
-                                            "when the binding carries an exception", examples=[[]])
 
 
 class SccView(ObjectMeta):
@@ -2035,10 +2033,6 @@ class Health(Api):
     git: str = Field(description="Repository the bot writes to", examples=["cmapi/cluster-configs-nonprod"])
     clusters: dict[str, str] = Field(description="Cluster ID to import status", examples=[{"CRC": "connected"}])
     oldest_due_job_seconds: float | None = Field(default=None, description="Age of the oldest job no worker has claimed; it grows when the worker is dead. Null when the database cannot say", examples=[0.0])
-
-
-class Ok(Api):
-    ok: bool = Field(description="Always true", examples=[True])
 
 
 class TierCatalogView(BaseModel):

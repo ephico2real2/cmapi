@@ -51,7 +51,6 @@ from cmapi.core.render.manifests import (DELETED, ManifestRenderer, NamespaceSpe
 from cmapi.core.tiers import EXPOSURE_KEYS, QuotaChange, TierError, flatten_limits, qty
 from cmapi.plugins.expiration.rules import ExpiryInfo, utc_day, utc_today
 
-SYSTEM_PREFIX = "cmapi.net/"
 ADOPTION_PLUGIN = "adoption"
 REBUILD_REASON = "rebuild"           # the reason of a request rebuilt from its bot branch after a restore (#762)
 # How far before the start of cmapi's day the submit reads the host's PRs (#855). A PR's created_at is the host's clock and the
