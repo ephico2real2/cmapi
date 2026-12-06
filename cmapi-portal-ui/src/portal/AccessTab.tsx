@@ -5,6 +5,8 @@
 //   1. The cluster chips are GET /api/v1/clusters; the kind buttons pick one of five lists of the cluster, read live through its
 //      reader (objects:read): .../clusterroles, /clusterrolebindings, /sccs, /users or /groups, with the filter as `q` and the
 //      API's cursors. A cluster that does not answer is 503 cluster-unreachable, shown as such and never as an empty list.
+//      Each object is listed as it is, a binding with who made it: no finding and no mark on what cmapi did not create (the
+//      owner's decision 29, #986).
 //   2. Show grants on a user or a group reads it (.../users/{name} or .../groups/{name}) and every grant that reaches it
 //      (.../bindings), each with its path: direct, group, scc-users, scc-groups or scc-rbac.
 //   3. Find a person: from two characters, GET /api/v1/directory/users?q= lists up to ten people; picking one reads them
@@ -18,7 +20,7 @@ import { useAccessList, useDirectorySearch, useDirectoryUser, useSubject, useSub
 import type { AccessKind, AccessPage, ReadCoverage, SubjectKind } from "../api/hooks/clusters";
 import { AccessView } from "../components/clusters/AccessView";
 import type { AccessVM } from "../components/clusters/AccessView";
-import { cells, pill } from "../components/clusters/parts";
+import { cells } from "../components/clusters/parts";
 import type { RowView } from "../components/clusters/parts";
 import { Callout, focusAfter, focusBack } from "../components/ui";
 import { grantsIn } from "./access";
@@ -106,11 +108,11 @@ function Access({ me, config, params, setParams }: { me: Me } & TabProps) {
     if (!data) return { cols: [], rows: [] };
     switch (data.kind) {
       case "clusterroles": return { cols: ["ClusterRole", "Aggregated", "What it allows"], rows: data.list.items.map((r) => ({ cells: cells([r.name, r.aggregated ? "yes" : "no", allows(r.rules, r.aggregated)]) })) };
-      case "clusterrolebindings": return { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by", "Findings"],
+      case "clusterrolebindings": return { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"],
         rows: data.list.items.map((b) => ({ cells: cells([b.name, b.roleRef.name, b.subjects.map((s) => `${s.kind} ${s.namespace ? `${s.namespace}/` : ""}${s.name}`).join(", ") || "none",
-          b.managedBy ?? "not cmapi", b.findings.length ? pill(b.findings[0], "warn") : "none"]) })) };
+          b.managedBy ?? "not cmapi"]) })) };
       case "sccs": return { cols: ["SCC", "Priority", "Privileged", "Run as user", "Users", "Groups", "Volumes"],
-        rows: data.list.items.map((x) => ({ cells: cells([x.name, x.priority == null ? "—" : String(x.priority), x.allowPrivilegedContainer ? pill("yes", "bad") : "no", x.runAsUser, list(x.users), list(x.groups), list(x.volumes)]) })) };
+        rows: data.list.items.map((x) => ({ cells: cells([x.name, x.priority == null ? "—" : String(x.priority), x.allowPrivilegedContainer ? "yes" : "no", x.runAsUser, list(x.users), list(x.groups), list(x.volumes)]) })) };
       case "users": return { cols: ["User", "Full name", "Identities", "Groups", ""],
         rows: data.list.items.map((u) => ({ cells: cells([u.name, u.fullName, list(u.identities), list(u.groups), showGrantsCell("User", u.name)]) })) };
       case "groups": return { cols: ["Group", "Users", ""], rows: data.list.items.map((g) => ({ cells: cells([g.name, list(g.users), showGrantsCell("Group", g.name)]) })) };

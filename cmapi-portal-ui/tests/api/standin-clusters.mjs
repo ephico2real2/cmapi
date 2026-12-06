@@ -17,18 +17,21 @@ const op = (name) => structuredClone(SAMPLES.operations[name].response.body);
 const LIMIT_MAX = 500;
 const HOUR = 3600e3;
 
-/** A connected cluster of the fleet, from the recorded GET /api/v1/clusters item. */
+/**
+ * A connected cluster of the fleet, from the recorded GET /api/v1/clusters item. `mode` is its delivery mode, as routers/me.py
+ * _with_delivery and plugins/sync both read it (DeliveryConfig.mode_for): the samples' instance delivers by `apply`.
+ */
 export function clusterOf(clusterId, { environment = "dev", status = "connected", writes = true, findings = [], statusSince = "2026-12-04T20:45:59Z", serverVersion = "v1.35.6-fake",
-  tokenExpiresAt = "2026-12-10T17:05:00Z", labels = { region: "us-central" } } = {}) {
+  tokenExpiresAt = "2026-12-10T17:05:00Z", labels = { region: "us-central" }, mode = "apply" } = {}) {
   const base = op("core_clusters").items[0];
   return { ...base, clusterId, environment, status, writes, findings, findingDetails: findings.map((finding) => ({ finding, fix: "Fix the import Secret." })), statusSince, serverVersion,
-    tokenExpiresAt, labels, gitopsPath: `clusters/${clusterId}`, secretName: `cmapi-cluster-${clusterId.toLowerCase().replaceAll("_", "-")}` };
+    tokenExpiresAt, labels, gitopsPath: `clusters/${clusterId}`, secretName: `cmapi-cluster-${clusterId.toLowerCase().replaceAll("_", "-")}`, delivery: { mode } };
 }
 
-/** Three clusters: CRC (dev, apply, the samples' cluster), OCP_RND (rnd, argocd, one Application out of sync) and OCP_DOWN (dev, unreachable). */
+/** Three clusters: CRC (dev, apply, the samples' cluster), OCP_RND (rnd, argocd, one Application out of sync) and OCP_DOWN (dev, argocd, unreachable). */
 export function clusterFleet() {
-  return [clusterOf("CRC"), clusterOf("OCP_RND", { environment: "rnd", serverVersion: "v1.31.4" }),
-    clusterOf("OCP_DOWN", { status: "unreachable", statusSince: "2026-12-04T15:30:12Z", findings: ["GET /version: no answer within 10 s"], writes: false })];
+  return [clusterOf("CRC"), clusterOf("OCP_RND", { environment: "rnd", serverVersion: "v1.31.4", mode: "argocd" }),
+    clusterOf("OCP_DOWN", { status: "unreachable", statusSince: "2026-12-04T15:30:12Z", findings: ["GET /version: no answer within 10 s"], writes: false, mode: "argocd" })];
 }
 
 /** The people of the directory: the recorded one and three more, each with an employee ID that only an operator reads. */
@@ -42,8 +45,6 @@ export const DIRECTORY = [
 /** The fields that standin.mjs adds to its state for these routes. */
 export function clustersState() {
   return {
-    /** clusterId → delivery mode (jobs/delivery.py mode_of); a cluster not named is `apply`, the samples' instance's. */
-    clusterModes: { OCP_RND: "argocd", OCP_DOWN: "argocd" },
     /** clusterId → the Argo CD Applications of GET .../sync; a cluster not named has one, Synced and Healthy. */
     syncApps: {},
     /** clusterId → its ClusterSnapshot's `snapshot` state; a cluster not named has the recorded one, complete. */
@@ -147,7 +148,7 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
     const id = sync[1];
     const denied = scoped(id, "objects:read");
     if (denied) return send(denied);
-    const mode = state.clusterModes[id] ?? "apply";
+    const mode = cluster(id).delivery.mode;
     const out = { clusterId: id, mode, state: "read", detail: null, applications: [], readAt: new Date().toISOString() };
     if (mode === "apply") return ok({ ...out, state: "not-applicable", detail: `delivery mode apply: the worker applies ${id}'s folders, and no Argo CD Application does` });
     if (cluster(id).status !== "connected") return send(unreachable(id, "its Argo CD Applications cannot be read"));

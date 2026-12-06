@@ -506,6 +506,44 @@ test("#986 a binding reads with who made it and no finding, in the API's samples
   assert.doesNotMatch(table, /Findings/);
 });
 
+// #968: GET /api/v1/clusters carries each cluster's delivery mode, from configuration; a cluster that does not answer shows it too.
+test("#968 a cluster's Delivery is its ClusterView's delivery.mode, one of the API's modes, in the list and on its card", () => {
+  assert.ok(contract.components.schemas.ClusterView.required.includes("delivery"));
+  const modes = contract.components.schemas.ClusterDelivery.properties.mode.enum;
+  let down = 0;
+  for (const instance of INSTANCES) {
+    const c = as(instance, "ops", "clusters");
+    for (const row of c.renderVals().cl.rows) {
+      const [id, , status, , mode] = row.cells.map((x) => x.t);
+      assert.ok(modes.includes(mode), `${id}: ${mode} is not one of ${modes}`);
+      row.cells[8].pick();
+      assert.equal(c.renderVals().cl.sync.mode, mode, `${id}: the Delivery card names the list's mode`);
+      if (!status.startsWith("connected")) down++;
+    }
+  }
+  assert.ok(down > 0, "an unreachable cluster is among them");
+});
+
+// WCAG 2.2, 2.5.3 Label in Name, and the W3C's best practice that the name starts with the visible words: "Open in Quotas:
+// payments-dev", never "Open payments-dev in Quotas" (axe label-content-name-mismatch).
+test("2.5.3 each row button of the Clusters and Access tabs is named by its visible words first", () => {
+  for (const instance of INSTANCES) {
+    const c = as(instance, "ops", "clusters"), buttons = [];
+    for (const row of c.renderVals().cl.rows) {
+      row.cells[8].pick();
+      const cl = c.renderVals().cl;
+      buttons.push(...[...cl.rows, ...cl.ns.rows].flatMap((r) => r.cells.filter((x) => x.btn)));
+    }
+    const a = as(instance, "ops", "access");
+    for (const view of ["users", "groups"]) {
+      a.setState({ aview: view });
+      buttons.push(...a.renderVals().ac.rows.flatMap((r) => r.cells.filter((x) => x.btn)));
+    }
+    assert.ok(buttons.some((b) => b.t === "Open in Quotas") && buttons.some((b) => b.t === "Show grants"), instance);
+    assert.deepEqual(buttons.filter((b) => !b.aria.startsWith(b.t)).map((b) => `${b.t} → ${b.aria}`), [], instance);
+  }
+});
+
 test("the standalone runtime parses as ES2019", () => {
   parse(readFileSync(join(portal, "runtime", "dc-lite.js"), "utf8"), { ecmaVersion: 2019 });
 });

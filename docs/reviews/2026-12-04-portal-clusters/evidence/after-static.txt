@@ -1,0 +1,17 @@
+mockups/portal/dist/portal.html is up to date
+ok - the API types match cmapi/contract/openapi.json
+ok - extract-model
+ok - contract
+ok - the New namespace form reads each keyword of GET /api/v1/metadata-keys or lists it as ignored
+ok - the New namespace form finds the team that placement ranks for by the answer's team label
+ok - the text reader leaves out exactly each marked element, and fails on one it cannot bound
+ok - a data-proposed region is left out of the comparison
+ok - a marked row and a marked cell are left out, and the built cell beside them is compared
+ok - a built string the page drops still fails
+ok - a built table cell beside a proposed button is still compared
+ok - a built region still marked proposed fails, so the marker is removed when it is built
+ok - the text readers of the mockup leave out exactly the marked elements
+ok - 17 data-proposed markers in Main.dc.html, each naming an issue that MOCKUP-CONTRACT.md lists
+ok - app styles use PatternFly tokens only
+STATIC-ALL-PASS
+exit 0

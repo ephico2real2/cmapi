@@ -4,7 +4,7 @@
 // call to the real service or a cluster. PW_CHANNEL=chrome runs it in the installed Chrome, and PW_HEADED=1 shows the window.
 // SHOTS=<dir> also saves the screenshots of each tab at 390, 820 and 1440 px, light and dark.
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { AxeBuilder } from "@axe-core/playwright";
@@ -14,6 +14,8 @@ import { Readable } from "node:stream";
 import { apiHandler, namespaceRecord, servePortal, startApi, startIssuer, USERS } from "./standin.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** The recorded answers the stand-in serves (cmapi/src/cmapi/contract/samples.json), so a check names their values, not a copy. */
+const SAMPLES = JSON.parse(readFileSync(join(app, "..", "cmapi", "src", "cmapi", "contract", "samples.json"), "utf8")).operations;
 const shots = process.env.SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 
@@ -73,22 +75,23 @@ const done = async (s) => {
   assert.deepEqual(s.errors, [], "no console errors");
 };
 
-await check("CL-L the clusters list: each cluster's row, its delivery mode from its sync, the head, and the calls", async () => {
+await check("CL-L the clusters list: each cluster's row, its delivery mode from the list with no sync call for it, the head, and the calls", async () => {
   const s = await fresh();
   await open(s.page, "#clusters");
   const p = panel(s.page);
   await p.getByText("3 clusters · 1 need attention").waitFor();
-  await s.page.locator('table[aria-label="Clusters"] tbody tr').first().getByText("apply").waitFor();
-  await s.page.locator('table[aria-label="Clusters"] tbody tr').nth(1).getByText("argocd").waitFor();
+  // The open cluster's Delivery card has read its sync: every read of the tab has been sent by now.
+  await p.getByText("delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does").waitFor();
   const rows = (await rowsOf(s.page, "Clusters"));
   assert.deepEqual(rows[0].slice(0, 5), ["CRC", "dev", "connected", "yes", "apply"]);
   assert.deepEqual(rows[1].slice(0, 5), ["OCP_RND", "rnd", "connected", "yes", "argocd"]);
-  assert.deepEqual(rows[2].slice(0, 5), ["OCP_DOWN", "dev", "unreachable since 15:30", "no", "—"], "an unreachable argocd cluster's sync is 503: no mode (#968)");
+  assert.deepEqual(rows[2].slice(0, 5), ["OCP_DOWN", "dev", "unreachable since 15:30", "no", "argocd"], "an unreachable cluster shows its mode: it is configuration (#968)");
   assert.equal(rows[2][6], "Dec 10 17:05");
   assert.equal(rows[0].at(-1), "Selected");
   assert.equal(await p.getByRole("button", { name: "Open OCP_RND" }).count(), 1, "each other row has Open, named by its cluster");
   assert.equal(seen("/api/v1/clusters").length >= 1, true);
-  for (const id of ["CRC", "OCP_RND", "OCP_DOWN"]) assert.equal(seen(`/api/v1/clusters/${id}/sync`).length >= 1, true, `${id}'s sync is read for its mode`);
+  assert.equal(seen("/api/v1/clusters/CRC/sync").length, 1, "the open cluster's sync is read once, for its Delivery card");
+  for (const id of ["OCP_RND", "OCP_DOWN"]) assert.equal(seen(`/api/v1/clusters/${id}/sync`).length, 0, `no sync call is made to learn ${id}'s mode`);
   await done(s);
 });
 
@@ -102,7 +105,7 @@ await check("CL-H import and health: the cluster's rows, its nodes and watches, 
   await p.getByText("yes · clusters/CRC").waitFor();
   const watches = (await rowsOf(s.page, "Watches"));
   assert.deepEqual(watches.map((r) => r.slice(0, 2)), [["Namespace", "ok"], ["ResourceQuota", "ok"], ["LimitRange", "ok"]]);
-  assert.equal(watches[0][2], "11.3 s");
+  assert.equal(watches[0][2], `${SAMPLES.core_cluster_health.response.body.watches[0].cacheAgeSeconds} s`, "the watch's age as the API gives it");
   assert.equal(await s.page.locator("#cl-health .pf-v6-c-label.pf-m-success", { hasText: "healthy" }).count(), 1);
   assert.equal(seen("/api/v1/clusters/CRC").length, 1);
   assert.equal(seen("/api/v1/clusters/CRC/health").length, 1);
@@ -114,6 +117,7 @@ await check("CL-H import and health: the cluster's rows, its nodes and watches, 
   await p.getByText("no: reads only, until clusters.yaml names it").waitFor();
   await p.getByText("503 cluster-unreachable", { exact: true }).waitFor();
   await p.getByText(/^The API answers 503 cluster-unreachable: OCP_DOWN is unreachable/).waitFor();
+  await p.getByText("Delivery · argocd").waitFor();
   assert.match(s.page.url(), /#clusters\?cluster=OCP_DOWN$/, "the open cluster is in the address");
   await done(s);
 });
@@ -263,6 +267,28 @@ await check("CL-N namespaces on the cluster: the search is the API's q, and Open
   await done(s);
 });
 
+// WCAG 2.2, 2.5.3 Label in Name: "For user interface components with labels that include text or images of text, the name
+// contains the text that is presented visually." The W3C's Understanding page adds the best practice that the name starts with
+// it, so a row's button reads "Open in Quotas: payments-dev", never "Open payments-dev in Quotas" (axe label-content-name-mismatch).
+await check("CL-LN label in name: each row button's name starts with its visible words, on both tabs, and axe finds no mismatch", async () => {
+  const s = await fresh({ namespaces: [namespaceRecord({ name: "payments-dev", team: "payments" })] });
+  const named = (label) => s.page.locator(`table[aria-label="${label}"] tbody button`).evaluateAll((bs) => bs.map((b) => ({ text: b.innerText.trim(), name: (b.getAttribute("aria-label") ?? b.innerText).trim() })));
+  const mismatch = async () => (await new AxeBuilder({ page: s.page }).withRules(["label-content-name-mismatch"]).analyze()).violations.flatMap((v) => v.nodes.map((n) => `${v.id}: ${n.target}`));
+  await open(s.page, "#clusters");
+  await s.page.getByText("1–1 of 1").waitFor();
+  assert.deepEqual(await mismatch(), [], "#clusters");
+  const buttons = [...await named("Clusters"), ...await named("Namespaces on the cluster")];
+  assert.ok(buttons.some((b) => b.name === "Open in Quotas: payments-dev"), JSON.stringify(buttons));
+  assert.deepEqual(buttons.filter((b) => !b.name.startsWith(b.text)), [], "a name that does not start with the button's words");
+  await open(s.page, "#access");
+  await s.page.getByText("1–2 of 2 · User watch: ok, 0.2 s old").waitFor();
+  assert.deepEqual(await mismatch(), [], "#access");
+  const access = await named("Access objects");
+  assert.deepEqual(access.map((b) => b.name), ["Show grants: user PDoe", "Show grants: user pdoe"]);
+  assert.deepEqual(access.filter((b) => !b.name.startsWith(b.text)), []);
+  await done(s);
+});
+
 await check("CL-A adoption: the candidates with the keys they lack, the skipped with their rule, and the scan off without adoption:write", async () => {
   const s = await fresh({ user: "requester" });
   await open(s.page, "#clusters");
@@ -334,11 +360,18 @@ await check("AC-L access lists: each kind's call and columns, the filter as q, t
   const pick = (name) => p.getByRole("group", { name: "What to list" }).getByRole("button", { name, exact: true }).click();
   await pick("ClusterRoles");
   await p.getByText("* on * (aggregated)").waitFor();
+  // #986, the owner's decision 29: each object as it is, a binding with who made it, and no judgement on what cmapi did not create.
+  const heads = () => s.page.locator('table[aria-label="Access objects"] thead th').allInnerTexts();
+  const marks = () => s.page.locator('table[aria-label="Access objects"] tbody .pf-v6-c-label').count();
   await pick("ClusterRoleBindings");
   await p.getByText("Group payments-admins, ServiceAccount orphan").waitFor();
+  assert.deepEqual(await heads(), ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"], "no Findings column");
+  assert.ok((await rowsOf(s.page, "Access objects")).every((r) => r.length === 4), "four cells a binding");
+  assert.equal(await marks(), 0, "no finding pill on a binding");
   await pick("SCCs");
   await p.getByText("RunAsAny").first().waitFor();
   assert.deepEqual((await rowsOf(s.page, "Access objects"))[1].slice(0, 4), ["privileged", "—", "yes", "RunAsAny"]);
+  assert.equal(await marks(), 0, "allowPrivilegedContainer is a plain yes or no, with no tone");
   await pick("Groups");
   await p.getByText("pdoe, zed").waitFor();
   await p.getByLabel("Filter by name").fill("pay");
@@ -409,6 +442,10 @@ await check("R981-1 a card outside the person's environments says what its route
   await open(s.page, "#clusters");
   const p = panel(s.page);
   await p.getByText("Not shown: capacity:read is not granted").waitFor();
+  // The delivery mode is in the list (clusters:read): a dev cluster shows it to a person with no objects:read in dev (#968).
+  assert.deepEqual((await rowsOf(s.page, "Clusters")).map((r) => r[4]), ["apply", "argocd", "argocd"]);
+  await p.getByText("Delivery · apply").waitFor();
+  assert.equal(api.state.seen.filter((c) => c.path.endsWith("/sync")).length, 0, "no sync is read: the open cluster's is not theirs to read");
   await p.getByText("The snapshot needs capacity:read in dev. The API answers 404 cluster-not-found: \"Unknown cluster CRC\".").waitFor();
   assert.equal(seen("/api/v1/clusters/CRC/capacity").length, 0);
   assert.equal(seen("/api/v1/clusters/CRC/capacity/history").length, 0);
@@ -500,6 +537,26 @@ await check("R981-3 a write in flight: Not now and another cluster wait for its 
 });
 
 await check("CL-X accessibility and layout: axe at 1440 and 390 px with a panel open, no sideways scroll at 390, 820 and 1440", async () => {
+  /** One state of a tab: no sideways scroll and no placeholder at every width, axe at 1440 and 390, and its screenshots. */
+  const inspect = async (s, width, name) => {
+    const layout = await s.page.evaluate(() => {
+      const doc = document.documentElement, main = document.querySelector("main")?.parentElement ?? doc;
+      return { doc: doc.scrollWidth - doc.clientWidth, main: main.scrollWidth - main.clientWidth, leftover: /\{\{|undefined|NaN/.test(document.getElementById("root").textContent) };
+    });
+    assert.deepEqual(layout, { doc: 0, main: 0, leftover: false }, `${name} at ${width}`);
+    if (width !== 820) {
+      const scan = await new AxeBuilder({ page: s.page }).analyze();
+      const bad = scan.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id}: ${v.nodes[0].target}`);
+      assert.deepEqual(bad, [], `${name} at ${width}`);
+    }
+    if (shots) {
+      for (const theme of ["light", "dark"]) {
+        await s.page.evaluate((dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark), theme === "dark");
+        await s.page.screenshot({ path: join(shots, `${name}-${width}-${theme}.png`), fullPage: true });
+      }
+      await s.page.evaluate(() => document.documentElement.classList.remove("pf-v6-theme-dark"));
+    }
+  };
   for (const width of [1440, 820, 390]) {
     for (const hash of ["#clusters", "#access"]) {
       const s = await fresh({ width });
@@ -507,28 +564,21 @@ await check("CL-X accessibility and layout: axe at 1440 and 390 px with a panel 
       const p = panel(s.page);
       if (hash === "#clusters") {
         await p.getByText("Import and health · CRC · dev").waitFor();
+        // #968: the list, each cluster's Delivery from its delivery.mode, and the open cluster's cards, as the tab opens.
+        await p.getByText("delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does").waitFor();
+        await inspect(s, width, "clusters-list");
         await p.getByRole("button", { name: "Scan for adoption" }).click();
         await p.getByRole("button", { name: "Check (dry run)" }).click();
         await p.getByText(/The check passed \(dry run, 200\)/).waitFor();
+        await inspect(s, width, "clusters");
       } else {
         await p.getByRole("button", { name: "Show grants: user pdoe", exact: true }).click();
         await p.getByText("User pdoe on CRC").waitFor();
-      }
-      const layout = await s.page.evaluate(() => {
-        const doc = document.documentElement, main = document.querySelector("main")?.parentElement ?? doc;
-        return { doc: doc.scrollWidth - doc.clientWidth, main: main.scrollWidth - main.clientWidth, leftover: /\{\{|undefined|NaN/.test(document.getElementById("root").textContent) };
-      });
-      assert.deepEqual(layout, { doc: 0, main: 0, leftover: false }, `${hash} at ${width}`);
-      if (width !== 820) {
-        const scan = await new AxeBuilder({ page: s.page }).analyze();
-        const bad = scan.violations.filter((v) => ["serious", "critical"].includes(v.impact)).map((v) => `${v.id}: ${v.nodes[0].target}`);
-        assert.deepEqual(bad, [], `${hash} at ${width}`);
-      }
-      if (shots) {
-        for (const theme of ["light", "dark"]) {
-          await s.page.evaluate((dark) => document.documentElement.classList.toggle("pf-v6-theme-dark", dark), theme === "dark");
-          await s.page.screenshot({ path: join(shots, `${hash.slice(1)}-${width}-${theme}.png`), fullPage: true });
-        }
+        await inspect(s, width, "access");
+        // #986: the ClusterRoleBindings as they are, each with who made it and no Findings column.
+        await p.getByRole("group", { name: "What to list" }).getByRole("button", { name: "ClusterRoleBindings", exact: true }).click();
+        await p.getByText("Group payments-admins, ServiceAccount orphan").waitFor();
+        await inspect(s, width, "access-bindings");
       }
       await done(s);
     }

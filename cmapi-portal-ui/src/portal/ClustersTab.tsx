@@ -2,8 +2,8 @@
 // footnotes name. MOCKUP-CONTRACT.md, "Where the portal's Clusters and Access tabs differ from the mockup", lists what differs.
 //
 // The workflow, step by step:
-//   1. GET /api/v1/clusters lists every cluster (clusters:read). Each row's Delivery is its GET .../sync's mode (#968). The open
-//      cluster is the address's `cluster`, else the first; Open on a row opens another.
+//   1. GET /api/v1/clusters lists every cluster (clusters:read). Each row's Delivery is its `delivery.mode`, from configuration
+//      (#968): no call per cluster. The open cluster is the address's `cluster`, else the first; Open on a row opens another.
 //   2. The open cluster: GET /api/v1/clusters/{id} and .../health (clusters:read), .../sync (objects:read), .../capacity and
 //      .../capacity/history from today's first hour (capacity:read), .../namespaces?q=&limit=10 (objects:read), and the adoption
 //      candidates and skipped namespaces (namespaces:write). Each card asks only what the person's roles grant in the cluster's
@@ -16,7 +16,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useClusters, useMe, useNamespaceList, useAdoptionList } from "../api/hooks";
 import type { Me } from "../api/hooks";
-import { useCluster, useClusterCapacity, useClusterHealth, useClusterHistory, useClusterModes, useClusterSync, useProbe, useRunSnapshot, useScan } from "../api/hooks/clusters";
+import { useCluster, useClusterCapacity, useClusterHealth, useClusterHistory, useClusterSync, useProbe, useRunSnapshot, useScan } from "../api/hooks/clusters";
 import type { AdoptionScanView, Answer, ClusterSnapshot, ClusterSync, ClusterView } from "../api/hooks/clusters";
 import { ClustersView } from "../components/clusters/ClustersView";
 import type { ClustersVM } from "../components/clusters/ClustersView";
@@ -82,8 +82,6 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   // A cluster that clusters.yaml does not name has no environment: its capacity and adoption routes answer nobody (clustersParts).
   const named = env !== "";
   const canCap = named && can("capacity:read");
-  // The mode of each cluster whose sync the person may read (objects:read in its environment); the others show "—".
-  const modes = useClusterModes(items.filter((c) => grantsIn(me.access, "objects:read", c.environment)).map((c) => c.clusterId), true);
 
   const one = useCluster(id);
   const health = useClusterHealth(id);
@@ -145,7 +143,7 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   const rows: RowView[] = items.map((c) => {
     const on = c === sel;
     return { cls: on ? "sel" : "", cells: cells([c.clusterId, c.environment, pill(c.status + (c.status !== "connected" ? ` since ${minuteOf(c.statusSince)}` : ""), CL_TONE[c.status] ?? ""),
-      c.writes ? "yes" : pill("no", "warn"), modes.get(c.clusterId) ?? "—", c.serverVersion, whenOf(c.tokenExpiresAt), String(c.findings.length),
+      c.writes ? "yes" : pill("no", "warn"), c.delivery.mode, c.serverVersion, whenOf(c.tokenExpiresAt), String(c.findings.length),
       { t: on ? "Selected" : "Open", btn: true, aria: `${on ? "Selected: " : "Open "}${c.clusterId}`, pick: () => pick(c) }]) };
   });
 
@@ -166,17 +164,18 @@ function Clusters({ me, instLabel, params, setParams, open }: { me: Me; instLabe
   const watches = (h?.watches ?? []).map((w) => ({ cells: cells([w.kind, pill(w.state, w.state === "ok" ? "ok" : "bad"), w.cacheAgeSeconds == null ? "—" : `${w.cacheAgeSeconds} s`, w.detail || "—"]) }));
   const status = v?.status ?? "";
 
-  // ---------- delivery
+  // ---------- delivery: the mode is the cluster's configuration (#968), so it shows when the sync read fails or is not the person's.
+  const mode = v?.delivery.mode ?? "—";
   const unreachable = sync.state === "error" && sync.code === "cluster-unreachable";
   const syncVm = ((): ClustersVM["sync"] => {
     if (unreachable) {
-      return { mode: "—", state: "503 cluster-unreachable", tone: "bad", detail: `The API answers 503 cluster-unreachable: ${sync.cause}. No Application is listed as if there were none.`, hasDetail: true, hasApps: false, apps: [], message: "", hasMessage: false };
+      return { mode, state: "503 cluster-unreachable", tone: "bad", detail: `The API answers 503 cluster-unreachable: ${sync.cause}. No Application is listed as if there were none.`, hasDetail: true, hasApps: false, apps: [], message: "", hasMessage: false };
     }
     const s: ClusterSync | null = sync.state === "ok" ? sync.data : null;
-    if (!s) return { mode: "—", state: "", tone: "", detail: "", hasDetail: false, hasApps: false, apps: [], message: "", hasMessage: false };
+    if (!s) return { mode, state: "", tone: "", detail: "", hasDetail: false, hasApps: false, apps: [], message: "", hasMessage: false };
     const apps = s.applications;
     const off = apps.find((x) => x.sync !== "Synced");
-    return { mode: s.mode, state: s.state, tone: s.state === "read" ? (off || !apps.length ? "warn" : "ok") : "", detail: s.detail ?? "", hasDetail: !!s.detail, hasApps: apps.length > 0,
+    return { mode, state: s.state, tone: s.state === "read" ? (off || !apps.length ? "warn" : "ok") : "", detail: s.detail ?? "", hasDetail: !!s.detail, hasApps: apps.length > 0,
       apps: apps.map((x) => ({ cells: cells([x.name, x.namespace, pill(x.state, x.state === "found" ? "ok" : "warn"), pill(x.sync ?? "—", x.sync === "Synced" ? "ok" : "warn"),
         pill(x.health ?? "—", x.health === "Healthy" ? "ok" : "bad"), x.revision, x.operationPhase]) })),
       message: off && apps[0] === off ? `${off.operationMessage ?? off.detail ?? ""} · out of sync: ${off.outOfSync.map((r) => `${r.kind} ${r.namespace ? `${r.namespace}/` : ""}${r.name}`).join(", ") || "none"}` : "",

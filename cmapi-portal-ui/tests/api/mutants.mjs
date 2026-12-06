@@ -451,7 +451,7 @@ const MUTANTS = [
   ["#15 two columns swapped", "src/portal/ClustersTab.tsx", "cells([c.clusterId, c.environment,", "cells([c.environment, c.clusterId,", "portal-clusters", "CL-L"],
   ["#15 a count shows another count", "src/portal/ClustersTab.tsx", "${n.notReady ?? 0} not ready", "${n.total} not ready", "portal-clusters", "CL-H"],
   ["#15 the health pill the wrong colour", "src/portal/ClustersTab.tsx", `healthTone: h?.healthy ? "ok"`, `healthTone: h?.healthy ? "warn"`, "portal-clusters", "CL-H"],
-  ["#15 the delivery mode is not read", "src/portal/ClustersTab.tsx", "modes.get(c.clusterId) ?? \"—\"", "\"—\"", "portal-clusters", "CL-L"],
+  ["#15 the delivery mode is not read", "src/portal/ClustersTab.tsx", "c.delivery.mode, c.serverVersion", "\"—\", c.serverVersion", "portal-clusters", "CL-L"],
   ["#15 an action is offered whatever the roles", "src/portal/clustersParts.tsx", "const ok = grantsIn(me.access, permission, env);", "const ok = true;", "portal-clusters", "CL-O"],
   ["#15 Probe is connected to nothing", "src/portal/ClustersTab.tsx", "confirm: () => probe.run(id),", "confirm: () => undefined,", "portal-clusters", "CL-P"],
   ["#15 Close does not give the focus back", "src/portal/ClustersTab.tsx", ".find((b) => b.textContent?.trim() === OPENER[where][1])", ".find(() => false)", "portal-clusters", "CL-P"],
@@ -462,6 +462,11 @@ const MUTANTS = [
   ["#26 the scan opens candidates the check did not plan", "src/portal/ClustersTab.tsx", "const write = { clusterId: id, namespaces: planned,", "const write = { clusterId: id, namespaces: plan?.items.map((i) => i.namespace) ?? [],", "portal-clusters", "CL-SC"],
   ["#15 an unreachable cluster reads as an empty list", "src/components/clusters/AccessView.tsx", "{ac.down && <div role=\"alert\">", "{false && <div role=\"alert\">", "portal-clusters", "AC-L"],
   ["#15 the employee ID is said to anyone", "src/portal/AccessTab.tsx", `"employeeId" in p ? p.employeeId ?? "—" : "shown to an operator only"`, `p.employeeId ?? "—"`, "portal-clusters", "AC-D"],
+  // #968, #986 and 2.5.3, the merge of PR #981 with main.
+  ["#968 the Delivery card loses the mode of a cluster that does not answer", "src/portal/ClustersTab.tsx", `const mode = v?.delivery.mode ?? "—";`, `const mode = sync.state === "ok" ? sync.data.mode : "—";`, "portal-clusters", "CL-H"],
+  ["#986 a binding gets a Findings column again", "src/portal/AccessTab.tsx", `["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"]`, `["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by", "Findings"]`, "portal-clusters", "AC-L"],
+  ["#986 a privileged SCC is marked", "src/portal/AccessTab.tsx", `x.allowPrivilegedContainer ? "yes" : "no"`, `x.allowPrivilegedContainer ? { t: "yes", pill: true, tone: "bad" } : "no"`, "portal-clusters", "AC-L"],
+  ["2.5.3 Open in Quotas is named with the namespace first", "src/portal/ClustersTab.tsx", "aria: `Open in Quotas: ${x.name}`", "aria: `Open ${x.name} in Quotas`", "portal-clusters", "CL-LN"],
 ];
 
 const SUITE_TIMEOUT_MS = 240_000;

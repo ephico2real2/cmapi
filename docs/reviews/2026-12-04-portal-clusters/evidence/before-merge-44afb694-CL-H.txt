@@ -1,0 +1,9 @@
+not ok - CL-H import and health: the cluster's rows, its nodes and watches, and the healthy pill
+  locator.waitFor: Timeout 8000ms exceeded.
+  Call log:
+    - waiting for getByRole('tabpanel').getByText('Delivery · argocd') to be visible
+  
+      at /Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/before/cmapi-portal-ui/tests/api/portal-clusters.test.mjs:120:42
+      at async check (/Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/before/cmapi-portal-ui/tests/api/portal-clusters.test.mjs:65:5)
+0 checks passed, with failures above
+exit 1

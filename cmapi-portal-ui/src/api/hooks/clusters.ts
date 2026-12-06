@@ -1,6 +1,6 @@
 // The hooks of the Clusters and Access tabs (#15, #21, #26): one typed hook for each endpoint they read, and the three writes of
 // the Clusters tab (Probe now, Run snapshot now, the adoption scan). Server data lives in TanStack Query, as in ../hooks.ts.
-import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { resultOf, useApi, useOneAtATime } from "../hooks";
 import type { Result } from "../hooks";
 import { problemOf } from "../problem";
@@ -95,26 +95,15 @@ export function useClusterHealth(id: string): Result<ClusterHealth> & { reload: 
   return { ...resultOf(query), reload: () => void query.refetch() };
 }
 
-const syncQuery = (api: ReturnType<typeof useApi>, id: string, enabled: boolean) => ({
-  queryKey: ["cluster-sync", id], enabled: enabled && id !== "", staleTime: 60_000,
-  queryFn: async ({ signal }: { signal: AbortSignal }) => read(await api.GET("/api/v1/clusters/{cluster_id}/sync", { params: { path: { cluster_id: id } }, signal }))
-});
-
-/** GET /api/v1/clusters/{cluster_id}/sync: Argo CD's view of the cluster, or why there is none (objects:read). */
+/**
+ * GET /api/v1/clusters/{cluster_id}/sync: Argo CD's view of the open cluster, or why there is none (objects:read). The delivery
+ * mode is not read here: each ClusterView carries it as `delivery.mode`, from configuration (#968).
+ */
 export function useClusterSync(id: string, enabled = true): Result<ClusterSync> & { reload: () => void } {
   const api = useApi();
-  const query = useQuery(syncQuery(api, id, enabled));
+  const query = useQuery({ queryKey: ["cluster-sync", id], enabled: enabled && id !== "",
+    queryFn: async ({ signal }) => read(await api.GET("/api/v1/clusters/{cluster_id}/sync", { params: { path: { cluster_id: id } }, signal })) });
   return { ...resultOf(query), reload: () => void query.refetch() };
-}
-
-/**
- * The delivery mode of each listed cluster: its GET .../sync, the one answer that names it (ClusterView has no mode; #968). Kept a
- * minute, so the list does not read Argo CD again on every visit. A cluster whose read fails has no mode to show.
- */
-export function useClusterModes(ids: string[], enabled: boolean): Map<string, string> {
-  const api = useApi();
-  const results = useQueries({ queries: ids.map((id) => syncQuery(api, id, enabled)) });
-  return new Map(ids.flatMap((id, i) => (results[i].data ? [[id, results[i].data.mode] as [string, string]] : [])));
 }
 
 /** GET /api/v1/clusters/{cluster_id}/capacity: the newest complete snapshot, by scope, as placement reads it. */

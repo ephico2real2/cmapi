@@ -1,0 +1,3 @@
+ok - CL-LN label in name: each row button's name starts with its visible words, on both tabs, and axe finds no mismatch
+1 checks passed
+exit 0

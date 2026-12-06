@@ -3259,7 +3259,8 @@ function pill(t, tone) { return { t: t, tone: tone, pill: true }; }
 // dataset clusterList: GET /api/v1/clusters → { items: ClusterView[] }; one: GET /api/v1/clusters/{id}; POST /api/v1/clusters/{id}:probe
 // type ClusterView = { clusterId: string; environment: string; status: 'connected'|'not-imported'|'invalid-secret'|'unreachable'|'cert-verify-failed'|'auth_failed';
 //   statusSince: string; checkedAt: string; lastProbeAt: string; serverVersion: string|null; secretName: string; tokenExpiresAt: string|null;
-//   trust: { source: string; downgrade: boolean; serverName: string|null }; writes: boolean; gitopsPath: string; labels: Record<string, string>; findings: string[] }
+//   trust: { source: string; downgrade: boolean; serverName: string|null }; writes: boolean; gitopsPath: string; labels: Record<string, string>; findings: string[];
+//   delivery: { mode: 'argocd'|'gitops'|'apply' } }   (the mode is configuration, so a cluster that does not answer shows it too; #968)
 // states clusterList: loading | empty | error | forbidden | success
 // dataset clusterHealth: GET /api/v1/clusters/{id}/health → { healthy: boolean; nodes: { total; notReady; cordoned; tainted; state; detail }; watches: Watch[]; findings: string[] }
 // type Watch = { kind: string; state: 'ok'|'stale'|'loading'|'forbidden'|'failing'; cacheAgeSeconds: number|null; asOf: string|null; detail: string|null }
@@ -3284,7 +3285,7 @@ function clusterView(c) {
   var m = c.m;
   return { clusterId: c.id, environment: c.env, status: m.status, statusSince: m.since, checkedAt: "2026-11-03T17:30:00Z", lastProbeAt: m.probe, serverVersion: m.server,
     secretName: "cmapi-cluster-" + c.id.toLowerCase().replace(/_/g, "-"), tokenExpiresAt: m.token, trust: { source: "trusted", downgrade: false, serverName: null },
-    writes: c.writes, gitopsPath: "clusters/" + c.id, labels: { region: "us-central", zone: c.zones }, findings: m.findings };
+    writes: c.writes, gitopsPath: "clusters/" + c.id, labels: { region: "us-central", zone: c.zones }, findings: m.findings, delivery: { mode: c.delivery } };
 }
 function healthOf(c) {
   var m = c.m, up = m.status === "connected", n = m.nodes;
@@ -3301,10 +3302,10 @@ function healthOf(c) {
 var SYNC_REV = { OCP_GF6: "e90b3d4", OCP_GF8: "9d41b07", OCP_GF9: "9a1e7c3", OCP_GF11: "b72e019", OCP_GF12: "7aa0c13", OCP_GF13: "3f0c2d9", OCP_GF14: "3f0c2d9", OCP_GF1: "c7d21f0", OCP_GF2: "c7d21f0", OCP_GF5: "c7d21f0" };
 function syncOf(c) {
   if (c.delivery === "apply") return { mode: "apply", state: "not-applicable", detail: "delivery mode apply: the worker applies " + c.id + "'s folders, and no Argo CD Application does", apps: [] };
-  if (c.m.status !== "connected") return { mode: "argocd", state: "503 cluster-unreachable", detail: "The API answers 503 cluster-unreachable with Retry-After: " + c.id + " is " + c.m.status + " (" + c.m.findings[0] + "), so no Application is listed as if there were none.", apps: [] };
+  if (c.m.status !== "connected") return { mode: c.delivery, state: "503 cluster-unreachable", detail: "The API answers 503 cluster-unreachable with Retry-After: " + c.id + " is " + c.m.status + " (" + c.m.findings[0] + "), so no Application is listed as if there were none.", apps: [] };
   var app = { name: "cluster-configs-" + c.id, namespace: "openshift-gitops", state: "found", sync: "Synced", health: "Healthy", revision: SYNC_REV[c.id], phase: "Succeeded", message: "successfully synced (all tasks run)", outOfSync: [] };
   if (c.id === "OCP_GF8") { app.sync = "OutOfSync"; app.health = "Degraded"; app.phase = "Failed"; app.message = "admission webhook \"validate.kyverno.svc\" denied the request: requests.cpu 16 over the rnd limit of 8"; app.outOfSync = ["ResourceQuota orders-etl-rnd/orders-etl-rnd-quota"]; }
-  return { mode: "argocd", state: "read", detail: null, apps: [app] };
+  return { mode: c.delivery, state: "read", detail: null, apps: [app] };
 }
 
 // dataset clusterCapacity: GET /api/v1/clusters/{id}/capacity → { snapshot: { takenAt; state; source; detail }; intervalSeconds; staleAfterSeconds; scopes: Scope[] }
@@ -4275,7 +4276,7 @@ class Component extends DCLogic {
     var self = this, st = this.state, list = clustersOf(st.inst), sel = list.filter(function (c) { return c.id === st.csel; })[0] || list[0];
     var rows = list.map(function (c) {
       var v = clusterView(c), on = c === sel;
-      return { cls: on ? "sel" : "", cells: cells([v.clusterId, v.environment, pill(v.status + (v.status !== "connected" ? " since " + when(v.statusSince).slice(-5) : ""), CL_TONE[v.status]), v.writes ? "yes" : pill("no", "warn"), c.delivery, v.serverVersion, when(v.tokenExpiresAt), String(v.findings.length),
+      return { cls: on ? "sel" : "", cells: cells([v.clusterId, v.environment, pill(v.status + (v.status !== "connected" ? " since " + when(v.statusSince).slice(-5) : ""), CL_TONE[v.status]), v.writes ? "yes" : pill("no", "warn"), v.delivery.mode, v.serverVersion, when(v.tokenExpiresAt), String(v.findings.length),
         { t: on ? "Selected" : "Open", btn: true, aria: (on ? "Selected: " : "Open ") + c.id, pick: function () { self.setState({ csel: c.id, ract: null, cnsq: "" }); } }]) };
     });
     var attention = list.filter(function (c) { return c.m.status !== "connected" || c.m.findings.length || !c.writes; }).length;

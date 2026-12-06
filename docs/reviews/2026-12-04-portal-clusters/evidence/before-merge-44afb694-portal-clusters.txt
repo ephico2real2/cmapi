@@ -1,0 +1,46 @@
+not ok - CL-L the clusters list: each cluster's row, its delivery mode from the list with no sync call for it, the head, and the calls
+  AssertionError [ERR_ASSERTION]: an unreachable cluster shows its mode: it is configuration (#968)
+  + actual - expected
+  
+    [
+      'OCP_DOWN',
+      'dev',
+not ok - CL-H import and health: the cluster's rows, its nodes and watches, and the healthy pill
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  '14.7 s' !== '11.3 s'
+  
+      at file:///Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/before/cmapi-portal-ui/tests/api/portal-clusters.test.mjs:106:10
+      at runNextTicks (node:internal/process/task_queues:65:5)
+ok - CL-D delivery: argocd with its Applications, a failed sync's callout, and apply's not-applicable
+ok - CL-C capacity snapshot: by scope, today's commitment by hour from the call that asks from today, and a stale one
+ok - CL-P Probe now: confirm, one POST with no key and no dry run, the 200 and its focus, Close back to the button
+ok - CL-O each action is offered by its own permission in the cluster's environment, and off with the API's words
+ok - CL-S Run snapshot now: 202 queued, then already queued, and 422 plugin-disabled
+ok - CL-N namespaces on the cluster: the search is the API's q, and Open in Quotas opens the namespace
+ok - CL-LN label in name: each row button's name starts with its visible words, on both tabs, and axe finds no mismatch
+ok - CL-A adoption: the candidates with the keys they lack, the skipped with their rule, and the scan off without adoption:write
+ok - CL-SC the scan: Check first, a Justification to open, one key for the write, and the 202
+not ok - AC-L access lists: each kind's call and columns, the filter as q, the watch's age, and an unreachable cluster
+  locator.waitFor: Timeout 8000ms exceeded.
+  Call log:
+    - waiting for getByRole('tabpanel').getByText('Group payments-admins, ServiceAccount orphan') to be visible
+  
+      at /Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/before/cmapi-portal-ui/tests/api/portal-clusters.test.mjs:365:69
+      at async check (/Users/olasumbo/gitRepos/workbench/cmapi/wt-981-outputs/before/cmapi-portal-ui/tests/api/portal-clusters.test.mjs:63:5)
+ok - AC-G a subject's grants: each with its path, and Close back to its Show grants
+ok - AC-D find a person: two characters, the employee ID to an operator only, their grants, and no User yet
+not ok - R981-1 a card outside the person's environments says what its route answers, and asks nothing
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+  +   '—',
+  -   'apply',
+ok - R981-2 a cluster with no clusters.yaml entry: no capacity and no adoption call, and each action off with the route's words
+ok - R981-3 a write in flight: Not now and another cluster wait for its answer, so no press is lost and no answer is another's
+ok - CL-X accessibility and layout: axe at 1440 and 390 px with a panel open, no sideways scroll at 390, 820 and 1440
+ok - CL-T the tabs show to the holders of their first call's permission only
+ok - CL-API the stand-in answers as the routes do
+16 checks passed, with failures above
+exit 1
