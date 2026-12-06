@@ -70,12 +70,7 @@ first on `sys.path`, ahead of `PYTHONPATH`. The mutant runs above use a full cop
 
 ## Not done, and why
 
-- The 409 `not-pending` example of the API document (`core/docs.py`, `PROBLEM_EXTRAS`) does not show `state`, as the
-  `invalid-transition` example does not today: adding both regenerates `cmapi/contract/openapi.json`. Clients must ignore a
-  member they do not know (RFC 9457, 3.2), so nothing breaks; a follow-up can add both examples.
-- `docs/01-design-and-architecture.md` (the approval channels table: "a signed, single-use link") and
-  `docs/02-technical-design-v2.md` ("The shipped portal does not read that address yet (#236)") export the live design docs.
-  Both sentences are now out of date; the coordinator edits the live docs first, then the exports.
+- The examples of the API document and the design docs' sentences were first left out; the review's findings below add them.
 - No email went through a real SMTP server: `EmailChannel._send` is faked, as in the #222 tests.
 
 ## Screenshots
@@ -83,3 +78,31 @@ first on `sys.path`, ahead of `PYTHONPATH`. The mutant runs above use a full cop
 `screenshots/236-emailed-link-approvals-390.png`: a new browser opens the approval link at 390 px, signs in, and lands on the
 Approvals tab with the request's card focused and in view. `screenshots/236-emailed-decision-link-workflow-1440.png`: the
 requester opens the decision link and lands on the request's Workflow.
+
+## The review of PR #1001
+
+Reviewer 1 Codex gpt-6.2-astra (xhigh), reviewer 2 Opus; each finding was read, tested before and after, and applied.
+
+| Finding | Found by | Fix | Before, after |
+|---|---|---|---|
+| Medium: the Approvals tab read 25 requests, so a linked 26th had no card | Codex | `useLinkedPendingApproval` (`cmapi-portal-ui/src/api/hooks.ts`) looks the request up through the same `approver=me` filter, narrowed by `q` to its ID, page by page; the card is shown last and takes the focus. Changed from Codex's patch: the hook returns hooks.ts's `Result` like every other read, and its failure shows an Alert with the cause and Try again, as the tab's other reads do | Portal check "236 a linked request beyond the first page…": not ok (no card, `TimeoutError`), then ok |
+| Medium: the route sweep passed with both webhook receivers off (404 before any check) and skipped HEAD | Codex | The sweep turns both receivers on with test secrets and expects Argo CD 401 `webhook-token-invalid`, the Git host 403 `webhook-signature-invalid`, and 401 on each signed-in HEAD | The same sweep without the secrets fails `(404, 'webhook-not-configured') != (401, 'webhook-token-invalid')`; with them it passes. No product defect: the receivers already refused the link |
+| Low: `route.ts` took the last segment of any path, so `#one/two/approvals`, `#/approvals`, `#//evil.example/approvals` and `#one%2Ftwo/approvals` opened Approvals | Codex, confirmed by reviewer 2 in the browser | Only `#<tab>` and `#<instance>/<tab>` (a non-empty instance with no encoded slash) name a tab; the rest fall back to the first tab | Portal check "236 a malformed address…": not ok, then ok |
+| Low: the design still said "signed, single-use link" and "signed links issued and used" | Codex | docs/01 and docs/02 in the coordinator's wording (below), mirrored into the live Claude Docs by the coordinator | Text |
+| Low: the API document's `not-pending` and `invalid-transition` examples showed no `state` | Reviewer 2 | `core/docs.py` `PROBLEM_EXTRAS`: `not-pending` `{state: synced}`, `invalid-transition` `{state: merged}`; the contract regenerated with `CMAPI_WRITE_CONTRACT=1` | `test_the_api_document_shows_the_state_of_each_state_conflict`: fails (4 examples without `state`), then passes |
+
+The three sentences:
+
+- docs/01, the email channel: "The email link opens the request in the portal. The API authorizes approval using the person's own sign-in."
+- docs/01, `approval_notifications`: "What each channel sent for a request, pending or decided, and the ID recorded with each email link. The email link opens the request in the portal. The API authorizes approval using the person's own sign-in."
+- docs/02, the names of instances: "The shipped portal now reads that address (#236): the email link opens the request in the portal. The API authorizes approval using the person's own sign-in."
+
+### Measured after the review fixes and the merge of origin/main
+
+| Run | Result |
+|---|---|
+| `test_email_links_grant_nothing_997.py` | 16 passed |
+| `test_api_docs.py` (the contract rewritten first with `CMAPI_WRITE_CONTRACT=1`) | 26 passed; `scripts/api-examples-doc.py --check` 0; `api-types.mjs --check` ok |
+| `test_doc_citations.py` | 23 passed; three citations of `core/docs.py` moved by `PROBLEM_EXTRAS`, relocated with `--relocate`, `--check` 0 problems |
+| `test_api_samples.py`, `test_email_links.py`, `test_email_links_by_assertion.py` | 3, 5 and 3 passed |
+| `portal.test.mjs`, `CHECK` = 236, 10, 8 Workflow, 6 the Workflow, 7 the Workflow, R3, R4, 840-B | 18 checks ok, the three 236 checks among them |
