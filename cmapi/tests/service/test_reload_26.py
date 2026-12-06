@@ -83,6 +83,30 @@ def test_a_file_that_is_not_valid_keeps_the_running_configuration(own):
     assert small_description(client, keys) == "Never served" and failed("approval-rules.yaml") == 0
 
 
+def test_rules_that_name_a_guard_this_build_lacks_are_refused_and_the_running_rules_stay(own):
+    """A release that adds a policy guard (#996: decreaseOnly, noRiskVerdict, decreaseAtMost50Pct) ships it in the image and
+    names it in approval-rules.yaml, and the ConfigMap is applied before the Deployments (deploy/manifests/README.md). The
+    pods of the image before it then read rules whose guard they do not have: the watch's reload refuses them and they go on
+    deciding with the rules they started with. A process that starts on such rules does not start (ApprovalRules), so a
+    guard's name is never dropped in silence and a policy never runs with fewer guards than its file names."""
+    from cmapi.core.approvals import ApprovalRules
+    client, ctx, git, kube, validator, keys, d = own
+    running = ctx.cfg
+
+    def from_a_later_release(a):
+        a["autoApproval"]["policies"].append({"name": "later", "match": {"plugin": "namespaces", "actions": ["update"]},
+                                              "guards": ["guardOfALaterRelease"]})
+    edit(d / "approval-rules.yaml", from_a_later_release)
+    r = reload(client, keys)
+    assert r.status_code == 422 and r.json()["code"] == "config-invalid", r.text
+    assert any("unknown guard guardOfALaterRelease" in p for p in r.json()["problems"]), r.json()["problems"]
+    assert ctx.cfg is running and failed("approval-rules.yaml") == 1, "the running rules stay, and the metric says so"
+    ctx.reloader.watch_once()                                # the other pods' path: refused again, and still running
+    assert ctx.cfg is running
+    with pytest.raises(ValueError, match="policy later: unknown guard guardOfALaterRelease"):
+        ApprovalRules(yaml.safe_load((d / "approval-rules.yaml").read_text()), set(ctx.cfg.allowed_environments))
+
+
 def test_a_change_that_needs_a_restart_is_refused_whole(own):
     """clusters.yaml changed beside tiers.yaml: nothing reloads, not even tiers.yaml, and the answer names the file."""
     client, ctx, git, kube, validator, keys, d = own

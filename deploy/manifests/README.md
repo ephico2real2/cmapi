@@ -57,6 +57,16 @@ What the charts did that these files do not, so a person or `environments/<env>/
   restarts them again. Applying a changed ConfigMap alone restarts nothing. The same holds for `cmapi-portal-config` and the
   front door, with a checksum of its own: nginx reads its hosts once, at start, and `config.json` is mounted by `subPath`,
   which a changed ConfigMap never updates.
+- **A release whose config needs its image goes out as one render, and comes back as one.** A release may add a name that
+  only its image knows: #996 added the auto-approval guards `decreaseOnly`, `noRiskVerdict` and `decreaseAtMost50Pct`, and
+  the image before it refuses rules that name them (`invalid approval-rules.yaml: policy rightsizing-decrease: unknown guard
+  decreaseOnly`, read on 2026-12-05 with main's code on this ConfigMap). Between the environment and the components the
+  running pods are safe: their reload refuses the new files and they keep the rules they started with (metric
+  `cmapi_config_reload_failed`, log `config_reload_refused`). A pod of the old image that starts in between does not start,
+  and the api's `maxUnavailable: 0` keeps the old pods serving while a new one fails. So apply the components right after
+  the environment, from one `render.sh` run on one commit with that commit's image (`deploy/crc-image.sh`), and never a
+  new `environments/<env>/` under an older image. To go back, render the older commit and apply its environment and its
+  components the same way: an older image under the newer ConfigMap does not start.
 - **`cmapi-env` on CRC carries `CMAPI_OIDC_JWKS_URL` and `CMAPI_KEYCLOAK_ADMIN_URL`** (the Keycloak Service, as
   `deploy/environments/crc.yaml` sets them), or the pods go through the issuer's Route.
 - **Namespace `cmapi-imports` must exist first** (it does not on CRC, measured 2026-11-05; the chart created it): the

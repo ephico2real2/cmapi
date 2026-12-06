@@ -13,6 +13,7 @@ import uuid
 from contextlib import ExitStack
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -25,6 +26,7 @@ from cmapi.capacity.verdicts import AnalysisSettings                    # noqa: 
 from cmapi.core.db.models import AnalysisSweepRow, ApprovalRow, ChangeRequestRow, RecommendationRow   # noqa: E402
 from cmapi.core.pipeline import folder_etag                             # noqa: E402
 from test_capacity_analysis_27_29 import RECOS, WASTEFUL, opted_in, sweep_now, weekly   # noqa: E402
+from cmapi.capacity.rightsizing import risk_free                         # noqa: E402
 from test_flow import NS, OLA, auth, run_jobs                           # noqa: E402
 from test_usage_verdicts_310 import relist                              # noqa: E402
 from usage_fake import GiB, Fake, FakeMetrics                           # noqa: E402
@@ -71,12 +73,13 @@ def shipped_config(tmp_path: Path, instance: str, environment: str) -> Path:
 
 @pytest.fixture
 def on_instance(fresh_db, keys, monkeypatch, tmp_path):
-    """on_instance(instance, environment): the app on that instance's shipped files, payments-dev created there and synced."""
+    """on_instance(instance, environment, tier): the app on that instance's shipped files, payments-dev created there in
+    `tier` (small unless named) and synced."""
     with ExitStack() as stack:
-        def make(instance: str, environment: str):
+        def make(instance: str, environment: str, tier: str = "small"):
             world = stack.enter_context(build_world(shipped_config(tmp_path, instance, environment), keys, monkeypatch))
             client, ctx = world[0], world[1]
-            r = client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=auth(keys, "ola", **OLA))
+            r = client.post("/api/v1/clusters/CRC/namespaces", json={**NS, "tier": tier}, headers=auth(keys, "ola", **OLA))
             assert r.status_code == 202, r.text
             if r.json()["status"] != "approved":                 # qa and prod: a create needs the environment's approver
                 user, who = APPROVERS[environment]
@@ -354,3 +357,30 @@ def test_a_persons_qa_decrease_still_needs_approver_qa(on_instance):
     assert r.status_code == 200, r.text
     approval = r.json()["approval"]
     assert approval["auto"] is None and [(s["group"], s["count"]) for s in approval["slots"]] == [("approver-qa", 1)]
+
+
+def test_a_decrease_that_cuts_another_quota_key_by_more_than_half_keeps_a_person(on_instance):
+    """The review of #1000 (Codex, High). From medium (16 cores, 32 GiB, 100 pods, 500 GiB of storage, 30 claims) a custom
+    quota of 8 cores, 16 GiB and 100 pods lowers each sizable key by at most 50%, and the custom tier's defaults take storage
+    to 200 GiB: 60%. "At most 50%" holds for every key of the quota, so a person decides it."""
+    world = on_instance("nonprod", "rnd", tier="medium")
+    world[3].objects[QUOTA]["status"]["used"].update({"requests.cpu": "2", "requests.memory": "4Gi"})
+    relist(world[1])
+    p = plan(world, {"requests.cpu": "8", "requests.memory": "16Gi", "pods": "100"})
+    hard = next(yaml.safe_load(v) for k, v in p.files.items() if k.endswith(f"resourcequota-{NAME}-quota.yaml"))["spec"]["hard"]
+    assert (hard["requests.storage"], hard["requests.cpu"], hard["requests.memory"]) == ("200Gi", "8", "16Gi")
+    assert p.facts["quotaIncreasePct"] <= 0 and p.facts["quotaDecreasePct"] == 60.0, p.facts
+    assert (p.requirement.auto, p.requirement.auto_fallback) == (None, "decreaseAtMost50Pct"), p.requirement
+    assert p.requirement.total >= 1, "a person decides it"
+
+
+@pytest.mark.parametrize("evidence", [None, {}, {"verdicts": []}, {"verdicts": None}, {"verdicts": [{}]},
+                                      {"verdicts": [{"kind": "risk"}]}, {"verdicts": [{"kind": "waste"}, {"kind": "info"}]},
+                                      {"verdicts": ["waste"]}, ["waste"]],
+                         ids=["none", "empty", "no-verdicts", "null-verdicts", "a-verdict-of-no-kind", "risk",
+                              "a-verdict-of-another-kind", "a-verdict-not-a-mapping", "evidence-not-a-mapping"])
+def test_a_recommendation_is_risk_free_only_on_waste_verdicts_it_names(evidence):
+    """The review of #1000 (Codex, Medium). Missing or empty evidence is no proof of "no risk verdict": neither the loop's
+    check nor the policy's noRiskVerdict (facts_of) takes it as one."""
+    assert risk_free(SimpleNamespace(evidence={"verdicts": [{"kind": "waste"}, {"kind": "waste"}]}))
+    assert not risk_free(SimpleNamespace(evidence=evidence))

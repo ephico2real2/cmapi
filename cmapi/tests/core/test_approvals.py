@@ -475,7 +475,7 @@ def test_cmapis_rightsizing_decrease_needs_a_person_or_a_policy_that_names_it(ru
     named = {"name": "rightsizing-decrease", "match": {**broad["match"], "reason": "rightsizing"}}
     assert rules._matches(broad, facts(environment="rnd", action="update")) and not rules._matches(broad, rightsizing)
     monkeypatch.setattr(rules, "policies", [named])
-    approved = rules.decide(rightsizing)
+    approved = rules.decide({**rightsizing, "quotaBelowRequested": False})   # the plan says so on every update (compare)
     assert approved.auto == "auto:rightsizing-decrease" and approved.slots == ()
 
 
@@ -509,9 +509,55 @@ def test_a_policy_with_the_rightsizing_guards_loads_and_a_threshold_may_read_the
     rules = ApprovalRules(raw, {"rnd"})
     decided = rules.decide(facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
                                  rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=-37.5,
-                                 quotaDecreasePct=50.0))
+                                 quotaDecreasePct=50.0, quotaBelowRequested=False))
     assert decided.auto == "auto:rightsizing-decrease" and decided.slots == ()
     held = rules.decide(facts(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
                               rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=0.0,
-                              quotaDecreasePct=62.5))
+                              quotaDecreasePct=62.5, quotaBelowRequested=False))
     assert held.auto is None and held.auto_fallback == "decreaseAtMost50Pct" and held.total == 1
+
+
+def test_no_policy_covers_a_rightsizing_decrease_below_what_the_pods_request_whatever_the_site_answers():
+    """Owner decision 30 (#29): the automatic decrease is "never below what pods request (quotaBelowRequested)". A site may
+    answer quotaBelowRequested with `add: 0` (_added: "with any group or with `add: 0`, is the site's policy and stands"),
+    which adds no approver, so the threshold alone does not stop the policy. The engine does, and a plan that lacks the
+    fact is not covered either."""
+    raw = {"environments": {"rnd": {"change": 0}},
+           "thresholds": [{"when": "quotaBelowRequested", "add": 0}],
+           "autoApproval": {"enabled": True, "policies": [
+               {"name": "rightsizing-decrease", "match": {"plugin": "namespaces", "actions": ["update"],
+                                                         "environments": ["rnd"], "reason": "rightsizing"},
+                "guards": ["decreaseOnly", "noRiskVerdict", "decreaseAtMost50Pct"]}]}}
+    rules = ApprovalRules(raw, {"rnd"})
+    decrease = dict(environment="rnd", action="update", reason="rightsizing", rightsizing=True,
+                    rightsizingDirection="decrease", rightsizingRiskVerdict=False, quotaIncreasePct=-37.5,
+                    quotaDecreasePct=50.0)
+    assert rules.decide(facts(**decrease, quotaBelowRequested=False)).auto == "auto:rightsizing-decrease"
+    for below in ({"quotaBelowRequested": True}, {}, {"quotaBelowRequested": None}):
+        held = rules.decide(facts(**decrease, **below))
+        assert held.auto is None and held.auto_fallback == "below-requested" and held.total == 1, (below, held)
+
+
+@pytest.mark.parametrize("guard, change", [
+    ("decreaseAtMost50Pct", {"quotaDecreasePct": -1}),
+    ("decreaseAtMost50Pct", {"quotaDecreasePct": float("-inf")}),
+    ("decreaseAtMost50Pct", {"quotaDecreasePct": float("nan")}),
+    ("decreaseAtMost50Pct", {"quotaDecreasePct": 10**400}),
+    ("decreaseOnly", {"quotaIncreasePct": -101}),
+    ("decreaseOnly", {"quotaIncreasePct": float("-inf")}),
+    ("decreaseOnly", {"quotaIncreasePct": float("nan")}),
+    ("decreaseOnly", {"quotaIncreasePct": -10**400}),
+    ("decreaseOnly", {"quotaDecreasePct": 101}),
+    ("decreaseOnly", {"quotaDecreasePct": float("inf")}),
+    ("decreaseOnly", {"quotaDecreasePct": float("nan")}),
+    ("decreaseOnly", {"quotaDecreasePct": 10**400}),
+])
+def test_the_rightsizing_guards_refuse_a_percentage_no_plan_can_give(guard, change):
+    """The review of #1000 (Codex, Medium). A plan's quotaIncreasePct of a decrease is -100 to 0 and its quotaDecreasePct 0
+    to 100 (QuotaChange); anything else, NaN, the infinities and an int too large for a float included, is not covered, and
+    no guard raises on it."""
+    from cmapi.core.approvals import POLICY_GUARDS
+    ok = {"rightsizingDirection": "decrease", "rightsizingRiskVerdict": False, "quotaIncreasePct": -100,
+          "quotaDecreasePct": 50}
+    assert POLICY_GUARDS[guard](ok), "every sizable key down to nothing is still a decrease"
+    assert not POLICY_GUARDS[guard]({**ok, **change})

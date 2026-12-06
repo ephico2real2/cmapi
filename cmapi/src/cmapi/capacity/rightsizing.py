@@ -23,7 +23,7 @@ Applied, it is an ordinary quota change request (Pipeline.plan_rightsizing), wit
 approval rules decide it like any other. The approval-rules.yaml of those instances ships the rightsizing-decrease policy
 (match.reason rightsizing, rnd or qa, guards decreaseOnly, noRiskVerdict and decreaseAtMost50Pct, core/approvals.py), which
 approves it with no approver; a decrease below what the pods request (quotaBelowRequested) gets approver-platform from the
-rules, which stops the policy. Nothing here changes a cluster.
+rules, and no policy covers it whatever the rules say (ApprovalRules._auto, below-requested). Nothing here changes a cluster.
 """
 from __future__ import annotations
 
@@ -126,7 +126,11 @@ def raised_bounds(prev: Mapping[str, str | None], files: Mapping[str, str | None
 
 
 def risk_free(r: RecommendationRow) -> bool:
-    return not any(v.get("kind") == "risk" for v in (r.evidence or {}).get("verdicts") or [])
+    """Made from waste verdicts alone: a recommendation always names the verdicts it came from (capacity/recommend.py,
+    propose), so evidence with none, or a verdict of another kind, is no proof of "no risk verdict" (the review of #1000)."""
+    verdicts = r.evidence.get("verdicts") if isinstance(r.evidence, Mapping) else None
+    return (isinstance(verdicts, list) and bool(verdicts)
+            and all(isinstance(v, Mapping) and v.get("kind") == "waste" for v in verdicts))
 
 
 def facts_of(r: RecommendationRow) -> dict[str, Any]:

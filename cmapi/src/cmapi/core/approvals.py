@@ -76,20 +76,24 @@ CAPACITY_PLUGINS = frozenset({"namespaces", "quotas", "metadata"})
 RIGHTSIZING_MAX_DECREASE_PCT = 50   # docs/03: the rightsizing-decrease policy's "guards are no risk verdict and at most 50%"
 
 
-def _pct(f: Mapping[str, Any], name: str) -> float | None:
+def _pct(f: Mapping[str, Any], name: str) -> int | float | None:
+    """A percentage fact as the plan gave it, or None for a missing or mistyped one. Never coerced: float() of a huge int
+    raises, and the guards' range checks refuse NaN and the infinities as they are (review of #1000)."""
     value = f.get(name)
-    return None if isinstance(value, bool) or not isinstance(value, (int, float)) else float(value)
+    return None if isinstance(value, bool) or not isinstance(value, (int, float)) else value
 
 
 # The guards of the rightsizing-decrease policy (#29, owner decision 30; docs/03: "A rightsizing-decrease auto-approval policy
 # covers rnd and qa decreases only; its guards are no risk verdict and at most 50%"). Each reads the plan's own change, which
 # is what merges, beside the recommendation's facts (capacity/rightsizing.py, facts_of), and fails closed: a request that
-# lacks a fact is not covered.
+# lacks a fact, or holds a value no plan can give (outside -100 to 0 for an increase of a decrease, 0 to 100 for a decrease,
+# NaN), is not covered.
 def _decrease_only(f: Mapping[str, Any]) -> bool:
-    """A decrease that lowers a sizable key and raises none (docs/03: "An increase always goes to the owning team, never
-    auto-applied")."""
+    """A decrease that lowers a quota key and raises no sizable key (docs/03: "An increase always goes to the owning team,
+    never auto-applied"); the weekly loop refuses a raised or removed bound of any key before it submits."""
     up, down = _pct(f, "quotaIncreasePct"), _pct(f, "quotaDecreasePct")
-    return f.get("rightsizingDirection") == "decrease" and up is not None and up <= 0 and down is not None and down > 0
+    return (f.get("rightsizingDirection") == "decrease" and up is not None and -100 <= up <= 0
+            and down is not None and 0 < down <= 100)
 
 
 def _no_risk_verdict(f: Mapping[str, Any]) -> bool:
@@ -97,8 +101,9 @@ def _no_risk_verdict(f: Mapping[str, Any]) -> bool:
 
 
 def _decrease_at_most_50_pct(f: Mapping[str, Any]) -> bool:
+    """No key of the namespace's quota, sizable or not, loses more than half (quotaDecreasePct, QuotaChange)."""
     down = _pct(f, "quotaDecreasePct")
-    return down is not None and down <= RIGHTSIZING_MAX_DECREASE_PCT
+    return down is not None and 0 <= down <= RIGHTSIZING_MAX_DECREASE_PCT
 
 
 POLICY_GUARDS = {
@@ -319,6 +324,12 @@ class ApprovalRules:
                 return None, "beyond-tier"
             if added:
                 return None, "rules-added-approvers"
+            # Owner decision 30 (#29): an automatic decrease is "never below what pods request". The rules' answer to
+            # quotaBelowRequested is the site's (`add: 0` adds nobody, _added), so the engine holds this one itself: no policy
+            # covers cmapi's own decrease unless the plan says the quota stays at or above the pods' requests. A request
+            # without the fact is not covered (fail closed, #256).
+            if f.get("rightsizing") and f.get("quotaBelowRequested") is not False:
+                return None, "below-requested"
             needs_capacity = f.get("plugin") in CAPACITY_PLUGINS and kind != "delete"
             if needs_capacity and not (f.get("capacity") == "fits" and f.get("capacityFresh") is True):
                 return None, "capacity"
