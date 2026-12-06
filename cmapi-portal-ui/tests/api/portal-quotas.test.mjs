@@ -632,7 +632,8 @@ try {
       assert.deepEqual(await chips(), ["risk 1", "waste 3", "info 0", "ok 0"], "the counts of the kind's answer");
       assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["audit-dev", "payments", "idle · cpu", "waste", ridOf("CRC", "audit-dev"), "Open in Quotas"],
         ["held-dev", "payments", "quota-oversized · cpu", "waste", ridOf("CRC", "held-dev"), "Open in Quotas"], ["payments-dev", "payments", "requests-oversized", "waste", ridOf("CRC", "payments-dev"), "Open in Quotas"]]);
-      assert.match(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), /^3 open recommendations on CRC$/);
+      // The header counts open recommendations from its own request, which may still read "…" (review of #1004): wait for it.
+      await c.locator(".pf-v6-c-card__header .pf-v6-c-label").filter({ hasText: /^3 open recommendations on CRC$/ }).waitFor();
       assert.match(await c.innerText(), /GET \/api\/v1\/clusters\/CRC\/analysis\/namespaces\?kind=waste&limit=10 · GET …\/analysis\/recommendations\?state=open \(capacity:read\)\. POST …\/analysis\/sweeps:run \(operations:run\) runs the day's sweep now\. 1–3 of 3\./);
       const off = c.getByRole("button", { name: "Run sweep now" });
       assert.equal(await off.getAttribute("aria-disabled"), "true");
