@@ -1323,6 +1323,7 @@ A site sets its own values in `deploy/environments/<site>.yaml`, and passes the 
 | The reader's own Thanos grants in the baseline for every OpenShift cluster, never `cluster-monitoring-view` or a grant to everyone, and the import check of them (#724) | `docs/reviews/2026-11-26-reader-thanos-baseline/README.md` |
 | Kyverno in audit by default; cmapi's own checks refuse (#342) | `docs/reviews/2026-11-17-issue-342/` |
 | A key written twice in any config file stops the start, with the file and the line (#781) | This file, "How cmapi reads its configuration"; the finding in `docs/reviews/2026-12-01-issue-264/reviewer-2-fable.md` |
+| Opt-in automatic rnd and qa quota decreases: `rightsizing.autoApplyDecreases` on in the shipped analysis.yaml of nonprod and staging, `shadowDays` 30, and the `rightsizing-decrease` policy with guards on the plan's own change (owner decision 30, #996) | The owner's comment of 2026-12-05 on #29; this file, "`analysis.yaml`" and "Auto-approval policies" |
 
 ## The bot account on each host
 
