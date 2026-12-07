@@ -114,7 +114,8 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   const [values, setValues] = useState<Values>(initial);
   const [checked, setChecked] = useState<PlannedNsWrite | null>(null);
   const [asked, setAsked] = useState(false);
-  const [sentAt, setSentAt] = useState<string | null>(null);
+  // The last send: its write (the Idempotency-Key's fingerprint, which leaves the etag out) and the etag it carried.
+  const [sentAt, setSentAt] = useState<{ fingerprint: string; etag: string } | null>(null);
   const [inFlight, setInFlight] = useState(false);
   const plan = useNsWritePlan(checked);
   const submit = useSubmitNsWrite();
@@ -130,13 +131,25 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   // The write that Submit sends: the checked one, at the etag it was planned at, with the fields the dry run does not read.
   const write = planOk && checked ? writeOf(values, checked.etag) : null;
   const fingerprint = write ? JSON.stringify({ ...write, etag: undefined }) : "";
-  const answered = sentAt !== null && sentAt === fingerprint ? submit : null;
+  const stale = (o: Outcome<unknown>) => o.state === "refused" && PRECONDITION.has(o.code);
+  // A send refused for the etag that the checked write still carries: it stands whatever the fields not planned say (a
+  // justification), and a late refusal of an etag the write has since moved past is not this write's (the review of #1009).
+  const sendStale = sentAt !== null && sentAt.etag === checked?.etag && stale(submit);
+  const answered = sendStale || (sentAt !== null && sentAt.fingerprint === fingerprint && !stale(submit)) ? submit : null;
   const sent = answered?.state === "ok" ? answered.data : null;
   const set = (name: string, v: string) => {
     if (inFlight) return;
     setValues((old) => ({ ...old, [name]: v }));
+    if (!planned.has(name)) {
+      if (!sendStale) setSentAt(null);
+      return;
+    }
     setSentAt(null);
-    if (planned.has(name)) { setAsked(false); setMoved(false); }
+    setAsked(false);
+    setMoved(false);
+    // A changed field the dry run reads ends a refused send, and with it the plan made on the refused etag: restoring the
+    // field must not bring that plan back with the confirm on.
+    if (sendStale) { setChecked(null); setCheckedShape(null); }
   };
   // The namespace read again (after a 412 or 428) has a new etag: the same write is planned on it, and the status says so.
   // A send that was refused for its etag gives its place to that plan: the person confirms the plan made on the new etag,
@@ -145,8 +158,9 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   // namespace is being read again, never that it was checked again, and the confirm stays off, so the stale write is not offered
   // a second time (#1007).
   const [moved, setMoved] = useState(false);
-  const stale = (o: Outcome<unknown>) => o.state === "refused" && PRECONDITION.has(o.code);
-  const planStale = isOfForm && stale(plan), sendStale = answered !== null && stale(answered);
+  const planStale = isOfForm && stale(plan);
+  // The etag the refused request carried: the send's own, or the refused plan's.
+  const refusedTag = sendStale ? sentAt.etag : planStale && checked ? checked.etag : null;
   useEffect(() => {
     if (!checked || !etag || checked.etag === etag) return;
     setChecked({ ...checked, etag } as PlannedNsWrite);
@@ -160,19 +174,22 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   const [reads, setReads] = useState(0);
   useEffect(() => {
     setReadAgain(null);
-    if (!checked || !(planStale || sendStale)) return;
-    const refused = checked.etag;
+    if (refusedTag === null) return;
     let current = true;
-    reread().then((ns) => { if (current && ns.etag === refused) setReadAgain({ state: "same" }); },
+    reread().then((ns) => { if (current && ns.etag === refusedTag) setReadAgain({ state: "same" }); },
       (error: unknown) => { if (current) setReadAgain({ state: "failed", cause: causeOf(error) }); });
     return () => { current = false; };
-  }, [planStale, sendStale, reads]);
+  }, [refusedTag, reads]);
   useEffect(() => { if (answered && answered.state !== "sending" && answered.state !== "idle") note.current?.focus(); }, [answered?.state]);
 
   const onCheck = () => {
     if (inFlight) return;
-    // The read again failed: Check reads the namespace again, and its new etag plans the write as after the refusal (#1008).
-    if ((planStale || sendStale) && readAgain?.state === "failed") { setReads((n) => n + 1); return; }
+    // While a refusal for an etag stands, Check never sends that etag again unasked: it reads the namespace again after a failed
+    // read (#1008), checks again after a read that found the refused etag, and does nothing while the read is in flight.
+    if (refusedTag !== null) {
+      if (readAgain?.state === "failed") { setReads((n) => n + 1); return; }
+      if (readAgain?.state !== "same") return;
+    }
     if (etag === null) return;
     setAsked(true);
     setSentAt(null);
@@ -185,7 +202,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   };
   const onConfirm = () => {
     if (!write || sendStale || inFlight || sent) return;
-    setSentAt(fingerprint);
+    setSentAt({ fingerprint, etag: write.etag });
     setInFlight(true);
     submit.submit(write, keyOf(fingerprint)).catch(() => undefined).finally(() => setInFlight(false));
   };

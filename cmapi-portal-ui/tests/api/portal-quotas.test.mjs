@@ -917,6 +917,18 @@ try {
     await confirm.click({ force: true });
     await page.waitForTimeout(300);
     assert.deepEqual(calls(false).map((x) => x.ifMatch), [`"${first}"`], "the stale etag is sent once");
+    // A justification typed while the read is held keeps the refusal, and Check sends nothing until the read answers
+    // (the review of #1009, finding 1). The field is emptied again, so the send below is the same write with the same key.
+    const held = await status.innerText(), why = page.locator("#nx-rec-why");
+    await why.fill("The service owner reviewed this.");
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true", "a justification does not turn the stale write back on");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await confirm.click({ force: true });
+    await page.waitForTimeout(300);
+    assert.equal(calls(true).length, 1, "Check sends no dry run while the read is held");
+    assert.equal(calls(false).length, 1, "the stale etag is still sent once");
+    await why.fill("");
+    assert.equal(await status.innerText(), held);
     // The read answers; the dry run on the new etag is held in its turn.
     api.state.hold = { match: (x) => x.method === "POST" && x.path.endsWith(`${r.id}:apply`) && x.query.dryRun === "true" && x.ifMatch === '"f00dfeedf00dfeed"',
       until: new Promise((resolve) => { planBack = resolve; }) };
@@ -1007,6 +1019,10 @@ try {
     await settles(page, status, "The namespace changed in Git, and it could not be read again: Cannot read payments-dev on CRC: connection refused. Press Check (dry run) to read it again; Apply recommendation stays off until a check passes.");
     assert.equal(await confirm.getAttribute("aria-disabled"), "true", "the stale write is not offered");
     assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`], "no dry run without an etag read again");
+    // A justification typed after the failure keeps it (the review of #1009, finding 1), through the read again below.
+    await p.locator("#nx-rec-why").fill("Reviewed");
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true", "a justification does not turn the stale write back on");
+    assert.match(await status.innerText(), /could not be read again/);
     // The person reads it again: this read answers 200 with the new etag.
     const reads = nsReads(PAY);
     await p.getByRole("button", { name: "Check (dry run)" }).click();
@@ -1016,6 +1032,8 @@ try {
     assert.equal(await status.innerText(), "The namespace changed in Git: it was read again, and checked again on its new ETag. Apply recommendation sends this plan.");
     assert.equal(await confirm.getAttribute("aria-disabled"), null);
     assert.equal(calls(false).length, 1, "nothing is sent until the person confirms");
+    // Emptied again, so the send is the same write as the refused one, with the same key.
+    await p.locator("#nx-rec-why").fill("");
     await confirm.click();
     await p.getByText(/202 Accepted · req-/).waitFor();
     const sent = calls(false);
@@ -1066,6 +1084,97 @@ try {
     await p.getByText(/202 Accepted · req-/).waitFor();
     const sent = calls(false);
     assert.deepEqual(sent.map((x) => x.ifMatch), [`"${first}"`, `"${first}"`]);
+    assert.match(sent[0].key, UUID);
+    assert.equal(sent[1].key, sent[0].key, "the same write keeps its key");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  // ------------------------------------------------------------------ The review of #1009: findings 1 and 3
+  await check("1008-L a 412 of the old etag that arrives after the write moved to a new one and its plan passed: the plan on the new etag stands with Apply recommendation on, the late refusal is not shown over it, and the send keeps its key", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [412, 422];
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel"), status = page.locator("#nx-rec-status");
+    const confirm = p.getByRole("button", { name: "Apply recommendation" });
+    const r = rec(), first = api.state.etags.get("CRC/payments-dev"), next = "f00dfeedf00dfeed";
+    const calls = (dry) => seen((x) => x.path.endsWith(`${r.id}:apply`) && (x.query.dryRun === "true") === dry);
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // The send on the first etag is held; meanwhile another change reaches the folder.
+    let release;
+    api.state.hold = { match: (x) => x.method === "POST" && x.path.endsWith(`${r.id}:apply`) && x.query.dryRun !== "true", until: new Promise((resolve) => { release = resolve; }) };
+    await confirm.click();
+    await recorded(page, () => calls(false).length === 1, "the send on the first etag is out");
+    api.state.etags.set("CRC/payments-dev", next);
+    // The limits card's check is refused for the old etag and reads the namespace again, so Apply's write moves to the new
+    // etag and its plan there passes, while the first send is still out.
+    await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
+    await page.locator("#nx-lim-cpu").fill("2");
+    await page.locator("#nx-lim-panel").getByRole("button", { name: "Check (dry run)" }).click();
+    await p.locator(".pf-v6-c-list li").filter({ hasText: `If-Match matches the ETag ${next}` }).waitFor();
+    // Then the first send's 412 arrives.
+    const late = page.waitForResponse((res) => res.status() === 412 && new URL(res.url()).pathname.endsWith(`${r.id}:apply`) && new URL(res.url()).searchParams.get("dryRun") !== "true");
+    api.state.hold = null;
+    release();
+    await late;
+    await page.waitForFunction(() => !document.querySelector("#nx-rec-why[readonly]"));
+    await settles(page, status, "The namespace changed in Git: it was read again, and checked again on its new ETag. Apply recommendation sends this plan.");
+    assert.equal(await confirm.getAttribute("aria-disabled"), null, "the plan on the new etag passed: Apply recommendation is on");
+    assert.equal((await p.locator(".pf-v6-c-list li").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim())[0], `✓ If-Match matches the ETag ${next}`);
+    assert.doesNotMatch(await p.innerText(), /412 precondition-failed|ETag has not changed/, "the old etag's refusal is not this write's");
+    assert.equal(calls(false).length, 1);
+    await confirm.click();
+    await p.getByText(/202 Accepted · req-/).waitFor();
+    const sent = calls(false);
+    assert.deepEqual(sent.map((x) => x.ifMatch), [`"${first}"`, `"${next}"`]);
+    assert.match(sent[0].key, UUID);
+    assert.equal(sent[1].key, sent[0].key, "the same write keeps its key");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("1009-R a 412 at Change limits, the read again held: a planned field changed and restored does not bring back the plan made on the refused etag; Change limits stays off and sends nothing until a check on the new etag passes, and the send keeps its key", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [412];
+    await quotas(page, LEDGER);
+    await card(page, "nx-limits").getByRole("button", { name: "Change some limits" }).click();
+    const p = page.locator("#nx-lim-panel"), status = page.locator("#nx-lim-status");
+    const confirm = p.getByRole("button", { name: "Change limits", exact: true });
+    const cpu = page.locator("#nx-lim-cpu");
+    await cpu.fill("2");
+    const first = api.state.etags.get("CRC/ledger-dev"), next = "f00dfeedf00dfeed";
+    const calls = (dry) => seen((x) => x.method === "PATCH" && x.path === nsPath(LEDGER, "limitrange") && (x.query.dryRun === "true") === dry);
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // Another change reaches the folder; the send is refused, and the read again is held.
+    api.state.etags.set("CRC/ledger-dev", next);
+    let readBack;
+    api.state.hold = { match: (x) => x.method === "GET" && /ledger-dev/.test(x.path) && !x.path.includes(":"), until: new Promise((resolve) => { readBack = resolve; }) };
+    const before = nsReads(LEDGER);
+    await confirm.click();
+    await p.getByText("412 precondition-failed · not sent").waitFor();
+    await recorded(page, () => nsReads(LEDGER) > before, "the namespace is read again");
+    await cpu.fill("3");
+    await cpu.fill("2");
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true", "the plan made on the refused etag does not come back");
+    assert.equal(await status.innerText(), "Press Check (dry run) first: Change limits stays off until a check passes.");
+    await confirm.click({ force: true });
+    await page.waitForTimeout(300);
+    assert.deepEqual(calls(false).map((x) => x.ifMatch), [`"${first}"`], "the refused etag is sent once");
+    // The read answers with the new etag; a check of the form plans on it, and the send keeps its key.
+    api.state.hold = null;
+    readBack();
+    await p.getByText(`If-Match "${next}"`).waitFor();
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`, `"${next}"`]);
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
+    await confirm.click();
+    await p.getByText(/202 Accepted · req-/).waitFor();
+    const sent = calls(false);
+    assert.deepEqual(sent.map((x) => x.ifMatch), [`"${first}"`, `"${next}"`]);
     assert.match(sent[0].key, UUID);
     assert.equal(sent[1].key, sent[0].key, "the same write keeps its key");
     assert.deepEqual(errors, []);
