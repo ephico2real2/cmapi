@@ -360,6 +360,8 @@ class FakeKube(KubeClient):
     cache list across a change, and needs the change seen without a relist, sets `live_watch`: then each apply and delete is a
     watch event (ADDED, MODIFIED, DELETED) after the resourceVersion the watch gives, as the API server serves one (#751)."""
 
+    verified = True                 # as the client of an import whose TLS is verified (KubeClient.verified)
+
     def __init__(self, cluster_id="CRC", identity="system:serviceaccount:cmapi-system:cmapi-reader"):
         self.cluster_id, self.identity = cluster_id, identity
         self.objects: dict[tuple[str, str, str], dict[str, Any]] = {}

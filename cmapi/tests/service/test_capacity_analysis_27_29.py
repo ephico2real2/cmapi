@@ -130,6 +130,29 @@ def test_the_list_of_namespaces_is_worst_first_and_filters(world):
     assert client.get("/api/v1/clusters/NOPE/analysis/namespaces", headers=headers(world)).status_code == 404
 
 
+def test_the_counts_are_each_kinds_over_the_other_filters(world):
+    """#971: `counts` are the numbers of the four kinds' chips, faceted as Solr's excluded tagged filter and Elasticsearch's
+    post_filter count: `kind` narrows the rows and not the counts, while `team` and `verdict` narrow both. payments-dev, of
+    team payments, is the cluster's one namespace, judged requests-oversized, a waste."""
+    judged(world)
+    sweep_now(world)
+
+    def listed(params: str) -> dict:
+        r = world[0].get(f"/api/v1/clusters/CRC/analysis/namespaces?{params}", headers=headers(world))
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    waste, none = {"risk": 0, "waste": 1, "info": 0, "ok": 0}, {"risk": 0, "waste": 0, "info": 0, "ok": 0}
+    risk = listed("kind=risk")
+    assert (risk["items"], risk["page"]["total"], risk["counts"]) == ([], 0, waste)
+    wasted = listed("kind=waste")
+    assert ([r["name"] for r in wasted["items"]], wasted["page"]["total"], wasted["counts"]) == ([NAME], 1, waste)
+    assert listed("kind=risk&team=payments")["counts"] == waste
+    assert listed("kind=risk&team=billing")["counts"] == none
+    assert listed("kind=risk&verdict=requests-oversized")["counts"] == waste
+    assert listed("kind=waste&verdict=quota-tight")["counts"] == none
+
+
 # --------------------------------------------------------------------------- #29: apply through the normal pipeline
 
 def test_apply_opens_an_ordinary_change_request_and_records_it(world):
@@ -258,8 +281,8 @@ def test_with_the_switch_on_only_an_opted_in_decrease_of_a_rightsizing_environme
         row = s.get(ChangeRequestRow, applied[0]["requestId"])
         assert (row.reason, row.requester_username, row.requester_kind) == ("rightsizing", "cmapi-rightsizing", "service")
         assert row.plan["facts"]["rightsizing"] is True and row.plan["facts"]["rightsizingRiskVerdict"] is False
-        # dev's rule asks no approver for a change, and no rightsizing policy is shipped: a person decides cmapi's decrease
-        # (docs/03: "Rightsizing decreases may auto-approve: Yes, by policy"). Nothing is delivered before that.
+        # dev's rule asks no approver for a change, and the shipped rightsizing-decrease policy covers rnd and qa only (owner
+        # decision 30, #996): a person decides cmapi's decrease in dev. Nothing is delivered before that.
         assert row.status == "pending_approval"
     run_jobs(world[1])
     with world[1].db.session() as s:

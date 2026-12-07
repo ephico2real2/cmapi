@@ -12,6 +12,7 @@ import { useCapacity } from "../api/hooks";
 import type { CapacityCluster, CapacityGroup, CapacityPage, CapacityResource } from "../api/hooks";
 import { DataTable, Empty, Head, Meter, Panel, Pill, Small } from "../components/ui";
 import type { TabProps } from "./route";
+import { CapacityRound } from "./CapacityRound";
 
 type Resource = "cpu" | "memory";
 type Status = NonNullable<CapacityCluster["status"]>;
@@ -156,7 +157,7 @@ function detailsOf(c: CapacityCluster): string[] {
   return out;
 }
 
-export function CapacityTab({ config }: TabProps) {
+export function CapacityTab({ config, open }: TabProps) {
   const result = useCapacity();
   const head = (
     <Head
@@ -231,6 +232,7 @@ export function CapacityTab({ config }: TabProps) {
         <Small>{footOf(page)}</Small>
         <Small>{`Committed is the hard requests of the ResourceQuotas that cmapi manages on the ${config.instance} instance, per namespace its smallest unscoped one, against the size × overcommit, live from each cluster's watch. Pods of other namespaces are not subtracted. The worker stores a snapshot of each cluster every ${Math.round(page.snapshotIntervalSeconds / 60)} minutes; placement leaves out a cluster whose newest complete one is over ${Math.round(page.staleAfterSeconds / 60)} minutes old. Not measured: ${page.notMeasured.join(", ")}.`}</Small>
       </Panel>
+      <CapacityRound page={page} config={config} open={open} />
     </Stack>
   );
 }

@@ -1740,7 +1740,8 @@ function pill(t, tone) { return { t: t, tone: tone, pill: true }; }
 // dataset clusterList: GET /api/v1/clusters → { items: ClusterView[] }; one: GET /api/v1/clusters/{id}; POST /api/v1/clusters/{id}:probe
 // type ClusterView = { clusterId: string; environment: string; status: 'connected'|'not-imported'|'invalid-secret'|'unreachable'|'cert-verify-failed'|'auth_failed';
 //   statusSince: string; checkedAt: string; lastProbeAt: string; serverVersion: string|null; secretName: string; tokenExpiresAt: string|null;
-//   trust: { source: string; downgrade: boolean; serverName: string|null }; writes: boolean; gitopsPath: string; labels: Record<string, string>; findings: string[] }
+//   trust: { source: string; downgrade: boolean; serverName: string|null }; writes: boolean; gitopsPath: string; labels: Record<string, string>; findings: string[];
+//   delivery: { mode: 'argocd'|'gitops'|'apply' } }   (the mode is configuration, so a cluster that does not answer shows it too; #968)
 // states clusterList: loading | empty | error | forbidden | success
 // dataset clusterHealth: GET /api/v1/clusters/{id}/health → { healthy: boolean; nodes: { total; notReady; cordoned; tainted; state; detail }; watches: Watch[]; findings: string[] }
 // type Watch = { kind: string; state: 'ok'|'stale'|'loading'|'forbidden'|'failing'; cacheAgeSeconds: number|null; asOf: string|null; detail: string|null }
@@ -1765,7 +1766,7 @@ function clusterView(c) {
   var m = c.m;
   return { clusterId: c.id, environment: c.env, status: m.status, statusSince: m.since, checkedAt: "2026-11-03T17:30:00Z", lastProbeAt: m.probe, serverVersion: m.server,
     secretName: "cmapi-cluster-" + c.id.toLowerCase().replace(/_/g, "-"), tokenExpiresAt: m.token, trust: { source: "trusted", downgrade: false, serverName: null },
-    writes: c.writes, gitopsPath: "clusters/" + c.id, labels: { region: "us-central", zone: c.zones }, findings: m.findings };
+    writes: c.writes, gitopsPath: "clusters/" + c.id, labels: { region: "us-central", zone: c.zones }, findings: m.findings, delivery: { mode: c.delivery } };
 }
 function healthOf(c) {
   var m = c.m, up = m.status === "connected", n = m.nodes;
@@ -1782,10 +1783,10 @@ function healthOf(c) {
 var SYNC_REV = { OCP_GF6: "e90b3d4", OCP_GF8: "9d41b07", OCP_GF9: "9a1e7c3", OCP_GF11: "b72e019", OCP_GF12: "7aa0c13", OCP_GF13: "3f0c2d9", OCP_GF14: "3f0c2d9", OCP_GF1: "c7d21f0", OCP_GF2: "c7d21f0", OCP_GF5: "c7d21f0" };
 function syncOf(c) {
   if (c.delivery === "apply") return { mode: "apply", state: "not-applicable", detail: "delivery mode apply: the worker applies " + c.id + "'s folders, and no Argo CD Application does", apps: [] };
-  if (c.m.status !== "connected") return { mode: "argocd", state: "503 cluster-unreachable", detail: "The API answers 503 cluster-unreachable with Retry-After: " + c.id + " is " + c.m.status + " (" + c.m.findings[0] + "), so no Application is listed as if there were none.", apps: [] };
+  if (c.m.status !== "connected") return { mode: c.delivery, state: "503 cluster-unreachable", detail: "The API answers 503 cluster-unreachable with Retry-After: " + c.id + " is " + c.m.status + " (" + c.m.findings[0] + "), so no Application is listed as if there were none.", apps: [] };
   var app = { name: "cluster-configs-" + c.id, namespace: "openshift-gitops", state: "found", sync: "Synced", health: "Healthy", revision: SYNC_REV[c.id], phase: "Succeeded", message: "successfully synced (all tasks run)", outOfSync: [] };
   if (c.id === "OCP_GF8") { app.sync = "OutOfSync"; app.health = "Degraded"; app.phase = "Failed"; app.message = "admission webhook \"validate.kyverno.svc\" denied the request: requests.cpu 16 over the rnd limit of 8"; app.outOfSync = ["ResourceQuota orders-etl-rnd/orders-etl-rnd-quota"]; }
-  return { mode: "argocd", state: "read", detail: null, apps: [app] };
+  return { mode: c.delivery, state: "read", detail: null, apps: [app] };
 }
 
 // dataset clusterCapacity: GET /api/v1/clusters/{id}/capacity → { snapshot: { takenAt; state; source; detail }; intervalSeconds; staleAfterSeconds; scopes: Scope[] }
@@ -2233,11 +2234,8 @@ export class Component extends DCLogic {
       var b = pctBar(r[1][0], r[1][1]); return { k: r[0], used: fmt(r[1][0]) + r[2], hard: fmt(r[1][1]) + r[2], pct: b.pct, bar: b.bar, pctText: Math.round(b.r * 100) + "%", now: String(Math.round(b.r * 100)) };
     });
     function x2(a) { return a; }
-    var rec = cur.rec;
     var detail = { title: cur.ns + " on " + cur.cluster, ns: cur.ns, cluster: cur.cluster, env: cur.env, tier: cur.tier, etag: cur.etag, verdict: cur.verdict, vTone: cur.vTone, vNote: cur.vNote,
-      meta: cur.env + " · tier " + cur.tier + " · ResourceQuota " + cur.ns + "-quota · read from the watch cache, current to the second", rows: rows,
-      hasRec: !!rec, recId: rec ? rec.id : "", recText: rec ? rec.text : "",
-      useRec: function () { if (!rec) return; if (rec.tier) self.setState({ qns: qkey(cur), qsize: rec.tier, qplan: false, qsent: false }); else self.setState({ qns: qkey(cur), qsize: "custom", qcpuRaw: String(rec.cpu), qmemRaw: String(rec.mem), qplan: false, qsent: false }); } };
+      meta: cur.env + " · tier " + cur.tier + " · ResourceQuota " + cur.ns + "-quota · read from the watch cache, current to the second", rows: rows };
 
     var size = st.qsize || cur.tier;
     var rawC = st.qcpuRaw != null ? st.qcpuRaw : String(cur.cpu[1]), rawM = st.qmemRaw != null ? st.qmemRaw : String(cur.mem[1]);
@@ -2756,7 +2754,7 @@ export class Component extends DCLogic {
     var self = this, st = this.state, list = clustersOf(st.inst), sel = list.filter(function (c) { return c.id === st.csel; })[0] || list[0];
     var rows = list.map(function (c) {
       var v = clusterView(c), on = c === sel;
-      return { cls: on ? "sel" : "", cells: cells([v.clusterId, v.environment, pill(v.status + (v.status !== "connected" ? " since " + when(v.statusSince).slice(-5) : ""), CL_TONE[v.status]), v.writes ? "yes" : pill("no", "warn"), c.delivery, v.serverVersion, when(v.tokenExpiresAt), String(v.findings.length),
+      return { cls: on ? "sel" : "", cells: cells([v.clusterId, v.environment, pill(v.status + (v.status !== "connected" ? " since " + when(v.statusSince).slice(-5) : ""), CL_TONE[v.status]), v.writes ? "yes" : pill("no", "warn"), v.delivery.mode, v.serverVersion, when(v.tokenExpiresAt), String(v.findings.length),
         { t: on ? "Selected" : "Open", btn: true, aria: (on ? "Selected: " : "Open ") + c.id, pick: function () { self.setState({ csel: c.id, ract: null, cnsq: "" }); } }]) };
     });
     var attention = list.filter(function (c) { return c.m.status !== "connected" || c.m.findings.length || !c.writes; }).length;
@@ -2768,7 +2766,7 @@ export class Component extends DCLogic {
     var sy = syncOf(sel), cap = capOf(sel);
     var q = (st.cnsq || "").trim().toLowerCase(), mine = QUOTAS[st.inst].filter(function (x) { return x.cluster === key && (!q || x.ns.indexOf(q) >= 0 || x.team.indexOf(q) === 0); }).sort(function (a, b) { return a.ns < b.ns ? -1 : 1; });
     var nsRows = mine.slice(0, 10).map(function (x) { return { cls: "", cells: cells([x.ns, x.team, x.tier, x.lock ? pill("pending " + x.lock.id, "warn") : pill("unknown", ""), x.lock ? x.lock.id : "—",
-      { t: "Open in Quotas", btn: true, aria: "Open " + x.ns + " in Quotas", pick: function () { self.setState({ tab: "quotas", qns: qkey(x), qat: [x.ns, x.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; });
+      { t: "Open in Quotas", btn: true, aria: "Open in Quotas: " + x.ns, pick: function () { self.setState({ tab: "quotas", qns: qkey(x), qat: [x.ns, x.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; });
     var ad = ADOPT[key] || { candidates: [], skipped: [], refused: {} };
     var where = st.ract && st.ract.where ? st.ract.where : "", spec = null;
     var json = function (status, o) { return "HTTP " + status + " · application/json (excerpt)\n" + J(o); };
@@ -2826,7 +2824,7 @@ export class Component extends DCLogic {
     var view = st.aview || "users", q = (st.aq || "").trim().toLowerCase(), up = c.m.status === "connected";
     var VIEWS = [["clusterroles", "ClusterRoles"], ["clusterrolebindings", "ClusterRoleBindings"], ["sccs", "SCCs"], ["users", "Users"], ["groups", "Groups"]];
     var match = function (name) { return !q || name.toLowerCase().indexOf(q) >= 0; };
-    var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show the grants of " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
+    var showGrants = function (kind, name) { return { t: "Show grants", btn: true, aria: "Show grants: " + kind.toLowerCase() + " " + name, pick: function () { self.setState({ asel: { kind: kind, name: name } }); } }; };
     var T = {
       clusterroles: { cols: ["ClusterRole", "Aggregated", "What it allows"], rows: RB_CROLES.filter(function (r) { return match(r[0]); }).map(function (r) { return [r[0], r[1] ? "yes" : "no", r[2]]; }) },
       clusterrolebindings: { cols: ["ClusterRoleBinding", "ClusterRole", "Subjects", "Managed by"], rows: RB_CRBS.filter(function (b) { return match(b.name) || match(b.role); }).map(function (b) { return [b.name, b.role, b.subjects.map(function (s) { return s[0] + " " + s[1]; }).join(", "), b.by || "not cmapi"]; }) },
@@ -3027,7 +3025,7 @@ export class Component extends DCLogic {
         kinds: ["risk", "waste", "info", "ok"].map(function (k) { var on = k === ak; return { label: k, n: String(counts[k]), cls: (on ? "on " : "") + ({ risk: "bad", waste: "warn" }[k] || ""), on: on ? "true" : "false", pick: function () { self.setState({ anKind: k }); } }; }),
         up: anUp, down: !anUp, downText: an.id + " is " + an.m.status + ": the last sweep's verdicts stay, dated, and the next sweep skips it.",
         rows: picked.slice(0, 10).map(function (q) { return { cells: cells([q.ns, q.team, pill(q.verdict, q.vTone), VERDICT_KIND[q.verdict] || "info", q.rec ? q.rec.id : "—",
-          { t: "Open in Quotas", btn: true, aria: "Open " + q.ns + " in Quotas", pick: function () { self.setState({ tab: "quotas", qns: qkey(q), qat: [q.ns, q.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; }),
+          { t: "Open in Quotas", btn: true, aria: "Open in Quotas: " + q.ns, pick: function () { self.setState({ tab: "quotas", qns: qkey(q), qat: [q.ns, q.cluster], qcursor: null, qstarts: null, qenv: "all", qcluster: "all", qtier: "all", qstate: "all", qsort: "name", qapplied: "", ract: null }); } }]) }; }),
         none: !picked.length, range: picked.length ? "1–" + Math.min(10, picked.length) + " of " + picked.length : "0 namespaces", recs: recs + " open recommendation" + (recs === 1 ? "" : "s") + " on " + an.id,
         call: "GET /api/v1/clusters/" + an.id + "/analysis/namespaces?kind=" + ak + "&limit=10 · GET …/analysis/recommendations?state=open", sweep: { offered: sweep.ok, off: !sweep.ok, why: sweep.why }, sweepStart: function () { self.roundStart("cap:sweep:" + an.id); } },
       panel: roundPanel(self, where, where.indexOf("cap:") === 0 ? spec : null) };
@@ -3114,8 +3112,7 @@ export class Component extends DCLogic {
     var TABS = [["workflow", "Workflow"], ["new", "New namespace"], ["quotas", "Quotas"], ["expiration", "Expiration"], ["requests", "Requests"], ["approvals", "Approvals"], ["policies", "Policies"], ["capacity", "Capacity"], ["kpis", "KPIs"]];
     var apv = this.approvalsView(me);
     var tabs = TABS.map(function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", hasCount: t[0] === "approvals" && apv.open > 0, count: String(apv.open), pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; });
-    // The tabs of the round of 2026-12-03 (#15, #26), after the others: Clusters and Access marked proposed so the parity checks leave them
-    // out; Admin built (#26).
+    // The tabs of the round of 2026-12-03, after the first nine: Clusters and Access (#15) and Admin (#26), all built.
     var newTab = function (t) { return { label: t[1], cls: t[0] === tab ? "on" : "", current: t[0] === tab ? "page" : "false", pick: function () { self.stopPlay(); self.setState({ tab: t[0], playing: false, saAct: null, saMenu: null, ract: null }); } }; };
     var tabs15 = [["clusters", "Clusters"], ["access", "Access"]].map(newTab), tabs26 = [["admin", "Admin"]].map(newTab);
     var person = PEOPLE[st.who] || PEOPLE.ola;

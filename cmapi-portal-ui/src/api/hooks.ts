@@ -1191,3 +1191,6 @@ export function useDeleteNamespace(): Outcome<ChangeRequest> & { submit: (target
   const send = useOneAtATime(mutation.mutateAsync);
   return { ...outcomeOf(mutation), submit: (target, key) => send({ target, key }) };
 }
+
+// Two helpers of this module that src/api/hooks/quotas.ts builds on as well; the others are exported where they are declared.
+export { ifMatchOf, oneInFlight };

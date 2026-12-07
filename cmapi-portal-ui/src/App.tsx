@@ -1,9 +1,13 @@
 import { Badge, Content, Flex, FlexItem, Masthead, MastheadBrand, MastheadContent, MastheadMain, Page, PageSection, Tab, Tabs, TabTitleText, Title, Stack } from "@patternfly/react-core";
 import { Choices, Small } from "./components/ui";
 import { usePortal } from "./model/usePortal";
+import type { ComponentType } from "react";
+import type { TabProps } from "./model/types";
+import { Access } from "./tabs/Access";
 import { Admin } from "./tabs/Admin";
 import { Approvals } from "./tabs/Approvals";
 import { Capacity } from "./tabs/Capacity";
+import { Clusters } from "./tabs/Clusters";
 import { Expiration } from "./tabs/Expiration";
 import { Kpis } from "./tabs/Kpis";
 import { NewNamespace } from "./tabs/NewNamespace";
@@ -13,13 +17,14 @@ import { Requests } from "./tabs/Requests";
 import { Workflow } from "./tabs/Workflow";
 
 const PANELS = [Workflow, NewNamespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity, Kpis];
-// The tabs of the round of 2026-12-03 that are built, after the others, as the mockup orders them: Admin (#26).
-const BUILT_26 = [Admin];
+// The tabs of later mockup rounds, after the first nine: each list of the model's tabs with its panels, in the mockup's order.
+const LATER: [string, ComponentType<TabProps>[]][] = [["tabs15", [Clusters, Access]], ["tabs26", [Admin]]];
 
 export function App() {
   const { v, session } = usePortal();
-  const tabs = [...v.tabs.map((t, i) => ({ t, Panel: PANELS[i] })), ...v.tabs26.map((t, i) => ({ t: { ...t, hasCount: false, count: "" }, Panel: BUILT_26[i] }))];
-  const active = tabs.findIndex(({ t }) => t.current === "page");
+  const all = [...v.tabs.map((t, i) => ({ t, Panel: PANELS[i] })),
+    ...LATER.flatMap(([key, panels]) => ((v as Record<string, unknown>)[key] as typeof v.tabs).map((t, i) => ({ t, Panel: panels[i] })))];
+  const active = all.findIndex(({ t }) => t.current === "page");
 
   const masthead = (
     <Masthead>
@@ -51,8 +56,8 @@ export function App() {
         </Flex>
       </PageSection>
       <PageSection>
-        <Tabs key={session} activeKey={active} onSelect={(_, key) => tabs[Number(key)].t.pick()} aria-label="Portal sections" mountOnEnter unmountOnExit>
-          {tabs.map(({ t, Panel }, i) => {
+        <Tabs key={session} activeKey={active} onSelect={(_, key) => all[Number(key)].t.pick()} aria-label="Portal sections" mountOnEnter unmountOnExit>
+          {all.map(({ t, Panel }, i) => {
             return (
               <Tab
                 key={i}

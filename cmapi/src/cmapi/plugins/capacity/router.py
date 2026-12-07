@@ -19,6 +19,7 @@ are cut to the minute, since each watch event or bookmark moves the last good re
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated, Any, Literal
@@ -753,7 +754,8 @@ AnalysisSort = Annotated[str, Query(examples=["worst"], description="`worst` (de
 
 
 @router.read("/clusters/{cluster_id}/analysis/namespaces", summary="List a cluster's namespaces by usage verdict",
-             returns="One page of the cluster's namespaces judged by its latest sweep, worst first, with the counts per kind.",
+             returns="One page of the cluster's namespaces judged by its latest sweep, worst first, with the count of each "
+                     "kind over the other filters.",
              permission="capacity:read", response_model=AnalysisPage,
              problems=["cluster-not-found", "validation-failed", "invalid-cursor", "invalid-limit", "invalid-sort"])
 def analysis_namespaces(cluster_id: ClusterId,
@@ -761,7 +763,8 @@ def analysis_namespaces(cluster_id: ClusterId,
                                                              description="Only the namespaces with this verdict on any "
                                                                          "resource")] = None,
                         kind: Annotated[Literal["risk", "waste", "info", "ok"] | None, Query(
-                            examples=["waste"], description="Only the namespaces whose headline is of this kind")] = None,
+                            examples=["waste"], description="Only the namespaces whose headline is of this kind. "
+                                                          "`counts` does not follow it")] = None,
                         team: Annotated[str | None, Query(examples=["payments"], description="Only this team's namespaces "
                                                                                               "(metadata-keys.yaml `teamKey`)")]
                         = None, sort: AnalysisSort = "worst", limit: Limit = 50, cursor: Cursor = None,
@@ -770,7 +773,8 @@ def analysis_namespaces(cluster_id: ClusterId,
     cluster's latest sweep, each with its headline (its worst risk, else its largest waste), every verdict and its open
     recommendation. During the cluster's shadow period only platform leads (`reports:read`) get rows; anyone else gets
     `state: shadow` and none. No scope narrower than the environment exists in this build (docs/01, Lists: "there is no team
-    or namespace-name scope"), so the caller's namespace patterns are its environments.
+    or namespace-name scope"), so the caller's namespace patterns are its environments. `counts` counts each kind over the
+    other filters, `verdict` and `team`, and not over `kind`: the four kinds' chips keep their numbers while one is listed.
 
     Needs capacity:read in the cluster's environment; another cluster answers 404 `cluster-not-found`."""
     st = _scoped_cluster(c, who, cluster_id)
@@ -809,8 +813,10 @@ def analysis_namespaces(cluster_id: ClusterId,
                      "verdicts": sorted({v.verdict for v in verdicts}), "recommendationId": reco_ids.get(ns),
                      "freedCpu": freed.get(ns), "_worst": KIND_RANK[h.kind]})
     page = c.lister.page(rows, query)
-    filtered = c.lister.filtered(rows, query)
-    counts = {k: sum(1 for r in filtered if r["kind"] == k) for k in KIND_RANK}
+    # Faceted counts (#971): each kind over every filter but `kind` (`verdict` already chose the rows), so the chips keep
+    # their numbers while one kind is listed, as Solr's excluded tagged filter and Elasticsearch's post_filter count.
+    others = c.lister.filtered(rows, replace(query, filters={**query.filters, "kind": ""}))
+    counts = {k: sum(1 for r in others if r["kind"] == k) for k in KIND_RANK}
     items = [{k: v for k, v in r.items() if k != "_worst"} for r in page["items"]]
     return {**base, "state": "ok", "counts": counts, "items": items, "page": page["page"]}
 

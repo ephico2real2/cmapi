@@ -3,6 +3,7 @@ import { SaField, SaPanel, SaTable, SaTokenPanel } from "../components/serviceAc
 import type { GrantChip, PanelView, SaRowView, TokenView } from "../components/serviceAccounts";
 import { Callout, Checks, Choices, Code, ComboBox, DataTable, Empty, Filter, Head, Hint, Meter, Pager, Panel, Pill, RowButton, Small } from "../components/ui";
 import { ConfirmStep } from "../components/confirm";
+import { NamespaceRound, TierRound } from "./quotasRound";
 import type { TabProps } from "../model/types";
 
 function Search({ v }: TabProps) {
@@ -212,14 +213,6 @@ export function Quotas({ v }: TabProps) {
               />
               <b>Usage verdict</b>
               <Small>{qd.vNote}</Small>
-              {qd.hasRec && (
-                <Callout tone="info" title={<>Recommendation {qd.recId}</>}>
-                  <Stack hasGutter>
-                    <span>{qd.recText}</span>
-                    <div><RowButton onClick={qd.useRec}>Use this size</RowButton></div>
-                  </Stack>
-                </Callout>
-              )}
               <Small>GET /api/v1/clusters/{qd.cluster}/namespaces/{qd.ns}/quota · ETag {qd.etag} · ResourceQuota and LimitRange for tier {qd.tier} live in the namespace folder in Git.</Small>
             </Panel>
           </GridItem>
@@ -299,6 +292,8 @@ export function Quotas({ v }: TabProps) {
         </Grid>
       )}
       {v.qHasDetail && v.qsa.canRead && <ServiceAccounts v={v} />}
+      {v.qHasDetail && <NamespaceRound v={v} />}
+      <TierRound v={v} />
     </Stack>
   );
 }

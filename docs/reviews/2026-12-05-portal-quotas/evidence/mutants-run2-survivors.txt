@@ -1,0 +1,6 @@
+ok   QR the limits' Git and live columns swap - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   QR a key the cluster changed is not marked - killed: AssertionError [ERR_ASSERTION]: the cluster's value, marked + actual - expected
+ok   QR the forecast's past warn is a number - killed: AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal: + actual - expected
+ok   QR the size check keeps an old answer - killed: AssertionError [ERR_ASSERTION]: and the choice asked before is a new question too, as the mockup's setChk() 
+4 mutants, 4 killed, 0 survived, 0 unverified. The source is restored and the portal is built again.
+exit 0

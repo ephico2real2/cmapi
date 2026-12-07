@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { PortalConfig } from "./config";
 
 /** The mockup's tabs, in its order. */
-export const TAB_IDS = ["workflow", "new", "namespaces", "quotas", "expiration", "requests", "approvals", "policies", "capacity", "kpis", "admin"] as const;
+export const TAB_IDS = ["workflow", "new", "namespaces", "quotas", "expiration", "requests", "approvals", "policies", "capacity", "kpis", "clusters", "access", "admin"] as const;
 export type TabId = (typeof TAB_IDS)[number];
 
 export interface Route {

@@ -909,7 +909,7 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 - [ ] Event bus if one is added: Kafka or NATS?
 - [ ] Confirm capacity.targets, overcommit ratios and the usage verdict thresholds per environment.
 - [ ] Should cmapi.net/app (already a governed key) be required on new namespaces, so cross-environment comparison is exact rather than inferred from names?
-- [ ] Can teams opt in to automatic rnd and qa decreases with cmapi.net/rightsizing: auto?
+- [x] Can teams opt in to automatic rnd and qa decreases with cmapi.net/rightsizing: auto? Yes: owner decision 30 (2026-12-05, on #29). In rnd and qa only, a namespace labelled cmapi.net/rightsizing: auto gets the weekly loop's decrease merged without an approver, never below what pods request, after the 30-day shadow period; every other namespace stays recommend-then-approve. The instances that serve rnd or qa ship it on (analysis.yaml `rightsizing.autoApplyDecreases`, and the rightsizing-decrease policy of approval-rules.yaml, #996).
 
 * [ ] Is dev a permanent environment, and what are its own approvals, overcommit and thresholds? It takes rnd's until then.
 * [ ] Can every zone reach sso.ephico2real.com, or does each zone need its own Keycloak on the same LDAP?
