@@ -3469,7 +3469,9 @@ try {
   // there: these read the page under the dialog by its markup.
   const under = (page) => page.locator("[role=tabpanel]");
   const rowUnder = (page, id) => under(page).locator("table[aria-label=Requests] tbody tr").filter({ hasText: id });
-  const focusInDialog = (page) => page.evaluate(() => Boolean(document.activeElement?.closest("[role=dialog]")));
+  // The dialog moves the focus in after it shows: wait for the focus itself, then answer (#1010).
+  const focusInDialog = (page) => page.waitForFunction(() => Boolean(document.activeElement?.closest("[role=dialog]")), null, { timeout: 5000 })
+    .then(() => true, () => false);
   const statusOf = (page, text) => dialog(page).locator("[role=status] .pf-v6-c-alert").filter({ hasText: text });
   const held = (match) => {
     let release;
