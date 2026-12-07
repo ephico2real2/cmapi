@@ -965,6 +965,109 @@ try {
     await context.close();
   });
 
+  // ------------------------------------------------------------------ #1008: the read again fails, or finds the etag refused
+  /** Reads a status once the data it follows is on the page: the status may come a render after that data. */
+  const settles = async (page, locator, expected) => {
+    for (let i = 0; i < 100 && (await locator.innerText()) !== expected; i++) await page.waitForTimeout(50);
+    assert.equal(await locator.innerText(), expected);
+  };
+  const PAY_PATH = `/api/v1/clusters/${PAY.clusterId}/namespaces/${PAY.name}`;
+  const READING = "The namespace changed in Git: it is being read again, and this write will be checked on its new ETag. Apply recommendation stays off until then.";
+
+  await check("1008-F a 412 at the send, then the read again fails (503): held, the status says it is being read again; after the 503 it says the namespace could not be read again, in the API's words, and Apply recommendation stays off; Check (dry run) reads it again, the plan on the new etag turns Apply on, and the send keeps its key", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [412, 503];
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel"), status = page.locator("#nx-rec-status");
+    const confirm = p.getByRole("button", { name: "Apply recommendation" });
+    const r = rec(), first = api.state.etags.get("CRC/payments-dev");
+    const calls = (dry) => seen((x) => x.path.endsWith(`${r.id}:apply`) && (x.query.dryRun === "true") === dry);
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // Another change reaches the folder; the namespace's read again is held, then answered 503.
+    api.state.etags.set("CRC/payments-dev", "f00dfeedf00dfeed");
+    api.state.answers.push({ route: `GET ${PAY_PATH}`, status: 503, body: { type: "https://cmapi.ephico2real.com/problems/cluster-unreachable", title: "cluster-unreachable", status: 503, code: "cluster-unreachable", detail: "Cannot read payments-dev on CRC: connection refused" } });
+    let readBack;
+    api.state.hold = { match: (x) => x.method === "GET" && x.path === PAY_PATH, until: new Promise((resolve) => { readBack = resolve; }) };
+    const before = nsReads(PAY);
+    await confirm.click();
+    await p.getByText("412 precondition-failed · not sent").waitFor();
+    await recorded(page, () => nsReads(PAY) > before, "the namespace is read again");
+    assert.equal(await status.innerText(), READING);
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+    api.state.hold = null;
+    readBack();
+    // The data: the 503 leaves the namespace with no etag, which the call row shows.
+    await p.getByText('If-Match "—"').waitFor();
+    await settles(page, status, "The namespace changed in Git, and it could not be read again: Cannot read payments-dev on CRC: connection refused. Press Check (dry run) to read it again; Apply recommendation stays off until a check passes.");
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true", "the stale write is not offered");
+    assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`], "no dry run without an etag read again");
+    // The person reads it again: this read answers 200 with the new etag.
+    const reads = nsReads(PAY);
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.locator(".pf-v6-c-list li").filter({ hasText: "If-Match matches the ETag f00dfeedf00dfeed" }).waitFor();
+    assert.ok(nsReads(PAY) > reads, "Check read the namespace again");
+    assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`, '"f00dfeedf00dfeed"'], "the stale etag is not checked again");
+    assert.equal(await status.innerText(), "The namespace changed in Git: it was read again, and checked again on its new ETag. Apply recommendation sends this plan.");
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
+    assert.equal(calls(false).length, 1, "nothing is sent until the person confirms");
+    await confirm.click();
+    await p.getByText(/202 Accepted · req-/).waitFor();
+    const sent = calls(false);
+    assert.deepEqual(sent.map((x) => x.ifMatch), [`"${first}"`, '"f00dfeedf00dfeed"']);
+    assert.match(sent[0].key, UUID);
+    assert.equal(sent[1].key, sent[0].key, "the same write keeps its key");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
+  await check("1008-E a 412 at the send whose read again finds the etag that was refused: the status says the namespace was read again and its ETag has not changed, not that it is being read; Apply recommendation stays off; Check checks the same write again, and the send keeps its key", async () => {
+    const { context, page, errors } = await fresh();
+    expectedStatus = [412];
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel"), status = page.locator("#nx-rec-status");
+    const confirm = p.getByRole("button", { name: "Apply recommendation" });
+    const r = rec(), first = api.state.etags.get("CRC/payments-dev");
+    const calls = (dry) => seen((x) => x.path.endsWith(`${r.id}:apply`) && (x.query.dryRun === "true") === dry);
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText("The check passed (dry run, 200). Nothing is written yet.").waitFor();
+    // The API refuses the send for its etag, and the folder's etag stays the one that was sent.
+    api.state.answers.push({ route: `POST ${nsPath(PAY, "recommendations")}/${r.id}:apply`, status: 412, body: { ...SAMPLES.problems["precondition-failed"].response.body, etag: first } });
+    let readBack;
+    api.state.hold = { match: (x) => x.method === "GET" && x.path === PAY_PATH, until: new Promise((resolve) => { readBack = resolve; }) };
+    const before = nsReads(PAY);
+    await confirm.click();
+    await p.getByText("412 precondition-failed · not sent").waitFor();
+    await recorded(page, () => nsReads(PAY) > before, "the namespace is read again");
+    assert.equal(await status.innerText(), READING);
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+    // The data: the read again's answer reaches the page.
+    const readAnswered = page.waitForResponse((res) => res.request().method() === "GET" && new URL(res.url()).pathname === PAY_PATH);
+    api.state.hold = null;
+    readBack();
+    await readAnswered;
+    await settles(page, status, "The namespace was read again, and its ETag has not changed. Press Check (dry run) again: Apply recommendation stays off until a check passes.");
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true", "the refused write is not offered");
+    assert.match(await p.innerText(), new RegExp(`If-Match "${first}"`), "the namespace's etag is the one that was refused");
+    // Check checks the same write again, on the same etag.
+    const dryAnswered = page.waitForResponse((res) => res.request().method() === "POST" && new URL(res.url()).searchParams.get("dryRun") === "true");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await dryAnswered;
+    await settles(page, status, "The check passed. Apply recommendation sends this plan.");
+    assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`, `"${first}"`]);
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
+    await confirm.click();
+    await p.getByText(/202 Accepted · req-/).waitFor();
+    const sent = calls(false);
+    assert.deepEqual(sent.map((x) => x.ifMatch), [`"${first}"`, `"${first}"`]);
+    assert.match(sent[0].key, UUID);
+    assert.equal(sent[1].key, sent[0].key, "the same write keeps its key");
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await check("R1-F a cluster chosen in the usage analysis keeps the focus on its chip; with the sweep's confirmation open, the choice closes it and the chip still holds the focus", async () => {
     const { context, page, errors } = await fresh({ user: "operator" });
     await capacity(page);

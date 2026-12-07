@@ -12,6 +12,7 @@ import { List, ListItem } from "@patternfly/react-core";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type { ChangeRequest, Outcome, Plan } from "../api/hooks";
+import { ApiProblem } from "../api/problem";
 import type { ProblemItem } from "../api/problem";
 import { useNsWritePlan, useSubmitNsWrite } from "../api/hooks/quotas";
 import type { PlannedNsWrite } from "../api/hooks/quotas";
@@ -29,6 +30,8 @@ export const problemBody = (o: { status: number; code: string; detail: string; e
 const errorsText = (errors: ProblemItem[]): string => (errors.length ? `: ${errors.map((e) => e.detail ?? e.code).join("; ")}` : "");
 /** The answers that say the etag is not the folder's now (docs/04, If-Match): read the namespace again. */
 const PRECONDITION = new Set(["precondition-failed", "precondition-required"]);
+/** Why a read did not answer: the API's detail, or the network's silence, as resultOf (api/hooks.ts) words them. */
+const causeOf = (error: unknown): string => (error instanceof ApiProblem ? error.detail : "The network did not answer").replace(/\.$/, "");
 
 /** One open confirmation of a card: which, the opening's count (a fresh state each time), and the name of the control that opened it. */
 export interface Opened<K extends string> { key: K; n: number; opener: string }
@@ -85,6 +88,9 @@ const fieldsIn = (problems: FieldProblem[]) => new Set(problems.map((p) => p.fie
 /** The 202 of a write that opened a request, as the panel shows it. */
 export interface Sent { title: string; text: string; body: string }
 
+/** Reads the namespace again after a 412 or 428: resolves with what it read, rejects with why it did not answer (#1008). */
+export type ReadAgain = () => Promise<{ etag: string | null }>;
+
 /**
  * A write with a dry run (PlannedRound, above). `writeOf` builds the write from the fields and the etag; `local` lists the page's
  * own problems with the fields, which send nothing; `planOf` says what a passing plan means; `sentOf` the 202.
@@ -101,7 +107,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   sentOf: (r: ChangeRequest) => Sent;
   /** The words of a refusal of the send, by its code. */
   refusedText: (code: string, detail: string) => string;
-  reread: () => void;
+  reread: ReadAgain;
   onOpen: (requestId: string) => void;
   close: () => void;
 }) {
@@ -147,11 +153,27 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     setMoved(true);
     if (sendStale) setSentAt(null);
   }, [etag]);
-  useEffect(() => { if (planStale || sendStale) reread(); }, [planStale, sendStale]);
+  // What the read again answered while the refusal stands (#1008): null while it is in flight, or while a new etag it read is
+  // on its way to the `etag` prop; the refused etag again, which leaves nothing new to plan on; or a failure, which Check (dry
+  // run) asks again (`reads`). The answer's own etag decides, not the prop's, so no frame says more than was read.
+  const [readAgain, setReadAgain] = useState<{ state: "same" } | { state: "failed"; cause: string } | null>(null);
+  const [reads, setReads] = useState(0);
+  useEffect(() => {
+    setReadAgain(null);
+    if (!checked || !(planStale || sendStale)) return;
+    const refused = checked.etag;
+    let current = true;
+    reread().then((ns) => { if (current && ns.etag === refused) setReadAgain({ state: "same" }); },
+      (error: unknown) => { if (current) setReadAgain({ state: "failed", cause: causeOf(error) }); });
+    return () => { current = false; };
+  }, [planStale, sendStale, reads]);
   useEffect(() => { if (answered && answered.state !== "sending" && answered.state !== "idle") note.current?.focus(); }, [answered?.state]);
 
   const onCheck = () => {
-    if (inFlight || etag === null) return;
+    if (inFlight) return;
+    // The read again failed: Check reads the namespace again, and its new etag plans the write as after the refusal (#1008).
+    if ((planStale || sendStale) && readAgain?.state === "failed") { setReads((n) => n + 1); return; }
+    if (etag === null) return;
     setAsked(true);
     setSentAt(null);
     setMoved(false);
@@ -174,6 +196,10 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   const answer: RoundView["note"] = !answered ? null
     : answered.state === "refused" ? { tone: "bad", title: `${answered.status} ${answered.code} · not sent`, text: `${refusedText(answered.code, answered.detail)} No request was stored and nothing was written to Git.` }
       : answered.state === "error" ? { tone: "bad", title: "Not sent", text: `${answered.cause} Send it again: the same request is sent, and the API makes it at most once.` } : null;
+  // While a refusal for the etag stands, the status says how far the read again got (#1007, #1008).
+  const rereading = readAgain?.state === "failed" ? `The namespace changed in Git, and it could not be read again: ${readAgain.cause}. Press Check (dry run) to read it again; ${text.confirmLabel} stays off until a check passes.`
+    : readAgain?.state === "same" ? `The namespace was read again, and its ETag has not changed. Press Check (dry run) again: ${text.confirmLabel} stays off until a check passes.`
+      : `The namespace changed in Git: it is being read again, and this write will be checked on its new ETag. ${text.confirmLabel} stays off until then.`;
   const panel: RoundView = {
     title: text.title, lede: text.lede, danger: !!text.danger, rows: text.rows,
     fields: fieldsOf(text.prefix, specs, values, set, inFlight, fieldsIn(asked ? problems : [])),
@@ -189,7 +215,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
       check: onCheck,
       confirm: { label: text.confirmLabel, locked: !planOk || sendStale, loading: inFlight, onClick: onConfirm },
       keep: { label: text.keepLabel, onClick: close },
-      status: sendStale || planStale ? `The namespace changed in Git: it is being read again, and this write will be checked on its new ETag. ${text.confirmLabel} stays off until then.`
+      status: sendStale || planStale ? rereading
         : moved && isOfForm ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.`
           : plan.state === "sending" ? `, and this write is being checked on its new ETag. ${text.confirmLabel} stays off until then.` : "."}`
         : !checked ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
