@@ -539,7 +539,7 @@ Namespace patterns raise or waive (critical-\* needs 2 from approver-platform; t
 | Channel | How it works |
 | --- | --- |
 | portal (default) | The Approvals tab lists pending requests with the plan, the reasons and Approve / Reject |
-| email | A message with a signed, single-use link that opens the request in the portal; the email itself never approves |
+| email | The email link opens the request in the portal. The API authorizes approval using the person's own sign-in. |
 | argo-events / notifications | cmapi publishes request.pending\_approval; a Sensor or Argo CD Notifications fans it out to chat, paging or a workflow |
 | servicenow | Opens a change task; when it is approved there, the integration calls :approve as a svc client with approvals:relay, naming the person, who must be eligible; both identities are recorded |
 | slack / teams | An interactive message whose button opens the portal page, like email |
@@ -850,7 +850,7 @@ One PostgreSQL, two schemas, each owned by one service: cmapi (API and worker) o
 | capacity | namespace\_usage\_daily | Optional daily summary per namespace (analysis.persistNamespaceDaily, off by default) | cmapi-capacity |
 | cmapi | audit\_events | Approvals and rejections, exports, wide reads, SA token issuance (never the token), admin switches | API, worker |
 | cmapi | expiration\_notices | Notices sent per namespace and threshold, grace start, the delete request opened; the date itself lives in Git | Worker |
-| cmapi | approval\_notifications | What each channel sent for a pending request, and the signed links issued and used | Worker |
+| cmapi | approval\_notifications | What each channel sent for a request, pending or decided, and the ID recorded with each email link. The email link opens the request in the portal. The API authorizes approval using the person's own sign-in. | Worker |
 
 Indexes that carry correctness: one open request per namespace (partial unique index on cluster and namespace), idempotency per caller, and active reservations per cluster. Namespace usage samples are never stored.
 
@@ -909,7 +909,7 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 - [ ] Event bus if one is added: Kafka or NATS?
 - [ ] Confirm capacity.targets, overcommit ratios and the usage verdict thresholds per environment.
 - [ ] Should cmapi.net/app (already a governed key) be required on new namespaces, so cross-environment comparison is exact rather than inferred from names?
-- [ ] Can teams opt in to automatic rnd and qa decreases with cmapi.net/rightsizing: auto?
+- [x] Can teams opt in to automatic rnd and qa decreases with cmapi.net/rightsizing: auto? Yes: owner decision 30 (2026-12-05, on #29). In rnd and qa only, a namespace labelled cmapi.net/rightsizing: auto gets the weekly loop's decrease merged without an approver, never below what pods request, after the 30-day shadow period; every other namespace stays recommend-then-approve. The instances that serve rnd or qa ship it on (analysis.yaml `rightsizing.autoApplyDecreases`, and the rightsizing-decrease policy of approval-rules.yaml, #996).
 
 * [ ] Is dev a permanent environment, and what are its own approvals, overcommit and thresholds? It takes rnd's until then.
 * [ ] Can every zone reach sso.ephico2real.com, or does each zone need its own Keycloak on the same LDAP?

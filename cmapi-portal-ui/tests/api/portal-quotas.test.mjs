@@ -623,12 +623,17 @@ try {
       assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["ledger-dev", "payments", "quota-tight · memory", "risk", "—", "Open in Quotas"]]);
       await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste/ }).click();
       await c.getByText(/analysis\/namespaces\?kind=waste&limit=10/).waitFor();
+      // The chips read "…" until the kind's own answer arrives (#994), after the footer names its query: wait for the counts and
+      // the rows, not the footer (#1002; CI read them in that gap).
+      await c.getByRole("group", { name: "Verdict" }).getByRole("button", { name: /^waste 3/ }).waitFor();
+      await c.locator("table[aria-label='Namespaces by verdict'] tbody tr").filter({ hasText: "audit-dev" }).waitFor();
       // #994: the kind's answer counts every kind over the other filters, so the chips need no second read.
       assert.deepEqual(seen((x) => x.path === "/api/v1/clusters/CRC/analysis/namespaces").map((x) => x.query.kind ?? "(none)"), ["risk", "waste"], "one read for each kind chosen, and none without a kind");
       assert.deepEqual(await chips(), ["risk 1", "waste 3", "info 0", "ok 0"], "the counts of the kind's answer");
       assert.deepEqual(await cellsOf(page, "Namespaces by verdict"), [["audit-dev", "payments", "idle · cpu", "waste", ridOf("CRC", "audit-dev"), "Open in Quotas"],
         ["held-dev", "payments", "quota-oversized · cpu", "waste", ridOf("CRC", "held-dev"), "Open in Quotas"], ["payments-dev", "payments", "requests-oversized", "waste", ridOf("CRC", "payments-dev"), "Open in Quotas"]]);
-      assert.match(await c.locator(".pf-v6-c-card__header .pf-v6-c-label").innerText(), /^3 open recommendations on CRC$/);
+      // The header counts open recommendations from its own request, which may still read "…" (review of #1004): wait for it.
+      await c.locator(".pf-v6-c-card__header .pf-v6-c-label").filter({ hasText: /^3 open recommendations on CRC$/ }).waitFor();
       assert.match(await c.innerText(), /GET \/api\/v1\/clusters\/CRC\/analysis\/namespaces\?kind=waste&limit=10 · GET …\/analysis\/recommendations\?state=open \(capacity:read\)\. POST …\/analysis\/sweeps:run \(operations:run\) runs the day's sweep now\. 1–3 of 3\./);
       const off = c.getByRole("button", { name: "Run sweep now" });
       assert.equal(await off.getAttribute("aria-disabled"), "true");
@@ -675,6 +680,8 @@ try {
       while (walker.nextNode()) if (walker.currentNode.nodeValue.trim()) out.push(walker.currentNode.nodeValue.replace(/\s+/g, " ").trim());
       return out;
     }), ids));
+    // The analysis card renders its rows or its empty sentence only after its own read: wait for one before reading (#1002).
+    const analysed = (page) => card(page, "cx-analysis").locator("table").or(card(page, "cx-analysis").getByText("No namespace on this cluster has this verdict today.")).first().waitFor();
     const QUOTA_IDS = "#nx-drift, #nx-analysis, #nx-limits, #nx-meta, #nx-roles, #tier-card";
     const CAPACITY_IDS = "#cx-history, #cx-check, #cx-reports, #cx-analysis";
     const ready = async (page) => {
@@ -704,12 +711,15 @@ try {
       await take(page, QUOTA_IDS);
       await capacity(page);
       await card(page, "cx-reports").locator("table").waitFor();
+      await analysed(page);
       await card(page, "cx-check").getByRole("button", { name: "Check", exact: true }).click();
       await card(page, "cx-check").getByText(/200 OK/).waitFor();
       await card(page, "cx-analysis").getByRole("button", { name: "Run sweep now" }).click();
       await take(page, CAPACITY_IDS);
       await card(page, "cx-analysis").getByRole("group", { name: "Cluster to analyse" }).getByRole("button", { name: "OCP_GF9", exact: true }).click();
       await card(page, "cx-analysis").getByText("The cluster did not answer").waitFor();
+      // The callout comes from the capacity page already read; OCP_GF9's list comes from its own read: wait for it (#1006).
+      await card(page, "cx-analysis").getByText("No namespace on this cluster has this verdict today.").waitFor();
       await take(page, CAPACITY_IDS);
       assert.deepEqual(errors, []);
       await context.close();
@@ -722,6 +732,7 @@ try {
       await take(page, QUOTA_IDS);
       await capacity(page);
       await card(page, "cx-reports").getByText("Not shown: reports:read is not granted").waitFor();
+      await analysed(page);
       await take(page, CAPACITY_IDS);
       assert.deepEqual(errors, []);
       await context.close();
@@ -848,6 +859,8 @@ try {
     api.state.etags.set("CRC/payments-dev", "f00dfeedf00dfeed");
     const calls = (dry) => seen((x) => x.path.endsWith(`${r.id}:apply`) && (x.query.dryRun === "true") === dry);
     await p.getByRole("button", { name: "Apply recommendation" }).click();
+    // Wait for the data: the plan made on the new etag, not the status line, which the page writes from the refusal (#1007).
+    await p.locator(".pf-v6-c-list li").filter({ hasText: "If-Match matches the ETag f00dfeedf00dfeed" }).waitFor();
     await page.waitForFunction(() => /checked again on its new ETag/.test(document.querySelector("#nx-rec-status")?.textContent ?? ""));
     assert.deepEqual(calls(false).map((x) => x.ifMatch), [`"${first}"`], "the stale etag is sent once, and the write is not sent again by the page");
     assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`, '"f00dfeedf00dfeed"'], "the same write is planned on the new etag");

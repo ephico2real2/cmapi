@@ -19,8 +19,9 @@ came from. Where two documents show the same file, the copy in
 | `instances/<instance>/plugins.yaml` | Each instance's file: the plugins that the service has today (`docs/08`, "The plugin switch") | Derived |
 | `config/authz-roles.yaml` | Keycloak roles to permissions, optional per-role environments; no team or namespace-name scoping (shape reference) | Verbatim |
 | `config/capacity.yaml` | Snapshot interval, targets, overcommit per environment | Verbatim |
-| `config/approval-rules.yaml` | Combined reference: environment rules, patterns, thresholds and auto-approval policies (baseline-rnd-namespace for rnd and dev, expired-namespace) | Updated to the approval-first design |
+| `config/approval-rules.yaml` | Combined reference: environment rules, patterns, thresholds and auto-approval policies (baseline-rnd-namespace for rnd and dev, expired-namespace, rightsizing-decrease for rnd and qa) | Updated to the approval-first design |
 | `instances/<instance>/approval-rules.yaml`, `authz-roles.yaml` | The real per-instance files: each holds only its own environments and clusters | Derived |
+| `instances/nonprod/analysis.yaml`, `instances/staging/analysis.yaml` | The usage analysis of the instances that serve rnd or qa: the 30-day shadow period, and automatic decreases on for opted-in rnd and qa namespaces (owner decision 30, #29). prod has none, so its defaults apply and nothing is applied automatically | New |
 | `config/expiration.yaml` | Optional expiration: 30-day extensions, 180-day lifetime, notices, 7-day grace; prod has no entry | From the design |
 | `cluster-configs/policies/env/<env>/` | The Kyverno bundle that cmapi renders from each instance's configuration (#212): the metadata keys, the bounds of each environment, and for prod `deny-expiry-in-prod`. Do not edit: run `cmapi-tools policies render` for each instance in `instances/` | Rendered |
 | `cluster-configs/clusters/OCP_GF15/argocd/policies-application.yaml` | The Argo CD Application that syncs only the cluster's own environment's policies, with prune | New |

@@ -126,6 +126,19 @@ autoApproval:
     - notProtected
     - noExtensionInLast24h
     - noticesSentAtLeast2
+  - name: rightsizing-decrease     # the weekly loop's decrease of an opted-in namespace (owner decision 30, #29)
+    enabled: true
+    match:
+      plugin: namespaces
+      actions:
+      - update
+      environments:
+      - rnd
+      reason: rightsizing           # only the requests the weekly rightsizing loop opens
+    guards:                         # docs/03; a decrease below what pods request gets approver-platform instead
+    - decreaseOnly
+    - noRiskVerdict
+    - decreaseAtMost50Pct
   - name: baseline-sa-grants
     enabled: false
     match:
