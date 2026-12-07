@@ -229,9 +229,10 @@ function ApplyRound({ r, where, etag, reread, close }: { r: Recommendation; wher
       text: `${left ? "The approvers are notified. " : "Approved at once: the bot's pull request opens now. "}The recommendation is applied, with this request's ID.`,
       body: `HTTP 202 · application/json (excerpt)\n${J({ requestId: req.requestId, action: req.action, plugin: req.plugin, status: req.status, links: req.links })}` };
   };
+  // A 412 or 428 is shown while PlannedRound reads the namespace again and checks the write again by itself; its status says so (#1007).
   const refusedText = (code: string, detail: string) => code === "recommendation-not-open" || code === "recommendation-stale"
     ? `${detail}. Nothing was opened; read the namespace again.`
-    : code === "precondition-failed" || code === "precondition-required" ? `Another change reached ${row.name}'s folder. It was read again: check again.` : detail;
+    : code === "precondition-failed" || code === "precondition-required" ? `Another change reached ${row.name}'s folder.` : detail;
   return (
     <PlannedRound text={text} specs={specs} initial={{ why: "" }} etag={etag} local={() => []} reread={reread} onOpen={onOpen} close={close}
       writeOf={(v, at) => ({ route: "apply", clusterId: row.clusterId, ns: row.name, rid: r.id, etag: at, body: v.why.trim() ? { justification: v.why.trim() } : {} })}
@@ -372,8 +373,9 @@ function LimitsRoundPanel({ put, v, where, etag, reread, close }: { put: boolean
       : "Approved at once: its pull request changes the namespace's LimitRanges now.",
     body: `HTTP 202 · application/json (excerpt)\n${J({ requestId: req.requestId, action: req.action, status: req.status })}`
   });
+  // A 412 or 428 is shown while PlannedRound reads the namespace again and checks the write again by itself; its status says so (#1007).
   const refusedText = (code: string, detail: string) => (code === "precondition-failed" || code === "precondition-required"
-    ? `Another change reached ${row.name}'s folder. It was read again: check again.` : detail);
+    ? `Another change reached ${row.name}'s folder.` : detail);
   return <PlannedRound text={text} specs={specs} initial={{ cpu: "", mem: "" }} etag={etag} local={local} writeOf={writeOf} planOf={planOf} sentOf={sentOf}
     refusedText={refusedText} reread={reread} onOpen={onOpen} close={close} />;
 }

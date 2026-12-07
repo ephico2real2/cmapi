@@ -135,6 +135,9 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   // The namespace read again (after a 412 or 428) has a new etag: the same write is planned on it, and the status says so.
   // A send that was refused for its etag gives its place to that plan: the person confirms the plan made on the new etag,
   // which the page shows, not a refusal with the confirm on beside it. The write is the same, so its key stays.
+  // Until the namespace read again answers, the refusal stands and the plan on the page is of the old etag: the status says the
+  // namespace is being read again, never that it was checked again, and the confirm stays off, so the stale write is not offered
+  // a second time (#1007).
   const [moved, setMoved] = useState(false);
   const stale = (o: Outcome<unknown>) => o.state === "refused" && PRECONDITION.has(o.code);
   const planStale = isOfForm && stale(plan), sendStale = answered !== null && stale(answered);
@@ -159,7 +162,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     else { setChecked(next); setCheckedShape(shapeOf(values)); }
   };
   const onConfirm = () => {
-    if (!write || inFlight || sent) return;
+    if (!write || sendStale || inFlight || sent) return;
     setSentAt(fingerprint);
     setInFlight(true);
     submit.submit(write, keyOf(fingerprint)).catch(() => undefined).finally(() => setInFlight(false));
@@ -184,9 +187,11 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     alt: null,
     asking: sent ? null : {
       check: onCheck,
-      confirm: { label: text.confirmLabel, locked: !planOk, loading: inFlight, onClick: onConfirm },
+      confirm: { label: text.confirmLabel, locked: !planOk || sendStale, loading: inFlight, onClick: onConfirm },
       keep: { label: text.keepLabel, onClick: close },
-      status: sendStale || planStale || (moved && isOfForm) ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.` : "."}`
+      status: sendStale || planStale ? `The namespace changed in Git: it is being read again, and this write will be checked on its new ETag. ${text.confirmLabel} stays off until then.`
+        : moved && isOfForm ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.`
+          : plan.state === "sending" ? `, and this write is being checked on its new ETag. ${text.confirmLabel} stays off until then.` : "."}`
         : !checked ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
           : planOk ? `The check passed. ${text.confirmLabel} sends this plan.`
             : plan.state === "sending" || !isOfForm ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
