@@ -4,10 +4,12 @@
     cmapi.net/rightsizing: auto. For everyone else it sends the recommendation to the cmapi.net/team-dl contact." (docs/03)
     "Automatic decreases require the outstanding product decision before activation" (story #29, third criterion)
 
-So the loop has a switch, analysis.yaml `rightsizing.autoApplyDecreases`, **false by default**, and the owner's decision turns
-it on. While it is false the loop opens no request: every open recommendation of the week goes to its team DL instead, the
-opted-in decreases too, and each says that its namespace opted in. When it is true, an open recommendation is applied by the
-loop only when all of these hold, else it goes to the team DL:
+So the loop has a switch, analysis.yaml `rightsizing.autoApplyDecreases`, **false by default**. Owner decision 30 (#29,
+2026-12-05) turned it on: "automatic quota decreases are opt-in for rnd and qa only", so the analysis.yaml that ships with each
+instance serving rnd or qa sets it true for those environments (examples/instances/nonprod and staging, and the plain manifests
+of kind and CRC). While it is false the loop opens no request: every open recommendation of the week goes to its team DL
+instead, the opted-in decreases too, and each says that its namespace opted in. When it is true, an open recommendation is
+applied by the loop only when all of these hold, else it goes to the team DL:
 
 - its cluster's environment is in analysis.yaml `rightsizing.environments` (rnd and qa by default; never uat or prod);
 - its namespace carries cmapi.net/rightsizing: auto now, in the cluster's watch;
@@ -18,8 +20,10 @@ loop only when all of these hold, else it goes to the team DL:
 - the cluster is past its shadow period, so teams can see the advice the request carries.
 
 Applied, it is an ordinary quota change request (Pipeline.plan_rightsizing), with the evidence in its justification; the
-approval rules decide it like any other. A rightsizing-decrease auto-approval policy is the owner's to add to
-approval-rules.yaml; none is shipped. Nothing here changes a cluster.
+approval rules decide it like any other. The approval-rules.yaml of those instances ships the rightsizing-decrease policy
+(match.reason rightsizing, rnd or qa, guards decreaseOnly, noRiskVerdict and decreaseAtMost50Pct, core/approvals.py), which
+approves it with no approver; a decrease below what the pods request (quotaBelowRequested) gets approver-platform from the
+rules, and no policy covers it whatever the rules say (ApprovalRules._auto, below-requested). Nothing here changes a cluster.
 """
 from __future__ import annotations
 
@@ -122,7 +126,11 @@ def raised_bounds(prev: Mapping[str, str | None], files: Mapping[str, str | None
 
 
 def risk_free(r: RecommendationRow) -> bool:
-    return not any(v.get("kind") == "risk" for v in (r.evidence or {}).get("verdicts") or [])
+    """Made from waste verdicts alone: a recommendation always names the verdicts it came from (capacity/recommend.py,
+    propose), so evidence with none, or a verdict of another kind, is no proof of "no risk verdict" (the review of #1000)."""
+    verdicts = r.evidence.get("verdicts") if isinstance(r.evidence, Mapping) else None
+    return (isinstance(verdicts, list) and bool(verdicts)
+            and all(isinstance(v, Mapping) and v.get("kind") == "waste" for v in verdicts))
 
 
 def facts_of(r: RecommendationRow) -> dict[str, Any]:

@@ -312,7 +312,8 @@ try {
     assert.match(await panel.innerText(), /approval-rules\.yaml changed and is in place; the other files were unchanged\. The other processes follow within 30 s\./);
     assert.equal((await focused(page)).role, "status", "the answer takes the focus, in the region that was there before it");
     const hashes = Object.fromEntries((await rowsOf(reload.locator("table[aria-label='Config files']"))).map((r) => [r[0], r[2]]));
-    assert.equal(hashes["approval-rules.yaml"], "6d6fa73f9c29e034");
+    // The recorded answer's hash, as the stand-in serves it: a change to the rules regenerates it (#1000; as #993 for the ids).
+    assert.equal(hashes["approval-rules.yaml"], SAMPLES.operations.admin_reload.response.body.hashes["approval-rules.yaml"]);
     assert.equal(hashes["plugins.yaml"], "absent", "a file that is not there");
     await panel.getByRole("button", { name: "Close" }).click();
     assert.equal((await focused(page)).id, "ad-reload", "Close gives the focus back to Reload rules");
