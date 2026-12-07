@@ -718,6 +718,8 @@ try {
       await take(page, CAPACITY_IDS);
       await card(page, "cx-analysis").getByRole("group", { name: "Cluster to analyse" }).getByRole("button", { name: "OCP_GF9", exact: true }).click();
       await card(page, "cx-analysis").getByText("The cluster did not answer").waitFor();
+      // The callout comes from the capacity page already read; OCP_GF9's list comes from its own read: wait for it (#1006).
+      await card(page, "cx-analysis").getByText("No namespace on this cluster has this verdict today.").waitFor();
       await take(page, CAPACITY_IDS);
       assert.deepEqual(errors, []);
       await context.close();
