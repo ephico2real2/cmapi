@@ -859,6 +859,8 @@ try {
     api.state.etags.set("CRC/payments-dev", "f00dfeedf00dfeed");
     const calls = (dry) => seen((x) => x.path.endsWith(`${r.id}:apply`) && (x.query.dryRun === "true") === dry);
     await p.getByRole("button", { name: "Apply recommendation" }).click();
+    // Wait for the data: the plan made on the new etag, not the status line, which the page writes from the refusal (#1007).
+    await p.locator(".pf-v6-c-list li").filter({ hasText: "If-Match matches the ETag f00dfeedf00dfeed" }).waitFor();
     await page.waitForFunction(() => /checked again on its new ETag/.test(document.querySelector("#nx-rec-status")?.textContent ?? ""));
     assert.deepEqual(calls(false).map((x) => x.ifMatch), [`"${first}"`], "the stale etag is sent once, and the write is not sent again by the page");
     assert.deepEqual(calls(true).map((x) => x.ifMatch), [`"${first}"`, '"f00dfeedf00dfeed"'], "the same write is planned on the new etag");
