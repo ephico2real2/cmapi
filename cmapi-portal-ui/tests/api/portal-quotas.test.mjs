@@ -290,6 +290,53 @@ try {
     await context.close();
   });
 
+  await check("1013-O a Check made offline is no pass: the plan that passed before gives way to a note that the check waits for a connection, the confirm is off and nothing is sent; online again, the check is sent once and passes", async () => {
+    const { context, page, errors } = await fresh();
+    await quotas(page);
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    const p = page.locator("#nx-rec-panel");
+    const r = rec();
+    const posts = () => seen((x) => x.method === "POST" && x.path === `${nsPath(PAY, "recommendations")}/${r.id}:apply`);
+    const dryRuns = () => posts().filter((x) => x.query.dryRun === "true").length;
+    const confirm = p.getByRole("button", { name: "Apply recommendation" });
+    const passed = p.getByText("The check passed (dry run, 200). Nothing is written yet.");
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await passed.waitFor();
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
+    assert.equal(dryRuns(), 1);
+    // The portal's queries follow the window's offline and online events (TanStack Query's onlineManager): offline, a
+    // check is held, not sent, until the browser is online again.
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.locator('button[aria-disabled="true"]', { hasText: "Apply recommendation" }).waitFor();
+    const waiting = "The browser is offline: this check waits for a connection, and is sent when the browser is online again.";
+    assert.equal(await p.locator("span[role=status].cp-live").innerText(), waiting, "said in the live region of the check");
+    assert.equal(await passed.count(), 0, "the plan of the check before is not this check's");
+    assert.equal(await page.locator("#nx-rec-status").innerText(), "Press Check (dry run) first: Apply recommendation stays off until a check passes.");
+    await confirm.click({ force: true });
+    assert.equal(dryRuns(), 1, "no dry run is sent offline");
+    assert.equal(posts().length, 1, "and no write");
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await passed.waitFor();
+    assert.equal(dryRuns(), 2, "online again, the check that waited is sent once");
+    assert.equal(await confirm.getAttribute("aria-disabled"), null);
+    assert.equal(await p.getByText(waiting).count(), 0);
+    // The first check of a confirmation opened again, made offline, waits the same way: it is not said to have failed.
+    await p.getByRole("button", { name: "Cancel" }).click();
+    await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+    await p.getByRole("button", { name: "Check (dry run)" }).click();
+    await p.getByText(waiting).waitFor();
+    assert.equal(await page.locator("#nx-rec-status").innerText(), "Press Check (dry run) first: Apply recommendation stays off until a check passes.");
+    assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+    assert.equal(dryRuns(), 2);
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
+    await passed.waitFor();
+    assert.equal(dryRuns(), 3);
+    assert.deepEqual(errors, []);
+    await context.close();
+  });
+
   await check("Q-AR Apply's refusals: a 412 of the dry run reads the namespace again and plans on its new etag, the stale etag sent once; a 409 recommendation-not-open at the send says so with nothing opened", async () => {
     const { context, page, errors } = await fresh();
     expectedStatus = [409, 412];

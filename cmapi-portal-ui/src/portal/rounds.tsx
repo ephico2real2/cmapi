@@ -174,7 +174,9 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   const panel: RoundView = {
     title: text.title, lede: text.lede, danger: !!text.danger, rows: text.rows,
     fields: fieldsOf(text.prefix, specs, values, set, inFlight, fieldsIn(asked ? problems : [])),
-    busy: isOfForm && plan.state === "sending" ? "Checking…" : null,
+    // A check held while the browser is offline is not sent: no plan is on the page, so the confirm stays off (#1013).
+    busy: !isOfForm ? null : plan.offline ? "The browser is offline: this check waits for a connection, and is sent when the browser is online again."
+      : plan.state === "sending" ? "Checking…" : null,
     note: answer ?? (asked && problems.length ? fixThese("The check did not run. Fix these:", problems)
       : refused ? { tone: "bad", title: `The check failed: ${refused.status} ${refused.code} · nothing written`, text: `No request was stored and nothing was written to Git. ${refused.detail}${errorsText(refused.errors)}.` }
         : failed ? { tone: "bad", title: "The check did not complete.", text: failed.cause }
@@ -189,7 +191,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
       status: sendStale || planStale || (moved && isOfForm) ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.` : "."}`
         : !checked ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
           : planOk ? `The check passed. ${text.confirmLabel} sends this plan.`
-            : plan.state === "sending" || !isOfForm ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
+            : plan.state === "sending" || plan.offline || !isOfForm ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
               : "The check did not pass: change the form and check again."
     },
     done: sent ? { tone: "ok", ...sentOf(sent), actions: [{ label: "Open at current step", onClick: () => { close(); onOpen(sent.requestId); } }, { label: "Close", onClick: close }] } : null

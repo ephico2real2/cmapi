@@ -469,6 +469,7 @@ const MUTANTS = [
   ["QR the dismissal's date has no bounds", "src/portal/QuotasRound.tsx", "kind: \"date\", min: tomorrow, max: last,", "kind: \"date\",", "portal-quotas", "Q-X"],
   ["QR the limits' quantities are not checked", "src/portal/QuotasRound.tsx", "...(cpu && !QUANTITY.cpu.test(cpu) ? [{ field: \"cpu\", text: `max.cpu: '${cpu}' is not a CPU quantity.` }] : []),", "", "portal-quotas", "Q-L"],
   ["QR PUT sends PATCH", "src/api/hooks/quotas.ts", "return w.method === \"PUT\"", "return false", "portal-quotas", "Q-LW"],
+  ["QR #1013 a check held offline reads as the plan before it", "src/api/hooks/quotas.ts", "  if (query.fetchStatus === \"paused\") return { state: \"idle\", offline: true, reload };\n", "", "portal-quotas", "1013-O"],
   ["QR the limits' Git and live columns swap", "src/portal/QuotasRound.tsx", "cell(limitOf(v.limitRange, type, part, res)), cell(limitOf(v.live?.limitRange, type, part, res))", "cell(limitOf(v.live?.limitRange, type, part, res)), cell(limitOf(v.limitRange, type, part, res))", "portal-quotas", "Q-L"],
   ["QR a key the cluster changed is not marked", "src/portal/QuotasRound.tsx", "const drift = k.owner !== \"unmanaged\" && k.git !== k.value;", "const drift = false;", "portal-quotas", "Q-M"],
   ["QR the custom tier is a choice", "src/portal/QuotasRound.tsx", "if (typeof t.name !== \"string\" || t.custom === true || out.some((x) => x.name === t.name)) continue;", "if (typeof t.name !== \"string\" || out.some((x) => x.name === t.name)) continue;", "portal-quotas", "Q-T "],
