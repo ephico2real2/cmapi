@@ -47,7 +47,7 @@ def b64(text: str) -> str:
 
 
 IMPORT_SECRET = {"metadata": {"name": "cmapi-cluster-c", "namespace": "cmapi-imports",
-                              "labels": {"cmapi.net/secret-type": "cluster", "cmapi.net/cluster-id": "C"}},
+                              "labels": {"cmapi.net/secret-type": "cluster", "cmapi.net/cluster-id": "C1"}},
                  "data": {"apiUrl": b64("https://c.example:6443"), "token": b64(TOKEN)}}
 
 
@@ -79,7 +79,7 @@ def hub_registry(tmp_path, answers: list[Any]) -> tuple[ClusterRegistry, list[An
         assert request.url.path == "/api/v1/namespaces/cmapi-imports/secrets"
         return httpx.Response(200, json=queue.pop(0))
     source.client = httpx.Client(base_url=HUB, transport=httpx.MockTransport(hub))
-    reg = ClusterRegistry({"C": ClusterPolicy("C", "rnd", "clusters/C")}, source, start_caches=False,
+    reg = ClusterRegistry({"C1": ClusterPolicy("C1", "rnd", "clusters/C1")}, source, start_caches=False,
                           client_factory=lambda cid, api_url, token, trust, *, insecure=False: kube(cluster, cid))
     return reg, queue
 
@@ -90,13 +90,13 @@ def test_a_hub_list_without_items_keeps_every_cluster(tmp_path, capsys, shape):
     body, why = NOT_A_LIST[shape]
     reg, queue = hub_registry(tmp_path, [{"items": [IMPORT_SECRET], "metadata": {"resourceVersion": "1"}}, body])
     reg.refresh()
-    first = reg.clusters["C"]
+    first = reg.clusters["C1"]
     assert (first.status, first.findings) == ("connected", []), first.findings
     cache = first.cache
     capsys.readouterr()
     reg.refresh()
     assert not queue
-    st = reg.clusters["C"]
+    st = reg.clusters["C1"]
     assert (st.status, st.findings) == ("connected", []), st.findings
     assert st.cache is cache and st.client is cache.client                  # its watch cache and client were not stopped
     logged = capsys.readouterr().out
@@ -109,9 +109,9 @@ def test_a_hub_list_that_is_empty_still_retires_the_cluster(tmp_path, empty):
     """Behaviour kept: a list that says it is empty ([] or null, the same to Go) means the import Secret is gone."""
     reg, _ = hub_registry(tmp_path, [{"items": [IMPORT_SECRET], "metadata": {"resourceVersion": "1"}}, empty])
     reg.refresh()
-    assert reg.clusters["C"].status == "connected"
+    assert reg.clusters["C1"].status == "connected"
     reg.refresh()
-    assert (reg.clusters["C"].status, reg.clusters["C"].findings, reg.clusters["C"].cache) == ("not-imported", ["no import Secret"], None)
+    assert (reg.clusters["C1"].status, reg.clusters["C1"].findings, reg.clusters["C1"].cache) == ("not-imported", ["no import Secret"], None)
 
 
 @pytest.mark.parametrize("shape", list(NOT_A_LIST))
@@ -121,12 +121,12 @@ def test_a_namespace_list_without_items_fails_the_capability_check(shape):
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=body) if request.url.path == "/api/v1/namespaces" else cluster(request)
-    secret = {"name": "cmapi-cluster-c", "labels": {"cmapi.net/cluster-id": "C"}, "annotations": {},
+    secret = {"name": "cmapi-cluster-c", "labels": {"cmapi.net/cluster-id": "C1"}, "annotations": {},
               "data": {"apiUrl": "https://c.example:6443", "token": TOKEN}}
-    reg = ClusterRegistry({"C": ClusterPolicy("C", "rnd", "clusters/C")}, SimpleNamespace(list=lambda: [secret]),
+    reg = ClusterRegistry({"C1": ClusterPolicy("C1", "rnd", "clusters/C1")}, SimpleNamespace(list=lambda: [secret]),
                           start_caches=False, client_factory=lambda cid, api_url, token, trust, *, insecure=False: kube(handler))
     reg.refresh()
-    st = reg.clusters["C"]
+    st = reg.clusters["C1"]
     assert (st.status, st.findings, st.cache) == ("bad-response", [f"bad response on /api/v1/namespaces (200): {why}"], None)
 
 

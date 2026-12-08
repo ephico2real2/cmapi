@@ -108,5 +108,5 @@ def test_empty_cluster_metadata_loads(tmp_path, meta):
 
 
 def test_every_problem_is_named_at_once(tmp_path):
-    refused(tmp_path, {"clusters": {"A": {**ENTRY, "gitopsPath": "x"}, "B": {**ENTRY, "syncSignal": "notify"}}},
-            "cluster A: gitopsPath", "cluster B: syncSignal")
+    refused(tmp_path, {"clusters": {"A1": {**ENTRY, "gitopsPath": "x"}, "B1": {**ENTRY, "syncSignal": "notify"}}},
+            "cluster A1: gitopsPath", "cluster B1: syncSignal")

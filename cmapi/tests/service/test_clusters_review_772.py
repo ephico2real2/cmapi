@@ -47,7 +47,7 @@ def refused(tmp_path: Path, source: str, *messages: str) -> None:
     ("clusters: {CRC: {environment: dev, writes: false, writes: true}}", "line 1: the key 'writes' is written twice"),
     ("clusters: {CRC: {environment: dev, writes: false}}\nclusters: {}\n", "line 2: the key 'clusters' is written twice"),
     # Inside an anchored entry that another merges, and with one of the two in quotes.
-    ("clusters:\n  A: &a {environment: dev, writes: false, \"writes\": true}\n  B: {<<: *a}\n",
+    ("clusters:\n  A1: &a {environment: dev, writes: false, \"writes\": true}\n  B1: {<<: *a}\n",
      "line 2: the key 'writes' is written twice"),
 ])
 def test_a_key_written_twice_is_refused(tmp_path, source, message):
@@ -55,19 +55,19 @@ def test_a_key_written_twice_is_refused(tmp_path, source, message):
 
 
 @pytest.mark.parametrize("source, writes", [
-    ("clusters: {A: &base {environment: dev, writes: false}, B: {<<: *base, writes: true}}", {"A": False, "B": True}),
-    ("clusters:\n  A: &a {environment: dev, writes: false}\n  B: &b {<<: *a, writes: true}\n  C: {<<: *b, writes: false}\n",
-     {"A": False, "B": True, "C": False}),
-    ("clusters:\n  A: &a {environment: dev}\n  B: &b {environment: dev, writes: false}\n"
-     "  C: {<<: [*a, *b], labels: {k: v}}\n  D: {<<: *a, labels: &l {<<: {k: v}, k: w}}\n  E: {<<: *a, labels: {<<: *l}}\n",
-     {"A": True, "B": False, "C": False, "D": True, "E": True}),
+    ("clusters: {A1: &base {environment: dev, writes: false}, B1: {<<: *base, writes: true}}", {"A1": False, "B1": True}),
+    ("clusters:\n  A1: &a {environment: dev, writes: false}\n  B1: &b {<<: *a, writes: true}\n  C1: {<<: *b, writes: false}\n",
+     {"A1": False, "B1": True, "C1": False}),
+    ("clusters:\n  A1: &a {environment: dev}\n  B1: &b {environment: dev, writes: false}\n"
+     "  C1: {<<: [*a, *b], labels: {k: v}}\n  D1: {<<: *a, labels: &l {<<: {k: v}, k: w}}\n  E1: {<<: *a, labels: {<<: *l}}\n",
+     {"A1": True, "B1": False, "C1": False, "D1": True, "E1": True}),
 ])
 def test_a_key_that_a_merge_brings_is_not_a_duplicate(tmp_path, source, writes):
     """A merge key (`<<`) brings the keys of another mapping, and the entry's own keys override them: one written key."""
     policies = load(tmp_path, source)
     assert {cid: p.writes for cid, p in policies.items()} == writes
-    if "D" in policies:
-        assert policies["D"].labels == policies["E"].labels == {"k": "w"}
+    if "D1" in policies:
+        assert policies["D1"].labels == policies["E1"].labels == {"k": "w"}
 
 
 # ---- a value of the wrong type
@@ -128,9 +128,9 @@ def test_a_file_that_is_not_yaml_is_a_config_error(tmp_path, source, message):
 
 def test_a_token_problem_is_named_with_the_others(tmp_path):
     """Before, a clusterTokens problem was raised alone, and the problems found before it were dropped."""
-    refused(tmp_path, "clusters:\n  A: {environment: dev, gitopsPath: elsewhere}\n  B: {environment: dev, clusterTokens: "
-                      "{duration: wrong}}\n  C: {environment: dev, delivery: push}\n",
-            "cluster A: gitopsPath", "clusters.yaml: B.clusterTokens", "cluster C: delivery")
+    refused(tmp_path, "clusters:\n  A1: {environment: dev, gitopsPath: elsewhere}\n  B1: {environment: dev, clusterTokens: "
+                      "{duration: wrong}}\n  C1: {environment: dev, delivery: push}\n",
+            "cluster A1: gitopsPath", "clusters.yaml: B1.clusterTokens", "cluster C1: delivery")
 
 
 # ---- the local reference app's folder, and the documents

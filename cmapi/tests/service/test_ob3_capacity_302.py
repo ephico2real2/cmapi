@@ -19,13 +19,13 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 def connected():
-    """One connected cluster "C" in dev, sized 16 cores and 64Gi, its one quota of 16 cores and 32Gi listed, as the registry's
+    """One connected cluster "C1" in dev, sized 16 cores and 64Gi, its one quota of 16 cores and 32Gi listed, as the registry's
     `_connect` leaves it."""
-    kube = FakeKube("C")
+    kube = FakeKube("C1")
     kube.objects[("ResourceQuota", "a", "q")] = quota("a", {"requests.cpu": "16", "requests.memory": "32Gi"})
-    policy = ClusterPolicy("C", "dev", "clusters/C", simulated_capacity={"cpu": "16", "memory": "64Gi"})
-    reg = ClusterRegistry({"C": policy}, None, start_caches=False)
-    st = reg.clusters["C"]
+    policy = ClusterPolicy("C1", "dev", "clusters/C1", simulated_capacity={"cpu": "16", "memory": "64Gi"})
+    reg = ClusterRegistry({"C1": policy}, None, start_caches=False)
+    st = reg.clusters["C1"]
     st.status, st.client = "connected", kube
     st.ledger = CapacityLedger()
     st.cache = WatchCache(kube, admit=st.ledger.admit, dropped=st.ledger.dropped)
@@ -50,7 +50,7 @@ def rebuilt_during_the_read(st, kube) -> None:
 def test_a_read_never_pairs_the_cache_it_checked_with_the_ledger_of_a_cache_built_since():
     reg, st, kube = connected()
     rebuilt_during_the_read(st, kube)
-    read = read_quotas(reg, "C")
+    read = read_quotas(reg, "C1")
     assert read.state != "ok" or read.totals.committed["cpu"] == 16, (read.state, read.totals)
 
 
@@ -58,7 +58,7 @@ def test_a_plan_that_exceeds_the_cluster_never_fits_while_its_caches_are_rebuilt
     """16 of 16 cores committed, a plan for one more: `exceeded`, or `unknown`; never `fits` on fresh data (#393)."""
     reg, st, kube = connected()
     rebuilt_during_the_read(st, kube)
-    cap = SimulatedCapacity(reg, CapacitySettings({})).check("C", "dev", 1.0, 0.0)
+    cap = SimulatedCapacity(reg, CapacitySettings({})).check("C1", "dev", 1.0, 0.0)
     assert cap.status in ("exceeded", "unknown"), cap
 
 
@@ -102,10 +102,10 @@ def test_a_simulated_capacity_that_cannot_size_a_cluster_stops_the_start(size, w
     """Before: loaded, then GET /api/v1/capacity raised for every caller of the environment (KeyError, ValueError) and each plan
     on the cluster raised (KeyError, ValueError, DivisionByZero)."""
     f = tmp_path / "clusters.yaml"
-    f.write_text(yaml.safe_dump({"clusters": {"C": {"environment": "dev", "simulatedCapacity": size}}}))
+    f.write_text(yaml.safe_dump({"clusters": {"C1": {"environment": "dev", "simulatedCapacity": size}}}))
     with pytest.raises(ValueError) as e:
         load_policies(f, {"dev"})
-    assert "cluster C: simulatedCapacity" in str(e.value) and why in str(e.value)
+    assert "cluster C1: simulatedCapacity" in str(e.value) and why in str(e.value)
 
 
 def test_a_cluster_view_reads_the_node_cache_once_while_the_registry_may_clear_it():
@@ -136,6 +136,6 @@ def test_a_cluster_view_reads_the_node_cache_once_while_the_registry_may_clear_i
             pass
 
     flick = ClearedAfterFirstRead(st.cluster_id, st.policy, status="connected", client=kube, cache=st.cache, ledger=st.ledger)
-    reg.clusters["C"] = flick
+    reg.clusters["C1"] = flick
     view = cluster_view(SimpleNamespace(capacity=CapacitySettings({}), registry=reg), flick, "dev")
     assert view["nodesState"] == "ok" and view["cpu"]["allocatable"] == 4000 and view["cpu"]["committed"] == 16000

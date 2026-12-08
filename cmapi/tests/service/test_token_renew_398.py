@@ -79,12 +79,12 @@ def test_startup_refuses_invalid_policy(tmp_path, values, scope):
 def test_cluster_inheritance(tmp_path):
     from cmapi.core.cluster_tokens import TokenPolicy
     path = tmp_path / "clusters.yaml"
-    path.write_text("clusters:\n  A: {environment: rnd}\n  B: {environment: rnd, clusterTokens: {renewBefore: 15m}}")
+    path.write_text("clusters:\n  A1: {environment: rnd}\n  B1: {environment: rnd, clusterTokens: {renewBefore: 15m}}")
     policy = TokenPolicy().override({"duration": "1h", "renewBeforePercentage": 30})
     clusters = load_policies(path, {"rnd"}, policy)
-    assert clusters["A"].cluster_tokens == policy
-    assert clusters["B"].cluster_tokens.window(3600) == 900
-    assert clusters["B"].cluster_tokens.duration == 3600
+    assert clusters["A1"].cluster_tokens == policy
+    assert clusters["B1"].cluster_tokens.window(3600) == 900
+    assert clusters["B1"].cluster_tokens.duration == 3600
 
 
 class Endpoints:

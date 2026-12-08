@@ -1,0 +1,187 @@
+"""#891: a cluster ID is checked where it enters cmapi, so no answer about a cluster is a 500 because of its ID.
+
+Every answer about one cluster inherits ClusterScoped, whose cluster_id is ^[A-Z][A-Z0-9_]{1,62}$ (core/models.py; docs/05,
+"Cluster ID on every object": "It stays valid as an env-var prefix and as a Kubernetes label value; hyphens are rejected").
+Before the fix no entry point checked that pattern. An import Secret's label cmapi.net/cluster-id was taken as any text that is
+not empty (ClusterRegistry._refresh), and so was a clusters.yaml ID (_entries). A label value may hold lower case, '-' and '.'
+("could contain dashes (-), underscores (_), dots (.), and alphanumerics between",
+https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/, read 2026-12-07). So a cluster labelled `ocp-gf1`
+was imported and connected, and each answer that a ClusterScoped model describes failed FastAPI's response validation with a
+500 internal-error.
+
+The one pattern now holds at each place an ID enters. clusters.yaml stops the start with a ConfigError that names the ID. An
+import Secret whose label is no cluster ID is refused before any client is made: its status is invalid-secret, and
+GET /api/v1/clusters shows its finding and fix. A path that names such an ID is 404 cluster-not-found, as for an unknown
+cluster.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+from conftest import AUDIENCE, DB_URL, ISSUER, UNLIMITED, FakeGit, FakeKube, FakeValidator
+from fastapi.testclient import TestClient
+from pydantic import TypeAdapter, ValidationError
+
+from cmapi.core.auth import Authenticator, Jwks
+from cmapi.core.config import ConfigError
+from cmapi.core.context import build_context
+from cmapi.core.models import ClusterId
+from cmapi.core.ratelimit import RateLimiter
+from cmapi.core.registry import ClusterRegistry, ImportSource, load_policies
+from cmapi.main import create_app
+from cmapi.settings import Settings
+
+ADMIN = dict(roles=["cmapi-admin"], groups=["/cmapi/app-cmapi-rbac-admin"])     # unlimited: reads a cluster with no environment
+NS = {"namespace": "payments-dev", "tier": "small", "labels": {"cmapi.net/team": "payments", "cmapi.net/cost-center": "cc-4410"},
+      "annotations": {"cmapi.net/team-dl": "payments-team@ephico2real.com"}, "justification": "Payments service dev namespace"}
+# Label values that the API server takes and that are no cluster ID: lower case, a hyphen, and a dot.
+REFUSED = ("ocp-gf1", "OCP-GF1", "OCP.GF1")
+# What the refusal says of the form, in the import's finding and in clusters.yaml's ConfigError.
+FORM = ("a cluster ID is an upper-case letter, then 1 to 62 upper-case letters, digits or underscores (^[A-Z][A-Z0-9_]{1,62}$), "
+        "such as OCP_GF1")
+
+
+def import_secret(cid: str, name: str | None = None) -> dict:
+    slug = cid.lower().replace("_", "-").replace(".", "-")
+    return {"name": name or f"cmapi-cluster-{slug}", "annotations": {},
+            "labels": {"cmapi.net/secret-type": "cluster", "cmapi.net/cluster-id": cid},
+            "data": {"apiUrl": f"https://{slug}.example:6443", "token": f"eyJhbGciOiJSUzI1NiJ9.reader-of-{slug}.0123456789"}}
+
+
+@pytest.mark.parametrize("value", [
+    "OCP_GF1", "CRC", "KIND_CMAPI_TEST", "A1", "A" + "B" * 62,               # the form, up to 63 characters
+    "A", "A" + "B" * 63, "", "ocp-gf1", "OCP-GF1", "ocp_gf1", "OCP.GF1", "1OCP", "_OCP", "OCP GF1",
+    "OCP_GF1\n",            # Python's $ matches before a final newline; the registry's check must not
+    "ÖCP",             # a letter that is not ASCII
+    "OCP١",            # ARABIC-INDIC DIGIT ONE, a Unicode digit
+])
+def test_the_registry_checks_the_contracts_one_pattern(value):
+    """The check at the entry points and ClusterScoped's pattern are one rule: each value is taken by both or by neither."""
+    from cmapi.core.models import is_cluster_id         # here, so that the other tests run, and fail, on the code before #891
+
+    try:
+        TypeAdapter(ClusterId).validate_python(value)
+        contract = True
+    except ValidationError:
+        contract = False
+    assert is_cluster_id(value) is contract, value
+
+
+@pytest.mark.parametrize("value", [None, 42, ["OCP_GF1"], b"OCP_GF1"])
+def test_a_value_that_is_not_text_is_no_cluster_id(value):
+    from cmapi.core.models import is_cluster_id
+
+    assert is_cluster_id(value) is False
+
+
+@pytest.mark.parametrize("cid", [*REFUSED, "A", "OCP_GF1\n"])
+@pytest.mark.parametrize("form", ["mapping", "list"])
+def test_clusters_yaml_stops_the_start_on_an_id_that_is_no_cluster_id(tmp_path, cid, form):
+    entry = {"environment": "dev"}
+    clusters = {cid: entry} if form == "mapping" else [{"clusterId": cid, **entry}]
+    f = tmp_path / "clusters.yaml"
+    f.write_text(yaml.safe_dump({"clusters": clusters}))
+    with pytest.raises(ConfigError) as e:
+        load_policies(f, {"dev"})
+    assert f"clusters.yaml: cluster {cid!r}: {FORM}" in str(e.value), str(e.value)
+
+
+def test_clusters_yaml_names_every_bad_id_with_the_other_problems(tmp_path):
+    f = tmp_path / "clusters.yaml"
+    f.write_text("clusters:\n  ocp-gf1: {environment: dev}\n  OCP_GF2: {environment: prod}\n  OCP_GF3: {environment: dev}\n")
+    with pytest.raises(ConfigError) as e:
+        load_policies(f, {"dev"})
+    assert f"cluster 'ocp-gf1': {FORM}" in str(e.value)
+    assert "cluster OCP_GF2: environment 'prod' is not served by this instance" in str(e.value)
+    assert "OCP_GF3" not in str(e.value)
+
+
+@pytest.mark.parametrize("copies", [1, 2])
+def test_an_import_whose_label_is_no_cluster_id_is_refused_before_any_client(copies):
+    """The refusal comes before the duplicate check and before any client: the token is never sent. One Secret is named in
+    secretName; two claiming the label are named by neither, as for a duplicate cluster ID."""
+    built: list[str] = []
+    secrets = [import_secret("ocp-gf1", f"cmapi-cluster-ocp-gf1-{i}") for i in range(copies)]
+
+    def factory(cid, *a, **k):
+        built.append(cid)
+        return FakeKube(cid)
+    reg = ClusterRegistry({}, SimpleNamespace(list=lambda: secrets), start_caches=False, client_factory=factory)
+    reg.refresh()
+    view = reg.clusters["ocp-gf1"].view()
+    assert built == []
+    assert (view["status"], view["findings"]) == ("invalid-secret", [f"label cmapi.net/cluster-id 'ocp-gf1' is no cluster ID: {FORM}"])
+    assert view["secretName"] == ("cmapi-cluster-ocp-gf1-0" if copies == 1 else None)
+    assert "OCP_GF1" in view["findingDetails"][0]["fix"]
+
+
+class Imports(ImportSource):
+    def list(self):
+        return [import_secret("CRC"), *map(import_secret, REFUSED)]
+
+
+@pytest.fixture
+def refused_world(test_config: Path, fresh_db, keys, monkeypatch):
+    """The suite's instance (clusters.yaml names CRC) with CRC's import and one import for each label of REFUSED. Each
+    refused label has a cluster that would answer, with the namespace payments-dev, and a folder in Git for it, so that a
+    read of it that got past the registry would have something to answer with."""
+    git = FakeGit()
+    kubes = {cid: FakeKube(cid) for cid in ("CRC", *REFUSED)}
+    for cid in REFUSED:
+        kubes[cid].add_unmanaged_namespace("payments-dev")
+        git.branches["main"][f"clusters/{cid}/namespaces/payments-dev/namespace.yaml"] = (
+            "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: payments-dev\n  labels:\n    cmapi.net/managed: \"true\"\n")
+    monkeypatch.setenv("CMAPI_DATABASE_URL", DB_URL)
+    s = Settings(config_dir=test_config, database_url=DB_URL, git_provider="gitea", git_url="https://git.test/api/v1",
+                 git_token="t", cursor_key="k", link_key="l", metrics_port=0, imports_dir=None,
+                 kube_token_file=Path("/nonexistent"), kube_ca_file=Path("/nonexistent"))
+    import cmapi.core.context as context_mod
+    monkeypatch.setattr(context_mod, "make_provider", lambda *a, **k: git)
+    monkeypatch.setattr(context_mod, "CliValidator", lambda *a, **k: FakeValidator())
+    ctx = build_context(s, start_registry=False, import_source=Imports())
+    built: list[str] = []
+
+    def factory(cid, *a, **k):
+        built.append(cid)
+        return kubes[cid]
+    ctx.registry.client_factory = factory
+    ctx.registry.refresh()
+    ctx.auth = Authenticator(ISSUER, AUDIENCE, Jwks(ISSUER, "https://keycloak.test/certs", fetch=lambda url: [keys.jwk]))
+    ctx.limiter = RateLimiter(limits=dict(UNLIMITED))
+    try:
+        with TestClient(create_app(s, ctx), raise_server_exceptions=False) as client:
+            yield client, ctx, built
+    finally:
+        ctx.registry.stop()
+
+
+def test_a_cluster_labelled_with_no_cluster_id_is_listed_refused_and_answers_no_500(refused_world, keys):
+    """The issue's proof: before the fix `ocp-gf1` connected and its namespace read was a 500. Now each such label is listed
+    as refused with its finding and fix, no client is made for it, and every path that names it is 404 cluster-not-found,
+    even where Git holds a folder for it that a read without the cluster would answer from."""
+    client, ctx, built = refused_world
+    head = {"Authorization": f"Bearer {keys.token('ada', **ADMIN)}"}
+    listed = client.get("/api/v1/clusters", headers=head)
+    assert listed.status_code == 200, listed.text
+    views = {v["clusterId"]: v for v in listed.json()["items"]}
+    assert views["CRC"]["status"] == "connected"
+    for cid in REFUSED:
+        assert views[cid]["status"] == "invalid-secret", views[cid]
+        assert views[cid]["findings"] == [f"label cmapi.net/cluster-id {cid!r} is no cluster ID: {FORM}"]
+        assert views[cid]["secretName"] == import_secret(cid)["name"]
+        assert views[cid]["environment"] == "" and views[cid]["writes"] is False
+    assert built == ["CRC"], "a refused import is never connected: its token is not sent"
+    for cid in REFUSED:
+        for method, path, body in (
+                ("GET", f"/api/v1/clusters/{cid}", None),
+                ("GET", f"/api/v1/clusters/{cid}/health", None),
+                ("POST", f"/api/v1/clusters/{cid}:probe", None),
+                ("GET", f"/api/v1/clusters/{cid}/namespaces/payments-dev", None),
+                ("GET", f"/api/v1/clusters/{cid}/namespaces/payments-dev/quota", None),
+                ("GET", f"/api/v1/clusters/{cid}/clusterroles", None),
+                ("POST", f"/api/v1/clusters/{cid}/namespaces?dryRun=true", NS)):
+            r = client.request(method, path, headers=head, json=body)
+            assert (r.status_code, r.json().get("code")) == (404, "cluster-not-found"), (method, path, r.status_code, r.text)

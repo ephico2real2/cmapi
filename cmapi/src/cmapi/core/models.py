@@ -15,7 +15,11 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from pydantic.alias_generators import to_camel
 from pydantic_core import PydanticCustomError
 
-ClusterId = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,62}$")]
+# The one form of a cluster ID (docs/05, "Cluster ID on every object"), which every answer about a cluster carries through
+# ClusterScoped. clusters.yaml, an import Secret's label and the lookup of a path's cluster are checked with is_cluster_id
+# (core/registry.py), so no answer about a cluster can fail this pattern as a 500 (#891).
+CLUSTER_ID_PATTERN = r"^[A-Z][A-Z0-9_]{1,62}$"
+ClusterId = Annotated[str, StringConstraints(pattern=CLUSTER_ID_PATTERN)]
 DnsLabel = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
 
 ChangeStatus = Literal["pending_approval", "approved", "pr_open", "merged", "awaiting_prune", "rejected",
@@ -29,6 +33,16 @@ class Api(BaseModel):
 
 class ClusterScoped(Api):
     cluster_id: ClusterId = Field(description="The cluster the object lives on", examples=["OCP_GF1"])
+
+
+_CLUSTER_ID = re.compile(CLUSTER_ID_PATTERN)
+
+
+def is_cluster_id(value: Any) -> bool:
+    """Whether `value` is text that ClusterId takes. fullmatch, not match: Python's `$` also matches "just before the newline
+    at the end of the string" (the re module's docs), and pydantic-core's Rust regex, which checks ClusterId, matches only at
+    "the end of a haystack" (docs.rs/regex)."""
+    return isinstance(value, str) and _CLUSTER_ID.fullmatch(value) is not None
 
 
 # PostgreSQL stores no U+0000, in text or in jsonb (its docs, sections 8.3 and 8.14), so a request that holds one is refused
@@ -1748,9 +1762,9 @@ class ClusterList(Api):
 
 
 # --------------------------------------------------------------------------- one cluster, its health and its live reads (story #15)
-# Each item of a live read names its cluster in `clusterId`, the ID of GET /api/v1/clusters. A plain string, as ClusterView's: the
-# ID comes from an import Secret's label as well as from clusters.yaml, and the label's form is not checked at import, so a
-# pattern here would turn a read of such a cluster into a 500.
+# Each item of a live read names its cluster in `clusterId`, the ID of GET /api/v1/clusters: a plain string, as ClusterView's, so
+# the published schema has no pattern for it. A read finds its cluster through ClusterRegistry.get, which finds only a cluster ID
+# (#891), so the value always has ClusterId's form.
 
 CacheState = Literal["ok", "stale", "loading", "forbidden", "not-served"]
 
