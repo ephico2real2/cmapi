@@ -24,7 +24,7 @@ check((co.get("with") or {}).get("persist-credentials") is False, "persist-crede
 check(all(re.search(r"@[0-9a-f]{40}", s["uses"]) for s in steps if "uses" in s), "actions by full SHA")
 check("https://dl.k8s.io" in runs, "kubectl is pinned too: the runner's floats with the runner image")
 check("deploy/render-test.sh" in runs, "render.sh's result is checked, not only the absence of the placeholder")
-for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/ci-guard-mutants.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py"):
+for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/ci-guard-mutants.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py", "deploy/tests/tree-hygiene.py"):
     check(script in runs, f"the job runs {script}")
 # #90, twice now: GNU's stat -f writes the file system's details on stdout before it fails, so "stat -f ... || stat -c ..." on Linux gives both. -c goes first, wherever a script reads a mode.
 bsd_first = [f"{os.path.relpath(os.path.join(d, f), ROOT)}:{n}" for d, _, fs in os.walk(os.path.join(ROOT, "deploy")) for f in fs if f.endswith((".sh", ".py")) and f != "ci-guard.py"
@@ -347,6 +347,16 @@ for path, runtime_user, paths, more, wrote in (
 for name in ("charts", "sdk"):
     shell = ((ci["jobs"][name].get("defaults") or {}).get("run") or {}).get("shell")
     check(shell == "bash", f"{name}: the shell is named, so each step runs with pipefail (with none named it is bash -e): {shell}")
+# #926: the images and the charts under test are one commit only when each job checks out the commit of the run. A ref or a
+# repository on any of the three checkouts pairs another commit's images or configuration with a commit check that still agrees.
+# With neither, actions/checkout takes github.sha: the merge commit on a PR, the pushed commit on a push.
+for job_name in ("images-pr", "images", "charts"):
+    checkouts = [s.get("with") or {} for s in (ci["jobs"].get(job_name) or {}).get("steps", [])
+                 if s.get("uses", "").startswith("actions/checkout@")]
+    check(len(checkouts) == 1
+          and checkouts[0].get("ref", "${{ github.sha }}") == "${{ github.sha }}"
+          and checkouts[0].get("repository", "${{ github.repository }}") == "${{ github.repository }}",
+          f"{job_name} checks out the workflow commit")
 # #926: on each event one of the two image jobs is skipped. A PR requires its build to succeed; a push requires the published
 # images, or their job skipped (a fork).
 chart_job = ci["jobs"]["charts"]

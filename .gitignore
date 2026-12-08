@@ -2,7 +2,9 @@ __pycache__/
 .pytest_cache/
 .kube/
 
-node_modules/
+# No trailing slash: "node_modules/" matches only a directory, and a worktree's node_modules can be a symbolic link to a shared
+# install (#1018, https://git-scm.com/docs/gitignore). deploy/tests/tree-hygiene.py fails on one that is tracked.
+node_modules
 .codegraph/
 .cmapi-test.kubeconfig
 deploy/rendered/
