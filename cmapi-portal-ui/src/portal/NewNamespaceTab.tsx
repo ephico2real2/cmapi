@@ -19,9 +19,9 @@ import {
   FormSelect, FormSelectOption, Grid, GridItem, List, ListItem, Skeleton, Stack, TextArea
 } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { useClusters, useMe, useMetadataKeys, usePlace, usePlacementPreview, usePlan, useSubmitNamespace, useTiers } from "../api/hooks";
+import { sameDryRun, useClusters, useMe, useMetadataKeys, usePlace, usePlacementPreview, usePlan, useSubmitNamespace, useTiers } from "../api/hooks";
 import type { CreateBody, Plan, PlacementExcluded, PlacementRanked, PlacementRequest, PlacementResult, TierCatalog } from "../api/hooks";
 import type { ProblemItem } from "../api/problem";
 import { Callout, Checks, Choices, Empty, focusAfter, Head, Hint, KV, Panel, Pill, Small } from "../components/ui";
@@ -273,9 +273,11 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const [expires, setExpires] = useState("");
   const [protect, setProtect] = useState(false);
   const [why, setWhy] = useState("");
-  // The body that the last Check planned, and the form's draft then. It stays while the form changes: the status then
-  // says that the form changed.
-  const [planned, setPlanned] = useState<{ cluster: string; body: CreateBody; draft: string; ask: PlacementRequest } | null>(null);
+  // What the last Check planned: the cluster that its ranking named, the body on that cluster, the ask that was ranked, and the
+  // form then (formKey), which is null once the form left it: P7, "Submit stays off until the check passes and is off again after
+  // any change", so coming back to the form checked still needs a new Check (#1016). It stays while the form changes, and the
+  // status then says that the form changed.
+  const [planned, setPlanned] = useState<{ cluster: string; body: CreateBody; form: string | null; ask: PlacementRequest } | null>(null);
   // The placement that the last Submit holds, for the planned request it was made for: a Submit again (a lost answer, a
   // refusal) reuses it while it lasts, so the create and its Idempotency-Key stay the same.
   const held = useRef<{ request: string; result: PlacementResult } | null>(null);
@@ -285,9 +287,12 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const [unplaced, setUnplaced] = useState(false);
   // The last Check found problems in the form itself and sent nothing: the status lists them, as they are now.
   const [blocked, setBlocked] = useState(false);
-  // The form (formKey) whose Check waits for its ranking before its dry run. Until the ranking answers, the plan on the page is
-  // not that Check's answer: offline a stale ranking is not sent but held, and the Check with it (#1016).
+  // The form (formKey) whose Check runs and has not asked its dry run yet: its own checks, then its ranking. Until then the plan
+  // on the page is not that Check's answer: offline a stale ranking is not sent but held, and the Check with it (#1016).
   const [rankingFor, setRankingFor] = useState<string | null>(null);
+  // The number of the Check that runs. A newer Check or any change of the form ends it (the layout effect after formKey), so a
+  // Check goes on after each wait only while it is still the page's: one that the form left plans nothing (#1016).
+  const checkNumber = useRef(0);
   // The body that the last Submit sent, so that its refusal shows on the fields only while the form is that body.
   const [submitted, setSubmitted] = useState<string | null>(null);
   // One key for each request that this form sends (#282). Submitting the same form again after a refusal or a lost answer
@@ -331,22 +336,35 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const cluster = ranking?.ranked[0]?.clusterId;
   // The name: its ends come from the keys that make them (P2), and the person types the rest.
   const ends = form ? nameEnds(form) : { start: null, end: null };
-  const place: Record<Source, string> = { namespace: "", environment: env, cluster: cluster ?? "", instance };
-  // The ends read the values before the name is known; a default copied from the name itself is read after it, below.
-  const early = form ? shownValues(form, typed, place) : typed;
-  const startValue = endValue(ends.start, early, place), endPart = endValue(ends.end, early, place);
-  const hasEnds = startValue !== null || endPart !== null;
-  const nsName = hasEnds ? joinName(startValue, desired, endPart) : desired || (form ? nameSuggestion(form, early, env) : "");
-  const shownName = hasEnds ? joinName(startValue, desired, endPart, "…") : nsName;
-  const target: Record<Source, string> = { ...place, namespace: shownName };
-  const shown = form ? shownValues(form, typed, { ...place, namespace: nsName }) : typed;
+  /**
+   * The name and the values that the form shows on one cluster. An end of the name, or a value, can be copied from the cluster
+   * (x-cmapi-derived-from: cluster), so a Check works them out again on the cluster that its ranking names, which need not be
+   * the one on the page yet (#1016).
+   */
+  const fieldsOn = (clusterId: string) => {
+    const place: Record<Source, string> = { namespace: "", environment: env, cluster: clusterId, instance };
+    // The ends read the values before the name is known; a default copied from the name itself is read after it, below.
+    const early = form ? shownValues(form, typed, place) : typed;
+    const startValue = endValue(ends.start, early, place), endPart = endValue(ends.end, early, place);
+    const hasEnds = startValue !== null || endPart !== null;
+    const nsName = hasEnds ? joinName(startValue, desired, endPart) : desired || (form ? nameSuggestion(form, early, env) : "");
+    const shownName = hasEnds ? joinName(startValue, desired, endPart, "…") : nsName;
+    const target: Record<Source, string> = { ...place, namespace: shownName };
+    const shown = form ? shownValues(form, typed, { ...place, namespace: nsName }) : typed;
+    return { startValue, endPart, hasEnds, nsName, shownName, target, shown };
+  };
+  const here = fieldsOn(cluster ?? "");
+  const { startValue, endPart, hasEnds, nsName, shownName, target, shown } = here;
   const expiryRules = form ? expiryRulesOf(form, env) : null;
   const expiry = expiryRules ? expiryInfo(expires, today, expiryRules) : null;
 
   // The fields' own checks: CHECK_AFTER_MS after the last change, each pattern in a worker with a time limit (patterns.ts).
   // A result is of the inputs it was run on; it shows only while the form still has them.
-  const input: CheckInput | null = form ? { form, typed, shown, nsName, name: { start: startValue, desired: hasEnds ? desired : nsName, end: endPart }, extras } : null;
-  const inputs = JSON.stringify([fingerprint, typed, shown, nsName, desired, extras]);
+  const inputOf = (f: ReturnType<typeof fieldsOn>): CheckInput | null => form
+    ? { form, typed, shown: f.shown, nsName: f.nsName, name: { start: f.startValue, desired: f.hasEnds ? desired : f.nsName, end: f.endPart }, extras } : null;
+  const inputsOf = (f: ReturnType<typeof fieldsOn>): string => JSON.stringify([fingerprint, typed, f.shown, f.nsName, desired, extras]);
+  const input = inputOf(here);
+  const inputs = inputsOf(here);
   const [checked, setChecked] = useState<{ inputs: string; result: FormCheck } | null>(null);
   // WAI-ARIA 1.2, aria-invalid: "if the user has not attempted to submit the form, authors SHOULD NOT set the aria-invalid
   // attribute on required widgets simply because the user has not yet entered data". An empty required field shows its
@@ -399,14 +417,21 @@ export function NewNamespaceTab({ config, open }: TabProps) {
     justification: why || null,
     ...(expiryRules && expires ? { expiresAt: expires } : {})
   };
-  // The plan on the page is of this form: same cluster, same body, same draft. A refetch of the clusters, tiers or rules can
-  // change the form without an edit, so the bodies are compared; an edit can leave the body as it was (a row with no key
-  // yet), so the drafts are compared too (P7: Submit is off again after any change).
-  const draft = JSON.stringify([typed, extras]);
-  const planIsOfForm = planned !== null && planned.cluster === cluster && JSON.stringify(planned.body) === JSON.stringify(body) && planned.draft === draft
-    && JSON.stringify(planned.ask) === JSON.stringify(ask);
-  // What a Check ranks and then plans: the ask, the body and the draft, before the ranking names the cluster.
-  const formKey = JSON.stringify([ask, body, draft]);
+  // The form as the person and the rules make it, before a ranking names its cluster: what a Check ranks, checks and plans. An
+  // edit can leave the body as it was (a row with no key yet), so the values typed and the rows are in it too. Its name is the
+  // name with no cluster: an end copied from the cluster follows the ranking, which is not a change of the form.
+  const formKey = JSON.stringify([fingerprint, today, ask, { ...body, namespace: fieldsOn("").nsName }, typed, extras]);
+  // P7: Submit is off again after any change, also when the form comes back to the one checked, as on the Namespaces tab (T7).
+  // So any change ends what the last Check planned, and the Check that waits. Both are set while rendering, so no frame shows
+  // a pass of a form that was left (React, "You Might Not Need an Effect": adjusting some state when a prop changes).
+  if (planned?.form != null && planned.form !== formKey) setPlanned({ ...planned, form: null });
+  if (rankingFor !== null && rankingFor !== formKey) setRankingFor(null);
+  // ...and the Check that runs ends with them: it goes on after a wait only while it has the latest number (onCheck). A layout
+  // effect, so that it ends before a wait of that Check can resume.
+  useLayoutEffect(() => () => { checkNumber.current += 1; }, [formKey]);
+  // The plan on the page is of this form, on the cluster ranked first now, with this body. A refetch of the clusters, tiers or
+  // rules can change the body without an edit, and a new ranking can name another cluster, so both are compared.
+  const planIsOfForm = planned !== null && planned.form === formKey && planned.cluster === cluster && JSON.stringify(planned.body) === JSON.stringify(body);
   const refusal: Refusal | null = rankingFor === null && plan.state === "refused" && planIsOfForm ? plan
     : submit.state === "refused" && submitted === JSON.stringify(body) ? submit : null;
   const mapped = form && refusal ? errorsByField(refusal.errors, form) : null;
@@ -465,37 +490,61 @@ export function NewNamespaceTab({ config, open }: TabProps) {
 
   const focusOn = (id: string) => focusAfter(() => { if (id.startsWith("ns-x")) setExtraOpen(true); }, id);
 
-  /** Check (dry run): the form's own checks first, then the browser's (required, the address); then the dry run. */
+  /**
+   * Check (dry run): the form's own checks first, then the browser's (required, the address); then the ranking, and the dry run
+   * of the write that Submit would send: the body on the cluster that the ranking names. A pass is the answer of this Check
+   * only: while it runs the plan before it is not shown, and a Check that a newer one or a change of the form ended plans
+   * nothing (#1016).
+   */
   const onCheck = async () => {
+    const number = ++checkNumber.current;
+    const current = () => number === checkNumber.current;
     setAttempted(true);
-    const found = await checkNow();
-    if (!found) return;
-    setValidity(formRef.current, form.fields, found.fields, found.name);
-    const list = problemsOf(form, found, extras, expiry, ends.start);
-    if (list.some((p) => p.focus.startsWith("ns-x"))) {
-      setExtraOpen(true);
-      await new Promise((resolve) => requestAnimationFrame(resolve));
-    }
-    if (list.length || !(formRef.current?.reportValidity() ?? false)) {
-      setBlocked(true);
-      return;
-    }
-    setBlocked(false);
-    // The ranking of the form as it is now: from the cache, or asked now when the team, tier or region just changed. It is
-    // cleared after the dry run is asked, so the page goes from waiting on the ranking to waiting on the dry run.
-    settleAsk();
-    const key = formKey;
-    setRankingFor(key);
+    setRankingFor(formKey);
     try {
+      const found = await checkNow();
+      if (!found || !current()) return;
+      setValidity(formRef.current, form.fields, found.fields, found.name);
+      const list = problemsOf(form, found, extras, expiry, ends.start);
+      if (list.some((p) => p.focus.startsWith("ns-x"))) {
+        setExtraOpen(true);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (!current()) return;
+      }
+      if (list.length || !(formRef.current?.reportValidity() ?? false)) {
+        setBlocked(true);
+        return;
+      }
+      setBlocked(false);
+      // The ranking of the form as it is now: from the cache, or asked now when the team, tier or region just changed.
+      settleAsk();
       const first = ask ? (await preview.rank(ask).catch(() => null))?.ranked[0]?.clusterId : undefined;
+      if (!current()) return;
       setUnplaced(!first);
       if (!first || !ask) return;
-      // Check on a form that has its plan asks cmapi again: the answer can change (capacity, a namespace made since).
-      if (planIsOfForm) plan.reload();
-      else setPlanned({ cluster: first, body, draft, ask });
+      // The form on that cluster. An end of the name or a value copied from the cluster can differ from the page's, which
+      // showed the cluster ranked before (or none yet): the form's own checks then run on them, as nothing is sent unchecked.
+      const ranked = fieldsOn(first);
+      if (ranked.nsName !== nsName || JSON.stringify(ranked.shown) !== JSON.stringify(shown)) {
+        const rankedInput = inputOf(ranked);
+        if (!rankedInput) return;
+        const again = await checkForm(rankedInput);
+        if (!current()) return;
+        setChecked({ inputs: inputsOf(ranked), result: again });
+        if (problemsOf(form, again, extras, expiry, ends.start).length) {
+          setBlocked(true);
+          return;
+        }
+      }
+      // The body depends on the cluster through its name only (bodyOf reads what was typed).
+      const request = { cluster: first, body: { ...body, namespace: ranked.nsName } };
+      // Each Check asks cmapi again: the answer can change (capacity, a namespace made since). A Check of the write already
+      // planned changes no query key, and Query sends nothing for it, so that one is asked again with reload (#527, #1016).
+      if (planned !== null && sameDryRun([planned.cluster, planned.body], [request.cluster, request.body])) plan.reload();
+      setPlanned({ ...request, form: formKey, ask });
       setMoved(null);
     } finally {
-      setRankingFor((k) => (k === key ? null : k));
+      if (current()) setRankingFor(null);
     }
   };
   /**

@@ -1700,6 +1700,220 @@ try {
     } finally { await context.close(); }
   });
 
+  // Review of PR #1032 (reviewer 1 Codex gpt-6.2-astra, reviewer 2 Opus 5.5): a pass counts only for the write that this Check
+  // asked, on the cluster that its ranking names, and only until the form changes (P7).
+  const CHANGED = "Changed since the last check. Press Check (dry run) again.";
+  const CRC_CLUSTER = SAMPLES.operations.core_clusters.response.body.items.find((c) => c.clusterId === "CRC");
+  /** Each dry run of a create, on any cluster: its cluster, its name and its justification. */
+  const plansMade = () => api.state.seen
+    .filter((c) => c.method === "POST" && /^\/api\/v1\/clusters\/[^/]+\/namespaces$/.test(c.path) && c.query.dryRun === "true")
+    .map((c) => [c.path.split("/")[4], c.body.namespace, c.body.justification]);
+  /** The stand-in ranks these clusters, first to last, from now on. */
+  const rankFirst = (...ids) => {
+    const ranked = SAMPLES.operations["capacity_place:dryRun"].response.body.ranked[0];
+    api.state.placement = () => ({ ranked: ids.map((clusterId) => ({ ...ranked, clusterId, reserved: false })), excluded: [] });
+  };
+  const WHY = "Payments service dev namespace";
+
+  await check("1016-C New namespace: a Check whose ranking names the cluster and the body checked before asks cmapi again, also after the region changed: offline it waits for a connection with no pass and Submit off", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      // The region of the only cluster: the ranking names the same cluster, and a body has no region, so the write is the same.
+      const isRegionRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true" && c.body?.constraints?.region === "us-central";
+      await page.locator("#ns-region").selectOption("us-central");
+      await waitFor(page, () => api.state.seen.some(isRegionRank), "the region is ranked");
+      await page.waitForTimeout(300);   // its answer, which the stand-in gives at once, is in the page's cache
+      await panel(page).getByText(CHANGED).waitFor();
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await passed(page).count(), 0, "the pass before is not this check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      await goOnline(page);
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the check that waited is sent once");
+      assert.deepEqual(dryRuns()[1].body, dryRuns()[0].body, "the same write");
+      // Online, back to Any region, whose ranking is still fresh: Check asks cmapi again.
+      await page.locator("#ns-region").selectOption("any");
+      await panel(page).getByText(CHANGED).waitFor();
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 3, "a Check online sends a dry run");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-V New namespace: a Check whose ranking, older than its 60 s, now names another cluster first plans on that cluster, not on the one checked before", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479, clusters: [CRC_CLUSTER, { ...CRC_CLUSTER, clusterId: "OTHER" }] });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.deepEqual(plansMade(), [["CRC", "abc-payments-dev", WHY]]);
+      rankFirst("OTHER", "CRC");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 2, "the Check sends one dry run");
+      assert.deepEqual(plansMade()[1], ["OTHER", "abc-payments-dev", WHY], "on the cluster that the ranking names");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      await page.waitForTimeout(300);
+      assert.equal(plansMade().length, 2, "one dry run for one Check");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-W New namespace: with a name that ends with the cluster's ID, a Check whose ranking names another cluster checks and plans the name on that cluster; a name too long there is not sent", async () => {
+    const keys = structuredClone(KEYS_479);
+    keys.labels.properties["company.net/app-environment"]["x-cmapi-derived-from"] = "cluster";
+    const long = `c${"x".repeat(50)}`;
+    const clusters = ["dev-a", "dev-b", long].map((clusterId) => ({ ...CRC_CLUSTER, clusterId }));
+    const { context, page, errors } = await fresh({ metadataKeys: keys, clusters });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 1, "the Check sends one dry run");
+      assert.deepEqual(plansMade(), [["dev-a", "abc-payments-dev-a", WHY]], "the name on the cluster that the ranking names");
+      await passed(page).waitFor();
+      rankFirst("dev-b");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 2, "the Check sends one dry run");
+      assert.deepEqual(plansMade()[1], ["dev-b", "abc-payments-dev-b", WHY], "the name on the cluster that the ranking names");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      // A first cluster whose ID makes the name longer than 63 characters: the form's own check stops the Check.
+      rankFirst(long);
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await panel(page).getByText("The check did not run. Fix these:").waitFor();
+      assert.match(await statusText(page), /Namespace: The full name is longer than 63 characters\./);
+      assert.equal(await passed(page).count(), 0);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await page.waitForTimeout(300);
+      assert.equal(plansMade().length, 2, "a name that the form refuses is not sent");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-T New namespace: a form changed and changed back is not the form checked (P7): no pass shows and Submit stays off until a new Check, which asks cmapi again", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      const why = page.getByLabel("Justification");
+      await why.fill("Another reason");
+      await panel(page).getByText(CHANGED).waitFor();
+      await why.fill(WHY);
+      await page.waitForTimeout(300);
+      assert.ok((await statusText(page)).endsWith(CHANGED), "the form changed since the last check");
+      assert.equal(await passed(page).count(), 0, "the pass of the form before is not shown");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(dryRuns().length, 1, "a change sends nothing");
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 2, "the new Check asks cmapi again");
+      await passed(page).waitFor();
+      assert.deepEqual(dryRuns()[1].body, dryRuns()[0].body);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-U New namespace: a Check that the form left while it waited for its ranking plans nothing: no dry run of the form left, and the next Check's pass stands", async () => {
+    const east = { ...CRC_CLUSTER, clusterId: "EAST", labels: { ...CRC_CLUSTER.labels, region: "east" } };
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479, clusters: [CRC_CLUSTER, east] });
+    let release = () => {};
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      await page.getByLabel("Justification").fill("Reason B");
+      // The ranking of Any region is older than its 60 s: Check asks it again, and the stand-in holds that ranking.
+      await page.clock.fastForward("01:01");
+      const isAnyRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true" && !c.body?.constraints?.region;
+      const ranks = () => api.state.seen.filter(isAnyRank).length;
+      const before = ranks();
+      release = holdCalls(isAnyRank);
+      await checkButton(page).click();
+      await waitFor(page, () => ranks() === before + 1, "the Check asks its ranking");
+      await panel(page).getByText("Checking with cmapi…").waitFor();
+      // The form changes while that Check waits. The ranking shown moves to region east, and the page lets go of the ranking of
+      // Any region: Query answers that Check with the ranking it had (a cancel that reverts), so it resumes now, on a form left.
+      const isEastRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true" && c.body?.constraints?.region === "east";
+      await page.locator("#ns-region").selectOption("east");
+      await waitFor(page, () => api.state.seen.some(isEastRank), "the ranking shown moves to region east");
+      await page.waitForTimeout(300);
+      assert.deepEqual(plansMade(), [["CRC", "abc-payments-dev", WHY]], "the Check that the form left sends no dry run");
+      assert.equal(await statusText(page).then((t) => t.endsWith(CHANGED)), true, "and the status says the form changed");
+      // The next Check ranks region east and passes on EAST.
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().some(([cluster]) => cluster === "EAST"), "the next Check plans EAST");
+      await passed(page).waitFor();
+      // The stand-in answers the held ranking; the page let go of it when the ranking shown moved to region east.
+      release();
+      await page.waitForTimeout(500);
+      assert.deepEqual(plansMade(), [["CRC", "abc-payments-dev", WHY], ["EAST", "abc-payments-dev", "Reason B"]], "no dry run of the form that was left");
+      assert.equal(await passed(page).count(), 1, "the next Check's pass stands");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-H New namespace: a Check held offline is ended by a change of the form: changed back, the form says it changed, not that a check waits, and online again the ended Check sends nothing", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      const isRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true";
+      const ranks = () => api.state.seen.filter(isRank).length;
+      const ranked = ranks();
+      // The ranking is older than its 60 s, and the browser offline: the Check waits for its ranking.
+      await page.clock.fastForward("01:01");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      const why = page.getByLabel("Justification");
+      await why.fill("Another reason");
+      await panel(page).getByText(CHANGED).waitFor();
+      await why.fill(WHY);
+      await page.waitForTimeout(300);
+      assert.ok((await statusText(page)).endsWith(CHANGED), "the form came back, and its Check was ended by the change");
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 0);
+      assert.equal(await passed(page).count(), 0);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      // Online again the ranking that the preview shows is sent; the Check that the change ended plans nothing.
+      await goOnline(page);
+      await waitFor(page, () => ranks() === ranked + 1, "online again, the held ranking is sent");
+      await page.waitForTimeout(500);
+      assert.equal(dryRuns().length, 1, "the ended Check sends no dry run");
+      assert.ok((await statusText(page)).endsWith(CHANGED));
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      // A new Check of the form plans it.
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 2, "the new Check asks cmapi");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("506-02 a required default copied from a key that cmapi fills in is filled, and the check runs", async () => {
     const keys = structuredClone(KEYS_479);
     keys.labels.properties["cmapi.net/team"]["x-cmapi-default-from"] = "company.net/app-environment";
