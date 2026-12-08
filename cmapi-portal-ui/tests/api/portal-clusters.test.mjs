@@ -142,18 +142,23 @@ await check("CL-D delivery: argocd with its Applications, a failed sync's callou
 });
 
 await check("CL-C capacity snapshot: by scope, today's commitment by hour from the call that asks from today, and a stale one", async () => {
-  const s = await fresh();
-  await open(s.page, "#clusters");
-  const p = panel(s.page);
-  await p.getByText(/^snapshot \d\d:\d\d · complete$/).waitFor();
-  assert.deepEqual((await rowsOf(s.page, "Snapshot by scope")), [["cluster", "8 cores", "46 cores", "—", "19 Gi", "96 Gi", "—"]]);
-  const hours = (await rowsOf(s.page, "Commitment by hour"));
-  const now = new Date();
-  assert.equal(hours.length, now.getUTCHours() + 1, "one row for each hour of today, and none of yesterday");
-  assert.deepEqual(hours[0], ["00:00", "36%", "30%", "2 of 2"]);
-  const call = seen("/api/v1/clusters/CRC/capacity/history")[0];
-  assert.deepEqual(call.query, { scope: "cluster", resolution: "1h", from: `${now.toISOString().slice(0, 10)}T00:00:00Z` });
-  await s.context.close();
+  // The page's clock and the stand-in's are fixed at the same time, so the check does not depend on when it runs (#1020). The
+  // current hour is partial (1 of 2 snapshots, as the recorded bucket); 40 minutes after midnight UTC it is the day's only row.
+  const hour = (h, samples) => [`${String(h).padStart(2, "0")}:00`, "36%", "30%", `${samples} of 2`];
+  for (const [now, snapshot, hours] of [
+    ["2026-12-08T13:40:00Z", "13:30", [...Array.from({ length: 13 }, (_, h) => hour(h, 2)), hour(13, 1)]],
+    ["2026-12-08T00:40:00Z", "00:30", [hour(0, 1)]]]) {
+    const s = await fresh({ state: { now: Date.parse(now) } });
+    await s.page.clock.setFixedTime(now);
+    await open(s.page, "#clusters");
+    const p = panel(s.page);
+    await p.getByText(`snapshot ${snapshot} · complete`, { exact: true }).waitFor();
+    assert.deepEqual((await rowsOf(s.page, "Snapshot by scope")), [["cluster", "8 cores", "46 cores", "—", "19 Gi", "96 Gi", "—"]]);
+    assert.deepEqual((await rowsOf(s.page, "Commitment by hour")), hours, `at ${now}: one row for each hour of today, and none of yesterday`);
+    const call = seen("/api/v1/clusters/CRC/capacity/history")[0];
+    assert.deepEqual(call.query, { scope: "cluster", resolution: "1h", from: `${now.slice(0, 10)}T00:00:00Z` });
+    await s.context.close();
+  }
 
   const t = await fresh({ state: { snapshotState: { CRC: { state: "stale", takenAt: "2026-12-04T09:00:00Z", source: "api", detail: "newest complete snapshot 300 min old, limit 60 min" } } } });
   await open(t.page, "#clusters");

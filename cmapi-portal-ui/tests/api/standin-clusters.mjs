@@ -49,6 +49,11 @@ export function clustersState() {
     syncApps: {},
     /** clusterId → its ClusterSnapshot's `snapshot` state; a cluster not named has the recorded one, complete. */
     snapshotState: {},
+    /**
+     * The capacity routes' clock, in ms since the epoch, or null for the wall clock. A check that fixes the page's clock
+     * (page.clock.setFixedTime) fixes this one at the same time, so both agree on today and its current hour (#1020).
+     */
+    now: null,
     /** Clusters whose snapshot run waits for the worker: a second run is answered queued: false (JobRepo.enqueue dedupes). */
     snapshotQueued: new Set(),
     /** "plugin:environment" turned off in plugins.yaml: its writes are 422 plugin-disabled. */
@@ -164,14 +169,15 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
     const denied = hidden(id, "capacity:read", true);
     if (denied) return send(denied);
     const c = cluster(id);
+    const now = state.now ?? Date.now();
     if (!capacity[2]) {
       const sample = op("capacity_cluster_capacity");
-      const at = new Date(Math.floor(Date.now() / 1800e3) * 1800e3).toISOString().replace(".000Z", "Z");
+      const at = new Date(Math.floor(now / 1800e3) * 1800e3).toISOString().replace(".000Z", "Z");
       return ok({ ...sample, clusterId: id, env: c.environment, snapshot: state.snapshotState[id] ?? { ...sample.snapshot, takenAt: at } });
     }
     const scope = url.searchParams.get("scope") ?? "cluster", resolution = url.searchParams.get("resolution") ?? "1h";
     if (!/^(cluster|zone:[^,]+|role:(worker|infra|master))$/.test(scope)) return send([422, "validation-failed", `scope is cluster, zone:<name> or role:<worker|infra|master>, not '${scope}'`]);
-    const to = url.searchParams.get("to") ? Date.parse(url.searchParams.get("to")) : Date.now();
+    const to = url.searchParams.get("to") ? Date.parse(url.searchParams.get("to")) : now;
     const from = url.searchParams.get("from") ? Date.parse(url.searchParams.get("from")) : to - 7 * 864e5;
     if (Number.isNaN(from) || Number.isNaN(to)) return send([422, "validation-failed", "from and to are ISO 8601 times"]);
     if (from >= to) return send([422, "validation-failed", `from (${new Date(from).toISOString()}) must be before to (${new Date(to).toISOString()})`]);
