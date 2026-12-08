@@ -45,7 +45,7 @@ import { NamespaceLookup } from "./NamespaceLookup";
 import { changeLines, isEditable, patchOf, rebase, rowsOf, valueNow, withValue } from "./namespaceChange";
 import type { ChangeLine, Draft, GitEdits, KeyRow, Maps } from "./namespaceChange";
 import { sharedPatternTest } from "./patterns";
-import { approvalCard } from "./plan";
+import { approvalCard, heldOffline } from "./plan";
 import { EXPIRES_AT } from "./preview";
 import type { TabProps } from "./route";
 
@@ -458,6 +458,8 @@ function NamespaceChange({ cluster, ns, form, me, open }: { cluster: Cluster; ns
     if (notSent && notSent.status !== 412) return <Callout tone="bad" title="Not submitted">{`${notSent.detail} Submit again: the same request is sent, and the API makes it at most once.`}</Callout>;
     if (rebased) return <Callout tone="info" title="412: the namespace changed in Git. Reloaded; your changes are kept. Press Check (dry run) again." />;
     if (planIsOfForm && plan.state === "sending") return <span role="status">Checking with cmapi…</span>;
+    // A check held while the browser is offline is not sent: no plan is on the page, so Submit stays off (#1016).
+    if (planIsOfForm && plan.offline) return <span role="status">{heldOffline("check")}</span>;
     if (planOk) {
       const appr = approvalCard(planOk, env);
       return (

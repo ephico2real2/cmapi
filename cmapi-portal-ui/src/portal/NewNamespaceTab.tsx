@@ -38,7 +38,7 @@ import {
 import type { ExpiryInfo, ExtraCheck, ExtraRow, Kind, MetaField, MetaForm, Source } from "./metadataForm";
 import { NamespaceNameField } from "./NamespaceNameField";
 import { sharedPatternTest } from "./patterns";
-import { approvalCard, capacityCheck, capacityLine, MARK } from "./plan";
+import { approvalCard, capacityCheck, capacityLine, heldOffline, MARK } from "./plan";
 import { planNamespaceFile, previewLines, previewYaml, sourceWords } from "./preview";
 import type { TabProps } from "./route";
 
@@ -545,6 +545,8 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   /** The status under the preview: what the last Check found, that the form changed since, or that it was not checked. */
   const status = () => {
     if (planIsOfForm && plan.state === "sending") return <span role="status">Checking with cmapi…</span>;
+    // A check held while the browser is offline is not sent: no plan is on the page, so Submit stays off (#1016).
+    if (planIsOfForm && plan.offline) return <span role="status">{heldOffline("check")}</span>;
     if (planOk && appr) {
       const set = planOk.metadata ? [...Object.entries(planOk.metadata.labels), ...Object.entries(planOk.metadata.annotations)] : [];
       return (

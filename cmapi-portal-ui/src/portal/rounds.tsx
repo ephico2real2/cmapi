@@ -20,7 +20,7 @@ import { RoundPanel } from "../components/quotas/parts";
 import type { RoundField, RoundView } from "../components/quotas/parts";
 import type { Check } from "../components/ui";
 import { focusAfter, focusBack } from "../components/ui";
-import { MARK } from "./plan";
+import { heldOffline, heldStatus, MARK } from "./plan";
 
 export const J = (o: unknown): string => JSON.stringify(o, null, 2);
 export const check = (s: "pass" | "warn" | "fail", main: string, note = ""): Check => ({ s, mark: MARK[s], main, note });
@@ -236,8 +236,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     title: text.title, lede: text.lede, danger: !!text.danger, rows: text.rows,
     fields: fieldsOf(text.prefix, specs, values, set, inFlight, fieldsIn(asked ? problems : [])),
     // A check held while the browser is offline is not sent: no plan is on the page, so the confirm stays off (#1013).
-    busy: !isOfForm ? null : plan.offline ? "The browser is offline: this check waits for a connection, and is sent when the browser is online again."
-      : plan.state === "sending" ? "Checking…" : null,
+    busy: !isOfForm ? null : plan.offline ? heldOffline("check") : plan.state === "sending" ? "Checking…" : null,
     note: answer ?? (asked && problems.length ? fixThese("The check did not run. Fix these:", problems)
       : refused ? { tone: "bad", title: `The check failed: ${refused.status} ${refused.code} · nothing written`, text: `No request was stored and nothing was written to Git. ${refused.detail}${errorsText(refused.errors)}.` }
         : failed ? { tone: "bad", title: "The check did not complete.", text: failed.cause }
@@ -250,7 +249,7 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
       confirm: { label: text.confirmLabel, locked: !planOk || sendStale, loading: inFlight, onClick: onConfirm },
       keep: { label: text.keepLabel, onClick: close },
       // A check held offline is sent by itself once the browser is online, so the status says to wait, not to press Check (#1013).
-      status: isOfForm && plan.offline ? `This check is waiting for a connection. ${text.confirmLabel} stays off until it passes.`
+      status: isOfForm && plan.offline ? heldStatus(text.confirmLabel)
         : sendStale || planStale ? rereading
         : moved && isOfForm ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.`
           : plan.state === "sending" ? `, and this write is being checked on its new ETag. ${text.confirmLabel} stays off until then.` : "."}`

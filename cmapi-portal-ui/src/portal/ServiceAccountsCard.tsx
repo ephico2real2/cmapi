@@ -35,7 +35,7 @@ import type { GrantChip, PanelView, SaMenuItem, SaRowView, TokenView } from "../
 import { grantsIn } from "./access";
 import { policyOf } from "./format";
 import type { MetaField } from "./metadataForm";
-import { MARK, sentence } from "./plan";
+import { heldOffline, heldStatus, MARK, sentence } from "./plan";
 import type { TabProps } from "./route";
 
 const LIST = "GET /api/v1/clusters/{cluster_id}/namespaces/{ns}/serviceaccounts";
@@ -443,7 +443,8 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
     title: texts.title, lede: texts.lede, danger: false, form,
     why: { value: why, placeholder: texts.why, onChange: edit(setWhy), readOnly: inFlight },
     list: planOk ? listOf(planOk) : [], rows: [],
-    busy: checked !== null && plan.state === "sending" ? "Checking…" : null,
+    // A check held while the browser is offline is not sent: no plan is on the page, so Submit request stays off (#1016).
+    busy: isOfForm && plan.offline ? heldOffline("check") : checked !== null && plan.state === "sending" ? "Checking…" : null,
     note: answer?.note
       ?? (asked && local.length ? { tone: "bad", title: "The check did not run. Fix these:", text: <List>{local.map((l) => <ListItem key={l.field + l.text}>{l.text}</ListItem>)}</List> }
         : refused ? { tone: "bad", title: `The check failed: ${refused.status} ${refused.code} · nothing written`, text: `No request was stored and nothing was written to Git. ${refused.detail}${errorsText(refused.errors)}.` }
@@ -454,7 +455,9 @@ function AddPanel({ act, where }: { act: ActOf<"create" | "grant" | "scc">; wher
       check: onCheck,
       confirm: { label: "Submit request", danger: false, locked: !planOk, loading: submit.state === "sending", onClick: onSubmit },
       keep: { label: "Cancel", onClick: where.close },
-      status: !checked && !(asked && local.length) ? "Press Check (dry run) first: Submit request stays off until a check passes."
+      // The held check is sent by itself once the browser is online, so the status says to wait, not to press Check.
+      status: isOfForm && plan.offline ? heldStatus("Submit request")
+        : !checked && !(asked && local.length) ? "Press Check (dry run) first: Submit request stays off until a check passes."
         : planOk ? "The check passed. Submit request sends this plan." : plan.state === "sending" ? "Press Check (dry run) first: Submit request stays off until a check passes."
           : "The check did not pass: change the form and check again."
     },
@@ -519,16 +522,18 @@ function RemovePanel({ act, where }: { act: ActOf<"delete" | "ungrant" | "unscc"
     lede: `This opens a request that removes RoleBinding ${act.grant}: ${act.sa} loses ${act.key === "unscc" ? `the SCC ${act.scc}` : `${act.kind} ${act.role}`} in ${ns} once it is approved and delivered. Nothing changes before that.`,
     form: null, why: null, list, rows, busy: null, note: null, body: null, asking: null, done: null
   };
-  panel.busy = plan.state === "sending" ? "Checking…" : null;
+  // A check held while the browser is offline is not sent: no plan is on the page, so the confirm stays off (#1016).
+  panel.busy = plan.offline ? heldOffline("check") : plan.state === "sending" ? "Checking…" : null;
   panel.note = answer?.note ?? (refused ? { tone: "bad", title: `The check failed: ${refused.status} ${refused.code} · nothing written`, text: `No request was stored and nothing was written to Git. ${refused.detail}${errorsText(refused.errors)}.` }
     : plan.state === "error" ? { tone: "bad", title: "The check did not complete.", text: plan.cause }
       : appr ? { tone: appr.tone, title: appr.title, text: appr.text } : null);
   panel.body = answer?.body ?? (refused ? problemBody(refused) : null);
+  const confirmLabel = act.key === "delete" ? "Delete service account" : act.key === "unscc" ? "Remove SCC grant" : "Remove grant";
   panel.asking = sent ? null : {
     check: null,
-    confirm: { label: act.key === "delete" ? "Delete service account" : act.key === "unscc" ? "Remove SCC grant" : "Remove grant", danger: act.key === "delete", locked: !planOk, loading: submit.state === "sending", onClick: onConfirm },
+    confirm: { label: confirmLabel, danger: act.key === "delete", locked: !planOk, loading: submit.state === "sending", onClick: onConfirm },
     keep: { label: act.key === "delete" ? "Keep service account" : "Keep grant", onClick: where.close },
-    status: ""
+    status: plan.offline ? heldStatus(confirmLabel) : ""
   };
   panel.done = sent ? { actions: [{ label: "Open at current step", onClick: () => { where.close(); where.onOpen(answered.data.requestId); } }, { label: "Close", onClick: where.close }] } : null;
   return <SaPanel panel={panel} noteRef={note} />;
