@@ -16,6 +16,8 @@ const SAMPLES = JSON.parse(readFileSync(new URL("../../../cmapi/src/cmapi/contra
 const op = (name) => structuredClone(SAMPLES.operations[name].response.body);
 const LIMIT_MAX = 500;
 const HOUR = 3600e3;
+/** capacity/history.py MAX_SPAN: the longest span one history call may ask for, in days, per resolution. */
+const MAX_SPAN_DAYS = { interval: 31, "1h": 93, "1d": 395 };
 
 /**
  * A connected cluster of the fleet, from the recorded GET /api/v1/clusters item. `mode` is its delivery mode, as routers/me.py
@@ -181,6 +183,9 @@ export function clustersRoutes({ url, req, res, call, body, state, ok, problem, 
     const from = url.searchParams.get("from") ? Date.parse(url.searchParams.get("from")) : to - 7 * 864e5;
     if (Number.isNaN(from) || Number.isNaN(to)) return send([422, "validation-failed", "from and to are ISO 8601 times"]);
     if (from >= to) return send([422, "validation-failed", `from (${new Date(from).toISOString()}) must be before to (${new Date(to).toISOString()})`]);
+    // plugins/capacity/router.py _span: a span longer than the resolution's MAX_SPAN is refused; exactly that long is not.
+    const days = MAX_SPAN_DAYS[resolution];
+    if (to - from > days * 864e5) return send([422, "validation-failed", `At resolution ${resolution} the span is at most ${days} days`]);
     const sample = op("capacity_cluster_capacity_history");
     // One point for each whole hour of the span, the last one with one snapshot of two, as the recorded bucket.
     const points = [];

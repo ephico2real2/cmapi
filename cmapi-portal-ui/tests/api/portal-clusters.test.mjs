@@ -160,7 +160,10 @@ await check("CL-C capacity snapshot: by scope, today's commitment by hour from t
     await s.context.close();
   }
 
-  const t = await fresh({ state: { snapshotState: { CRC: { state: "stale", takenAt: "2026-12-04T09:00:00Z", source: "api", detail: "newest complete snapshot 300 min old, limit 60 min" } } } });
+  // A stale snapshot's card waits for the history too, so its clocks are fixed as well: five hours after the snapshot (#1029).
+  const stale = "2026-12-04T14:00:00Z";
+  const t = await fresh({ state: { now: Date.parse(stale), snapshotState: { CRC: { state: "stale", takenAt: "2026-12-04T09:00:00Z", source: "api", detail: "newest complete snapshot 300 min old, limit 60 min" } } } });
+  await t.page.clock.setFixedTime(stale);
   await open(t.page, "#clusters");
   await panel(t.page).getByText("No fresh snapshot").waitFor();
   await panel(t.page).getByText("CRC's newest complete snapshot is from 09:00, older than two intervals: placement leaves it out until a fresh one is complete.").waitFor();
@@ -710,6 +713,11 @@ await check("CL-API the stand-in answers as the routes do", async () => {
   assert.equal((await call("GET", "/api/v1/clusters/OCP_RND/users", "rndRequester")).status, 200);
   assert.equal((await call("GET", "/api/v1/clusters/CRC/users", "rndRequester")).body.code, "environment-forbidden");
   assert.equal((await call("GET", "/api/v1/clusters/CRC/capacity/history?scope=zone", "viewer")).body.code, "validation-failed");
+  // capacity/router.py _span: at 1h a span of exactly 93 days is answered, and 1 ms more is refused (#1029).
+  const span = (to) => call("GET", `/api/v1/clusters/CRC/capacity/history?resolution=1h&from=2026-09-06T00:00:00Z&to=${to}`, "viewer");
+  assert.equal((await span("2026-12-08T00:00:00Z")).status, 200);
+  const over = (await span("2026-12-08T00:00:00.001Z")).body;
+  assert.deepEqual([over.code, over.detail], ["validation-failed", "At resolution 1h the span is at most 93 days"]);
   assert.equal((await call("GET", "/api/v1/clusters/OCP_DOWN/sync", "viewer")).status, 503);
   assert.equal((await call("GET", "/api/v1/clusters/CRC/sync", "viewer")).body.state, "not-applicable");
 });
