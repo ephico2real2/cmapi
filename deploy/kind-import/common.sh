@@ -103,6 +103,22 @@ check_bundle() {
   [ -z "$changes" ] || die "policies/env/$ENVIRONMENT in $repo differs from commit $BUNDLE_COMMIT: apply a commit, not a working copy"
 }
 
+# The cluster named cmapi-test is up.sh's only if its node publishes the API server on ADDRESS:PORT, as kind-cmapi-test.yaml asks
+# (kind's podman provider: --publish=<apiServerAddress>:<apiServerPort>:6443). deploy/kind-test.sh makes one by the same name that
+# kind publishes on 127.0.0.1 at a port it picks, and only up.sh's may be reused or deleted here. podman reads the binding from the
+# node's configuration, running or stopped (libpod container_inspect.go: HostConfig.PortBindings from c.config.PortMappings), so this
+# holds after the address moved too (--stale), when the node cannot start. The node is found by kind's own name and label.
+check_owned_cluster() {
+  local node=$NAME-control-plane found
+  found=$(podman inspect --type container --format '{{index .Config.Labels "io.x-k8s.kind.cluster"}} {{json .HostConfig.PortBindings}}' "$node" 2>/dev/null) ||
+    die "cannot read kind's node $node with podman, so the kind cluster $NAME is not known to be up.sh's: nothing done"
+  python3 -c 'import json, sys
+cluster, _, bindings = sys.argv[1].partition(" ")
+sys.exit(not (cluster == sys.argv[2] and json.loads(bindings or "{}").get("6443/tcp") == [{"HostIp": sys.argv[3], "HostPort": sys.argv[4]}]))' \
+    "$found" "$NAME" "$ADDRESS" "$PORT" 2>/dev/null ||
+    die "the kind cluster $NAME does not publish its API server on $ADDRESS:$PORT: not up.sh's (deploy/kind-test.sh makes one by this name), left as it is"
+}
+
 # A name taken is a cluster; not "| grep -q" in an if: under pipefail an early match can read as none (kind-test.sh).
 cluster_exists() {
   local clusters; clusters=$(kind get clusters 2>/dev/null) || die "kind get clusters failed"

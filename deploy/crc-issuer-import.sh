@@ -31,7 +31,9 @@ request_token() {
 }
 name=$(printf 'cmapi-issuer-%s' "$cluster_id" | tr 'A-Z_' 'a-z-')
 # Read before the TokenRequest: a renewal by the worker in between changes the version, and this write then fails and leaves it.
-version=$(import_version "$name" "$namespace")
+# A Secret of that name that this baseline did not write stops it here, before any token exists.
+pair=$(import_snapshot "$name" "$namespace" "$cluster_id" token-issuer)
+version=${pair#*|}
 import_document=$(request_token | python3 "$HERE/kind-import/import-secret.py" --issuer "$cluster_id" --namespace "$namespace" --resource-version "$version")
 
 if ! builtin printf '%s\n' "$import_document" |

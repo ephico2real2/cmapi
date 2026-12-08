@@ -27,7 +27,10 @@ request_token() {
   }
 }
 name=$(printf 'cmapi-cluster-%s' "$cluster_id" | tr 'A-Z_' 'a-z-')
-version=$(import_version "$name" "$namespace")
+# Read before the TokenRequest, as the issuer's is (deploy/crc-issuer-import.sh); a Secret of that name that this baseline did not
+# write stops it here.
+pair=$(import_snapshot "$name" "$namespace" "$cluster_id" cluster)
+version=${pair#*|}
 import_document=$(request_token | python3 "$HERE/kind-import/import-secret.py" "$cluster_id" https://kubernetes.default.svc "$ca" --namespace "$namespace" --resource-version "$version")
 
 # Take ownership of the import fields previously applied by cmapi-wave1.

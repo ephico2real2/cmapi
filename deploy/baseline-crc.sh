@@ -8,7 +8,8 @@ cd "$(dirname "$0")/.."
 CLUSTER_ID="${1:-CRC}"
 IMPORTS="${2:-cmapi-imports}"
 oc apply --server-side -f examples/baseline/cmapi-reader-rbac.yaml
-oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml
+# One document at a time, so a refused policy or binding stops it before the ClusterRole they narrow (#895 review).
+deploy/kind-import/apply-in-order.sh examples/baseline/cmapi-issuer-rbac.yaml oc apply --server-side
 # Plain apply keeps objects omitted from a later baseline. Retire the previous cmapi-owned binding.
 oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found
 CMAPI_OC=oc deploy/crc-reader-import.sh "$CLUSTER_ID" "$IMPORTS"

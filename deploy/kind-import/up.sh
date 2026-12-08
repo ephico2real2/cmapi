@@ -24,6 +24,8 @@ address_held || moved
 check_hub
 check_bundle "$1"
 if cluster_exists; then
+  # The name alone is not up.sh's: deploy/kind-test.sh makes a cluster by the same name.
+  check_owned_cluster
   say "kind cluster $NAME exists: reused, and its token rewritten"
   kind export kubeconfig --name "$NAME" --kubeconfig "$KC" >/dev/null 2>&1 || die "kind export kubeconfig --name $NAME failed"
 else
@@ -44,17 +46,22 @@ kc apply --server-side --field-manager="$FIELD_MANAGER" -f "$HERE/reader.yaml" >
 say "reader applied on $NAME: cmapi-system/cmapi-reader and ClusterRole cmapi-reader"
 # The file every cluster gets, as it is: the ClusterRole cmapi-issuer is bound in no namespace here, only by the RoleBinding cmapi
 # renders into each namespace it manages, and the policy cmapi-issuer-declared-only holds the issuer to the ServiceAccounts Git declares.
-kc apply --server-side --field-manager="$FIELD_MANAGER" -f "$ISSUER_RBAC" >/dev/null
+# One document at a time: a refused policy or binding stops it before the ClusterRole (apply-in-order.sh).
+"$HERE/apply-in-order.sh" "$ISSUER_RBAC" kubectl --kubeconfig="$KC" apply --server-side --field-manager="$FIELD_MANAGER" >/dev/null
 say "token issuer applied on $NAME: cmapi-system/cmapi-issuer, ClusterRole cmapi-issuer and policy cmapi-issuer-declared-only"
 "$HERE/kyverno.sh" "$1"
 
-# Finish both TokenRequests and both renders before either write, so a failure leaves the hub as it was. Keep credentials out of
-# xtrace, argv and exported variables. Each version is read before its TokenRequest: a renewal by the worker in between changes it,
-# and the write then fails and leaves the worker's.
+# Finish both TokenRequests and both renders before either write, so a refused TokenRequest or check leaves the hub as it was. The
+# two writes commit one by one: the issuer's refused after the reader's leaves the reader's new import, and a rerun reads both versions
+# anew. Keep credentials out of xtrace, argv and exported variables. Each version is read before its TokenRequest: a renewal by the
+# worker in between changes it, and the write then fails and leaves the worker's.
 set +ax
 unset import_document issuer_document
-version=$(import_version "$SECRET" "$HUB_NS")
-issuer_version=$(import_version "$ISSUER_SECRET" "$HUB_NS")
+# A Secret of either name that this baseline did not write stops it here, before any token exists (write-import.sh).
+reader_pair=$(import_snapshot "$SECRET" "$HUB_NS" "$CLUSTER_ID" cluster) || exit 1
+issuer_pair=$(import_snapshot "$ISSUER_SECRET" "$HUB_NS" "$CLUSTER_ID" token-issuer) || exit 1
+version=${reader_pair#*|}
+issuer_version=${issuer_pair#*|}
 import_document=$(kc create token cmapi-reader -n cmapi-system --duration="$duration" 2>/dev/null |
   python3 "$HERE/import-secret.py" "$CLUSTER_ID" "https://$ADDRESS:$PORT" "$T/ca.pem" host.crc.testing --resource-version "$version") ||
   die "reader TokenRequest or import validation failed"

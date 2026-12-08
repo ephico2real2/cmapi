@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# deploy/kind-import/down.sh [--stale]: removes what up.sh made, each by name: on CRC first the issuer's Secret
+# deploy/kind-import/down.sh [--stale]: removes what up.sh made, each by name and only as up.sh made it: on CRC first the issuer's Secret
 # cmapi-imports/cmapi-issuer-kind-cmapi-test (#895) and the reader's cmapi-imports/cmapi-cluster-kind-cmapi-test, so cmapi retires
 # KIND_CMAPI_TEST (docs/02, "Discovery") instead of reading it as unreachable, then the kind cluster cmapi-test.
 # Run before every CRC deploy: crc-guard.py preflight stops on any kind cluster (#157). Nothing else is deleted: no other cluster,
@@ -19,23 +19,26 @@ if [ "$stale" = false ]; then
   [ "$exists" = false ] || check_served
 fi
 
-# Both Secrets are checked before either goes, so one labelled for another cluster stops the script with nothing deleted. The issuer's
-# goes first: an issuer import whose cluster has no reader import fails the worker's renewal on every scan (jobs/token_renew.py).
-ours=()
-for secret in "$ISSUER_SECRET" "$SECRET"; do
-  found=$(oc_ get secret "$secret" -n "$HUB_NS" --ignore-not-found -o name) || die "cannot read Secret $HUB_NS/$secret on CRC"
-  if [ -z "$found" ]; then
-    say "no Secret $HUB_NS/$secret"
-    continue
+# The cluster first: a cmapi-test that up.sh did not make (deploy/kind-test.sh makes one by the same name) stops the script with
+# nothing deleted, after a moved address too.
+[ "$exists" = false ] || check_owned_cluster
+# Both Secrets are read before either goes, each with the labels and the annotation import-secret.py writes, so one that another
+# writer made or changed stops the script with nothing deleted. Each delete carries the uid and version of that read, so a Secret
+# replaced since is refused, never deleted by its name alone (write-import.sh). The issuer's goes first: an issuer import whose
+# cluster has no reader import fails the worker's renewal on every scan (jobs/token_renew.py).
+# shellcheck source=SCRIPTDIR/write-import.sh
+source "$HERE/write-import.sh"
+issuer_pair=$(import_snapshot "$ISSUER_SECRET" "$HUB_NS" "$CLUSTER_ID" token-issuer) || exit 1
+reader_pair=$(import_snapshot "$SECRET" "$HUB_NS" "$CLUSTER_ID" cluster) || exit 1
+delete_import() {
+  if [ -z "$2" ]; then
+    say "no Secret $HUB_NS/$1"
+  else
+    delete_snapshot "/api/v1/namespaces/$HUB_NS/secrets/$1" "$2" "secret/$1" -n "$HUB_NS" || exit 1
   fi
-  id=$(oc_ get secret "$secret" -n "$HUB_NS" -o 'jsonpath={.metadata.labels.cmapi\.net/cluster-id}')
-  [ "$id" = "$CLUSTER_ID" ] || die "Secret $HUB_NS/$secret is labelled cluster-id '$id', not $CLUSTER_ID: not up.sh's, left as it is"
-  ours+=("$secret")
-done
-# The guarded expansion: bash before 4.4 calls an empty array unbound under set -u.
-for secret in ${ours[@]+"${ours[@]}"}; do
-  oc_ delete secret "$secret" -n "$HUB_NS"
-done
+}
+delete_import "$ISSUER_SECRET" "$issuer_pair"
+delete_import "$SECRET" "$reader_pair"
 if [ "$exists" = true ]; then
   kind delete cluster --name "$NAME" --kubeconfig "$KC"
 else
