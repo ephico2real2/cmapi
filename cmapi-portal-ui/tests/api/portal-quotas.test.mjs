@@ -312,7 +312,10 @@ try {
     const waiting = "The browser is offline: this check waits for a connection, and is sent when the browser is online again.";
     assert.equal(await p.locator("span[role=status].cp-live").innerText(), waiting, "said in the live region of the check");
     assert.equal(await passed.count(), 0, "the plan of the check before is not this check's");
-    assert.equal(await page.locator("#nx-rec-status").innerText(), "Press Check (dry run) first: Apply recommendation stays off until a check passes.");
+    // The confirm's status agrees with the live region: the held check is sent by itself, so it says to wait, not to press Check.
+    const heldStatus = "This check is waiting for a connection. Apply recommendation stays off until it passes.";
+    const statusText = async () => page.locator(`#${await confirm.getAttribute("aria-describedby")}`).innerText();
+    assert.equal(await statusText(), heldStatus);
     await confirm.click({ force: true });
     assert.equal(dryRuns(), 1, "no dry run is sent offline");
     assert.equal(posts().length, 1, "and no write");
@@ -327,7 +330,7 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event("offline")));
     await p.getByRole("button", { name: "Check (dry run)" }).click();
     await p.getByText(waiting).waitFor();
-    assert.equal(await page.locator("#nx-rec-status").innerText(), "Press Check (dry run) first: Apply recommendation stays off until a check passes.");
+    assert.equal(await statusText(), heldStatus);
     assert.equal(await confirm.getAttribute("aria-disabled"), "true");
     assert.equal(dryRuns(), 2);
     await page.evaluate(() => window.dispatchEvent(new Event("online")));

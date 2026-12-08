@@ -249,13 +249,15 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
       check: onCheck,
       confirm: { label: text.confirmLabel, locked: !planOk || sendStale, loading: inFlight, onClick: onConfirm },
       keep: { label: text.keepLabel, onClick: close },
-      status: sendStale || planStale ? rereading
+      // A check held offline is sent by itself once the browser is online, so the status says to wait, not to press Check (#1013).
+      status: isOfForm && plan.offline ? `This check is waiting for a connection. ${text.confirmLabel} stays off until it passes.`
+        : sendStale || planStale ? rereading
         : moved && isOfForm ? `The namespace changed in Git: it was read again${planOk ? `, and checked again on its new ETag. ${text.confirmLabel} sends this plan.`
           : plan.state === "sending" ? `, and this write is being checked on its new ETag. ${text.confirmLabel} stays off until then.` : "."}`
         : etag === null && !planOk ? noTag
         : !checked ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
           : planOk ? `The check passed. ${text.confirmLabel} sends this plan.`
-            : plan.state === "sending" || plan.offline || !isOfForm ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
+            : plan.state === "sending" || !isOfForm ? `Press Check (dry run) first: ${text.confirmLabel} stays off until a check passes.`
               : "The check did not pass: change the form and check again."
     },
     done: sent ? { tone: "ok", ...sentOf(sent), actions: [{ label: "Open at current step", onClick: () => { close(); onOpen(sent.requestId); } }, { label: "Close", onClick: close }] } : null
