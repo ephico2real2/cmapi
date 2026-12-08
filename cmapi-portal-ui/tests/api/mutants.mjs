@@ -488,6 +488,9 @@ const MUTANTS = [
   ["QR the dismissal's date has no bounds", "src/portal/QuotasRound.tsx", "kind: \"date\", min: tomorrow, max: last,", "kind: \"date\",", "portal-quotas", "Q-X"],
   ["QR the limits' quantities are not checked", "src/portal/QuotasRound.tsx", "...(cpu && !QUANTITY.cpu.test(cpu) ? [{ field: \"cpu\", text: `max.cpu: '${cpu}' is not a CPU quantity.` }] : []),", "", "portal-quotas", "Q-L"],
   ["QR PUT sends PATCH", "src/api/hooks/quotas.ts", "return w.method === \"PUT\"", "return false", "portal-quotas", "Q-LW"],
+  ["QR #1013 a check held offline reads as the plan before it", "src/api/hooks/quotas.ts", "  if (query.fetchStatus === \"paused\") return { state: \"idle\", offline: true, reload };\n", "", "portal-quotas", "1013-O"],
+  ["QR #1013 the confirm's status says to press Check while the check is held offline", "src/portal/rounds.tsx", "      status: isOfForm && plan.offline ? `This check is waiting for a connection. ${text.confirmLabel} stays off until it passes.`\n        : sendStale", "      status: sendStale", "portal-quotas", "1013-O"],
+  ["QR #1013 the held check's status stands after the form changed", "src/portal/rounds.tsx", "      status: isOfForm && plan.offline ? `This check", "      status: plan.offline ? `This check", "portal-quotas", "1013-F"],
   ["QR the limits' Git and live columns swap", "src/portal/QuotasRound.tsx", "cell(limitOf(v.limitRange, type, part, res)), cell(limitOf(v.live?.limitRange, type, part, res))", "cell(limitOf(v.live?.limitRange, type, part, res)), cell(limitOf(v.limitRange, type, part, res))", "portal-quotas", "Q-L"],
   ["QR a key the cluster changed is not marked", "src/portal/QuotasRound.tsx", "const drift = k.owner !== \"unmanaged\" && k.git !== k.value;", "const drift = false;", "portal-quotas", "Q-M"],
   ["QR the custom tier is a choice", "src/portal/QuotasRound.tsx", "if (typeof t.name !== \"string\" || t.custom === true || out.some((x) => x.name === t.name)) continue;", "if (typeof t.name !== \"string\" || out.some((x) => x.name === t.name)) continue;", "portal-quotas", "Q-T "],
@@ -511,6 +514,8 @@ const MUTANTS = [
   ["#15 Probe is connected to nothing", "src/portal/ClustersTab.tsx", "confirm: () => probe.run(id),", "confirm: () => undefined,", "portal-clusters", "CL-P"],
   ["#15 Close does not give the focus back", "src/portal/ClustersTab.tsx", ".find((b) => b.textContent?.trim() === OPENER[where][1])", ".find(() => false)", "portal-clusters", "CL-P"],
   ["#21 the history is not asked from today", "src/api/hooks/clusters.ts", `query: { scope: "cluster", resolution: "1h", from }`, `query: { scope: "cluster", resolution: "1h" }`, "portal-clusters", "CL-C"],
+  // CL-C fixes the page's clock at 13:40 and at 00:40 UTC of one day: no wall-clock time passes both, so this one dies whenever it runs.
+  ["#1020 the stand-in's capacity routes read the wall clock, not the check's", "tests/api/standin-clusters.mjs", "const now = state.now ?? Date.now();", "const now = Date.now();", "portal-clusters", "CL-C"],
   ["#15 the namespace search stays in the browser", "src/portal/ClustersTab.tsx", "const nsQuery = { ...(q ? { q } : {}), limit: NS_LIMIT };", "const nsQuery = { limit: NS_LIMIT };", "portal-clusters", "CL-N"],
   ["#26 the scan opens requests with no check", "src/portal/ClustersTab.tsx", "const blocked = !passed || todo.length > 0;", "const blocked = todo.length > 0;", "portal-clusters", "CL-SC"],
   ["#26 a new Idempotency-Key for the same scan", "src/portal/clustersParts.tsx", "if (held.current?.write !== fingerprint) held.current =", "held.current =", "portal-clusters", "CL-SC"],

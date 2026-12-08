@@ -159,9 +159,10 @@ function nsWriteOf(api: Api, w: PlannedNsWrite, opts: { dryRun?: true; key?: str
 
 /**
  * The dry run of a write (`?dryRun=true`): the plan, its approval, its capacity check and the files. It writes nothing and takes
- * no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527).
+ * no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527). `offline`: the
+ * browser is offline, so the check is held, not sent, and is sent when the browser is online again (#1013).
  */
-export function useNsWritePlan(w: PlannedNsWrite | null): Outcome<Plan> & { reload: () => void } {
+export function useNsWritePlan(w: PlannedNsWrite | null): Outcome<Plan> & { offline: boolean; reload: () => void } {
   const api = useApi();
   const query = useQuery({
     queryKey: ["ns-write-plan", w],
@@ -176,10 +177,14 @@ export function useNsWritePlan(w: PlannedNsWrite | null): Outcome<Plan> & { relo
       return data as Plan;
     }
   });
-  if (w === null) return { state: "idle", reload: () => undefined };
-  // A check in flight is not a pass: Query keeps the last answer in `data` while it asks again.
-  if (query.isFetching) return { state: "sending", reload: () => void query.refetch() };
-  return { ...outcomeOf({ isPending: query.isFetching, isIdle: false, error: query.error, data: query.data }), reload: () => void query.refetch() };
+  if (w === null) return { state: "idle", offline: false, reload: () => undefined };
+  const reload = () => void query.refetch();
+  // Query keeps the last answer in `data` while it asks again, so `data` is this check's only once the fetch is idle. A check
+  // in flight is "fetching"; offline it is "paused": not sent until the browser is online again (TanStack Query, Network
+  // Mode: "paused: The query is not executing - it is paused until you have connection again").
+  if (query.fetchStatus === "paused") return { state: "idle", offline: true, reload };
+  if (query.fetchStatus === "fetching") return { state: "sending", offline: false, reload };
+  return { ...outcomeOf({ isPending: false, isIdle: false, error: query.error, data: query.data }), offline: false, reload };
 }
 
 /** What a namespace's change makes stale: read again when shown next, not now, so a card keeps its answer on the page. */

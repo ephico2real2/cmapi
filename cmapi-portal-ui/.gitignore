@@ -1,4 +1,5 @@
-node_modules/
+# No trailing slash, so a symbolic link named node_modules is ignored too (#1018)
+node_modules
 dist/
 test-output/
 dist-demo/
