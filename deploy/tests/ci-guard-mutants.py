@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""ci-guard.py's install checks (#958, #961) against mutants: each mutant puts back one way an install can resolve, or one way
-the two locks can drift apart, and ci-guard.py must fail on it with the check that names it. Exit 1 when a mutant passes, is
-caught by another check, or no longer applies to the file it mutates.
+"""ci-guard.py's install checks (#958, #961) and its image-pairing checks (#926) against mutants: each mutant puts back one way
+an install can resolve, one way the two locks can drift apart, or one way charts can install images that are not the tested
+commit's, and ci-guard.py must fail on it with the check that names it. Exit 1 when a mutant passes, is caught by another check,
+or no longer applies to the file it mutates.
 
 The mutants run on a copy of the repository made of symbolic links to the tracked files: ci-guard.py finds the repository from
 its own path, so the copy's one real (mutated) file is the only difference. Needs PyYAML and git. usage: ci-guard-mutants.py"""
@@ -130,6 +131,59 @@ MUTANTS = [
      "uv_install=\"pip install 'uv==$uv_version'\"", "cmapi/lock.sh's uv is installed by hash"),
     ("uv's hashed entry pins another version than lock.sh's", "cmapi/lock-uv.txt",
      "uv==0.13.7 \\", "uv==0.13.13 \\", "cmapi/lock.sh's uv is installed by hash"),
+    # #926: charts installs the tested commit's own images, the PR's archives or the pushed commit's GHCR digests, and
+    # nothing in the workflow can check out another commit, widen the PR build or read another artifact.
+    ("a push installs its first parent's images (#926, run 47113228951)", CI,
+     '-n "$count" HEAD)', '-n "$count" HEAD^1)', "a push installs the images of its own commit"),
+    ("a push falls back to the history although its images were built", CI,
+     "then count=1; else count=40; fi", "then count=40; else count=40; fi", "a push installs the images of its own commit"),
+    ("the GHCR lookup runs on a pull request too", CI,
+     "      - name: The images, by digest, of this commit on GHCR\n        if: github.event_name == 'push'\n",
+     "      - name: The images, by digest, of this commit on GHCR\n", "a push installs the images of its own commit"),
+    ("charts starts before the images job has published", CI,
+     "    needs: [images-pr, images]\n", "    needs: images-pr\n", "charts waits for the PR build"),
+    ("charts runs after a failed images job", CI,
+     "needs.images.result == 'skipped'", "needs.images.result == 'failure'", "charts waits for the PR build"),
+    ("the PR archives are built from main", CI,
+     "          persist-credentials: false\n      - &image_meta",
+     "          persist-credentials: false\n          ref: main\n      - &image_meta",
+     "images-pr checks out the workflow commit"),
+    ("charts tests main's configuration on a PR", CI,
+     "          fetch-depth: 50\n      - uses: actions/setup-python",
+     "          fetch-depth: 50\n          ref: main\n      - uses: actions/setup-python",
+     "charts checks out the workflow commit"),
+    ("charts downloads a PR artifact by wildcard", CI,
+     "          name: pr-images\n          path: ${{ runner.temp }}/pr-images",
+     "          pattern: pr-*\n          path: ${{ runner.temp }}/pr-images",
+     "charts selects the downloaded archives"),
+    ("the download reads another run's artifact", CI,
+     "          name: pr-images\n          path: ${{ runner.temp }}/pr-images\n",
+     "          name: pr-images\n          path: ${{ runner.temp }}/pr-images\n          run-id: 1\n          github-token: ${{ github.token }}\n",
+     "charts selects the downloaded archives"),
+    ("the selection unsets the archive directory", CI,
+     '          echo "CMAPI_KIND_IMAGE_DIR=$RUNNER_TEMP/pr-images" >>"$GITHUB_ENV"\n',
+     '          echo "CMAPI_KIND_IMAGE_DIR=$RUNNER_TEMP/pr-images" >>"$GITHUB_ENV"\n          echo "CMAPI_KIND_IMAGE_DIR=" >>"$GITHUB_ENV"\n',
+     "charts selects the downloaded archives"),
+    ("the PR selection names main's published tag", CI,
+     'IMAGE=ghcr.io/ephico2real2/cmapi:pr-$COMMIT"', 'IMAGE=ghcr.io/ephico2real2/cmapi:sha-$COMMIT"',
+     "charts selects the downloaded archives"),
+    ("the PR selection's commit is not the PR build's", CI,
+     "COMMIT: ${{ needs.images-pr.outputs.commit }}", "COMMIT: ${{ github.sha }}", "charts selects the downloaded archives"),
+    ("the restore drill skipped on pull requests", CI,
+     "        env:\n          CMAPI_KIND_NAME: cmapi-restore\n",
+     "        if: github.event_name == 'push'\n        env:\n          CMAPI_KIND_NAME: cmapi-restore\n",
+     "both event paths run deploy/tests/restore-test.sh"),
+    ("images-pr pushes the portal", CI,
+     "outputs: type=docker,dest=${{ runner.temp }}/cmapi-portal.tar\n          push: false",
+     "outputs: type=docker,dest=${{ runner.temp }}/cmapi-portal.tar\n          push: true",
+     "images-pr: cmapi-portal is exported locally"),
+    ("images-pr may write packages", CI,
+     "  images-pr:\n    if: github.event_name == 'pull_request'\n",
+     "  images-pr:\n    if: github.event_name == 'pull_request'\n    permissions:\n      contents: read\n      packages: write\n",
+     "PR builds inherit contents: read"),
+    ("the upload passes with no archive", CI,
+     "          retention-days: 1\n          if-no-files-found: error\n", "          retention-days: 1\n          if-no-files-found: warn\n",
+     "images-pr uploads both Docker archives"),
 ]
 
 
