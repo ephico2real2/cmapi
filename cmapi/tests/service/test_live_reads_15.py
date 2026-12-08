@@ -346,22 +346,78 @@ def _managed_folder(git: FakeGit, cid: str) -> None:
     git._sha("main")
 
 
+_SCHEMAS = "#/components/schemas/"
+ONE_CLUSTER = "/api/v1/clusters/{cluster_id}/"
+
+
+def _envelope_shapes(schema: dict, components: dict, seen: frozenset[str] = frozenset()) -> list[tuple[set, set]]:
+    """Each shape that a body of this schema may take, as (its properties, its required properties): the schema's own, with
+    every allOf part and its $ref (which apply together) and with one alternative of each anyOf and oneOf. Only the envelope is
+    read, never a property's own schema. A $ref already on the path adds nothing, so a schema that composes itself ends."""
+    shapes = [(set(schema.get("properties", {})), set(schema.get("required", [])))]
+    parts = list(schema.get("allOf", []))
+    ref = schema.get("$ref")
+    if ref is not None and ref not in seen:
+        assert ref.startswith(_SCHEMAS), ref
+        parts.append(components[ref[len(_SCHEMAS):]])
+        seen = seen | {ref}
+    for group in [[part] for part in parts] + [schema[k] for k in ("anyOf", "oneOf") if k in schema]:
+        branches = [shape for part in group for shape in _envelope_shapes(part, components, seen)]
+        shapes = [(props | more, required | also) for props, required in shapes for more, also in branches]
+    return shapes
+
+
+def _one_cluster_lists(spec: dict) -> dict[str, bool]:
+    """Each GET under /api/v1/clusters/{cluster_id}/ whose answer can be a list (`items`), and whether every such shape of it
+    has a required `clusterId` at the top."""
+    named: dict[str, bool] = {}
+    for path, ops in spec["paths"].items():
+        if not path.startswith(ONE_CLUSTER) or "get" not in ops:
+            continue
+        media = ops["get"]["responses"]["200"].get("content", {}).get("application/json")
+        if media is None:
+            continue
+        lists = [(props, required) for props, required in _envelope_shapes(media["schema"], spec["components"]["schemas"])
+                 if "items" in props]
+        if lists:
+            named[path] = all("clusterId" in props and "clusterId" in required for props, required in lists)
+    return named
+
+
 def test_every_list_of_one_cluster_has_a_required_cluster_id_in_the_document(two):
     """The rule in the document the app serves: each GET under /api/v1/clusters/{cluster_id}/ that answers a list (`items`)
     has a required `clusterId` at the top, so a list added later cannot leave it out."""
     client, ctx, git, kubes = two
-    spec = client.get("/openapi.json").json()
-    named: dict[str, bool] = {}
-    for path, ops in spec["paths"].items():
-        if not path.startswith("/api/v1/clusters/{cluster_id}/") or "get" not in ops:
-            continue
-        schema = ops["get"]["responses"]["200"]["content"]["application/json"]["schema"]
-        schema = spec["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]] if "$ref" in schema else schema
-        if "items" in schema.get("properties", {}):
-            named[path] = "clusterId" in schema["properties"] and "clusterId" in schema.get("required", [])
+    named = _one_cluster_lists(client.get("/openapi.json").json())
     covered = {"namespaces", "namespaces/{ns}/serviceaccounts", "adoption/candidates", "adoption/skipped", "clusterroles"}
-    assert {f"/api/v1/clusters/{{cluster_id}}/{p}" for p in covered} <= set(named), sorted(named)
+    assert {ONE_CLUSTER + p for p in covered} <= set(named), sorted(named)
     assert [path for path, has in named.items() if not has] == []
+
+
+@pytest.mark.parametrize(("answer", "named"), [
+    ({"$ref": _SCHEMAS + "WidgetList"}, False),
+    ({"anyOf": [{"$ref": _SCHEMAS + "WidgetList"}, {"type": "null"}]}, False),
+    ({"allOf": [{"$ref": _SCHEMAS + "WidgetList"}]}, False),
+    ({"allOf": [{"$ref": _SCHEMAS + "WidgetList"}, {"$ref": _SCHEMAS + "Named"}]}, True),
+    ({"oneOf": [{"allOf": [{"$ref": _SCHEMAS + "WidgetList"}, {"$ref": _SCHEMAS + "Named"}]}, {"$ref": _SCHEMAS + "WidgetList"}]},
+     False),
+    ({"$ref": _SCHEMAS + "Loop"}, False),
+], ids=["flat", "anyOf-null", "allOf-unnamed", "allOf-named", "oneOf-one-unnamed", "recursive"])
+def test_the_document_rule_reads_a_list_composed_with_anyof_allof_or_oneof(answer, named):
+    """Codex's review of #1042: the rule read only a list's own properties, so the same list wrapped in anyOf (FastAPI's form of
+    `WidgetList | None`) or allOf passed with no clusterId. Shown on the committed document with one GET added in memory; a
+    schema that composes itself ends."""
+    import json
+
+    spec = json.loads((Path(__file__).resolve().parents[2] / "contract" / "openapi.json").read_text())
+    spec["components"]["schemas"].update({
+        "WidgetList": {"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
+        "Named": {"type": "object", "properties": {"clusterId": {"type": "string"}}, "required": ["clusterId"]},
+        "Loop": {"anyOf": [{"$ref": _SCHEMAS + "Loop"}, {"$ref": _SCHEMAS + "WidgetList"}]},
+    })
+    spec["paths"][ONE_CLUSTER + "widgets"] = {"get": {"responses": {"200": {
+        "description": "Widgets", "content": {"application/json": {"schema": answer}}}}}}
+    assert _one_cluster_lists(spec)[ONE_CLUSTER + "widgets"] is named
 
 
 @pytest.mark.parametrize("path", list(ONE_CLUSTER_LISTS))
