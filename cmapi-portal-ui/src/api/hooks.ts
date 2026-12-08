@@ -184,6 +184,30 @@ export function useRequests(params: RequestsQuery): Result<RequestPage> & { relo
   return { ...resultOf(query), reload: () => void query.refetch() };
 }
 
+/**
+ * The pending request an emailed link names, when the first page of the Approvals tab does not hold it (#236; Codex's review of
+ * PR #1001): the same `approver=me` filter, narrowed by `q` to the request ID, read page by page until the request or the last
+ * page. `null`: the request is not waiting for the caller's approval. Off while `requestId` is null.
+ */
+export function useLinkedPendingApproval(requestId: string | null): Result<ChangeRequest | null> & { reload: () => void } {
+  const api = useApi();
+  const query = useQuery({
+    queryKey: ["requests", "linked-pending", requestId],
+    enabled: requestId !== null,
+    queryFn: async ({ signal }): Promise<ChangeRequest | null> => {
+      const params: RequestsQuery = { status: "pending_approval", approver: "me", q: requestId ?? "" };
+      for (;;) {
+        const { data, error, response } = await api.GET("/api/v1/requests", { params: { query: params }, signal });
+        if (!data) throw problemOf(response, error);
+        const match = data.items.find((r) => r.requestId === requestId);
+        if (match || !data.page.nextCursor) return match ?? null;
+        params.cursor = data.page.nextCursor;
+      }
+    }
+  });
+  return { ...resultOf(query), reload: () => void query.refetch() };
+}
+
 /** GET /api/v1/tiers for one environment: the tiers that the New namespace tab offers. */
 export function useTiers(environment: string): Result<TierCatalog> & { reload: () => void } {
   const api = useApi();
@@ -458,8 +482,12 @@ export function useExport(): Outcome<string> & { run: (params: ExportQuery) => P
   return { ...outcomeOf(mutation), run: (params) => send(params), reset: mutation.reset };
 }
 
-/** GET /api/v1/clusters/{cluster_id}/namespaces/{ns}: the namespace and its etag, the If-Match of a change. */
-export function useNamespace(clusterId: string, ns: string): Result<NamespaceView> & { reload: () => void } {
+/**
+ * GET /api/v1/clusters/{cluster_id}/namespaces/{ns}: the namespace and its etag, the If-Match of a change. `readAgain` is
+ * `reload` for a caller that needs the answer itself (#1008): a fresh read, which replaces one in flight, resolving with what
+ * it read or rejecting with its error (throwOnError).
+ */
+export function useNamespace(clusterId: string, ns: string): Result<NamespaceView> & { reload: () => void; readAgain: () => Promise<NamespaceView> } {
   const api = useApi();
   const query = useQuery({
     queryKey: ["namespace", clusterId, ns],
@@ -470,7 +498,8 @@ export function useNamespace(clusterId: string, ns: string): Result<NamespaceVie
       return data;
     }
   });
-  return { ...resultOf(query), reload: () => void query.refetch() };
+  return { ...resultOf(query), reload: () => void query.refetch(),
+    readAgain: () => query.refetch({ throwOnError: true }).then((r) => r.data ?? Promise.reject(r.error)) };
 }
 
 /**

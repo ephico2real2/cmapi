@@ -86,7 +86,7 @@ Each column name has the prefix `cmapi-` in Keycloak. An operator or an admin ca
 
 ### Which route needs which permission
 
-Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:407-408`, `:413`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605, `cmapi/src/cmapi/core/docs.py:436-439`).
+Each route declares one permission. The OpenAPI document shows it as `x-cmapi-permission`, and the description of the route ends with a "Requires" line (`cmapi/src/cmapi/core/docs.py:410-411`, `:416`). A `HEAD` is answered by the route of its `GET`, so it needs the same permission and gets the same 401 or 403 (#605, `cmapi/src/cmapi/core/docs.py:439-442`).
 
 | Permission | Routes |
 |---|---|
@@ -223,7 +223,7 @@ The tests `test_environment_role_cannot_*` cover each route group (`test_review_
 
 ### Step 5: who can approve or reject
 
-An approval and a rejection have more checks than the permission, the same for both (`approvals.py:533-559`, `ApprovalLedger._eligible`, which starts with `decider_refusal`, `approvals.py:386-406`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`:
+An approval and a rejection have more checks than the permission, the same for both (`approvals.py:533-559`, `ApprovalLedger._eligible`, which starts with `decider_refusal`, `approvals.py:386-406`; #779). Before #779 a rejection had only the permission in the environment, so an approver in no approving group of the request could veto it. The request is locked first. The checks are in this order; between the first and the second, a request that is not `pending_approval` gets 409 `not-pending`, with the request's current status in its `state` member (#998). An email approval link changes none of this: it only opens the request in the portal, and grants nothing by itself (owner decision 33; #997, `tests/service/test_email_links_grant_nothing_997.py`):
 
 | Check | Refusal |
 |---|---|
