@@ -496,7 +496,7 @@ jobs:
         run: python deploy/tests/ci-guard.py .github/workflows/ci.yml
       - name: The tracked tree holds no node_modules and no link out of the repository (#1018)
         run: python deploy/tests/tree-hygiene.py
-      - name: The install guards against mutants (#961)
+      - name: The install and image-pairing guards against mutants (#961, #926)
         run: python deploy/tests/ci-guard-mutants.py
       - name: Each download survives a transient 503, and each base image two refused tokens (#609, #663)
         run: python deploy/tests/download-retry-test.py
