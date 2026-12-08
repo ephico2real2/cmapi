@@ -462,6 +462,18 @@ def test_cluster_onboard_waits_for_an_import_that_is_not_there(world):
     assert bad.status_code == 422 and bad.json()["code"] == "validation-failed"
 
 
+@pytest.mark.parametrize("cid", ["ocp-gf1", "OCP-GF1", "OCP.GF1", "A"])
+def test_cluster_onboard_refuses_at_the_start_an_id_that_no_import_can_take(world, cid):
+    """#891 (#1030, item 1; review of PR #1031): each is a label value the API server takes, and the registry refuses an import
+    labelled with it, so wait-import would wait out its 24 hours. 422 at the start, with the form, and no run is recorded."""
+    client, ctx, git, kube, validator, keys = world
+    r = start(world, "cluster-onboard", {"cluster-id": cid})
+    assert (r.status_code, r.json()["code"]) == (422, "validation-failed"), r.text
+    assert r.json()["errors"][0]["field"] == "parameters.cluster-id" and "OCP_GF1" in r.json()["errors"][0]["message"]
+    with ctx.db.session() as s:
+        assert s.scalar(select(OperationRow.operation_id)) is None
+
+
 # --------------------------------------------------------------------------- migration 0013
 
 

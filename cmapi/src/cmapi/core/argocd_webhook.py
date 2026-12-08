@@ -25,8 +25,8 @@ Each step, and the source it rests on:
   Secret is updated, Kubernetes tracks this and updates the data in the volume, using an eventually-consistent approach",
   kubernetes.io, "Secrets", read 2026-12-02; not through a subPath mount, which the manifests do not use), so a token is read at
   each delivery and rotates with no restart. A Secret's keys "must consist of alphanumeric characters, `-`, `_` or `.`" (the
-  same page), which every cluster ID is. A key is read only when it is a cluster ID (core/operations.py
-  valid_cluster_id): the volume's own `..data` entries and any path are never a cluster's token.
+  same page), which every cluster ID is. A key is read only when it is a cluster ID (is_cluster_id, core/models.py, #891):
+  the volume's own `..data` entries, any path, and a key that names no cluster (`ocp-gf1`) are never a cluster's token.
 - The delivery's identity. Argo CD sends no delivery ID, and its retries resend the same request: "The webhook service will
   automatically retry the request if it fails due to network errors" (the Webhook page). The template's body names the sync
   (the Application, its revision, the operation's phase and its finishedAt), so the SHA-256 of the body identifies a delivery,
@@ -53,8 +53,7 @@ from cmapi.core.db.models import ChangeRequestRow, WebhookDeliveryRow
 from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.errors import Problem
 from cmapi.core.lifecycle import State as S
-from cmapi.core.models import SURROGATE
-from cmapi.core.operations import valid_cluster_id
+from cmapi.core.models import SURROGATE, is_cluster_id
 from cmapi.core.sync import application_name
 
 PROVIDER = "argocd"                 # webhook_deliveries.provider
@@ -73,7 +72,7 @@ class Unauthorized(Exception):
 
 def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
     """Each cluster's token in the mounted Secret, read now; {} when no folder is set, which is the receiver off. The manifests
-    mount the Secret as optional, so without it the folder is there and empty: off too. Only an entry named as a cluster ID is read (valid_cluster_id),
+    mount the Secret as optional, so without it the folder is there and empty: off too. Only an entry named as a cluster ID is read (is_cluster_id),
     so the volume's `..data` and its timestamped folder are not, and an empty or oversized file is no token."""
     out: dict[str, bytes] = {}
     if tokens_dir is None:
@@ -85,7 +84,7 @@ def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
     except OSError:
         return out
     for path in entries:
-        if not valid_cluster_id(path.name):
+        if not is_cluster_id(path.name):
             continue
         try:
             with path.open("rb") as stream:

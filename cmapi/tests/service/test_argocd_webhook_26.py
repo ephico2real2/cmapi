@@ -155,6 +155,19 @@ def test_the_volumes_own_entries_and_a_path_are_never_a_token(hooked):
     assert r.status_code == 401
 
 
+def test_a_key_that_names_no_cluster_is_never_a_token(hooked):
+    """#891, review of PR #1031: a key that a Secret allows and that is no cluster ID (`ocp-gf1`, a label value) is never read
+    as a token, so a notification sent with it is 401, as for any unknown token. Before, it authenticated as `ocp-gf1`, a
+    cluster that the registry refuses and no path finds, and was answered 200. CRC's key beside it still authenticates."""
+    client, ctx, git, kube, validator, keys = hooked
+    token = "ocp-gf1-token-0123456789abcdef0123456789ab"
+    (ctx.settings.argocd_webhook_tokens_dir / "ocp-gf1").write_text(token)
+    r = post(client, note(ctx, "cluster-configs-ocp-gf1", cluster="ocp-gf1"), token=token)
+    assert (r.status_code, r.json().get("code")) == (401, "webhook-token-invalid"), r.text
+    r = post(client, note(ctx, app_of(ctx)))
+    assert r.status_code == 200, r.text
+
+
 def test_the_body_is_checked_only_after_the_token(hooked):
     client, ctx, git, kube, validator, keys = hooked
     assert post(client, b"not json", token="wrong").status_code == 401, "an unauthenticated caller never reaches the parser"
@@ -182,8 +195,8 @@ def test_with_no_secret_mounted_the_receiver_is_off(world, monkeypatch, tmp_path
 
 def test_a_partial_token_directory_never_authenticates(tmp_path):
     from cmapi.core.argocd_webhook import tokens
-    (tmp_path / "A").write_text("sample")
-    (tmp_path / "B").symlink_to(tmp_path / "missing")
+    (tmp_path / "A1").write_text("sample")
+    (tmp_path / "B1").symlink_to(tmp_path / "missing")
     assert tokens(tmp_path) == {}
 
 
@@ -270,13 +283,13 @@ def test_projected_secret_reads_new_keys_before_public_aliases(tmp_path):
     for name in ("old", "new"):
         directory = tmp_path / (".." + name)
         directory.mkdir()
-        (directory / "A").write_bytes(name.encode())
-    (tmp_path / "..new" / "B").write_bytes(b"new")
+        (directory / "A1").write_bytes(name.encode())
+    (tmp_path / "..new" / "B1").write_bytes(b"new")
     data = tmp_path / "..data"
     data.symlink_to("..old")
-    (tmp_path / "A").symlink_to("..data/A")
-    assert tokens(tmp_path) == {"A": b"old"}
+    (tmp_path / "A1").symlink_to("..data/A1")
+    assert tokens(tmp_path) == {"A1": b"old"}
     pending = tmp_path / "..next"
     pending.symlink_to("..new")
     pending.replace(data)
-    assert tokens(tmp_path) == {"A": b"new", "B": b"new"}
+    assert tokens(tmp_path) == {"A1": b"new", "B1": b"new"}
