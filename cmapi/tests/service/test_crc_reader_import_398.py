@@ -69,8 +69,8 @@ else:
 """
 
 
-def fixture_token(issued_at, lifetime):
-    claims = {"sub": "system:serviceaccount:cmapi-system:cmapi-reader", "iat": issued_at, "exp": issued_at + lifetime}
+def fixture_token(issued_at, lifetime, subject="system:serviceaccount:cmapi-system:cmapi-reader"):
+    claims = {"sub": subject, "iat": issued_at, "exp": issued_at + lifetime}
     payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     return f"stub.{payload}.stub"
 

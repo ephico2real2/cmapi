@@ -77,6 +77,12 @@ del namespace cmapi-imports
 del namespace cmapi-system
 del clusterrolebinding cmapi-reader
 del clusterrole cmapi-reader
+# The token issuer's cluster-wide objects (#895, step 7): the grant, then the policy that narrows it. No namespace binds the ClusterRole
+# now: the check above stops while one that cmapi delivered is there. Its ServiceAccount, Role and RoleBinding went with cmapi-system,
+# its import with cmapi-imports.
+del clusterrole cmapi-issuer
+del validatingadmissionpolicybinding cmapi-issuer-declared-only
+del validatingadmissionpolicy cmapi-issuer-declared-only
 # The test users, the new groups and Secret cmapi-ldap-test-users, each by exact name. It fails if the rest of the directory moved.
 "$HERE/../examples/cmapi-sso/ldap/apply-test-identities.sh" --remove-test-identities
 oc_ label namespace cmapi app.kubernetes.io/part-of- >/dev/null 2>&1 || true

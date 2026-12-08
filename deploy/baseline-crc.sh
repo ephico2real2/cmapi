@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The baseline CRC needs before a request can be delivered: the reader and the token issuer, then the import Secret that
-# gives cmapi a bounded reader token.
+# The baseline CRC needs before a request can be delivered: the reader and the token issuer, then their two import Secrets, which give
+# cmapi a bounded reader token and a bounded issuer token (#895; docs/02 "The token issuer").
 #
 #   deploy/baseline-crc.sh [cluster id, default CRC] [imports namespace, default cmapi-imports]
 set -euo pipefail
@@ -12,4 +12,6 @@ oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml
 # Plain apply keeps objects omitted from a later baseline. Retire the previous cmapi-owned binding.
 oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found
 CMAPI_OC=oc deploy/crc-reader-import.sh "$CLUSTER_ID" "$IMPORTS"
-echo "baseline done: reader, token issuer, import Secret for ${CLUSTER_ID} in ${IMPORTS}"
+# After the reader's: the issuer's import carries no connection, and cmapi issues over the reader import's.
+CMAPI_OC=oc deploy/crc-issuer-import.sh "$CLUSTER_ID" "$IMPORTS"
+echo "baseline done: reader, token issuer, and both import Secrets for ${CLUSTER_ID} in ${IMPORTS}"

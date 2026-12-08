@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2015  # ok and bad here never fail, so A && ok || bad is if-then-else
-# deploy/tests/crc-scripts-test.sh [<deploy dir>]: deploy/crc-{image,trust,reader-import,backup,rollback,proof}.sh on stubs of oc, curl and tmutil, for each thing they claim
+# deploy/tests/crc-scripts-test.sh [<deploy dir>]: deploy/crc-{image,trust,reader-import,issuer-import,backup,rollback,proof}.sh on stubs of oc, curl and tmutil, for each thing they claim
 # they can stop on, and for what they must never do: a credential on an argument list, a delete that does not name one object, a dump's path or content in the output. No cluster.
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); SRC=$(cd "${1:-$HERE/..}" && pwd); W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -61,6 +61,16 @@ case "$s" in
     payload=$(printf '{"sub":"system:serviceaccount:cmapi-system:cmapi-reader","iat":%s,"exp":%s}' "$issued" "$((issued + life))" | base64 | tr -d '=\n' | tr '+/' '-_')
     printf 'stub.%s.%s\n' "$payload" "$TOKEN"; exit 0;;
   "apply --server-side --field-manager=crc-reader-import.sh --force-conflicts -f -") cat >"$ARGV_LOG.applied"; exit 0;;
+  # The token issuer's import (#895): none yet unless STUB_ISSUER_VERSION, so the first is created. STUB_ISSUER_SUBJECT: the cluster
+  # hands back another ServiceAccount's token, the reader's for one.
+  "get secret cmapi-issuer-crc -n cmapi-imports --ignore-not-found -o jsonpath={.metadata.resourceVersion}") printf '%s' "${STUB_ISSUER_VERSION:-}"; exit 0;;
+  "create token cmapi-issuer -n cmapi-system --duration=168h"|"create token cmapi-issuer -n cmapi-system --duration=1h")
+    life=604800; [ "${*: -1}" = "--duration=1h" ] && life=3600
+    [ -z "${STUB_NO_ISSUER_TOKEN:-}" ] || { echo 'error: serviceaccounts "cmapi-issuer" not found' >&2; exit 1; }
+    issued=$(date +%s)
+    payload=$(printf '{"sub":"%s","iat":%s,"exp":%s}' "${STUB_ISSUER_SUBJECT:-system:serviceaccount:cmapi-system:cmapi-issuer}" "$issued" "$((issued + life))" | base64 | tr -d '=\n' | tr '+/' '-_')
+    printf 'stub.%s.%s\n' "$payload" "$TOKEN"; exit 0;;
+  "apply --server-side --field-manager=crc-issuer-import.sh --force-conflicts -f -"|"create --field-manager=crc-issuer-import.sh -f -") cat >"$ARGV_LOG.issuer"; exit 0;;
   "get pod postgres-0 -n keycloak -o json") cat <<'J'
 {"spec":{"containers":[{"name":"postgres","image":"registry.redhat.io/rhel9/postgresql-16:latest","resources":{"limits":{"memory":"512Mi"}},"env":[{"name":"POSTGRESQL_USER","valueFrom":{"secretKeyRef":{"name":"keycloak-db","key":"user"}}},{"name":"POSTGRESQL_PASSWORD","value":"literal-value-never-to-be-seen"}]}]}}
 J
@@ -382,6 +392,35 @@ want "CRC short-duration fallback" 0 "$(CMAPI_TOKEN_DURATION=1h run "$D/crc-read
 grep -q -- '--duration=1h' "$ARGV_LOG" && ok "CRC requested one hour" || bad "wrong CRC duration"
 want "reader import: a refused TokenRequest stops" 1 "$(STUB_NO_TOKEN=1 run "$D/crc-reader-import.sh")"
 
+# crc-issuer-import.sh (#895): the token issuer's import beside the reader's, docs/02 "The token issuer"
+irun_issuer() { rm -f "$ARGV_LOG.issuer"; run "$D/crc-issuer-import.sh" "$@"; }
+want "issuer import" 0 "$(irun_issuer)"; no_secret "$W/out" "issuer import"
+python3 - "$ARGV_LOG.issuer" <<'PY' && ok "the issuer's import Secret is docs/02's contract" || bad "the issuer's import Secret: $(cat "$ARGV_LOG.issuer" 2>/dev/null | head -c 300)"
+import base64, datetime, json, sys
+d = json.load(open(sys.argv[1])); m = d["metadata"]; v = {k: base64.b64decode(x).decode() for k, x in d["data"].items()}
+claims = json.loads(base64.urlsafe_b64decode(v["token"].split(".")[1] + "=="))
+exp = datetime.datetime.fromtimestamp(claims["exp"], datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+assert (d["kind"], d["type"]) == ("Secret", "Opaque"), d
+assert (m["name"], m["namespace"]) == ("cmapi-issuer-crc", "cmapi-imports"), m
+assert "resourceVersion" not in m, m
+assert m["labels"] == {"cmapi.net/secret-type": "token-issuer", "cmapi.net/cluster-id": "CRC", "app.kubernetes.io/part-of": "cmapi"}, m
+assert m["annotations"] == {"cmapi.net/managed-by": "cluster-baseline", "cmapi.net/token-expires-at": exp}, m
+assert list(v) == ["token"] and claims["sub"] == "system:serviceaccount:cmapi-system:cmapi-issuer", sorted(v)
+PY
+grep -qxF "oc create --field-manager=crc-issuer-import.sh -f -" "$ARGV_LOG" && ok "a first issuer import is created, never written over another's" || bad "the issuer's first write: $(grep -E '^oc (apply|create)' "$ARGV_LOG")"
+grep -q "renewal due" "$W/out" && ok "and it prints the renewal the worker will make" || bad "no renewal deadline printed: $(cat "$W/out")"
+want "issuer import over an existing one" 0 "$(STUB_ISSUER_VERSION=4 irun_issuer)"; no_secret "$W/out" "issuer import over an existing one"
+python3 -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["metadata"].get("resourceVersion") != "4")' "$ARGV_LOG.issuer" \
+  && grep -qxF "oc apply --server-side --field-manager=crc-issuer-import.sh --force-conflicts -f -" "$ARGV_LOG" \
+  && ok "and applied at resourceVersion 4, so a renewal by the worker in between wins" || bad "the issuer's rewrite: $(grep -E '^oc (apply|create)' "$ARGV_LOG")"
+want "issuer import: the short-duration fallback" 0 "$(CMAPI_TOKEN_DURATION=1h irun_issuer)"
+grep -qxF -- "oc create token cmapi-issuer -n cmapi-system --duration=1h" "$ARGV_LOG" && ok "the issuer requested one hour" || bad "the issuer's duration: $(grep 'create token' "$ARGV_LOG")"
+want "issuer import: a refused TokenRequest stops" 1 "$(STUB_NO_ISSUER_TOKEN=1 irun_issuer)"; no_secret "$W/out" "a refused issuer TokenRequest"
+[ -s "$ARGV_LOG.issuer" ] && bad "and an issuer import was written without a token" || ok "and no issuer import is written"
+want "issuer import: the reader's token in its place stops" 1 "$(STUB_ISSUER_SUBJECT=system:serviceaccount:cmapi-system:cmapi-reader irun_issuer)"; no_secret "$W/out" "the reader's token as the issuer's"
+[ -s "$ARGV_LOG.issuer" ] && bad "and the reader's token was imported as the issuer's" || ok "and nothing is written"
+want "issuer import: an argument is refused" 2 "$(irun_issuer --force)"; [ -s "$ARGV_LOG" ] && bad "it called oc first: $(head -2 "$ARGV_LOG" | tr '\n' ' ')" || ok "and nothing is called"
+
 # crc-backup.sh
 B=$W/backup; export CMAPI_BACKUP_DIR=$B
 want "backup --inspect" 0 "$(run "$D/crc-backup.sh" --inspect)"; if grep -q 'literal-value' "$W/out"; then bad "--inspect printed a value"; else ok "--inspect prints names, never a value"; fi
@@ -583,7 +622,8 @@ import re,sys
 ok={"secret cmapi-ldap-test-users -n cmapi","keycloakrealmimport cmapi -n keycloak","job cmapi-realm-sync -n cmapi","cluster.postgresql.cnpg.io cmapi-db -n cmapi","pvc cmapi-db-1 -n cmapi","pv pv-1","namespace cmapi-np-probe","namespace cmapi-imports","namespace cmapi-system","clusterrolebinding cmapi-reader","clusterrole cmapi-reader","secret cmapi-realm-secrets -n keycloak",
     "rolebinding cmapi-reader-metrics-api -n openshift-monitoring","rolebinding cmapi-reader-thanos-route -n openshift-monitoring","role cmapi-reader-thanos-route -n openshift-monitoring",
     "rolebinding cmapi-reader-grant-check -n openshift-monitoring","role cmapi-reader-grant-check -n openshift-monitoring",
-    "clusterrolebinding cmapi-deliverer","clusterrole cmapi-deliverer","validatingadmissionpolicybinding cmapi-deliverer-managed-only","validatingadmissionpolicy cmapi-deliverer-managed-only"}
+    "clusterrolebinding cmapi-deliverer","clusterrole cmapi-deliverer","validatingadmissionpolicybinding cmapi-deliverer-managed-only","validatingadmissionpolicy cmapi-deliverer-managed-only",
+    "clusterrole cmapi-issuer","validatingadmissionpolicybinding cmapi-issuer-declared-only","validatingadmissionpolicy cmapi-issuer-declared-only"}
 ok|={f"{k} {n} -n cmapi" for k,n in [("deployment","cmapi-api"),("deployment","cmapi-worker"),("deployment","cmapi-portal"),("pod","cmapi-np-target"),("service","cmapi-api"),("service","cmapi-api-pods"),("service","cmapi-worker"),("service","cmapi-portal"),("networkpolicy","cmapi-metrics"),("networkpolicy","cmapi-front-door"),("route.route.openshift.io","cmapi"),("route.route.openshift.io","cmapi-mockup"),("servicemonitor.monitoring.coreos.com","cmapi-api"),("servicemonitor.monitoring.coreos.com","cmapi-worker"),("prometheusrule.monitoring.coreos.com","cmapi"),("configmap","cmapi-env"),("configmap","cmapi-config"),("configmap","cmapi-trust"),("configmap","cmapi-trusted-ca"),("configmap","cmapi-portal-config"),("secret","cmapi-keys"),("secret","cmapi-keycloak"),("secret","cmapi-test-users"),("secret","cmapi-git"),("secret","cmapi-git-bot"),("secret","cmapi-git-bot-ssh"),("configmap","cmapi-git-bot-known-hosts"),("serviceaccount","cmapi-api"),("serviceaccount","cmapi-worker"),("serviceaccount","cmapi-jobs"),("imagestream.image.openshift.io","cmapi"),("imagestream.image.openshift.io","cmapi-portal")]}
 bad=[]
 for line in open(sys.argv[1]):
@@ -594,6 +634,11 @@ print("\n".join(bad)); sys.exit(1 if bad else 0)
 PY
 }
 if out=$(check_deletes); then ok "rollback deletes only named objects from its list"; else bad "rollback deleted: $out"; fi
+# The token issuer's cluster-wide objects, which step 7 lays down (#895): the grant before the policy that narrows it. Its ServiceAccount,
+# Role and RoleBinding go with namespace cmapi-system, and its import with cmapi-imports.
+issuer_deletes=$(grep -E '^oc delete (clusterrole|validatingadmissionpolicybinding|validatingadmissionpolicy) cmapi-issuer' "$ARGV_LOG" | cut -d' ' -f3,4 | tr '\n' ',')
+[ "$issuer_deletes" = "clusterrole cmapi-issuer,validatingadmissionpolicybinding cmapi-issuer-declared-only,validatingadmissionpolicy cmapi-issuer-declared-only," ] \
+  && ok "rollback removes the issuer's ClusterRole, then its policy's binding and the policy" || bad "rollback's issuer deletes: $issuer_deletes"
 # LDAP: only the 23 full names of what the run added, and no other.
 sed -n 's/^dn: //p' "$W/repo/examples/cmapi-sso/ldap/cmapi-groups.ldif" >"$W/ldap-want"; awk -F'\t' '!/^#/ && NF {print "cn=" $1 ",ou=People,dc=ephico2real,dc=com"}' "$W/repo/examples/cmapi-sso/ldap/test-identities.tsv" >>"$W/ldap-want"
 [ "$(LC_ALL=C sort "$ARGV_LOG.ldap-deleted")" = "$(LC_ALL=C sort "$W/ldap-want")" ] && [ "$(wc -l <"$W/ldap-want" | tr -d ' ')" = 23 ] && ok "rollback gives ldapdelete exactly the 10 new groups and 13 test users, by full dn" || bad "rollback's LDAP deletes: $(cat "$ARGV_LOG.ldap-deleted")"

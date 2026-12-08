@@ -14,9 +14,11 @@ import psycopg
 import pytest
 from sqlalchemy import text
 
+from cmapi.core.cluster_tokens import ISSUER_IDENTITY, ReaderGrant
 from cmapi.core.db.repo import JobRepo, LeaseLost
 from cmapi.core.identity.claims import Person
 from cmapi.core.identity.directory import CachedDirectory, InMemoryDirectory
+from cmapi.core.registry import DirImportSource, token_expiry
 from cmapi.worker import Worker
 from conftest import DB_URL
 from test_crc_reader_import_398 import CA, fixture_token
@@ -436,6 +438,8 @@ case "$(basename "$0")" in
       get\ cm*) echo "-----BEGIN CERTIFICATE-----" ;;
       "get configmap kube-root-ca.crt"*) printf '%s' "$TEST_READER_CA" ;;
       "create token cmapi-reader -n cmapi-system --duration=168h") printf '%s\n' "$TEST_READER" ;;
+      "create token cmapi-issuer -n cmapi-system --duration=168h") printf '%s\n' "$TEST_ISSUER" ;;
+      *"--field-manager=crc-issuer-import.sh"*" -f -") cat > "$STATE/issuer.json" ;;
       "apply "*" -f -"|"create --field-manager=crc-reader-import.sh -f -") cat > "$STATE/import.json" ;;
       apply*) f="${@: -1}"; cp "$f" "$STATE/applied.$(basename "$f")" ;;
       exec*) cat "$STATE/commit" ;;
@@ -476,8 +480,10 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert {("Namespace", "cmapi-system"), ("ClusterRole", "cmapi-token-issuer"), ("ServiceAccount", "cmapi-reader")} <= names
     assert ("Secret", "cmapi-reader-token") not in names
     env, state = _stubs(tmp_path)
-    token = fixture_token(int(time.time()), 3600)
-    env.update(TEST_READER=token, TEST_READER_CA=CA, CMAPI_OC="oc", KUBECONFIG=os.devnull)
+    now = int(time.time())
+    token = fixture_token(now, 3600)
+    issuer_token = fixture_token(now, 3600, ISSUER_IDENTITY)
+    env.update(TEST_READER=token, TEST_ISSUER=issuer_token, TEST_READER_CA=CA, CMAPI_OC="oc", KUBECONFIG=os.devnull)
     r = subprocess.run(["bash", "deploy/baseline-crc.sh", *args], cwd=repo, env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     secret = yaml.safe_load((state / "import.json").read_text())
@@ -498,6 +504,26 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert calls.index("oc apply --server-side") < calls.index(deletes[0])
     assert "get secret cmapi-reader-token" not in calls
     assert token not in calls + r.stdout + r.stderr
+    # #895: the token issuer's import beside the reader's (docs/02, "The token issuer"), after its RBAC, created at its first write.
+    issuer = json.loads((state / "issuer.json").read_text())
+    assert issuer["metadata"]["name"] == "cmapi-issuer-" + cluster_id.lower().replace("_", "-")
+    assert issuer["metadata"]["namespace"] == namespace
+    assert issuer["metadata"]["labels"] == {"cmapi.net/secret-type": "token-issuer", "cmapi.net/cluster-id": cluster_id,
+                                            "app.kubernetes.io/part-of": "cmapi"}
+    assert {k: base64.b64decode(v).decode() for k, v in issuer["data"].items()} == {"token": issuer_token}
+    assert calls.index("oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml") \
+        < calls.index("oc create token cmapi-reader") < calls.index("oc create token cmapi-issuer") \
+        < calls.index("oc create --field-manager=crc-issuer-import.sh -f -")
+    assert issuer_token not in calls + r.stdout + r.stderr
+    # What cmapi reads of it, by its own code: the API's issuer_imports, not the cluster list, and the worker's renewal filters.
+    (tmp_path / "imports").mkdir()
+    (tmp_path / "imports" / "issuer.yaml").write_text(json.dumps(issuer))
+    source = DirImportSource(tmp_path / "imports")
+    assert source.list() == []
+    [read] = source.issuer_imports(cluster_id)
+    assert read["data"]["token"] == issuer_token and not read["undecodable"]
+    assert read["annotations"]["cmapi.net/managed-by"] == "cluster-baseline"
+    assert token_expiry(read).timestamp() == ReaderGrant.parse(issuer_token, ISSUER_IDENTITY).expires == now + 3600
 
 
 def test_migrate_waits_for_a_database_that_is_not_up_yet():

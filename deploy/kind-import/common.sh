@@ -11,6 +11,10 @@ PF_CONF=$HERE/pf-cmapi-kind.conf
 NAME=cmapi-test
 CLUSTER_ID=KIND_CMAPI_TEST
 SECRET=cmapi-cluster-kind-cmapi-test
+# The token issuer's import beside the reader's (#895; docs/02 "The token issuer"), and the baseline every cluster gets for it, applied
+# as it is: the ServiceAccount, the policy cmapi-issuer-declared-only before the ClusterRole it narrows, and the renewal Role.
+ISSUER_SECRET=cmapi-issuer-kind-cmapi-test
+ISSUER_RBAC=$HERE/../../examples/baseline/cmapi-issuer-rbac.yaml
 HUB_NS=cmapi-imports
 HUB_SERVER=https://api.crc.testing:6443
 FIELD_MANAGER=cmapi-baseline
