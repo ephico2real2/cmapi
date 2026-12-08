@@ -57,11 +57,13 @@ def check(case, values, env, identity, kind, ca_file):
     else:
         assert result.returncode == 0, case["name"] + ": " + result.stderr
         printed = datetime.fromtimestamp(deadline, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-        assert result.stderr.endswith("automatic renewal due " + printed + "\n"), case["name"]
-        secret = json.loads(result.stdout)
-        assert secret["kind"] == "Secret", case["name"]
         # The expiry the worker checks against the token before it renews (jobs/token_renew.py), on both imports.
         stamp = datetime.fromtimestamp(expires, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        # This one line and nothing else: a token, or anything of it, before it would be in the log (#895's review, finding 7).
+        what = "token-issuer import Secret" if kind == "issuer" else "import Secret"
+        assert result.stderr == f"{what} for TEST: the token expires {stamp}; automatic renewal due {printed}\n", case["name"]
+        secret = json.loads(result.stdout)
+        assert secret["kind"] == "Secret", case["name"]
         assert secret["metadata"]["annotations"] == {"cmapi.net/managed-by": "cluster-baseline", "cmapi.net/token-expires-at": stamp}
         want = "token-issuer" if kind == "issuer" else "cluster"
         assert secret["metadata"]["labels"]["cmapi.net/secret-type"] == want, case["name"]

@@ -7,7 +7,7 @@
 # refusing a CA that does not cover the server, /readyz 200, /api/v1/version naming the built commit, directly and through the
 # front door, the mockup on its own host, no restart after the rollout, a changed cmapi-env restarting the api and the worker
 # and a changed cmapi-portal-config the front door, the token issuer's admission policy (#24: the issuer, impersonated, mints for a
-# listed ServiceAccount, is refused an unlisted one and a token over a day, and its own renewal and other callers pass), and the
+# listed ServiceAccount, is refused an unlisted one, a token over a day and a Pod-bound one, and its own renewal and other callers pass), and the
 # secrets cases. Every
 # kubectl call carries an explicit --kubeconfig (KIND_TEST_KUBECONFIG, default ./.cmapi-test.kubeconfig, git-ignored). KIND_TEST_KEEP=true keeps
 # the cluster; otherwise it is deleted by name at the end. The NetworkPolicies are proved too: an unlabelled pod is refused both
@@ -266,7 +266,7 @@ say "replaced: $before; the new pods read CMAPI_LOG_LEVEL=DEBUG, and the front d
 # The token issuer's admission policy (#24, the review's finding A): RBAC grants the issuer every ServiceAccount of a namespace
 # that binds it; cmapi-issuer-declared-only holds it to the names the Namespace's cmapi.net/token-serviceaccounts lists, and to
 # a day. Measured as the issuer, by impersonation. No token is printed: each one goes to /dev/null, and only the refusal is read.
-say "the token issuer's policy: a listed ServiceAccount minted, an unlisted one and one over a day refused"
+say "the token issuer's policy: a listed ServiceAccount minted, an unlisted one, one over a day and one bound to a Pod refused"
 ISSUER=system:serviceaccount:cmapi-system:cmapi-issuer
 k apply -f - >/dev/null <<'YAML'
 apiVersion: v1
@@ -293,7 +293,7 @@ metadata: {name: cmapi-issuer, namespace: issuer-proof}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cmapi-issuer}
 subjects: [{kind: ServiceAccount, name: cmapi-issuer, namespace: cmapi-system}]
 YAML
-issue() { k create token "$1" -n "$2" --duration="$3" --as="$ISSUER" >/dev/null 2>"$T/issue.err"; }
+issue() { k create token "$1" -n "$2" --duration="$3" "${@:4}" --as="$ISSUER" >/dev/null 2>"$T/issue.err"; }
 refused() { # <what>: the last issue() was refused by the policy, not by anything else
   grep -q "cmapi-issuer-declared-only" "$T/issue.err" || { echo "ERROR: $1 was refused, but not by cmapi-issuer-declared-only: $(cat "$T/issue.err")" >&2; exit 1; }
 }
@@ -302,11 +302,15 @@ if issue unlisted issuer-proof 1h; then echo "ERROR: the issuer minted for a Ser
 refused "an unlisted ServiceAccount"
 if issue listed issuer-proof 25h; then echo "ERROR: the issuer minted a workload token of more than 86400 seconds" >&2; exit 1; fi
 refused "a token over a day"
+# Bound to a Pod, a token asked for 3607 seconds is extended up to a year (#895 review). Admission runs before the Pod is looked up
+# (token.go: "call static validation, then validating admission"), so a Pod that does not exist still shows the policy's refusal.
+if issue listed issuer-proof 1h --bound-object-kind=Pod --bound-object-name=no-such-pod; then echo "ERROR: the issuer minted a Pod-bound token" >&2; exit 1; fi
+refused "a token bound to a Pod"
 issue cmapi-issuer cmapi-system 48h || { echo "ERROR: the policy refused the issuer's own renewal: $(cat "$T/issue.err")" >&2; exit 1; }
 k create token unlisted -n issuer-proof --duration=1h >/dev/null 2>"$T/issue.err" \
   || { echo "ERROR: the policy stood in the way of a caller that is not the issuer: $(cat "$T/issue.err")" >&2; exit 1; }
 k delete namespace issuer-proof --wait=false >/dev/null
-say "the issuer: listed minted; unlisted and 25h refused by cmapi-issuer-declared-only; its own renewal and the cluster admin untouched"
+say "the issuer: listed minted; unlisted, 25h and Pod-bound refused by cmapi-issuer-declared-only; its own renewal and the cluster admin untouched"
 
 say "secrets cases"
 "$HERE/secrets-test.sh" "kubectl --kubeconfig=$KC"

@@ -8,9 +8,12 @@ fails=0; bad() { echo "  FAIL $*"; fails=$((fails+1)); }; ok() { echo "  ok   $*
 want() { local label=$1 rc=$2 got=$3; if [ "$got" = "$rc" ]; then ok "$label"; else bad "$label: rc $got, not $rc"; fi; }
 REAL_KUBECTL=$(command -v kubectl) || { echo "kubectl is needed: the stub renders the API's answers with its output templates"; exit 1; }; export REAL_KUBECTL
 TOKEN=sha256~stub-token-value-never-to-be-seen; SECRETVAL=stub-client-secret-never-to-be-seen; DUMP_MARK=stub-dump-content-never-to-be-seen
+# The token of an import already on the hub, which a verbose read would log (#895's review, finding 1).
+OLD_TOKEN=old-import-token-never-to-be-seen; export OLD_TOKEN
 mkdir -p "$W/bin" "$W/repo/deploy" "$W/repo/examples"; cp "$SRC"/crc-*.sh "$W/repo/deploy/"; cp -R "$SRC/manifests" "$W/repo/deploy/"; cp -R "$SRC/../examples/cmapi-sso" "$W/repo/examples/"; export ARGV_LOG=$W/argv.log TOKEN SECRETVAL DUMP_MARK
 mkdir -p "$W/repo/cmapi/src/cmapi/core"
 cp "$SRC/../cmapi/src/cmapi/core/cluster_tokens.py" "$W/repo/cmapi/src/cmapi/core/"
+: >"$W/argv.log.tokens"
 
 mkdir -p "$W/repo/deploy/kind-import"
 cp "$SRC/kind-import/import-secret.py" "$SRC/kind-import/write-import.sh" "$W/repo/deploy/kind-import/"
@@ -26,7 +29,72 @@ printf 'oc %s\n' "$*" >>"$ARGV_LOG"
 s="$*"
 # The object as the API returns it, printed with the caller's output template by the real client: no cluster, no kubeconfig.
 render() { KUBECONFIG=/dev/null "$REAL_KUBECTL" label --local -f "$1" cmapi-stub=1 -o "$2"; }
+# The hub's objects that the import writers and the rollback read (#895's review), as stored, in $ARGV_LOG.obj; fails when absent.
+# Each is labelled as the baseline makes it unless STUB_FOREIGN lists it (<kind>/<name>); STUB_ABSENT lists the absent ones. The
+# issuer's import is there only with STUB_ISSUER_VERSION. STUB_REPLACED lists one deleted and made again by another writer right after
+# the script first read it: a new uid. STUB_*_MANAGER: an import's cmapi.net/managed-by.
+hub() {
+  local api=v1 kind ns= version=5 labels='{"app.kubernetes.io/part-of":"cmapi"}' annotations='{}' uid
+  case " ${STUB_ABSENT:-} " in *" $1/$2 "*) return 1;; esac
+  [ ! -e "$ARGV_LOG.gone-$1-$2" ] || return 1
+  case "$1/$2" in
+    secret/cmapi-cluster-crc) kind=Secret ns=cmapi-imports version=1
+      labels='{"cmapi.net/cluster-id":"CRC","cmapi.net/secret-type":"cluster","app.kubernetes.io/part-of":"cmapi"}'
+      annotations="{\"cmapi.net/managed-by\":\"${STUB_READER_MANAGER-cluster-baseline}\"}";;
+    secret/cmapi-issuer-crc) [ -n "${STUB_ISSUER_VERSION:-}" ] || return 1; kind=Secret ns=cmapi-imports version=$STUB_ISSUER_VERSION
+      labels="{\"cmapi.net/cluster-id\":\"${STUB_ISSUER_ID-CRC}\",\"cmapi.net/secret-type\":\"token-issuer\",\"app.kubernetes.io/part-of\":\"cmapi\"}"
+      annotations="{\"cmapi.net/managed-by\":\"${STUB_ISSUER_MANAGER-cluster-baseline}\"}";;
+    clusterrole/cmapi-issuer) api=rbac.authorization.k8s.io/v1 kind=ClusterRole;;
+    validatingadmissionpolicy/cmapi-issuer-declared-only) api=admissionregistration.k8s.io/v1 kind=ValidatingAdmissionPolicy;;
+    validatingadmissionpolicybinding/cmapi-issuer-declared-only) api=admissionregistration.k8s.io/v1 kind=ValidatingAdmissionPolicyBinding;;
+    namespace/cmapi-imports|namespace/cmapi-system) kind=Namespace;;
+    *) return 1;;
+  esac
+  case " ${STUB_FOREIGN:-} " in *" $1/$2 "*) labels='{}';; esac
+  uid=uid-$1-$2
+  case " ${STUB_REPLACED:-} " in *" $1/$2 "*) [ ! -e "$ARGV_LOG.read-$1-$2" ] || { uid=$uid-again; version=$((version + 100)); };; esac
+  printf '{"apiVersion":"%s","kind":"%s","metadata":{"name":"%s",%s"uid":"%s","resourceVersion":"%s","labels":%s,"annotations":%s}%s}\n' \
+    "$api" "$kind" "$2" "${ns:+\"namespace\":\"$ns\",}" "$uid" "$version" "$labels" "$annotations" \
+    "$([ "$kind" != Secret ] || printf ',"data":{"token":"%s"}' "$(printf '%s' "$OLD_TOKEN" | base64)")" >"$ARGV_LOG.obj"
+}
+# written <document>: an import's write as the API takes it: a 409 when its resourceVersion is not the stored one, or for a create over
+# one there. The document goes by stdin, never an argument.
+written() {
+  local name sent stored=
+  name=$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["name"])')
+  sent=$(printf '%s' "$1" | python3 -c 'import json,sys; print(json.load(sys.stdin)["metadata"].get("resourceVersion", ""))')
+  ! hub secret "$name" || stored=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["metadata"]["resourceVersion"])' "$ARGV_LOG.obj")
+  [ "$sent" = "$stored" ] || { echo "Error from server (Conflict): the object has been modified" >&2; return 1; }
+}
+# The base64 of each token a stub handed out (in $ARGV_LOG.tokens) in a client's environment fails the call: a rendered import exported.
+env_leak() { local t; while IFS= read -r t; do [ -z "$t" ] || ! env | grep -qF "$(printf '%s' "$t" | base64 | tr -d '\n')" || { echo "a credential in the environment of oc" >&2; return 0; }; done <"$ARGV_LOG.tokens"; return 1; }
 case "$s" in
+  "whoami --show-server") echo "${STUB_SERVER:-https://api.crc.testing:6443}"; exit 0;;
+  "get secret cmapi-cluster-crc -n cmapi-imports "*|"get secret cmapi-issuer-crc -n cmapi-imports "*|"get clusterrole cmapi-issuer "*|"get validatingadmissionpolicy cmapi-issuer-declared-only "*|"get validatingadmissionpolicybinding cmapi-issuer-declared-only "*|"get namespace cmapi-imports "*|"get namespace cmapi-system "*)
+    # STUB_VERBOSE: an oc at -v=9, whose client logs each response body on stderr (client-go rest/request.go): a Secret's holds its token.
+    [ "$2" != secret ] || [ -z "${STUB_VERBOSE:-}" ] || echo "I1208 request.go] Response Body: {\"data\":{\"token\":\"$OLD_TOKEN\"}}" >&2
+    if ! hub "$2" "$3"; then case "$s" in *--ignore-not-found*) exit 0;; esac; echo "Error from server (NotFound): $2 \"$3\" not found" >&2; exit 1; fi
+    : >"$ARGV_LOG.read-$2-$3"; render "$ARGV_LOG.obj" "${*: -1}"; exit;;
+  "get secrets -n cmapi-imports -l cmapi.net/secret-type -o name")
+    for n in cmapi-cluster-crc cmapi-issuer-crc; do ! hub secret "$n" || echo "secret/$n"; done; [ -z "${STUB_OTHER_IMPORTS:-}" ] || printf '%s\n' $STUB_OTHER_IMPORTS; exit 0;;
+  # A delete with DeleteOptions preconditions: 409 unless the uid and the version are the stored ones.
+  "delete --raw "*" -f -")
+    body=$(cat); path=$3; name=${path##*/}
+    case "$path" in
+      /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/*) kind=validatingadmissionpolicy;;
+      /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/*) kind=validatingadmissionpolicybinding;;
+      /apis/rbac.authorization.k8s.io/v1/clusterroles/*) kind=clusterrole;;
+      /api/v1/namespaces/*/secrets/*) kind=secret;;
+      /api/v1/namespaces/*) kind=namespace;;
+      *) echo "stub oc: unhandled raw delete $path" >&2; exit 3;;
+    esac
+    hub "$kind" "$name" || { echo "Error from server (NotFound)" >&2; exit 1; }
+    python3 -c 'import json,sys
+want = json.loads(sys.argv[1])["preconditions"]; got = json.load(open(sys.argv[2]))["metadata"]
+sys.exit(want != {"uid": got["uid"], "resourceVersion": got["resourceVersion"]})' "$body" "$ARGV_LOG.obj" ||
+      { echo "Error from server (Conflict): Operation cannot be fulfilled: Precondition failed" >&2; exit 1; }
+    : >"$ARGV_LOG.gone-$kind-$name"; printf 'oc-deleted %s/%s\n' "$kind" "$name" >>"$ARGV_LOG"; exit 0;;
+  "wait --for=delete "*" --timeout=300s") exit 0;;
   "get secret keycloak-tls -n keycloak -o jsonpath={.data.ca\.crt}") base64 <"$STUB_CA"; exit 0;;
   "get cm default-ingress-cert"*) cat "$STUB_INGRESS"; exit 0;;
   # crc-image.sh (#545): the pull secret's type, GHCR's answer through the cluster's importer, the import, and the image stream tag. Each answer
@@ -52,25 +120,25 @@ case "$s" in
     case "$s" in *--ignore-not-found*) exit 0;; esac; echo "Error from server (NotFound): imagestreamtags.image.openshift.io \"${3%% *}\" not found" >&2; exit 1;;
   "get route thanos-querier"*) printf 'thanos.stub'; exit 0;;
   "whoami -t") printf '%s\n' "$TOKEN"; exit 0;;
-  "get secret cmapi-cluster-crc -n cmapi-imports --ignore-not-found -o jsonpath={.metadata.resourceVersion}") echo 1; exit 0;;
   "get configmap kube-root-ca.crt"*) cat "$STUB_CA"; exit 0;;
   "create token cmapi-reader -n cmapi-system --duration=168h"|"create token cmapi-reader -n cmapi-system --duration=1h")
     life=604800; [ "${*: -1}" = "--duration=1h" ] && life=3600
     [ -z "${STUB_NO_TOKEN:-}" ] || exit 1
     issued=$(date +%s)
     payload=$(printf '{"sub":"system:serviceaccount:cmapi-system:cmapi-reader","iat":%s,"exp":%s}' "$issued" "$((issued + life))" | base64 | tr -d '=\n' | tr '+/' '-_')
-    printf 'stub.%s.%s\n' "$payload" "$TOKEN"; exit 0;;
-  "apply --server-side --field-manager=crc-reader-import.sh --force-conflicts -f -") cat >"$ARGV_LOG.applied"; exit 0;;
+    printf 'stub.%s.%s\n' "$payload" "$TOKEN" | tee -a "$ARGV_LOG.tokens"; exit 0;;
+  "apply --server-side --field-manager=crc-reader-import.sh --force-conflicts -f -"|"create --field-manager=crc-reader-import.sh -f -")
+    ! env_leak || exit 9; doc=$(cat); written "$doc" || exit 1; printf '%s\n' "$doc" >"$ARGV_LOG.applied"; exit 0;;
   # The token issuer's import (#895): none yet unless STUB_ISSUER_VERSION, so the first is created. STUB_ISSUER_SUBJECT: the cluster
   # hands back another ServiceAccount's token, the reader's for one.
-  "get secret cmapi-issuer-crc -n cmapi-imports --ignore-not-found -o jsonpath={.metadata.resourceVersion}") printf '%s' "${STUB_ISSUER_VERSION:-}"; exit 0;;
   "create token cmapi-issuer -n cmapi-system --duration=168h"|"create token cmapi-issuer -n cmapi-system --duration=1h")
     life=604800; [ "${*: -1}" = "--duration=1h" ] && life=3600
     [ -z "${STUB_NO_ISSUER_TOKEN:-}" ] || { echo 'error: serviceaccounts "cmapi-issuer" not found' >&2; exit 1; }
     issued=$(date +%s)
     payload=$(printf '{"sub":"%s","iat":%s,"exp":%s}' "${STUB_ISSUER_SUBJECT:-system:serviceaccount:cmapi-system:cmapi-issuer}" "$issued" "$((issued + life))" | base64 | tr -d '=\n' | tr '+/' '-_')
-    printf 'stub.%s.%s\n' "$payload" "$TOKEN"; exit 0;;
-  "apply --server-side --field-manager=crc-issuer-import.sh --force-conflicts -f -"|"create --field-manager=crc-issuer-import.sh -f -") cat >"$ARGV_LOG.issuer"; exit 0;;
+    printf 'stub.%s.%s\n' "$payload" "$TOKEN" | tee -a "$ARGV_LOG.tokens"; exit 0;;
+  "apply --server-side --field-manager=crc-issuer-import.sh --force-conflicts -f -"|"create --field-manager=crc-issuer-import.sh -f -")
+    ! env_leak || exit 9; doc=$(cat); written "$doc" || exit 1; printf '%s\n' "$doc" >"$ARGV_LOG.issuer"; exit 0;;
   "get pod postgres-0 -n keycloak -o json") cat <<'J'
 {"spec":{"containers":[{"name":"postgres","image":"registry.redhat.io/rhel9/postgresql-16:latest","resources":{"limits":{"memory":"512Mi"}},"env":[{"name":"POSTGRESQL_USER","valueFrom":{"secretKeyRef":{"name":"keycloak-db","key":"user"}}},{"name":"POSTGRESQL_PASSWORD","value":"literal-value-never-to-be-seen"}]}]}}
 J
@@ -281,8 +349,12 @@ export CMAPI_OIDC_LOGIN=$W/bin/oidc-login-stub
 chmod +x "$W/bin/"*; export PATH="$W/bin:$PATH"
 cd "$W/repo" || exit 1; git init -q .; git -c user.email=t@t -c user.name=t commit -q --allow-empty -m t; export REPO=$W/repo; mkdir -p cmapi; printf 'version = "0.2.0"\n' >cmapi/pyproject.toml
 D=$W/repo/deploy; TRUST=$D/manifests/environments/crc/30-trust.yaml
-no_secret() { if grep -qF -f <(printf '%s\n' "$TOKEN" "$SECRETVAL"; printf '%s' "$TOKEN" | base64) "$ARGV_LOG" "$1"; then bad "$2: a credential reached an argument or the output"; else ok "$2: no credential on an argument or in the output"; fi; }
-run() { : >"$ARGV_LOG"; "$@" >"$W/out" 2>&1; echo $?; }
+# Each credential in every form a script could print it in: as it is, its base64 (an import's data holds each token so) and, for the
+# tokens the stubs handed out, whole: the base64 of a whole token does not contain the base64 of its last part (#895's review).
+leaks() { printf '%s\n' "$TOKEN" "$SECRETVAL" "$OLD_TOKEN" "$(printf '%s' "$TOKEN" | base64)" "$(printf '%s' "$OLD_TOKEN" | base64)"
+  local t; while IFS= read -r t; do [ -z "$t" ] || printf '%s\n' "$t" "$(printf '%s' "$t" | base64 | tr -d '\n')"; done <"$ARGV_LOG.tokens"; }
+no_secret() { if grep -qF -f <(leaks) "$ARGV_LOG" "$1"; then bad "$2: a credential reached an argument or the output"; else ok "$2: no credential on an argument or in the output"; fi; }
+run() { : >"$ARGV_LOG"; rm -f "$ARGV_LOG".gone-* "$ARGV_LOG".read-*; "$@" >"$W/out" 2>&1; echo $?; }
 
 # crc-trust.sh
 # The file in Git is what --write produces: its own bundle read back through a stub oc gives the same bytes, so --check and a later rotation mean the same file.
@@ -420,6 +492,27 @@ want "issuer import: a refused TokenRequest stops" 1 "$(STUB_NO_ISSUER_TOKEN=1 i
 want "issuer import: the reader's token in its place stops" 1 "$(STUB_ISSUER_SUBJECT=system:serviceaccount:cmapi-system:cmapi-reader irun_issuer)"; no_secret "$W/out" "the reader's token as the issuer's"
 [ -s "$ARGV_LOG.issuer" ] && bad "and the reader's token was imported as the issuer's" || ok "and nothing is written"
 want "issuer import: an argument is refused" 2 "$(irun_issuer --force)"; [ -s "$ARGV_LOG" ] && bad "it called oc first: $(head -2 "$ARGV_LOG" | tr '\n' ' ')" || ok "and nothing is called"
+# #895's review. Finding 1: an oc at -v=9 logs each response body, and an existing import's holds its token: no read reaches the output.
+want "issuer import read by a verbose oc" 0 "$(STUB_VERBOSE=1 STUB_ISSUER_VERSION=4 irun_issuer)"; no_secret "$W/out" "issuer import, a verbose oc"
+want "reader import read by a verbose oc" 0 "$(STUB_VERBOSE=1 run "$D/crc-reader-import.sh")"; no_secret "$W/out" "reader import, a verbose oc"
+# Finding 4: a Secret at an import's name that import-secret.py did not write is another writer's: no token is made, nothing written.
+for case in STUB_ISSUER_MANAGER=someone-else STUB_ISSUER_ID=OTHER; do
+  want "issuer import: a Secret that is not an import ($case) stops" 1 "$(export "${case?}"; STUB_ISSUER_VERSION=4 irun_issuer)"
+  [ ! -s "$ARGV_LOG.issuer" ] && ! grep -q 'create token' "$ARGV_LOG" && ok "$case: no token made, nothing written" || bad "$case: $(grep -E 'create token|^oc (apply|create)' "$ARGV_LOG" | tr '\n' ' ')"
+done
+rm -f "$ARGV_LOG.applied"; want "reader import: a Secret that is not an import stops" 1 "$(STUB_READER_MANAGER='' run "$D/crc-reader-import.sh")"
+[ ! -s "$ARGV_LOG.applied" ] && ! grep -q 'create token' "$ARGV_LOG" && ok "another writer's reader Secret: no token made, nothing written" || bad "another writer's reader Secret was written over"
+want "issuer import: one replaced after it was read is not written over" 1 "$(STUB_REPLACED=secret/cmapi-issuer-crc STUB_ISSUER_VERSION=4 irun_issuer)"
+# Finding 7: under bash -x and -a, with the document's name exported by the caller, nothing of a token reaches the output or a child's
+# environment (the stub fails on a base64 token in it). Each guard must be able to fail: a copy without it has to be caught.
+for script in crc-issuer-import.sh crc-reader-import.sh; do
+  want "$script under bash -ax, the document's name exported" 0 "$(import_document=old run bash -ax "$D/$script")"; no_secret "$W/out" "$script, bash -ax"
+  for guard in 'set +ax' 'unset import_document'; do
+    grep -vxF "$guard" "$D/$script" >"$D/guard-$script"
+    rc=$(import_document=old run bash -ax "$D/guard-$script")
+    if [ "$rc" != 0 ] || grep -qF -f <(leaks) "$ARGV_LOG" "$W/out"; then ok "$script without '$guard': a token is seen (rc $rc)"; else bad "$script without '$guard': no leak was seen, the check cannot fail"; fi
+  done
+done
 
 # crc-backup.sh
 B=$W/backup; export CMAPI_BACKUP_DIR=$B
@@ -619,11 +712,15 @@ want "rollback needs --yes" 2 "$(run "$D/crc-rollback.sh")"; [ ! -s "$ARGV_LOG" 
 : >"$ARGV_LOG.ldap-deleted"; want "rollback" 0 "$(run "$D/crc-rollback.sh" --yes)"
 check_deletes() { python3 - "$ARGV_LOG" <<'PY'
 import re,sys
-ok={"secret cmapi-ldap-test-users -n cmapi","keycloakrealmimport cmapi -n keycloak","job cmapi-realm-sync -n cmapi","cluster.postgresql.cnpg.io cmapi-db -n cmapi","pvc cmapi-db-1 -n cmapi","pv pv-1","namespace cmapi-np-probe","namespace cmapi-imports","namespace cmapi-system","clusterrolebinding cmapi-reader","clusterrole cmapi-reader","secret cmapi-realm-secrets -n keycloak",
+ok={"secret cmapi-ldap-test-users -n cmapi","keycloakrealmimport cmapi -n keycloak","job cmapi-realm-sync -n cmapi","cluster.postgresql.cnpg.io cmapi-db -n cmapi","pvc cmapi-db-1 -n cmapi","pv pv-1","namespace cmapi-np-probe","clusterrolebinding cmapi-reader","clusterrole cmapi-reader","secret cmapi-realm-secrets -n keycloak",
     "rolebinding cmapi-reader-metrics-api -n openshift-monitoring","rolebinding cmapi-reader-thanos-route -n openshift-monitoring","role cmapi-reader-thanos-route -n openshift-monitoring",
     "rolebinding cmapi-reader-grant-check -n openshift-monitoring","role cmapi-reader-grant-check -n openshift-monitoring",
     "clusterrolebinding cmapi-deliverer","clusterrole cmapi-deliverer","validatingadmissionpolicybinding cmapi-deliverer-managed-only","validatingadmissionpolicy cmapi-deliverer-managed-only",
-    "clusterrole cmapi-issuer","validatingadmissionpolicybinding cmapi-issuer-declared-only","validatingadmissionpolicy cmapi-issuer-declared-only"}
+    # #895's review: these five only with the uid and version read with their label, never by name alone.
+    "--raw /api/v1/namespaces/cmapi-imports -f -","--raw /api/v1/namespaces/cmapi-system -f -",
+    "--raw /apis/rbac.authorization.k8s.io/v1/clusterroles/cmapi-issuer -f -",
+    "--raw /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/cmapi-issuer-declared-only -f -",
+    "--raw /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/cmapi-issuer-declared-only -f -"}
 ok|={f"{k} {n} -n cmapi" for k,n in [("deployment","cmapi-api"),("deployment","cmapi-worker"),("deployment","cmapi-portal"),("pod","cmapi-np-target"),("service","cmapi-api"),("service","cmapi-api-pods"),("service","cmapi-worker"),("service","cmapi-portal"),("networkpolicy","cmapi-metrics"),("networkpolicy","cmapi-front-door"),("route.route.openshift.io","cmapi"),("route.route.openshift.io","cmapi-mockup"),("servicemonitor.monitoring.coreos.com","cmapi-api"),("servicemonitor.monitoring.coreos.com","cmapi-worker"),("prometheusrule.monitoring.coreos.com","cmapi"),("configmap","cmapi-env"),("configmap","cmapi-config"),("configmap","cmapi-trust"),("configmap","cmapi-trusted-ca"),("configmap","cmapi-portal-config"),("secret","cmapi-keys"),("secret","cmapi-keycloak"),("secret","cmapi-test-users"),("secret","cmapi-git"),("secret","cmapi-git-bot"),("secret","cmapi-git-bot-ssh"),("configmap","cmapi-git-bot-known-hosts"),("serviceaccount","cmapi-api"),("serviceaccount","cmapi-worker"),("serviceaccount","cmapi-jobs"),("imagestream.image.openshift.io","cmapi"),("imagestream.image.openshift.io","cmapi-portal")]}
 bad=[]
 for line in open(sys.argv[1]):
@@ -636,9 +733,9 @@ PY
 if out=$(check_deletes); then ok "rollback deletes only named objects from its list"; else bad "rollback deleted: $out"; fi
 # The token issuer's cluster-wide objects, which step 7 lays down (#895): the grant before the policy that narrows it. Its ServiceAccount,
 # Role and RoleBinding go with namespace cmapi-system, and its import with cmapi-imports.
-issuer_deletes=$(grep -E '^oc delete (clusterrole|validatingadmissionpolicybinding|validatingadmissionpolicy) cmapi-issuer' "$ARGV_LOG" | cut -d' ' -f3,4 | tr '\n' ',')
-[ "$issuer_deletes" = "clusterrole cmapi-issuer,validatingadmissionpolicybinding cmapi-issuer-declared-only,validatingadmissionpolicy cmapi-issuer-declared-only," ] \
-  && ok "rollback removes the issuer's ClusterRole, then its policy's binding and the policy" || bad "rollback's issuer deletes: $issuer_deletes"
+issuer_deletes=$(sed -n 's/^oc-deleted //p' "$ARGV_LOG" | tr '\n' ',')
+[ "$issuer_deletes" = "namespace/cmapi-imports,namespace/cmapi-system,clusterrole/cmapi-issuer,validatingadmissionpolicybinding/cmapi-issuer-declared-only,validatingadmissionpolicy/cmapi-issuer-declared-only," ] \
+  && ok "rollback removes the two namespaces, then the issuer's ClusterRole, its policy's binding and the policy, each as read" || bad "rollback's checked deletes: $issuer_deletes"
 # LDAP: only the 23 full names of what the run added, and no other.
 sed -n 's/^dn: //p' "$W/repo/examples/cmapi-sso/ldap/cmapi-groups.ldif" >"$W/ldap-want"; awk -F'\t' '!/^#/ && NF {print "cn=" $1 ",ou=People,dc=ephico2real,dc=com"}' "$W/repo/examples/cmapi-sso/ldap/test-identities.tsv" >>"$W/ldap-want"
 [ "$(LC_ALL=C sort "$ARGV_LOG.ldap-deleted")" = "$(LC_ALL=C sort "$W/ldap-want")" ] && [ "$(wc -l <"$W/ldap-want" | tr -d ' ')" = 23 ] && ok "rollback gives ldapdelete exactly the 10 new groups and 13 test users, by full dn" || bad "rollback's LDAP deletes: $(cat "$ARGV_LOG.ldap-deleted")"
@@ -647,6 +744,21 @@ if grep -qE 'delete .*(namespace cmapi( |$)|cmapi-ldap-bind|realm-secrets)' "$AR
 if grep -qF 'admin/realms' "$ARGV_LOG"; then bad "rollback touched the realm without being asked"; else ok "the realm stays unless asked"; fi
 : >"$ARGV_LOG"; [ "$(STUB_MANAGED_LEFT=namespace/team-a run "$D/crc-rollback.sh" --yes)" != 0 ] && ok "rollback stops while a namespace cmapi delivered is there" || bad "rollback went on with a delivered namespace there"
 if grep -q '^oc delete ' "$ARGV_LOG"; then bad "and it deleted before stopping"; else ok "and deleted nothing"; fi
+# #895's review, finding 6: the rollback deletes a namespace or one of the issuer's cluster-wide objects only as step 6 or 7 made it, on
+# CRC, and stops before any delete when one at those names is another writer's, or when cmapi-imports holds another cluster's import.
+for case in "STUB_SERVER=https://api.other.example:6443" "STUB_FOREIGN=clusterrole/cmapi-issuer" "STUB_FOREIGN=validatingadmissionpolicy/cmapi-issuer-declared-only" \
+            "STUB_FOREIGN=validatingadmissionpolicybinding/cmapi-issuer-declared-only" "STUB_FOREIGN=namespace/cmapi-imports" "STUB_FOREIGN=namespace/cmapi-system" \
+            "STUB_OTHER_IMPORTS=secret/cmapi-cluster-kind-cmapi-test" "STUB_READER_MANAGER=someone-else" "STUB_ISSUER_ID=OTHER"; do
+  rc=$(export "${case?}"; STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)
+  [ "$rc" != 0 ] && ! grep -qE '^oc (delete|exec -i -n ldap-testing.*ldapdelete)' "$ARGV_LOG" && ok "rollback, $case: stops before any delete" \
+    || bad "rollback, $case: rc $rc, $(grep -E '^oc delete' "$ARGV_LOG" | head -3 | tr '\n' ' ')"
+done
+rc=$(STUB_OTHER_IMPORTS=secret/cmapi-cluster-kind-cmapi-test run "$D/crc-rollback.sh" --yes); grep -qF "deploy/kind-import/down.sh" "$W/out" && grep -qF "secret/cmapi-cluster-kind-cmapi-test" "$W/out" \
+  && ok "and it names the other import and its teardown" || bad "the other import's message: $(tail -2 "$W/out" | tr '\n' ' ')"
+rc=$(STUB_REPLACED=clusterrole/cmapi-issuer run "$D/crc-rollback.sh" --yes)
+[ "$rc" != 0 ] && ! grep -qE '^oc-deleted (clusterrole|validatingadmissionpolicy)' "$ARGV_LOG" && ok "a ClusterRole replaced after the check is not deleted, nor the policy after it" \
+  || bad "a replaced ClusterRole: rc $rc, $(grep '^oc-deleted' "$ARGV_LOG" | tr '\n' ' ')"
+want "rollback with the issuer's import there too" 0 "$(STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"
 want "rollback: --delete-realm alone is refused" 2 "$(run "$D/crc-rollback.sh" --yes --delete-realm)"
 if grep -qE 'delete ' "$ARGV_LOG"; then bad "it deleted something first"; fi
 : >"$ARGV_LOG"; STUB_PV_WHO=inkcast/other/Bound "$D/crc-rollback.sh" --yes >"$W/out" 2>&1; if grep -q 'oc delete pv ' "$ARGV_LOG"; then bad "a PV another claim holds was deleted"; else ok "a PV that is not ours stays"; fi

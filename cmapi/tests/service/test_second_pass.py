@@ -440,6 +440,8 @@ case "$(basename "$0")" in
       "create token cmapi-reader -n cmapi-system --duration=168h") printf '%s\n' "$TEST_READER" ;;
       "create token cmapi-issuer -n cmapi-system --duration=168h") printf '%s\n' "$TEST_ISSUER" ;;
       *"--field-manager=crc-issuer-import.sh"*" -f -") cat > "$STATE/issuer.json" ;;
+      # The issuer's baseline, one document at a time (deploy/kind-import/apply-in-order.sh): each document's kind, in order.
+      "apply --server-side -f -") sed -n 's/^kind: //p' >> "$STATE/issuer-baseline" ;;
       "apply "*" -f -"|"create --field-manager=crc-reader-import.sh -f -") cat > "$STATE/import.json" ;;
       apply*) f="${@: -1}"; cp "$f" "$STATE/applied.$(basename "$f")" ;;
       exec*) cat "$STATE/commit" ;;
@@ -497,7 +499,10 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert data == {"apiUrl": "https://kubernetes.default.svc", "token": token, "caData": CA, "insecure": "false"}
     calls = (tmp_path / "log").read_text()
     assert "oc apply --server-side -f examples/baseline/cmapi-reader-rbac.yaml" in calls
-    assert "oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml" in calls      # the token issuer (#24)
+    # The token issuer (#24), one document at a time, so a refused policy or binding stops it before the ClusterRole (#895's review).
+    assert "oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml" not in calls
+    assert (state / "issuer-baseline").read_text().split() == ["ServiceAccount", "ValidatingAdmissionPolicy",
+                                                               "ValidatingAdmissionPolicyBinding", "ClusterRole", "Role", "RoleBinding"]
     # #724: the binding the earlier baseline shipped goes after its replacement is applied, and nothing else is deleted.
     deletes = [line for line in calls.splitlines() if line.startswith("oc delete")]
     assert deletes == ["oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"]
@@ -511,7 +516,7 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert issuer["metadata"]["labels"] == {"cmapi.net/secret-type": "token-issuer", "cmapi.net/cluster-id": cluster_id,
                                             "app.kubernetes.io/part-of": "cmapi"}
     assert {k: base64.b64decode(v).decode() for k, v in issuer["data"].items()} == {"token": issuer_token}
-    assert calls.index("oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml") \
+    assert calls.index("oc apply --server-side -f -") \
         < calls.index("oc create token cmapi-reader") < calls.index("oc create token cmapi-issuer") \
         < calls.index("oc create --field-manager=crc-issuer-import.sh -f -")
     assert issuer_token not in calls + r.stdout + r.stderr

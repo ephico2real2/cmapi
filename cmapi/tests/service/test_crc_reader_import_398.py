@@ -36,8 +36,12 @@ with open("calls", "a") as log:
     print(json.dumps(args), file=log)
 version = Path("version")
 if args[:3] == ["get", "secret", "cmapi-cluster-crc"]:
-    assert args[3:] == ["-n", "cmapi-imports", "--ignore-not-found", "-o", "jsonpath={.metadata.resourceVersion}"]
-    print(version.read_text() if version.exists() else os.environ.get("INITIAL_VERSION", "1"))
+    # One read of the version and the ownership (deploy/kind-import/write-import.sh, import_snapshot; #895's review).
+    assert args[3:6] == ["-n", "cmapi-imports", "--ignore-not-found"] and args[6] == "-o", args
+    assert args[7].startswith("jsonpath={.metadata.uid}|{.metadata.resourceVersion}|"), args
+    current = version.read_text() if version.exists() else os.environ.get("INITIAL_VERSION", "1")
+    if current:
+        print(f"uid-1|{current}|CRC|cluster|cmapi|{os.environ.get('MANAGED_BY', 'cluster-baseline')}", end="")
 elif args[:2] == ["create", "token"]:
     if os.environ.get("WORKER_WINS"):
         version.write_text("2")
@@ -225,6 +229,16 @@ def test_manual_import_cannot_overwrite_a_concurrent_winner(tmp_path, monkeypatc
     with pytest.raises(subprocess.CalledProcessError):
         import_crc(tmp_path, int(time.time()))
     assert json.loads((tmp_path / "applied").read_text()) == {"winner": "concurrent"}
+
+
+def test_a_secret_another_writer_made_is_left_and_no_token_is_made(tmp_path, monkeypatch):
+    """#895's review, finding 4: a Secret at the import's name without import-secret.py's annotation is not the baseline's."""
+    monkeypatch.setenv("MANAGED_BY", "someone-else")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        import_crc(tmp_path, int(time.time()))
+    assert "not as this baseline writes it" in failed.value.stderr
+    calls = [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
+    assert REQUEST not in calls and not (tmp_path / "applied").exists(), calls
 
 
 def test_first_import_creates_with_the_bootstrap_manager(tmp_path, monkeypatch):
