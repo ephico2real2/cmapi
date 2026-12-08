@@ -123,7 +123,7 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
 | 6 (`examples/baseline/cmapi-reader-rbac.yaml:39-41`) | `quota.openshift.io`: `clusterresourcequotas` | get, list, watch | No code reads it today |
 | 7 (`examples/baseline/cmapi-reader-rbac.yaml:42-44`) | `redhatcop.redhat.io`: `groupsyncs`, `namespaceconfigs`, `groupconfigs` | get, list | No code reads it today |
 | 8 (`examples/baseline/cmapi-reader-rbac.yaml:45-48`) | `config.openshift.io`: `oauths`, `resourceNames: [cluster]` | get | No code reads it today |
-| 9 (`examples/baseline/cmapi-reader-rbac.yaml:49-51`) | `argoproj.io`: `applications` | get, list, watch | The sync poll reads the root Application: `ArgoCdSignal.status` (`cmapi/src/cmapi/core/sync.py:268`), called from `cmapi/src/cmapi/jobs/watch_sync.py:224`; and cluster-onboard's preflight reads it once (`cmapi/src/cmapi/ops/__init__.py:410`, #763) |
+| 9 (`examples/baseline/cmapi-reader-rbac.yaml:49-51`) | `argoproj.io`: `applications` | get, list, watch | The sync poll reads the root Application: `ArgoCdSignal.status` (`cmapi/src/cmapi/core/sync.py:268`), called from `cmapi/src/cmapi/jobs/watch_sync.py:224`; and cluster-onboard's preflight reads it once (`cmapi/src/cmapi/ops/__init__.py:401`, #763) |
 | 10 (`examples/baseline/cmapi-reader-rbac.yaml:52-54`) | `wgpolicyk8s.io`: `policyreports`, `clusterpolicyreports` | get, list, watch | The Policies tab's `ReportCache` watches both (`cmapi/src/cmapi/core/clients/policyreports.py:37`) |
 | 11 (`examples/baseline/cmapi-reader-rbac.yaml:55-57`) | `policies.kyverno.io`: `validatingpolicies`, `mutatingpolicies`, `generatingpolicies`, `deletingpolicies`, `imagevalidatingpolicies` | get, list, watch | Only `validatingpolicies` is read (`cmapi/src/cmapi/core/clients/policyreports.py:38`); the other four are not |
 | 12 (`examples/baseline/cmapi-reader-rbac.yaml:58-60`) | `kyverno.io`: `clusterpolicies`, `policies` | get, list | No code reads it today |
@@ -193,7 +193,7 @@ The outcomes:
 |---|---|---|---|
 | A grant is missing | `usage: missing grant in openshift-monitoring: <grant and its baseline objects>` (`cmapi/src/cmapi/core/registry.py:797-798`) | stays `connected`; its usage is unavailable; Thanos is not queried | "Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until then its usage is unavailable." (`:87-88`, `:161`) |
 | The review itself is refused (403) | `usage: the reader's grants could not be checked: missing grant in openshift-monitoring: create localsubjectaccessreviews (Role and RoleBinding cmapi-reader-grant-check)` (`:799-801`) | the same | the same: a grant that cannot be checked is not taken as held |
-| The review is inconclusive: an error, or an `evaluationError` with no allow | `usage: the reader's grants could not be checked: ...` (`:795-796`, `:800-803`) | the same | "Check the cluster's API server and its authorizers; the next import check, or :probe, asks again." (`:158-160`); the next check retries, and a `:probe` rechecks (`cmapi/src/cmapi/core/registry.py:940-946`) |
+| The review is inconclusive: an error, or an `evaluationError` with no allow | `usage: the reader's grants could not be checked: ...` (`:795-796`, `:800-803`) | the same | "Check the cluster's API server and its authorizers; the next import check, or :probe, asks again." (`:158-160`); the next check retries, and a `:probe` rechecks (`cmapi/src/cmapi/core/registry.py:941-947`) |
 | No monitoring (kind) | `usage: the cluster serves no monitoring.coreos.com/v1, so it has no OpenShift monitoring` (`:86`, `:786-787`) | the same | "No grant can fix this: the cluster has no OpenShift monitoring, so its usage stays unavailable." (`:156-157`) |
 
 The registry publishes a cluster's new client and the findings of its own check together, under its lock, so no query uses
@@ -219,7 +219,7 @@ they are kept. While any finding stands, `ThanosQuerier.query` refuses before it
 - **cluster-onboard's preflight** (#763) makes one instant query through the same `ThanosQuerier`: Prometheus's gauge
   `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in `openshift-monitoring`
   (`cmapi/src/cmapi/capacity/retention.py:29`). The shortest replica counts, 0 is no time limit, and under 15 days, or no
-  answer, fails the step with that finding (`:32-46`, `cmapi/src/cmapi/ops/__init__.py:358-384`). The matchers keep out
+  answer, fails the step with that finding (`:32-46`, `cmapi/src/cmapi/ops/__init__.py:349-375`). The matchers keep out
   the user-workload Prometheus and the Thanos Ruler, which CRC reported at 86400 seconds beside the platform's 1296000
   (`docs/reviews/2026-12-01-issue-763/README.md`, D1).
 - **A namespace create never queries Thanos.** Only a quota change on an existing namespace reads usage
