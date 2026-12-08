@@ -185,14 +185,15 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   (`cmapi/<old>/<request>`) is not renamed here. Then move the ID in the three tables whose rows act on it, in one
   transaction: the requests, their capacity holds (released ones too, as a `:retry` holds a released hold's cluster again,
   `ReservationRepo.reacquire`; a hold left on the old ID is counted on no cluster), and the expiry notices (the expiry
-  check would otherwise send them again). One row of `cluster_id_repair` for each ID:
+  check would otherwise send them again). One row of `cluster_id_repair` for each ID. Its check is the form of `0020`
+  (#1030), which also refuses an ID that ends in `_`, so a new ID passes both migrations:
 
   ```sql
   BEGIN;
   LOCK TABLE change_requests, capacity_reservations, expiration_notices IN SHARE ROW EXCLUSIVE MODE;
   CREATE TEMP TABLE cluster_id_repair (
       old_id varchar(63) PRIMARY KEY,
-      new_id varchar(63) NOT NULL CHECK ((new_id COLLATE "C") ~ '^[A-Z][A-Z0-9_]{1,62}$')
+      new_id varchar(63) NOT NULL CHECK ((new_id COLLATE "C") ~ '^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$')
   ) ON COMMIT DROP;
   INSERT INTO cluster_id_repair VALUES ('ocp-gf1', 'OCP_GF1');
   UPDATE capacity_reservations AS h SET cluster_id = m.new_id FROM cluster_id_repair AS m WHERE h.cluster_id = m.old_id;
@@ -210,6 +211,32 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   serving while the new pods wait in their migrate container, which the kubelet restarts while the new pods are wanted.
   After an atomic Helm rollback (`deploy/release-crc.sh` upgrades with `--atomic` and a 10-minute timeout), correct the data
   and rerun the upgrade. **Back to 0018:** `cmapi-migrate 0018 --downgrade` drops the check.
+
+- **`0020` (#1030), a stored request's cluster ID ends with a letter or a digit.** It replaces 0019's `ck_cr_cluster_id`
+  with `^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$`, still 2 to 63 characters. 0019's pattern took an ID that ends in `_`, such as
+  `QA_`, which no Kubernetes label value can be: a label value, "unless empty, must begin and end with an alphanumeric
+  character" ([Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/), fetched
+  2026-12-08), and cmapi stamps the cluster ID as the label `cmapi.net/cluster-id` on every object it writes. In one
+  transaction it locks `change_requests` (ACCESS EXCLUSIVE), first, and refuses, changing nothing, while a row's ID ends
+  in `_`: the message names each such ID with its count. Such a request was recorded before #1030, when clusters.yaml took
+  such an ID. Rename the cluster to an ID of the new form where it is named, as for 0019, then move its requests, capacity
+  holds and expiry notices with 0019's repair above, and rerun the upgrade. Rename such a cluster before the upgrade even
+  when no request holds it: the new release stops at its start while clusters.yaml names it (`docs/18-configuration.md`,
+  "`clusters.yaml` and `capacity.yaml`").
+
+  `cmapi-migrate` applies every revision of a run in one transaction (`core/db/migrations/env.py`), so a refusal leaves the
+  schema at the revision the run started from: a run from `0019` stays at `0019`, with 0019's check; a run from `0018` or
+  earlier stays there, without it. From `0018` or earlier, 0019 runs first and names only the IDs of another form; an ID
+  that ends in `_` passes 0019, so 0020 names it only on the next run. This query lists, before the upgrade, every ID that
+  either migration refuses:
+
+  ```sql
+  SELECT cluster_id, count(*) FROM change_requests
+  WHERE NOT ((cluster_id COLLATE "C") ~ '^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$') GROUP BY cluster_id ORDER BY cluster_id;
+  ```
+
+  The rolling update and an atomic Helm rollback behave as they do for 0019. **Back to 0019:**
+  `cmapi-migrate 0019 --downgrade` puts 0019's check back, which every row of 0020's form satisfies.
 
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.

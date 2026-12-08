@@ -26,9 +26,10 @@ Each step, and the source it rests on:
   kubernetes.io, "Secrets", read 2026-12-02; not through a subPath mount, which the manifests do not use), so a token is read at
   each delivery and rotates with no restart. A Secret's keys "must consist of alphanumeric characters, `-`, `_` or `.`" (the
   same page), which every cluster ID is. Only a key that is a cluster ID (is_cluster_id, core/models.py, #891) identifies a
-  cluster. A key that the release before #891 read as one (LEGACY_KEY, such as `ocp-gf1`) is read too, but only so that a
-  token it shares with a cluster's key is refused as ambiguous, as it was: a key renamed by adding the new one first never
-  makes a stale copy of the token speak for the new name. The volume's own `..data` entries and any path are never read.
+  cluster. A key that an earlier release read as one (LEGACY_KEY: `ocp-gf1` before #891, `QA_` from #891 until #1030) is
+  read too, but only so that a token it shares with a cluster's key is refused as ambiguous, as it was: a key renamed by
+  adding the new one first never makes a stale copy of the token speak for the new name. The volume's own `..data` entries
+  and any path are never read.
 - The delivery's identity. Argo CD sends no delivery ID, and its retries resend the same request: "The webhook service will
   automatically retry the request if it fails due to network errors" (the Webhook page). The template's body names the sync
   (the Application, its revision, the operation's phase and its finishedAt), so the SHA-256 of the body identifies a delivery,
@@ -67,9 +68,10 @@ TOKEN_MAX_BYTES = 4096              # a token file larger than this is not a tok
 WAITING = {S.MERGED.value: "watch_sync", S.AWAITING_PRUNE.value: "prune"}
 
 Outcome = Literal["queued", "duplicate", "ignored"]
-# The key names that the release before #891 read as cluster IDs (valid_cluster_id of core/operations.py, removed by #891): a
-# Kubernetes label value of 1 to 63 characters. Read only to count a shared token as ambiguous; never an identity.
-LEGACY_KEY = re.compile(r"[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?")
+# The key names that an earlier release read as cluster IDs: before #891, a Kubernetes label value of 1 to 63 characters
+# (valid_cluster_id of core/operations.py, removed by #891); from #891 to #1030, also an ID of #891's pattern that ends in `_`.
+# Read only to count a shared token as ambiguous; never an identity.
+LEGACY_KEY = re.compile(r"[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?|[A-Z][A-Z0-9_]{0,61}_")
 
 
 class Unauthorized(Exception):

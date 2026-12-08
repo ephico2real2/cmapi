@@ -1,6 +1,6 @@
 """#891: a cluster ID is checked where it enters cmapi, so no answer about a cluster is a 500 because of its ID.
 
-Every answer about one cluster inherits ClusterScoped, whose cluster_id is ^[A-Z][A-Z0-9_]{1,62}$ (core/models.py; docs/05,
+Every answer about one cluster inherits ClusterScoped, whose cluster_id is CLUSTER_ID_PATTERN (core/models.py; docs/05,
 "Cluster ID on every object": "It stays valid as an env-var prefix and as a Kubernetes label value; hyphens are rejected").
 Before the fix no entry point checked that pattern. An import Secret's label cmapi.net/cluster-id was taken as any text that is
 not empty (ClusterRegistry._refresh), and so was a clusters.yaml ID (_entries). A label value may hold lower case, '-' and '.'
@@ -45,8 +45,8 @@ NS = {"namespace": "payments-dev", "tier": "small", "labels": {"cmapi.net/team":
 # Label values that the API server takes and that are no cluster ID: lower case, a hyphen, and a dot.
 REFUSED = ("ocp-gf1", "OCP-GF1", "OCP.GF1")
 # What the refusal says of the form, in the import's finding and in clusters.yaml's ConfigError.
-FORM = ("a cluster ID is an upper-case letter, then 1 to 62 upper-case letters, digits or underscores (^[A-Z][A-Z0-9_]{1,62}$), "
-        "such as OCP_GF1")
+FORM = ("a cluster ID is 2 to 63 upper-case letters, digits or underscores, starting with a letter and ending with a letter or "
+        "digit (^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$), such as OCP_GF1")
 
 
 def import_secret(cid: str, name: str | None = None) -> dict:
@@ -57,8 +57,9 @@ def import_secret(cid: str, name: str | None = None) -> dict:
 
 
 EDGES = [
-    "OCP_GF1", "CRC", "KIND_CMAPI_TEST", "A1", "A" + "B" * 62,               # the form, up to 63 characters
+    "OCP_GF1", "CRC", "KIND_CMAPI_TEST", "A1", "AB", "A__B", "A" + "B" * 62, "A" + "_" * 61 + "B",   # the form, 2 to 63
     "A", "A" + "B" * 63, "", "ocp-gf1", "OCP-GF1", "ocp_gf1", "OCP.GF1", "1OCP", "_OCP", "OCP GF1",
+    "OCP_", "A_", "A" + "B" * 61 + "_",          # #1030: no label value ends in `_`
     "OCP_GF1\n",            # Python's $ matches before a final newline; the registry's check must not
     "ÖCP",             # a letter that is not ASCII
     "OCP١",            # ARABIC-INDIC DIGIT ONE, a Unicode digit
@@ -245,7 +246,7 @@ def test_0019_refuses_while_a_stored_request_holds_another_form_and_then_holds_e
     with psycopg.connect(empty_schema, autocommit=True) as c:
         for rid, cid in (("req-a", "ocp-gf1"), ("req-b", "ocp-gf1"), ("req-c", "CRC")):
             c.execute(ROW, (rid, cid, f"{rid}-dev"))
-        code, out = run("head")
+        code, out = run("0019")
         assert code != 0 and "0019 refused, nothing changed" in out and "'ocp-gf1' (2)" in out, out[-1500:]
         assert "'CRC'" not in out
         assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0018",) and check_count(c) == 0
@@ -253,7 +254,7 @@ def test_0019_refuses_while_a_stored_request_holds_another_form_and_then_holds_e
             ("req-a", "ocp-gf1"), ("req-b", "ocp-gf1"), ("req-c", "CRC")]
 
         c.execute("UPDATE change_requests SET cluster_id = 'OCP_GF1' WHERE cluster_id = 'ocp-gf1'")
-        code, out = run("head")
+        code, out = run("0019")
         assert code == 0, out[-1500:]
         assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0019",) and check_count(c) == 1
         with pytest.raises(psycopg.errors.CheckViolation):

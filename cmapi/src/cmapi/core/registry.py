@@ -66,8 +66,8 @@ ISSUER_SECRET_TYPE = "token-issuer"
 # The start of the finding of an import whose label is no cluster ID (#891), and the form that both it and clusters.yaml's
 # refusal name.
 NOT_A_CLUSTER_ID = f"label {CLUSTER_ID_LABEL} "
-CLUSTER_ID_FORM = (f"a cluster ID is an upper-case letter, then 1 to 62 upper-case letters, digits or underscores "
-                   f"({CLUSTER_ID_PATTERN}), such as OCP_GF1")
+CLUSTER_ID_FORM = (f"a cluster ID is 2 to 63 upper-case letters, digits or underscores, starting with a letter and ending with "
+                   f"a letter or digit ({CLUSTER_ID_PATTERN}), such as OCP_GF1")
 # The reader's reads of the cluster's Thanos Querier for usage.source thanos (#724), each with the grant of the baseline that gives
 # it (examples/baseline/cmapi-reader-rbac.yaml). The Route: capacity/thanos.py's ROUTE_PATH, when clusters.yaml has no thanosUrl.
 # The query: the Querier's kube-rbac-proxy allows get on prometheuses/api "k8s" in openshift-monitoring
@@ -162,7 +162,7 @@ class ClusterState:
         if self.status == "invalid-secret":
             if finding.startswith(NOT_A_CLUSTER_ID):         # first: a label may hold "token", "caData" or "apiUrl"
                 return (f"Set the import Secret's label {CLUSTER_ID_LABEL} to the cluster's ID as clusters.yaml names it, "
-                        f"such as OCP_GF1: upper case, with underscores, never hyphens.")
+                        f"such as OCP_GF1: upper case, with underscores, never hyphens, and ending with a letter or digit.")
             if finding.startswith("duplicate cluster ID"):
                 return "Keep exactly one import Secret labelled with this cluster ID."
             if "token" in finding:
@@ -913,8 +913,9 @@ class ClusterRegistry:
     def _check_import(self, st: ClusterState, items: list[dict[str, Any]]) -> None:
         if not is_cluster_id(st.cluster_id):
             # A label value may hold lower case, '-' and '.', which no cluster ID does: every answer about the cluster would fail
-            # ClusterScoped as a 500 (#891). Refused before any client is made, so its token is never sent. One Secret is named
-            # in secretName; several claiming the label are named by none, as for a duplicate cluster ID.
+            # ClusterScoped as a 500 (#891). A directory import's label, which no API server checked, may also end in '_' (#1030).
+            # Refused before any client is made, so its token is never sent. One Secret is named in secretName; several claiming
+            # the label are named by none, as for a duplicate cluster ID.
             self._set(st, "invalid-secret", [f"{NOT_A_CLUSTER_ID}{st.cluster_id!r} is no cluster ID: {CLUSTER_ID_FORM}"], None,
                       items[0] if len(items) == 1 else {})
             return

@@ -12,6 +12,10 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "cmapi/src"))
 from cmapi.core.cluster_tokens import MIN_WINDOW, ReaderGrant, TokenPolicy
 
+# CLUSTER_ID_PATTERN of cmapi/src/cmapi/core/models.py, which needs pydantic, so this script keeps a copy that
+# tests/service/test_cluster_id_1030.py holds equal to it: 2 to 63 characters, ending with a letter or digit (#1030).
+CLUSTER_ID_PATTERN = r"^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$"
+
 
 # Copied from ReaderGrant.renewal_time in cmapi/src/cmapi/core/cluster_tokens.py (source of truth); the case table tests both.
 def renewal_time(grant: ReaderGrant, policy: TokenPolicy) -> float:
@@ -45,8 +49,8 @@ parser.add_argument("--namespace", default="cmapi-imports")
 parser.add_argument("--resource-version")
 args = parser.parse_args()
 cluster_id, api_url, ca_file, server_name = args.cluster_id, args.api_url, args.ca_file, args.server_name
-if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,62}", cluster_id):
-    sys.exit(f"cluster id {cluster_id!r} is not ^[A-Z][A-Z0-9_]{{1,62}}$ (docs/02 ClusterId)")
+if not re.fullmatch(CLUSTER_ID_PATTERN, cluster_id):
+    sys.exit(f"cluster id {cluster_id!r} is not a cluster ID: {CLUSTER_ID_PATTERN} (docs/02 ClusterId)")
 token = sys.stdin.read().strip()
 try:
     grant = ReaderGrant.parse(token)
