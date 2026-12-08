@@ -602,11 +602,12 @@ const MUTANTS = [
 
 const SUITE_TIMEOUT_MS = 240_000;
 const only = process.argv[2];
-// Each text must be in its file exactly one time. Check all of them before the first build, not in the middle of a run.
-const stale = MUTANTS.filter(([, file, from]) => readFileSync(join(app, file), "utf8").split(from).length !== 2).map(([what, file]) => `${what} (${file})`);
-if (stale.length) throw new Error(`the text of these mutants is not in the source exactly one time: ${stale.join("; ")}`);
 const selected = MUTANTS.filter(([what]) => !only || what.includes(only));
 if (!selected.length) throw new Error(`No mutant matches ${only}`);
+// Each text must be in its file exactly one time. Check those of the mutants selected before the first build, not in the middle
+// of a run: a run with a name stops on the text of its own mutants, never on another's, and a run of all checks every one.
+const stale = selected.filter(([, file, from]) => readFileSync(join(app, file), "utf8").split(from).length !== 2).map(([what, file]) => `${what} (${file})`);
+if (stale.length) throw new Error(`the text of these mutants is not in the source exactly one time: ${stale.join("; ")}`);
 function runSuite(suite, checks) {
   return spawnSync(process.execPath, [join(app, "tests", "api", `${suite}.test.mjs`)], {
     cwd: app, env: { ...process.env, CHECK: checks ?? "" }, encoding: "utf8", timeout: SUITE_TIMEOUT_MS, killSignal: "SIGKILL"

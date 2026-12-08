@@ -8,7 +8,7 @@ import test from "node:test";
 
 const app = fileURLToPath(new URL("../../", import.meta.url));
 
-function withDriver(suite, verify) {
+function withDriver(suite, verify, { only = "407:", edit = () => {} } = {}) {
   const output = join(app, "test-output");
   mkdirSync(output, { recursive: true });
   const root = mkdtempSync(join(output, "mutant-driver-"));
@@ -21,7 +21,10 @@ function withDriver(suite, verify) {
     mkdirSync(dirname(vite), { recursive: true });
     writeFileSync(vite, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     writeFileSync(join(dirname(driver), "portal.test.mjs"), suite);
-    const run = spawnSync(process.execPath, [driver, "407:"], { cwd: root, encoding: "utf8" });
+    // The one mutated file outside src/: every mutant's file is in the copy, so a run of all of them reads each one.
+    cpSync(join(app, "tests/api/standin-admin.mjs"), join(dirname(driver), "standin-admin.mjs"));
+    edit(root);
+    const run = spawnSync(process.execPath, only === null ? [driver] : [driver, only], { cwd: root, encoding: "utf8" });
     verify(run, root);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -62,4 +65,28 @@ test("the mutation driver selects each paged list's check for its own broken pag
       ["PoliciesTab", 1, "407 Policies refusals"]
     ]);
   });
+});
+
+test("a run with a name checks the text of its own mutants only; a run of all checks every one (review of PR #1032)", () => {
+  // Another mutant's text is no longer in its source: a run of the 407 mutants goes on, and a run of all stops before any build.
+  const stale = "no renewal on a 401";
+  const edit = (root) => {
+    const file = join(root, "src/api/client.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace("const fresh = await replacement.token;", "const fresh = (await replacement.token);"));
+  };
+  const suite = 'console.log("ok - " + process.env.CHECK);';
+  withDriver(suite, (run) => {
+    assert.doesNotMatch(run.stdout + run.stderr, /exactly one time/);
+    // The suite passes every mutant, so the driver ran each 407 mutant and reports it survived.
+    assert.match(run.stdout, /^FAIL 407:.* - SURVIVED$/m);
+  }, { edit });
+  withDriver(suite, (run) => {
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`not in the source exactly one time: .*${stale} \\(src/api/client\\.ts\\)`));
+    assert.doesNotMatch(run.stdout, /SURVIVED|killed/);
+  }, { only: null, edit });
+  withDriver(suite, (run) => {
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, new RegExp(`not in the source exactly one time: ${stale} \\(src/api/client\\.ts\\)$`, "m"));
+  }, { only: stale, edit });
 });
