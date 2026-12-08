@@ -766,14 +766,25 @@ class Pipeline:
 
     # ---- plan a delete
     def plan_delete(self, who: Identity, cluster_id: str, ns: str, *, if_match: str | None, reason: str | None = None,
-                    extra_facts: Mapping[str, Any] | None = None) -> Plan:
+                    extra_facts: Mapping[str, Any] | None = None, submitted_by: Identity | None = None) -> Plan:
+        """`submitted_by`: the client that sends the delete for `who`, as plan_namespace's (an operation's step, #765): `who` is
+        checked as on their own delete, and the rules decide it as sent and as `who`'s own (`starterApprovalFacts`,
+        ApprovalRules.decide), so the step never gets an approval that `who`'s own delete would not (design.md, D3)."""
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
         self.cfg.roles.require(who, "namespaces:write", env)
         self.check_plugin_offered("namespaces", env)
-        return self._plan_delete(st, who, self.requester_for(who, None), ns, if_match=if_match, reason=reason,
-                                 extra_facts=extra_facts)
+        direct = self.requester_for(who, None)
+        if submitted_by is None:
+            return self._plan_delete(st, who, direct, ns, if_match=if_match, reason=reason, extra_facts=extra_facts)
+        requester = self.with_client_owners(Requester(direct.person, submitted_by, automated=True,
+                                                      starter_client_owners=direct.client_owners))
+        delegated = {**(extra_facts or {}), "requesterClient": submitted_by.client_id,
+                     "starterApprovalFacts": {"automated": direct.automated,
+                                              "requesterClient": who.client_id if who.kind == "service" else None,
+                                              "reason": None}}
+        return self._plan_delete(st, who, requester, ns, if_match=if_match, reason=reason, extra_facts=delegated)
 
     def plan_expiry_delete(self, cluster_id: str, ns: str, *, expires_at: date, facts: Mapping[str, Any]) -> Plan:
         """The delete that expire_check opens after grace (docs/01, Namespace expiration): the normal delete plan, decided by

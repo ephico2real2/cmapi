@@ -15,8 +15,12 @@ How a run moves (`advance`, under one advisory lock for the whole engine):
    `parallelism` rows in flight (Running or Waiting), or `perCluster` on its cluster.
 3. A row that waits for something outside the engine (a request's approval and delivery, an import, a retry's backoff) is
    Waiting: its next job is queued for later and holds no slot.
-4. The run ends when no row is Pending, Running or Waiting: Stopped when someone cancelled it, else Error, Failed or Succeeded
-   by its worst row, with the report in the row (docs/02: "reports go into the operations row as JSON").
+4. A template's exit step (`onExit`, docs/02) gets its row once no other row is Pending, Running or Waiting, whatever the
+   run's end, a cancel included, and a cancel does not stop it: Argo's exit handler, which "always executes, irrespective of
+   success or failure, at the end of the workflow" (#765).
+5. The run ends when no row is Pending, Running or Waiting: Stopped when someone cancelled it, else Error, Failed or Succeeded
+   by its worst row other than the exit step's; a run whose other rows succeeded is Failed (Error) when its exit step Failed
+   (Errored), as Argo's controller decides. The report is in the row (docs/02: "reports go into the operations row as JSON").
 
 The four rules of docs/02 that hold on every engine, and where each holds here:
 
@@ -82,11 +86,44 @@ def seconds(value: Any, where: str) -> int:
 
 
 @dataclass(frozen=True)
+class SmokeTest:
+    """integrations.yaml `operations.smokeTest` (#765): what cluster-onboard's smoke namespace carries. Its required keys are the
+    instance's own (metadata-keys.yaml), so they are configured once, by the platform team, and checked by the create's plan as
+    a person's create is. Empty, the smoke test's create is refused with each missing key named."""
+    labels: Mapping[str, str] = field(default_factory=dict)
+    annotations: Mapping[str, str] = field(default_factory=dict)
+    tier: str | None = None                    # None: the create's own default
+
+    @classmethod
+    def from_raw(cls, raw: Any) -> "SmokeTest":
+        where = "integrations.yaml operations.smokeTest"
+        if raw is None:
+            return cls()
+        if not isinstance(raw, Mapping):
+            raise ValueError(f"{where} must be a mapping of labels, annotations and tier")
+        unknown = sorted(set(raw) - {"labels", "annotations", "tier"})
+        if unknown:
+            raise ValueError(f"{where} takes labels, annotations and tier, not {unknown}")
+        maps = {}
+        for name in ("labels", "annotations"):
+            value = raw.get(name) or {}
+            if not isinstance(value, Mapping) or not all(isinstance(k, str) and isinstance(v, str) for k, v in value.items()):
+                raise ValueError(f"{where}.{name} is a mapping of keys to text values")
+            maps[name] = dict(value)
+        tier = raw.get("tier")
+        if tier is not None and not (isinstance(tier, str) and tier.strip()):
+            raise ValueError(f"{where}.tier is a tier's name")
+        return cls(labels=maps["labels"], annotations=maps["annotations"], tier=tier)
+
+
+@dataclass(frozen=True)
 class OperationsSettings:
     """integrations.yaml `operations` (docs/18). `engine` picks the engine; `builtin.maxConcurrentSteps` caps the steps of all
-    runs that are Running at once ("separate from request jobs, so operations never starve them", docs/02)."""
+    runs that are Running at once ("separate from request jobs, so operations never starve them", docs/02); `smokeTest` is
+    what cluster-onboard's smoke namespace carries (#765)."""
     engine: str = "builtin"
     max_concurrent_steps: int = 4
+    smoke_test: SmokeTest = field(default_factory=SmokeTest)
 
     @classmethod
     def from_integrations(cls, raw: Mapping[str, Any] | None) -> "OperationsSettings":
@@ -100,7 +137,7 @@ class OperationsSettings:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 64:
             raise ValueError(f"integrations.yaml operations.builtin.maxConcurrentSteps is a whole number from 1 to 64, "
                              f"not {limit!r}")
-        return cls(engine=engine, max_concurrent_steps=limit)
+        return cls(engine=engine, max_concurrent_steps=limit, smoke_test=SmokeTest.from_raw(ops.get("smokeTest")))
 
 
 # --------------------------------------------------------------------------- templates
@@ -150,12 +187,22 @@ class OperationTemplate:
     parameters: tuple[Param, ...]
     retry: Retry
     steps: tuple[StepDef, ...]
+    # The exit step (docs/02's `onExit`): run once every other row is final, whatever the run's end. Not one of `steps`.
+    on_exit: StepDef | None = None
 
     def step(self, name: str) -> StepDef:
+        if self.on_exit is not None and name == self.on_exit.name:
+            return self.on_exit
         return next(s for s in self.steps if s.name == name)
 
     def order(self, name: str) -> int:
+        """A step's place in the template; the exit step comes after every other."""
+        if self.is_exit(name):
+            return len(self.steps)
         return next(i for i, s in enumerate(self.steps) if s.name == name)
+
+    def is_exit(self, name: str) -> bool:
+        return self.on_exit is not None and name == self.on_exit.name
 
     def cap(self, value: int | str | None, parameters: Mapping[str, Any]) -> int | None:
         return parameters.get(value) if isinstance(value, str) else value
@@ -205,14 +252,16 @@ def _type_problem(p: Param, value: Any) -> str | None:
     return f"unknown type {p.type}"
 
 
-_TEMPLATE_KEYS = {"name", "description", "scope", "permissions", "parameters", "retry", "steps"}
+_TEMPLATE_KEYS = {"name", "description", "scope", "permissions", "parameters", "retry", "steps", "onExit"}
 _STEP_KEYS = {"name", "after", "withParam", "parallelism", "perCluster", "timeout", "inputs", "outputs", "notBuilt"}
 SCOPES = ("environments", "cluster", "new-cluster", "instance")
 
 
 def parse_template(raw: Mapping[str, Any], steps: Mapping[tuple[str, str], Callable[..., Any]]) -> OperationTemplate:
     """A template from its YAML, checked: every key known, every step after the steps it names, every reference to an earlier
-    step or a parameter, and every step a function of the library. ValueError names what is wrong."""
+    step or a parameter, and every step a function of the library. `onExit` names the exit step: a function of the library
+    under a name that no step has, which takes no key of a step (it reads what it needs from the run's rows). ValueError
+    names what is wrong."""
     name = raw.get("name")
     where = f"template {name}"
     unknown = set(raw) - _TEMPLATE_KEYS
@@ -274,12 +323,20 @@ def parse_template(raw: Mapping[str, Any], steps: Mapping[tuple[str, str], Calla
         seen.add(sname)
     if not defs:
         raise ValueError(f"{where}: no steps")
+    on_exit = None
+    if raw.get("onExit") is not None:
+        exit_name = raw["onExit"]
+        if not isinstance(exit_name, str) or not exit_name or exit_name in seen:
+            raise ValueError(f"{where}: onExit names one step function under a name that no step of the template has")
+        if (raw["name"], exit_name) not in steps:
+            raise ValueError(f"{where} onExit {exit_name}: no function in the step library (cmapi/ops)")
+        on_exit = StepDef(name=exit_name)
     from cmapi.core.authz import PERMISSIONS
     extra = tuple(raw.get("permissions") or ())
     if set(extra) - PERMISSIONS:
         raise ValueError(f"{where}: unknown permissions {sorted(set(extra) - PERMISSIONS)}")
     return OperationTemplate(name=name, description=str(raw.get("description", "")).strip(), scope=raw["scope"],
-                             permissions=extra, parameters=tuple(params), retry=retry, steps=tuple(defs))
+                             permissions=extra, parameters=tuple(params), retry=retry, steps=tuple(defs), on_exit=on_exit)
 
 
 def _reference(value: Any, where: str) -> tuple[str, str, str | None]:
@@ -392,18 +449,31 @@ def _rows(s: Session, op_id: str) -> list[OperationStepRow]:
 def _create_ready_rows(s: Session, op: OperationRow, template: OperationTemplate) -> None:
     rows = _rows(s, op.operation_id)
     if op.cancel_requested_at is not None:
-        # Nothing new starts. A Pending row is Stopped now, and so is a Waiting row that no job holds: its next poll finds it
-        # final and does nothing. A row whose job runs now is stopped by that job (StepJob).
+        # Nothing new starts but the exit step. A Pending row is Stopped now, and so is a Waiting row that no job holds: its
+        # next poll finds it final and does nothing. A row whose job runs now is stopped by that job (run_step). The exit
+        # step's row is never stopped: Argo's `stop` "still run[s] exit handlers".
         waiting = {(r.step, r.item) for r in s.scalars(select(OperationStepRow).where(
             OperationStepRow.operation_id == op.operation_id, OperationStepRow.phase == "Waiting")
             .with_for_update(skip_locked=True))}
         for r in rows:
+            if template.is_exit(r.step):
+                continue
             if r.phase == "Pending" or (r.phase == "Waiting" and (r.step, r.item) in waiting):
                 _final(r, "Stopped", note=f"stopped by {op.cancel_requested_by}")
-        return
+    else:
+        rows.extend(_ready_rows(s, op, template, rows))
+    if template.on_exit is not None and not any(template.is_exit(r.step) or r.phase in ACTIVE for r in rows):
+        # Every other row is final, and none can be made: the run would end now, so its exit step runs first.
+        _new_row(s, op, template.on_exit.name, "", "", None)
+
+
+def _ready_rows(s: Session, op: OperationRow, template: OperationTemplate,
+                rows: list[OperationStepRow]) -> list[OperationStepRow]:
+    """The rows of each step whose `after` steps all ended Succeeded or Skipped and that has none yet."""
     by_step: dict[str, list[OperationStepRow]] = {}
     for r in rows:
         by_step.setdefault(r.step, []).append(r)
+    made: list[OperationStepRow] = []
     for step in template.steps:
         if step.name in by_step:
             continue
@@ -412,16 +482,18 @@ def _create_ready_rows(s: Session, op: OperationRow, template: OperationTemplate
             continue                                    # not ready, or never: a step it runs after did not succeed
         if step.with_param is None:
             by_step[step.name] = [_new_row(s, op, step.name, "", "", None)]
-            continue
-        source = by_step[step.with_param][0]
-        items = list((source.outputs or {}).get("items") or [])
-        if not items:
-            row = _new_row(s, op, step.name, "", "", None)
-            _final(row, "Skipped", note=f"{step.with_param} found nothing to do")
-            by_step[step.name] = [row]
-            continue
-        by_step[step.name] = [_new_row(s, op, step.name, str(it["item"]), str(it.get("clusterId") or ""), dict(it))
-                              for it in items]
+        else:
+            source = by_step[step.with_param][0]
+            items = list((source.outputs or {}).get("items") or [])
+            if items:
+                by_step[step.name] = [_new_row(s, op, step.name, str(it["item"]), str(it.get("clusterId") or ""), dict(it))
+                                      for it in items]
+            else:
+                row = _new_row(s, op, step.name, "", "", None)
+                _final(row, "Skipped", note=f"{step.with_param} found nothing to do")
+                by_step[step.name] = [row]
+        made.extend(by_step[step.name])
+    return made
 
 
 def _new_row(s: Session, op: OperationRow, step: str, item: str, cluster_id: str,
@@ -475,15 +547,21 @@ def _end_if_done(s: Session, op: OperationRow, template: OperationTemplate) -> N
     rows = _rows(s, op.operation_id)
     if any(r.phase in ACTIVE for r in rows):
         return
-    phases = {r.phase for r in rows}
+    main = [r for r in rows if not template.is_exit(r.step)]
+    phases = {r.phase for r in main}
     if op.cancel_requested_at is not None:
         phase = "Stopped"
     elif "Error" in phases:
         phase = "Error"
-    elif phases & {"Failed", "Stopped"} or {r.step for r in rows} != {st.name for st in template.steps}:
+    elif phases & {"Failed", "Stopped"} or {r.step for r in main} != {st.name for st in template.steps}:
         phase = "Failed"           # a step failed, so the steps after it never ran
     else:
         phase = "Succeeded"
+    exit_row = next((r for r in rows if template.is_exit(r.step)), None)
+    if phase == "Succeeded" and exit_row is not None and exit_row.phase in ("Failed", "Error"):
+        # Argo's controller (workflow/controller/operator.go): "if main workflow succeeded, but the exit node was unsuccessful
+        # the workflow is now considered unsuccessful". A run that failed keeps its own phase.
+        phase = exit_row.phase
     _finish(s, op, phase, None, template)
 
 
@@ -509,12 +587,15 @@ def _final(row: OperationStepRow, phase: str, *, note: str | None = None, error:
 
 
 def build_report(rows: list[OperationStepRow], error: str | None, template: OperationTemplate | None) -> dict[str, Any]:
-    """What the run did, by step: how many rows ended in each phase, and each item that did not succeed with why."""
+    """What the run did, by step: how many rows ended in each phase, each item that did not succeed with why, and the requests
+    a step that is not fanned out names in its `requests` output (cluster-onboard's smoke test, #765)."""
     steps: dict[str, dict[str, Any]] = {}
     order = {step.name: i for i, step in enumerate(template.steps)} if template else {}
     for r in sorted(rows, key=lambda r: (order.get(r.step, len(order)), r.step, r.item)):
         st = steps.setdefault(r.step, {"step": r.step, "phases": {}, "items": []})
         st["phases"][r.phase] = st["phases"].get(r.phase, 0) + 1
+        if not r.item and (r.outputs or {}).get("requests"):
+            st["requests"] = dict(r.outputs["requests"])
         # An item that did not succeed, and one that succeeded with something to read (rebuild-verify's drift).
         if r.item and (r.phase != "Succeeded" or (r.outputs or {}).get("outcome") not in (None, "synced", "match")):
             st["items"].append({"item": r.item, "phase": r.phase, "outcome": (r.outputs or {}).get("outcome"),
@@ -610,12 +691,20 @@ class StepContext:
     @property
     def key(self) -> str:
         """The Idempotency-Key of the request this row opens: one per row, so a step that runs again finds its request."""
-        raw = f"{self.operation.operation_id}/{self.row.step}/{self.row.item}"
-        # change_requests.idempotency_key holds 100 characters, and a cluster ID and a namespace are up to 63 each. A key that
-        # fits stays readable; a longer one is its hash, which is as stable and as distinct.
-        if len(raw) <= 100:
-            return raw
-        return "op-step:" + hashlib.sha256(raw.encode()).hexdigest()
+        return _idempotency_key(f"{self.operation.operation_id}/{self.row.step}/{self.row.item}")
+
+    def key_for(self, purpose: str) -> str:
+        """The Idempotency-Key of one of several requests this row opens, named by `purpose` (#765: the smoke test's `create`
+        and `delete`): distinct from the row's own key and from each other purpose's."""
+        return _idempotency_key(f"{self.operation.operation_id}/{self.row.step}/{self.row.item}#{purpose}")
+
+
+def _idempotency_key(raw: str) -> str:
+    # change_requests.idempotency_key holds 100 characters, and a cluster ID and a namespace are up to 63 each. A key that fits
+    # stays readable; a longer one is its hash, which is as stable and as distinct.
+    if len(raw) <= 100:
+        return raw
+    return "op-step:" + hashlib.sha256(raw.encode()).hexdigest()
 
 
 def starter_identity(record: Mapping[str, Any]) -> Identity:
@@ -647,7 +736,7 @@ def run_step(ctx: Any, s: Session, job: JobRow) -> None:
         return
     step = template.step(row.step)
     s.refresh(op)
-    if op.cancel_requested_at is not None:
+    if op.cancel_requested_at is not None and not template.is_exit(row.step):
         _final(row, "Stopped", note=f"stopped by {op.cancel_requested_by}")
         advance(s, engine)
         return

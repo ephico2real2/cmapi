@@ -2145,8 +2145,9 @@ export interface paths {
         /**
          * Cancel an operation
          * @description Stops a run that has not ended. A request that a step opened is not cancelled with it: it is an ordinary request,
-         *     which its requester or an operator cancels on its own (`POST /api/v1/requests/{id}:cancel`); the report lists it. A
-         *     second cancel returns the operation as it is.
+         *     which its requester or an operator cancels on its own (`POST /api/v1/requests/{id}:cancel`); the report lists it. The
+         *     template's exit step still runs once the other steps have ended, as Argo's `stop` still runs exit handlers:
+         *     cluster-onboard's cleanup removes the namespace its smoke test made. A second cancel returns the operation as it is.
          *
          *     **Requires** `operations:run`.
          */
@@ -32657,7 +32658,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The operation: no new step starts, the steps not started and the steps waiting are Stopped, and it ends Stopped once the step that runs now ends. */
+            /** @description The operation: no new step starts, the steps not started and the steps waiting are Stopped, and it ends Stopped once the step that runs now ends and then the template's exit step, which a cancel does not stop. */
             200: {
                 headers: {
                     [name: string]: unknown;

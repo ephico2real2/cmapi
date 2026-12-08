@@ -435,18 +435,26 @@ def test_reconcile_with_nothing_unrecorded_succeeds(world):
     assert get(world, op_id, who=("adam", ADMIN))["phase"] == "Succeeded"
 
 
-def test_cluster_onboard_runs_what_is_built_and_stops_at_the_step_that_is_not(world):
+def test_cluster_onboard_with_no_smoke_metadata_stops_at_the_smoke_create_and_names_each_key(world):
     """CRC is imported and named by clusters.yaml: wait-import and preflight pass, propose-registry and wait-request are
-    skipped, and smoke-test refuses with its issue (#765). The suite's instance reads no usage and delivers by apply, so
-    preflight's retention and root Application checks do not apply, each with its reason (#763)."""
+    skipped. The suite's integrations.yaml sets no operations.smokeTest, so the smoke test's create is refused as a person's
+    create without the instance's required keys would be, each key named, and nothing is opened (#765); cleanup, the exit
+    step, finds nothing to remove. The run to Succeeded: test_cluster_onboard_smoke_765.py. The suite's instance reads no
+    usage and delivers by apply, so preflight's retention and root Application checks do not apply, each with its reason
+    (#763)."""
     client, ctx, git, kube, validator, keys = world
     op_id = start(world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
     drive(ctx)
     view = get(world, op_id)
     phases = {r["step"]: r["phase"] for r in view["steps"]}
     assert phases == {"wait-import": "Succeeded", "preflight": "Succeeded", "propose-registry": "Skipped",
-                      "wait-request": "Skipped", "smoke-test": "Failed"}, view["steps"]
-    assert "#765" in rows_of(view, "smoke-test")[0]["lastError"] and view["phase"] == "Failed"
+                      "wait-request": "Skipped", "smoke-test": "Failed", "cleanup": "Skipped"}, view["steps"]
+    smoke = rows_of(view, "smoke-test")[0]["outputs"]
+    assert smoke["outcome"] == "refused" and "422 policy-violation" in smoke["note"], smoke
+    assert "label cmapi.net/team" in smoke["note"] and "annotation cmapi.net/team-dl" in smoke["note"]
+    assert "integrations.yaml operations.smokeTest" in smoke["note"] and view["phase"] == "Failed"
+    assert rows_of(view, "cleanup")[0]["outputs"]["outcome"] == "nothing"
+    assert client.get("/api/v1/requests", headers=auth(keys, "opal", **OPAL)).json()["page"]["total"] == 0
     assert set(rows_of(view, "preflight")[0]["outputs"]["notApplicable"]) == {"thanosRetention", "rootApplication"}
 
 

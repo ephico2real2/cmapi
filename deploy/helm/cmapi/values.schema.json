@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Helm validates the merged values against this file on install, upgrade, lint and template. Draft-07, which both of Helm 3's validators read: xeipuuv/gojsonschema to 3.18 and santhosh-tekuri/jsonschema v6 from 3.19 and in Helm 4 (measured on 3.19.0 and 4.3.1). Patterns stay in the subset that Go's RE2 and ECMA-262 share. It describes api.validator, instance.http, clusters, metadata, configFiles and access; the other values are not described yet. The loader, MetadataKeys in cmapi/src/cmapi/core/metadata.py, stays the final check at start. docs/18-configuration.md, \"Setting the keys through the Helm values\" (#335).",
+  "$comment": "Helm validates the merged values against this file on install, upgrade, lint and template. Draft-07, which both of Helm 3's validators read: xeipuuv/gojsonschema to 3.18 and santhosh-tekuri/jsonschema v6 from 3.19 and in Helm 4 (measured on 3.19.0 and 4.3.1). Patterns stay in the subset that Go's RE2 and ECMA-262 share. It describes api.validator, instance.http, clusters, metadata, configFiles, access and operations; the other values are not described yet. The loader, MetadataKeys in cmapi/src/cmapi/core/metadata.py, stays the final check at start. docs/18-configuration.md, \"Setting the keys through the Helm values\" (#335).",
   "type": "object",
   "properties": {
     "api": {
@@ -163,6 +163,22 @@
               "clusterRoles": {"$ref": "#/definitions/accessClusterRoles"},
               "sccs": {"$ref": "#/definitions/accessSccs"}
             }
+          }
+        }
+      }
+    },
+    "operations": {
+      "description": "integrations.yaml operations. smokeTest (#765): the labels, annotations and tier of the namespace that cluster-onboard's smoke test creates and deletes. OperationsSettings in cmapi/src/cmapi/core/operations.py stays the final check at start, and the create's plan checks the keys against metadata-keys.yaml",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "smokeTest": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "labels": {"type": "object", "additionalProperties": {"type": "string"}},
+            "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
+            "tier": {"type": "string", "minLength": 1}
           }
         }
       }

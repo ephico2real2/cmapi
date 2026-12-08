@@ -58303,7 +58303,7 @@
     },
     "/api/v1/operations/{operation_id}:cancel": {
       "post": {
-        "description": "Stops a run that has not ended. A request that a step opened is not cancelled with it: it is an ordinary request,\nwhich its requester or an operator cancels on its own (`POST /api/v1/requests/{id}:cancel`); the report lists it. A\nsecond cancel returns the operation as it is.\n\n**Requires** `operations:run`.",
+        "description": "Stops a run that has not ended. A request that a step opened is not cancelled with it: it is an ordinary request,\nwhich its requester or an operator cancels on its own (`POST /api/v1/requests/{id}:cancel`); the report lists it. The\ntemplate's exit step still runs once the other steps have ended, as Argo's `stop` still runs exit handlers:\ncluster-onboard's cleanup removes the namespace its smoke test made. A second cancel returns the operation as it is.\n\n**Requires** `operations:run`.",
         "operationId": "operations_cancel",
         "parameters": [
           {
@@ -58378,7 +58378,7 @@
                 }
               }
             },
-            "description": "The operation: no new step starts, the steps not started and the steps waiting are Stopped, and it ends Stopped once the step that runs now ends."
+            "description": "The operation: no new step starts, the steps not started and the steps waiting are Stopped, and it ends Stopped once the step that runs now ends and then the template's exit step, which a cancel does not stop."
           },
           "400": {
             "content": {

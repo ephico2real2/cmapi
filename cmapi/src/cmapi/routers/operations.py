@@ -304,13 +304,15 @@ def get_operation(operation_id: OperationId, who: Identity = Depends(require(PER
 
 @router.write("/operations/{operation_id}:cancel", summary="Cancel an operation",
               returns="The operation: no new step starts, the steps not started and the steps waiting are Stopped, and it "
-                      "ends Stopped once the step that runs now ends.",
+                      "ends Stopped once the step that runs now ends and then the template's exit step, which a cancel does "
+                      "not stop.",
               permission=PERMISSION, response_model=Operation, status_code=200,
               problems=["object-not-found", "invalid-transition", "environment-forbidden"])
 def cancel(operation_id: OperationId, who: Identity = Depends(require(PERMISSION)), c: AppContext = Depends(ctx)) -> dict:
     """Stops a run that has not ended. A request that a step opened is not cancelled with it: it is an ordinary request,
-    which its requester or an operator cancels on its own (`POST /api/v1/requests/{id}:cancel`); the report lists it. A
-    second cancel returns the operation as it is."""
+    which its requester or an operator cancels on its own (`POST /api/v1/requests/{id}:cancel`); the report lists it. The
+    template's exit step still runs once the other steps have ended, as Argo's `stop` still runs exit handlers:
+    cluster-onboard's cleanup removes the namespace its smoke test made. A second cancel returns the operation as it is."""
     with c.db.session() as s:
         # The engine's lock before the run's row, in the order every scheduler pass takes them (a step's job takes the engine's
         # lock, then the runs' rows): the other order would deadlock with a step of this run that ends now.

@@ -179,9 +179,12 @@ accounts, their grants, SCC grants and metadata (story #23); SA tokens (#24); ti
 scan (#26); and the capacity history, the forecast and the reports (#27). `/problems` and `/problems/{code}` are served outside
 the contract (`include_in_schema=False`, `cmapi/src/cmapi/main.py`). `test_doc_citations.py` holds this paragraph to the contract.
 
-**Worker jobs:** `reservation_expiry` (an expired hold stops counting at once, and the next hold on its cluster marks it released, #62),
-`policy_report_sweep`, `import_clusters` (the registry relists instead) and `outbox_publish` (Backlog). The `reconcile` and
-`operations` jobs of `docs/02` are built as the operations engine's job `operation_step` (#26, #762).
+**Worker jobs:** `reservation_expiry` (an expired hold stops counting at once, and the next hold on its cluster marks it
+released, #62), `policy_report_sweep`, `import_clusters` (the registry relists instead) and `outbox_publish` (Backlog). The
+`reconcile` and `operations` jobs of `docs/02` are built as the operations engine's job `operation_step` (#26, #762).
+cluster-onboard's smoke test and the template's exit step, `onExit` (cluster-onboard's `cleanup`), are built (#765,
+`docs/reviews/2026-12-08-issue-765/README.md`); its `propose-registry` still refuses a cluster that clusters.yaml does not name,
+with the manual steps (#761).
 
 **cmapi-capacity:** the separate service, its remote mode and its gateway forwarding. Its snapshot job runs in the worker
 (embedded mode, #21), and so do the usage sweep (#310), the weekly rebalance report and rightsizing loop, and the placement
