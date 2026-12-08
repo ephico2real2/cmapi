@@ -296,6 +296,7 @@ def test_an_import_whose_label_is_no_cluster_id_is_never_renewed(endpoints, labe
     api.now += 3000                                                 # due, as in test_failure_preserves_import
     assert api.scan() is False
     assert built == [] and not api.requests and not api.patches
+    api.logs.info.assert_called_once_with("cluster_token_renew_skipped", cluster_id=label, reason="label is no cluster ID")
 
 
 def test_renewal_dispatch_requires_a_cluster_id_for_both_identities(monkeypatch):
