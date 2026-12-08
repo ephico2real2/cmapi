@@ -12,7 +12,7 @@ import { grantsIn } from "./access";
 import { excerptOf, forbiddenText, NOT_DONE } from "./actions";
 import { useFocusAfterDialog } from "./focus";
 import { policyOf } from "./format";
-import { MARK } from "./plan";
+import { heldOffline, MARK } from "./plan";
 
 /** The delete's permission, from the contract (x-cmapi-permission). */
 const WRITE = PERMISSION["DELETE /api/v1/clusters/{cluster_id}/namespaces/{ns}"];
@@ -114,6 +114,8 @@ function DeleteDialog({ target, env, me, reread, onClose, onOpen }: { target: Pl
         <Stack hasGutter className="cp-wrap">
           <span id="q-del-lede">This opens a delete request; nothing is removed now. After its approvals the bot's pull request removes the namespace's folder from Git, and the namespace stays on the cluster until an operator confirms the prune. Then the namespace, its quota and every object and volume in it go, and that cannot be undone. Until its pull request merges, the request can be cancelled.</span>
           {plan.state === "sending" && <span role="status">Planning…</span>}
+          {/* A plan held while the browser is offline is not sent: no plan is on the page, so Delete namespace stays off (#1016). */}
+          {plan.offline && <span role="status">{heldOffline("plan")}</span>}
           {planned && (
             <>
               <Checks items={[

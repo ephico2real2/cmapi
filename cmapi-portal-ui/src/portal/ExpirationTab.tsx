@@ -12,7 +12,7 @@ import { Callout, Checks, Choices, Code, DataTable, Empty, Filter, Head, KV, Pag
 import type { Check, Choice } from "../components/ui";
 import { grantsIn } from "./access";
 import { countsOf, dayName, policyOf } from "./format";
-import { MARK, sentence } from "./plan";
+import { heldOffline, MARK, sentence } from "./plan";
 import type { TabProps } from "./route";
 
 type Rules = ExpirationPage["rules"][string];
@@ -375,7 +375,10 @@ function ChangeForm({ row, rules, today, etag, reread }: { row: ExpirationRow; r
 
   const onPlan = () => {
     if (!form.current?.reportValidity() || tooEarly) return;
-    setPlanned(change);
+    // Plan change on the change that is planned asks cmapi again, as every dry run does (#527): the same plan in state would
+    // be the same query, which asks nothing (#1016).
+    if (planIsOfForm) plan.reload();
+    else setPlanned(change);
   };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -421,6 +424,8 @@ function ChangeForm({ row, rules, today, etag, reread }: { row: ExpirationRow; r
         <Button variant="primary" type="submit" isLoading={submit.state === "sending"}>{btn}</Button>
       </ActionGroup>
       {plan.state === "sending" && planIsOfForm && <span role="status">Planning…</span>}
+      {/* A plan held while the browser is offline is not sent, and the submit sends nothing until it passes (#1016). */}
+      {plan.offline && planIsOfForm && <span role="status">{heldOffline("plan")}</span>}
       {planIsOfForm && plan.state === "refused" && <Callout tone="bad" title={`Refused: ${plan.code}`}>{plan.detail}</Callout>}
       {planIsOfForm && plan.state === "error" && (
         <Alert variant="danger" isInline title="The plan did not complete." actionLinks={<AlertActionLink onClick={plan.reload}>Try again</AlertActionLink>}>{plan.cause}</Alert>
