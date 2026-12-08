@@ -462,6 +462,38 @@ def test_cluster_onboard_waits_for_an_import_that_is_not_there(world):
     assert bad.status_code == 422 and bad.json()["code"] == "validation-failed"
 
 
+@pytest.mark.parametrize("cid", ["ocp-gf1", "OCP-GF1", "OCP.GF1", "A"])
+def test_cluster_onboard_refuses_at_the_start_an_id_that_no_import_can_take(world, cid):
+    """#891 (#1030, item 1; review of PR #1031): each is a label value the API server takes, and the registry refuses an import
+    labelled with it, so wait-import would wait out its 24 hours. 422 at the start, with the form, and no run is recorded."""
+    client, ctx, git, kube, validator, keys = world
+    r = start(world, "cluster-onboard", {"cluster-id": cid})
+    assert (r.status_code, r.json()["code"]) == (422, "validation-failed"), r.text
+    assert r.json()["errors"][0]["field"] == "parameters.cluster-id" and "OCP_GF1" in r.json()["errors"][0]["message"]
+    with ctx.db.session() as s:
+        assert s.scalar(select(OperationRow.operation_id)) is None
+
+
+@pytest.mark.parametrize("cid", ["QA_", "OCP_"])
+@pytest.mark.parametrize("source", ["hub", "directory"])
+def test_cluster_onboard_refuses_an_id_ending_in_underscore_whatever_the_import_source(world, monkeypatch, source, cid):
+    """#1030: a label value "must begin and end with an alphanumeric character", so the pattern no longer takes an ID that
+    ends in `_`. PR #1031 refused one only on the hub, where no import Secret can carry it. A directory import (YAML, no API
+    server) can carry it, but the registry now refuses that import too, so the run would wait 24 hours there as well: 422 at
+    the start from either source, with the form of a cluster ID, and no run recorded."""
+    from unittest.mock import Mock
+
+    from cmapi.core.registry import CLUSTER_ID_FORM, DirImportSource, HubImportSource
+
+    client, ctx, git, kube, validator, keys = world
+    monkeypatch.setattr(ctx.registry, "source", Mock(spec=HubImportSource if source == "hub" else DirImportSource))
+    r = start(world, "cluster-onboard", {"cluster-id": cid})
+    assert (r.status_code, r.json()["code"]) == (422, "validation-failed"), r.text
+    assert r.json()["errors"] == [{"field": "parameters.cluster-id", "code": "invalid_value", "message": CLUSTER_ID_FORM}]
+    with ctx.db.session() as s:
+        assert s.scalar(select(OperationRow.operation_id)) is None
+
+
 # --------------------------------------------------------------------------- migration 0013
 
 

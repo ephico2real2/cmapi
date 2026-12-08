@@ -16,7 +16,7 @@ import { Callout, Checks, Choices, Code, ComboBox, DataTable, Empty, Filter, Hea
 import type { Check, Choice } from "../components/ui";
 import { grantsIn, operatorIn, PROTECT_KEY, PROTECT_VALUE } from "./access";
 import { barOf, countsOf, fmt, GIB, isoDay, policyOf, quantityOf } from "./format";
-import { capacityCheck, capacityLine, MARK, sentence } from "./plan";
+import { capacityCheck, capacityLine, heldOffline, MARK, sentence } from "./plan";
 import { ServiceAccountsCard } from "./ServiceAccountsCard";
 import { DeleteNamespace } from "./DeleteNamespace";
 import { NamespaceRound, TierCatalog as TierCatalogCard } from "./QuotasRound";
@@ -627,7 +627,11 @@ function ChangeForm({ row, etag, config, catalog, canChange, canSize, reread }: 
     // A value that the browser refuses (below the custom tier's minimum, off its step) is not sent.
     if (!form.current?.reportValidity()) return;
     setAsked(true);
-    if (!same) setPlanned(change);
+    if (same) return;
+    // Plan change on the change that is planned asks cmapi again, as every dry run does (#527): the same plan in state would
+    // be the same query, which asks nothing (#1016).
+    if (planIsOfForm) plan.reload();
+    else setPlanned(change);
   };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -689,6 +693,8 @@ function ChangeForm({ row, etag, config, catalog, canChange, canSize, reread }: 
       </ActionGroup>
       {asked && same && <Empty>The new size equals the current quota; pick another tier or custom values.</Empty>}
       {plan.state === "sending" && <span role="status">Planning…</span>}
+      {/* A plan held while the browser is offline is not sent, and Submit change sends nothing until it passes (#1016). */}
+      {plan.offline && <span role="status">{heldOffline("plan")}</span>}
       {planOk && appr && (
         <Stack hasGutter>
           {planOk.usage && <LiveUsage usage={planOk.usage} clusterId={row.clusterId} />}
@@ -787,6 +793,8 @@ function ProtectControl({ view, reread, onOpen }: { view: NamespaceView; reread:
               <TextArea id="protect-why" value={why} isDisabled={done} onChange={(_, v) => setWhy(v)} />
             </FormGroup>
             {plan.state === "sending" && <span role="status">Planning…</span>}
+            {/* A plan held while the browser is offline is not sent: no plan is on the page, so Submit request stays off (#1016). */}
+            {plan.offline && <span role="status">{heldOffline("plan")}</span>}
             {planOk && appr && (
               <Stack hasGutter>
                 <Checks items={[

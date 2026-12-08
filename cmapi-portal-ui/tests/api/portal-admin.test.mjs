@@ -150,11 +150,14 @@ try {
     } finally {
       USERS.admin.role = "cmapi-admin";
     }
-    // cluster-onboard's start check (ops/__init__.py, _check_cluster_id): its cluster-id is a label value, the service's pattern.
-    const pattern = /^_CLUSTER_ID = re\.compile\(r"([^"]+)"\)/m.exec(source("cmapi/src/cmapi/core/operations.py"))?.[1];
-    assert.ok(pattern && source("cmapi-portal-ui/tests/api/standin-admin.mjs").includes(`/${pattern}/`), "the stand-in's pattern of a cluster ID is core/operations.py's");
+    // cluster-onboard's start check (ops/__init__.py, _check_cluster_id): its cluster-id is a cluster ID, the service's pattern (#891).
+    const pattern = /^CLUSTER_ID_PATTERN = r"([^"]+)"/m.exec(source("cmapi/src/cmapi/core/models.py"))?.[1];
+    assert.ok(pattern && source("cmapi-portal-ui/tests/api/standin-admin.mjs").includes(`/${pattern}/`), "the stand-in's pattern of a cluster ID is core/models.py's CLUSTER_ID_PATTERN (#891)");
     const badId = await s.call("POST", "/api/v1/operations", "admin", { body: { template: "cluster-onboard", parameters: { "cluster-id": "not a cluster!" } }, key: "k7" });
     assert.deepEqual([badId.status, badId.body.code, badId.body.errors.map((e) => e.field)], [422, "validation-failed", ["parameters.cluster-id"]]);
+    // #1030: no Kubernetes label value ends in `_`, so neither does a cluster ID.
+    const trailing = await s.call("POST", "/api/v1/operations", "admin", { body: { template: "cluster-onboard", parameters: { "cluster-id": "QA_" } }, key: "k10" });
+    assert.deepEqual([trailing.status, trailing.body.code, trailing.body.errors.map((e) => e.field)], [422, "validation-failed", ["parameters.cluster-id"]]);
     // OperationStart forbids a field it does not name (core/models.py, Api: extra="forbid").
     assert.equal((await s.call("POST", "/api/v1/operations", "operator", { body: { ...tier, force: true }, key: "k8" })).body.code, "validation-failed");
     assert.equal((await s.call("POST", "/api/v1/operations", "operator", { body: { template: "tiers-rerender", parameters: "small" }, key: "k9" })).body.code, "validation-failed");

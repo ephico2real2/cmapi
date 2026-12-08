@@ -17,6 +17,8 @@ from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Fl
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from cmapi.core.models import CLUSTER_ID_PATTERN
+
 OPEN_STATES = ("pending_approval", "approved", "pr_open", "applied", "merge_failed", "merged", "awaiting_prune", "sync_failed")
 
 
@@ -28,10 +30,13 @@ class ChangeRequestRow(Base):
     __tablename__ = "change_requests"
     # ck_cr_requester_kind is 0001's. A row that holds an Idempotency-Key names its caller (0009, #603):
     # uq_cr_idempotency_caller is the key's only unique index, and NULLs are distinct in it, so a keyed row with no caller
-    # would escape it and the lookup.
+    # would escape it and the lookup. A request's cluster ID has ClusterId's form (0019, #891; 0020, #1030): a ChangeRequest
+    # response carries the stored value, and its pattern requires that form. Built from the pattern, so that a change to it
+    # fails test_models_match_migrations until a migration changes the check too.
     __table_args__ = (
         CheckConstraint("requester_kind IN ('user', 'service')", name="ck_cr_requester_kind"),
         CheckConstraint("idempotency_key IS NULL OR idempotency_sub IS NOT NULL", name="ck_cr_idempotency_caller"),
+        CheckConstraint(f"""(cluster_id COLLATE "C") ~ '{CLUSTER_ID_PATTERN}'""", name="ck_cr_cluster_id"),
     )
     request_id: Mapped[str] = mapped_column(String(40), primary_key=True)
     instance: Mapped[str] = mapped_column(String(40), nullable=False)

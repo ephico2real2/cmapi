@@ -999,7 +999,9 @@ at once when a cluster's Argo CD reports a sync. Polling stays the fallback, so 
 notify` that would lengthen the poll is #767 and not built. Argo CD Notifications signs nothing: its webhook service sends the
 template's body with configured headers (Argo CD docs, "Webhook", read 2026-12-02: "`headers` - optional, the headers to pass
 along with the webhook"). So each cluster has its own bearer token: a key of Secret `cmapi-argocd-webhook` in cmapi's namespace,
-named by the cluster ID, and the same value in that cluster's `argocd-notifications-secret`. The API mounts the Secret as a
+named by the cluster ID, and the same value in that cluster's `argocd-notifications-secret`. Only a key that is a cluster ID
+authenticates (#891). A token that a key the release before #891 took (such as `ocp-gf1`) shares with a cluster's key is refused
+as ambiguous: when renaming a key, give the new one a new token. The API mounts the Secret as a
 folder (`CMAPI_ARGOCD_WEBHOOK_TOKENS_DIR`, `deploy/manifests/components/cmapi/20-api.yaml`) and reads it at each notification,
 so a rotated token needs no restart; with no Secret the receiver answers 404 `webhook-not-configured`.
 
