@@ -98,6 +98,26 @@ def planned(row: Any) -> dict[str, str]:
     return {p: t for p, t in row.plan["files"].items() if t is not None}
 
 
+# A create's plan fact: the request makes its namespace, so delivery writes over no Namespace but its own (#765).
+FRESH_NAMESPACE = "freshNamespace"
+# A delete's plan fact, {"uid": ..., "requestId": ...}: the live Namespace it was opened for, read when it was planned. The
+# prune deletes that object only, by its UID, never another one of the same name (#765, cluster-onboard's smoke delete).
+LIVE_NAMESPACE = "liveNamespace"
+
+
+def not_its_own(row: Any, live: dict[str, Any] | None) -> str | None:
+    """Why a create whose plan holds `freshNamespace` (cluster-onboard's smoke create, #765) applies nothing over the live
+    Namespace, or None. Server-side apply with force would take over a namespace that someone made after the step looked,
+    and the smoke test would then delete it as its own. Its own earlier write carries its request ID (a resumed apply, or
+    watch_sync after the merge), so that one goes on. Apply mode only: in the other modes cmapi does not write the cluster."""
+    if live is None or not (row.plan.get("facts") or {}).get(FRESH_NAMESPACE):
+        return None
+    if ((live.get("metadata") or {}).get("annotations") or {}).get("cmapi.net/request-id") == row.request_id:
+        return None
+    return (f"{row.namespace} exists on the cluster and is not this request's write: the request makes a namespace of its own; "
+            "nothing applied")
+
+
 def pr_of(row: Any) -> PrRef:
     return PrRef(number=row.pr["number"], url=row.pr["url"], branch=row.pr["branch"], head_sha=row.pr["head"])
 

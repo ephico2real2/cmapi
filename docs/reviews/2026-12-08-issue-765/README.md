@@ -1,7 +1,8 @@
 # #765: cluster-onboard's smoke-test, and the cleanup that runs after it
 
 Part of story #26, criterion 3. Closes #765. Designed and built by the implementer (Opus 5.5) on 2026-12-08, from the files
-on `origin/main` 4ff330a3 and the sources below, each fetched that day. Reviews: not yet.
+on `origin/main` 4ff330a3 and the sources below, each fetched that day. Reviewed on PR #1047 by Codex gpt-6.2-astra xhigh
+(reviewer 1) and a separate Opus 5.5 xhigh (reviewer 2): see "The #1047 review" below.
 
 ## What the design already says
 
@@ -79,10 +80,23 @@ did not do". `failed`, `superseded` and `reverted` fail it as they do a re-rende
 `merge_failed` included, with the request's last event and what a person does (`:retry`, `:revert`). Retrying the request
 resumes the smoke test in the same run.
 
-**D8. It never touches a namespace it did not create.** Before the create: the name must be in neither Git nor the cluster,
-or the step is refused (a managed namespace on the cluster that Git lacks would otherwise pass the create's plan). Before the
-delete: Git's Namespace must still carry `cmapi.net/request-id` of the smoke create, and no other request may hold it;
-otherwise the step fails and the namespace is left as it is, named in the report.
+**D8. It never touches a namespace it did not create.** What the smoke test deletes is identified by its own create
+request and by the live object's UID, never by the name alone (the #1047 review, below).
+
+- Before the create: the name must be in neither Git (its folder at any depth, as a delete removes it, #616) nor the
+  cluster, or the step is refused (a managed namespace on the cluster that Git lacks would otherwise pass the create's plan).
+- The create's plan holds `freshNamespace`, so its delivery in apply mode (the apply job, and watch_sync after the merge)
+  writes over no live Namespace that is not its own write: server-side apply with force would otherwise take over one made
+  under the name since the step read the cluster. The create then fails with nothing applied.
+- Before the delete: no other request may hold the namespace; Git's Namespace must still carry the create's
+  `cmapi.net/request-id`; the live Namespace must carry it too; the delete's own plan, read at one commit, must remove exactly
+  the paths the create wrote, each as the create wrote it; and the namespace must hold no pod or PVC (the smoke test makes
+  neither, and a namespace's delete takes them). The delete's plan holds `liveNamespace`, the UID of the live Namespace read.
+- At the prune (apply mode): the Namespace there must have that UID and still hold no pod or PVC, and the delete is sent with
+  the UID as `DeleteOptions.preconditions`, so one made under the name between the read and the delete is refused with 409.
+
+Otherwise the step fails and the namespace is left as it is, named in the report; a prune that is refused leaves the delete
+`sync_failed` for a person.
 
 **D9. Cleanup is the template's exit step (`onExit: cleanup`).** Built in the engine with Argo's semantics: once every row of
 the run is final, whatever the end and also after a cancel, the exit step's row is made and run; a cancel does not stop it;
@@ -105,7 +119,9 @@ failed is Failed (Error for Error), as operator.go decides. `cleanup` reads the 
 legitimately waiting (prod: 48 hours for each approval). A cancel is the way out, and cleanup then removes what was made.
 
 **D11. The report names the requests.** A single step's `outputs.requests` (`{"create": ..., "delete": ...}`) goes into its
-step's entry of the run's report, so a run's report names the smoke test's two requests (the issue's proof).
+step's entry of the run's report, so a run's report names the smoke test's two requests (the issue's proof). A single step
+that Failed or Errored also puts its `outcome`, `note`, `error` and `namespace` there, so the report itself names the
+namespace a failed smoke test or cleanup left (the #1047 review's Medium 3).
 
 **D12. One Idempotency-Key per request a row opens.** `<operation>/<step>/<item>#create` and `#delete` (hashed past 100
 characters, as `StepContext.key`). The request IDs are written to the row's outputs in the transaction that opens them; the
@@ -137,6 +153,12 @@ the worker's jobs):
 | `test_a_smoke_name_that_the_cluster_holds_already_is_refused_and_nothing_is_opened` | D8: a managed namespace on the cluster that Git lacks is refused |
 | `test_a_smoke_namespace_that_another_request_changed_is_left_as_it_is` | D8: a namespace another request wrote is left alone by both steps |
 | `test_a_delegated_delete_needs_what_the_starters_own_delete_needs` | D5: `plan_delete(submitted_by=)` is decided twice; a person's delete is as before |
+| `test_a_namespace_made_under_the_name_before_the_create_is_applied_is_not_taken_over`, `test_a_namespace_made_under_the_name_before_a_hand_merge_is_applied_is_not_taken_over` | D8: `freshNamespace`: the apply job and watch_sync write over no namespace that is not the create's own write |
+| `test_a_live_namespace_that_is_not_the_creates_write_is_left_as_it_is` | D8: the live Namespace must carry the create's request ID before the delete is opened |
+| `test_the_prune_deletes_only_the_namespace_the_delete_was_opened_for`, `test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition`, `test_a_delete_with_a_uid_sends_it_as_the_api_servers_precondition` | D8: `liveNamespace`: the prune deletes the UID read and no other, and sends it as `DeleteOptions.preconditions` |
+| `test_a_file_in_the_folder_that_the_create_did_not_write_is_never_deleted` (before and after the create), `test_a_quota_that_another_request_rewrote_is_never_deleted` (a tiers-rerender) | D8: the delete removes exactly the paths the create wrote, each as it wrote it |
+| `test_a_namespace_that_holds_a_pod_the_smoke_test_did_not_make_is_never_deleted`, `test_the_prune_deletes_nothing_when_a_pod_was_put_in_the_namespace_since_the_delete_opened` | D8: no pod or PVC, at the delete's opening and at the prune |
+| `test_a_namespace_that_another_open_request_holds_is_left_as_it_is`, `test_a_cleanup_delete_lost_with_its_transaction_is_opened_again_under_the_same_key` | The holder check alone; D12 on the cleanup's own delete across a lost transaction (mutation coverage, the #1047 review) |
 | `test_an_exit_step_that_fails_fails_a_run_that_succeeded`, `test_the_exit_step_runs_after_a_step_failed_and_the_run_keeps_its_phase`, `test_a_cancel_does_not_stop_the_exit_step`, `test_on_exit_names_a_function_under_a_name_no_step_has` | D9 in the engine |
 | `test_operations_smoke_test_is_read_and_checked`, `test_the_smoke_name_takes_the_instances_name_ends` | D4 and D3, the latter on CRC's own metadata-keys.yaml and smokeTest block |
 

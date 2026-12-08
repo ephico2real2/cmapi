@@ -13,6 +13,7 @@ import re
 import sys
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -446,7 +447,11 @@ class FakeKube(KubeClient):
             obj = {**doc, "status": {"hard": dict(doc["spec"]["hard"]), "used": {k: "0" for k in doc["spec"]["hard"]}}}
         if kind == "Namespace":
             obj = {**doc, "status": {"phase": "Active"}}
-            obj["metadata"] = {**doc["metadata"], "creationTimestamp": datetime.now(timezone.utc).isoformat()}
+            # The API server gives an object its UID when it makes it, and an apply to it keeps it (#765: a delete is bound
+            # to the UID it read). An adoption's write carries the UID its plan read.
+            held = (self.objects.get(key) or {}).get("metadata", {})
+            uid = doc["metadata"].get("uid") or held.get("uid") or str(uuid.uuid4())
+            obj["metadata"] = {**doc["metadata"], "creationTimestamp": datetime.now(timezone.utc).isoformat(), "uid": uid}
         existed = key in self.objects
         self.objects[key] = obj
         self.rv += 1
@@ -454,7 +459,11 @@ class FakeKube(KubeClient):
         self.applied.append(f"{kind}/{meta.get('namespace', '')}/{meta['name']}")
         return obj
 
-    def delete(self, kind, namespace, name):
+    def delete(self, kind, namespace, name, *, uid=None):
+        held = self.objects.get(self._k(kind, namespace, name))
+        if uid is not None and held is not None and held.get("metadata", {}).get("uid") != uid:
+            # DeleteOptions.preconditions: "If not possible, a 409 Conflict status will be returned."
+            raise KubeError(409, f"delete {kind} {name}", f"Precondition failed: UID in precondition: {uid}")
         obj = self.objects.pop(self._k(kind, namespace, name), None)
         gone = [] if obj is None else [(kind, obj)]
         if kind == "Namespace":

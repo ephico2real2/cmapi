@@ -537,9 +537,12 @@ def smoke_test(sc: StepContext) -> StepResult:
 
 def _open_smoke_create(sc: StepContext, repo: RequestRepo, cluster_id: str, name: str) -> StepResult:
     """D8: the smoke test creates a namespace of its own. A name that Git or the cluster holds already is refused before
-    anything is opened: a managed namespace on the cluster that Git lacks would pass the create's own plan. The cluster is read
-    live through the reader, not from the watch cache, as owner decision 3 (#753 B4) has every confirming read do."""
+    anything is opened: a managed namespace on the cluster that Git lacks would pass the create's own plan. Git's folder is
+    read at any depth, as a delete removes it (#616), not only its manifests. The cluster is read live through the reader, not
+    from the watch cache, as owner decision 3 (#753 B4) has every confirming read do. The create's plan holds
+    `freshNamespace`, so delivery writes over no namespace made under the name after this read (jobs/delivery.not_its_own)."""
     from cmapi.core.naming import check_name
+    from cmapi.jobs.delivery import FRESH_NAMESPACE
 
     ctx = sc.ctx
     try:
@@ -547,8 +550,8 @@ def _open_smoke_create(sc: StepContext, repo: RequestRepo, cluster_id: str, name
     except Problem as exc:
         raise StepRefused(f"the smoke namespace's name is refused: {exc.detail}. Its first part is the namespacePrefix value "
                           "of integrations.yaml operations.smokeTest") from exc
-    files, _ = ctx.pipeline.read_folder(cluster_id, name)
-    if files:
+    files, head = ctx.pipeline.read_folder(cluster_id, name)
+    if files or ctx.pipeline.removable_folder(cluster_id, name, head):
         raise StepRefused(f"{name} is in Git already: the smoke test creates a namespace of its own and touches no other")
     if ctx.registry.cache(cluster_id).client.get_object("Namespace", None, name) is not None:
         raise StepRefused(f"{name} exists on {cluster_id} already: the smoke test creates a namespace of its own and touches "
@@ -560,7 +563,7 @@ def _open_smoke_create(sc: StepContext, repo: RequestRepo, cluster_id: str, name
     key = sc.key_for("create")
     try:
         plan = ctx.pipeline.plan_namespace(sc.starter, cluster_id, body, action="create", reason=SMOKE_REASON,
-                                           submitted_by=sc.actor)
+                                           submitted_by=sc.actor, extra_facts={FRESH_NAMESPACE: True})
         row = ctx.pipeline.submit(sc.actor, plan, repo, JobRepo(sc.session), idempotency_key=key,
                                   body_fingerprint=fingerprint({"operation": key}),
                                   justification=f"Operation {sc.operation.operation_id}: cluster-onboard's smoke test of "
@@ -576,8 +579,10 @@ def _open_smoke_create(sc: StepContext, repo: RequestRepo, cluster_id: str, name
 
 def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, name: str, delete_id: str | None,
                   known: dict[str, Any], *, cleanup: bool) -> StepResult:
-    """The delete of the smoke namespace, opened once, then waited on. D8: only as the smoke create left it, written last by
-    that create in Git and held by no other request; otherwise it is left as it is, and the report names it."""
+    """The delete of the smoke namespace, opened once, then waited on. D8: only as the smoke create left it, and identified by
+    that create, never by its name alone: held by no other request; its folder in Git exactly the files the create wrote
+    (_not_as_made); the live Namespace the create's write, bound by its UID, which the prune deletes and no other
+    (LIVE_NAMESPACE). Otherwise it is left as it is, and the report names it."""
     ctx, cid = sc.ctx, create.cluster_id
     key = sc.key_for("delete")
     delete = _held_request(repo, delete_id, key)
@@ -587,6 +592,7 @@ def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, 
             return StepResult.failed(f"{holder.request_id} holds {name}: the smoke test deletes only the namespace it made, as "
                                      "it made it, so it leaves it as it is", **known, outcome="changed")
         from cmapi.core.pipeline import folder_etag, namespace_doc
+        from cmapi.jobs.delivery import LIVE_NAMESPACE
 
         files, _ = ctx.pipeline.read_folder(cid, name)
         doc = namespace_doc(files)
@@ -594,14 +600,25 @@ def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, 
             gone = f"{name} has left Git: a request other than the smoke test's removed it"
             return StepResult.skipped(gone, **known, outcome="gone") if cleanup else \
                 StepResult.failed(gone, **known, outcome="gone")
-        writer = ((doc.get("metadata") or {}).get("annotations") or {}).get("cmapi.net/request-id")
+        writer = _request_id_of(doc)
         if writer != create.request_id:
             return StepResult.failed(f"{writer} wrote {name} after the smoke create {create.request_id}: the smoke test "
                                      "deletes only the namespace it made, as it made it, so it leaves it as it is",
                                      **known, outcome="changed")
+        # Read live, as before the create: the create's delivery wrote over no other namespace (FRESH_NAMESPACE), so one that
+        # carries its ID is the one it made, and the delete is bound to that object's UID.
+        live = ctx.registry.cache(cid).client.get_object("Namespace", None, name)
+        if live is not None and _request_id_of(live) != create.request_id:
+            return StepResult.failed(f"the live namespace {name} on {cid} carries cmapi.net/request-id "
+                                     f"{_request_id_of(live)}, not the smoke create {create.request_id}'s: the smoke test "
+                                     "deletes only the namespace it made, so it leaves it as it is", **known, outcome="changed")
+        bound = {"uid": ((live or {}).get("metadata") or {}).get("uid"), "requestId": create.request_id}
         try:
             plan = ctx.pipeline.plan_delete(sc.starter, cid, name, if_match=f'"{folder_etag(files)}"', reason=SMOKE_REASON,
-                                            submitted_by=sc.actor)
+                                            submitted_by=sc.actor, extra_facts={LIVE_NAMESPACE: bound})
+            if (why := _not_as_made(create, plan)) is not None:
+                return StepResult.failed(f"{why}: the smoke test deletes only the namespace it made, as it made it, so it "
+                                         "leaves it as it is", **known, outcome="changed")
             delete = ctx.pipeline.submit(sc.actor, plan, repo, JobRepo(sc.session), idempotency_key=key,
                                          body_fingerprint=fingerprint({"operation": key}),
                                          justification=f"Operation {sc.operation.operation_id}: cluster-onboard's "
@@ -615,6 +632,29 @@ def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, 
     if delete.status == "synced":
         return StepResult.done(**out, outcome="synced")
     return _smoke_wait(sc, repo, delete, "delete", out)
+
+
+def _request_id_of(obj: Any) -> str | None:
+    return (((obj or {}).get("metadata") or {}).get("annotations") or {}).get("cmapi.net/request-id")
+
+
+def _not_as_made(create: ChangeRequestRow, plan: Any) -> str | None:
+    """D8 on the delete's own plan, read at one commit: what it removes is exactly what the smoke create wrote. A delete removes
+    every file of the folder at any depth (#616), so a path the create did not write, or a file that is not as it wrote it, is
+    another request's or a person's: a quota another request changed keeps the Namespace document and its ID as they were
+    (the renderer keeps the ID of an object that did not change). The namespace holds no pod or PVC: the smoke test makes
+    neither, and a namespace's delete takes them with it. None when the delete may be opened."""
+    wrote = {p: t for p, t in create.plan["files"].items() if t is not None}
+    other = sorted(set(plan.files) - set(wrote))
+    if other:
+        return f"{other[0]} is in the folder of {plan.namespace}, and the smoke create {create.request_id} did not write it"
+    changed = sorted(p for p, t in wrote.items() if plan.prev.get(p) != t)
+    if changed:
+        return f"{changed[0]} is not as the smoke create {create.request_id} wrote it"
+    pods, pvcs = plan.facts.get("pods") or 0, plan.facts.get("pvcs") or 0
+    if pods or pvcs:
+        return f"{plan.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which the smoke test does not make"
+    return None
 
 
 @step("cluster-onboard", "cleanup")

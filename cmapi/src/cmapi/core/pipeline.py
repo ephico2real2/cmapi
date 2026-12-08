@@ -340,7 +340,8 @@ class Pipeline:
     # ---- plan a create or update
     def plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
                        if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
-                       plugin: str = "namespaces", permission: str | None = None) -> Plan:
+                       plugin: str = "namespaces", permission: str | None = None,
+                       extra_facts: Mapping[str, Any] | None = None) -> Plan:
         """`submitted_by`: the client that sends the request for `who`, when it is not `who` (an operation's step: `who` is
         the person who started the run and `submitted_by` is svc-cmapi-workflows, docs/02 rule 4). `who` is checked as on
         their own request: the permission, the identity rules (requester_for) and the approval rules. The approval rules
@@ -350,10 +351,14 @@ class Pipeline:
         change as a namespace update, checked by its own plugin's switch (plugins.yaml) and its route's permission in the
         cluster's environment, and its request names its plugin, which the approval rules match on (`match.plugin`). The
         body keys that only they send: `sizes` and `replaceSizes` (quota), `replaceLimits` and a null limit (limitrange),
-        and `replaceMetadata` (metadata). Left out, the namespace plugin and the action's own permission."""
+        and `replaceMetadata` (metadata). Left out, the namespace plugin and the action's own permission.
+
+        `extra_facts`: facts stored with the plan beside its own, which never replace one of the plan's (cluster-onboard's smoke
+        create, #765: `freshNamespace`, which delivery reads)."""
         try:
             return self._plan_namespace(who, cluster_id, body, action=action, if_match=if_match, reason=reason,
-                                        submitted_by=submitted_by, plugin=plugin, permission=permission)
+                                        submitted_by=submitted_by, plugin=plugin, permission=permission,
+                                        extra_facts=extra_facts)
         except Problem as exc:
             count_refusal(exc)
             raise

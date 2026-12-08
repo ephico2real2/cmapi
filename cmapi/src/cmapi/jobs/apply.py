@@ -42,7 +42,7 @@ from cmapi.core.render.manifests import folder
 from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, confirmed_by_read
 from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, adoption_stored, adoption_writes, apply_started,
                                  end_adoption, end_merged_elsewhere, end_pr, mark_apply_started, merged_elsewhere, mode_of,
-                                 planned, pr_of, request_context, retargeted)
+                                 not_its_own, planned, pr_of, request_context, retargeted)
 
 
 def apply(ctx: AppContext, s: Session, job: JobRow) -> None:
@@ -113,6 +113,8 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             if live is not None and not _managed(live):
                 return _stop(ctx, repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied",
                              started)
+            if (foreign := not_its_own(row, live)) is not None:
+                return _stop(ctx, repo, jobs, row, job, foreign, started)
         # A document outside the request's namespace (#756), or a write or a removal of a kind cmapi does not write (#924), is
         # refused before apply_started, so the PR ends with nothing applied.
         check_plan(row.namespace, writes, files, previous)

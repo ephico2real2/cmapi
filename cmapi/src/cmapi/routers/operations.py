@@ -118,7 +118,10 @@ class OperationSummary(Api):
 class Operation(OperationSummary):
     steps: list[OperationStep] = Field(description="Every step row, in the template's order")
     report: dict[str, Any] | None = Field(description="Once it ended: each step's rows by phase, and each item that did not "
-                                                      "succeed, or that found something, with why",
+                                                      "succeed, or that found something, with why. A step that is not fanned "
+                                                      "out also names the requests it opened (`requests`) and, when it "
+                                                      "failed, why (`outcome`, `note`, `error`) and the namespace it left "
+                                                      "(`namespace`)",
                                           examples=[None])
 
 

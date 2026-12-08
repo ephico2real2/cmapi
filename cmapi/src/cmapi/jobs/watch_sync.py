@@ -20,7 +20,7 @@ from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable, application_name,
                              check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan)
-from cmapi.jobs.delivery import ADOPTION_STALE, adoption_stored, adoption_writes
+from cmapi.jobs.delivery import ADOPTION_STALE, LIVE_NAMESPACE, adoption_stored, adoption_writes, not_its_own
 
 
 def _deliverer(ctx: AppContext, cluster_id: str):
@@ -199,6 +199,8 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
                 if live is not None and not _managed(live):
                     # The plan-time check is hours old by now. Server-side apply with force would take it over.
                     return _refuse(repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied")
+                if (foreign := not_its_own(row, live)) is not None:
+                    return _refuse(repo, jobs, row, job, foreign)
             check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
             jobs.fence()
             n = d.apply_folder(writes, row.namespace)
@@ -354,9 +356,10 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
     jobs.done(job)
 
 
-def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow) -> None:
-    """The namespace a delete would remove is not cmapi's: nothing is deleted, and waiting cannot fix it."""
-    why = f"{row.namespace} on the cluster is not cmapi-managed; nothing deleted"
+def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str | None = None) -> None:
+    """The namespace a delete would remove is not cmapi's, or not the one the delete was opened for (`why`): nothing is
+    deleted, and waiting cannot fix it."""
+    why = why or f"{row.namespace} on the cluster is not cmapi-managed; nothing deleted"
     if row.status == S.AWAITING_PRUNE.value:
         repo.move(row, E.SYNC_TIMEOUT, "worker", why)      # :revert restores the folder; waiting cannot fix this
     else:
@@ -425,8 +428,27 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         if target is not None and not _managed(target):
             deliverer.close()
             return _not_managed(repo, jobs, row, job)
+        bound = (row.plan.get("facts") or {}).get(LIVE_NAMESPACE)
+        if bound is not None and target is not None and (target.get("metadata") or {}).get("uid") != bound.get("uid"):
+            # A delete bound to the Namespace it was opened for (#765): the one there now was made since, under its name.
+            deliverer.close()
+            return _not_managed(repo, jobs, row, job, f"{row.namespace} on the cluster is not the namespace this delete was "
+                                                      f"opened for (UID {bound.get('uid')}); nothing deleted")
+        if bound is not None and target is not None:
+            # Its delete takes everything in it, and the step opened it for a namespace with no pod or PVC (ops._not_as_made).
+            try:
+                pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace)
+            except Problem as exc:
+                deliverer.close()
+                _cannot_read(ctx, repo, jobs, row, job, exc.detail)
+                return
+            if pods or pvcs:
+                deliverer.close()
+                return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s) made since "
+                                                          "this delete was opened; nothing deleted")
         jobs.fence()
-        deliverer.delete("Namespace", None, row.namespace)
+        # The UID as a precondition: one made under the name between this read and the delete is refused with 409.
+        deliverer.delete("Namespace", None, row.namespace, **({"uid": bound["uid"]} if bound and bound.get("uid") else {}))
         repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
         try:
             live = reader.get_object("Namespace", None, row.namespace)

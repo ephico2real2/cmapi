@@ -467,10 +467,17 @@ class KubeClient:
             raise self._error(r.status_code, path, r.text)
         return self._object(r, path)
 
-    def delete(self, kind: str, namespace: str | None, name: str) -> None:
+    def delete(self, kind: str, namespace: str | None, name: str, *, uid: str | None = None) -> None:
+        """`uid`: delete only the object with that UID. DeleteOptions.preconditions "Must be fulfilled before a deletion is
+        carried out. If not possible, a 409 Conflict status will be returned" (k8s.io/apimachinery, meta/v1 types.go), so an
+        object made under the same name since the caller read it is never the one deleted (#765)."""
         path = resource_path(kind, namespace)
+        options: dict[str, Any] = {}
+        if uid is not None:
+            options = {"content": json.dumps({"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": uid}}),
+                       "headers": {"Content-Type": "application/json"}}
         # Quoted: httpx reads "#" and "?" in a name as the start of a fragment or a query, and would delete another object.
-        r = self._request("DELETE", f"{path}/{quote(name, safe='')}")
+        r = self._request("DELETE", f"{path}/{quote(name, safe='')}", **options)
         if r.status_code not in (200, 202, 404):
             raise self._error(r.status_code, path, r.text)
 

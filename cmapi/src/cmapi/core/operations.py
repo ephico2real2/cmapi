@@ -587,8 +587,9 @@ def _final(row: OperationStepRow, phase: str, *, note: str | None = None, error:
 
 
 def build_report(rows: list[OperationStepRow], error: str | None, template: OperationTemplate | None) -> dict[str, Any]:
-    """What the run did, by step: how many rows ended in each phase, each item that did not succeed with why, and the requests
-    a step that is not fanned out names in its `requests` output (cluster-onboard's smoke test, #765)."""
+    """What the run did, by step: how many rows ended in each phase, each item that did not succeed with why, and for a step
+    that is not fanned out the requests it names in its `requests` output and, when it Failed or Errored, why and what it left
+    (cluster-onboard's smoke test names the namespace that remains, #765)."""
     steps: dict[str, dict[str, Any]] = {}
     order = {step.name: i for i, step in enumerate(template.steps)} if template else {}
     for r in sorted(rows, key=lambda r: (order.get(r.step, len(order)), r.step, r.item)):
@@ -596,6 +597,11 @@ def build_report(rows: list[OperationStepRow], error: str | None, template: Oper
         st["phases"][r.phase] = st["phases"].get(r.phase, 0) + 1
         if not r.item and (r.outputs or {}).get("requests"):
             st["requests"] = dict(r.outputs["requests"])
+        if not r.item and r.phase in ("Failed", "Error"):
+            outputs = r.outputs or {}
+            st.update({k: outputs[k] for k in ("namespace", "outcome", "note") if outputs.get(k) is not None})
+            if r.last_error:
+                st["error"] = r.last_error
         # An item that did not succeed, and one that succeeded with something to read (rebuild-verify's drift).
         if r.item and (r.phase != "Succeeded" or (r.outputs or {}).get("outcome") not in (None, "synced", "match")):
             st["items"].append({"item": r.item, "phase": r.phase, "outcome": (r.outputs or {}).get("outcome"),

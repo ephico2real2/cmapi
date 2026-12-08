@@ -8582,7 +8582,7 @@ export interface components {
             progress: components["schemas"]["OperationProgress"];
             /**
              * Report
-             * @description Once it ended: each step's rows by phase, and each item that did not succeed, or that found something, with why
+             * @description Once it ended: each step's rows by phase, and each item that did not succeed, or that found something, with why. A step that is not fanned out also names the requests it opened (`requests`) and, when it failed, why (`outcome`, `note`, `error`) and the namespace it left (`namespace`)
              * @example null
              */
             report: {
