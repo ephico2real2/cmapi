@@ -7,6 +7,7 @@ sync (docs/02, "Endpoint catalog")."""
 from __future__ import annotations
 
 import shutil
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -327,6 +328,70 @@ def test_pages_follow_the_list_contract_and_a_cursor_is_bound_to_its_cluster(two
     r = call(client, keys, f"/api/v1/clusters/KIND_B/clusterroles?limit=25&cursor={first['page']['nextCursor']}")
     assert r.status_code == 400 and r.json()["code"] == "invalid-cursor"
     assert [i["name"] for i in ok(client, keys, "/api/v1/clusters/CRC/clusterroles?q=role-2")["items"]][:1] == ["role-20"]
+
+
+# --------------------------------------------------------------------------- every list of one cluster names it (#1037)
+# docs/02, "API contract": "every body carries clusterId". Each item of a list names its cluster, so a list of one cluster names
+# it at the top as well: an empty page is an answer about that cluster too.
+
+REQUESTER = dict(roles=["cmapi-requester"], groups=["/cmapi/app-cmapi-rbac-requester"])     # namespaces:write, adoption's
+# The lists under /api/v1/clusters/{id}/ that named no cluster at the top before #1037, each with a caller that may read it.
+ONE_CLUSTER_LISTS = {"namespaces": VIEWER, "namespaces/pay-dev/serviceaccounts": VIEWER,
+                     "adoption/candidates": REQUESTER, "adoption/skipped": REQUESTER}
+
+
+def _managed_folder(git: FakeGit, cid: str) -> None:
+    """pay-dev's folder in Git for the cluster: the ServiceAccounts are listed only in a namespace that cmapi manages."""
+    git.branches["main"][f"clusters/{cid}/namespaces/pay-dev/namespace.yaml"] = NS_YAML
+    git._sha("main")
+
+
+def test_every_list_of_one_cluster_has_a_required_cluster_id_in_the_document(two):
+    """The rule in the document the app serves: each GET under /api/v1/clusters/{cluster_id}/ that answers a list (`items`)
+    has a required `clusterId` at the top, so a list added later cannot leave it out."""
+    client, ctx, git, kubes = two
+    spec = client.get("/openapi.json").json()
+    named: dict[str, bool] = {}
+    for path, ops in spec["paths"].items():
+        if not path.startswith("/api/v1/clusters/{cluster_id}/") or "get" not in ops:
+            continue
+        schema = ops["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+        schema = spec["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]] if "$ref" in schema else schema
+        if "items" in schema.get("properties", {}):
+            named[path] = "clusterId" in schema["properties"] and "clusterId" in schema.get("required", [])
+    covered = {"namespaces", "namespaces/{ns}/serviceaccounts", "adoption/candidates", "adoption/skipped", "clusterroles"}
+    assert {f"/api/v1/clusters/{{cluster_id}}/{p}" for p in covered} <= set(named), sorted(named)
+    assert [path for path, has in named.items() if not has] == []
+
+
+@pytest.mark.parametrize("path", list(ONE_CLUSTER_LISTS))
+def test_an_empty_list_of_one_cluster_still_names_it(two, keys, path):
+    client, ctx, git, kubes = two
+    known = ids(client, keys)
+    for cid in CLUSTERS:
+        _managed_folder(git, cid)
+        body = ok(client, keys, f"/api/v1/clusters/{cid}/{path}", ONE_CLUSTER_LISTS[path], "rita")
+        assert (body.get("clusterId"), body["items"]) == (cid, []) and cid in known, (cid, path, body)
+
+
+def test_a_list_of_one_cluster_names_the_cluster_its_items_are_on(two, keys):
+    client, ctx, git, kubes = two
+    for cid, kube in kubes.items():
+        _managed_folder(git, cid)
+        kube.live_watch = True                  # the namespace list reads the watch cache: each apply is its watch event
+        kube.apply({"kind": "Namespace", "metadata": {"name": "pay-dev", "labels": {"cmapi.net/managed": "true",
+                                                                                     "cmapi.net/adopt": "true"}}})
+        kube.apply({"kind": "Namespace", "metadata": {"name": "abc-rnd", "labels": {"cmapi.net/adopt": "true"}}})
+        put(kube, "ServiceAccount", "builder", "pay-dev")
+        deadline = time.monotonic() + 5
+        while ctx.registry.cache(cid).get("Namespace", None, "pay-dev") is None:
+            assert time.monotonic() < deadline, f"{cid}: the watch never delivered pay-dev"
+            time.sleep(0.05)
+    for cid in CLUSTERS:
+        for path, who in ONE_CLUSTER_LISTS.items():
+            body = ok(client, keys, f"/api/v1/clusters/{cid}/{path}", who, "rita")
+            assert body.get("clusterId") == cid and body["items"], (cid, path, body)
+            assert all(item.get("clusterId", cid) == cid for item in body["items"]), (cid, path)
 
 
 def test_a_role_limited_to_another_environment_reads_only_its_own_cluster(two, keys):
