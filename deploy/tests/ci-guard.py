@@ -347,6 +347,16 @@ for path, runtime_user, paths, more, wrote in (
 for name in ("charts", "sdk"):
     shell = ((ci["jobs"][name].get("defaults") or {}).get("run") or {}).get("shell")
     check(shell == "bash", f"{name}: the shell is named, so each step runs with pipefail (with none named it is bash -e): {shell}")
+# #926: the images and the charts under test are one commit only when each job checks out the commit of the run. A ref or a
+# repository on any of the three checkouts pairs another commit's images or configuration with a commit check that still agrees.
+# With neither, actions/checkout takes github.sha: the merge commit on a PR, the pushed commit on a push.
+for job_name in ("images-pr", "images", "charts"):
+    checkouts = [s.get("with") or {} for s in (ci["jobs"].get(job_name) or {}).get("steps", [])
+                 if s.get("uses", "").startswith("actions/checkout@")]
+    check(len(checkouts) == 1
+          and checkouts[0].get("ref", "${{ github.sha }}") == "${{ github.sha }}"
+          and checkouts[0].get("repository", "${{ github.repository }}") == "${{ github.repository }}",
+          f"{job_name} checks out the workflow commit")
 # #926: on each event one of the two image jobs is skipped. A PR requires its build to succeed; a push requires the published
 # images, or their job skipped (a fork).
 chart_job = ci["jobs"]["charts"]
