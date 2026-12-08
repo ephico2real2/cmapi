@@ -654,10 +654,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|891-891": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|156-156": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|158-158": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|157-157": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|159-159": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|29-31": [
@@ -1981,10 +1981,10 @@
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|268-268": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|307-307": [
   "        app = self.client.get(f\"/apis/argoproj.io/v1alpha1/namespaces/{self.namespace}/applications/{self.application}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|224-224": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|274-274": [
   "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|346-372": [

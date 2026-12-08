@@ -11,7 +11,8 @@ Three delivery modes, chosen in config/integrations.yaml (`delivery.mode`) or pe
              Application (SyncSignal poll) and then confirms with the same read. Deletes wait in
              awaiting_prune until an operator confirms the prune in Argo CD.
     apply    For a cluster with no deliverer (CRC): once Git main's folder is seen to equal the
-             approved plan, the worker applies that plan with server-side apply as a separate
+             approved plan (for a :retry, the plan with only documents of kinds that cmapi does
+             not write taken out, #949), the worker applies that plan with server-side apply as a separate
              deliverer identity, confirms with the read, and holds deletes until an operator
              confirms through POST /admin/prune:confirm. It refuses a namespace that exists and
              is not cmapi-managed. This is the only cluster write cmapi ever makes, and it is
@@ -24,6 +25,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Mapping
+
+import yaml
 
 from cmapi.core import kube_yaml
 from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, KubeClient, KubeError
@@ -131,6 +134,12 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     return None
 
 
+def written_kind(kind: Any) -> bool:
+    """Whether apply mode writes and deletes objects of this kind (WRITTEN_KINDS). The kind is Git's, so any YAML value: a
+    list is not hashable, and is no kind that cmapi writes."""
+    return isinstance(kind, str) and kind in WRITTEN_KINDS
+
+
 def _not_written(kind: Any, name: Any) -> str | None:
     """Why apply mode may not write or delete an object of this kind, or None when cmapi writes the kind (WRITTEN_KINDS).
 
@@ -139,7 +148,7 @@ def _not_written(kind: Any, name: Any) -> str | None:
     such a kind that a person wrote would be written with the deliverer's identity. The rule is an allowlist, as Argo CD's
     AppProject `namespaceResourceWhitelist` ("Deny all namespaced-scoped resources from being created, except for ...",
     argo-cd.readthedocs.io, operator-manual/project.yaml, fetched 2026-12-04)."""
-    if isinstance(kind, str) and kind in WRITTEN_KINDS:      # asked first, so that every refused kind has the code
+    if written_kind(kind):                                    # asked first, so that every refused kind has the code
         return None
     # The kind and the name are Git's, of any length, and the PR path keeps 240 characters of the note (jobs/apply.py _stop):
     # cut here, so that the note always holds the code.
@@ -190,6 +199,36 @@ def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, st
     _, why = scoped_removals(namespace, files, previous)
     if why:
         raise ApplyRefused(f"nothing applied or pruned: {why}")
+
+
+def unwritten_set_aside(files: Mapping[str, str | None]) -> dict[str, str]:
+    """The folder with each document of a kind that cmapi does not write taken out (#949). A file that holds no such document
+    keeps its text, and one left with no document is left out, as Git holds no such file once a person takes the object out.
+    The documents kept are written again with kube_yaml.dump_all, which every reader takes back as the same data."""
+    out: dict[str, str] = {}
+    for path, text in files.items():
+        if text is None:
+            continue
+        docs = kube_yaml.load_all(text)
+        kept = [d for d in docs if written_kind(d.get("kind"))]
+        if len(kept) == len(docs):
+            out[path] = text
+        elif kept:
+            out[path] = kube_yaml.dump_all(kept, sort_keys=False)
+    return out
+
+
+def written_documents_match(main: Mapping[str, str], files: Mapping[str, str]) -> bool:
+    """Git main's folder is the plan with only documents of the kinds that cmapi does not write taken out (#949): file by
+    file, main holds the plan's documents of the kinds that cmapi writes, in their order, and no other document. The files
+    are compared as the objects that the deliverer writes, so a file that a person rewrote to take one document out matches
+    by its objects, not its text. A file that is not YAML matches nothing."""
+    try:
+        return all(kube_yaml.load_all(main.get(path))
+                   == [d for d in kube_yaml.load_all(files.get(path)) if written_kind(d.get("kind"))]
+                   for path in set(main) | set(files))
+    except yaml.YAMLError:
+        return False
 
 
 def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str, Any]]:

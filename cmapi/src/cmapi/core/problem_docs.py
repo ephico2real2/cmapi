@@ -69,9 +69,11 @@ ACTIONS: dict[str, str] = {
                         "before it writes anything, when the plan would write or delete an object of a kind that cmapi does not "
                         "write. The note names the object, which a person added to the namespace's folder in Git. A request "
                         "that ended `failed`: take the object out of the folder in Git, deliver it another way, and send the "
-                        "request again. A request whose PR a person merged ends `sync_failed` and holds the namespace, and its "
-                        "`:retry` is refused again: `:revert` it, take the object out of the folder in Git, then send a change "
-                        "that differs from what main holds (the same change again is `no-change`).",
+                        "request again. A request whose PR a person merged ends `sync_failed` and holds the namespace: take "
+                        "the object out of the folder on main in Git, if main still holds it, then `:retry` the request. The "
+                        "retry applies main's folder when it is the approved plan with only such objects taken out, and leaves "
+                        "on the cluster, never deleting it, each object of such a kind that the plan removes; the note of "
+                        "`applied` names them. Deliver such an object another way.",
     "folder-holds-submodule": "Remove each submodule that `paths` lists from the namespace's folder in Git, then send the delete again. "
                               "A delete removes every file of the folder, and a submodule's removal also changes `.gitmodules`, "
                               "outside the folder.",

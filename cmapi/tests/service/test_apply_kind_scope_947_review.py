@@ -4,8 +4,9 @@
    was refused with `kind-not-written`. A Deployment, a ConfigMap or a Role, the kinds a person is likeliest to add, ended the
    request with "cmapi has no API path for Deployment" and no code, so /problems/kind-not-written did not cover them.
 2. The action of `kind-not-written` said "send the request again" for every case. Measured: a request whose PR a person merged
-   stays sync_failed and holds the namespace (409 change-pending), its :retry is refused again, and after its :revert the same
-   change is 422 no-change, since main already holds it. Only a change that differs from main is delivered.
+   stays sync_failed and holds the namespace (409 change-pending), its :retry was refused again, and after its :revert the
+   same change was 422 no-change, since main already holds it. Only a change that differed from main was delivered. #949 made
+   the :retry that path's way out (test_apply_retry_949.py), and the merged case below holds the action to it.
 
     cd cmapi && PYTHONPATH=src:tests/service python -m pytest tests/service/test_apply_kind_scope_947_review.py -q -W ignore
 """
@@ -88,8 +89,8 @@ def test_the_way_out_of_a_failed_request_is_the_documented_one(world):
 
 
 def test_the_way_out_of_a_merged_request_is_the_documented_one(world):
-    """The merged path: sync_failed holds the namespace, a :retry is refused again, and after the :revert the same change is
-    no-change, because main holds it. The action says each of these, and a change that differs from main is delivered."""
+    """The merged path: sync_failed holds the namespace until it ends. The merge took the dropped pod.yaml out of main, so the
+    :retry delivers the plan and leaves the Pod (#949). The action says each of these."""
     client, ctx, git, kube, validator, keys = world
     kube.apply(POD)
     rid = a_change_after(world, "merged", "pod.yaml", yaml.safe_dump(POD, sort_keys=False))
@@ -101,20 +102,11 @@ def test_the_way_out_of_a_merged_request_is_the_documented_one(world):
     assert client.post(f"/api/v1/requests/{rid}:retry", headers=auth(keys, "opal", **OPAL)).status_code == 200
     run_jobs(ctx)
     v = status(client, keys, rid)
-    assert v["status"] == "sync_failed" and v["events"][-1]["event"] == "refused", notes(v)
-    assert "kind-not-written" in v["events"][-1]["note"], notes(v)
-
-    assert client.post(f"/api/v1/requests/{rid}:revert", headers=auth(keys, "opal", **OPAL)).status_code == 200
-    run_jobs(ctx)
-    assert status(client, keys, rid)["status"] == "reverted"
-    same = change(client, keys, "medium")
-    assert same.status_code == 422 and same.json()["type"].endswith("/no-change"), same.text
-    other = change(client, keys, "large")
-    assert other.status_code == 202, other.text
-    run_jobs(ctx)
-    assert status(client, keys, other.json()["requestId"])["status"] == "synced"
+    assert v["status"] == "synced", notes(v)
     assert kube._k("Pod", "payments-dev", "web") in kube.objects, "the Pod is not cmapi's to delete"
+    assert change(client, keys, "large").status_code == 202, "the namespace is free again"
 
     action = ACTIONS["kind-not-written"]
-    for said in ("holds the namespace", "`:retry` is refused again", "`:revert` it", "`no-change`"):
+    for said in ("holds the namespace", "if main still holds it, then `:retry` the request", "never deleting it",
+                 "the note of `applied` names them"):
         assert said in action, said

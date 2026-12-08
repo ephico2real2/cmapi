@@ -2568,6 +2568,21 @@ Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scope
 ..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The
 gitops and argocd modes are unchanged: their deliverer applies the folder with its own grants.
 
+**The way out of a refused kind on the merged path (#949).** On the PR path the request ends `failed`, holding nothing: a
+person takes the object out of the folder in Git and sends the request again. On the merged path main already holds the plan
+and the request holds the namespace, so `:retry` is the way out, as for any `sync_failed` request. The retry (`_apply_scope`,
+`jobs/watch_sync.py`) applies Git main's folder when it is the approved plan with only documents of kinds that cmapi does not
+write taken out, compared object by object (`written_documents_match`, `core/sync.py`), so exactly the approved objects of
+the kinds that cmapi writes are written. It sets such objects aside from the previous folder: one that the plan removes is
+neither deleted nor refused, the read does not wait for its absence, and the note of `applied` names it. cmapi never applied
+it, and a prune deletes only what its applier applied: kubectl's `--prune` is "Delete previously applied objects that are
+not in the set passed to the current invocation", of the kinds `--prune-allowlist` names ([Declarative Management of
+Kubernetes Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/), fetched 2026-12-08). A
+main that still holds such a document is refused again with `kind-not-written`, and a main that differs in anything else is
+refused as before. The first attempt is unchanged: main must hold the plan exactly. A `:revert` delivers nothing here: it
+restores the folder as it was before the plan, object included (`jobs/open_pr.py`, `open_revert`), so the revert's own
+request is refused the same way and ends `failed`, and main keeps the change that the cluster lacks.
+
 **What the read compares.** The Namespace's labels and annotations that the plan writes, and the absence of each one it
 drops from the previous folder; each ResourceQuota's `spec.hard` in both directions, by value, and its `scopes` and
 `scopeSelector`; each LimitRange's `spec.limits` item by item, after the API server's defaults for a Container item

@@ -18,8 +18,9 @@ from cmapi.core.git.base import GitUnavailable, as_plan
 from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
-from cmapi.core.sync import (ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable, application_name,
-                             check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan)
+from cmapi.core.sync import (KIND_NOT_WRITTEN, ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable,
+                             application_name, check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan,
+                             removed_objects, unwritten_set_aside, written_documents_match, written_kind)
 from cmapi.jobs.delivery import ADOPTION_STALE, adoption_stored, adoption_writes
 
 
@@ -154,6 +155,53 @@ def _reader_cache(ctx: AppContext, cluster_id: str):
         raise _NotYet(exc.detail) from exc
 
 
+def _apply_scope(ctx: AppContext, row, files: dict[str, str], previous: dict[str, str]
+                 ) -> tuple[dict[str, str], dict[str, str], list[str]] | None:
+    """What apply mode delivers after the merge: the folder it applies and reads, the previous folder that its prune and its
+    read compare with, and the objects that it leaves on the cluster. None when Git main's folder is not the approved plan.
+
+    The first attempt delivers the plan as approved, and main must hold it exactly. A plan that writes or removes an object of
+    a kind that cmapi does not write is refused before the first write (#924), and on this path main already holds the plan,
+    so the request stays sync_failed with the namespace's lock. A :retry is its way out (#949; docs/01, sync_failed: "synced
+    (:retry re-watches the sync)"):
+
+    - Main may differ from the plan only by such documents taken out (written_documents_match), as a person does in Git after
+      the refusal, and only when the plan holds one. Then exactly the approved objects of the kinds that cmapi writes are
+      applied. Any other difference is still a change that no request made, refused as before.
+    - Such objects are set aside from the previous folder, so one that the plan removes is neither deleted nor refused, and
+      the read does not wait for its absence. cmapi never applied it, and a prune deletes only what its applier applied:
+      `--prune` is "Delete previously applied objects that are not in the set passed to the current invocation", of the kinds
+      that `--prune-allowlist` names (Kubernetes, "Declarative Management of Kubernetes Objects Using Configuration Files",
+      https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/, fetched 2026-12-08). The note of
+      `applied` names each one.
+
+    A main that still holds such a document is the plan exactly, and check_plan refuses it again with kind-not-written."""
+    main: dict[str, str] | None = None
+
+    def same() -> bool:
+        nonlocal main
+        main = ctx.git.read_folder(folder(row.cluster_id, row.namespace))[0]
+        return main == files
+
+    # A folder that holds a name or text that is not UTF-8 is never the plan's: as_plan reads it as False (#626).
+    exact = as_plan(same)
+    if row.status != S.SYNC_FAILED.value:
+        return (files, previous, []) if exact else None
+    if not exact and (main is None or unwritten_set_aside(files) == files or not written_documents_match(main, files)):
+        return None
+    delivered = files if exact else main
+    left = [f"{kind}/{name}" for kind, _, name in removed_objects(row.namespace, delivered, previous) if not written_kind(kind)]
+    return delivered, unwritten_set_aside(previous), left
+
+
+def _left_note(left: list[str]) -> str:
+    """The objects that a :retry left as they are (_apply_scope), for the note of `applied`: the first ten by name."""
+    if not left:
+        return ""
+    shown = ", ".join(left[:10]) + (f" and {len(left) - 10} more" if len(left) > 10 else "")
+    return f"; left as they are on the cluster, of a kind that cmapi does not write ({KIND_NOT_WRITTEN}): {shown}"
+
+
 def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
@@ -180,9 +228,10 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
         return
     try:
         if mode == "apply":
-            # A folder that holds a name or text that is not UTF-8 is never the plan's: as_plan reads it as False (#626).
-            if not as_plan(lambda: ctx.git.read_folder(folder(row.cluster_id, row.namespace))[0] == files):
+            scope = _apply_scope(ctx, row, files, previous)
+            if scope is None:
                 return _refuse(repo, jobs, row, job, "Git main's folder differs from the approved plan; nothing applied")
+            files, previous, left = scope               # what this attempt applies, prunes and reads (#949)
             d = ApplyDelivery(_deliverer(ctx, row.cluster_id))
             writes = files
             if adoption_stored(row) is not None:
@@ -203,7 +252,8 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
             jobs.fence()
             n = d.apply_folder(writes, row.namespace)
             d.prune_objects(row.namespace, files, previous)
-            repo.event(row, "applied", "cmapi-deliverer", f"server-side applied {n} objects from Git {row.merge_sha[:8] if row.merge_sha else 'main'}")
+            repo.event(row, "applied", "cmapi-deliverer", f"server-side applied {n} objects from Git "
+                                                          f"{row.merge_sha[:8] if row.merge_sha else 'main'}{_left_note(left)}")
         elif mode == "gitops":
             # Whatever applies the folder applies main: a folder that is not the plan cannot reach the cluster as approved,
             # so a later change of it is refused at once, as in argocd mode (#751, D3 step 1; D7).
