@@ -1606,6 +1606,20 @@ try {
     api.state.hold = { match, until: new Promise((resolve) => { release = resolve; }) };
     return () => { api.state.hold = null; release(); };
   };
+  /**
+   * The next dry run on `path` reaches the stand-in as usual, and its answer gives the approval `reason`: a check that the page
+   * shows the new answer of a plan asked again, not the answer before it (review of PR #1032, finding 4).
+   */
+  const markNextPlan = async (page, path, reason) => {
+    let used = false;
+    await page.route((url) => url.pathname === path && url.searchParams.get("dryRun") === "true", async (route) => {
+      if (used || route.request().method() === "OPTIONS") return route.fallback();
+      used = true;
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, approval: { ...body.approval, reasons: [reason] } } });
+    });
+  };
 
   await check("1016-N New namespace: a Check made again offline is no pass: Submit is off, its status says the check waits for a connection, and nothing is sent; online again the check is sent once, and while it is in flight, as while any Check again is, the pass before is not shown and Submit is off", async () => {
     const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
@@ -2998,9 +3012,11 @@ try {
       await planOf(page, "medium");
       await approval.waitFor();
       assert.equal(dryRuns().length, 1);
+      // The second answer differs from the first, so the page is seen to show the new one.
+      await markNextPlan(page, dryRuns()[0].path, "Capacity reviewed again for this quota");
       await planOf(page);
       await waitFor(page, () => dryRuns().length === 2, "Plan change on the change that is planned asks again");
-      await approval.waitFor();
+      await approval.getByText(/Capacity reviewed again for this quota\./).waitFor();
       assert.deepEqual(dryRuns().map((c) => c.body), [{ tier: "medium", justification: null }, { tier: "medium", justification: null }]);
       assert.equal(patches().length, 2, "planning writes nothing");
       assert.deepEqual(errors, []);
@@ -5712,9 +5728,11 @@ try {
       await expCard(page).getByRole("button", { name: "Plan change" }).click();
       await waitFor(page, () => dryRuns().length === 2, "the change planned again is asked again, not answered from the cache");
       await planned.waitFor();
+      // The third answer differs from the ones before, so the page is seen to show the new one.
+      await markNextPlan(page, dryRuns()[0].path, "Policy reviewed again for this extension");
       await expCard(page).getByRole("button", { name: "Plan change" }).click();
       await waitFor(page, () => dryRuns().length === 3, "Plan change on the change that is planned asks again");
-      await planned.waitFor();
+      await planned.getByText(/Policy reviewed again for this extension\./).waitFor();
       assert.ok(Date.now() - started < 15_000, "within the portal's default staleTime of 15 s");
       assert.deepEqual(dryRuns().map((c) => c.body), [{ days: 7 }, { days: 7 }, { days: 7 }]);
       assert.equal(expPosts(dated, "extend").length, 3, "planning writes nothing");
