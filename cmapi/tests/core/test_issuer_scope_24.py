@@ -9,6 +9,7 @@ cluster by deploy/kind-test.sh, "the issuer's policy". No database.
 """
 from __future__ import annotations
 
+import atexit
 import functools
 import json
 import os
@@ -106,6 +107,7 @@ def evaluator() -> str:
             pytest.fail("CMAPI_REQUIRE_GO=1 and no go on PATH")
         pytest.skip("no go on PATH")
     out = Path(tempfile.mkdtemp(prefix="cmapi-issuerpolicy-"))
+    atexit.register(shutil.rmtree, out, ignore_errors=True)
     r = subprocess.run([go, "build", "-o", str(out / "issuerpolicy"), "."], cwd=EVALUATOR, capture_output=True, text=True,
                        timeout=900)
     assert r.returncode == 0, r.stderr
