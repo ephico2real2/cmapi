@@ -47,9 +47,13 @@ spec:
     - expression: variables.ownRenewal || variables.declared
       reason: Forbidden
       message: cmapi-issuer may only issue a token for a ServiceAccount that the namespace's annotation cmapi.net/token-serviceaccounts lists
+    # A TokenRequest reaches CEL as a map with every key of its spec, an unset boundObjectRef as null ("boundObjectRef" has no
+    # omitempty, and the converter writes a nil pointer as a null key), and in CEL "has(e.f) indicates whether the string f is a
+    # key in the map" while "null does not connote absence" (cel-spec langdef): so has() alone is true for cmapi's unbound
+    # request, and the test is for null. cmapi/tests/core/issuerpolicy runs them in the API server's own CEL code.
     - expression: >-
-        variables.ownRenewal || (!has(object.spec.boundObjectRef) && has(object.spec.expirationSeconds)
-        && object.spec.expirationSeconds <= 86400)
+        variables.ownRenewal || ((!has(object.spec.boundObjectRef) || object.spec.boundObjectRef == null)
+        && has(object.spec.expirationSeconds) && object.spec.expirationSeconds <= 86400)
       reason: Forbidden
       message: cmapi-issuer may only issue an unbound workload token of at most 86400 seconds
 ---

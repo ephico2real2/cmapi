@@ -30,10 +30,14 @@ jobs:
         with:
           node-version: '24'
       # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355).
+      # tests/core/test_issuer_scope_24.py builds issuerpolicy/main.go: the API server's admission CEL (#895), whose go.mod
+      # asks the newer Go, which builds both.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: cmapi/tests/core/yamlread/go.mod
-          cache-dependency-path: cmapi/tests/core/yamlread/go.sum
+          go-version-file: cmapi/tests/core/issuerpolicy/go.mod
+          cache-dependency-path: |
+            cmapi/tests/core/yamlread/go.sum
+            cmapi/tests/core/issuerpolicy/go.sum
       - name: The Kyverno CLI that the image pins
         # The version and SHA-256 come from cmapi/Containerfile, so the image and this job cannot drift apart. The rendered
         # policies (#212) are run through it by tests/core/test_policygen.py, which fails here rather than skip.
@@ -77,10 +81,14 @@ jobs:
         with:
           version: v3.19.0
       # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355).
+      # tests/core/test_issuer_scope_24.py builds issuerpolicy/main.go: the API server's admission CEL (#895), whose go.mod
+      # asks the newer Go, which builds both.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: cmapi/tests/core/yamlread/go.mod
-          cache-dependency-path: cmapi/tests/core/yamlread/go.sum
+          go-version-file: cmapi/tests/core/issuerpolicy/go.mod
+          cache-dependency-path: |
+            cmapi/tests/core/yamlread/go.sum
+            cmapi/tests/core/issuerpolicy/go.sum
       # The tests run on what the image ships (#655): its hashed lock, then the test tools (pytest, jsonschema and what they
       # need) from the reference code's hashed lock, which holds every package the two share at the image's version
       # (cmapi/lock.sh); then cmapi as the image installs it, with no dependencies, the lock's build backend and no index.
