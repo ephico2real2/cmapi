@@ -225,17 +225,19 @@ def scoped_removals(namespace: str, files: Mapping[str, str | None],
                     previous: Mapping[str, str | None]) -> tuple[list[tuple[str, str | None, str]], str | None]:
     """The objects the previous folder holds and the plan does not (removed_objects), and why the first that the request may
     not delete is refused, or None: an object of a kind that cmapi does not write (_not_written, asked first: #947), or
-    outside the request's namespace (_outside), or a document of such a removal that names another API group than the one
-    cmapi writes its kind in (written_document). removed_objects names an object by kind, namespace and name, and the client
-    deletes the kind at its own path (RESOURCES): a removed ServiceAccount of another group would delete the core
-    ServiceAccount of that name (#1040's review)."""
+    outside the request's namespace (_outside), or a previous document of a kind that cmapi writes, in another API group
+    (written_document), that the plan does not hold in that group. removed_objects names an object by kind, namespace and
+    name, and the client deletes the kind at its own path (RESOURCES): a removed ServiceAccount of another group would delete
+    the core ServiceAccount of that name, and a core one that the plan keeps hid the removal (#1040's review). So each such
+    removal is matched with its group, as kubectl's --prune-allowlist names group-version-kinds."""
     removed = removed_objects(namespace, files, previous)
     for kind, ns, name in removed:
         why = _not_written(kind, name) or _outside(namespace, kind, ns, name)
         if why:
             return removed, why
-    gone = set(removed)
-    other = next((d for d in _docs(previous) if not written_document(d) and _identity(d, namespace) in gone), None)
+    planned = {(_api_group(d.get("apiVersion")), _identity(d, namespace)) for d in _docs(files)}
+    other = next((d for d in _docs(previous) if written_kind(d.get("kind")) and not written_document(d)
+                  and (_api_group(d.get("apiVersion")), _identity(d, namespace)) not in planned), None)
     return removed, (_other_group(other) if other is not None else None)
 
 
@@ -254,12 +256,12 @@ def unwritten_set_aside(files: Mapping[str, str | None]) -> dict[str, str]:
     """The folder with each object that cmapi does not write (written_document) taken out (#949). A file that holds no such
     object keeps its text, and one left with no document is left out, as Git holds no such file once a person takes the object
     out. A file that loses one keeps each other document, an object or not, written again with kube_yaml.dump_all, which every
-    reader takes back as the same data; an empty document (a `---` alone) is no document."""
+    reader takes back as the same data. A written `null` is a document; an empty one (a `---` alone) is none (load_stream)."""
     out: dict[str, str] = {}
     for path, text in files.items():
         if text is None:
             continue
-        docs = [d for d in kube_yaml.load_stream(text) if d is not None]
+        docs = kube_yaml.load_stream(text)
         kept = [d for d in docs if not isinstance(d, dict) or written_document(d)]
         if len(kept) == len(docs):
             out[path] = text
@@ -284,7 +286,7 @@ def _wire(text: str) -> str:
     1.0, and as keys "true", "1" and "1.0": "When a dictionary is converted into JSON, all the keys of the dictionary are
     converted to strings" (Python, json, https://docs.python.org/3/library/json.html, fetched 2026-12-08). ValueError or
     TypeError for a value that JSON cannot write, which no apply could send."""
-    sent = json.dumps([d for d in kube_yaml.load_stream(text) if d is not None], allow_nan=False)
+    sent = json.dumps(kube_yaml.load_stream(text), allow_nan=False)
     return json.dumps(json.loads(sent, object_pairs_hook=_unique), sort_keys=True, allow_nan=False)
 
 
@@ -307,16 +309,18 @@ def written_documents_match(main: Mapping[str, str], files: Mapping[str, str]) -
 def set_aside_names(namespace: str, *folders: Mapping[str, str | None]) -> list[str]:
     """The name of each object that unwritten_set_aside takes out of these folders, once each, in order (document_name): for
     the note of a :retry's `applied` (#949). Its name only, never a field, so a Secret's data stays in Git. One in another
-    namespace than the request's is named with it."""
+    namespace than the request's is named with it. A document whose kind, name or namespace is not text (a misindented block)
+    names no object, and is not named: its fields stay out of the note (#1040's review)."""
     names: dict[str, None] = {}
     for files in folders:
         for path in sorted(files):
             for doc in kube_yaml.load_all(files[path]):
-                meta = doc.get("metadata")
-                name = meta.get("name") if isinstance(meta, dict) else None
-                if written_document(doc) or not isinstance(name, str) or not name:
+                kind, meta = doc.get("kind"), doc.get("metadata")
+                if written_document(doc) or not isinstance(kind, str) or not kind or not isinstance(meta, dict):
                     continue
-                ns = meta.get("namespace") or namespace
+                name, ns = meta.get("name"), meta.get("namespace") or namespace
+                if not isinstance(name, str) or not name or not isinstance(ns, str):
+                    continue
                 names[document_name(doc) if ns == namespace else f"{document_name(doc)} in namespace {ns}"] = None
     return list(names)
 

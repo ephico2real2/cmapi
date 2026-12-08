@@ -498,3 +498,109 @@ def test_the_applied_note_names_every_object_set_aside_and_none_of_its_fields():
     note = _left_note(left)
     assert all(name in note for name in left) and "more" not in note
     assert "marker" not in note and "stringData" not in note
+
+
+# ---------------------------------------------------------------------------------------------- the review of 9fc1bc58
+# Reviewer 1 (Codex) found each case below in its final pass; reviewer 2 (Opus) reproduced each on 9fc1bc58 before the fix.
+
+def test_an_explicit_null_document_counts_in_a_rewritten_file():
+    """Medium 1: PyYAML builds None for a written `null` and for an empty document alike, so a `null` document could be added
+    to or taken out of a rewritten file. A written null is a document; a `---` with nothing after it is none."""
+    from cmapi.core.sync import written_documents_match
+
+    kept, pod, null = yaml.safe_dump(SA), "---\n" + yaml.safe_dump(POD), "---\nnull\n"
+    plan, with_null = {"mixed.yaml": kept + pod}, {"mixed.yaml": kept + null + pod}
+    assert written_documents_match({"mixed.yaml": kept + null}, plan) is False, "a null document added"
+    assert written_documents_match({"mixed.yaml": kept}, with_null) is False, "a null document taken out"
+    assert written_documents_match({"mixed.yaml": kept + null}, with_null) is True
+    assert written_documents_match({"mixed.yaml": kept + "---\n"}, plan) is True, "an empty document is none"
+
+
+@pytest.mark.parametrize("before", ["foreign-only", "both"])
+def test_a_core_object_of_the_same_name_does_not_hide_a_removal_of_another_group(before):
+    """Medium 2: removed_objects names an object by kind, namespace and name, so a core ServiceAccount that the plan keeps hid the
+    removal of the ServiceAccount of another group with that name, which was then neither refused nor set aside by a person's
+    :retry. Each removal is now matched with its group: refused before the first write, and a retry sets it aside."""
+    from unittest.mock import Mock
+
+    from cmapi.core.sync import ApplyDelivery, ApplyRefused, check_plan, unwritten_set_aside
+
+    core = {"sa.yaml": yaml.safe_dump(SA)}
+    foreign = {"foreign.yaml": yaml.safe_dump({**SA, "apiVersion": "iam.example.invalid/v1"})}
+    previous = {**core, **foreign} if before == "both" else foreign
+    with pytest.raises(ApplyRefused, match="ServiceAccount.iam.example.invalid/deployer: kind-not-written"):
+        check_plan("payments-dev", core, core, previous)
+    projected = unwritten_set_aside(previous)
+    check_plan("payments-dev", core, core, projected)
+    client = Mock()
+    assert ApplyDelivery(client).prune_objects("payments-dev", core, projected) == 0
+    client.delete.assert_not_called()
+
+
+@pytest.mark.parametrize("attempts", [1, 5], ids=["retrying", "spent"])
+@pytest.mark.parametrize("kind", ["watch_sync", "open_revert"])
+def test_a_failure_is_recorded_in_the_lock_order_of_its_handler(world, kind, attempts):
+    """Medium 3, on two connections. watch_sync and open_revert lock the request, then their job (the fence, the worker's lease
+    check). The failure of such a job was recorded job first, then request (worker.py _record_failure): a handler of the same
+    job resumed after its lease passed on would hold the request and wait for the job while the recording held the job and
+    waited for the request, a deadlock. Connection A holds the request as such a handler does; the recording, on its own
+    connection, must then wait without holding the job, so A takes the job at once (NOWAIT)."""
+    import threading
+    import time
+
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    from cmapi.core.db.repo import JobRepo, RequestRepo
+    from cmapi.worker import Worker
+
+    client, ctx, git, kube, validator, keys = world
+    rid = refused_on_merge(world, "serviceaccounts.yaml", yaml.safe_dump(POD, sort_keys=False))
+    with ctx.db.session() as s:
+        jid = JobRepo(s).enqueue(kind, request_id=rid, cluster_id="CRC").job_id
+        generation = s.execute(text("UPDATE jobs SET locked_by = 'w2', lease_generation = lease_generation + 1, "
+                                    "locked_until = now() + interval '5 minutes' WHERE job_id = :id RETURNING lease_generation"),
+                               {"id": jid}).scalar_one()
+    failed: list[BaseException] = []
+
+    def record():
+        try:
+            Worker(ctx, "w2")._record_failure(jid, kind, rid, attempts, generation, "RuntimeError: fixture")
+        except BaseException as exc:                       # noqa: BLE001 - reported by the assertion below
+            failed.append(exc)
+
+    job_free = None
+    with ctx.db.session() as a:
+        RequestRepo(a).get_for_update(rid)                 # A: the handler holds the request
+        recording = threading.Thread(target=record)
+        recording.start()
+        deadline = time.monotonic() + 10
+        with ctx.db.session() as probe:                    # until the recording waits on a lock
+            while time.monotonic() < deadline and not probe.execute(text(
+                    "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )).scalar_one():
+                time.sleep(0.05)
+        try:
+            a.execute(text("SELECT job_id FROM jobs WHERE job_id = :id FOR UPDATE NOWAIT"), {"id": jid}).one()
+            job_free = True
+        except OperationalError as exc:
+            job_free = getattr(exc.orig, "sqlstate", None)
+            a.rollback()
+    recording.join(30)
+    assert job_free is True, f"the recording held the job while it waited for the request ({job_free})"
+    assert not recording.is_alive() and failed == []
+    with ctx.db.session() as s:
+        assert "RuntimeError: fixture" in (s.execute(text("SELECT last_error FROM jobs WHERE job_id = :id"), {"id": jid})
+                                           .scalar_one() or "") or attempts == 5
+        assert any(e.event == "error" for e in RequestRepo(s).events(rid))
+
+
+def test_the_note_names_only_objects_whose_identity_is_text():
+    """Medium 4: a name with a mapping for its namespace or its kind (a misindented block) was written into the note of
+    `applied` whole. Such a document names no object, so the note leaves it out."""
+    from cmapi.core.sync import set_aside_names
+
+    valid = {"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "fixture"}}
+    misplaced = {"fixture-field": "public-marker"}
+    docs = [valid, {**valid, "metadata": {"name": "broken", "namespace": misplaced}}, {**valid, "kind": misplaced}]
+    assert set_aside_names("payments-dev", {"mixed.yaml": yaml.safe_dump_all(docs)}) == ["Secret/fixture"]

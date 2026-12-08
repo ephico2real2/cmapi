@@ -134,12 +134,23 @@ def load_all(text: str | None) -> list[dict[str, Any]]:
 
 
 def load_stream(text: str | None) -> list[Any]:
-    """Every document of a YAML stream, in order, as load_all reads it, the ones that are no object kept too: an empty document
-    is None, and a scalar or a sequence is itself. For a comparison of a whole file (core/sync.py, written_documents_match),
-    where a document that is no object is still a difference. Raises yaml.YAMLError as load_all does."""
+    """Every document of a YAML stream that holds something, in order, the ones that are no object kept too: a scalar, a
+    sequence, or an explicit `null` (None). For a comparison of a whole file (core/sync.py, written_documents_match), where a
+    document that is no object is still a difference. An empty document (a `---` with nothing after it) is left out: PyYAML
+    builds None for it as for a written `null`, so it is told apart by its node, which the parser gives no width
+    (parser.py process_empty_scalar: "ScalarEvent(None, None, (True, False), '', mark, mark)", PyYAML 6.0.2). The loop is
+    PyYAML's own load_all, node by node. Raises yaml.YAMLError as load_all does."""
+    loader = _KubeSafeLoader(text or "")
     try:
-        return list(yaml.load_all(text or "", Loader=_KubeSafeLoader))
+        docs = []
+        while loader.check_node():
+            node = loader.get_node()
+            if not (isinstance(node, yaml.ScalarNode) and node.start_mark.index == node.end_mark.index):
+                docs.append(loader.construct_document(node))
+        return docs
     except RecursionError as exc:
         # PyYAML's parser and composer recurse once for each level of nesting, so a file some hundreds of levels deep
         # (measured with PyYAML 6.0.2 on Python 3.12: 500) exhausts the stack. It is the file's state, as a parse error is.
         raise yaml.MarkedYAMLError(problem="a document nested deeper than the reader can read") from exc
+    finally:
+        loader.dispose()

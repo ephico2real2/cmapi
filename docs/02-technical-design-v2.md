@@ -2576,7 +2576,7 @@ waiting when another job of the request failed it, reads main as the first attem
 Such a retry (`_apply_scope`) delivers when Git main's folder is the approved plan with only documents that cmapi does not
 write taken out (`written_documents_match`, `core/sync.py`): main holds exactly the plan's files less those left with no
 document, each file that lost no document holds the plan's text, and each that did holds the plan's other documents, objects or
-not, compared as the JSON that the deliverer sends, keys sorted, never as Python values. Python takes `True`, `1` and `1.0` as
+not (a written `null` is a document, an empty `---` none), compared as the JSON that the deliverer sends, keys sorted, never as Python values. Python takes `True`, `1` and `1.0` as
 equal; YAML does not ("Two nodes must have the same tag and content to be equal", [YAML 1.2.2](https://yaml.org/spec/1.2.2/),
 3.2.1.3), and JSON writes them as three annotation names, `"true"`, `"1"` and `"1.0"` ("When a dictionary is converted into
 JSON, all the keys of the dictionary are converted to strings", [Python `json`](https://docs.python.org/3/library/json.html)).
@@ -2588,7 +2588,7 @@ IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/), 
 `--prune-allowlist` is "A list of group-version-kinds (GVKs) to consider for pruning" ([Declarative Management of Kubernetes
 Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/), fetched 2026-12-08). A DELETE names
 no group, so a removed document of another group is refused before the first write with `kind-not-written`, never sent as a
-delete of the core object of that name (#1040's review; before it, the prune deleted that object). The retry sets such objects
+delete of the core object of that name, and a core object of the same name that the plan keeps does not hide it (#1040's review; before it, the prune deleted that object). The retry sets such objects
 aside from the previous folder too: one that the plan removes is neither deleted nor refused, and the read does not wait for its
 absence. cmapi's prune deletes only the objects of the kinds it writes that the previous folder holds and the delivered folder
 does not, as `--prune-allowlist` limits `--prune` to the kinds it names. The note of `applied` names every object set aside,
@@ -2596,7 +2596,8 @@ from the plan and from the previous folder, by kind, group and name only, and th
 such a document is refused again with `kind-not-written`, and a main that differs in anything else is refused as before. The
 first attempt is unchanged: main must hold the plan exactly. The watch holds the request's row from its first read to its
 commit, and `open_revert` takes the same row first, so a `:revert` cannot release the request while a retry writes the
-cluster. A `:revert` delivers nothing here: it restores the folder as it was before the plan, object included
+cluster; the worker records a failure of either job in the same order, the request before the job (`REQUEST_FIRST`,
+`worker.py`), so a handler resumed after its lease passed on and the recording of its job's failure never wait on each other. A `:revert` delivers nothing here: it restores the folder as it was before the plan, object included
 (`jobs/open_pr.py`, `open_revert`), so the revert's own request is refused the same way and ends `failed`, and main keeps the
 change that the cluster lacks.
 
