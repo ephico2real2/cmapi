@@ -155,6 +155,40 @@ def test_the_volumes_own_entries_and_a_path_are_never_a_token(hooked):
     assert r.status_code == 401
 
 
+def test_a_key_that_names_no_cluster_is_never_a_token(hooked):
+    """#891, review of PR #1031: a key that a Secret allows and that is no cluster ID (`ocp-gf1`, a label value) identifies no
+    cluster, so a notification sent with its token is 401, as for any unknown token. Before, it authenticated as `ocp-gf1`, a
+    cluster that the registry refuses and no path finds, and was answered 200. CRC's key beside it still authenticates."""
+    client, ctx, git, kube, validator, keys = hooked
+    token = "ocp-gf1-token-0123456789abcdef0123456789ab"
+    (ctx.settings.argocd_webhook_tokens_dir / "ocp-gf1").write_text(token)
+    r = post(client, note(ctx, "cluster-configs-ocp-gf1", cluster="ocp-gf1"), token=token)
+    assert (r.status_code, r.json().get("code")) == (401, "webhook-token-invalid"), r.text
+    r = post(client, note(ctx, app_of(ctx)))
+    assert r.status_code == 200, r.text
+
+
+def test_a_legacy_key_counts_for_ambiguity_and_identifies_no_cluster(tmp_path):
+    """Second review of PR #1031: during a rename the Secret can hold the old key (`old-name`, a key the release before #891
+    read as a cluster) beside the new one with the same token. That token was refused as two clusters' and stays refused;
+    a legacy key alone turns nothing on and authenticates no one, and a cluster ID's own token is unaffected. QA_ is a
+    cluster ID that the legacy rule refuses (it ends in `_`; #1030 may change the pattern)."""
+    from cmapi.core.argocd_webhook import Unauthorized, authenticate, tokens
+
+    legacy = tmp_path / "old-name"
+    legacy.write_bytes(b"sample")
+    assert tokens(tmp_path) == {}, "a legacy key alone: the receiver stays off"
+    (tmp_path / "QA_").write_bytes(b"another")
+    with pytest.raises(Unauthorized):
+        authenticate(tokens(tmp_path), "Bearer sample")
+    (tmp_path / "CRC").write_bytes(b"sample")
+    with pytest.raises(Unauthorized):
+        authenticate(tokens(tmp_path), "Bearer sample")
+    assert authenticate(tokens(tmp_path), "Bearer another") == "QA_"
+    legacy.unlink()
+    assert authenticate(tokens(tmp_path), "Bearer sample") == "CRC"
+
+
 def test_the_body_is_checked_only_after_the_token(hooked):
     client, ctx, git, kube, validator, keys = hooked
     assert post(client, b"not json", token="wrong").status_code == 401, "an unauthenticated caller never reaches the parser"
@@ -182,8 +216,8 @@ def test_with_no_secret_mounted_the_receiver_is_off(world, monkeypatch, tmp_path
 
 def test_a_partial_token_directory_never_authenticates(tmp_path):
     from cmapi.core.argocd_webhook import tokens
-    (tmp_path / "A").write_text("sample")
-    (tmp_path / "B").symlink_to(tmp_path / "missing")
+    (tmp_path / "A1").write_text("sample")
+    (tmp_path / "B1").symlink_to(tmp_path / "missing")
     assert tokens(tmp_path) == {}
 
 
@@ -261,7 +295,7 @@ def test_authentication_compares_every_cluster_with_compare_digest(monkeypatch):
         return compare(sent, known)
 
     monkeypatch.setattr(argocd_webhook.hmac, "compare_digest", observe)
-    assert argocd_webhook.authenticate({"A": b"sample-a", "B": b"sample-b"}, "Bearer sample-a") == "A"
+    assert argocd_webhook.authenticate({"A1": b"sample-a", "B1": b"sample-b"}, "Bearer sample-a") == "A1"
     assert compared == [b"sample-a", b"sample-b"]
 
 
@@ -270,13 +304,13 @@ def test_projected_secret_reads_new_keys_before_public_aliases(tmp_path):
     for name in ("old", "new"):
         directory = tmp_path / (".." + name)
         directory.mkdir()
-        (directory / "A").write_bytes(name.encode())
-    (tmp_path / "..new" / "B").write_bytes(b"new")
+        (directory / "A1").write_bytes(name.encode())
+    (tmp_path / "..new" / "B1").write_bytes(b"new")
     data = tmp_path / "..data"
     data.symlink_to("..old")
-    (tmp_path / "A").symlink_to("..data/A")
-    assert tokens(tmp_path) == {"A": b"old"}
+    (tmp_path / "A1").symlink_to("..data/A1")
+    assert tokens(tmp_path) == {"A1": b"old"}
     pending = tmp_path / "..next"
     pending.symlink_to("..new")
     pending.replace(data)
-    assert tokens(tmp_path) == {"A": b"new", "B": b"new"}
+    assert tokens(tmp_path) == {"A1": b"new", "B1": b"new"}

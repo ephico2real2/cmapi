@@ -35,25 +35,29 @@ def test_every_advertised_status_has_a_producer_and_only_those_metrics(monkeypat
         "forbidden": answering("/api/v1/namespaces", httpx.Response(403, json={})),
         "bad-response": html_proxy,
     }
+    # Each import is named after the status it must produce, in a cluster ID's form (#891: a label that is no cluster ID is
+    # refused as invalid-secret before any check runs).
+    cid = {status: status.upper().replace("-", "_") for status in handlers}
     metrics = CollectorRegistry()
     monkeypatch.setattr(registry_module, "CLUSTER_STATUS",
                         Gauge("cmapi_cluster_status", "Status", ["cluster_id", "status"], registry=metrics))
-    imports = [secret(status, **({"token": ""} if status == "invalid-secret" else {}))
+    imports = [secret(cid[status], **({"token": ""} if status == "invalid-secret" else {}))
                for status in handlers if status != "not-imported"]
-    reg = registry(handlers, imports)
+    reg = registry({cid[status]: handler for status, handler in handlers.items()}, imports)
     try:
         reg.refresh()
-        produced = {cid: st.status for cid, st in reg.clusters.items()}
-        assert produced == {status: status for status in handlers}
+        produced = {cluster: st.status for cluster, st in reg.clusters.items()}
+        assert produced == {cid[status]: status for status in handlers}
         assert set(STATUSES) == set(produced.values()), "every listed cluster status needs a reachable producer"
         samples = [sample for metric in metrics.collect() for sample in metric.samples]
         assert {sample.labels["status"] for sample in samples} == set(handlers)
-        for cid in handlers.keys() - {"not-imported"}:
+        for expected in handlers.keys() - {"not-imported"}:
             series = {sample.labels["status"]: sample.value for sample in samples
-                      if sample.labels["cluster_id"] == cid}
-            assert series == {status: int(status == cid) for status in handlers}
-        assert not any(sample.labels["cluster_id"] == "not-imported" for sample in samples)
-        for status, st in reg.clusters.items():
+                      if sample.labels["cluster_id"] == cid[expected]}
+            assert series == {status: int(status == expected) for status in handlers}
+        assert not any(sample.labels["cluster_id"] == cid["not-imported"] for sample in samples)
+        for st in reg.clusters.values():
+            status = st.status
             if status != "connected":
                 projected, detail = st.not_connected()
                 assert projected == ("not-imported" if status == "not-imported" else "unreachable")
