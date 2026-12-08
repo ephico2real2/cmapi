@@ -1631,6 +1631,11 @@ try {
       assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
       const status = async () => (await page.locator(`#${await submitButton(page).getAttribute("aria-describedby")}`).innerText()).replace(/\s+/g, " ").trim();
       const isDryRun = (c) => c.method === "POST" && c.path === "/api/v1/clusters/CRC/namespaces" && c.query.dryRun === "true";
+      // Offline and online again with no Check: the plan on the page is not asked again by itself (DRY_RUN, refetchOnReconnect).
+      await goOffline(page);
+      await goOnline(page);
+      await page.waitForTimeout(500);
+      assert.equal(dryRuns().length, 1, "no dry run without a Check");
       await goOffline(page);
       await checkButton(page).click();
       await panel(page).getByText(HELD_CHECK).waitFor();
@@ -1816,6 +1821,14 @@ try {
       assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
       await page.waitForTimeout(300);
       assert.equal(plansMade().length, 2, "a name that the form refuses is not sent");
+      // The ranking moves back to a short ID: Check asks it, and the name on that cluster passes (review 2 of PR #1032, M6).
+      rankFirst("dev-a");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 3, "Check ranks again after the cluster before made the name too long");
+      assert.deepEqual(plansMade()[2], ["dev-a", "abc-payments-dev-a", WHY]);
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   });
@@ -1924,6 +1937,184 @@ try {
       await waitFor(page, () => dryRuns().length === 2, "the new Check asks cmapi");
       await passed(page).waitFor();
       assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  // Review 2 of PR #1032 (Codex gpt-6.2-astra; reproduced and fixed by Opus 5.5): a Check is its own request from its first
+  // answer on, a Check that plans nothing or that a change ended leaves no plan, and the form's stamp is its raw inputs.
+  await check("1016-J New namespace: a Check pressed again before the first answer is its own: offline it waits for a connection with Submit off, the first answer is no pass for it, and online again it is sent (H1)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    let release = () => {};
+    try {
+      await newTab(page);
+      await fill479(page);
+      release = holdCalls((c) => c.method === "POST" && c.path === "/api/v1/clusters/CRC/namespaces" && c.query.dryRun === "true");
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 1, "the first dry run reaches cmapi");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      release();
+      await page.waitForTimeout(500);
+      assert.equal(await passed(page).count(), 0, "the first answer is not this Check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 1, "the Check still waits for a connection");
+      await goOnline(page);
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the Check that waited is sent");
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-B New namespace: a Check that ranks no cluster leaves no plan: a ranking that comes back later does not bring the pass before back (M3)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      rankFirst();
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await panel(page).getByText("No cluster is ranked for this request yet. The Placement preview says why.").waitFor();
+      // Capacity comes back: the preview, older than its 60 s, is ranked again when the browser is online again.
+      rankFirst("CRC");
+      await page.clock.fastForward("01:01");
+      await goOffline(page);
+      await goOnline(page);
+      await placementCard(page).getByText(/Submitting reserves CRC/).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(dryRuns().length, 1, "no dry run since the first Check");
+      assert.equal(await passed(page).count(), 0, "the pass of the Check before the one that ranked nothing is not shown");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-F New namespace: a dry run held offline is ended by a change of the form: online again it is not sent (M4)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      // The ranking is fresh, so the Check goes on to its dry run, which waits for a connection.
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      await page.getByLabel("Justification").fill("Another reason");
+      await panel(page).getByText(CHANGED).waitFor();
+      await goOnline(page);
+      await page.waitForTimeout(800);
+      assert.equal(dryRuns().length, 1, "the dry run of the form left is not sent");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-I New namespace: with an optional name end copied from the cluster, a middle emptied and typed again is a change of the form: Submit stays off until a new Check (M5)", async () => {
+    const keys = structuredClone(KEYS_479);
+    delete keys.labels.properties["company.net/mnemonic"]["x-cmapi-namespace-prefix"];
+    keys.labels.properties["company.net/app-environment"]["x-cmapi-derived-from"] = "cluster";
+    keys.labels.required = keys.labels.required.filter((k) => k !== "company.net/app-environment");
+    const { context, page, errors } = await fresh({ metadataKeys: keys, clusters: [{ ...CRC_CLUSTER, clusterId: "dev-a" }] });
+    try {
+      await newTab(page);
+      await page.getByLabel("Mnemonic (required)").fill("abc");
+      await page.getByLabel("Line of business (required)").fill("amgsst");
+      await page.getByLabel("Critical level (required)").selectOption("1");
+      await page.getByLabel("Team DL (required)").fill("payments-team@company.net");
+      await page.getByLabel("Justification").fill(WHY);
+      await placementCard(page).getByText(/Submitting reserves dev-a/).waitFor();
+      const middle = page.locator("#ns-name");
+      await middle.fill("abc-dev");
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.deepEqual(plansMade(), [["dev-a", "abc-dev-dev-a", WHY]]);
+      await middle.fill("");
+      await page.waitForTimeout(200);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await middle.fill("abc-dev");
+      await page.waitForTimeout(300);
+      assert.equal(await passed(page).count(), 0, "the pass of the form before is not shown");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-O New namespace: the calendar day turning is no change of a form with no expiry date: a Check that waits for its ranking then plans (M8)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    let release = () => {};
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      await page.clock.fastForward("01:01");
+      const isRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true";
+      const before = api.state.seen.filter(isRank).length;
+      release = holdCalls(isRank);
+      await checkButton(page).click();
+      await waitFor(page, () => api.state.seen.filter(isRank).length > before, "the ranking is held");
+      // The next day for the form's calendar (new Date()), not for Query's clock (Date.now()).
+      await page.evaluate(() => {
+        const ClockDate = Date;
+        window.Date = new Proxy(ClockDate, {
+          construct(target, args, newTarget) { return Reflect.construct(target, args.length ? args : [ClockDate.now() + 864e5], newTarget); }
+        });
+      });
+      await extraToggle(page).click();   // a render on the new day
+      release();
+      await waitFor(page, () => dryRuns().length === 2, "the Check plans on the next day");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-Z New namespace: the form's own checks of a Check that a change ended do not replace the checks of the form now (L7)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      // The pattern worker's answers go through this, so one check of a pattern can be held.
+      await page.addInitScript(() => {
+        const Real = window.Worker;
+        window.__held = null;
+        window.Worker = class extends Real {
+          addEventListener(type, fn, options) {
+            if (type !== "message") return super.addEventListener(type, fn, options);
+            const wrapped = (e) => (window.__held ? window.__held.push(() => fn(e)) : fn(e));
+            (this.__wrapped ??= new Map()).set(fn, wrapped);
+            return super.addEventListener(type, wrapped, options);
+          }
+          removeEventListener(type, fn, options) { return super.removeEventListener(type, this.__wrapped?.get(fn) ?? fn, options); }
+        };
+      });
+      await newTab(page);
+      await fill479(page);
+      const dl = page.getByLabel("Team DL (required)");
+      await dl.fill("not-an-address");
+      await page.getByLabel("Cost center (optional)").fill("cc-1234");
+      await page.getByLabel("App (optional)").fill("pay-app");
+      await page.waitForTimeout(500);
+      // Form A: a mnemonic not checked before, and Check at once. Its first pattern check waits in the worker.
+      await page.evaluate(() => { window.__held = []; });
+      await page.getByLabel("Mnemonic (required)").fill("abcd");
+      await checkButton(page).click();
+      await page.waitForFunction(() => window.__held.length > 0);
+      // Form B: two fewer values to check. Its own checks run after A's first one, and end before A's.
+      await page.getByLabel("Cost center (optional)").fill("");
+      await page.getByLabel("App (optional)").fill("");
+      await page.waitForTimeout(300);
+      await page.evaluate(() => { const held = window.__held; window.__held = null; for (const go of held) go(); });
+      await page.waitForTimeout(1000);
+      assert.equal(await dl.getAttribute("aria-invalid"), "true", "the form now still shows its own problem");
+      assert.equal(dryRuns().length, 0);
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   });
