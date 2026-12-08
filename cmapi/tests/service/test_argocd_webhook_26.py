@@ -156,8 +156,8 @@ def test_the_volumes_own_entries_and_a_path_are_never_a_token(hooked):
 
 
 def test_a_key_that_names_no_cluster_is_never_a_token(hooked):
-    """#891, review of PR #1031: a key that a Secret allows and that is no cluster ID (`ocp-gf1`, a label value) is never read
-    as a token, so a notification sent with it is 401, as for any unknown token. Before, it authenticated as `ocp-gf1`, a
+    """#891, review of PR #1031: a key that a Secret allows and that is no cluster ID (`ocp-gf1`, a label value) identifies no
+    cluster, so a notification sent with its token is 401, as for any unknown token. Before, it authenticated as `ocp-gf1`, a
     cluster that the registry refuses and no path finds, and was answered 200. CRC's key beside it still authenticates."""
     client, ctx, git, kube, validator, keys = hooked
     token = "ocp-gf1-token-0123456789abcdef0123456789ab"
@@ -166,6 +166,27 @@ def test_a_key_that_names_no_cluster_is_never_a_token(hooked):
     assert (r.status_code, r.json().get("code")) == (401, "webhook-token-invalid"), r.text
     r = post(client, note(ctx, app_of(ctx)))
     assert r.status_code == 200, r.text
+
+
+def test_a_legacy_key_counts_for_ambiguity_and_identifies_no_cluster(tmp_path):
+    """Second review of PR #1031: during a rename the Secret can hold the old key (`old-name`, a key the release before #891
+    read as a cluster) beside the new one with the same token. That token was refused as two clusters' and stays refused;
+    a legacy key alone turns nothing on and authenticates no one, and a cluster ID's own token is unaffected. QA_ is a
+    cluster ID that the legacy rule refuses (it ends in `_`; #1030 may change the pattern)."""
+    from cmapi.core.argocd_webhook import Unauthorized, authenticate, tokens
+
+    legacy = tmp_path / "old-name"
+    legacy.write_bytes(b"sample")
+    assert tokens(tmp_path) == {}, "a legacy key alone: the receiver stays off"
+    (tmp_path / "QA_").write_bytes(b"another")
+    with pytest.raises(Unauthorized):
+        authenticate(tokens(tmp_path), "Bearer sample")
+    (tmp_path / "CRC").write_bytes(b"sample")
+    with pytest.raises(Unauthorized):
+        authenticate(tokens(tmp_path), "Bearer sample")
+    assert authenticate(tokens(tmp_path), "Bearer another") == "QA_"
+    legacy.unlink()
+    assert authenticate(tokens(tmp_path), "Bearer sample") == "CRC"
 
 
 def test_the_body_is_checked_only_after_the_token(hooked):
@@ -274,7 +295,7 @@ def test_authentication_compares_every_cluster_with_compare_digest(monkeypatch):
         return compare(sent, known)
 
     monkeypatch.setattr(argocd_webhook.hmac, "compare_digest", observe)
-    assert argocd_webhook.authenticate({"A": b"sample-a", "B": b"sample-b"}, "Bearer sample-a") == "A"
+    assert argocd_webhook.authenticate({"A1": b"sample-a", "B1": b"sample-b"}, "Bearer sample-a") == "A1"
     assert compared == [b"sample-a", b"sample-b"]
 
 
