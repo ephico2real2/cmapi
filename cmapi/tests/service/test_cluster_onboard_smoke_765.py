@@ -15,12 +15,13 @@ import importlib
 import json
 import shutil
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import httpx
 import pytest
 import yaml
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from cmapi import ops
 from cmapi.core import operations as engine
@@ -28,8 +29,8 @@ from cmapi.core.approvals import ApprovalRules
 from cmapi.core.clients.kube import KubeClient, KubeError
 from cmapi.core.db.models import ChangeRequestRow, JobRow
 from cmapi.core.db.repo import JobRepo, utcnow
-from cmapi.jobs import HANDLERS
 from cmapi.core.operations import OperationsSettings, SmokeTest, StepRefused, StepResult, parse_template
+from cmapi.jobs import HANDLERS
 from conftest import build_world
 from test_flow import AMY, OPAL, auth, run_jobs
 from test_operations_26 import ADMIN, created, drive, get, outdated, polls_due, rows_of, start
@@ -140,8 +141,9 @@ def test_cluster_onboard_runs_to_succeeded_and_its_report_names_both_smoke_reque
 
 
 def test_a_smoke_create_that_fails_its_sync_waits_for_a_retry_and_the_run_goes_on(smoke_world, monkeypatch):
-    """The sync timeout (delivery.syncTimeout): the create ends sync_failed, the open state a person ends by :retry or
-    :revert (D7). The step waits and says so; a :retry after the cause is fixed resumes the smoke test in the same run."""
+    """The sync timeout (delivery.syncTimeout): the create ends sync_failed, the open state a person ends by :retry, a smoke
+    request being never reverted (D7, D14). The step waits and says so; a :retry after the cause is fixed resumes the smoke
+    test in the same run."""
     client, ctx, git, kube, validator, keys = smoke_world
     apply_mod = importlib.import_module("cmapi.jobs.apply")
     monkeypatch.setattr(apply_mod, "confirmed_by_read", lambda *a, **k: (False, "the reader has not seen the apply yet"))
@@ -153,7 +155,7 @@ def test_a_smoke_create_that_fails_its_sync_waits_for_a_retry_and_the_run_goes_o
     create_id = smoke["outputs"]["createRequestId"]
     assert smoke["phase"] == "Waiting" and smoke["outputs"]["outcome"] == "sync_failed", smoke
     assert f"POST /api/v1/requests/{create_id}:retry" in smoke["outputs"]["note"], smoke
-    assert "not confirmed after" in smoke["outputs"]["note"] and ":revert" in smoke["outputs"]["note"]
+    assert "not confirmed after" in smoke["outputs"]["note"] and ":revert" not in smoke["outputs"]["note"]     # D14
     assert "deleteRequestId" not in smoke["outputs"]
 
     monkeypatch.undo()                                   # the cause is fixed
@@ -163,6 +165,30 @@ def test_a_smoke_create_that_fails_its_sync_waits_for_a_retry_and_the_run_goes_o
     smoke = rows_of(get(smoke_world, op_id), "smoke-test")[0]
     assert request(smoke_world, create_id)["status"] == "synced"
     assert request(smoke_world, smoke["outputs"]["deleteRequestId"])["status"] == "pending_approval", smoke
+
+
+def test_a_retried_smoke_create_goes_on_only_on_the_namespace_it_made(smoke_world, monkeypatch):
+    """H1 of the second #1047 review, on a resumed delivery: the create made its namespace and recorded its UID, then ended
+    sync_failed. Before the :retry, a copy of the namespace with another UID took its place. The retry writes nothing over
+    the copy: the create is sync_failed again, naming the UID it made."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    apply_mod = importlib.import_module("cmapi.jobs.apply")
+    monkeypatch.setattr(apply_mod, "confirmed_by_read", lambda *a, **k: (False, "the reader has not seen the apply yet"))
+    monkeypatch.setattr(ctx, "delivery", replace(ctx.delivery, sync_timeout_seconds=0))
+    op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
+    drive(ctx)
+    create_id = rows_of(get(smoke_world, op_id), "smoke-test")[0]["outputs"]["createRequestId"]
+    assert request(smoke_world, create_id)["status"] == "sync_failed"
+    name = smoke_name(op_id)
+    copied = copy.deepcopy(kube.objects[("Namespace", "", name)])
+    copied["metadata"]["uid"] = "made-since"
+    kube.objects[("Namespace", "", name)] = copy.deepcopy(copied)
+    monkeypatch.undo()
+    assert client.post(f"/api/v1/requests/{create_id}:retry", headers=auth(keys, "opal", **OPAL)).status_code == 200
+    drive(ctx)
+    assert request(smoke_world, create_id)["status"] == "sync_failed", notes(ctx, create_id)
+    assert "is not the namespace this request made" in notes(ctx, create_id)
+    assert kube.objects[("Namespace", "", name)] == copied and [r.action for r in requests_for(ctx, name)] == ["create"]
 
 
 def test_a_rejected_smoke_delete_fails_the_run_and_names_what_remains(smoke_world):
@@ -181,7 +207,7 @@ def test_a_rejected_smoke_delete_fails_the_run_and_names_what_remains(smoke_worl
     assert view["phase"] == "Failed" and smoke["phase"] == tidy["phase"] == "Failed", view["steps"]
     for row in (smoke, tidy):
         assert row["outputs"]["outcome"] == "rejected" and f"{name} remains on CRC" in row["outputs"]["note"], row
-        assert f"DELETE /api/v1/clusters/CRC/namespaces/{name}" in row["outputs"]["note"]
+        assert "an operator removes it by hand" in row["outputs"]["note"]
     assert [r.action for r in requests_for(ctx, name)] == ["create", "delete"]          # no delete asked for again
     assert kube.get_object("Namespace", None, name) is not None
     # D8: the run's report itself names what remains, not only the steps' outputs (the #1047 review's Medium 3).
@@ -248,50 +274,10 @@ def test_cancel_before_the_delete_leaves_the_cleanup_to_open_it(smoke_world):
 
 
 # --------------------------------------------------------------------------- it never touches what it did not create (D8)
+# The #1047 reviews: the smoke test deletes what its own create made, identified by that create's recorded UID and files,
+# never by the name alone; and a smoke name is taken by no other request (D13). The owner's rule: never delete what cmapi
+# did not create.
 
-
-def test_a_smoke_name_that_the_cluster_holds_already_is_refused_and_nothing_is_opened(smoke_world):
-    """A managed namespace on the cluster that Git lacks passes a create's own plan; the smoke test refuses it first."""
-    client, ctx, git, kube, validator, keys = smoke_world
-    op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
-    name = smoke_name(op_id)
-    theirs = {"kind": "Namespace", "metadata": {"name": name, "labels": {"cmapi.net/managed": "true", "team": "theirs"}}}
-    kube.objects[("Namespace", "", name)] = dict(theirs)
-    drive(ctx)
-    view = get(smoke_world, op_id)
-    smoke = rows_of(view, "smoke-test")[0]
-    assert smoke["phase"] == "Failed" and f"{name} exists on CRC already" in smoke["lastError"], smoke
-    assert rows_of(view, "cleanup")[0]["outputs"]["outcome"] == "nothing" and view["phase"] == "Failed"
-    assert requests_for(ctx, name) == [] and kube.objects[("Namespace", "", name)] == theirs
-
-
-def test_a_smoke_namespace_that_another_request_changed_is_left_as_it_is(smoke_world):
-    """After the create synced and before the delete opened, a person's change writes the namespace. Neither smoke-test nor
-    cleanup deletes it: the report names the request that wrote it."""
-    client, ctx, git, kube, validator, keys = smoke_world
-    op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
-    name = smoke_name(op_id)
-    run_jobs(ctx, limit=50)                          # every step up to the smoke create, synced; its next poll is not due
-    h = auth(keys, "opal", **OPAL)
-    etag = client.get(f"/api/v1/clusters/CRC/namespaces/{name}", headers=h).json()["etag"]
-    r = client.patch(f"/api/v1/clusters/CRC/namespaces/{name}", json={"labels": {"cmapi.net/cost-center": "cc-1234"}},
-                     headers={**h, "If-Match": etag})
-    assert r.status_code == 202, r.text
-    change = r.json()["requestId"]
-    run_jobs(ctx)
-    assert request(smoke_world, change)["status"] == "synced"
-    drive(ctx)
-    view = get(smoke_world, op_id)
-    assert view["phase"] == "Failed", view["steps"]
-    for row in (rows_of(view, "smoke-test")[0], rows_of(view, "cleanup")[0]):
-        assert row["phase"] == "Failed" and row["outputs"]["outcome"] == "changed", row
-        assert f"{change} wrote {name}" in row["outputs"]["note"]
-    assert [r.action for r in requests_for(ctx, name)] == ["create", "update"]
-    assert kube.get_object("Namespace", None, name) is not None
-
-
-# The #1047 review: the smoke test deletes what its own create wrote, identified by that request and the object's UID, never
-# by the name alone (Codex's High 1 and High 2, the owner's rule: never delete what you did not create).
 
 def theirs(name: str, **annotations: str) -> dict:
     """A managed namespace that someone made under the smoke name, outside the smoke test."""
@@ -312,6 +298,17 @@ def opened_create(world) -> tuple[str, str, str]:
     return op_id, smoke_name(op_id), create_id
 
 
+def synced_create(world) -> tuple[str, str, str]:
+    """A run driven until its smoke create is synced; the step's next poll, which opens the delete, is not due yet."""
+    client, ctx, *_ = world
+    op_id = start(world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
+    run_jobs(ctx, limit=50)
+    name = smoke_name(op_id)
+    create, = requests_for(ctx, name)
+    assert create.status == "synced"
+    return op_id, name, create.request_id
+
+
 def notes(ctx, rid: str) -> str:
     """Every note on the request's timeline, one per line."""
     from cmapi.core.db.repo import RequestRepo
@@ -320,28 +317,89 @@ def notes(ctx, rid: str) -> str:
         return "\n".join(e.note for e in RequestRepo(s).events(rid) if e.note)
 
 
-def test_a_namespace_made_under_the_name_before_the_create_is_applied_is_not_taken_over(smoke_world):
-    """The step reads the cluster when it opens the create, and the create is applied later: hours later on a prod approval
-    path. A managed namespace made under the name in between would be taken over by server-side apply with force, and then
-    deleted as the smoke test's. The create's plan holds freshNamespace, so its apply writes nothing over it: the create
+class RecordingDeliverer:
+    """The world's cluster as the deliverer sees it, with each delete recorded and, when `absent` is set, the Namespace read
+    answered as gone, as a deliverer whose read and the reader's disagree."""
+
+    def __init__(self, kube, absent: str | None = None):
+        self.kube, self.absent, self.deletes = kube, absent, []
+
+    def __getattr__(self, name):
+        return getattr(self.kube, name)
+
+    def get_object(self, kind, namespace, name):
+        return None if (kind, name) == ("Namespace", self.absent) else self.kube.get_object(kind, namespace, name)
+
+    def delete(self, kind, namespace, name, **kw):
+        self.deletes.append((kind, name, kw))
+        return self.kube.delete(kind, namespace, name, **kw)
+
+
+def test_no_request_but_the_smoke_tests_takes_a_smoke_name(smoke_world):
+    """D13: a name of cluster-onboard's smoke test (cmapi-smoke-..., between the instance's name ends) is refused for every
+    other request, a person's create, change, delete and adoption included (422 reserved-namespace), so only the smoke test
+    makes such a namespace, and its run alone changes or deletes it."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    h = auth(keys, "opal", **OPAL)
+    body = {"namespace": "cmapi-smoke-0123abcd", "tier": "small", **SMOKE}
+    r = client.post("/api/v1/clusters/CRC/namespaces", json=body, headers=h)
+    assert (r.status_code, r.json().get("code")) == (422, "reserved-namespace"), r.text
+    kube.add_unmanaged_namespace("abc-cmapi-smoke-0123abcd-dev")
+    r = client.post("/api/v1/clusters/CRC/namespaces/abc-cmapi-smoke-0123abcd-dev:adopt?dryRun=true",
+                    json={"justification": "take it"}, headers=h)
+    assert (r.status_code, r.json().get("code")) == (422, "reserved-namespace"), r.text
+    op_id, name, create_id = synced_create(smoke_world)
+    etag = client.get(f"/api/v1/clusters/CRC/namespaces/{name}", headers=h).json()["etag"]
+    r = client.patch(f"/api/v1/clusters/CRC/namespaces/{name}", json={"labels": {"cmapi.net/cost-center": "cc-1234"}},
+                     headers={**h, "If-Match": etag})
+    assert (r.status_code, r.json().get("code")) == (422, "reserved-namespace"), r.text
+    r = client.delete(f"/api/v1/clusters/CRC/namespaces/{name}", headers={**h, "If-Match": etag})
+    assert (r.status_code, r.json().get("code")) == (422, "reserved-namespace"), r.text
+    assert [x.request_id for x in requests_for(ctx, name)] == [create_id]
+
+
+@pytest.mark.parametrize("when", ["before-the-step", "before-the-apply", "at-the-write"])
+def test_the_smoke_create_makes_its_namespace_or_writes_nothing(smoke_world, monkeypatch, when):
+    """H1 of the second #1047 review: a managed namespace made under the name before the create's first write would be taken
+    over by server-side apply and later deleted as the smoke test's. The first write is a create-only POST, which the API
+    server refuses (409) for a name it holds, at whatever moment the other namespace appeared, even after any read: the create
     fails with nothing applied, cleanup has nothing to remove, and the other namespace is as it was."""
     client, ctx, git, kube, validator, keys = smoke_world
-    op_id, name, create_id = opened_create(smoke_world)
-    other = theirs(name)
-    kube.objects[("Namespace", "", name)] = copy.deepcopy(other)
+    key = None
+    if when == "before-the-step":
+        op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
+        name = smoke_name(op_id)
+        kube.objects[("Namespace", "", name)] = theirs(name)
+    else:
+        op_id, name, create_id = opened_create(smoke_world)
+        key = ("Namespace", "", name)
+        if when == "before-the-apply":
+            kube.objects[key] = theirs(name)
+        else:
+            for method in ("apply", "create"):          # the other namespace appears after every read, as the write arrives
+                real = getattr(kube, method)
+
+                def arrives(doc, *a, _real=real, **k):
+                    if (doc["kind"], doc["metadata"]["name"]) == ("Namespace", name) and key not in kube.objects:
+                        kube.objects[key] = theirs(name)
+                    return _real(doc, *a, **k)
+                monkeypatch.setattr(kube, method, arrives)
     drive(ctx)
     view = get(smoke_world, op_id)
-    assert request(smoke_world, create_id)["status"] == "failed", view["steps"]
-    assert "is not this request's write" in notes(ctx, create_id)
+    made = requests_for(ctx, name)
+    assert [(r.action, r.status) for r in made] == [("create", "failed")], (view["steps"], notes(ctx, made[0].request_id))
+    create_id = made[0].request_id
+    assert "exists on the cluster: this request makes its namespace with a create-only write" in notes(ctx, create_id)
     smoke, tidy = rows_of(view, "smoke-test")[0], rows_of(view, "cleanup")[0]
     assert view["phase"] == "Failed" and smoke["phase"] == "Failed" and tidy["outputs"]["outcome"] == "nothing", view["steps"]
-    assert kube.objects[("Namespace", "", name)] == other and [r.action for r in requests_for(ctx, name)] == ["create"]
+    assert kube.objects[("Namespace", "", name)] == theirs(name)
 
 
-def test_a_namespace_made_under_the_name_before_a_hand_merge_is_applied_is_not_taken_over(smoke_world):
+def test_after_a_hand_merge_the_create_makes_its_namespace_and_is_never_reverted(smoke_world):
     """A person merges the smoke create's PR on the host before cmapi applies it: watch_sync then applies the folder from
-    main (apply mode), the other path to the cluster. A namespace made under the name meanwhile is not the create's write,
-    so watch_sync applies nothing over it and the create waits for a person (sync_failed)."""
+    main, the other path to the cluster, with the same create-only first write. A namespace made under the name meanwhile is
+    left as it was, and the create waits for a person (sync_failed). H4: its :revert, an ordinary delete of the folder that
+    the prune would carry out on the other namespace, is refused (D14)."""
     from cmapi.core.ports import PrRef
 
     client, ctx, git, kube, validator, keys = smoke_world
@@ -355,43 +413,53 @@ def test_a_namespace_made_under_the_name_before_a_hand_merge_is_applied_is_not_t
     head = git.heads[pr["branch"]]
     git.statuses[head] = {c: "success" for c in ("ci/kubeconform", "ci/kyverno", "cmapi/check")}
     git.merge(PrRef(pr["number"], pr["url"], pr["branch"], head), head)        # a person merges it on the host
-    other = theirs(name)
-    kube.objects[("Namespace", "", name)] = copy.deepcopy(other)
+    kube.objects[("Namespace", "", name)] = theirs(name)
     drive(ctx)
     assert request(smoke_world, create_id)["status"] == "sync_failed", notes(ctx, create_id)
-    assert "is not this request's write" in notes(ctx, create_id)
+    assert "exists on the cluster: this request makes its namespace with a create-only write" in notes(ctx, create_id)
     assert rows_of(get(smoke_world, op_id), "smoke-test")[0]["phase"] == "Waiting"
-    assert kube.objects[("Namespace", "", name)] == other and [r.action for r in requests_for(ctx, name)] == ["create"]
+    r = client.post(f"/api/v1/requests/{create_id}:revert", headers=auth(keys, "opal", **OPAL))
+    assert (r.status_code, r.json().get("code")) == (409, "invalid-transition") and "never reverted" in r.json()["detail"], r.text
+    with ctx.db.session() as s:                      # a revert queued before the refusal, as a job of an older build is
+        JobRepo(s).enqueue("open_revert", request_id=create_id, cluster_id="CRC", payload={"by": "opal"})
+    drive(ctx)
+    assert request(smoke_world, create_id)["status"] == "sync_failed"
+    assert kube.objects[("Namespace", "", name)] == theirs(name) and [x.action for x in requests_for(ctx, name)] == ["create"]
 
 
-def test_a_live_namespace_that_is_not_the_creates_write_is_left_as_it_is(smoke_world):
-    """After the create synced, the namespace on the cluster was replaced by one that another write made (another request ID,
-    or none). Git still holds the smoke create's folder, but the live object is not the one it made: no delete is opened."""
+@pytest.mark.parametrize("change", ["copied", "gone", "uidless"])
+def test_the_smoke_delete_needs_the_namespace_its_create_made(smoke_world, change):
+    """H1 and H2 of the second #1047 review, at the delete's opening: the namespace on the cluster is a copy of the smoke one
+    with its labels and annotations and another UID, or none is there, or one with no UID. Each is not the object whose UID
+    the create recorded when it made it, so no delete is opened and Git is left as it is."""
     client, ctx, git, kube, validator, keys = smoke_world
-    op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
-    name = smoke_name(op_id)
-    run_jobs(ctx, limit=50)                          # every step up to the smoke create, synced; its next poll is not due
-    assert [r.status for r in requests_for(ctx, name)] == ["synced"]
-    other = theirs(name, **{"cmapi.net/request-id": "req-20261208-9999"})
-    kube.objects[("Namespace", "", name)] = copy.deepcopy(other)
+    op_id, name, create_id = synced_create(smoke_world)
+    key = ("Namespace", "", name)
+    obj = copy.deepcopy(kube.objects.pop(key))
+    if change != "gone":
+        obj["metadata"].pop("uid")
+        if change == "copied":
+            obj["metadata"]["uid"] = "replacement"
+        kube.objects[key] = obj
+    folder = {p: t for p, t in git.branches["main"].items() if p.startswith(f"clusters/CRC/namespaces/{name}/")}
     drive(ctx)
     view = get(smoke_world, op_id)
-    for row in (rows_of(view, "smoke-test")[0], rows_of(view, "cleanup")[0]):
-        assert row["phase"] == "Failed" and row["outputs"]["outcome"] == "changed", row
-        assert "carries cmapi.net/request-id req-20261208-9999" in row["outputs"]["note"]
-    assert kube.objects[("Namespace", "", name)] == other and [r.action for r in requests_for(ctx, name)] == ["create"]
+    smoke = rows_of(view, "smoke-test")[0]
+    assert smoke["phase"] == "Failed" and smoke["outputs"]["outcome"] == "changed", view["steps"]
+    assert f"is not the namespace that the smoke create {create_id} made" in smoke["outputs"]["note"], smoke
+    assert [x.action for x in requests_for(ctx, name)] == ["create"]
+    assert {p: t for p, t in git.branches["main"].items() if p.startswith(f"clusters/CRC/namespaces/{name}/")} == folder
 
 
-def test_the_prune_deletes_only_the_namespace_the_delete_was_opened_for(smoke_world):
+def test_the_prune_deletes_only_the_namespace_its_create_made(smoke_world):
     """The delete waits for the operator's prune confirmation, for hours if need be. A namespace made under the name in that
-    time, even one that copies the smoke namespace's labels and annotations, is another object: the delete is bound to the
-    UID it read, so the prune deletes nothing and the delete waits for a person."""
+    time, even one that copies the smoke namespace's labels and annotations, is another object: the prune deletes the UID
+    the create recorded and no other, so it deletes nothing and the delete waits for a person."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id, smoke = to_the_prune(smoke_world)
     name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
-    with ctx.db.session() as s:
-        bound = s.get(ChangeRequestRow, delete_id).plan["facts"]["liveNamespace"]
-    assert bound["uid"] == kube.objects[("Namespace", "", name)]["metadata"]["uid"], bound
+    assert f"made {name} with a create-only write (UID {kube.objects[('Namespace', '', name)]['metadata']['uid']})" in \
+        notes(ctx, smoke["outputs"]["createRequestId"])
     copied = copy.deepcopy(kube.objects[("Namespace", "", name)])
     copied["metadata"]["uid"] = "made-since"
     kube.objects[("Namespace", "", name)] = copy.deepcopy(copied)
@@ -399,12 +467,47 @@ def test_the_prune_deletes_only_the_namespace_the_delete_was_opened_for(smoke_wo
     drive(ctx)
     assert kube.objects[("Namespace", "", name)] == copied
     assert request(smoke_world, delete_id)["status"] == "sync_failed"
-    assert "not the namespace this delete was opened for" in notes(ctx, delete_id)
+    assert "is not the namespace its smoke create made" in notes(ctx, delete_id)
 
 
-def test_the_prune_deletes_nothing_when_a_pod_was_put_in_the_namespace_since_the_delete_opened(smoke_world):
-    """The namespace's delete takes all it holds. A pod put in it while the delete waited for the operator is someone's
-    work: the prune deletes nothing and the delete waits for a person."""
+def test_a_smoke_prune_with_no_record_of_its_namespace_deletes_nothing(smoke_world):
+    """H2: a smoke delete whose create left no record of the namespace it made (a row from before the record, or one lost) is
+    never pruned by its name: the managed namespace there now is left as it is, and no delete is sent."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, smoke = to_the_prune(smoke_world)
+    name, delete_id, create_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"], smoke["outputs"]["createRequestId"]
+    with ctx.db.session() as s:                      # the record is gone, as on a row written before it existed
+        s.execute(text("delete from request_events where request_id = :r and event = 'namespace_created'"), {"r": create_id})
+        row = s.get(ChangeRequestRow, delete_id)
+        row.plan = {**row.plan, "facts": {k: v for k, v in row.plan["facts"].items() if k != "liveNamespace"}}
+    replacement = theirs(name)
+    kube.objects[("Namespace", "", name)] = copy.deepcopy(replacement)
+    deliverer = RecordingDeliverer(kube)
+    ctx.deliverer_factory = lambda cid: deliverer
+    confirm_prune(smoke_world, name)
+    drive(ctx)
+    assert deliverer.deletes == [] and kube.objects[("Namespace", "", name)] == replacement
+    assert request(smoke_world, delete_id)["status"] == "sync_failed"
+
+
+def test_a_smoke_prune_whose_deliverer_finds_no_namespace_sends_no_delete(smoke_world):
+    """H2: the reader sees the namespace and the deliverer's own read finds none. A smoke prune never sends a delete for a
+    namespace it did not see: nothing is deleted, and the request waits."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, smoke = to_the_prune(smoke_world)
+    name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
+    deliverer = RecordingDeliverer(kube, absent=name)
+    ctx.deliverer_factory = lambda cid: deliverer
+    confirm_prune(smoke_world, name)
+    drive(ctx)
+    assert deliverer.deletes == [] and ("Namespace", "", name) in kube.objects
+    assert request(smoke_world, delete_id)["status"] == "awaiting_prune"
+
+
+def test_the_prune_deletes_nothing_when_a_pod_was_put_in_the_namespace(smoke_world):
+    """The namespace's delete takes all it holds (Kubernetes: "This deletes everything under the namespace"). A pod put in it
+    while the delete waited for the operator is someone's work: read just before the delete, it stops the prune. A pod made
+    after that read is the residual window (D16): Kubernetes has no delete-if-empty."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id, smoke = to_the_prune(smoke_world)
     name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
@@ -413,7 +516,34 @@ def test_the_prune_deletes_nothing_when_a_pod_was_put_in_the_namespace_since_the
     drive(ctx)
     assert ("Namespace", "", name) in kube.objects and ("Pod", name, "their-app") in kube.objects
     assert request(smoke_world, delete_id)["status"] == "sync_failed"
-    assert f"{name} holds 1 pod(s) and 0 PVC(s) made since this delete was opened" in notes(ctx, delete_id)
+    assert f"{name} holds 1 pod(s) and 0 PVC(s), which the smoke test does not make" in notes(ctx, delete_id)
+
+
+def test_a_workload_list_that_keeps_failing_ends_the_prune_at_its_timeout(smoke_world, monkeypatch):
+    """M2 of the second #1047 review: the Namespace read succeeds on every pass and the Pod list fails. The list has its own
+    clock, so delivery.syncTimeout ends the wait (sync_failed) as it ends any unreadable cluster's, with nothing deleted."""
+    watch = importlib.import_module("cmapi.jobs.watch_sync")      # the package's name `watch_sync` is the job function
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, smoke = to_the_prune(smoke_world)
+    name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
+    monkeypatch.setattr(ctx, "delivery", replace(ctx.delivery, sync_timeout_seconds=60))
+    clock = [datetime.now(timezone.utc)]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+    monkeypatch.setattr(watch, "datetime", Clock)
+    kube.forbidden_kinds.add("Pod")
+    confirm_prune(smoke_world, name)
+    run_jobs(ctx)
+    assert request(smoke_world, delete_id)["status"] == "awaiting_prune"
+    clock[0] += timedelta(seconds=120)
+    with ctx.db.session() as s:
+        s.execute(update(JobRow).where(JobRow.kind == "prune", JobRow.done_at.is_(None)).values(run_after=utcnow()))
+    run_jobs(ctx)
+    assert request(smoke_world, delete_id)["status"] == "sync_failed", notes(ctx, delete_id)
+    assert ("Namespace", "", name) in kube.objects
 
 
 def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world, monkeypatch):
@@ -440,8 +570,8 @@ def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world
 @pytest.mark.parametrize("when", ["before-create", "after-create"])
 def test_a_file_in_the_folder_that_the_create_did_not_write_is_never_deleted(smoke_world, when):
     """A delete removes every file of the folder at any depth (#616), while a plan reads only the manifests directly in it. A
-    file someone else put there, before the create or after it, is refused: before, as a folder Git holds already; after, as
-    a path the smoke create did not write."""
+    file someone put there outside cmapi, before the create or after it, is refused: before, by the create's plan, as a
+    folder Git holds already; after, as a path the smoke create did not write."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
     name = smoke_name(op_id)
@@ -460,18 +590,40 @@ def test_a_file_in_the_folder_that_the_create_did_not_write_is_never_deleted(smo
         assert smoke["outputs"]["outcome"] == "changed" and f"{path} is in the folder" in smoke["outputs"]["note"], smoke
 
 
-def test_a_quota_that_another_request_rewrote_is_never_deleted(smoke_world):
-    """Codex's High 2, second case, as it reproduces: a tiers-rerender of the smoke namespace's tier writes its quota and
-    keeps namespace.yaml and its request ID as they were (the renderer keeps the ID of an object that did not change), so
-    the Namespace document still names the smoke create. Codex's own example refutes: a quota change through .../quota moves
-    the namespace's cmapi.net/tier label, so namespace.yaml takes the change's ID and the writer check refuses it. The
-    delete's whole folder is compared with what the create wrote, and the quota file is not: no delete is opened."""
+def test_a_manifest_put_in_the_folder_while_the_create_is_planned_is_never_taken(smoke_world, monkeypatch):
+    """H5 of the second #1047 review: the folder must be empty at the commit the create's plan reads, not at an earlier one.
+    A manifest lands in the folder just after the plan's own read. The create is planned on the commit without it, so its
+    delivery finds the folder moved (superseded) and writes nothing; the other file is never part of the smoke test's."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
     name = smoke_name(op_id)
-    run_jobs(ctx, limit=50)                          # the smoke create synced; the step's next poll is not due
-    create_id, = [r.request_id for r in requests_for(ctx, name)]
-    outdated(smoke_world, name, "6")                 # the catalog moved since: a 33% raise needs no approval in dev
+    path = f"clusters/CRC/namespaces/{name}/resourcequota-theirs.yaml"
+    text_of_theirs = yaml.safe_dump({"apiVersion": "v1", "kind": "ResourceQuota",
+                                     "metadata": {"name": "theirs", "namespace": name}, "spec": {"hard": {"pods": "3"}}})
+    real = ctx.pipeline.removable_folder
+    landed = []
+
+    def lands(cluster_id, ns, ref):
+        found = real(cluster_id, ns, ref)
+        if ns == name and not landed:
+            landed.append(path)
+            git.tamper("main", path, text_of_theirs)
+        return found
+    monkeypatch.setattr(ctx.pipeline, "removable_folder", lands)
+    drive(ctx)
+    view = get(smoke_world, op_id)
+    assert landed and view["phase"] == "Failed", view["steps"]
+    assert git.branches["main"][path] == text_of_theirs and kube.get_object("Namespace", None, name) is None
+    assert [(r.action, r.status) for r in requests_for(ctx, name)] in ([], [("create", "superseded")])
+
+
+def test_a_tiers_rerender_leaves_a_smoke_namespace_to_its_run(smoke_world):
+    """D13: a tiers-rerender selects no smoke namespace, so no request of another changes it (the first #1047 review
+    reproduced a re-rendered quota that kept namespace.yaml's ID and was then deleted). Its catalog's change of the quota,
+    made here in Git outside cmapi, is a file not as the create wrote it: the smoke test opens no delete."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, name, create_id = synced_create(smoke_world)
+    outdated(smoke_world, name, "6")                 # Git and the cluster hold the quota as an older catalog rendered it
     rerender = start(smoke_world, "tiers-rerender", {"tier": "small", "environments": ["dev"]}).json()["operationId"]
     for _ in range(6):
         with ctx.db.session() as s:                  # the re-render's polls only: the smoke test waits meanwhile
@@ -479,58 +631,52 @@ def test_a_quota_that_another_request_rewrote_is_never_deleted(smoke_world):
                                            JobRow.payload["operationId"].astext == rerender).values(run_after=utcnow()))
         if not run_jobs(ctx, limit=50):
             break
-    assert get(smoke_world, rerender)["phase"] == "Succeeded"
-    create, change = requests_for(ctx, name)
-    assert change.reason == "operation:tiers-rerender" and change.status == "synced"
-    folder = f"clusters/CRC/namespaces/{name}/"
-    ids = {p.rsplit("/", 1)[1]: yaml.safe_load(t)["metadata"]["annotations"]["cmapi.net/request-id"]
-           for p, t in git.branches["main"].items() if p.startswith(folder) and p.endswith(("namespace.yaml", "-quota.yaml"))}
-    assert ids == {"namespace.yaml": create_id, f"resourcequota-{name}-quota.yaml": change.request_id}    # the premise
+    assert rows_of(get(smoke_world, rerender), "select-outdated")[0]["outputs"]["count"] == 0
+    assert [r.action for r in requests_for(ctx, name)] == ["create"]
     drive(ctx)
-    view = get(smoke_world, op_id)
-    smoke = rows_of(view, "smoke-test")[0]
-    assert view["phase"] == "Failed" and smoke["outputs"]["outcome"] == "changed", view["steps"]
+    smoke = rows_of(get(smoke_world, op_id), "smoke-test")[0]
+    assert smoke["outputs"]["outcome"] == "changed", smoke
     assert f"resourcequota-{name}-quota.yaml is not as the smoke create {create_id} wrote it" in smoke["outputs"]["note"], smoke
-    assert [r.action for r in requests_for(ctx, name)] == ["create", "update"]
+    assert [r.action for r in requests_for(ctx, name)] == ["create"]
 
 
-def test_a_namespace_that_holds_a_pod_the_smoke_test_did_not_make_is_never_deleted(smoke_world):
-    """A namespace's delete takes everything in it. The smoke test makes no pod and no PVC, so one in its namespace is
-    someone's work: no delete is opened (a gap the #1047 review found beside Codex's findings)."""
+def test_reconcile_rebuilds_no_smoke_request(smoke_world):
+    """H6 of the second #1047 review: after a database restore, reconcile rebuilds a request from its bot branch, and Git
+    does not say that a branch is the smoke test's. A smoke name is refused (D13), so the branch is reported, never rebuilt
+    as an ordinary delete or create that would lose the smoke test's checks."""
+    from cmapi.core.errors import Problem
+
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, name, create_id = synced_create(smoke_world)
+    starter = engine.starter_identity({"sub": "sub-opal", "username": "opal", "employeeId": "123", "roles": OPAL["roles"]})
+    actor = replace(starter, sub=engine.WORKFLOWS_CLIENT, username=engine.WORKFLOWS_CLIENT, kind="service",
+                    client_id=engine.WORKFLOWS_CLIENT)
+    prev = {p: t for p, t in git.branches["main"].items() if p.startswith(f"clusters/CRC/namespaces/{name}/")}
+    with ctx.db.session() as s:
+        with pytest.raises(Problem) as refused:
+            ctx.pipeline.plan_rebuild(starter, actor, "CRC", name, action="delete", request_id="req-20261208-0999",
+                                      files=dict.fromkeys(prev), prev=prev, base_sha=git.heads["main"],
+                                      rebuilt={"branch": "cmapi/CRC/req-20261208-0999"}, session=s)
+    assert (refused.value.status, refused.value.code) == (422, "reserved-namespace")
+
+
+@pytest.mark.parametrize("mode", ["argocd", "gitops"])
+def test_the_smoke_test_runs_only_where_cmapi_delivers(smoke_world, monkeypatch, mode):
+    """M1 of the second #1047 review, D15: in argocd and gitops modes another deliverer applies and prunes, and it reads
+    neither the create-only write nor the recorded UID. The step refuses before it opens anything."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
-    name = smoke_name(op_id)
-    run_jobs(ctx, limit=50)
-    assert [r.status for r in requests_for(ctx, name)] == ["synced"]
-    kube.objects[("Pod", name, "their-app")] = {"kind": "Pod", "metadata": {"name": "their-app", "namespace": name}}
+    for _ in range(4):
+        run_jobs(ctx, limit=1)                       # the steps before it, in apply mode
+    monkeypatch.setattr(ctx, "delivery", replace(ctx.delivery, mode=mode))
+    polls_due(ctx)
+    assert run_jobs(ctx, limit=1) == ["operation_step"]          # the smoke step, once
+    assert requests_for(ctx, smoke_name(op_id)) == []
     drive(ctx)
     view = get(smoke_world, op_id)
     smoke = rows_of(view, "smoke-test")[0]
-    assert view["phase"] == "Failed" and smoke["outputs"]["outcome"] == "changed", view["steps"]
-    assert f"{name} holds 1 pod(s) and 0 PVC(s)" in smoke["outputs"]["note"], smoke
-    assert [r.action for r in requests_for(ctx, name)] == ["create"] and ("Pod", name, "their-app") in kube.objects
-
-
-def test_a_namespace_that_another_open_request_holds_is_left_as_it_is(smoke_world, monkeypatch):
-    """The holder check on its own: another request on the namespace waits for an approval, so it has written nothing yet
-    and the folder is still the create's. The smoke test opens no delete and names the request that holds it."""
-    client, ctx, git, kube, validator, keys = smoke_world
-    op_id = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
-    name = smoke_name(op_id)
-    run_jobs(ctx, limit=50)
-    assert [r.status for r in requests_for(ctx, name)] == ["synced"]
-    monkeypatch.setattr(ctx.cfg, "approvals", ApprovalRules({"environments": {"dev": {"required": 1, "delete": 1}}}))
-    h = auth(keys, "opal", **OPAL)
-    etag = client.get(f"/api/v1/clusters/CRC/namespaces/{name}", headers=h).json()["etag"]
-    r = client.patch(f"/api/v1/clusters/CRC/namespaces/{name}", json={"labels": {"cmapi.net/cost-center": "cc-1234"}},
-                     headers={**h, "If-Match": etag})
-    assert r.status_code == 202 and r.json()["status"] == "pending_approval", r.text
-    drive(ctx)
-    view = get(smoke_world, op_id)
-    for row in (rows_of(view, "smoke-test")[0], rows_of(view, "cleanup")[0]):
-        assert row["phase"] == "Failed" and row["outputs"]["outcome"] == "changed", row
-        assert f"{r.json()['requestId']} holds {name}" in row["outputs"]["note"]
-    assert [x.action for x in requests_for(ctx, name)] == ["create", "update"]
+    assert smoke["phase"] == "Failed" and f"delivered in {mode} mode" in smoke["lastError"], view["steps"]
+    assert requests_for(ctx, smoke_name(op_id)) == [] and view["phase"] == "Failed"
 
 
 def test_a_cleanup_delete_lost_with_its_transaction_is_opened_again_under_the_same_key(smoke_world):
@@ -571,28 +717,37 @@ def test_a_cleanup_delete_lost_with_its_transaction_is_opened_again_under_the_sa
     assert [r.action for r in requests_for(ctx, name)] == ["create", "delete"]
 
 
-def test_a_delete_with_a_uid_sends_it_as_the_api_servers_precondition():
-    """KubeClient.delete: DeleteOptions.preconditions.uid in the body (k8s.io/apimachinery meta/v1 types.go), and the 409
-    the API server answers when another object holds the name is an error, never a delete done."""
+def test_kube_client_create_is_a_post_and_delete_sends_the_uid_precondition():
+    """KubeClient.create is a POST, which the API server answers with 409 for a name it holds (the API conventions,
+    Idempotency); KubeClient.delete sends DeleteOptions.preconditions.uid (k8s.io/apimachinery meta/v1 types.go) and takes the
+    409 for another object as an error, never a delete done."""
     sent: list[httpx.Request] = []
 
     def handle(req: httpx.Request) -> httpx.Response:
         sent.append(req)
+        if req.method == "POST":
+            held = json.loads(req.content)["metadata"]["name"] == "held"
+            return httpx.Response(409, json={"reason": "AlreadyExists"}) if held else \
+                httpx.Response(201, json={**json.loads(req.content), "metadata": {"name": "ns-new", "uid": "u-new"}})
         return httpx.Response(409 if b"other" in req.content else 200, json={"kind": "Status"})
 
     client = KubeClient("C", "http://127.0.0.1", "example-marker")
     client._client = httpx.Client(base_url="http://127.0.0.1", transport=httpx.MockTransport(handle))
     try:
+        made = client.create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "ns-new"}})
+        with pytest.raises(KubeError) as held:
+            client.create({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "held"}})
         client.delete("Namespace", None, "ns-a", uid="u-1")
         client.delete("Namespace", None, "ns-b")
         with pytest.raises(KubeError) as refused:
             client.delete("Namespace", None, "ns-c", uid="other")
     finally:
         client.close()
-    assert refused.value.status == 409
-    assert [(r.method, r.url.path) for r in sent] == [("DELETE", f"/api/v1/namespaces/ns-{x}") for x in "abc"]
-    assert json.loads(sent[0].content) == {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": "u-1"}}
-    assert sent[1].content == b""
+    assert made["metadata"]["uid"] == "u-new" and held.value.status == 409 and refused.value.status == 409
+    assert [(r.method, r.url.path) for r in sent] == [("POST", "/api/v1/namespaces"), ("POST", "/api/v1/namespaces"),
+                                                     *[("DELETE", f"/api/v1/namespaces/ns-{x}") for x in "abc"]]
+    assert json.loads(sent[2].content) == {"apiVersion": "v1", "kind": "DeleteOptions", "preconditions": {"uid": "u-1"}}
+    assert sent[3].content == b""
 
 
 # --------------------------------------------------------------------------- the delete, delegated (D5)

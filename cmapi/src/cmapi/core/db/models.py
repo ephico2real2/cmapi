@@ -17,6 +17,8 @@ from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Fl
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from cmapi.core.naming import is_smoke_name
+
 OPEN_STATES = ("pending_approval", "approved", "pr_open", "applied", "merge_failed", "merged", "awaiting_prune", "sync_failed")
 
 
@@ -68,6 +70,12 @@ class ChangeRequestRow(Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     merged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def smoke(self) -> bool:
+        """A request of cluster-onboard's smoke test (#765). Its namespace has a name that no other request may take
+        (core/naming.is_smoke_name), so the name is the request's kind: it is in Git, and no restore or old row can lose it."""
+        return is_smoke_name(self.namespace)
 
 
 class RequestEventRow(Base):

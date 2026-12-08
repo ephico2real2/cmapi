@@ -18,10 +18,13 @@ from contextlib import contextmanager
 from datetime import date, datetime, timezone
 from typing import Any, Iterator
 
+from sqlalchemy import select
+
 from cmapi.core import kube_yaml
 from cmapi.core.adoption import ADOPT_LABEL, AdoptionSettings, Staleness, cleaned, snapshot_hash, stale
+from cmapi.core.clients.kube import KubeError
 from cmapi.core.context import AppContext
-from cmapi.core.db.models import JobRow
+from cmapi.core.db.models import ChangeRequestRow, JobRow, RequestEventRow
 from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.git.base import BranchRequest, GitUnavailable
 from cmapi.core.git.oplog import git_context
@@ -98,24 +101,62 @@ def planned(row: Any) -> dict[str, str]:
     return {p: t for p, t in row.plan["files"].items() if t is not None}
 
 
-# A create's plan fact: the request makes its namespace, so delivery writes over no Namespace but its own (#765).
-FRESH_NAMESPACE = "freshNamespace"
-# A delete's plan fact, {"uid": ..., "requestId": ...}: the live Namespace it was opened for, read when it was planned. The
-# prune deletes that object only, by its UID, never another one of the same name (#765, cluster-onboard's smoke delete).
-LIVE_NAMESPACE = "liveNamespace"
+# The smoke namespace's birth (#765): the UID that the API server gave the Namespace when the smoke create's create-only write
+# made it, an event of that create committed before any other write. The smoke test's delete removes that object and no other.
+NAMESPACE_CREATED = "namespace_created"
 
 
-def not_its_own(row: Any, live: dict[str, Any] | None) -> str | None:
-    """Why a create whose plan holds `freshNamespace` (cluster-onboard's smoke create, #765) applies nothing over the live
-    Namespace, or None. Server-side apply with force would take over a namespace that someone made after the step looked,
-    and the smoke test would then delete it as its own. Its own earlier write carries its request ID (a resumed apply, or
-    watch_sync after the merge), so that one goes on. Apply mode only: in the other modes cmapi does not write the cluster."""
-    if live is None or not (row.plan.get("facts") or {}).get(FRESH_NAMESPACE):
-        return None
-    if ((live.get("metadata") or {}).get("annotations") or {}).get("cmapi.net/request-id") == row.request_id:
-        return None
-    return (f"{row.namespace} exists on the cluster and is not this request's write: the request makes a namespace of its own; "
-            "nothing applied")
+class SmokeRefused(Exception):
+    """A smoke create whose namespace on the cluster is not the one it made: nothing is written. `made` is True when it had
+    made one (a resumed delivery), so the request is past its first write."""
+
+    def __init__(self, why: str, *, made: bool):
+        super().__init__(why)
+        self.made = made
+
+
+def smoke_birth(repo: RequestRepo, cluster_id: str, namespace: str) -> str | None:
+    """The UID that the smoke create of this namespace recorded when it made it, or None when it made none. A smoke name is
+    taken by one create only (Pipeline.refuse_smoke_name), so there is one record or none."""
+    creates = repo.s.scalars(select(ChangeRequestRow.request_id).where(
+        ChangeRequestRow.cluster_id == cluster_id, ChangeRequestRow.namespace == namespace, ChangeRequestRow.action == "create"))
+    for request_id in creates:
+        for e in repo.events(request_id):
+            if e.event == NAMESPACE_CREATED:
+                return (e.detail or {}).get("uid")
+    return None
+
+
+def make_smoke_namespace(ctx: AppContext, repo: RequestRepo, client: Any, row: Any, files: dict[str, str]) -> None:
+    """The smoke create's first write (#765): its Namespace made by a create-only POST, which the API server refuses (409)
+    when the name is held, where server-side apply would take the namespace over. The UID of the answer is recorded at once,
+    in its own transaction, before any other write. A resumed delivery (a :retry, or watch_sync after the merge) finds the
+    record and goes on only on the object it names. SmokeRefused otherwise: nothing is written over a namespace that this
+    request did not make, its own whose answer was lost included, which an operator checks."""
+    from cmapi.core.pipeline import namespace_doc
+
+    birth = smoke_birth(repo, row.cluster_id, row.namespace)
+    if birth is not None:
+        live = client.get_object("Namespace", None, row.namespace)
+        if ((live or {}).get("metadata") or {}).get("uid") != birth:
+            raise SmokeRefused(f"{row.namespace} on the cluster is not the namespace this request made (UID {birth}); "
+                               "nothing applied", made=True)
+        return
+    try:
+        made = client.create(namespace_doc(files))
+    except KubeError as exc:
+        if exc.status != 409:
+            raise
+        raise SmokeRefused(f"{row.namespace} exists on the cluster: this request makes its namespace with a create-only write "
+                           "and found one there, another's or its own whose answer was lost; nothing applied, an operator "
+                           "checks it", made=False) from exc
+    uid = (made.get("metadata") or {}).get("uid")
+    # Its own transaction, as mark_apply_started's, so a crash after it still finds the record. The event alone: an insert
+    # that takes no lock the job's own transaction may hold on the request's row.
+    with ctx.db.session() as s:
+        status = s.get(ChangeRequestRow, row.request_id).status
+        s.add(RequestEventRow(request_id=row.request_id, event=NAMESPACE_CREATED, status=status, by="cmapi-deliverer",
+                              note=f"made {row.namespace} with a create-only write (UID {uid})", detail={"uid": uid}))
 
 
 def pr_of(row: Any) -> PrRef:

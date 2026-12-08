@@ -623,10 +623,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1071-1071": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1088-1088": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1196-1196": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1215-1215": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|205-212": [
@@ -639,19 +639,19 @@
   "            raise directory_unavailable(exc) from exc",
   "        return self.with_client_owners(requester, warn=bool(on_behalf_of))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|393-393": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|401-401": [
   "            self.cfg.roles.require(who, permission or (\"namespaces:create\" if action == \"create\" else \"namespaces:write\"), env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|399-399": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|407-407": [
   "        direct = system if system is not None else self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|413-413": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|421-421": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|781-781": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|796-796": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|907-907": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|924-924": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|156-156": [
@@ -1268,13 +1268,13 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|49-49": [
   "DEFAULT_SCCS = (\"nonroot-v2\", \"anyuid\")"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|196-196": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|197-197": [
   "        doc = {\"apiVersion\": \"v1\", \"kind\": \"ServiceAccount\","
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/auth.py|40-40": [
   "    def __init__(self, issuer: str, url: str, *, verify: str | bool = True, lifespan: float = 600.0,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|20-20": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|22-22": [
   "OPEN_STATES = (\"pending_approval\", \"approved\", \"pr_open\", \"applied\", \"merge_failed\", \"merged\", \"awaiting_prune\", \"sync_failed\")"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|160-160": [
@@ -1819,7 +1819,7 @@
   "            raise self._error(r.status_code, f\"/apis/{group_version}\", r.text)",
   "        return True"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|529-529": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/kube.py|541-541": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -1837,7 +1837,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/context.py|211-211": [
   "                               usage_grants=usage_source_name(capacity_cfg) == \"thanos\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|329-335": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|337-343": [
   "    def workload_counts(self, cluster_id: str, ns: str) -> tuple[int, int]:",
   "        \"\"\"Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0.\"\"\"",
   "        client = self.registry.cache(cluster_id).client",
@@ -1846,7 +1846,7 @@
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|598-605": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|610-617": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1856,7 +1856,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|869-879": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|885-895": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",
@@ -1987,7 +1987,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|226-226": [
   "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|346-372": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
   "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
@@ -2016,7 +2016,7 @@
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|398-398": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|401-401": [
   "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [

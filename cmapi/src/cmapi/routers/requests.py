@@ -338,6 +338,12 @@ def revert(request_id: RequestId, who: Identity = Depends(require("requests:retr
             raise Problem.conflict("invalid-transition", f"{request_id} is an adoption: it is never reverted, because a revert "
                                                          "would prune objects that existed before cmapi; :retry it once the "
                                                          "cause is removed", state=row.status)
+        if row.smoke:
+            # #765, D14: a revert is an ordinary request on a namespace that only cluster-onboard's smoke test may change (D13),
+            # and it would undo what the smoke test checked: a create's revert deletes by name what the create refused to touch.
+            raise Problem.conflict("invalid-transition", f"{request_id} is cluster-onboard's smoke test's: it is never reverted, "
+                                                         "since its run alone changes its namespace; :retry it once the cause "
+                                                         "is removed", state=row.status)
         if not row.merge_sha:
             # Before any merge Git holds nothing to revert, while the cluster may hold part of the plan: the owner decides how
             # that is undone (#286, the arbitration's row 15). Until then, :retry.

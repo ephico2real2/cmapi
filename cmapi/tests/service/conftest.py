@@ -459,6 +459,13 @@ class FakeKube(KubeClient):
         self.applied.append(f"{kind}/{meta.get('namespace', '')}/{meta['name']}")
         return obj
 
+    def create(self, doc):
+        """POST: a create-only write, 409 AlreadyExists when the name is held (the API conventions' "name idempotency")."""
+        meta = doc["metadata"]
+        if self._k(doc["kind"], meta.get("namespace"), meta["name"]) in self.objects:
+            raise KubeError(409, f"create {doc['kind']} {meta['name']}", "AlreadyExists")
+        return self.apply(doc)
+
     def delete(self, kind, namespace, name, *, uid=None):
         held = self.objects.get(self._k(kind, namespace, name))
         if uid is not None and held is not None and held.get("metadata", {}).get("uid") != uid:

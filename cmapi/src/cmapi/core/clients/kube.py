@@ -467,6 +467,18 @@ class KubeClient:
             raise self._error(r.status_code, path, r.text)
         return self._object(r, path)
 
+    def create(self, doc: Mapping[str, Any]) -> dict[str, Any]:
+        """A create-only write: `POST /<resourceNamePlural> - Create a new resource`, and the API server answers 409 "when a
+        request is made to POST an object that has the same name as an existing object" (the API conventions, Idempotency),
+        which server-side apply never does: it combines its write with an object that exists. The answer is the object made,
+        its UID included (#765, the smoke namespace's birth)."""
+        path = resource_path(doc["kind"], doc["metadata"].get("namespace"))
+        r = self._request("POST", path, params={"fieldManager": APPLY_FIELD_MANAGER}, content=json.dumps(doc),
+                          headers={"Content-Type": "application/json"})
+        if r.status_code >= 400:
+            raise self._error(r.status_code, path, r.text)
+        return self._object(r, path)
+
     def delete(self, kind: str, namespace: str | None, name: str, *, uid: str | None = None) -> None:
         """`uid`: delete only the object with that UID. DeleteOptions.preconditions "Must be fulfilled before a deletion is
         carried out. If not possible, a 409 Conflict status will be returned" (k8s.io/apimachinery, meta/v1 types.go), so an

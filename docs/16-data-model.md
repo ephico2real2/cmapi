@@ -87,7 +87,7 @@ These indexes and constraints carry correctness. The code relies on each of them
 | One row per step and fan-out item of a run | The primary key of `operation_steps`, `(operation_id, step, item)`; `item` is `''` for a step that is not fanned out. One pending job per row: its `operation_step` job's `payload.kind` is `<operation>/<step>/<item>`, under `uq_jobs_pending` | Migration `0013`, `queue_step` (`core/operations.py`) |
 | The engine's caps count what is in flight across every run | Not an index: the advisory lock of the engine (`lock_engine`, `core/operations.py`), taken by every scheduler pass; the partial index `idx_opstep_active` keeps the count of rows `Running` or `Waiting` cheap | Migration `0013` |
 
-The states of a request are in `cmapi/src/cmapi/core/lifecycle.py`. The eight open states are `pending_approval`, `approved`, `pr_open`, `applied`, `merge_failed`, `merged`, `awaiting_prune` and `sync_failed` (`core/db/models.py:20`). `applied` and `merge_failed` came with #286: the cluster holds the change and `main` does not yet, so the lock must hold.
+The states of a request are in `cmapi/src/cmapi/core/lifecycle.py`. The eight open states are `pending_approval`, `approved`, `pr_open`, `applied`, `merge_failed`, `merged`, `awaiting_prune` and `sync_failed` (`core/db/models.py:22`). `applied` and `merge_failed` came with #286: the cluster holds the change and `main` does not yet, so the lock must hold.
 
 ## The models and the migrations agree
 
@@ -329,7 +329,7 @@ Story #23. A namespace's ServiceAccounts and the grants cmapi writes for them ar
 
 | Object | File | Fields cmapi writes | Written by |
 |---|---|---|---|
-| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:196` (create), `change_metadata` (PATCH, PUT) |
+| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:197` (create), `change_metadata` (PATCH, PUT) |
 | RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:272`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:326`, `binding_doc` |
 | RoleBinding of an SCC grant | `rolebindings.yaml` | `metadata.name` `<sa>-scc-<scc>` (`cmapi/src/cmapi/core/access.py:278`); `roleRef` the ClusterRole `system:openshift:scc:<scc>` (`cmapi/src/cmapi/core/access.py:40`); the one ServiceAccount subject | `binding_doc` |
 

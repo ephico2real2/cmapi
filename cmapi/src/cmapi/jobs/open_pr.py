@@ -70,8 +70,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
 
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
-    if row.status != S.SYNC_FAILED.value or row.plugin == "adoption":
-        jobs.done(job)                    # an adoption is never reverted (D11 step 4): :revert refuses it first
+    if row.status != S.SYNC_FAILED.value or row.plugin == "adoption" or row.smoke:
+        jobs.done(job)                    # an adoption (D11 step 4) and a smoke request (#765, D14) are never reverted
         return
     prev = row.plan.get("prev") or {}
     now_files, base_sha = ctx.git.read_folder(folder(row.cluster_id, row.namespace))
