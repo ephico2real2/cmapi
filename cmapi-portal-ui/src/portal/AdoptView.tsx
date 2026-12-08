@@ -31,7 +31,7 @@ import { MissingMetadata } from "./MissingMetadata";
 import { addedOf, missingFields, stillMissing } from "./missingKeys";
 import type { MissingField } from "./missingKeys";
 import { sharedPatternTest } from "./patterns";
-import { approvalCard } from "./plan";
+import { approvalCard, heldOffline } from "./plan";
 import type { TabProps } from "./route";
 
 const PASSED = "The check passed (dry run, 200). Nothing is written yet.";
@@ -198,6 +198,8 @@ function AdoptOne({ cluster, ns, form, missing, open }: {
     if (notSent) return <Callout tone="bad" title="Not submitted">{`${notSent.detail} Submit again: the same request is sent, and the API makes it at most once.`}</Callout>;
     if (problem) return <Callout tone="bad" title="The check did not run. Fix these:"><List><ListItem>{problem}</ListItem></List></Callout>;
     if (planIsOfForm && plan.state === "sending") return <span role="status">Checking with cmapi…</span>;
+    // A check held while the browser is offline is not sent: no plan is on the page, so Submit stays off (#1016).
+    if (planIsOfForm && plan.offline) return <span role="status">{heldOffline("check")}</span>;
     if (planOk) {
       const appr = approvalCard(planOk, cluster.environment);
       return (
