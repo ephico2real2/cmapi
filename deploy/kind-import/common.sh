@@ -105,43 +105,45 @@ check_bundle() {
   [ -z "$changes" ] || die "policies/env/$ENVIRONMENT in $repo differs from commit $BUNDLE_COMMIT: apply a commit, not a working copy"
 }
 
-# The cluster named cmapi-test is up.sh's only when its node is the container up.sh recorded right after kind made it: kind names
-# its node <cluster>-control-plane, and deploy/kind-test.sh makes a cluster of the same name, so the name alone is no proof, nor is
-# an address anyone can copy into a config. podman's container ID is the receipt (receipts.sh, scope kind-cmapi-test); podman
-# reads a container by ID, running or stopped, so this holds after a moved address too (--stale).
+# The cluster named cmapi-test is up.sh's only when its node is the container up.sh recorded right after kind made it (receipts.sh,
+# scope kind-cmapi-test): its full ID and its creation time, as podman gives them. kind counts a container as the cluster's by its
+# label (podman provider, ListNodes: "--filter", "label=io.x-k8s.kind.cluster=<name>"), and kind delete cluster removes each container
+# so labelled, with its volumes (DeleteNodes: "rm", "-f", "-v", then its volumes). So up.sh reuses, and down.sh lets kind delete, the
+# cluster only when that label names exactly one container and it is the recorded one: deploy/kind-test.sh makes a cluster by the
+# same name, and neither the name nor an address anyone can copy into a config proves whose it is. podman reads a container
+# running or stopped, so this holds after a moved address too (--stale). The receipt is read right after kind create: a node
+# replaced in that instant would be the one recorded; and kind's delete lists the label again after this check.
 NODE=$NAME-control-plane
 node_receipt() { receipt kind-cmapi-test PodmanContainer "" "$NODE"; }
-record_node() {
-  local id
-  id=$(podman inspect --type container --format '{{.Id}}' "$NODE") || die "cannot read kind's new node $NODE with podman"
-  [[ $id =~ ^[0-9a-f]{64}$ ]] || die "podman gave no container ID for $NODE"
-  (umask 077 && mkdir -p "$(dirname "$(node_receipt)")" && printf '%s\n' "$id" >"$(node_receipt)") || die "cannot record $NODE"
+# cluster_node: "<full ID>|<created>" of the one container kind counts as the cluster's; nothing when there is none. Fails when
+# there are more, or podman cannot be read.
+cluster_node() {
+  local ids
+  ids=$(podman ps -a --no-trunc --filter "label=io.x-k8s.kind.cluster=$NAME" --format '{{.ID}}') || return 1
+  [ -n "$ids" ] || return 0
+  [[ $ids =~ ^[0-9a-f]{64}$ ]] || return 1
+  podman inspect --type container --format '{{.Id}}|{{.Created}}' "$ids"
 }
-# recorded_node: the recorded ID when podman has a container of that ID named $NODE; nothing when it has none. Fails when the
-# cluster of that name exists without a receipt that names its node.
+record_node() {
+  local node
+  node=$(cluster_node) && [ -n "$node" ] || die "cannot read kind's new node of $NAME with podman"
+  publish_receipt "$(node_receipt)" "$node" || die "cannot record $NODE"
+}
+# recorded_node: the recorded node when it is the one container kind counts as the cluster's now; nothing when there is no
+# cluster. Fails, with the command to delete it by hand, when there is one and it is not the recorded node.
 recorded_node() {
-  local id found
-  if [ -f "$(node_receipt)" ]; then
-    id=$(cat "$(node_receipt)")
-    found=$(podman inspect --type container --format '{{.Id}} {{.Name}}' "$id" 2>/dev/null) || found=
-    if [ "$found" = "$id $NODE" ]; then printf '%s' "$id"; return 0; fi
+  local node
+  node=$(cluster_node) || node=unreadable
+  if [ -n "$node" ] && [ -f "$(node_receipt)" ] && [ "$node" = "$(cat "$(node_receipt)")" ]; then
+    printf '%s' "$node"
+    return 0
   fi
-  cluster_exists || return 0
+  [ -n "$node" ] || ! cluster_exists || node=unlisted
+  [ -n "$node" ] || return 0
   echo "ERROR: kind cluster $NAME is there, but its node is not the one up.sh recorded when it made it ($(node_receipt)): not up.sh's" >&2
   echo "       (deploy/kind-test.sh makes one by this name). If it is up.sh's, check it and delete it yourself:" >&2
   echo "       KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name $NAME --kubeconfig $KC" >&2
   return 1
-}
-# delete_node <recorded ID>: removes that container and the volumes mounted in it, as kind's own delete does (podman provider,
-# DeleteNodes: "rm -f -v", then its volumes), but by the recorded ID, never by a name that another cluster could hold now.
-delete_node() {
-  local volumes
-  volumes=$(podman inspect --type container --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' "$1") ||
-    die "cannot read the volumes of $NODE"
-  podman rm -f -v "$1" >/dev/null || die "cannot remove $NODE"
-  # shellcheck disable=SC2086  # one name per word, as podman printed them
-  [ -z "${volumes// /}" ] || podman volume rm --force $volumes >/dev/null || die "cannot remove the volumes of $NODE: $volumes"
-  rm -f "$(node_receipt)"
 }
 
 # A name taken is a cluster; not "| grep -q" in an if: under pipefail an early match can read as none (kind-test.sh).

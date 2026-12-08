@@ -7,7 +7,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CLUSTER_ID="${1:-CRC}"
 IMPORTS="${2:-cmapi-imports}"
-oc apply --server-side -f examples/baseline/cmapi-reader-rbac.yaml
+# Each document created here is recorded for crc-rollback.sh (deploy/kind-import/receipts.sh), the reader's as the issuer's.
+deploy/kind-import/apply-in-order.sh --record crc examples/baseline/cmapi-reader-rbac.yaml kubectl oc
 # One document at a time, so a refused policy or binding stops it before the ClusterRole they narrow, each created object recorded
 # for crc-rollback.sh (deploy/kind-import/receipts.sh). kubectl is oc's own field manager for a server-side apply.
 deploy/kind-import/apply-in-order.sh --record crc examples/baseline/cmapi-issuer-rbac.yaml kubectl oc

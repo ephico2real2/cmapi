@@ -445,7 +445,7 @@ case "$(basename "$0")" in
       "get -f - --ignore-not-found -o name") cat >/dev/null ;;
       "create --field-manager=kubectl -f - -o jsonpath="*) d=$(cat); k=$(printf '%s\n' "$d" | sed -n 's/^kind: //p')
         printf '%s\n' "$k" >> "$STATE/issuer-baseline"
-        printf '%s|%s|%s|uid-%s' "$k" "$(printf '%s\n' "$d" | sed -n 's/.*namespace: \([a-z-]*\).*/\1/p' | head -1)" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')" "$k" ;;
+        printf '%s|%s|%s|uid-%s' "$k" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {.*namespace: \([a-z-]*\).*/\1/p')" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')" "$k" ;;
       "apply "*" -f -") cat > "$STATE/import.json" ;;
       "create --field-manager=crc-reader-import.sh -f - -o jsonpath={.metadata.uid}") cat > "$STATE/import.json"; printf uid-reader ;;
       apply*) f="${@: -1}"; cp "$f" "$STATE/applied.$(basename "$f")" ;;
@@ -504,15 +504,17 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     data = {k: base64.b64decode(v).decode() for k, v in secret["data"].items()}
     assert data == {"apiUrl": "https://kubernetes.default.svc", "token": token, "caData": CA, "insecure": "false"}
     calls = (tmp_path / "log").read_text()
-    assert "oc apply --server-side -f examples/baseline/cmapi-reader-rbac.yaml" in calls
-    # The token issuer (#24), one document at a time, so a refused policy or binding stops it before the ClusterRole (#895's review).
-    assert "oc apply --server-side -f examples/baseline/cmapi-issuer-rbac.yaml" not in calls
-    assert (state / "issuer-baseline").read_text().split() == ["ServiceAccount", "ValidatingAdmissionPolicy",
-                                                               "ValidatingAdmissionPolicyBinding", "ClusterRole", "Role", "RoleBinding"]
+    # The reader, then the token issuer (#24), one document at a time, so a refused policy or binding stops the issuer's before its
+    # ClusterRole (#895's review), each created and recorded for the rollback (#895's third review: the reader's too).
+    issuer_docs = [d for d in yaml.safe_load_all((repo/"examples/baseline/cmapi-issuer-rbac.yaml").read_text()) if d]
+    assert "-f examples/baseline/" not in calls
+    assert (state / "issuer-baseline").read_text().split() == [d["kind"] for d in docs + issuer_docs]
+    assert [d["kind"] for d in issuer_docs] == ["ServiceAccount", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
+                                                "ClusterRole", "Role", "RoleBinding"]
     # #724: the binding the earlier baseline shipped goes after its replacement is applied, and nothing else is deleted.
     deletes = [line for line in calls.splitlines() if line.startswith("oc delete")]
     assert deletes == ["oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"]
-    assert calls.index("oc apply --server-side") < calls.index(deletes[0])
+    assert calls.index("oc create --field-manager=kubectl") < calls.index(deletes[0])
     assert "get secret cmapi-reader-token" not in calls
     assert token not in calls + r.stdout + r.stderr
     # #895: the token issuer's import beside the reader's (docs/02, "The token issuer"), after its RBAC, created at its first write.
@@ -524,11 +526,9 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert {k: base64.b64decode(v).decode() for k, v in issuer["data"].items()} == {"token": issuer_token}
     # Each created with its receipt, by which crc-rollback.sh alone may delete it (#895's second review).
     receipts = sorted(f.name for f in (tmp_path / "receipts/crc").iterdir())
-    assert receipts == sorted(["ClusterRole.-.cmapi-issuer", "Role.cmapi-system.cmapi-issuer-renew", "RoleBinding.cmapi-system.cmapi-issuer-renew",
-                               "ServiceAccount.cmapi-system.cmapi-issuer", "ValidatingAdmissionPolicy.-.cmapi-issuer-declared-only",
-                               "ValidatingAdmissionPolicyBinding.-.cmapi-issuer-declared-only",
-                               f"Secret.{namespace}.cmapi-cluster-{cluster_id.lower().replace('_', '-')}",
-                               f"Secret.{namespace}.cmapi-issuer-{cluster_id.lower().replace('_', '-')}"]), receipts
+    assert receipts == sorted([f"{d['kind']}.{d['metadata'].get('namespace', '-')}.{d['metadata']['name']}" for d in docs + issuer_docs]
+                              + [f"Secret.{namespace}.cmapi-cluster-{cluster_id.lower().replace('_', '-')}",
+                                 f"Secret.{namespace}.cmapi-issuer-{cluster_id.lower().replace('_', '-')}"]), receipts
     assert calls.index("oc create --field-manager=kubectl -f - -o jsonpath=") \
         < calls.index("oc create token cmapi-reader") < calls.index("oc create token cmapi-issuer") \
         < calls.index("oc create --field-manager=crc-issuer-import.sh -f -")

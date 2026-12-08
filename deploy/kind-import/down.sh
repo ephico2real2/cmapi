@@ -19,8 +19,9 @@ if [ "$stale" = false ]; then
   [ "$exists" = false ] || check_served
 fi
 
-# Each thing goes only as up.sh recorded it when it made it (receipts.sh): the node by the container ID podman gave it, each
-# Secret by its uid, deleted with that uid as a DeleteOptions precondition. All are read before any goes, so one that is there
+# Each thing goes only as up.sh recorded it when it made it (receipts.sh): the cluster when its one node is the container podman
+# gave it (common.sh, recorded_node), by kind's own delete; each Secret by its uid, deleted with that uid as a DeleteOptions
+# precondition. All are read before any goes, so one that is there
 # without its receipt (deploy/kind-test.sh's cmapi-test, a Secret someone else made or restored, an import made before receipts)
 # stops the script with nothing deleted, and says the command to delete it by hand after checking it. The issuer's Secret goes
 # first: an issuer import whose cluster has no reader import fails the worker's renewal on every scan (jobs/token_renew.py).
@@ -28,8 +29,8 @@ imports=(Secret/"$HUB_NS"/"$ISSUER_SECRET" Secret/"$HUB_NS"/"$SECRET")
 node=$(recorded_node) || exit 1
 delete_all_recorded kind-cmapi-test "${imports[@]}" || exit 1
 if [ -n "$node" ]; then
-  delete_node "$node"
-  say "kind cluster $NAME deleted: its node $NODE, by the ID recorded when up.sh made it"
+  kind delete cluster --name "$NAME" --kubeconfig "$KC"
+  say "kind cluster $NAME deleted, its one node the one recorded when up.sh made it"
 else
   say "no kind cluster $NAME"
 fi

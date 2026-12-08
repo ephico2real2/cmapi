@@ -23,6 +23,17 @@ F
 # shellcheck source=/dev/null
 . "$W/forms.sh"; export FORMS_SH=$W/forms.sh
 forms "$TOKEN" "$SECRETVAL" "$OLD_TOKEN" "$REALM_TOKEN" >"$W/argv.log.forms"
+# Each whole token a stub hands out, as it is, in $ARGV_LOG.issued too: the self-test below works out its forms again from it.
+: >"$W/argv.log.issued"
+# Sourced by the oc and curl stubs: a credential in any of those forms in the environment the stub was given, outside the variables
+# by which the harness hands the stubs their fixtures, fails the call and leaves $LEAKED_MARK, which fails the suite at its end even
+# when a script swallows the failure. A list it cannot read fails the same way (#895's third review: fail closed).
+cat >"$W/env-check" <<'E'
+[ -s "$ARGV_LOG.forms" ] || { : >"$LEAKED_MARK"; echo "no leak list for ${0##*/} to check" >&2; exit 9; }
+env | grep -vE '^(TOKEN|SECRETVAL|OLD_TOKEN|REALM_TOKEN|DUMP_MARK|STUB_REGISTRY_ERROR)=' | grep -qF -f "$ARGV_LOG.forms"
+case $? in 1) ;; *) : >"$LEAKED_MARK"; echo "a credential in the environment of ${0##*/}" >&2; exit 9;; esac
+E
+export ENV_CHECK=$W/env-check LEAKED_MARK=$W/leaked
 
 mkdir -p "$W/repo/deploy/kind-import"
 cp "$SRC/kind-import/import-secret.py" "$SRC/kind-import/write-import.sh" "$SRC/kind-import/receipts.sh" "$W/repo/deploy/kind-import/"
@@ -90,11 +101,11 @@ written() {
   ! hub secret "$name" || stored=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["metadata"]["resourceVersion"])' "$ARGV_LOG.obj")
   [ "$sent" = "$stored" ] || { echo "Error from server (Conflict): the object has been modified" >&2; return 1; }
 }
-# A credential in any form the suite knows (leak_forms) in the environment oc was given fails the call, except in the variables by
-# which the harness hands the stubs their fixtures.
+# A credential in its environment fails the call (env-check).
 # shellcheck source=/dev/null
 . "$FORMS_SH"
-if env | grep -vE '^(TOKEN|SECRETVAL|OLD_TOKEN|REALM_TOKEN|DUMP_MARK|STUB_[A-Z_]*)=' | grep -qF -f "$ARGV_LOG.forms"; then echo "a credential in the environment of oc" >&2; exit 9; fi
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 case "$s" in
   "whoami --show-server") echo "${STUB_SERVER:-https://api.crc.testing:6443}"; exit 0;;
   "get secret cmapi-cluster-crc -n cmapi-imports "*|"get secret cmapi-issuer-crc -n cmapi-imports "*|"get clusterrole "*|"get clusterrolebinding "*|"get role "*|"get rolebinding "*|"get serviceaccount "*|"get validatingadmissionpolicy "*|"get validatingadmissionpolicybinding "*|"get namespace cmapi-imports "*|"get namespace cmapi-system "*)
@@ -155,7 +166,7 @@ sys.exit(want != {"uid": got["uid"], "resourceVersion": got["resourceVersion"]})
     [ -z "${STUB_NO_TOKEN:-}" ] || exit 1
     issued=$(date +%s)
     payload=$(printf '{"sub":"system:serviceaccount:cmapi-system:cmapi-reader","iat":%s,"exp":%s}' "$issued" "$((issued + life))" | base64 | tr -d '=\n' | tr '+/' '-_')
-    forms "stub.$payload.$TOKEN" >>"$ARGV_LOG.forms"; printf 'stub.%s.%s\n' "$payload" "$TOKEN"; exit 0;;
+    forms "stub.$payload.$TOKEN" >>"$ARGV_LOG.forms"; printf 'stub.%s.%s\n' "$payload" "$TOKEN" | tee -a "$ARGV_LOG.issued"; exit 0;;
   "apply --server-side --field-manager=crc-reader-import.sh --force-conflicts -f -"|"create --field-manager=crc-reader-import.sh -f - -o jsonpath={.metadata.uid}")
     doc=$(cat); written "$doc" || exit 1; printf '%s\n' "$doc" >"$ARGV_LOG.applied"; [ "$1" != create ] || printf 'uid-secret-cmapi-cluster-crc'; exit 0;;
   # The token issuer's import (#895): none yet unless STUB_ISSUER_VERSION, so the first is created. STUB_ISSUER_SUBJECT: the cluster
@@ -165,7 +176,7 @@ sys.exit(want != {"uid": got["uid"], "resourceVersion": got["resourceVersion"]})
     [ -z "${STUB_NO_ISSUER_TOKEN:-}" ] || { echo 'error: serviceaccounts "cmapi-issuer" not found' >&2; exit 1; }
     issued=$(date +%s)
     payload=$(printf '{"sub":"%s","iat":%s,"exp":%s}' "${STUB_ISSUER_SUBJECT:-system:serviceaccount:cmapi-system:cmapi-issuer}" "$issued" "$((issued + life))" | base64 | tr -d '=\n' | tr '+/' '-_')
-    forms "stub.$payload.$TOKEN" >>"$ARGV_LOG.forms"; printf 'stub.%s.%s\n' "$payload" "$TOKEN"; exit 0;;
+    forms "stub.$payload.$TOKEN" >>"$ARGV_LOG.forms"; printf 'stub.%s.%s\n' "$payload" "$TOKEN" | tee -a "$ARGV_LOG.issued"; exit 0;;
   "apply --server-side --field-manager=crc-issuer-import.sh --force-conflicts -f -"|"create --field-manager=crc-issuer-import.sh -f - -o jsonpath={.metadata.uid}")
     doc=$(cat); written "$doc" || exit 1; printf '%s\n' "$doc" >"$ARGV_LOG.issuer"; [ "$1" != create ] || printf 'uid-secret-cmapi-issuer-crc'; exit 0;;
   "get pod postgres-0 -n keycloak -o json") cat <<'J'
@@ -297,8 +308,9 @@ export STUB_IMAGES_PY=$W/images.py
 cat >"$W/bin/curl" <<'P'
 #!/usr/bin/env bash
 printf 'curl %s\n' "$*" >>"$ARGV_LOG"
-# A credential in its environment fails the call, as oc's does (the harness's fixture variables aside).
-if env | grep -vE '^(TOKEN|SECRETVAL|OLD_TOKEN|REALM_TOKEN|DUMP_MARK|STDIN_SEEN|STUB_[A-Z_]*)=' | grep -qF -f "$ARGV_LOG.forms"; then echo "a credential in the environment of curl" >&2; exit 9; fi
+# A credential in its environment fails the call, as oc's does (env-check).
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 # STUB_REALM: Keycloak's two answers to the rollback's realm path, the realm admin's access token and the realm's delete.
 if [ -n "${STUB_REALM:-}" ]; then
   cat >/dev/null
@@ -393,7 +405,17 @@ export CMAPI_OIDC_LOGIN=$W/bin/oidc-login-stub
 chmod +x "$W/bin/"*; export PATH="$W/bin:$PATH"
 cd "$W/repo" || exit 1; git init -q .; git -c user.email=t@t -c user.name=t commit -q --allow-empty -m t; export REPO=$W/repo; mkdir -p cmapi; printf 'version = "0.2.0"\n' >cmapi/pyproject.toml
 D=$W/repo/deploy; TRUST=$D/manifests/environments/crc/30-trust.yaml
-no_secret() { if grep -qF -f "$ARGV_LOG.forms" "$ARGV_LOG" "$1"; then bad "$2: a credential reached an argument or the output"; else ok "$2: no credential on an argument or in the output"; fi; }
+# Fails closed: a list or a log it cannot read is a failure, never a clean scan.
+no_secret() {
+  local rc=0
+  { [ -s "$ARGV_LOG.forms" ] && [ -e "$ARGV_LOG" ] && [ -e "$1" ]; } || { bad "$2: the leak check has nothing to read"; return; }
+  grep -qF -f "$ARGV_LOG.forms" "$ARGV_LOG" "$1" || rc=$?
+  case $rc in
+    0) bad "$2: a credential reached an argument or the output";;
+    1) ok "$2: no credential on an argument or in the output";;
+    *) bad "$2: the leak check could not read its evidence (grep exit $rc)";;
+  esac
+}
 run() { : >"$ARGV_LOG"; rm -f "$ARGV_LOG".gone-* "$ARGV_LOG".read-*; "$@" >"$W/out" 2>&1; echo $?; }
 
 # crc-trust.sh
@@ -551,22 +573,38 @@ for script in crc-issuer-import.sh crc-reader-import.sh; do
   for guard in 'set +ax' 'unset import_document'; do
     grep -vxF "$guard" "$D/$script" >"$D/guard-$script"
     rc=$(import_document=old run bash -ax "$D/guard-$script")
-    if [ "$rc" != 0 ] || grep -qF -f "$ARGV_LOG.forms" "$ARGV_LOG" "$W/out"; then ok "$script without '$guard': a token is seen (rc $rc)"; else bad "$script without '$guard': no leak was seen, the check cannot fail"; fi
+    # Evidence of the leak itself, not any failure: a stub saw the token in its environment, or a form of it is in the output.
+    if [ -e "$LEAKED_MARK" ] || grep -qF -f "$ARGV_LOG.forms" "$ARGV_LOG" "$W/out"; then ok "$script without '$guard': a token is seen (rc $rc)"; rm -f "$LEAKED_MARK"; else bad "$script without '$guard': no leak was seen, the check cannot fail"; fi
   done
 done
 # The leak checks themselves, fail-closed (#895's second review): every form in the list, written into the output, is seen there,
 # and put in oc's environment under a name the harness does not use, makes oc fail; and the list holds the base64 and the reversed
 # signature of a whole token a stub handed out.
+# The list first, against the forms worked out again here, independently, from the fixtures and from each whole token a stub handed
+# out ($ARGV_LOG.issued): as it is, reversed, in base64 and in base64url. A form lost from the list fails this before the injections
+# below could pass on what is left.
+python3 - "$ARGV_LOG.forms" "$ARGV_LOG.issued" <<'PY' && ok "the leak list holds every form of every fixture and handed-out token" || bad "the leak list lost a form"
+import base64, os, sys
+listed = set(open(sys.argv[1], "rb").read().splitlines())
+issued = [t for t in open(sys.argv[2], "rb").read().splitlines() if t]
+assert issued
+for t in [os.environb[k] for k in (b"TOKEN", b"SECRETVAL", b"OLD_TOKEN", b"REALM_TOKEN")] + issued:
+    assert {t, t[::-1], base64.b64encode(t), base64.urlsafe_b64encode(t).rstrip(b"=")} <= listed
+PY
 missed=0
 # shellcheck disable=SC2094  # both only read the list
 while IFS= read -r form; do
   printf 'before %s after\n' "$form" >"$W/out"; : >"$ARGV_LOG"
   grep -qF -f "$ARGV_LOG.forms" "$ARGV_LOG" "$W/out" || missed=$((missed + 1))
-  LEAKED=$form "$W/bin/oc" whoami --show-server >/dev/null 2>&1; [ $? = 9 ] || missed=$((missed + 1))
+  LEAKED=$form "$W/bin/oc" whoami --show-server >/dev/null 2>&1; { [ $? = 9 ] && [ -e "$LEAKED_MARK" ]; } || missed=$((missed + 1))
+  rm -f "$LEAKED_MARK"
 done <"$ARGV_LOG.forms"
-issued=$(grep -m1 '^stub\.' "$ARGV_LOG.forms")
-[ "$missed" = 0 ] && grep -qxF "$(printf '%s' "$issued" | base64 | tr -d '\n')" "$ARGV_LOG.forms" && grep -qxF "$(printf '%s' "$TOKEN" | rev)" "$ARGV_LOG.forms" \
-  && ok "the leak checks see each of the $(wc -l <"$ARGV_LOG.forms" | tr -d ' ') forms, in the output and in oc's environment" || bad "the leak checks missed $missed forms"
+[ "$missed" = 0 ] && ok "the leak checks see each of the $(wc -l <"$ARGV_LOG.forms" | tr -d ' ') forms, in the output and in oc's environment" || bad "the leak checks missed $missed forms"
+# And they fail on what they cannot read.
+cp "$ARGV_LOG.forms" "$W/forms.kept"; : >"$ARGV_LOG.forms"
+case "$(no_secret "$W/out" "no list")" in *FAIL*) ok "an empty leak list fails the output check";; *) bad "an empty leak list reads as clean";; esac
+if "$W/bin/oc" whoami --show-server >/dev/null 2>&1; then bad "an empty leak list passes oc's check"; else ok "an empty leak list fails oc's check"; fi
+cp "$W/forms.kept" "$ARGV_LOG.forms"; rm -f "$LEAKED_MARK"
 
 # crc-backup.sh
 B=$W/backup; export CMAPI_BACKUP_DIR=$B
@@ -800,7 +838,8 @@ want_order=$(for r in "${recorded[@]}"; do IFS=/ read -r kind _ name <<<"$r"; pr
 [ "$(sed -n 's/^oc-deleted //p' "$ARGV_LOG" | tr '\n' ',')" = "$want_order" ] \
   && ok "it deletes each recorded object, each import before its identity, a binding before its Role, the issuer's grant before its policy" || bad "rollback's recorded deletes: $(sed -n 's/^oc-deleted //p' "$ARGV_LOG" | tr '\n' ',')"
 if grep -qE '^oc delete (namespace cmapi-(imports|system)|--raw /api/v1/namespaces/cmapi-(imports|system) )' "$ARGV_LOG"; then bad "a namespace was deleted whole"; else ok "and namespaces cmapi-imports and cmapi-system stay, with whatever else is in them"; fi
-[ -z "$(ls "$CMAPI_RECEIPTS/crc")" ] && ok "and every receipt is spent" || bad "receipts left: $(ls "$CMAPI_RECEIPTS/crc")"
+# Kept (#895's third review): a gone object's uid authorizes nothing, and keeping it means no teardown takes away a newer receipt.
+[ "$(find "$CMAPI_RECEIPTS/crc" -type f | wc -l | tr -d ' ')" = "${#recorded[@]}" ] && ok "and the receipts are kept" || bad "receipts: $(find "$CMAPI_RECEIPTS/crc" -type f)"
 # LDAP: only the 23 full names of what the run added, and no other.
 sed -n 's/^dn: //p' "$W/repo/examples/cmapi-sso/ldap/cmapi-groups.ldif" >"$W/ldap-want"; awk -F'\t' '!/^#/ && NF {print "cn=" $1 ",ou=People,dc=ephico2real,dc=com"}' "$W/repo/examples/cmapi-sso/ldap/test-identities.tsv" >>"$W/ldap-want"
 [ "$(LC_ALL=C sort "$ARGV_LOG.ldap-deleted")" = "$(LC_ALL=C sort "$W/ldap-want")" ] && [ "$(wc -l <"$W/ldap-want" | tr -d ' ')" = 23 ] && ok "rollback gives ldapdelete exactly the 10 new groups and 13 test users, by full dn" || bad "rollback's LDAP deletes: $(cat "$ARGV_LOG.ldap-deleted")"
@@ -852,4 +891,5 @@ if unmanaged "$D"/crc-*.sh; then bad "an apply without its field manager"; else 
 printf 'oc_ apply --server-side -f -\n' >"$W/mut.sh"; if unmanaged "$W/mut.sh" >/dev/null; then ok "and that rule can fail"; else bad "the field-manager rule caught nothing"; fi
 printf 'oc_ delete keycloakrealmimport --all -n keycloak\n' >"$W/mut.sh"; if broad "$W/mut.sh" >/dev/null; then ok "and that rule can fail"; else bad "the broad-delete rule caught nothing"; fi
 
+[ ! -e "$LEAKED_MARK" ] && ok "no stub saw a credential in its environment, anywhere in the suite" || bad "a stub saw a credential in its environment"
 echo "crc script cases failed: $fails"; [ "$fails" = 0 ]
