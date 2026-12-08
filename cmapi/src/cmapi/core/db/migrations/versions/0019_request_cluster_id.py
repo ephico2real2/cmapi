@@ -1,11 +1,11 @@
 """A stored request's cluster ID has the form of a cluster ID: the check `ck_cr_cluster_id` (#891).
 
-Every answer about a request carries its `clusterId` through ClusterScoped (core/models.py), whose pattern is
+A ChangeRequest response carries its `clusterId` through ClusterScoped (core/models.py), whose pattern is
 ^[A-Z][A-Z0-9_]{1,62}$. #891 checks an ID where it enters (clusters.yaml, an import Secret's label, the lookup of a path's
 cluster), so no new request can be planned for another form. Before #891 clusters.yaml took any text, so a request could be
 recorded for a cluster named `ocp-gf1`. Its detail, each page of requests that held it and the replay of its Idempotency-Key
-would fail the answer's pattern as a 500, after a clean restart too: the routes that read requests read the row, never the
-registry (review of PR #1031).
+would fail the response's pattern as a 500, after a clean restart too: the routes that read requests read the row, never
+the registry (review of PR #1031).
 
 The upgrade runs in one transaction (migrations/env.py):
 
@@ -14,13 +14,15 @@ The upgrade runs in one transaction (migrations/env.py):
    https://www.postgresql.org/docs/16/sql-altertable.html, fetched 2026-12-08), and no insert comes between the count and it.
 2. It refuses, and changes nothing, while a row's cluster ID has another form, and names each such ID with its count. Which
    cluster ID such a request has now is the operator's to say, never this migration's to guess: docs/05 refuses an ID of
-   another form, never rewrites it. The migrate container exits with the message, and the pods of the earlier release keep
-   serving: the api's rolling update has maxUnavailable 0, and the worker's default 25 % of one replica rounds down to 0
-   ("The absolute number is calculated from percentage by rounding down", Kubernetes, Deployments, fetched 2026-12-08).
-   The kubelet "repeatedly restarts that init container until it succeeds" (Kubernetes, Init Containers, fetched
-   2026-12-08), so the rollout goes on once the operator has set each such row's cluster ID (docs/12, "0019"). No
-   deployment of this repository has had such an ID: every clusters.yaml in its history names CRC, KIND_CMAPI_TEST or KIND,
-   and CRC's database held 28 requests, all for CRC, on 2026-12-08.
+   another form, never rewrites it. docs/12, "0019", has the repair: the requests, their capacity holds and their expiry
+   notices move to the new ID in one transaction. A refusal leaves the schema at 0018. During a rolling update from a
+   healthy release its pods keep serving while the new pods wait in their migrate container: the api's rolling update has
+   maxUnavailable 0, and the worker's default 25 % of one replica rounds down to 0 ("The absolute number is calculated
+   from percentage by rounding down", Kubernetes, Deployments, fetched 2026-12-08), and the kubelet "repeatedly restarts
+   that init container until it succeeds" (Kubernetes, Init Containers, fetched 2026-12-08) while the new pods are wanted.
+   After an atomic Helm rollback ("rolls back changes made in case of failed upgrade", helm upgrade --atomic, fetched
+   2026-12-08; deploy/release-crc.sh waits 10 minutes), correct the data and rerun the upgrade. Each installation must
+   check its own request history: CRC's held 28 requests, all for CRC, on 2026-12-08.
 3. It adds the check. Validated, not NOT VALID: a NOT VALID check "will still be enforced against subsequent inserts or
    updates" (the same page), so each later update of an old row, its status included, would fail instead.
 
@@ -62,9 +64,9 @@ def upgrade() -> None:
         raise RuntimeError(
             f"0019 refused, nothing changed: change_requests holds requests for cluster IDs that are no cluster ID "
             f"(^[A-Z][A-Z0-9_]{{1,62}}$, such as OCP_GF1), with their counts: {named}. They were recorded before #891, when "
-            f"clusters.yaml took any text, and every answer about them would be a 500. Set each to the ID that clusters.yaml "
-            f"names its cluster by now (UPDATE change_requests SET cluster_id = '<ID>' WHERE cluster_id = '<old>'), then let "
-            f"the migration run again (docs/12, \"0019\").")
+            f"clusters.yaml took any text, and a ChangeRequest response cannot carry them. Move each confirmed cluster's "
+            f"requests, capacity holds and expiry notices to its ID with the repair of docs/12, \"0019\", then run the "
+            f"upgrade again.")
     op.create_check_constraint(NAME, "change_requests", RULE)
 
 

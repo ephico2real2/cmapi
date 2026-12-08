@@ -173,14 +173,43 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   the rejections' approving groups on purpose, delete those rows (`DELETE FROM approvals WHERE decision = 'reject'`), then
   run the downgrade again.
 - **`0019` (#891), a stored request's cluster ID has the form of one.** It adds the check `ck_cr_cluster_id`:
-  `cluster_id` matches `^[A-Z][A-Z0-9_]{1,62}$`, the pattern of every answer about a request. Before #891 clusters.yaml took
-  any text as a cluster ID, so a request could be recorded for `ocp-gf1`, and every answer about it was a 500. In one
-  transaction it locks `change_requests` (ACCESS EXCLUSIVE), first, and refuses, changing nothing, while a row holds
-  another form: the message names each such ID with its count. Which ID such a request has now is yours to say, never the
-  migration's to guess. Set it to the ID that clusters.yaml names the cluster by now
-  (`UPDATE change_requests SET cluster_id = '<ID>' WHERE cluster_id = '<old>'`), and the migrate container's next start
-  runs `0019` again; the pods of the earlier release serve until then. No deployment from this repository has had such an
-  ID. **Back to 0018:** `cmapi-migrate 0018 --downgrade` drops the check.
+  `cluster_id` matches `^[A-Z][A-Z0-9_]{1,62}$`, the pattern of `clusterId` in a ChangeRequest response. Before #891
+  clusters.yaml took any text as a cluster ID, so a request could be recorded for `ocp-gf1`, and returning it in a
+  ChangeRequest response failed validation (500). In one transaction it locks `change_requests` (ACCESS EXCLUSIVE), first,
+  and refuses, changing nothing, while a row holds another form: the message names each such ID with its count. Each
+  installation must check its own request history; CRC's held 28 requests, all for `CRC`, on 2026-12-08.
+
+  Which ID such a request has now is yours to say, never the migration's to guess. Confirm that the old and the new ID are
+  the same cluster in the same environment, and rename the cluster where it is named: clusters.yaml, the import Secret's
+  label and its Git folder `clusters/<ID>/`. Resolve each request still open on the old ID first: its Git branch
+  (`cmapi/<old>/<request>`) is not renamed here. Then move the ID in the three tables whose rows act on it, in one
+  transaction: the requests, their capacity holds (released ones too, as a `:retry` holds a released hold's cluster again,
+  `ReservationRepo.reacquire`; a hold left on the old ID is counted on no cluster), and the expiry notices (the expiry
+  check would otherwise send them again). One row of `cluster_id_repair` for each ID:
+
+  ```sql
+  BEGIN;
+  LOCK TABLE change_requests, capacity_reservations, expiration_notices IN SHARE ROW EXCLUSIVE MODE;
+  CREATE TEMP TABLE cluster_id_repair (
+      old_id varchar(63) PRIMARY KEY,
+      new_id varchar(63) NOT NULL CHECK ((new_id COLLATE "C") ~ '^[A-Z][A-Z0-9_]{1,62}$')
+  ) ON COMMIT DROP;
+  INSERT INTO cluster_id_repair VALUES ('ocp-gf1', 'OCP_GF1');
+  UPDATE capacity_reservations AS h SET cluster_id = m.new_id FROM cluster_id_repair AS m WHERE h.cluster_id = m.old_id;
+  UPDATE expiration_notices AS n SET cluster_id = m.new_id FROM cluster_id_repair AS m WHERE n.cluster_id = m.old_id;
+  UPDATE change_requests AS r SET cluster_id = m.new_id FROM cluster_id_repair AS m WHERE r.cluster_id = m.old_id;
+  COMMIT;
+  ```
+
+  The lock holds writes to the three tables, never reads, until the commit. An open request for the same namespace under
+  both IDs breaks `uq_cr_open_namespace` and the transaction changes nothing. The other tables that hold a cluster ID
+  (snapshots, sweeps, verdicts, recommendations, rejections, operation steps, jobs) are history or are read through the
+  request, and keep the old ID, as audit records, Git branches and Idempotency-Key fingerprints do.
+
+  A refusal leaves the schema at `0018`. During a rolling update from a healthy release the pods of that release keep
+  serving while the new pods wait in their migrate container, which the kubelet restarts while the new pods are wanted.
+  After an atomic Helm rollback (`deploy/release-crc.sh` upgrades with `--atomic` and a 10-minute timeout), correct the data
+  and rerun the upgrade. **Back to 0018:** `cmapi-migrate 0018 --downgrade` drops the check.
 
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.

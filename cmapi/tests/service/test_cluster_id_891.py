@@ -18,6 +18,7 @@ refuses such an ID at its start (test_operations_26.py), the Argo CD webhook rea
 """
 from __future__ import annotations
 
+import re
 from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
@@ -267,6 +268,63 @@ def test_0019_refuses_while_a_stored_request_holds_another_form_and_then_holds_e
         c.execute(ROW, ("req-d", "ocp-gf1", "req-d-dev"))                                       # 0018's schema takes it
 
 
+
+def repair_sql() -> str:
+    """The repair that docs/12, "0019", publishes: its sql block, else (before the second review) its one inline UPDATE."""
+    guide = (Path(__file__).resolve().parents[3] / "docs/12-existing-postgresql.md").read_text()
+    section = guide.split("- **`0019`", 1)[1].split("**Back to 0018:**", 1)[0]
+    blocks = re.findall(r"```sql\n(.*?)\n\s*```", section, re.S)
+    if blocks:
+        [block] = blocks
+        return block
+    inline = re.search(r"`(UPDATE change_requests [^`]+)`", section)[1]
+    return inline.replace("<ID>", "OCP_GF1").replace("<old>", "ocp-gf1")
+
+
+def test_the_published_0019_repair_moves_a_request_with_its_holds_and_notices(empty_schema):  # noqa: F811
+    """Second review of PR #1031: docs/12's repair, run as published on 0018's schema. A request recorded for `ocp-gf1` keeps
+    its capacity on its cluster only if its holds move with it: ReservationRepo.active reads holds by cluster ID, and
+    reacquire copies a released hold's. Its expiry notices move too, or the expiry check sends them again. Another
+    cluster's rows stay, and 0019 then succeeds."""
+    import psycopg
+
+    proc = migrate(empty_schema, "0018")
+    output = proc.communicate()[0]
+    assert proc.returncode == 0, output[-1500:]
+    hold = ("INSERT INTO capacity_reservations (reservation_id, request_id, cluster_id, namespace, cpu, memory, pods, expires_at, "
+            "released_at, released_why) VALUES (%s, %s, %s, %s, 1, 0, 0, now() + interval '1 hour', %s, %s)")
+    notice = "INSERT INTO expiration_notices (cluster_id, namespace, expires_at, threshold_days) VALUES (%s, %s, '2026-12-31', 7)"
+    with psycopg.connect(empty_schema, autocommit=True) as c:
+        c.execute(ROW, ("req-held", "ocp-gf1", "held-dev"))
+        c.execute(ROW, ("req-other", "CRC", "other-dev"))
+        c.execute(hold, ("00000000-0000-4000-8000-000000000001", "req-held", "ocp-gf1", "held-dev", None, None))
+        c.execute(hold, ("00000000-0000-4000-8000-000000000002", "req-held", "ocp-gf1", "held-dev", "2026-12-01", "expired"))
+        c.execute(hold, ("00000000-0000-4000-8000-000000000003", "req-other", "CRC", "other-dev", None, None))
+        c.execute(notice, ("ocp-gf1", "held-dev"))
+        c.execute(repair_sql())
+        assert c.execute("SELECT request_id, cluster_id FROM change_requests ORDER BY 1").fetchall() == [
+            ("req-held", "OCP_GF1"), ("req-other", "CRC")]
+        assert c.execute("SELECT request_id, cluster_id FROM capacity_reservations ORDER BY reservation_id").fetchall() == [
+            ("req-held", "OCP_GF1"), ("req-held", "OCP_GF1"), ("req-other", "CRC")]
+        assert c.execute("SELECT cluster_id FROM expiration_notices").fetchall() == [("OCP_GF1",)]
+    proc = migrate(empty_schema, "head")
+    output = proc.communicate()[0]
+    assert proc.returncode == 0, output[-1500:]
+
+
+@pytest.mark.parametrize("relative", ["docs/12-existing-postgresql.md",
+                                      "cmapi/src/cmapi/core/db/migrations/versions/0019_request_cluster_id.py"])
+def test_the_0019_recovery_covers_an_atomic_rollback_and_claims_no_history_it_did_not_read(relative):
+    """Second review of PR #1031: deploy/release-crc.sh upgrades with --atomic and a 10-minute wait, after which nothing
+    starts the new pods again, so the recovery says to rerun the upgrade; and no text claims every deployment's history."""
+    root = Path(__file__).resolve().parents[3]
+    release = (root / "deploy/release-crc.sh").read_text()
+    assert "RELEASE_ATOMIC:-true" in release and "--wait --timeout 10m" in release
+    text = " ".join((root / relative).read_text().split())
+    assert "After an atomic Helm rollback" in text and "correct the data and rerun the upgrade" in text
+    assert "No deployment of this repository has had such an ID" not in text
+    assert "must check its own request history" in text
+
 # --------------------------------------------------------------------------- what the docs say of a label (PR #1031)
 
 def test_an_empty_label_is_no_import_and_a_refused_label_is_listed_with_its_finding():
@@ -279,3 +337,4 @@ def test_an_empty_label_is_no_import_and_a_refused_label_is_listed_with_its_find
                           client_factory=lambda *a, **k: pytest.fail("no client is made for any of them"))
     reg.refresh()
     assert [(st.cluster_id, st.status) for st in reg.snapshots()] == [("ocp-gf1", "invalid-secret")]
+
