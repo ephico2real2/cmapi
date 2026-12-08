@@ -5,8 +5,10 @@ calls are replaced by fixed answers.
 
 usage: negative-controls.py. Needs PyYAML and bash. Exit 1 on any failure.
 """
+import contextlib
 import copy
 import importlib.util
+import io
 import pathlib
 import subprocess
 import tempfile
@@ -189,6 +191,29 @@ class KindLib(unittest.TestCase):
     def test_the_front_door_must_answer_200_with_the_commit(self):
         self.assertEqual(self.answers("200"), 0)
         self.assertNotEqual(self.answers("503"), 0)
+
+
+class PublishedImages(unittest.TestCase):
+    """ghcr-images.py hands kind each repository's own resolved digest (#926). ci-guard.py checks how charts calls it, not what
+    it prints; the charts refuse a tag only at install, minutes into the job, and accept the two digests swapped, which no
+    registry holds under those names."""
+
+    def test_push_selects_each_repository_by_its_resolved_digest(self):
+        spec = importlib.util.spec_from_file_location("ghcr_images", HERE / "ghcr-images.py")
+        images = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(images)
+        commit = "1234567890"
+        # Two different digests, so a swap of the repositories fails too.
+        digests = {"cmapi": "sha256:" + "a" * 64, "cmapi-portal": "sha256:" + "b" * 64}
+        output = io.StringIO()
+        with patch.object(images, "digest", side_effect=lambda repo, tag: digests[repo] if tag == f"sha-{commit}" else None), \
+                contextlib.redirect_stdout(output):
+            self.assertEqual(images.main([commit]), 0)
+        self.assertEqual(output.getvalue().splitlines(), [
+            f"COMMIT={commit}",
+            f"IMAGE=ghcr.io/ephico2real2/cmapi@{digests['cmapi']}",
+            f"PORTAL_IMAGE=ghcr.io/ephico2real2/cmapi-portal@{digests['cmapi-portal']}",
+        ])
 
 
 class RestoreDrill(unittest.TestCase):

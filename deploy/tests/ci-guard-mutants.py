@@ -132,7 +132,7 @@ MUTANTS = [
     ("uv's hashed entry pins another version than lock.sh's", "cmapi/lock-uv.txt",
      "uv==0.13.7 \\", "uv==0.13.13 \\", "cmapi/lock.sh's uv is installed by hash"),
     # #926: charts installs the tested commit's own images, the PR's archives or the pushed commit's GHCR digests, and
-    # nothing in the workflow can widen the PR build or read another run's artifact.
+    # nothing in the workflow can check out another commit, widen the PR build or read another artifact.
     ("a push installs its first parent's images (#926, run 47113228951)", CI,
      '-n "$count" HEAD)', '-n "$count" HEAD^1)', "a push installs the images of its own commit"),
     ("a push falls back to the history although its images were built", CI,
@@ -144,6 +144,18 @@ MUTANTS = [
      "    needs: [images-pr, images]\n", "    needs: images-pr\n", "charts waits for the PR build"),
     ("charts runs after a failed images job", CI,
      "needs.images.result == 'skipped'", "needs.images.result == 'failure'", "charts waits for the PR build"),
+    ("the PR archives are built from main", CI,
+     "          persist-credentials: false\n      - &image_meta",
+     "          persist-credentials: false\n          ref: main\n      - &image_meta",
+     "images-pr checks out the workflow commit"),
+    ("charts tests main's configuration on a PR", CI,
+     "          fetch-depth: 50\n      - uses: actions/setup-python",
+     "          fetch-depth: 50\n          ref: main\n      - uses: actions/setup-python",
+     "charts checks out the workflow commit"),
+    ("charts downloads a PR artifact by wildcard", CI,
+     "          name: pr-images\n          path: ${{ runner.temp }}/pr-images",
+     "          pattern: pr-*\n          path: ${{ runner.temp }}/pr-images",
+     "charts selects the downloaded archives"),
     ("the download reads another run's artifact", CI,
      "          name: pr-images\n          path: ${{ runner.temp }}/pr-images\n",
      "          name: pr-images\n          path: ${{ runner.temp }}/pr-images\n          run-id: 1\n          github-token: ${{ github.token }}\n",
