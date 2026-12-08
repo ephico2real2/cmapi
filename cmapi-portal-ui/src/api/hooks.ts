@@ -482,8 +482,12 @@ export function useExport(): Outcome<string> & { run: (params: ExportQuery) => P
   return { ...outcomeOf(mutation), run: (params) => send(params), reset: mutation.reset };
 }
 
-/** GET /api/v1/clusters/{cluster_id}/namespaces/{ns}: the namespace and its etag, the If-Match of a change. */
-export function useNamespace(clusterId: string, ns: string): Result<NamespaceView> & { reload: () => void } {
+/**
+ * GET /api/v1/clusters/{cluster_id}/namespaces/{ns}: the namespace and its etag, the If-Match of a change. `readAgain` is
+ * `reload` for a caller that needs the answer itself (#1008): a fresh read, which replaces one in flight, resolving with what
+ * it read or rejecting with its error (throwOnError).
+ */
+export function useNamespace(clusterId: string, ns: string): Result<NamespaceView> & { reload: () => void; readAgain: () => Promise<NamespaceView> } {
   const api = useApi();
   const query = useQuery({
     queryKey: ["namespace", clusterId, ns],
@@ -494,7 +498,8 @@ export function useNamespace(clusterId: string, ns: string): Result<NamespaceVie
       return data;
     }
   });
-  return { ...resultOf(query), reload: () => void query.refetch() };
+  return { ...resultOf(query), reload: () => void query.refetch(),
+    readAgain: () => query.refetch({ throwOnError: true }).then((r) => r.data ?? Promise.reject(r.error)) };
 }
 
 /**
