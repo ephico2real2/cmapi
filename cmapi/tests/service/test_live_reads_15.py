@@ -7,6 +7,7 @@ sync (docs/02, "Endpoint catalog")."""
 from __future__ import annotations
 
 import shutil
+import time
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -327,6 +328,126 @@ def test_pages_follow_the_list_contract_and_a_cursor_is_bound_to_its_cluster(two
     r = call(client, keys, f"/api/v1/clusters/KIND_B/clusterroles?limit=25&cursor={first['page']['nextCursor']}")
     assert r.status_code == 400 and r.json()["code"] == "invalid-cursor"
     assert [i["name"] for i in ok(client, keys, "/api/v1/clusters/CRC/clusterroles?q=role-2")["items"]][:1] == ["role-20"]
+
+
+# --------------------------------------------------------------------------- every list of one cluster names it (#1037)
+# docs/02, "API contract": "every body carries clusterId". Each item of a list names its cluster, so a list of one cluster names
+# it at the top as well: an empty page is an answer about that cluster too.
+
+REQUESTER = dict(roles=["cmapi-requester"], groups=["/cmapi/app-cmapi-rbac-requester"])     # namespaces:write, adoption's
+# The lists under /api/v1/clusters/{id}/ that named no cluster at the top before #1037, each with a caller that may read it.
+ONE_CLUSTER_LISTS = {"namespaces": VIEWER, "namespaces/pay-dev/serviceaccounts": VIEWER,
+                     "adoption/candidates": REQUESTER, "adoption/skipped": REQUESTER}
+
+
+def _managed_folder(git: FakeGit, cid: str) -> None:
+    """pay-dev's folder in Git for the cluster: the ServiceAccounts are listed only in a namespace that cmapi manages."""
+    git.branches["main"][f"clusters/{cid}/namespaces/pay-dev/namespace.yaml"] = NS_YAML
+    git._sha("main")
+
+
+_SCHEMAS = "#/components/schemas/"
+ONE_CLUSTER = "/api/v1/clusters/{cluster_id}/"
+
+
+def _envelope_shapes(schema: dict, components: dict, seen: frozenset[str] = frozenset()) -> list[tuple[set, set]]:
+    """Each shape that a body of this schema may take, as (its properties, its required properties): the schema's own, with
+    every allOf part and its $ref (which apply together) and with one alternative of each anyOf and oneOf. Only the envelope is
+    read, never a property's own schema. A $ref already on the path adds nothing, so a schema that composes itself ends."""
+    shapes = [(set(schema.get("properties", {})), set(schema.get("required", [])))]
+    parts = list(schema.get("allOf", []))
+    ref = schema.get("$ref")
+    if ref is not None and ref not in seen:
+        assert ref.startswith(_SCHEMAS), ref
+        parts.append(components[ref[len(_SCHEMAS):]])
+        seen = seen | {ref}
+    for group in [[part] for part in parts] + [schema[k] for k in ("anyOf", "oneOf") if k in schema]:
+        branches = [shape for part in group for shape in _envelope_shapes(part, components, seen)]
+        shapes = [(props | more, required | also) for props, required in shapes for more, also in branches]
+    return shapes
+
+
+def _one_cluster_lists(spec: dict) -> dict[str, bool]:
+    """Each GET under /api/v1/clusters/{cluster_id}/ whose answer can be a list (`items`), and whether every such shape of it
+    has a required `clusterId` at the top."""
+    named: dict[str, bool] = {}
+    for path, ops in spec["paths"].items():
+        if not path.startswith(ONE_CLUSTER) or "get" not in ops:
+            continue
+        media = ops["get"]["responses"]["200"].get("content", {}).get("application/json")
+        if media is None:
+            continue
+        lists = [(props, required) for props, required in _envelope_shapes(media["schema"], spec["components"]["schemas"])
+                 if "items" in props]
+        if lists:
+            named[path] = all("clusterId" in props and "clusterId" in required for props, required in lists)
+    return named
+
+
+def test_every_list_of_one_cluster_has_a_required_cluster_id_in_the_document(two):
+    """The rule in the document the app serves: each GET under /api/v1/clusters/{cluster_id}/ that answers a list (`items`)
+    has a required `clusterId` at the top, so a list added later cannot leave it out."""
+    client, ctx, git, kubes = two
+    named = _one_cluster_lists(client.get("/openapi.json").json())
+    covered = {"namespaces", "namespaces/{ns}/serviceaccounts", "adoption/candidates", "adoption/skipped", "clusterroles"}
+    assert {ONE_CLUSTER + p for p in covered} <= set(named), sorted(named)
+    assert [path for path, has in named.items() if not has] == []
+
+
+@pytest.mark.parametrize(("answer", "named"), [
+    ({"$ref": _SCHEMAS + "WidgetList"}, False),
+    ({"anyOf": [{"$ref": _SCHEMAS + "WidgetList"}, {"type": "null"}]}, False),
+    ({"allOf": [{"$ref": _SCHEMAS + "WidgetList"}]}, False),
+    ({"allOf": [{"$ref": _SCHEMAS + "WidgetList"}, {"$ref": _SCHEMAS + "Named"}]}, True),
+    ({"oneOf": [{"allOf": [{"$ref": _SCHEMAS + "WidgetList"}, {"$ref": _SCHEMAS + "Named"}]}, {"$ref": _SCHEMAS + "WidgetList"}]},
+     False),
+    ({"$ref": _SCHEMAS + "Loop"}, False),
+], ids=["flat", "anyOf-null", "allOf-unnamed", "allOf-named", "oneOf-one-unnamed", "recursive"])
+def test_the_document_rule_reads_a_list_composed_with_anyof_allof_or_oneof(answer, named):
+    """Codex's review of #1042: the rule read only a list's own properties, so the same list wrapped in anyOf (FastAPI's form of
+    `WidgetList | None`) or allOf passed with no clusterId. Shown on the committed document with one GET added in memory; a
+    schema that composes itself ends."""
+    import json
+
+    spec = json.loads((Path(__file__).resolve().parents[2] / "contract" / "openapi.json").read_text())
+    spec["components"]["schemas"].update({
+        "WidgetList": {"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
+        "Named": {"type": "object", "properties": {"clusterId": {"type": "string"}}, "required": ["clusterId"]},
+        "Loop": {"anyOf": [{"$ref": _SCHEMAS + "Loop"}, {"$ref": _SCHEMAS + "WidgetList"}]},
+    })
+    spec["paths"][ONE_CLUSTER + "widgets"] = {"get": {"responses": {"200": {
+        "description": "Widgets", "content": {"application/json": {"schema": answer}}}}}}
+    assert _one_cluster_lists(spec)[ONE_CLUSTER + "widgets"] is named
+
+
+@pytest.mark.parametrize("path", list(ONE_CLUSTER_LISTS))
+def test_an_empty_list_of_one_cluster_still_names_it(two, keys, path):
+    client, ctx, git, kubes = two
+    known = ids(client, keys)
+    for cid in CLUSTERS:
+        _managed_folder(git, cid)
+        body = ok(client, keys, f"/api/v1/clusters/{cid}/{path}", ONE_CLUSTER_LISTS[path], "rita")
+        assert (body.get("clusterId"), body["items"]) == (cid, []) and cid in known, (cid, path, body)
+
+
+def test_a_list_of_one_cluster_names_the_cluster_its_items_are_on(two, keys):
+    client, ctx, git, kubes = two
+    for cid, kube in kubes.items():
+        _managed_folder(git, cid)
+        kube.live_watch = True                  # the namespace list reads the watch cache: each apply is its watch event
+        kube.apply({"kind": "Namespace", "metadata": {"name": "pay-dev", "labels": {"cmapi.net/managed": "true",
+                                                                                     "cmapi.net/adopt": "true"}}})
+        kube.apply({"kind": "Namespace", "metadata": {"name": "abc-rnd", "labels": {"cmapi.net/adopt": "true"}}})
+        put(kube, "ServiceAccount", "builder", "pay-dev")
+        deadline = time.monotonic() + 5
+        while ctx.registry.cache(cid).get("Namespace", None, "pay-dev") is None:
+            assert time.monotonic() < deadline, f"{cid}: the watch never delivered pay-dev"
+            time.sleep(0.05)
+    for cid in CLUSTERS:
+        for path, who in ONE_CLUSTER_LISTS.items():
+            body = ok(client, keys, f"/api/v1/clusters/{cid}/{path}", who, "rita")
+            assert body.get("clusterId") == cid and body["items"], (cid, path, body)
+            assert all(item.get("clusterId", cid) == cid for item in body["items"]), (cid, path)
 
 
 def test_a_role_limited_to_another_environment_reads_only_its_own_cluster(two, keys):

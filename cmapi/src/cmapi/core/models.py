@@ -419,6 +419,9 @@ class AdoptionStanding(Api):
 
 
 class AdoptionList(Api):
+    # Each list of one cluster names it at the top, so an empty page still says which cluster it read (docs/02, "API
+    # contract": "every body carries clusterId"; #1037). A plain string, as ListPage's: no cluster ID's form is checked.
+    cluster_id: str = Field(description="The cluster that was read", examples=["CRC"])
     items: list[AdoptionStanding] = Field(description="The namespaces, by name")
     total: int = Field(description="How many items there are", examples=[1])
     label: str = Field(description="The opt-in label that a namespace carries to be adopted, with the value \"true\"",
@@ -752,6 +755,8 @@ class NamespaceFacets(Api):
 
 
 class NamespaceList(Api):
+    # Named at the top as well as in each item, so an empty page still says which cluster it read (#1037; see AdoptionList).
+    cluster_id: str = Field(description="The cluster that was read", examples=["CRC"])
     items: list[NamespaceView] = Field(description="Managed namespaces on the cluster: all of them by name with no "
                                                    "parameter, or the first `limit` matches, best match first")
     total: int = Field(description="The namespaces that match the filters, before `limit`", examples=[3])
@@ -2268,6 +2273,8 @@ class ServiceAccountView(ClusterScoped):
 
 
 class ServiceAccountList(Api):
+    # Named at the top as well as in each item, so an empty page still says which cluster it read (#1037; see AdoptionList).
+    cluster_id: str = Field(description="The cluster that was read", examples=["CRC"])
     items: list[ServiceAccountView] = Field(description="Each ServiceAccount of the namespace, on the cluster or in Git, by name")
 
 
