@@ -12,7 +12,9 @@ was imported and connected, and each answer that a ClusterScoped model describes
 The one pattern now holds at each place an ID enters. clusters.yaml stops the start with a ConfigError that names the ID. An
 import Secret whose label is no cluster ID is refused before any client is made: its status is invalid-secret, and
 GET /api/v1/clusters shows its finding and fix. A path that names such an ID is 404 cluster-not-found, as for an unknown
-cluster.
+cluster. The review of PR #1031 added the rest: token renewal skips such an import (test_token_renew_398.py), cluster-onboard
+refuses such an ID at its start (test_operations_26.py), the Argo CD webhook reads no token under such a name
+(test_argocd_webhook_26.py), and migration 0019 holds every stored request to the form (below).
 """
 from __future__ import annotations
 
@@ -264,3 +266,16 @@ def test_0019_refuses_while_a_stored_request_holds_another_form_and_then_holds_e
         assert check_count(c) == 0
         c.execute(ROW, ("req-d", "ocp-gf1", "req-d-dev"))                                       # 0018's schema takes it
 
+
+# --------------------------------------------------------------------------- what the docs say of a label (PR #1031)
+
+def test_an_empty_label_is_no_import_and_a_refused_label_is_listed_with_its_finding():
+    """docs/02 and docs/18: discovery leaves out an import Secret whose label cmapi.net/cluster-id is missing or empty, as
+    before #891, and refuses, and lists, one whose label is text of another form. Neither has a client made."""
+    empty, missing, refused = import_secret("CRC", "empty"), import_secret("CRC", "missing"), import_secret("ocp-gf1")
+    empty["labels"]["cmapi.net/cluster-id"] = ""
+    del missing["labels"]["cmapi.net/cluster-id"]
+    reg = ClusterRegistry({}, SimpleNamespace(list=lambda: [empty, missing, refused]), start_caches=False,
+                          client_factory=lambda *a, **k: pytest.fail("no client is made for any of them"))
+    reg.refresh()
+    assert [(st.cluster_id, st.status) for st in reg.snapshots()] == [("ocp-gf1", "invalid-secret")]
