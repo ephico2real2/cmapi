@@ -6,7 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiProblem, problemOf } from "../problem";
 import type { components } from "../schema.generated";
-import { ifMatchOf, oneInFlight, outcomeOf, planOutcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
+import { DRY_RUN, ifMatchOf, oneInFlight, outcomeOf, planOutcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
 import type { ChangeRequest, Outcome, Plan, PlanOutcome, Result } from "../hooks";
 import type { Api } from "../client";
 
@@ -166,8 +166,7 @@ export function useNsWritePlan(w: PlannedNsWrite | null): PlanOutcome {
   const api = useApi();
   const query = useQuery({
     queryKey: ["ns-write-plan", w],
-    staleTime: 0,
-    gcTime: 0,
+    ...DRY_RUN,
     enabled: w !== null,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await nsWriteOf(api, w!, { dryRun: true, signal });

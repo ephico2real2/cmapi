@@ -285,6 +285,9 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const [unplaced, setUnplaced] = useState(false);
   // The last Check found problems in the form itself and sent nothing: the status lists them, as they are now.
   const [blocked, setBlocked] = useState(false);
+  // The form (formKey) whose Check waits for its ranking before its dry run. Until the ranking answers, the plan on the page is
+  // not that Check's answer: offline a stale ranking is not sent but held, and the Check with it (#1016).
+  const [rankingFor, setRankingFor] = useState<string | null>(null);
   // The body that the last Submit sent, so that its refusal shows on the fields only while the form is that body.
   const [submitted, setSubmitted] = useState<string | null>(null);
   // One key for each request that this form sends (#282). Submitting the same form again after a refusal or a lost answer
@@ -402,7 +405,9 @@ export function NewNamespaceTab({ config, open }: TabProps) {
   const draft = JSON.stringify([typed, extras]);
   const planIsOfForm = planned !== null && planned.cluster === cluster && JSON.stringify(planned.body) === JSON.stringify(body) && planned.draft === draft
     && JSON.stringify(planned.ask) === JSON.stringify(ask);
-  const refusal: Refusal | null = plan.state === "refused" && planIsOfForm ? plan
+  // What a Check ranks and then plans: the ask, the body and the draft, before the ranking names the cluster.
+  const formKey = JSON.stringify([ask, body, draft]);
+  const refusal: Refusal | null = rankingFor === null && plan.state === "refused" && planIsOfForm ? plan
     : submit.state === "refused" && submitted === JSON.stringify(body) ? submit : null;
   const mapped = form && refusal ? errorsByField(refusal.errors, form) : null;
   // P8 where the form has no field for it: an extra row's key or value, by the id of its input.
@@ -453,7 +458,8 @@ export function NewNamespaceTab({ config, open }: TabProps) {
     form.fields.map((f) => [f.id, shownError(f) ?? mapped?.byField[f.id] ?? null]));
   const nameRefused = refusal && NAME_REFUSALS.has(refusal.code) ? refusal.detail : null;
   const nameError = !attempted && desired === "" && !(startValue && endPart) ? null : result?.name ?? nameRefused;
-  const planOk = plan.state === "ok" && planIsOfForm ? plan.data : null;
+  // While a Check waits for its ranking, the plan before it is no pass: it is not shown, and Submit stays off.
+  const planOk = rankingFor === null && plan.state === "ok" && planIsOfForm ? plan.data : null;
   const problems = result ? problemsOf(form, result, extras, expiry, ends.start) : [];
   const canSubmit = planOk !== null && submit.state !== "sending" && placing.state !== "sending" && !!cluster;
 
@@ -475,15 +481,22 @@ export function NewNamespaceTab({ config, open }: TabProps) {
       return;
     }
     setBlocked(false);
-    // The ranking of the form as it is now: from the cache, or asked now when the team, tier or region just changed.
+    // The ranking of the form as it is now: from the cache, or asked now when the team, tier or region just changed. It is
+    // cleared after the dry run is asked, so the page goes from waiting on the ranking to waiting on the dry run.
     settleAsk();
-    const first = ask ? (await preview.rank(ask).catch(() => null))?.ranked[0]?.clusterId : undefined;
-    setUnplaced(!first);
-    if (!first || !ask) return;
-    // Check on a form that has its plan asks cmapi again: the answer can change (capacity, a namespace made since).
-    if (planIsOfForm) plan.reload();
-    else setPlanned({ cluster: first, body, draft, ask });
-    setMoved(null);
+    const key = formKey;
+    setRankingFor(key);
+    try {
+      const first = ask ? (await preview.rank(ask).catch(() => null))?.ranked[0]?.clusterId : undefined;
+      setUnplaced(!first);
+      if (!first || !ask) return;
+      // Check on a form that has its plan asks cmapi again: the answer can change (capacity, a namespace made since).
+      if (planIsOfForm) plan.reload();
+      else setPlanned({ cluster: first, body, draft, ask });
+      setMoved(null);
+    } finally {
+      setRankingFor((k) => (k === key ? null : k));
+    }
   };
   /**
    * Submit: only the plan on the page, of the form as it is now (P7). It holds the planned cluster first (POST
@@ -544,6 +557,8 @@ export function NewNamespaceTab({ config, open }: TabProps) {
 
   /** The status under the preview: what the last Check found, that the form changed since, or that it was not checked. */
   const status = () => {
+    // A Check of this form waits for its ranking first: held while the browser is offline, else on its way (#1016).
+    if (rankingFor === formKey) return <span role="status">{preview.paused ? heldOffline("check") : "Checking with cmapi…"}</span>;
     if (planIsOfForm && plan.state === "sending") return <span role="status">Checking with cmapi…</span>;
     // A check held while the browser is offline is not sent: no plan is on the page, so Submit stays off (#1016).
     if (planIsOfForm && plan.offline) return <span role="status">{heldOffline("check")}</span>;

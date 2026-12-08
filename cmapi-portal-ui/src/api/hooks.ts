@@ -130,6 +130,19 @@ export function outcomeOf<T>(run: { isPending: boolean; isIdle: boolean; error: 
 export type PlanOutcome = Outcome<Plan> & { offline: boolean; reload: () => void };
 
 /**
+ * The Query options of every dry run, in one place so that none drifts from the others (useExpiryPlan had kept the client's
+ * defaults, #1016).
+ * - `staleTime: 0` and `gcTime: 0`: each Check asks the server again, also for a write checked before, since Git, capacity, the
+ *   lock and the approval rules move (#527).
+ * - `refetchOnReconnect: false`: only a Check asks. A check held offline is still sent once when the browser is online again,
+ *   for that is not a refetch: "Paused queries will then continue to run once you re-gain network connection. This is
+ *   independent of `refetchOnReconnect` ..., because it is not a `refetch`, but rather a `continue`" (TanStack Query v5,
+ *   Network Mode). With the default, a stale plan on the page was asked again by itself on reconnect, beside the Check that
+ *   waited, so one Check sent two dry runs (#1016).
+ */
+export const DRY_RUN = { staleTime: 0, gcTime: 0, refetchOnReconnect: false } as const;
+
+/**
  * The one reading of a dry run's query, shared by every dry-run hook, so that none of them takes the answer to an earlier check
  * for this one (#1016). Each dry run is a read for Query, keyed on its write, and a Check of the same write asks again with
  * refetch. Query keeps the last answer in `data` while it asks again, so `data` and `error` are this check's only once the fetch
@@ -303,8 +316,7 @@ export function usePlan(clusterId: string, body: CreateBody | null): PlanOutcome
   const query = useQuery({
     queryKey: ["plan", clusterId, body],
     // Every dry run must ask the server again, even when returning to a previously checked draft.
-    staleTime: 0,
-    gcTime: 0,
+    ...DRY_RUN,
     enabled: body !== null,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces", {
@@ -620,8 +632,7 @@ export function usePatchPlan(change: PlannedChange | null): PlanOutcome {
   const query = useQuery({
     queryKey: ["patch-plan", change],
     // Every dry run asks the server again, also for a change that was checked before (#527): Git, capacity and the lock move.
-    staleTime: 0,
-    gcTime: 0,
+    ...DRY_RUN,
     enabled: change !== null,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await patchOf(api, change!, { dryRun: true, signal });
@@ -708,8 +719,7 @@ export function useAdoptPlan(adoption: PlannedAdoption | null): PlanOutcome {
   const api = useApi();
   const query = useQuery({
     queryKey: ["adopt-plan", adoption],
-    staleTime: 0,
-    gcTime: 0,
+    ...DRY_RUN,
     enabled: adoption !== null,
     queryFn: async ({ signal }) => {
       const { clusterId, ns } = adoption!;
@@ -826,8 +836,7 @@ export function useSaPlan(w: PlannedSaWrite | null): PlanOutcome {
   const api = useApi();
   const query = useQuery({
     queryKey: ["sa-plan", w],
-    staleTime: 0,
-    gcTime: 0,
+    ...DRY_RUN,
     enabled: w !== null,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await saWriteOf(api, w!, { dryRun: true, signal });
@@ -994,7 +1003,7 @@ export function useCapacity(): Result<CapacityPage> & { reload: () => void } {
  * nothing. Each ask (environment, team, tier, region) is asked once a minute at most: the API's :place bucket allows 10 a
  * minute per caller (core/ratelimit.py), so moving between tiers reuses each answer instead of spending it.
  */
-export function usePlacementPreview(ask: PlacementRequest | null): (Result<PlacementResult> | { state: "idle" }) & { rank: (now: PlacementRequest) => Promise<PlacementResult> } {
+export function usePlacementPreview(ask: PlacementRequest | null): (Result<PlacementResult> | { state: "idle" }) & { rank: (now: PlacementRequest) => Promise<PlacementResult>; paused: boolean } {
   const api = useApi();
   const client = useQueryClient();
   const options = (a: PlacementRequest | null) => ({
@@ -1009,9 +1018,11 @@ export function usePlacementPreview(ask: PlacementRequest | null): (Result<Place
   // The last ranking stays while a changed ask is ranked, so the planned cluster does not blink away.
   const query = useQuery({ ...options(ask), enabled: ask !== null, placeholderData: keepPreviousData });
   // The ranking of an ask now, from the cache when it is fresh: Check asks it, so a Check right after typing the team waits for
-  // its ranking instead of finding none.
+  // its ranking instead of finding none. A stale ranking is asked again, and offline that fetch pauses (networkMode "online":
+  // query-core's fetchQuery fetches a stale query, and its retryer starts paused while canFetch is false), so its promise waits
+  // for the connection. `paused` says so, for the ask shown: the page settles the ask it ranks, so the two are one query.
   const rank = (now: PlacementRequest) => client.fetchQuery(options(now));
-  return { ...(ask === null ? { state: "idle" as const } : resultOf(query)), rank };
+  return { ...(ask === null ? { state: "idle" as const } : resultOf(query)), rank, paused: ask !== null && query.fetchStatus === "paused" };
 }
 
 /**
@@ -1078,6 +1089,7 @@ export function useExpiryPlan(change: PlannedExpiry | null): PlanOutcome {
   const api = useApi();
   const query = useQuery({
     queryKey: ["expiry-plan", change],
+    ...DRY_RUN,
     enabled: change !== null,
     queryFn: async ({ signal }) => {
       const { data, error, response } = await postExpiry(api, change!, { dryRun: true, signal });
@@ -1165,8 +1177,7 @@ export function useDeletePlan(target: PlannedDelete | null): PlanOutcome {
   const query = useQuery({
     queryKey: ["delete-plan", target],
     // Every dry run asks the server again (#527): Git, the protection labels and the approval rules move.
-    staleTime: 0,
-    gcTime: 0,
+    ...DRY_RUN,
     enabled: target !== null,
     queryFn: async ({ signal }) => {
       const { clusterId, ns, etag } = target!;

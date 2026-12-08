@@ -627,7 +627,11 @@ function ChangeForm({ row, etag, config, catalog, canChange, canSize, reread }: 
     // A value that the browser refuses (below the custom tier's minimum, off its step) is not sent.
     if (!form.current?.reportValidity()) return;
     setAsked(true);
-    if (!same) setPlanned(change);
+    if (same) return;
+    // Plan change on the change that is planned asks cmapi again, as every dry run does (#527): the same plan in state would
+    // be the same query, which asks nothing (#1016).
+    if (planIsOfForm) plan.reload();
+    else setPlanned(change);
   };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();

@@ -375,7 +375,10 @@ function ChangeForm({ row, rules, today, etag, reread }: { row: ExpirationRow; r
 
   const onPlan = () => {
     if (!form.current?.reportValidity() || tooEarly) return;
-    setPlanned(change);
+    // Plan change on the change that is planned asks cmapi again, as every dry run does (#527): the same plan in state would
+    // be the same query, which asks nothing (#1016).
+    if (planIsOfForm) plan.reload();
+    else setPlanned(change);
   };
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
