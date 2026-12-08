@@ -18,7 +18,7 @@ def test_each_link_names_the_instance_that_sent_it(instance, monkeypatch):
     link_id = channel.notify_pending(REQUEST, ["approver-prod"])["linkId"]
     channel.notify_decision(REQUEST, "approved")
     assert f"https://portal.example.com/#{instance}/approvals?request=req-20261114-0001&link={link_id}" in sent[0]
-    assert f"https://portal.example.com/#{instance}/requests?request=req-20261114-0001" in sent[1]
+    assert f"https://portal.example.com/#{instance}/workflow?request=req-20261114-0001" in sent[1]
     assert [body.count("/#") for body in sent] == [1, 1]
     if instance != "nonprod":
         assert "#nonprod" not in "".join(sent)

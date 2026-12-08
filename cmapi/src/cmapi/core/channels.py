@@ -1,8 +1,8 @@
 """ApprovalChannel adapters (core/ports.py): portal (default) and email.
 
-The email channel sends a message with a signed, single-use link that opens the request in the
-portal; the email itself never approves. SMTP comes from integrations.yaml (notifier.smtp) with
-the credentials from the environment; without SMTP only the portal channel is active.
+The email channel sends a message with a link that opens the request in the portal. The link grants nothing: approving
+happens in the portal with the person's own sign-in (owner decision 33, #997). SMTP comes from integrations.yaml
+(notifier.smtp) with the credentials from the environment; without SMTP only the portal channel is active.
 """
 from __future__ import annotations
 
@@ -101,12 +101,15 @@ class EmailChannel:
 
     def __init__(self, smtp: Mapping[str, Any], portal_url: str, link_key: bytes, group_mail: Mapping[str, str], instance: str):
         self.smtp, self.portal_url, self.key, self.group_mail = smtp, portal_url.rstrip("/"), link_key, group_mail
-        # The links name this instance, never a literal: an instance has the name that the owner gives it (#222). The
-        # address #<instance>/<tab> is the demo build's (cmapi-portal-ui/src/model/usePortal.ts). The shipped portal reads
-        # #<tab>?query (src/portal/route.ts), so these links open its first tab until #236 settles the address.
+        # The links name this instance, never a literal: an instance has the name that the owner gives it (#222). Both
+        # builds of the portal read #<instance>/<tab>?query: the shipped one takes the tab from the last segment
+        # (cmapi-portal-ui/src/portal/route.ts, #236), the demo build reads the instance too (src/model/usePortal.ts).
         self.instance = instance
 
     def _link(self, request_id: str) -> tuple[str, str]:
+        """The Approvals tab on the request, and an ID of this message signed with CMAPI_LINK_KEY, which approval_notifications
+        records. Both ride in the fragment, which no browser sends to a server (RFC 3986, section 3.5). The ID is no
+        credential: no route reads it, and a decision takes the person's own token (#997)."""
         issued = str(int(time.time()))
         mac = hmac.new(self.key, f"{request_id}:{issued}".encode(), hashlib.sha256).hexdigest()[:24]
         link_id = f"{issued}.{mac}"
@@ -131,7 +134,7 @@ class EmailChannel:
             return {"recipients": [], "skipped": "requester has no email"}
         self._send([email], f"[cmapi] {request['requestId']} {decision}",
                    f"Your request {request['requestId']} ({request['action']} {request['namespace']}) is {decision}.\n"
-                   f"Follow it: {self.portal_url}/#{self.instance}/requests?request={request['requestId']}")
+                   f"Follow it: {self.portal_url}/#{self.instance}/workflow?request={request['requestId']}")
         return {"recipients": [email], "decision": decision}
 
 
