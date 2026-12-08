@@ -23,6 +23,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
 import { startApi, startIssuer, USERS } from "./api/standin.mjs";
+import { startFrontDoor } from "./front-door-start.mjs";
 
 const app = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repo = join(app, "..");
@@ -40,6 +41,7 @@ const CHECK_TIMEOUT_MS = 60_000;
 // tag's operations, 3.4 times the slowest step measured.
 const tagStepMs = (operations) => 30_000 + 15_000 * operations;
 
+// A port that is free now. It is released before the program it is meant for binds it, so a bind in between can take it.
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 async function waitPort(port, what, child) {
   for (let i = 0; i < 150; i++) {
@@ -53,11 +55,13 @@ async function waitPort(port, what, child) {
 
 const children = [];
 const closers = [];
+
 let failed = 0;
 try {
   // The stand-ins: the issuer, the API (JSON), and cmapi's HTML pages, behind one upstream address as nginx sees the API.
-  const listen = await freePort();
-  const origin = `http://localhost:${listen}`;
+  // Each binds its port before the front door's is chosen, so none can take the port that nginx is given (#1021). The
+  // issuer and the API read the front door's origin when a request comes, after nginx answers.
+  let listen, origin;
   const issuer = await startIssuer({ redirectUris: () => [`${origin}/`, `${origin}/index.html`] });
   const api = await startApi({ issuer, portalOrigin: () => origin });
   closers.push(() => issuer.close?.(), () => api.close());
@@ -76,21 +80,27 @@ try {
   const upstreamPort = await new Promise((resolve) => upstream.listen(0, "127.0.0.1", () => resolve(upstream.address().port)));
   closers.push(() => upstream.close());
 
-  // nginx with the front door's configuration, from deploy/tests/front-door-test.py's render mode.
+  // nginx with the front door's configuration (deploy/tests/front-door-test.py's render mode), the built portal and the mockup,
+  // started last (startFrontDoor in front-door-start.mjs says how it waits and when it tries another port).
   const work = mkdtempSync(join(tmpdir(), "front-door-browser-"));
   closers.push(() => rmSync(work, { recursive: true, force: true }));
-  const rendered = spawnSync(PYTHON, [join(repo, "deploy/tests/front-door-test.py"), ...nginxFlag, "render", "--out", join(work, "conf"),
-    "--listen", String(listen), "--upstream", `127.0.0.1:${upstreamPort}`, "--oidc-origin", new URL(issuer.url).origin,
-    "--portal-host", "localhost", "--mockup-host", MOCKUP_HOST], { encoding: "utf8", timeout: 120_000 });
-  assert.equal(rendered.status, 0, `render failed: ${rendered.stderr}`);
-  const { command, html } = JSON.parse(rendered.stdout);
-  cpSync(join(app, "dist"), join(html, "portal"), { recursive: true });
-  cpSync(join(repo, "mockups/portal/dist/portal.html"), join(html, "mockup", "portal.html"));
-  writeFileSync(join(html, "portal", "config.json"), JSON.stringify({ apiUrl: origin, issuer: issuer.url, clientId: "cmapi-portal",
-    audience: "cmapi-nonprod", instance: "nonprod", displayName: "Non-production", environments: ["rnd", "dev"], otherInstances: [] }));
-  const nginx = spawn(command[0], command.slice(1), { stdio: ["ignore", "ignore", "inherit"] });
-  children.push(nginx);
-  await waitPort(listen, "nginx", nginx);
+  const launch = (port, out) => {
+    const rendered = spawnSync(PYTHON, [join(repo, "deploy/tests/front-door-test.py"), ...nginxFlag, "render", "--out", out,
+      "--listen", String(port), "--upstream", `127.0.0.1:${upstreamPort}`, "--oidc-origin", new URL(issuer.url).origin,
+      "--portal-host", "localhost", "--mockup-host", MOCKUP_HOST], { encoding: "utf8", timeout: 120_000 });
+    assert.equal(rendered.status, 0, `render failed: ${rendered.stderr}`);
+    const { command, html } = JSON.parse(rendered.stdout);
+    cpSync(join(app, "dist"), join(html, "portal"), { recursive: true });
+    cpSync(join(repo, "mockups/portal/dist/portal.html"), join(html, "mockup", "portal.html"));
+    writeFileSync(join(html, "portal", "config.json"), JSON.stringify({ apiUrl: `http://localhost:${port}`, issuer: issuer.url,
+      clientId: "cmapi-portal", audience: "cmapi-nonprod", instance: "nonprod", displayName: "Non-production",
+      environments: ["rnd", "dev"], otherInstances: [] }));
+    const nginx = spawn(command[0], command.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
+    children.push(nginx);
+    return nginx;
+  };
+  listen = await startFrontDoor({ work, freePort, launch });
+  origin = `http://localhost:${listen}`;
 
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: !process.env.PW_HEADED,
     args: [`--host-resolver-rules=MAP ${MOCKUP_HOST} 127.0.0.1`] });
