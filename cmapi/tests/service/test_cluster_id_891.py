@@ -338,3 +338,24 @@ def test_an_empty_label_is_no_import_and_a_refused_label_is_listed_with_its_find
     reg.refresh()
     assert [(st.cluster_id, st.status) for st in reg.snapshots()] == [("ocp-gf1", "invalid-secret")]
 
+
+
+def test_the_guides_scope_the_check_to_changerequest_and_name_how_clusters_yaml_points_at_an_entry(tmp_path):
+    """Second review of PR #1031: 0019 holds the clusterId of a ChangeRequest response; the events and approval-status
+    answers about a request carry none. A clusters.yaml list entry whose clusterId is not text is named by its index, and a
+    text ID of another form by its value, so docs/02 says "the offending key or list entry"."""
+    from cmapi.core.models import ApprovalStatus, RequestEvents
+
+    for response in (ApprovalStatus, RequestEvents):
+        assert "clusterId" not in response.model_json_schema()["properties"]
+    f = tmp_path / "clusters.yaml"
+    f.write_text("clusters:\n  - clusterId: 42\n    environment: dev\n  - clusterId: ocp-gf1\n    environment: dev\n")
+    with pytest.raises(ConfigError) as e:
+        load_policies(f, {"dev"})
+    assert "clusters[0]" in str(e.value) and f"cluster 'ocp-gf1': {FORM}" in str(e.value)
+    docs = Path(__file__).resolve().parents[3] / "docs"
+    for name, phrase in [("02-technical-design-v2.md", "identifies the offending key or list entry"),
+                         ("02-technical-design-v2.md", "the `clusterId` of a ChangeRequest response made from it"),
+                         ("12-existing-postgresql.md", "returning it in a ChangeRequest response failed validation"),
+                         ("16-data-model.md", "its `clusterId` satisfies the ChangeRequest response's pattern")]:
+        assert phrase in " ".join((docs / name).read_text().split()), (name, phrase)
