@@ -285,6 +285,44 @@ def test_legacy_and_external_imports(endpoints):
     assert not api.scan() and not api.requests and not api.patches
 
 
+@pytest.mark.parametrize("label", ["ocp-gf1", "OCP-GF1", "OCP.GF1"])
+def test_an_import_whose_label_is_no_cluster_id_is_never_renewed(endpoints, label):
+    """#891, review of PR #1031: the registry refuses such an import before any client is made, and renewal, which lists the
+    hub on its own, must not send its token either. The import is otherwise renewable: due, baseline-managed, a valid grant."""
+    api = endpoints()
+    api.doc["metadata"]["labels"]["cmapi.net/cluster-id"] = label
+    built = []
+    api.registry.client_factory = lambda cid, *args, **kwargs: built.append(cid)
+    api.now += 3000                                                 # due, as in test_failure_preserves_import
+    assert api.scan() is False
+    assert built == [] and not api.requests and not api.patches
+
+
+def test_renewal_dispatch_requires_a_cluster_id_for_both_identities(monkeypatch):
+    """Both dispatch sites, the reader's and the token issuer's (#24), skip a label that is no cluster ID, and still renew a
+    cluster ID beside it: the issuer over its cluster's one reader import (reviewer 1's test, PR #1031)."""
+    from unittest.mock import call
+
+    from cmapi.core.cluster_tokens import TokenPolicy
+
+    job = import_module("cmapi.jobs.token_renew")
+
+    def item(cid, name):
+        return {"name": name, "labels": {"cmapi.net/cluster-id": cid},
+                "annotations": {"cmapi.net/managed-by": "cluster-baseline", "cmapi.net/token-expires-at": "2030-01-01T00:00:00Z"}}
+
+    source = Mock(spec=HubImportSource)
+    reader, issuer = item("CRC", "valid-reader"), item("CRC", "valid-issuer")
+    source.list.return_value = [item("ocp-gf1", "refused-reader"), reader]
+    source.issuer_imports.return_value = [item("ocp-gf1", "refused-issuer"), issuer]
+    reg, defaults = SimpleNamespace(source=source), TokenPolicy()
+    renew = Mock()
+    monkeypatch.setattr(job, "_renew", renew)
+    assert job.renew_imports(reg, defaults) is False
+    assert renew.call_args_list == [call(reg, source, "CRC", reader, defaults),
+                                    call(reg, source, "CRC", issuer, defaults, account=job.ISSUER, connection=reader)]
+
+
 def test_recurring_job_backs_off_and_recovers(endpoints, monkeypatch):
     from cmapi.jobs import HANDLERS, RECURRING
     api = endpoints()

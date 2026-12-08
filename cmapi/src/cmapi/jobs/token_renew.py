@@ -17,6 +17,7 @@ from cmapi.core.cluster_tokens import ISSUER_IDENTITY, ISSUER_NAME, ISSUER_NAMES
 from cmapi.core.context import AppContext
 from cmapi.core.db.models import JobRow
 from cmapi.core.db.repo import JobRepo
+from cmapi.core.models import is_cluster_id
 from cmapi.core.observability import CLUSTER_TOKEN_RENEWALS, log
 from cmapi.core.registry import ClusterRegistry, HubImportSource, parse_token_expiry, token_expiry
 
@@ -91,7 +92,8 @@ def renew_imports(registry: ClusterRegistry, defaults: TokenPolicy) -> bool:
     failed = False
     for secret in imports:
         cid = secret["labels"].get("cmapi.net/cluster-id")
-        if not cid:
+        if not is_cluster_id(cid):
+            # No label, or one the registry refuses before any client is made (#891): its token is not sent from here either.
             continue
         annotations = secret["annotations"]
         if "cmapi.net/token-expires-at" not in annotations:
@@ -128,7 +130,7 @@ def _renew_issuers(registry: ClusterRegistry, source: HubImportSource, defaults:
     failed = False
     for secret in issuers:
         cid = secret["labels"].get("cmapi.net/cluster-id")
-        if not cid:
+        if not is_cluster_id(cid):                      # as for the reader: neither token goes out for such a label (#891)
             continue
         annotations = secret["annotations"]
         if "cmapi.net/token-expires-at" not in annotations:
