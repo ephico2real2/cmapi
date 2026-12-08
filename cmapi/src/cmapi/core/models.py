@@ -17,9 +17,10 @@ from pydantic_core import PydanticCustomError
 
 # The one form of a cluster ID (docs/05, "Cluster ID on every object"), which every answer about a cluster carries through
 # ClusterScoped. clusters.yaml, an import Secret's label and the lookup of a path's cluster are checked with is_cluster_id
-# (core/registry.py), so no answer about a cluster can fail this pattern as a 500 (#891).
+# (core/registry.py), so no answer about a cluster can fail this pattern as a 500 (#891). strict: text only, as is_cluster_id
+# takes, where pydantic's lax mode would decode bytes or take an Enum's value; the published schema is the same.
 CLUSTER_ID_PATTERN = r"^[A-Z][A-Z0-9_]{1,62}$"
-ClusterId = Annotated[str, StringConstraints(pattern=CLUSTER_ID_PATTERN)]
+ClusterId = Annotated[str, StringConstraints(strict=True, pattern=CLUSTER_ID_PATTERN)]
 DnsLabel = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
 
 ChangeStatus = Literal["pending_approval", "approved", "pr_open", "merged", "awaiting_prune", "rejected",

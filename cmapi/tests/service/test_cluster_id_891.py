@@ -16,6 +16,7 @@ cluster.
 """
 from __future__ import annotations
 
+from enum import Enum
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -70,11 +71,19 @@ def test_the_registry_checks_the_contracts_one_pattern(value):
     assert is_cluster_id(value) is contract, value
 
 
-@pytest.mark.parametrize("value", [None, 42, ["OCP_GF1"], b"OCP_GF1"])
+class NotText(Enum):
+    canonical = "OCP_GF1"
+
+
+@pytest.mark.parametrize("value", [None, 42, ["OCP_GF1"], b"OCP_GF1", bytearray(b"OCP_GF1"), NotText.canonical])
 def test_a_value_that_is_not_text_is_no_cluster_id(value):
+    """Neither the registry's check nor the contract's type takes it: pydantic's lax mode decodes bytes and takes an Enum's
+    value, so ClusterId is strict (review of PR #1031)."""
     from cmapi.core.models import is_cluster_id
 
     assert is_cluster_id(value) is False
+    with pytest.raises(ValidationError):
+        TypeAdapter(ClusterId).validate_python(value)
 
 
 @pytest.mark.parametrize("cid", [*REFUSED, "A", "OCP_GF1\n"])
