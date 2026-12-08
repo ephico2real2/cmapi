@@ -6,8 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiProblem, problemOf } from "../problem";
 import type { components } from "../schema.generated";
-import { ifMatchOf, oneInFlight, outcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
-import type { ChangeRequest, Outcome, Plan, Result } from "../hooks";
+import { ifMatchOf, oneInFlight, outcomeOf, planOutcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
+import type { ChangeRequest, Outcome, Plan, PlanOutcome, Result } from "../hooks";
 import type { Api } from "../client";
 
 export type NamespaceDrift = components["schemas"]["NamespaceDrift"];
@@ -159,10 +159,10 @@ function nsWriteOf(api: Api, w: PlannedNsWrite, opts: { dryRun?: true; key?: str
 
 /**
  * The dry run of a write (`?dryRun=true`): the plan, its approval, its capacity check and the files. It writes nothing and takes
- * no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527). `offline`: the
- * browser is offline, so the check is held, not sent, and is sent when the browser is online again (#1013).
+ * no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527). planOutcomeOf reads
+ * it, as it reads every dry run: a check held offline is no answer (#1013, #1016).
  */
-export function useNsWritePlan(w: PlannedNsWrite | null): Outcome<Plan> & { offline: boolean; reload: () => void } {
+export function useNsWritePlan(w: PlannedNsWrite | null): PlanOutcome {
   const api = useApi();
   const query = useQuery({
     queryKey: ["ns-write-plan", w],
@@ -177,14 +177,7 @@ export function useNsWritePlan(w: PlannedNsWrite | null): Outcome<Plan> & { offl
       return data as Plan;
     }
   });
-  if (w === null) return { state: "idle", offline: false, reload: () => undefined };
-  const reload = () => void query.refetch();
-  // Query keeps the last answer in `data` while it asks again, so `data` is this check's only once the fetch is idle. A check
-  // in flight is "fetching"; offline it is "paused": not sent until the browser is online again (TanStack Query, Network
-  // Mode: "paused: The query is not executing - it is paused until you have connection again").
-  if (query.fetchStatus === "paused") return { state: "idle", offline: true, reload };
-  if (query.fetchStatus === "fetching") return { state: "sending", offline: false, reload };
-  return { ...outcomeOf({ isPending: false, isIdle: false, error: query.error, data: query.data }), offline: false, reload };
+  return planOutcomeOf(query, w !== null);
 }
 
 /** What a namespace's change makes stale: read again when shown next, not now, so a card keeps its answer on the page. */
