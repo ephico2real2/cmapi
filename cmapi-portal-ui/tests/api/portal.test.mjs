@@ -1654,6 +1654,52 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("1016-K New namespace: a Check made offline when the ranking is older than its 60 s waits for the ranking: the pass before is not shown, Submit is off and the status says the check waits for a connection; online again the ranking and then the dry run are sent, once each", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      // The page's clock, so that the ranking's 60 s (PLACEMENT_FRESH_MS) pass without a real wait. Playwright installs it
+      // before the page loads; time then runs as usual until fastForward jumps it.
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      const isRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true";
+      const ranks = () => api.state.seen.filter(isRank).length;
+      const status = async () => (await page.locator(`#${await submitButton(page).getAttribute("aria-describedby")}`).innerText()).replace(/\s+/g, " ").trim();
+      const ranked = ranks();
+      await page.clock.fastForward("01:01");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await status(), HELD_CHECK, "the status that Submit names says so");
+      assert.equal(await passed(page).count(), 0, "the pass before is not this check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await submitButton(page).click({ force: true });
+      assert.equal(ranks(), ranked, "no ranking is sent offline");
+      assert.equal(dryRuns().length, 1, "nor a dry run");
+      assert.equal(posts().length, 1, "nor a create");
+      assert.equal(holds().length, 0, "nor a placement");
+      // Online again the held ranking is sent; held in the stand-in it is in flight, and the check still waits for it.
+      const release = holdCalls(isRank);
+      await goOnline(page);
+      await waitFor(page, () => ranks() === ranked + 1, "online again, the ranking that waited is sent");
+      await panel(page).getByText("Checking with cmapi…").waitFor();
+      assert.equal(await passed(page).count(), 0, "a check in flight shows no pass");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(dryRuns().length, 1, "the dry run waits for the ranking");
+      release();
+      await passed(page).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(ranks(), ranked + 1, "the ranking is sent once");
+      assert.equal(dryRuns().length, 2, "and then the dry run, once");
+      const seen = api.state.seen;
+      assert.ok(seen.findLastIndex(isRank) < seen.findLastIndex((c) => c.path === "/api/v1/clusters/CRC/namespaces" && c.query.dryRun === "true"), "the ranking before the dry run");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("506-02 a required default copied from a key that cmapi fills in is filled, and the check runs", async () => {
     const keys = structuredClone(KEYS_479);
     keys.labels.properties["cmapi.net/team"]["x-cmapi-default-from"] = "company.net/app-environment";
@@ -2725,6 +2771,24 @@ try {
       assert.equal(dryRuns().length, 2, "online again, the plan that waited is sent once");
       assert.equal(await changeCard(page).getByText(HELD_PLAN).count(), 0);
       assert.equal(patches().length, 2, "nothing but the dry runs was sent");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-Y Quotas change: Plan change on the change that is planned asks cmapi again (#527), and the page shows the new answer", async () => {
+    const { context, page, errors } = await quotaFresh();
+    try {
+      await manage(page, target);
+      const approval = changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi from approver-platform" });
+      const dryRuns = () => patches().filter((c) => c.query.dryRun === "true");
+      await planOf(page, "medium");
+      await approval.waitFor();
+      assert.equal(dryRuns().length, 1);
+      await planOf(page);
+      await waitFor(page, () => dryRuns().length === 2, "Plan change on the change that is planned asks again");
+      await approval.waitFor();
+      assert.deepEqual(dryRuns().map((c) => c.body), [{ tier: "medium", justification: null }, { tier: "medium", justification: null }]);
+      assert.equal(patches().length, 2, "planning writes nothing");
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   });
@@ -5384,7 +5448,6 @@ try {
     const { context, page, errors } = await expFresh();
     try {
       await manageExp(page, dated);
-      const pick = (name) => expCard(page).getByRole("group", { name: "Action" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
       const extend = expCard(page).getByRole("button", { name: "Extend", exact: true });
       const planned = expCard(page).locator(".pf-v6-c-alert").filter({ hasText: "No approval needed" });
       const dryRuns = () => expPosts(dated, "extend").filter((c) => c.query.dryRun === "true");
@@ -5392,11 +5455,7 @@ try {
       await actOf(page, "Extend 7 days");
       await planned.waitFor();
       assert.equal(dryRuns().length, 1);
-      // This dry run keeps the portal's staleTime of 15 s (PortalApp.tsx) and its cache: planned again after it, the change is
-      // asked again from the cached query, whose answer is the plan before.
-      await page.waitForTimeout(15_500);
-      await pick("Extend 14 days");
-      await pick("Extend 7 days");
+      // Plan change on the change that is planned asks cmapi again: offline, that plan is held.
       await goOffline(page);
       await expCard(page).getByRole("button", { name: "Plan change" }).click();
       await expCard(page).getByText(HELD_PLAN).waitFor();
@@ -5419,6 +5478,32 @@ try {
       assert.equal(dryRuns().length, 2, "sent once");
       assert.equal(await expCard(page).getByText(HELD_PLAN).count(), 0);
       assert.equal(writes().length, 0);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-X Expiration: each Plan change asks cmapi again (#527): a change planned, another action, then the first planned again within the cache's 15 s, and Plan change on the change that is planned", async () => {
+    const { context, page, errors } = await expFresh();
+    try {
+      await manageExp(page, dated);
+      const pick = (name) => expCard(page).getByRole("group", { name: "Action" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+      const planned = expCard(page).locator(".pf-v6-c-alert").filter({ hasText: "No approval needed" });
+      const dryRuns = () => expPosts(dated, "extend").filter((c) => c.query.dryRun === "true");
+      const started = Date.now();
+      await actOf(page, "Extend 7 days");
+      await planned.waitFor();
+      assert.equal(dryRuns().length, 1);
+      await pick("Extend 14 days");
+      await pick("Extend 7 days");
+      await expCard(page).getByRole("button", { name: "Plan change" }).click();
+      await waitFor(page, () => dryRuns().length === 2, "the change planned again is asked again, not answered from the cache");
+      await planned.waitFor();
+      await expCard(page).getByRole("button", { name: "Plan change" }).click();
+      await waitFor(page, () => dryRuns().length === 3, "Plan change on the change that is planned asks again");
+      await planned.waitFor();
+      assert.ok(Date.now() - started < 15_000, "within the portal's default staleTime of 15 s");
+      assert.deepEqual(dryRuns().map((c) => c.body), [{ days: 7 }, { days: 7 }, { days: 7 }]);
+      assert.equal(expPosts(dated, "extend").length, 3, "planning writes nothing");
       assert.deepEqual(errors, []);
     } finally { await context.close(); }
   });
