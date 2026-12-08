@@ -1833,6 +1833,40 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("1016-3N New namespace: the browser's own checks of a Check are of the cluster that its ranking names: a team-wide name with an end copied from that cluster is planned at the first press, not refused on the page before the ranking (review 3 of PR #1032)", async () => {
+    const keys = structuredClone(KEYS_479);
+    const suffix = "company.net/app-environment";
+    keys.labels.properties[suffix]["x-cmapi-derived-from"] = "cluster";
+    keys.labels.required = keys.labels.required.filter((key) => key !== suffix);
+    const { context, page, errors } = await fresh({ metadataKeys: keys, clusters: [{ ...CRC_CLUSTER, clusterId: "dev-a" }] });
+    try {
+      // No pattern worker: the form's own checks then end at once (patterns.ts falls back to the API's own check).
+      await page.addInitScript(() => { Object.defineProperty(window, "Worker", { configurable: true, value: undefined }); });
+      await page.clock.install();
+      rankFirst();
+      await newTab(page);
+      await page.getByLabel("Mnemonic (required)").fill("abc");
+      await page.getByLabel("Line of business (required)").fill("amgsst");
+      await page.getByLabel("Critical level (required)").selectOption("1");
+      await page.getByLabel("Team DL (required)").fill("payments-team@company.net");
+      await page.getByLabel("Justification").fill(WHY);
+      await placementCard(page).getByText(/No dev cluster in scope has room/).waitFor();
+      // No cluster: the optional end is absent, so the page asks for the middle of the name.
+      const name = page.locator("#ns-name");
+      assert.equal(await name.evaluate((el) => el.validity.valueMissing), true);
+      // Capacity comes back on dev-a, and the ranking is older than its 60 s: the Check ranks it, and abc-dev-a is a whole name.
+      rankFirst("dev-a");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await placementCard(page).getByText(/Submitting reserves dev-a/).waitFor();
+      await waitFor(page, () => plansMade().length === 1, "the first press plans the team-wide name");
+      assert.deepEqual(plansMade(), [["dev-a", "abc-dev-a", WHY]]);
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("1016-T New namespace: a form changed and changed back is not the form checked (P7): no pass shows and Submit stays off until a new Check, which asks cmapi again", async () => {
     const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
     try {

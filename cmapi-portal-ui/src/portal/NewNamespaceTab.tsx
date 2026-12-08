@@ -20,6 +20,7 @@ import {
 } from "@patternfly/react-core";
 import { LockIcon } from "@patternfly/react-icons";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import type { FormEvent, ReactNode } from "react";
 import { useClusters, useMe, useMetadataKeys, usePlace, usePlacementPreview, usePlan, useSubmitNamespace, useTiers } from "../api/hooks";
 import type { CreateBody, Plan, PlacementExcluded, PlacementRanked, PlacementRequest, PlacementResult, TierCatalog } from "../api/hooks";
@@ -515,7 +516,12 @@ export function NewNamespaceTab({ config, open }: TabProps) {
     const at = fieldsOn(first ?? cluster ?? "");
     const found = inputsOf(at) === inputs && result ? result : await checkForm(inputOf(form, at));
     if (!current()) return;
-    setChecked({ inputs: inputsOf(at), result: found });
+    // The browser's own checks below (reportValidity) read the page as React last committed it, which can still be of the ranking
+    // before this one (a name end that was absent makes the middle required). The ranking that this Check awaited is in Query's
+    // cache, which the page reads, so the page is committed now: the browser checks the controls of the write this Check plans.
+    // React, flushSync: "This ensures that the DOM is updated immediately", for browser APIs that read the rendered DOM (#1016).
+    flushSync(() => setChecked({ inputs: inputsOf(at), result: found }));
+    if (!current()) return;
     setValidity(formRef.current, form.fields, found.fields, found.name);
     const list = problemsOf(form, found, extras, expiry, ends.start);
     if (list.some((p) => p.focus.startsWith("ns-x"))) {
