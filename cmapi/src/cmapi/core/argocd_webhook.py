@@ -25,8 +25,11 @@ Each step, and the source it rests on:
   Secret is updated, Kubernetes tracks this and updates the data in the volume, using an eventually-consistent approach",
   kubernetes.io, "Secrets", read 2026-12-02; not through a subPath mount, which the manifests do not use), so a token is read at
   each delivery and rotates with no restart. A Secret's keys "must consist of alphanumeric characters, `-`, `_` or `.`" (the
-  same page), which every cluster ID is. A key is read only when it is a cluster ID (core/operations.py
-  valid_cluster_id): the volume's own `..data` entries and any path are never a cluster's token.
+  same page), which every cluster ID is. Only a key that is a cluster ID (is_cluster_id, core/models.py, #891) identifies a
+  cluster. A key that an earlier release read as one (LEGACY_KEY: `ocp-gf1` before #891, `QA_` from #891 until #1030) is
+  read too, but only so that a token it shares with a cluster's key is refused as ambiguous, as it was: a key renamed by
+  adding the new one first never makes a stale copy of the token speak for the new name. The volume's own `..data` entries
+  and any path are never read.
 - The delivery's identity. Argo CD sends no delivery ID, and its retries resend the same request: "The webhook service will
   automatically retry the request if it fails due to network errors" (the Webhook page). The template's body names the sync
   (the Application, its revision, the operation's phase and its finishedAt), so the SHA-256 of the body identifies a delivery,
@@ -41,6 +44,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -53,8 +57,7 @@ from cmapi.core.db.models import ChangeRequestRow, WebhookDeliveryRow
 from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.errors import Problem
 from cmapi.core.lifecycle import State as S
-from cmapi.core.models import SURROGATE
-from cmapi.core.operations import valid_cluster_id
+from cmapi.core.models import SURROGATE, is_cluster_id
 from cmapi.core.sync import application_name
 
 PROVIDER = "argocd"                 # webhook_deliveries.provider
@@ -65,6 +68,10 @@ TOKEN_MAX_BYTES = 4096              # a token file larger than this is not a tok
 WAITING = {S.MERGED.value: "watch_sync", S.AWAITING_PRUNE.value: "prune"}
 
 Outcome = Literal["queued", "duplicate", "ignored"]
+# The key names that an earlier release read as cluster IDs: before #891, a Kubernetes label value of 1 to 63 characters
+# (valid_cluster_id of core/operations.py, removed by #891); from #891 to #1030, also an ID of #891's pattern that ends in `_`.
+# Read only to count a shared token as ambiguous; never an identity.
+LEGACY_KEY = re.compile(r"[A-Za-z0-9](?:[-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?|[A-Z][A-Z0-9_]{0,61}_")
 
 
 class Unauthorized(Exception):
@@ -72,9 +79,10 @@ class Unauthorized(Exception):
 
 
 def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
-    """Each cluster's token in the mounted Secret, read now; {} when no folder is set, which is the receiver off. The manifests
-    mount the Secret as optional, so without it the folder is there and empty: off too. Only an entry named as a cluster ID is read (valid_cluster_id),
-    so the volume's `..data` and its timestamped folder are not, and an empty or oversized file is no token."""
+    """Each key's token in the mounted Secret, read now: the cluster IDs' and the LEGACY_KEY names', which authenticate()
+    counts for ambiguity only. {} when no folder is set, which is the receiver off; the manifests mount the Secret as
+    optional, so without it the folder is there and empty: off too, and so is a Secret whose keys are all LEGACY_KEY names.
+    The volume's `..data` and its timestamped folder are no key, and an empty or oversized file is no token."""
     out: dict[str, bytes] = {}
     if tokens_dir is None:
         return out
@@ -85,7 +93,7 @@ def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
     except OSError:
         return out
     for path in entries:
-        if not valid_cluster_id(path.name):
+        if not (is_cluster_id(path.name) or LEGACY_KEY.fullmatch(path.name)):
             continue
         try:
             with path.open("rb") as stream:
@@ -98,7 +106,7 @@ def tokens(tokens_dir: Path | None) -> dict[str, bytes]:
     current = projection.resolve() if projection.is_symlink() else tokens_dir
     if generation != current:
         return {}
-    return out
+    return out if any(is_cluster_id(name) for name in out) else {}
 
 
 def bearer(header: str | None) -> bytes | None:
@@ -116,12 +124,13 @@ def bearer(header: str | None) -> bytes | None:
 def authenticate(known: dict[str, bytes], authorization: str | None) -> str:
     """The cluster whose token the bearer token is, before anything of the body is read; Unauthorized for none. Every
     cluster's token is compared, each in constant time on bytes (hmac.compare_digest), so the time says nothing of which
-    token, if any, matched. Two clusters given the same token are refused: neither can be told from the other."""
+    token, if any, matched. Two clusters given the same token are refused: neither can be told from the other. So is a token
+    that only a LEGACY_KEY name holds, or that it shares with a cluster's key (#891): such a name identifies no cluster."""
     sent = bearer(authorization)
     if sent is None:
         raise Unauthorized()
     matched = [cid for cid, token in known.items() if hmac.compare_digest(sent, token)]
-    if len(matched) != 1:
+    if len(matched) != 1 or not is_cluster_id(matched[0]):
         raise Unauthorized()
     return matched[0]
 

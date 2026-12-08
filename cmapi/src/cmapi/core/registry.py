@@ -3,7 +3,8 @@ and the six checks before a cluster is read (docs/01, "Cluster connections and m
 
     1. Discover: list the Secrets labelled cmapi.net/secret-type=cluster (a hub API watch with a
        5-minute relist; a failed list keeps the previous set). CMAPI_IMPORTS_DIR reads YAML
-       files instead, for tests and local runs.
+       files instead, for tests and local runs. A Secret whose label cmapi.net/cluster-id is no cluster ID (ClusterId,
+       core/models.py) is refused before any client is made (#891).
     2. Parse: apiUrl, token, caData, insecure, tlsServerName; refused for a missing field, a duplicate cluster ID, insecure
        with caData, invalid caData, an insecure that is not "true" or "false", a tlsServerName that is no host name, or
        userinfo in apiUrl.
@@ -50,6 +51,7 @@ from cmapi.core.clients.trust import Trust, file_context, require_https, trusted
 from cmapi.core.cluster_tokens import READER_IDENTITY, ReaderGrant, TokenPolicy
 from cmapi.core.configfile import ConfigError, document, read_text
 from cmapi.core.errors import Problem
+from cmapi.core.models import CLUSTER_ID_PATTERN, is_cluster_id
 from cmapi.core.observability import CLUSTER_STATUS, CLUSTER_TLS_INSECURE, cluster_http_call, log, set_token_expiry
 from cmapi.core.sync import MODES as DELIVERY_MODES
 from cmapi.core.tiers import qty
@@ -61,6 +63,11 @@ NO_IMPORT_SECRET = "no import Secret"          # the finding of a not-imported c
 # token. Discovery never reads one as a cluster; the sa-tokens plugin reads it when it issues, and token_renew renews it.
 SECRET_TYPE_LABEL, CLUSTER_ID_LABEL = "cmapi.net/secret-type", "cmapi.net/cluster-id"
 ISSUER_SECRET_TYPE = "token-issuer"
+# The start of the finding of an import whose label is no cluster ID (#891), and the form that both it and clusters.yaml's
+# refusal name.
+NOT_A_CLUSTER_ID = f"label {CLUSTER_ID_LABEL} "
+CLUSTER_ID_FORM = (f"a cluster ID is 2 to 63 upper-case letters, digits or underscores, starting with a letter and ending with "
+                   f"a letter or digit ({CLUSTER_ID_PATTERN}), such as OCP_GF1")
 # The reader's reads of the cluster's Thanos Querier for usage.source thanos (#724), each with the grant of the baseline that gives
 # it (examples/baseline/cmapi-reader-rbac.yaml). The Route: capacity/thanos.py's ROUTE_PATH, when clusters.yaml has no thanosUrl.
 # The query: the Querier's kube-rbac-proxy allows get on prometheuses/api "k8s" in openshift-monitoring
@@ -153,6 +160,9 @@ class ClusterState:
                 return "Check the cluster's API server and its authorizers; the next import check, or :probe, asks again."
             return USAGE_FIX
         if self.status == "invalid-secret":
+            if finding.startswith(NOT_A_CLUSTER_ID):         # first: a label may hold "token", "caData" or "apiUrl"
+                return (f"Set the import Secret's label {CLUSTER_ID_LABEL} to the cluster's ID as clusters.yaml names it, "
+                        f"such as OCP_GF1: upper case, with underscores, never hyphens, and ending with a letter or digit.")
             if finding.startswith("duplicate cluster ID"):
                 return "Keep exactly one import Secret labelled with this cluster ID."
             if "token" in finding:
@@ -336,6 +346,11 @@ def load_policies(path: Path, allowed_environments: set[str],
     out: dict[str, ClusterPolicy] = {}
     seen: set[str] = set()
     for cid, e in items:
+        if not is_cluster_id(cid):
+            # Every answer about a cluster carries its ID through ClusterScoped, so another form would make each of them a 500
+            # (#891). docs/05 rejects hyphens, so an ID is refused rather than rewritten to fit.
+            problems.append(f"cluster {cid!r}: {CLUSTER_ID_FORM}")
+            continue
         if not isinstance(e, Mapping):
             problems.append(f"cluster {cid}: an entry is a mapping, not a {type(e).__name__}")
             continue
@@ -896,6 +911,14 @@ class ClusterRegistry:
                                 previous=previous_status, findings=st.findings)
 
     def _check_import(self, st: ClusterState, items: list[dict[str, Any]]) -> None:
+        if not is_cluster_id(st.cluster_id):
+            # A label value may hold lower case, '-' and '.', which no cluster ID does: every answer about the cluster would fail
+            # ClusterScoped as a 500 (#891). A directory import's label, which no API server checked, may also end in '_' (#1030).
+            # Refused before any client is made, so its token is never sent. One Secret is named in secretName; several claiming
+            # the label are named by none, as for a duplicate cluster ID.
+            self._set(st, "invalid-secret", [f"{NOT_A_CLUSTER_ID}{st.cluster_id!r} is no cluster ID: {CLUSTER_ID_FORM}"], None,
+                      items[0] if len(items) == 1 else {})
+            return
         if len(items) > 1:
             finding = f"duplicate cluster ID in {[i['name'] for i in items]}"
             for item in items:
@@ -956,7 +979,9 @@ class ClusterRegistry:
     # ---- questions the API asks
     def get(self, cluster_id: str) -> ClusterState:
         st = self.clusters.get(cluster_id)
-        if st is None:
+        # A refused import whose label is no cluster ID is listed by GET /api/v1/clusters with its finding, and found by no
+        # path: a read of it from Git alone would answer with that label as its clusterId, which ClusterScoped refuses (#891).
+        if st is None or not is_cluster_id(cluster_id):
             raise Problem(404, "cluster-not-found", f"Unknown cluster {cluster_id}")
         return st
 

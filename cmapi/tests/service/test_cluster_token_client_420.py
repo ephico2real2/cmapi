@@ -100,13 +100,13 @@ def test_a_finding_and_its_log_line_hold_no_token(echo, capsys, status, shape):
 
     class Source(ImportSource):
         def list(self):
-            return [{"name": "cmapi-cluster-c", "labels": {"cmapi.net/cluster-id": "C"}, "annotations": {},
+            return [{"name": "cmapi-cluster-c", "labels": {"cmapi.net/cluster-id": "C1"}, "annotations": {},
                      "data": {"apiUrl": "https://c.example:6443", "token": ODD}}]
 
-    reg = ClusterRegistry({"C": ClusterPolicy("C", "rnd", "clusters/C")}, Source(), start_caches=False,
+    reg = ClusterRegistry({"C1": ClusterPolicy("C1", "rnd", "clusters/C1")}, Source(), start_caches=False,
                           client_factory=lambda cid, api_url, token, ca, *, insecure=False: KubeClient(cid, url, token))
     reg.refresh()
-    st = reg.clusters["C"]
+    st = reg.clusters["C1"]
     assert st.status == ("auth_failed" if status == 401 else "unreachable")
     assert st.findings and "***" in st.findings[0], st.findings
     assert leaked(json.dumps(st.view(), default=str), ODD) == [], st.findings

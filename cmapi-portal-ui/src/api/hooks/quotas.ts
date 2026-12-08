@@ -6,8 +6,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { QueryClient } from "@tanstack/react-query";
 import { ApiProblem, problemOf } from "../problem";
 import type { components } from "../schema.generated";
-import { ifMatchOf, oneInFlight, outcomeOf, resultOf, useApi, useOneAtATime } from "../hooks";
-import type { ChangeRequest, Outcome, Plan, Result } from "../hooks";
+import { ifMatchOf, oneInFlight, outcomeOf, resultOf, useApi, useDryRun, useOneAtATime } from "../hooks";
+import type { ChangeRequest, Outcome, Plan, PlanOutcome, Result } from "../hooks";
 import type { Api } from "../client";
 
 export type NamespaceDrift = components["schemas"]["NamespaceDrift"];
@@ -159,32 +159,20 @@ function nsWriteOf(api: Api, w: PlannedNsWrite, opts: { dryRun?: true; key?: str
 
 /**
  * The dry run of a write (`?dryRun=true`): the plan, its approval, its capacity check and the files. It writes nothing and takes
- * no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527). `offline`: the
- * browser is offline, so the check is held, not sent, and is sent when the browser is online again (#1013).
+ * no Idempotency-Key, so it is a read for Query, keyed on the write; each Check asks the server again (#527). useDryRun asks and
+ * reads it, as it does every dry run: a check held offline is no answer (#1013, #1016).
  */
-export function useNsWritePlan(w: PlannedNsWrite | null): Outcome<Plan> & { offline: boolean; reload: () => void } {
+export function useNsWritePlan(w: PlannedNsWrite | null, check: number): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["ns-write-plan", w],
-    staleTime: 0,
-    gcTime: 0,
-    enabled: w !== null,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await nsWriteOf(api, w!, { dryRun: true, signal });
-      if (!data) throw problemOf(response, error);
-      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  // The number of the Check that asks it is in its key: each Check is its own query, so Query never gives it an answer to
+  // another Check, in flight or before, also for the same write (#1016).
+  return useDryRun(["ns-write-plan", check, w], w !== null, async (signal) => {
+    const { data, error, response } = await nsWriteOf(api, w!, { dryRun: true, signal });
+    if (!data) throw problemOf(response, error);
+    // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  if (w === null) return { state: "idle", offline: false, reload: () => undefined };
-  const reload = () => void query.refetch();
-  // Query keeps the last answer in `data` while it asks again, so `data` is this check's only once the fetch is idle. A check
-  // in flight is "fetching"; offline it is "paused": not sent until the browser is online again (TanStack Query, Network
-  // Mode: "paused: The query is not executing - it is paused until you have connection again").
-  if (query.fetchStatus === "paused") return { state: "idle", offline: true, reload };
-  if (query.fetchStatus === "fetching") return { state: "sending", offline: false, reload };
-  return { ...outcomeOf({ isPending: false, isIdle: false, error: query.error, data: query.data }), offline: false, reload };
 }
 
 /** What a namespace's change makes stale: read again when shown next, not now, so a card keeps its answer on the page. */

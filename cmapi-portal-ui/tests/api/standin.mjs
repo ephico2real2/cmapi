@@ -841,8 +841,9 @@ export function namespaceViewOf(keys, rec, withGit, environment = rec.env) {
       missingKeys: missingKeysOf(keys, rec.git, { namespace: rec.name, environment, cluster: rec.clusterId, instance: "nonprod" }) } : null,
     sync: syncOf(keys, rec, withGit), protected: withGit ? false : null, protectedBy: withGit ? [] : null };
 }
-/** GET /api/v1/clusters/{id}/namespaces (router.py _namespace_page): a page, or a problem as [status, code, detail]. */
-export function namespacePage(keys, records, params) {
+/** GET /api/v1/clusters/{id}/namespaces (router.py _namespace_page): a page that names its cluster even when it is empty
+ * (#1037), or a problem as [status, code, detail]. */
+export function namespacePage(keys, clusterId, records, params) {
   const q = params.get("q"), chip = params.get("mnemonic"), limitText = params.get("limit");
   if (q !== null && q.length > 63) return [422, "validation-failed", "q: at most 63 characters"];
   const limit = limitText === null ? null : Number(limitText);
@@ -855,7 +856,7 @@ export function namespacePage(keys, records, params) {
   const counts = {};
   for (const v of matched) if (v.mnemonic) counts[v.mnemonic] = (counts[v.mnemonic] ?? 0) + 1;
   if (chip !== null) matched = matched.filter((v) => v.mnemonic === chip);
-  return { items: searching ? matched.slice(0, limit ?? 10) : matched, total: matched.length, facets: { mnemonics: Object.fromEntries(Object.entries(counts).sort()) } };
+  return { clusterId, items: searching ? matched.slice(0, limit ?? 10) : matched, total: matched.length, facets: { mnemonics: Object.fromEntries(Object.entries(counts).sort()) } };
 }
 /**
  * The metadata refusal of a change (metadata.py validate() on an existing namespace, _fixed_key_error, _check_required): a
@@ -1257,7 +1258,7 @@ export function apiHandler({ issuer, portalOrigin }) {
       const denied = lacks("objects:read");
       if (denied) return problem(res, denied, cors);
       if (!state.clusters.some((c) => c.clusterId === create[1])) return problem(res, refuse(404, "cluster-not-found", `Unknown cluster ${create[1]}`), cors);
-      const page = namespacePage(state.metadataKeys, state.namespaces.filter((r) => r.clusterId === create[1]), url.searchParams);
+      const page = namespacePage(state.metadataKeys, create[1], state.namespaces.filter((r) => r.clusterId === create[1]), url.searchParams);
       return Array.isArray(page) ? problem(res, refuse(...page), cors) : ok(page);
     }
     if (create && req.method === "POST") {
@@ -1460,7 +1461,8 @@ export function apiHandler({ issuer, portalOrigin }) {
       const denied = adoptionDenied({ id: adoptionList[1], permission: "namespaces:write", cluster: state.clusters.find((c) => c.clusterId === adoptionList[1]), lacks, envDenied, refuse });
       if (denied) return problem(res, denied, cors);
       const sample = SAMPLES.operations[`adoption_${adoptionList[2]}`].response.body;
-      return ok(state.mode === "empty" ? { ...sample, items: [], total: 0 } : sample);
+      // The cluster asked for, as _view names it (#1037), not the recorded sample's.
+      return ok({ ...(state.mode === "empty" ? { ...sample, items: [], total: 0 } : sample), clusterId: adoptionList[1] });
     }
     const adoptPath = /^\/api\/v1\/clusters\/([^/]+)\/namespaces\/([^/:]+):adopt$/.exec(url.pathname);
     if (adoptPath && req.method === "POST") {
@@ -1722,7 +1724,7 @@ export function apiHandler({ issuer, portalOrigin }) {
       if (!state.serviceAccounts.has(where)) state.serviceAccounts.set(where, serviceAccountsOf(row));
       const items = state.serviceAccounts.get(where).map((s) => ({ ...s, clusterId, namespace: ns, etag }));
       const one = sa ? items.find((s) => s.name === sa) : null;
-      if (req.method === "GET" && !sa) return ok({ items });
+      if (req.method === "GET" && !sa) return ok({ clusterId, items });
       if (req.method === "GET") return what || !one ? problem(res, refuse(404, "object-not-found", `${sa} is not a ServiceAccount of ${ns} on ${clusterId} or in Git`), cors) : ok(one);
 
       if (what === "tokens") {
