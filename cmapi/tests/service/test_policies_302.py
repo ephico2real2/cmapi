@@ -340,6 +340,13 @@ def test_reports_are_listed_in_chunks_and_kept_small(kyverno):
 
 # ---------------------------------------------------------------- the rejections
 
+# The employee ID of the refused caller. The check that it is not stored looks for it inside every column, so it is text that
+# no generated value can contain: the id, the day and the timestamps print as digits and punctuation, the fingerprint as
+# lower-case hexadecimal digits, and M, P, Q, X and K are none of those. The token's default, "1001", once matched the
+# microseconds of first_at (#850).
+EMPLOYEE_ID = "EMP-QX7K"
+
+
 def rejection_rows(database):
     with database.session() as s:
         return list(s.scalars(select(PolicyRejectionRow).order_by(PolicyRejectionRow.id)))
@@ -351,24 +358,30 @@ def test_a_refusal_is_stored_with_the_username_only(world, fresh_db):
             "justification": "a secret reason 4711"}
     validator.findings = [Finding("kyverno", pick(ctx, "pattern"), "clusters/CRC/namespaces/checkout-dev/namespace.yaml",
                                   "the label cmapi.net/team is not a match", "warning", kyverno_rule="validation")]
-    r = client.post(URL, json=body, headers=auth(keys, "ola", **OLA))
+    ola = {**OLA, "employee_id": EMPLOYEE_ID}
+    # The row's id is 1001, the old employee ID's digits: a generated value must never pass for a stored identifier (#850).
+    with fresh_db.engine.begin() as conn:
+        conn.execute(text("SELECT setval(pg_get_serial_sequence('policy_rejections', 'id'), 1000)"))
+    r = client.post(URL, json=body, headers=auth(keys, "ola", **ola))
     assert r.status_code == 422 and r.json()["code"] == "policy-violation", r.text
     [row] = rejection_rows(fresh_db)
-    assert (row.stage, row.outcome, row.problem, row.request_id, row.username, row.automated) == \
-        ("plan", "refused", "policy-violation", None, "ola", False)
-    stored = str({c.name: getattr(row, c.name) for c in PolicyRejectionRow.__table__.columns})
-    for secret in ("a secret reason 4711", "ola@ephico2real.com", "1001", "sub-ola"):
-        assert secret not in stored, f"{secret} is in the stored row"
+    assert (row.id, row.stage, row.outcome, row.problem, row.request_id, row.username, row.automated) == \
+        (1001, "plan", "refused", "policy-violation", None, "ola", False)
+    secrets = ("a secret reason 4711", "ola@ephico2real.com", EMPLOYEE_ID, "sub-ola")
+    for secret in secrets:
+        held = [c.name for c in PolicyRejectionRow.__table__.columns if secret in str(getattr(row, c.name))]
+        assert not held, f"{secret} is stored in {held}"
     item = get(client, keys, REJECTIONS)["items"][0]
     assert item["id"].startswith("rej-") and item["username"] == "ola" and item["requestId"] is None and item["count"] == 1
     assert "justification" not in str(item) and "ola@" not in str(item) and "employee" not in str(item).lower()
+    assert not [secret for secret in secrets if secret in str(item)], item
     cmapi, kyverno_finding = item["findings"][0], item["findings"][-1]
     assert (cmapi["source"], cmapi["policy"], cmapi["rule"], cmapi["path"], cmapi["severity"]) == \
         ("cmapi", "metadata-keys", "invalid_value", "labels/cmapi.net/team", "error")
     assert (kyverno_finding["source"], kyverno_finding["rule"], kyverno_finding["kyvernoRule"], kyverno_finding["severity"]) == \
         ("kyverno", "pattern", "validation", "warning"), "Kyverno's rule is kept beside index.json's"
     # The same refusal again: one row, count 2, the same id and place.
-    again = client.post(URL, json=body, headers=auth(keys, "ola", **OLA))
+    again = client.post(URL, json=body, headers=auth(keys, "ola", **ola))
     assert again.status_code == 422
     items = get(client, keys, REJECTIONS)["items"]
     assert [(i["id"], i["count"]) for i in items] == [(item["id"], 2)]

@@ -539,7 +539,7 @@ Namespace patterns raise or waive (critical-\* needs 2 from approver-platform; t
 | Channel | How it works |
 | --- | --- |
 | portal (default) | The Approvals tab lists pending requests with the plan, the reasons and Approve / Reject |
-| email | A message with a signed, single-use link that opens the request in the portal; the email itself never approves |
+| email | The email link opens the request in the portal. The API authorizes approval using the person's own sign-in. |
 | argo-events / notifications | cmapi publishes request.pending\_approval; a Sensor or Argo CD Notifications fans it out to chat, paging or a workflow |
 | servicenow | Opens a change task; when it is approved there, the integration calls :approve as a svc client with approvals:relay, naming the person, who must be eligible; both identities are recorded |
 | slack / teams | An interactive message whose button opens the portal page, like email |
@@ -850,7 +850,7 @@ One PostgreSQL, two schemas, each owned by one service: cmapi (API and worker) o
 | capacity | namespace\_usage\_daily | Optional daily summary per namespace (analysis.persistNamespaceDaily, off by default) | cmapi-capacity |
 | cmapi | audit\_events | Approvals and rejections, exports, wide reads, SA token issuance (never the token), admin switches | API, worker |
 | cmapi | expiration\_notices | Notices sent per namespace and threshold, grace start, the delete request opened; the date itself lives in Git | Worker |
-| cmapi | approval\_notifications | What each channel sent for a pending request, and the signed links issued and used | Worker |
+| cmapi | approval\_notifications | What each channel sent for a request, pending or decided, and the ID recorded with each email link. The email link opens the request in the portal. The API authorizes approval using the person's own sign-in. | Worker |
 
 Indexes that carry correctness: one open request per namespace (partial unique index on cluster and namespace), idempotency per caller, and active reservations per cluster. Namespace usage samples are never stored.
 
