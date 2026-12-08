@@ -11,7 +11,6 @@
 import { List, ListItem } from "@patternfly/react-core";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { sameDryRun } from "../api/hooks";
 import type { ChangeRequest, Outcome, Plan } from "../api/hooks";
 import { ApiProblem } from "../api/problem";
 import type { ProblemItem } from "../api/problem";
@@ -118,13 +117,17 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
   // The last send: its write (the Idempotency-Key's fingerprint, which leaves the etag out) and the etag it carried.
   const [sentAt, setSentAt] = useState<{ fingerprint: string; etag: string } | null>(null);
   const [inFlight, setInFlight] = useState(false);
-  const plan = useNsWritePlan(checked);
+  // The number of the last Check: its dry run is its own query (useNsWritePlan).
+  const [checkNumber, setCheckNumber] = useState(0);
+  const plan = useNsWritePlan(checked, checkNumber);
   const submit = useSubmitNsWrite();
   const keyOf = useKeyOf();
   const note = useRef<HTMLDivElement>(null);
   const planned = new Set(specs.filter((f) => !f.keepsPlan).map((f) => f.name));
-  // What the dry run reads of the form: a field it does not read (a justification) keeps the check that passed.
-  const shapeOf = (v: Values) => JSON.stringify(Object.entries(v).filter(([k]) => planned.has(k)).sort());
+  // What the dry run reads of the form: the write it makes, here (the target, as a recommendation read again can change it), with
+  // the fields it does not read left out and no etag. A field it does not read (a justification) keeps the check that passed,
+  // and two forms of one write ("4" and "4 ": writeOf trims) are one (#1016).
+  const shapeOf = (v: Values) => JSON.stringify(writeOf(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, planned.has(k) ? x : ""])), ""));
   const [checkedShape, setCheckedShape] = useState<string | null>(null);
   const problems = local(values);
   const isOfForm = checked !== null && checkedShape === shapeOf(values);
@@ -207,11 +210,9 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     setSentAt(null);
     setMoved(false);
     if (problems.length) { setChecked(null); setCheckedShape(null); return; }
-    const next = writeOf(values, etag);
-    // Each Check asks the server again, also for a write that was checked before (#527). The write decides which, not the form:
-    // two forms can make one write ("4" and "4 ": writeOf trims), and Query sends nothing for a key that does not change (#1016).
-    if (checked !== null && sameDryRun(next, checked)) plan.reload();
-    else setChecked(next);
+    // Each Check asks the server again, also for a write that was checked before (#527): its own query, by its number (#1016).
+    setCheckNumber((n) => n + 1);
+    setChecked(writeOf(values, etag));
     setCheckedShape(shapeOf(values));
   };
   const onConfirm = () => {

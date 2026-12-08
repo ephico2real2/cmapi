@@ -407,6 +407,72 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("1016-RG a Check pressed again before the first answer is its own: offline it waits for a connection with the confirm off, and the first answer is no pass for it (review 2 of PR #1032, H1)", async () => {
+    const { context, page, errors } = await fresh();
+    let release = () => {};
+    try {
+      await quotas(page, LEDGER);
+      const c = card(page, "nx-limits");
+      await c.locator("table").waitFor();
+      await c.getByRole("button", { name: "Change some limits" }).click();
+      const p = page.locator("#nx-lim-panel");
+      const checkIt = p.getByRole("button", { name: "Check (dry run)" });
+      const confirm = p.getByRole("button", { name: "Change limits", exact: true });
+      const passed = p.getByText("The check passed (dry run, 200). Nothing is written yet.");
+      const isDryRun = (x) => x.method === "PATCH" && x.path === nsPath(LEDGER, "limitrange") && x.query.dryRun === "true";
+      let go;
+      api.state.hold = { match: isDryRun, until: new Promise((resolve) => { go = resolve; }) };
+      release = () => { api.state.hold = null; go(); };
+      await page.locator("#nx-lim-cpu").fill("4");
+      await checkIt.click();
+      for (let i = 0; i < 100 && seen(isDryRun).length < 1; i++) await page.waitForTimeout(50);
+      assert.equal(seen(isDryRun).length, 1, "the first dry run reaches cmapi");
+      await page.locator("#nx-lim-cpu").fill("4 ");
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await checkIt.click();
+      await p.getByText("The browser is offline: this check waits for a connection, and is sent when the browser is online again.").waitFor();
+      release();
+      await page.waitForTimeout(500);
+      assert.equal(await passed.count(), 0, "the first answer is not this Check's");
+      assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await passed.waitFor();
+      assert.equal(seen(isDryRun).length, 2, "online again, the Check that waited is sent");
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-RA Apply: a pass is of the recommendation checked: when the read again brings another one, Apply recommendation is off until it is checked (review 2 of PR #1032, H2)", async () => {
+    const { context, page, errors } = await fresh();
+    try {
+      await page.clock.install();
+      await quotas(page);
+      await card(page, "nx-analysis").getByRole("button", { name: "Apply", exact: true }).click();
+      const p = page.locator("#nx-rec-panel");
+      const checkIt = p.getByRole("button", { name: "Check (dry run)" });
+      const confirm = p.getByRole("button", { name: "Apply recommendation" });
+      const passed = p.getByText("The check passed (dry run, 200). Nothing is written yet.");
+      await checkIt.click();
+      await passed.waitFor();
+      const old = rec();
+      const next = { ...old, id: `${old.id}-next` };
+      api.state.round.recs.set(`${PAY.clusterId}/${PAY.name}`, next);
+      // The analysis, older than its 15 s, is read again when the browser is online again, and names the next one.
+      await page.clock.fastForward("00:16");
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await p.getByText(`Apply recommendation ${next.id} to ${PAY.name}?`).waitFor();
+      assert.equal(await confirm.getAttribute("aria-disabled"), "true", "the pass of the one before does not send this one");
+      assert.equal(await passed.count(), 0);
+      await checkIt.click();
+      await passed.waitFor();
+      const nextPath = `${nsPath(PAY, "recommendations")}/${next.id}:apply`;
+      assert.equal(seen((x) => x.path === nextPath && x.query.dryRun === "true").length, 1);
+      assert.equal(await confirm.getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("Q-AR Apply's refusals: a 412 of the dry run reads the namespace again and plans on its new etag, the stale etag sent once; a 409 recommendation-not-open at the send says so with nothing opened", async () => {
     const { context, page, errors } = await fresh();
     expectedStatus = [409, 412];

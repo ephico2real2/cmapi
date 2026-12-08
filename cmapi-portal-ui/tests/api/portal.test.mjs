@@ -7881,6 +7881,29 @@ try {
     } finally { await context.close(); }
   });
 
+  await check("1016-G Namespaces: a Check pressed again before the first answer is its own: offline it waits for a connection with Submit off, and the first answer is no pass for it (review 2 of PR #1032, H1)", async () => {
+    const { context, page, errors } = await nsFresh();
+    let release = () => {};
+    try {
+      await openNamespace(page);
+      await draftExample(page);
+      release = holdCalls((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-payments-dev/metadata" && c.query.dryRun === "true");
+      await nsCheck(page).click();
+      await waitFor(page, () => nsDryRuns().length === 1, "the first dry run reaches cmapi");
+      await goOffline(page);
+      await nsCheck(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      release();
+      await page.waitForTimeout(500);
+      assert.equal(await nsPassed(page).count(), 0, "the first answer is not this Check's");
+      assert.equal(await nsSubmit(page).getAttribute("aria-disabled"), "true");
+      await goOnline(page);
+      await nsPassed(page).waitFor();
+      assert.equal(nsDryRuns().length, 2, "online again, the Check that waited is sent");
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
   await check("484-T8 409: the holder is shown and Submit stays off until Reload, also when the holder has already finished", async () => {
     await atEachNsView(async (page) => {
       await openNamespace(page);

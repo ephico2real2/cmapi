@@ -1,5 +1,5 @@
 // One typed hook for each endpoint that the portal reads. Server data lives in TanStack Query, not in component state.
-import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { createContext, useContext, useRef, useState } from "react";
 import type { Api } from "./client";
@@ -94,7 +94,7 @@ export type Outcome<T> =
 const ApiContext = createContext<Api | null>(null);
 export const ApiProvider = ApiContext.Provider;
 
-// useApi, resultOf, outcomeOf, planOutcomeOf and useOneAtATime are shared with the hook modules of src/api/hooks/ (admin.ts, #26).
+// useApi, resultOf, outcomeOf, useDryRun and useOneAtATime are shared with the hook modules of src/api/hooks/ (admin.ts, #26).
 export function useApi(): Api {
   const api = useContext(ApiContext);
   if (!api) throw new Error("No API client: the component is outside ApiProvider.");
@@ -143,30 +143,37 @@ export type PlanOutcome = Outcome<Plan> & { offline: boolean; reload: () => void
 export const DRY_RUN = { staleTime: 0, gcTime: 0, refetchOnReconnect: false } as const;
 
 /**
- * The one reading of a dry run's query, shared by every dry-run hook, so that none of them takes the answer to an earlier check
- * for this one (#1016). Each dry run is a read for Query, keyed on its write, and a Check of the same write asks again with
- * refetch. Query keeps the last answer in `data` while it asks again, so `data` and `error` are this check's only once the fetch
- * is idle: in flight it is "fetching", and offline it is "paused", not sent until the browser is online again. TanStack Query
- * v5, Queries, FetchStatus: "The `fetchStatus` gives information about the `queryFn`: Is it running or not?"; Network Mode:
+ * The one reading of a dry run's query (useDryRun), so that no page takes the answer to an earlier check for this one (#1016).
+ * Query keeps the last answer in `data` while it asks again, so `data` and `error` are this check's only once the fetch is idle:
+ * in flight it is "fetching", and offline it is "paused", not sent until the browser is online again. TanStack Query v5,
+ * Queries, FetchStatus: "The `fetchStatus` gives information about the `queryFn`: Is it running or not?"; Network Mode:
  * "`paused`: The query is not executing - it is `paused` until you have connection again"
  * (https://tanstack.com/query/v5/docs/framework/react/guides/network-mode). `asked` false: nothing is planned yet.
  */
-export function planOutcomeOf(query: Pick<UseQueryResult<Plan>, "fetchStatus" | "error" | "data" | "refetch">, asked: boolean): PlanOutcome {
+export function planOutcomeOf(query: Pick<UseQueryResult<Plan>, "fetchStatus" | "error" | "data">, asked: boolean, reload: () => void): PlanOutcome {
   if (!asked) return { state: "idle", offline: false, reload: () => undefined };
-  const reload = () => void query.refetch();
   if (query.fetchStatus === "paused") return { state: "idle", offline: true, reload };
   if (query.fetchStatus === "fetching") return { state: "sending", offline: false, reload };
   return { ...outcomeOf({ isPending: false, isIdle: false, error: query.error, data: query.data }), offline: false, reload };
 }
 
 /**
- * Whether a Check asks the very dry run that its page observes, by Query's own identity of a key: its default queryKeyHashFn,
- * hashKey, for which "Query Keys are hashed deterministically", whatever the order of an object's keys (TanStack Query v5, Query
- * Keys). A Check of that dry run changes no key, and Query sends nothing for a key that does not change, so the page asks again
- * with its outcome's `reload`. Two forms can make one write ("4" and "4 " of a trimmed quantity), so a page decides this by the
- * write, never by its form (#1016).
+ * Every dry run of the portal: a read for Query, keyed on its write (and, where a page has one, the number of its Check), with
+ * the options DRY_RUN, read by planOutcomeOf. `reload` asks it again for a Check of the same write, and that request is the
+ * Check's own: Query joins a fetch in flight that has no answer yet ("If a fetch is already in flight, returns its promise instead
+ * of starting a new one, unless `fetchOptions.cancelRefetch` is set and the query already has data", query-core 5.107.1,
+ * query.js `fetch`), so `reload` cancels the fetch in flight first, then asks. Offline that request waits for a connection, and
+ * the answer to the earlier one is not taken for it (#1016).
  */
-export const sameDryRun = (a: unknown, b: unknown): boolean => hashKey([a]) === hashKey([b]);
+export function useDryRun(queryKey: readonly unknown[], enabled: boolean, ask: (signal: AbortSignal) => Promise<Plan>): PlanOutcome {
+  const client = useQueryClient();
+  const query = useQuery({ queryKey, ...DRY_RUN, enabled, queryFn: ({ signal }) => ask(signal) });
+  const reload = () => {
+    void client.cancelQueries({ queryKey, exact: true }, { silent: true });
+    void query.refetch();
+  };
+  return planOutcomeOf(query, enabled, reload);
+}
 
 /** The states in which a request is not finished: the list contract's `state=open` (GET /api/v1/requests). */
 export const OPEN_STATES: ReadonlySet<ChangeRequest["status"]> = new Set([
@@ -322,22 +329,16 @@ export function useMetadataKeys(): Result<MetadataRules> & { reload: () => void 
  */
 export function usePlan(clusterId: string, body: CreateBody | null): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["plan", clusterId, body],
-    // Every dry run must ask the server again, even when returning to a previously checked draft.
-    ...DRY_RUN,
-    enabled: body !== null,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces", {
-        params: { path: { cluster_id: clusterId }, query: { dryRun: true } }, body: contractBody(body!), signal
-      });
-      if (!data) throw problemOf(response, error);
-      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  // Every dry run must ask the server again, even when returning to a previously checked draft.
+  return useDryRun(["plan", clusterId, body], body !== null, async (signal) => {
+    const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces", {
+      params: { path: { cluster_id: clusterId }, query: { dryRun: true } }, body: contractBody(body!), signal
+    });
+    if (!data) throw problemOf(response, error);
+    // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  return planOutcomeOf(query, body !== null);
 }
 
 /**
@@ -638,20 +639,14 @@ async function patchOf(api: Api, change: PlannedChange, opts: { dryRun?: true; k
  */
 export function usePatchPlan(change: PlannedChange | null): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["patch-plan", change],
-    // Every dry run asks the server again, also for a change that was checked before (#527): Git, capacity and the lock move.
-    ...DRY_RUN,
-    enabled: change !== null,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await patchOf(api, change!, { dryRun: true, signal });
-      if (!data) throw problemOf(response, error);
-      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  // Every dry run asks the server again, also for a change that was checked before (#527): Git, capacity and the lock move.
+  return useDryRun(["patch-plan", change], change !== null, async (signal) => {
+    const { data, error, response } = await patchOf(api, change!, { dryRun: true, signal });
+    if (!data) throw problemOf(response, error);
+    // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  return planOutcomeOf(query, change !== null);
 }
 
 /**
@@ -726,21 +721,15 @@ const adoptBody = ({ justification, labels, annotations }: PlannedAdoption): Ado
  */
 export function useAdoptPlan(adoption: PlannedAdoption | null): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["adopt-plan", adoption],
-    ...DRY_RUN,
-    enabled: adoption !== null,
-    queryFn: async ({ signal }) => {
-      const { clusterId, ns } = adoption!;
-      const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", {
-        params: { path: { cluster_id: clusterId, ns }, query: { dryRun: true } }, body: adoptBody(adoption!), signal
-      });
-      if (!data) throw problemOf(response, error);
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  return useDryRun(["adopt-plan", adoption], adoption !== null, async (signal) => {
+    const { clusterId, ns } = adoption!;
+    const { data, error, response } = await api.POST("/api/v1/clusters/{cluster_id}/namespaces/{ns}:adopt", {
+      params: { path: { cluster_id: clusterId, ns }, query: { dryRun: true } }, body: adoptBody(adoption!), signal
+    });
+    if (!data) throw problemOf(response, error);
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  return planOutcomeOf(query, adoption !== null);
 }
 
 /** POST .../namespaces/{ns}:adopt: submits the adoption with the caller's Idempotency-Key; the lists are stale after it. */
@@ -843,19 +832,13 @@ async function saWriteOf(api: Api, w: PlannedSaWrite, opts: { dryRun?: true; key
  */
 export function useSaPlan(w: PlannedSaWrite | null): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["sa-plan", w],
-    ...DRY_RUN,
-    enabled: w !== null,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await saWriteOf(api, w!, { dryRun: true, signal });
-      if (!data) throw problemOf(response, error);
-      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  return useDryRun(["sa-plan", w], w !== null, async (signal) => {
+    const { data, error, response } = await saWriteOf(api, w!, { dryRun: true, signal });
+    if (!data) throw problemOf(response, error);
+    // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  return planOutcomeOf(query, w !== null);
 }
 
 /**
@@ -1096,19 +1079,13 @@ async function postExpiry(api: Api, change: PlannedExpiry, opts: { dryRun?: true
  */
 export function useExpiryPlan(change: PlannedExpiry | null): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["expiry-plan", change],
-    ...DRY_RUN,
-    enabled: change !== null,
-    queryFn: async ({ signal }) => {
-      const { data, error, response } = await postExpiry(api, change!, { dryRun: true, signal });
-      if (!data) throw problemOf(response, error);
-      // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  return useDryRun(["expiry-plan", change], change !== null, async (signal) => {
+    const { data, error, response } = await postExpiry(api, change!, { dryRun: true, signal });
+    if (!data) throw problemOf(response, error);
+    // The dry run answers 200 with a plan. A 202 here would be a written request: the API broke its contract.
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  return planOutcomeOf(query, change !== null);
 }
 
 /**
@@ -1183,22 +1160,16 @@ export interface PlannedDelete {
  */
 export function useDeletePlan(target: PlannedDelete | null): PlanOutcome {
   const api = useApi();
-  const query = useQuery({
-    queryKey: ["delete-plan", target],
-    // Every dry run asks the server again (#527): Git, the protection labels and the approval rules move.
-    ...DRY_RUN,
-    enabled: target !== null,
-    queryFn: async ({ signal }) => {
-      const { clusterId, ns, etag } = target!;
-      const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
-        params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal
-      });
-      if (!data) throw problemOf(response, error);
-      if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
-      return data as Plan;
-    }
+  // Every dry run asks the server again (#527): Git, the protection labels and the approval rules move.
+  return useDryRun(["delete-plan", target], target !== null, async (signal) => {
+    const { clusterId, ns, etag } = target!;
+    const { data, error, response } = await api.DELETE("/api/v1/clusters/{cluster_id}/namespaces/{ns}", {
+      params: { path: { cluster_id: clusterId, ns }, header: { "If-Match": ifMatchOf(etag) }, query: { dryRun: true } }, signal
+    });
+    if (!data) throw problemOf(response, error);
+    if (response.status !== 200) throw new ApiProblem({ status: 500, code: "not-a-plan", detail: `The dry run answered ${response.status}, not 200.` });
+    return data as Plan;
   });
-  return planOutcomeOf(query, target !== null);
 }
 
 /**
