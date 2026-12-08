@@ -127,12 +127,45 @@ namespace a failed smoke test or cleanup left (the #1047 review's Medium 3).
 characters, as `StepContext.key`). The request IDs are written to the row's outputs in the transaction that opens them; the
 key lookup (`by_idempotency`, held 24 hours) is the fallback only.
 
+## The #1047 review
+
+Reviewer 1, Codex gpt-6.2-astra xhigh, confirmed delegation, the exit step and request idempotency, and found four things on
+890412b9. Reviewer 2, a separate Opus 5.5 xhigh, reproduced or refuted each with a service test run on 890412b9 and on the
+fix (the measured runs are below), and wrote the fix. The principle: the smoke test deletes what its own create request
+wrote, identified by that request and by the live object's UID, never by the name alone. Sources, fetched 2026-12-08:
+
+- Kubernetes `DeleteOptions.preconditions` (k8s.io/apimachinery `pkg/apis/meta/v1/types.go`): "Must be fulfilled before a
+  deletion is carried out. If not possible, a 409 Conflict status will be returned", with `Preconditions.UID` "Specifies the
+  target UID".
+- Kubernetes, Object Names and IDs (<https://kubernetes.io/docs/concepts/overview/working-with-objects/names/>): "Every object
+  created over the whole lifetime of a Kubernetes cluster has a distinct UID. It is intended to distinguish between historical
+  occurrences of similar entities."
+- Server-Side Apply (<https://kubernetes.io/docs/reference/using-api/server-side-apply/>): an apply "either creates a new object
+  [...] or is combined, by the API server, with the existing object", and a forced apply "changes the value of the field, and
+  removes the field from all other managers' entries", so an apply alone cannot tell a namespace it made from one it took over.
+
+| Finding | Result | Introduced or before | What was done |
+|---|---|---|---|
+| High 1: a name can change owners between the step's read and delivery, or before the prune | Reproduced, three ways: a managed namespace made under the name before the create's apply, or before watch_sync applies a hand-merged PR, is taken over and later deleted; one made while the delete waits for its prune is deleted | Introduced: the smoke test deletes what it believes it made. A create over a managed namespace that Git lacks is docs/01's rule for every create, and every other delete's prune is by name, both before this PR | `freshNamespace` on the create's plan (apply job and watch_sync); the live Namespace's request ID checked before the delete opens; `liveNamespace` (the UID) on the delete's plan, checked at the prune and sent as the precondition. Codex's admission policy with request-ID names was not taken: it changes D3 and the request-ID allocator, needs a policy in every cluster's baseline, and the step would refuse on a cluster without it, so cluster-onboard could never finish on CRC. In argocd mode Argo CD, not cmapi's deliverer, makes the namespace, which the policy's user check does not cover |
+| High 2: the create's inspection and the delete's authorization cover different Git contents | Reproduced: a file under the folder, before the create or after it, is deleted with it; a quota a tiers-rerender rewrote is deleted with it. Codex's own example is refuted by the run: a quota change through `.../quota` moves the namespace's `cmapi.net/tier` label, so namespace.yaml takes the change's ID and the writer check refuses it | Introduced | Codex's fix, narrowed: the folder read at any depth before the create; the delete's own plan, read at one commit, must remove exactly the paths the create wrote, each as it wrote it. Not taken: the re-check after the create's plan (the delete's check covers it), and the event-history rule with its push_branch hook (push_branch already supersedes a delete whose folder changed since its plan, `jobs/push_branch.py`; a folder byte-identical to the create's is the create's own text) |
+| Medium 3: the report drops the namespace left behind | Reproduced | Introduced | Codex's fix: a single step that Failed or Errored puts `outcome`, `note`, `error` and `namespace` in the report; the report's description in the contract says so |
+| Claim 5: the mutation coverage | Confirmed for the two mutants Codex named (the holder check removed; a key that changes on every call), which pass the PR's own tests | Introduced | A test of the holder check alone, and Codex's test of the cleanup's own delete across a lost transaction |
+| Found by reviewer 2: a namespace's delete takes the pods and PVCs in it, which the smoke test never makes | Reproduced, at the delete's opening and at the prune | Introduced | The delete is neither opened nor pruned while the namespace holds a pod or a PVC |
+
+What stays: the apply's read and its write are two calls, so a namespace made in the milliseconds between them is taken over,
+as it is for the unmanaged-namespace check on the same line before this PR. In argocd and gitops modes cmapi writes nothing to
+the cluster; there the live check before the delete opens still holds, and the prune is the operator's in the deliverer.
+Every other delete's prune is by name (before this PR); binding each delete to the UID its plan read is a separate change.
+
 ## Where it is built
 
 - `core/operations.py`: `onExit` in the template (one step name, a function of the library); the exit row made in
   `_create_ready_rows` once nothing is in flight, never stopped by a cancel (`_create_ready_rows`, `run_step`); the run's phase
   in `_end_if_done`; `StepContext.key_for`; `requests` in `build_report`; `OperationsSettings.smoke_test`.
-- `core/pipeline.py`: `plan_delete(..., submitted_by=)`.
+- `core/pipeline.py`: `plan_delete(..., submitted_by=)`; `plan_namespace(..., extra_facts=)`.
+- `jobs/delivery.py`: `FRESH_NAMESPACE`, `LIVE_NAMESPACE` and `not_its_own`, which `jobs/apply.py` and `jobs/watch_sync.py`
+  call before a write; `jobs/watch_sync.py` `prune`: the UID and workload checks of a bound delete;
+  `core/clients/kube.py` `KubeClient.delete(..., uid=)`.
 - `ops/__init__.py`: `smoke-test` and `cleanup`; `ops/templates/cluster-onboard.yaml`: `notBuilt` removed, `onExit: cleanup`.
 - Configuration: `integrations.yaml operations.smokeTest`; the chart's `operations.smokeTest` value; kind's and CRC's plain
   manifests with values their metadata-keys.yaml accepts.
@@ -178,3 +211,23 @@ refused, each missing key named, nothing is opened, and cleanup is Skipped.
   `ops/templates/*.yaml`: 21 ok.
 - Not tested: a real cluster. The suite's world delivers in apply mode, as CRC does, so the argocd and gitops notes of D6
   are proven by no run yet.
+
+### Measured for the #1047 review (2026-12-08, PostgreSQL 16, no cluster)
+
+- Before, on 890412b9 with the review's tests and fake cluster copied in: the smoke file and `test_operations_26.py`, 12 failed
+  and 37 passed. The 12 are the reproductions, each failing on what it proves (the run's report without the namespace; a
+  namespace taken over at the apply and after a hand merge; a live namespace that is not the create's; the prune of a
+  replaced namespace, of one that holds a pod, and without the UID precondition; a file under the folder, before and after
+  the create; a quota a tiers-rerender rewrote; a pod at the delete's opening; `KubeClient.delete` with a UID). The holder
+  test and the lost-transaction test pass there, as mutation-coverage tests do.
+- Codex's quota example, run on 890412b9: namespace.yaml took the quota change's ID (`req-20261208-0002`, not the create's
+  `-0001`), so the existing writer check refuses it; the class reproduces through a tiers-rerender instead.
+- Codex's two mutants, on 890412b9 against the PR's own smoke file and `test_operations_26.py`: both survive, 36 passed each
+  (the holder check removed; an Idempotency-Key that changes on every call).
+- After, at the review's commit: the smoke file (27), `test_operations_26.py` and 31 more service files that the change or the
+  fake cluster's UIDs touch (adoption, apply, prune, delete, delivery, watch_sync, the hub deliverer, the contract, the doc
+  citations, the API samples): 571 passed. 17 mutants of the review's code and of the PR's, each run against the test that
+  should catch it: 17 killed. `scripts/doc-citations.py`: 13 citations moved, 0 problems. The portal's `api-types --check`:
+  ok; `tests/api/portal-admin.test.mjs`: 21 ok.
+- Not tested: a real cluster, and the UID precondition on a real API server (the fake cluster answers 409 as the API
+  reference says it does).
