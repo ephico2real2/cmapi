@@ -474,6 +474,26 @@ def test_cluster_onboard_refuses_at_the_start_an_id_that_no_import_can_take(worl
         assert s.scalar(select(OperationRow.operation_id)) is None
 
 
+@pytest.mark.parametrize("hub, expected", [(True, 422), (False, 202)])
+def test_cluster_onboard_refuses_an_id_ending_in_underscore_only_where_imports_come_from_the_hub(world, monkeypatch, hub,
+                                                                                                expected):
+    """Second review of PR #1031: QA_ is a cluster ID, but no hub Secret can carry it as a label value, which "must begin and
+    end with an alphanumeric character", so the run could only wait 24 hours: 422 at the start. A directory import (YAML,
+    no API server) can, so it starts. The check reads only the source's type, which the spec'd Mock gives isinstance."""
+    from unittest.mock import Mock
+
+    from cmapi.core.registry import DirImportSource, HubImportSource
+
+    client, ctx, git, kube, validator, keys = world
+    monkeypatch.setattr(ctx.registry, "source", Mock(spec=HubImportSource if hub else DirImportSource))
+    r = start(world, "cluster-onboard", {"cluster-id": "QA_"})
+    assert r.status_code == expected, r.text
+    if hub:
+        assert r.json()["code"] == "validation-failed" and r.json()["errors"][0]["field"] == "parameters.cluster-id"
+        with ctx.db.session() as s:
+            assert s.scalar(select(OperationRow.operation_id)) is None
+
+
 # --------------------------------------------------------------------------- migration 0013
 
 
