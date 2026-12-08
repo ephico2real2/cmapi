@@ -641,8 +641,8 @@ def _request_id_of(obj: Any) -> str | None:
 def _not_as_made(create: ChangeRequestRow, plan: Any) -> str | None:
     """D8 on the delete's own plan, read at one commit: what it removes is exactly what the smoke create wrote. A delete removes
     every file of the folder at any depth (#616), so a path the create did not write, or a file that is not as it wrote it, is
-    another request's or a person's: a quota another request changed keeps the Namespace document and its ID as they were
-    (the renderer keeps the ID of an object that did not change). The namespace holds no pod or PVC: the smoke test makes
+    another request's or a person's: a quota that a tiers-rerender rewrote leaves the Namespace document and its ID as they
+    were (the renderer keeps the ID of an object that did not change). The namespace holds no pod or PVC: the smoke test makes
     neither, and a namespace's delete takes them with it. None when the delete may be opened."""
     wrote = {p: t for p, t in create.plan["files"].items() if t is not None}
     other = sorted(set(plan.files) - set(wrote))
