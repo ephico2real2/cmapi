@@ -40,6 +40,7 @@ const CHECK_TIMEOUT_MS = 60_000;
 // tag's operations, 3.4 times the slowest step measured.
 const tagStepMs = (operations) => 30_000 + 15_000 * operations;
 
+// A port that is free now. It is released before the program it is meant for binds it, so a bind in between can take it.
 const freePort = () => new Promise((resolve) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => resolve(port)); }); });
 async function waitPort(port, what, child) {
   for (let i = 0; i < 150; i++) {
@@ -51,13 +52,82 @@ async function waitPort(port, what, child) {
   throw new Error(`${what} did not listen on ${port} within 15 s`);
 }
 
+/**
+ * GET /healthz on the port: true when the front door answers it, with its own location (`location = /healthz`, `return 200
+ * "ok\n"` in cmapi.conf.template) and nginx's Server header (server_tokens off), otherwise what answered instead.
+ */
+const frontDoorHealth = (port) => new Promise((resolve) => {
+  const req = httpRequest({ host: "127.0.0.1", port, path: "/healthz", agent: false, timeout: 2000 }, (r) => {
+    let body = "";
+    r.setEncoding("utf8");
+    r.on("data", (chunk) => { body += chunk; });
+    r.on("error", (e) => resolve(e.code ?? e.message));
+    r.on("end", () => resolve((r.statusCode === 200 && body === "ok\n" && r.headers.server === "nginx")
+      || `${r.statusCode} ${JSON.stringify(body.slice(0, 80))} from the server "${r.headers.server ?? ""}"`));
+  });
+  req.on("timeout", () => req.destroy(new Error("no answer within 2 s")));
+  req.on("error", (e) => resolve(e.code ?? e.message));
+  req.end();
+});
+
 const children = [];
 const closers = [];
+
+/**
+ * nginx on the front door's configuration (deploy/tests/front-door-test.py's render mode), with the built portal and the
+ * mockup. Returns its port and origin once nginx answers there (#1021).
+ *
+ * nginx takes no port 0 ("invalid port", src/core/ngx_inet.c), so it is given one that freePort found free. Whatever binds
+ * that port first keeps nginx from starting: nginx tries five times, 500 ms apart, then stops with "still could not bind()"
+ * (src/core/ngx_connection.c). In main's run 47963823230 a listener that this test started after choosing the front door's
+ * port was given that port (it answered as FastAPI does: the docs stand-in, or the proxy in front of it), and a wait that
+ * only connected took it for nginx: the portal and the mockup showed {"detail":"Not Found"}. So the caller starts every
+ * other listener first; the wait is for the front door's own /healthz answer; and when nginx gives up on a port that
+ * something else took, another port is tried, three in all.
+ */
+async function startFrontDoor({ work, issuer, upstreamPort }) {
+  const taken = [];
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const listen = await freePort();
+    const origin = `http://localhost:${listen}`;
+    const rendered = spawnSync(PYTHON, [join(repo, "deploy/tests/front-door-test.py"), ...nginxFlag, "render", "--out", join(work, `conf-${listen}`),
+      "--listen", String(listen), "--upstream", `127.0.0.1:${upstreamPort}`, "--oidc-origin", new URL(issuer.url).origin,
+      "--portal-host", "localhost", "--mockup-host", MOCKUP_HOST], { encoding: "utf8", timeout: 120_000 });
+    assert.equal(rendered.status, 0, `render failed: ${rendered.stderr}`);
+    const { command, html } = JSON.parse(rendered.stdout);
+    cpSync(join(app, "dist"), join(html, "portal"), { recursive: true });
+    cpSync(join(repo, "mockups/portal/dist/portal.html"), join(html, "mockup", "portal.html"));
+    writeFileSync(join(html, "portal", "config.json"), JSON.stringify({ apiUrl: origin, issuer: issuer.url, clientId: "cmapi-portal",
+      audience: "cmapi-nonprod", instance: "nonprod", displayName: "Non-production", environments: ["rnd", "dev"], otherInstances: [] }));
+
+    // nginx's messages still reach this test's stderr; they are also kept, to tell a port that was taken from another stop.
+    const nginx = spawn(command[0], command.slice(1), { stdio: ["ignore", "ignore", "pipe"] });
+    children.push(nginx);
+    let stderr = "";
+    nginx.stderr.on("data", (chunk) => { process.stderr.write(chunk); stderr += chunk; });
+    let stopped;
+    nginx.on("close", (code, signal) => { stopped = code ?? signal; });
+    const deadline = Date.now() + 15_000;
+    let answer = await frontDoorHealth(listen);
+    while (answer !== true && stopped === undefined && Date.now() < deadline) {
+      await sleep(100);
+      answer = await frontDoorHealth(listen);
+    }
+    if (answer === true) return { listen, origin };
+    if (stopped === undefined) throw new Error(`nginx did not answer GET /healthz on 127.0.0.1:${listen} within 15 s; the last answer: ${answer}`);
+    if (!stderr.includes("still could not bind()")) throw new Error(`nginx stopped (${stopped}) before it answered on 127.0.0.1:${listen}; its messages are above`);
+    taken.push(listen);
+    console.log(`  note port ${listen} was taken before nginx could bind it (it answers ${answer}); trying another port`);
+  }
+  throw new Error(`nginx could bind none of the ports ${taken.join(", ")}: each was taken before nginx bound it`);
+}
+
 let failed = 0;
 try {
   // The stand-ins: the issuer, the API (JSON), and cmapi's HTML pages, behind one upstream address as nginx sees the API.
-  const listen = await freePort();
-  const origin = `http://localhost:${listen}`;
+  // Each binds its port before the front door's is chosen, so none can take the port that nginx is given (#1021). The
+  // issuer and the API read the front door's origin when a request comes, after nginx answers.
+  let listen, origin;
   const issuer = await startIssuer({ redirectUris: () => [`${origin}/`, `${origin}/index.html`] });
   const api = await startApi({ issuer, portalOrigin: () => origin });
   closers.push(() => issuer.close?.(), () => api.close());
@@ -76,21 +146,10 @@ try {
   const upstreamPort = await new Promise((resolve) => upstream.listen(0, "127.0.0.1", () => resolve(upstream.address().port)));
   closers.push(() => upstream.close());
 
-  // nginx with the front door's configuration, from deploy/tests/front-door-test.py's render mode.
+  // nginx with the front door's configuration, started last.
   const work = mkdtempSync(join(tmpdir(), "front-door-browser-"));
   closers.push(() => rmSync(work, { recursive: true, force: true }));
-  const rendered = spawnSync(PYTHON, [join(repo, "deploy/tests/front-door-test.py"), ...nginxFlag, "render", "--out", join(work, "conf"),
-    "--listen", String(listen), "--upstream", `127.0.0.1:${upstreamPort}`, "--oidc-origin", new URL(issuer.url).origin,
-    "--portal-host", "localhost", "--mockup-host", MOCKUP_HOST], { encoding: "utf8", timeout: 120_000 });
-  assert.equal(rendered.status, 0, `render failed: ${rendered.stderr}`);
-  const { command, html } = JSON.parse(rendered.stdout);
-  cpSync(join(app, "dist"), join(html, "portal"), { recursive: true });
-  cpSync(join(repo, "mockups/portal/dist/portal.html"), join(html, "mockup", "portal.html"));
-  writeFileSync(join(html, "portal", "config.json"), JSON.stringify({ apiUrl: origin, issuer: issuer.url, clientId: "cmapi-portal",
-    audience: "cmapi-nonprod", instance: "nonprod", displayName: "Non-production", environments: ["rnd", "dev"], otherInstances: [] }));
-  const nginx = spawn(command[0], command.slice(1), { stdio: ["ignore", "ignore", "inherit"] });
-  children.push(nginx);
-  await waitPort(listen, "nginx", nginx);
+  ({ listen, origin } = await startFrontDoor({ work, issuer, upstreamPort }));
 
   const browser = await chromium.launch({ channel: process.env.PW_CHANNEL, headless: !process.env.PW_HEADED,
     args: [`--host-resolver-rules=MAP ${MOCKUP_HOST} 127.0.0.1`] });
