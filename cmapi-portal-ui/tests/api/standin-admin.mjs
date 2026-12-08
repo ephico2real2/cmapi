@@ -229,10 +229,10 @@ export async function adminRoute(ctx) {
         const refused = require(permission, envs);
         if (refused) return fail(refused);
       }
-      // ops/__init__.py START_CHECKS, after the permissions: cluster-onboard's cluster-id is a label value (core/operations.py, _CLUSTER_ID).
-      if (payload.template === "cluster-onboard" && !/^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$/.test(params["cluster-id"])) {
+      // ops/__init__.py START_CHECKS, after the permissions: cluster-onboard's cluster-id is a cluster ID (core/models.py, CLUSTER_ID_PATTERN; #891).
+      if (payload.template === "cluster-onboard" && !/^[A-Z][A-Z0-9_]{1,62}$/.test(params["cluster-id"])) {
         return fail({ ...refuse(422, "validation-failed", "cluster-id is not a cluster ID"),
-          errors: [{ field: "parameters.cluster-id", code: "invalid_value", message: "1 to 63 letters, digits, '-', '_' or '.', starting and ending with a letter or digit" }] });
+          errors: [{ field: "parameters.cluster-id", code: "invalid_value", message: "a cluster ID is an upper-case letter, then 1 to 62 upper-case letters, digits or underscores (^[A-Z][A-Z0-9_]{1,62}$), such as OCP_GF1" }] });
       }
       if (payload.template === "tiers-rerender" && !["small", "medium", "large"].includes(params.tier)) return fail(refuse(422, "tier-unknown", `No tier ${params.tier} in ${envs[0]}`));
       const operationId = `op-20261204-${String(++a.started).padStart(8, "0")}`;
