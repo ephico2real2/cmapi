@@ -172,6 +172,15 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   it as an approval. Each rejection also has its `request.reject` audit event and its `rejected` request event. To give up
   the rejections' approving groups on purpose, delete those rows (`DELETE FROM approvals WHERE decision = 'reject'`), then
   run the downgrade again.
+- **`0019` (#891), a stored request's cluster ID has the form of one.** It adds the check `ck_cr_cluster_id`:
+  `cluster_id` matches `^[A-Z][A-Z0-9_]{1,62}$`, the pattern of every answer about a request. Before #891 clusters.yaml took
+  any text as a cluster ID, so a request could be recorded for `ocp-gf1`, and every answer about it was a 500. In one
+  transaction it locks `change_requests` (ACCESS EXCLUSIVE), first, and refuses, changing nothing, while a row holds
+  another form: the message names each such ID with its count. Which ID such a request has now is yours to say, never the
+  migration's to guess. Set it to the ID that clusters.yaml names the cluster by now
+  (`UPDATE change_requests SET cluster_id = '<ID>' WHERE cluster_id = '<old>'`), and the migrate container's next start
+  runs `0019` again; the pods of the earlier release serve until then. No deployment from this repository has had such an
+  ID. **Back to 0018:** `cmapi-migrate 0018 --downgrade` drops the check.
 
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.

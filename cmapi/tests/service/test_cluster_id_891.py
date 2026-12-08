@@ -34,6 +34,7 @@ from cmapi.core.ratelimit import RateLimiter
 from cmapi.core.registry import ClusterRegistry, ImportSource, load_policies
 from cmapi.main import create_app
 from cmapi.settings import Settings
+from test_review_h_tools_migrate import empty_schema, migrate  # noqa: F401  (empty_schema is a fixture)
 
 ADMIN = dict(roles=["cmapi-admin"], groups=["/cmapi/app-cmapi-rbac-admin"])     # unlimited: reads a cluster with no environment
 NS = {"namespace": "payments-dev", "tier": "small", "labels": {"cmapi.net/team": "payments", "cmapi.net/cost-center": "cc-4410"},
@@ -52,13 +53,16 @@ def import_secret(cid: str, name: str | None = None) -> dict:
             "data": {"apiUrl": f"https://{slug}.example:6443", "token": f"eyJhbGciOiJSUzI1NiJ9.reader-of-{slug}.0123456789"}}
 
 
-@pytest.mark.parametrize("value", [
+EDGES = [
     "OCP_GF1", "CRC", "KIND_CMAPI_TEST", "A1", "A" + "B" * 62,               # the form, up to 63 characters
     "A", "A" + "B" * 63, "", "ocp-gf1", "OCP-GF1", "ocp_gf1", "OCP.GF1", "1OCP", "_OCP", "OCP GF1",
     "OCP_GF1\n",            # Python's $ matches before a final newline; the registry's check must not
     "ÖCP",             # a letter that is not ASCII
     "OCP١",            # ARABIC-INDIC DIGIT ONE, a Unicode digit
-])
+]
+
+
+@pytest.mark.parametrize("value", EDGES)
 def test_the_registry_checks_the_contracts_one_pattern(value):
     """The check at the entry points and ClusterScoped's pattern are one rule: each value is taken by both or by neither."""
     from cmapi.core.models import is_cluster_id         # here, so that the other tests run, and fail, on the code before #891
@@ -194,3 +198,69 @@ def test_a_cluster_labelled_with_no_cluster_id_is_listed_refused_and_answers_no_
                 ("POST", f"/api/v1/clusters/{cid}/namespaces?dryRun=true", NS)):
             r = client.request(method, path, headers=head, json=body)
             assert (r.status_code, r.json().get("code")) == (404, "cluster-not-found"), (method, path, r.status_code, r.text)
+
+
+# --------------------------------------------------------------------------- stored requests: migration 0019 (PR #1031)
+
+ROW = ("INSERT INTO change_requests (request_id, instance, cluster_id, namespace, env, plugin, action, status, plan, plan_hash, "
+       "requester, requester_sub, requester_kind, requester_client, requester_username) VALUES (%s, 'test', %s, %s, "
+       "'dev', 'namespace', 'create', 'pr_open', '{}', 'hash', '{}', 'test', 'user', 'test', 'test')")   # one open request each
+
+
+def test_the_databases_check_and_the_registrys_check_are_one_rule():
+    """ck_cr_cluster_id, as the models declare it and test_models_match_migrations holds 0019 to, takes a value exactly when
+    is_cluster_id does: PostgreSQL's ARE against Python's fullmatch, on the edges above."""
+    import psycopg
+
+    from cmapi.core.db.models import ChangeRequestRow
+    from cmapi.core.models import is_cluster_id
+
+    check = next(c for c in ChangeRequestRow.__table__.constraints if c.name == "ck_cr_cluster_id")
+    expression = str(check.sqltext).replace("cluster_id", "%s::varchar", 1)
+    with psycopg.connect(DB_URL) as c:
+        taken = {v: c.execute(f"SELECT {expression}", (v,)).fetchone()[0] for v in EDGES}
+    assert taken == {v: is_cluster_id(v) for v in EDGES}
+
+
+def test_0019_refuses_while_a_stored_request_holds_another_form_and_then_holds_every_row_to_it(empty_schema):  # noqa: F811
+    """A request recorded before #891 for `ocp-gf1` would be a 500 on its detail, on each page that holds it and on the replay
+    of its key. 0019 refuses, names the ID with its count and changes nothing; once the operator has set the ID, it adds
+    ck_cr_cluster_id, which refuses another such row or update. The downgrade drops it."""
+    import psycopg
+
+    def run(*args):
+        proc = migrate(empty_schema, *args)
+        output = proc.communicate()[0]
+        return proc.returncode, output
+
+    def check_count(c):
+        return c.execute("SELECT count(*) FROM pg_constraint k JOIN pg_class t ON t.oid = k.conrelid JOIN pg_namespace n "
+                         "ON n.oid = t.relnamespace WHERE n.nspname = 'mig' AND k.conname = 'ck_cr_cluster_id'").fetchone()[0]
+
+    code, out = run("0018")
+    assert code == 0, out[-1500:]
+    with psycopg.connect(empty_schema, autocommit=True) as c:
+        for rid, cid in (("req-a", "ocp-gf1"), ("req-b", "ocp-gf1"), ("req-c", "CRC")):
+            c.execute(ROW, (rid, cid, f"{rid}-dev"))
+        code, out = run("head")
+        assert code != 0 and "0019 refused, nothing changed" in out and "'ocp-gf1' (2)" in out, out[-1500:]
+        assert "'CRC'" not in out
+        assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0018",) and check_count(c) == 0
+        assert c.execute("SELECT request_id, cluster_id FROM change_requests ORDER BY request_id").fetchall() == [
+            ("req-a", "ocp-gf1"), ("req-b", "ocp-gf1"), ("req-c", "CRC")]
+
+        c.execute("UPDATE change_requests SET cluster_id = 'OCP_GF1' WHERE cluster_id = 'ocp-gf1'")
+        code, out = run("head")
+        assert code == 0, out[-1500:]
+        assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0019",) and check_count(c) == 1
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute(ROW, ("req-d", "ocp-gf1", "req-d-dev"))
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute("UPDATE change_requests SET cluster_id = 'OCP-GF1' WHERE request_id = 'req-c'")
+        c.execute("UPDATE change_requests SET status = 'merged' WHERE request_id = 'req-c'")    # a row of the form updates
+
+        code, out = run("0018", "--downgrade")
+        assert code == 0, out[-1500:]
+        assert check_count(c) == 0
+        c.execute(ROW, ("req-d", "ocp-gf1", "req-d-dev"))                                       # 0018's schema takes it
+
