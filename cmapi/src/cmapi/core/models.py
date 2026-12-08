@@ -19,7 +19,11 @@ from pydantic_core import PydanticCustomError
 # ClusterScoped. clusters.yaml, an import Secret's label and the lookup of a path's cluster are checked with is_cluster_id
 # (core/registry.py), so no answer about a cluster can fail this pattern as a 500 (#891). strict: text only, as is_cluster_id
 # takes, where pydantic's lax mode would decode bytes or take an Enum's value; the published schema is the same.
-CLUSTER_ID_PATTERN = r"^[A-Z][A-Z0-9_]{1,62}$"
+# 2 to 63 characters, the last a letter or a digit: every cluster ID is also the label value cmapi.net/cluster-id, which
+# "unless empty, must begin and end with an alphanumeric character" (Kubernetes, "Labels and Selectors", fetched 2026-12-08;
+# #1030). Each copy of it is held equal to this one by a test: migration 0020, deploy/kind-import/import-secret.py and the
+# portal's stand-in (cmapi-portal-ui/tests/api/standin-admin.mjs).
+CLUSTER_ID_PATTERN = r"^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$"
 ClusterId = Annotated[str, StringConstraints(strict=True, pattern=CLUSTER_ID_PATTERN)]
 DnsLabel = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
 

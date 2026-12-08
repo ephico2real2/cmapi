@@ -291,21 +291,12 @@ def rebuild_requests(sc: StepContext) -> StepResult:
 def _check_cluster_id(ctx: Any, p: dict[str, Any]) -> None:
     """The ID that the import Secret's label must hold. The registry refuses an import whose label is no cluster ID (#891), so
     a run started for one would wait out wait-import's 24 hours for a cluster that never connects: 422 at the start instead.
-    On the hub an ID that ends in `_` is refused too: a label value "must begin and end with an alphanumeric character"
-    (Kubernetes, "Labels and Selectors", fetched 2026-12-08), so no import Secret there can carry it. The pattern itself is
-    #1030's; a directory import, read from YAML, has no such rule."""
+    The pattern also refuses an ID that ends in `_`, which no label value can (#1030), whatever the import source."""
     from cmapi.core.models import is_cluster_id
-    from cmapi.core.registry import CLUSTER_ID_FORM, HubImportSource
-    cid = p["cluster-id"]
-    if not is_cluster_id(cid):
-        detail, message = "cluster-id is not a cluster ID", CLUSTER_ID_FORM
-    elif isinstance(ctx.registry.source, HubImportSource) and cid.endswith("_"):
-        detail = "cluster-id cannot be an import Secret's label on the hub"
-        message = "a Kubernetes label value ends with a letter or digit, so no import Secret can name a cluster ID that ends in _"
-    else:
-        return
-    raise Problem(422, "validation-failed", detail,
-                  [{"field": "parameters.cluster-id", "code": "invalid_value", "message": message}])
+    from cmapi.core.registry import CLUSTER_ID_FORM
+    if not is_cluster_id(p["cluster-id"]):
+        raise Problem(422, "validation-failed", "cluster-id is not a cluster ID",
+                      [{"field": "parameters.cluster-id", "code": "invalid_value", "message": CLUSTER_ID_FORM}])
 
 
 START_CHECKS["cluster-onboard"] = _check_cluster_id

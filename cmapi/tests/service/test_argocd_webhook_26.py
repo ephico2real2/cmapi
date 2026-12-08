@@ -171,22 +171,38 @@ def test_a_key_that_names_no_cluster_is_never_a_token(hooked):
 def test_a_legacy_key_counts_for_ambiguity_and_identifies_no_cluster(tmp_path):
     """Second review of PR #1031: during a rename the Secret can hold the old key (`old-name`, a key the release before #891
     read as a cluster) beside the new one with the same token. That token was refused as two clusters' and stays refused;
-    a legacy key alone turns nothing on and authenticates no one, and a cluster ID's own token is unaffected. QA_ is a
-    cluster ID that the legacy rule refuses (it ends in `_`; #1030 may change the pattern)."""
+    a legacy key alone turns nothing on and authenticates no one, and a cluster ID's own token is unaffected."""
     from cmapi.core.argocd_webhook import Unauthorized, authenticate, tokens
 
     legacy = tmp_path / "old-name"
     legacy.write_bytes(b"sample")
     assert tokens(tmp_path) == {}, "a legacy key alone: the receiver stays off"
-    (tmp_path / "QA_").write_bytes(b"another")
+    (tmp_path / "QA").write_bytes(b"another")
     with pytest.raises(Unauthorized):
         authenticate(tokens(tmp_path), "Bearer sample")
     (tmp_path / "CRC").write_bytes(b"sample")
     with pytest.raises(Unauthorized):
         authenticate(tokens(tmp_path), "Bearer sample")
-    assert authenticate(tokens(tmp_path), "Bearer another") == "QA_"
+    assert authenticate(tokens(tmp_path), "Bearer another") == "QA"
     legacy.unlink()
     assert authenticate(tokens(tmp_path), "Bearer sample") == "CRC"
+
+
+def test_a_key_that_891_read_as_a_cluster_id_counts_for_ambiguity_and_identifies_no_cluster(tmp_path):
+    """#1030: `QA_` was a cluster ID from #891 until the pattern required a last letter or digit. Renaming the cluster to `QA`
+    by adding the new key first leaves both keys with one token, which stays refused as two clusters', as LEGACY_KEY does for
+    the keys read before #891. `QA_` alone authenticates no one, and turns nothing on."""
+    from cmapi.core.argocd_webhook import Unauthorized, authenticate, tokens
+
+    (tmp_path / "QA_").write_bytes(b"sample")
+    assert tokens(tmp_path) == {}, "a key that is no cluster ID alone: the receiver stays off"
+    (tmp_path / "QA").write_bytes(b"sample")
+    with pytest.raises(Unauthorized):
+        authenticate(tokens(tmp_path), "Bearer sample")
+    (tmp_path / "QA_").write_bytes(b"stale")
+    with pytest.raises(Unauthorized):
+        authenticate(tokens(tmp_path), "Bearer stale")
+    assert authenticate(tokens(tmp_path), "Bearer sample") == "QA"
 
 
 def test_the_body_is_checked_only_after_the_token(hooked):

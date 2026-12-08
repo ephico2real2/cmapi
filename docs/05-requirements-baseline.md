@@ -113,7 +113,7 @@ The API reads all RBAC and identity objects but writes only namespace ServiceAcc
 
 Every object the API accepts, returns, writes or stores carries a cluster ID, so the same namespace name on two clusters is never ambiguous.
 
-- **Format.** Uppercase letters, digits and underscores, starting with a letter: ^\[A-Z\]\[A-Z0-9\_\]{1,62}$, for example OCP\_GF1. It stays valid as an env-var prefix and as a Kubernetes label value; hyphens are rejected.
+- **Format.** 2 to 63 uppercase letters, digits and underscores, starting with a letter and ending with a letter or digit: `^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$`, for example OCP\_GF1. It stays valid as an env-var prefix and as a Kubernetes label value, which "unless empty, must begin and end with an alphanumeric character" ([Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/), fetched 2026-12-08; #1030); hyphens are rejected.
 - **API.** clusterId is in every path (/api/v1/clusters/{clusterId}/…) and in every request body, response body, list item and error.
 - **Git.** The registry maps each clusterId to its gitopsPath. PR branches are named {clusterId}/{namespace}/{requestId}, and project-meta.yml carries the ID in its labels block.
 - **Cluster objects.** The operator stamps cmapi.net/cluster-id: OCP\_GF1 on every namespace and on the quota, limitrange, ServiceAccounts and rolebindings it creates. Fleet snapshots, Thanos queries and audit logs can be joined on it, which also fixes the missing cluster label in per-cluster Thanos.

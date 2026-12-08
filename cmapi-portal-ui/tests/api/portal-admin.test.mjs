@@ -155,6 +155,9 @@ try {
     assert.ok(pattern && source("cmapi-portal-ui/tests/api/standin-admin.mjs").includes(`/${pattern}/`), "the stand-in's pattern of a cluster ID is core/models.py's CLUSTER_ID_PATTERN (#891)");
     const badId = await s.call("POST", "/api/v1/operations", "admin", { body: { template: "cluster-onboard", parameters: { "cluster-id": "not a cluster!" } }, key: "k7" });
     assert.deepEqual([badId.status, badId.body.code, badId.body.errors.map((e) => e.field)], [422, "validation-failed", ["parameters.cluster-id"]]);
+    // #1030: no Kubernetes label value ends in `_`, so neither does a cluster ID.
+    const trailing = await s.call("POST", "/api/v1/operations", "admin", { body: { template: "cluster-onboard", parameters: { "cluster-id": "QA_" } }, key: "k10" });
+    assert.deepEqual([trailing.status, trailing.body.code, trailing.body.errors.map((e) => e.field)], [422, "validation-failed", ["parameters.cluster-id"]]);
     // OperationStart forbids a field it does not name (core/models.py, Api: extra="forbid").
     assert.equal((await s.call("POST", "/api/v1/operations", "operator", { body: { ...tier, force: true }, key: "k8" })).body.code, "validation-failed");
     assert.equal((await s.call("POST", "/api/v1/operations", "operator", { body: { template: "tiers-rerender", parameters: "small" }, key: "k9" })).body.code, "validation-failed");
