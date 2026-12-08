@@ -32,7 +32,7 @@ from cmapi.core.ratelimit import RateLimiter
 from cmapi.core.registry import ClusterRegistry, ImportSource, load_policies
 from cmapi.main import create_app
 from cmapi.settings import Settings
-from test_cluster_id_891 import ADMIN, FORM, NS, ROW, import_secret
+from test_cluster_id_891 import ADMIN, FORM, NS, ROW, import_secret, repair_sql
 from test_review_h_tools_migrate import empty_schema, migrate  # noqa: F401  (empty_schema is a fixture)
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -238,3 +238,57 @@ def test_0020_refuses_while_a_stored_request_ends_in_underscore_and_then_holds_e
         c.execute(ROW, ("req-e", "QA_", "req-e-dev"))                           # 0019's check takes it
         with pytest.raises(psycopg.errors.CheckViolation):
             c.execute(ROW, ("req-f", "ocp-gf1", "req-f-dev"))
+
+
+def test_a_run_from_0018_that_0020_refuses_stays_at_0018_and_the_guide_says_so(empty_schema):  # noqa: F811
+    """Second review of PR #1045: cmapi-migrate applies every revision of a run in one transaction (migrations/env.py), so
+    a run from 0018 that 0020 refuses keeps neither 0019's check nor its revision. From 0018, 0019 names only an ID of
+    another form; `QA_` passes 0019, so 0020 names it only on the next run, and docs/12's query names both before the
+    upgrade. The published repair refuses a new ID that ends in `_`, and the run then reaches 0020."""
+    import psycopg
+
+    def run(*args):
+        proc = migrate(empty_schema, *args)
+        return proc.communicate()[0], proc.returncode
+
+    def state(c):
+        return c.execute("SELECT version_num FROM alembic_version").fetchone()[0], check_of(c)
+
+    section = " ".join((ROOT / "docs/12-existing-postgresql.md").read_text().split("- **`0020`", 1)[1]
+                       .split("**Back to 0019:**", 1)[0].split())
+    notes = " ".join((ROOT / "cmapi/src/cmapi/core/db/migrations/versions/0020_cluster_id_ends_alphanumeric.py")
+                     .read_text().split())
+    for text in (section.replace("`", ""), notes):
+        assert "leaves the schema at 0019" not in text and "keeping 0019's check" not in text
+        assert "0018 or earlier" in text and "without it" in text, text
+    [query] = re.findall(r"```sql (.*?) ```", section)
+
+    out, code = run("0018")
+    assert code == 0, out[-1500:]
+    with psycopg.connect(empty_schema, autocommit=True) as c:
+        for rid, cid in (("req-a", "QA_"), ("req-b", "ocp-gf1"), ("req-c", "CRC")):
+            c.execute(ROW, (rid, cid, f"{rid}-dev"))
+        assert dict(c.execute(query).fetchall()) == {"QA_": 1, "ocp-gf1": 1}
+
+        out, code = run("head")
+        assert code != 0 and "0019 refused, nothing changed" in out and "'ocp-gf1' (1)" in out, out[-1500:]
+        assert "'QA_'" not in out and state(c) == ("0018", None)
+
+        c.execute("UPDATE change_requests SET cluster_id = 'OCP_GF1' WHERE cluster_id = 'ocp-gf1'")
+        out, code = run("head")
+        assert code != 0 and "0020 refused, nothing changed" in out and "'QA_' (1)" in out, out[-1500:]
+        assert state(c) == ("0018", None), "0019's check and revision went with 0020's refusal"
+
+        repair = repair_sql()
+        with pytest.raises(psycopg.errors.CheckViolation):
+            c.execute(repair.replace("('ocp-gf1', 'OCP_GF1')", "('QA_', 'QB_')"))
+        # The repair's BEGIN left a failed transaction: "Another ROLLBACK will be needed" (PostgreSQL 16, section 55.2.2.1).
+        c.execute("ROLLBACK")
+        assert c.execute("SELECT cluster_id FROM change_requests WHERE request_id = 'req-a'").fetchone() == ("QA_",)
+        c.execute(repair.replace("('ocp-gf1', 'OCP_GF1')", "('QA_', 'QA')"))
+        assert c.execute(query).fetchall() == []
+
+        out, code = run("head")
+        assert code == 0, out[-1500:]
+        version, check = state(c)
+        assert version == "0020" and "{0,61}[A-Z0-9]$" in check, check

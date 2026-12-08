@@ -15,9 +15,11 @@ The upgrade runs in one transaction (migrations/env.py), as 0019's does:
    transaction ("most forms of ADD table_constraint require an ACCESS EXCLUSIVE lock", ALTER TABLE,
    https://www.postgresql.org/docs/16/sql-altertable.html, fetched 2026-12-08), and no insert comes between the count and it.
 2. It refuses, and changes nothing, while a row's cluster ID has another form, and names each such ID with its count. 0019's
-   check stays, so such a row can only end in `_`. Which ID the cluster has now is the operator's to say: docs/12, "0020",
-   points to 0019's repair, which moves the requests, their capacity holds and their expiry notices in one transaction. A
-   refusal leaves the schema at 0019, and the rollout behaves as 0019's refusal does (its notes).
+   check holds by then, added earlier in this transaction when the run started below 0019, so such a row can only end in
+   `_`. Which ID the cluster has now is the operator's to say: docs/12, "0020", points to 0019's repair, which moves the
+   requests, their capacity holds and their expiry notices in one transaction. A refusal rolls the whole run back to the
+   revision it started from: 0019, with its check, or 0018 or earlier, without it. The rollout behaves as 0019's refusal
+   does (its notes).
 3. It replaces 0019's check with the new one, under the same name. Validated, not NOT VALID: a NOT VALID check "will still be
    enforced against subsequent inserts or updates" (the same page), so a later update of an old row would fail instead.
 
