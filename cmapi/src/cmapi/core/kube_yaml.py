@@ -1,4 +1,5 @@
-"""The YAML of the Kubernetes manifests cmapi writes and reads: one writer (dump, dump_all) and one reader (load_all).
+"""The YAML of the Kubernetes manifests cmapi writes and reads: one writer (dump, dump_all) and one reader (load_all,
+and load_stream for every document of a file).
 
 The reader (#250). A file of a namespace's folder is a YAML stream, and a stream may hold several documents separated by
 `---`. PyYAML's safe_load "Parse[s] the first YAML document in a stream" and raises ComposerError "expected a single
@@ -129,8 +130,15 @@ def load_all(text: str | None) -> list[dict[str, Any]]:
     several. An empty document (a leading or trailing `---`, a comment alone) and a document that is not a mapping are no
     object, so no reader is handed one. Safe loading: only YAML's standard tags. A stream that is not YAML, or that holds a
     value its tag cannot construct, or that is nested deeper than Python's stack allows, raises yaml.YAMLError."""
+    return [d for d in load_stream(text) if isinstance(d, dict)]
+
+
+def load_stream(text: str | None) -> list[Any]:
+    """Every document of a YAML stream, in order, as load_all reads it, the ones that are no object kept too: an empty document
+    is None, and a scalar or a sequence is itself. For a comparison of a whole file (core/sync.py, written_documents_match),
+    where a document that is no object is still a difference. Raises yaml.YAMLError as load_all does."""
     try:
-        return [d for d in yaml.load_all(text or "", Loader=_KubeSafeLoader) if isinstance(d, dict)]
+        return list(yaml.load_all(text or "", Loader=_KubeSafeLoader))
     except RecursionError as exc:
         # PyYAML's parser and composer recurse once for each level of nesting, so a file some hundreds of levels deep
         # (measured with PyYAML 6.0.2 on Python 3.12: 500) exhausts the stack. It is the file's state, as a parse error is.

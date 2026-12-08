@@ -15,6 +15,8 @@ differ by is still refused, and the first attempt is unchanged.
 """
 from __future__ import annotations
 
+import json
+
 import pytest
 import yaml
 
@@ -233,3 +235,266 @@ def test_only_documents_of_kinds_cmapi_does_not_write_are_set_aside():
     assert "a/pod.yaml" not in kept, "a file left with no document is no file"
     assert list(yaml.safe_load_all(kept["a/sa.yaml"])) == [SA]
     assert all(d["kind"] in WRITTEN_KINDS for t in kept.values() for d in yaml.safe_load_all(t) if d)
+
+
+# ---------------------------------------------------------------------------------------------- the review of #1040
+# Reviewer 1 (Codex) found each case below; reviewer 2 (Opus) reproduced each on c88f0c14 before the fix.
+
+def account(key):
+    """The ServiceAccount with one annotation whose key is `key`, a YAML key of any type."""
+    return {**SA, "metadata": {**SA["metadata"], "annotations": {key: "sample"}}}
+
+
+def test_a_retry_refuses_a_key_that_python_takes_as_equal_and_the_api_server_does_not(world, monkeypatch):
+    """Finding 1. YAML's `true` and `1` are different keys ("Two nodes must have the same tag and content to be equal", YAML
+    1.2.2, 3.2.1.3), and the deliverer's JSON writes them as two annotation names, "true" and "1". Python's True == 1, so a
+    comparison of parsed values took main's `1:` for the approved `true:` and sent an annotation that no one approved."""
+    client, ctx, git, kube, validator, keys = world
+    rid = refused_on_merge(world, "serviceaccounts.yaml", yaml.safe_dump_all([account(True), POD], sort_keys=False))
+    git.tamper("main", FOLDER + "serviceaccounts.yaml", yaml.safe_dump(account(1), sort_keys=False))
+    sent, apply = [], kube.apply
+
+    def wire(doc, *args, **kwargs):
+        sent.append(json.dumps(doc))                    # the body KubeClient.apply sends (core/clients/kube.py)
+        return apply(doc, *args, **kwargs)
+
+    monkeypatch.setattr(kube, "apply", wire)
+    retry(client, keys, rid)
+    try:
+        run_jobs(ctx)
+    finally:                    # on c88f0c14 the confirming read after that write raised on the key 1 (plan_read, fnmatch)
+        assert not any('"1": "sample"' in body for body in sent), sent
+
+    v = status(client, keys, rid)
+    assert v["status"] == "sync_failed" and v["events"][-1]["event"] == "refused", notes(v)
+    assert "Git main's folder differs from the approved plan" in v["events"][-1]["note"], notes(v)
+    assert sent == [], "nothing is written"
+
+
+@pytest.mark.parametrize(("approved", "in_main"), [
+    ({"annotations": {True: "sample"}}, {"annotations": {1: "sample"}}),
+    ({"annotations": {1: "sample"}}, {"annotations": {1.0: "sample"}}),
+    ({"automountServiceAccountToken": True}, {"automountServiceAccountToken": 1}),
+], ids=["key-true-1", "key-1-1.0", "value-true-1"])
+def test_written_documents_match_compares_what_the_api_server_receives(approved, in_main):
+    """Finding 1, the comparison alone: each pair is equal as Python values and differs as the JSON that apply sends."""
+    from cmapi.core.sync import written_documents_match
+
+    def doc(extra):
+        meta = {**SA["metadata"], **({"annotations": extra["annotations"]} if "annotations" in extra else {})}
+        return {**SA, "metadata": meta, **{k: v for k, v in extra.items() if k != "annotations"}}
+
+    plan = {"a/namespace.yaml": NS_TEXT, "a/sa.yaml": yaml.safe_dump_all([doc(approved), POD])}
+    main = {"a/namespace.yaml": NS_TEXT, "a/sa.yaml": yaml.safe_dump(doc(in_main))}
+    assert json.dumps(doc(approved)) != json.dumps(doc(in_main))
+    assert written_documents_match(main, plan) is False
+
+
+def test_a_retry_applies_the_approved_documents_in_the_approved_order():
+    """Finding 1: what is applied is the approved plan with the set-aside documents taken out, in the plan's order, never Git
+    main's text: two files that write one object are applied in the order that the first attempt would apply them."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from cmapi.core.sync import scoped_documents
+    from cmapi.jobs.watch_sync import _apply_scope
+
+    def text(value):
+        return yaml.safe_dump({**SA, "automountServiceAccountToken": value})
+
+    plan = {"b.yaml": text(True), "a.yaml": text(False), "pod.yaml": yaml.safe_dump(POD)}
+    ctx = SimpleNamespace(git=Mock())
+    ctx.git.read_folder.return_value = ({"a.yaml": text(False), "b.yaml": text(True)}, "f" * 40)
+    row = SimpleNamespace(status="sync_failed", cluster_id="CRC", namespace="payments-dev", merge_sha="e" * 40)
+    delivered = _apply_scope(ctx, row, plan, {}, after_retry=True).files
+    assert [d["automountServiceAccountToken"] for d in scoped_documents(delivered, row.namespace)] == [True, False]
+
+
+@pytest.mark.parametrize("change", ["add-empty", "rename-empty", "replace-pod", "append-sequence"])
+def test_written_documents_match_keeps_every_path_and_every_document(change):
+    """Finding 2: a file with no object, and a document that is not an object, are still Git main's folder. Main may differ
+    from the plan only by documents of the kinds that cmapi does not write taken out."""
+    from cmapi.core.sync import written_documents_match
+
+    plan = {"a.yaml": yaml.safe_dump_all([SA, POD]), "empty.yaml": "# comment\n", "pod.yaml": yaml.safe_dump(POD)}
+    main = {"a.yaml": yaml.safe_dump(SA), "empty.yaml": plan["empty.yaml"]}
+    assert written_documents_match(main, plan) is True, "the plan with the Pods taken out"
+    if change == "add-empty":
+        main["unexpected.yaml"] = "# comment\n"
+    elif change == "rename-empty":
+        main["renamed.yaml"] = main.pop("empty.yaml")
+    elif change == "replace-pod":
+        main["pod.yaml"] = "some text\n"
+    else:
+        main["a.yaml"] += "---\n- sample\n"
+    assert written_documents_match(main, plan) is False
+
+
+def test_a_retry_refuses_main_that_gained_a_file_with_no_object(world):
+    """Finding 2, end to end: a file that holds a text and no object is a change that no request made."""
+    client, ctx, git, kube, validator, keys = world
+    rid = refused_on_merge(world, "serviceaccounts.yaml", yaml.safe_dump(POD, sort_keys=False))
+    take_out(git, "serviceaccounts.yaml")
+    git.tamper("main", FOLDER + "notes.yaml", "some text\n")
+    before = len(kube.applied)
+
+    retry(client, keys, rid)
+    run_jobs(ctx)
+
+    v = status(client, keys, rid)
+    assert v["status"] == "sync_failed" and v["events"][-1]["event"] == "refused", notes(v)
+    assert "Git main's folder differs from the approved plan" in v["events"][-1]["note"], notes(v)
+    assert kube.applied[before:] == []
+
+
+@pytest.mark.parametrize("retried", [False, True], ids=["no-retry", "retry"])
+def test_a_watch_queued_before_the_request_failed_needs_a_retry_to_read_main_so(world, retried):
+    """Finding 3: the merge queues watch_sync, and another job of the request (git_cleanup) can spend its attempts and move the
+    request to sync_failed while that watch waits (worker.py _record_failure). The watch must not read main as a :retry does
+    unless a person asked for one since the request failed. A :retry while that watch waits is queued onto it (uq_jobs_pending),
+    and then it does."""
+    from cmapi.core.db.repo import RequestRepo
+    from cmapi.core.lifecycle import Event
+
+    client, ctx, git, kube, validator, keys = world
+    rid = a_change_after(world, "merged", "serviceaccounts.yaml", yaml.safe_dump(POD, sort_keys=False))
+    with ctx.db.session() as s:
+        repo = RequestRepo(s)
+        repo.move(repo.get(rid), Event.SYNC_TIMEOUT, "worker", "git_cleanup failed after 5 attempts")
+    take_out(git, "serviceaccounts.yaml")
+    before = len(kube.applied)
+    if retried:
+        retry(client, keys, rid)
+    run_jobs(ctx)
+
+    v = status(client, keys, rid)
+    assert v["status"] == ("synced" if retried else "sync_failed"), notes(v)
+    assert bool(kube.applied[before:]) == retried
+
+
+def test_a_removed_document_of_another_api_group_never_deletes_the_object_cmapi_writes(world):
+    """Finding 4 (predates #949). A DELETE names no API group: the client deletes a kind at its own path (RESOURCES). Kubernetes
+    "uniquely identifies objects using a combination of four attributes: API group, Resource type, Namespace, Name" ("Object
+    Names and IDs"), so a ServiceAccount of another group that the change drops is another object than the core ServiceAccount
+    of that name, and the prune deleted the core one. Now it is a kind that cmapi does not write: refused before the first
+    write, and a :retry sets it aside, as #949 does for a Pod."""
+    client, ctx, git, kube, validator, keys = world
+    kube.apply({**SA, "metadata": {**SA["metadata"], "name": "builder"}})          # the core ServiceAccount, not in Git
+    foreign = {"apiVersion": "iam.example.invalid/v1", "kind": "ServiceAccount",
+               "metadata": {"name": "builder", "namespace": "payments-dev"}}
+    rid = a_change_after(world, "merged", "builder.yaml", yaml.safe_dump(foreign, sort_keys=False))
+    run_jobs(ctx)
+
+    core = kube._k("ServiceAccount", "payments-dev", "builder")
+    v = status(client, keys, rid)
+    assert core in kube.objects, "the core ServiceAccount is not the object the document named"
+    assert v["status"] == "sync_failed", notes(v)
+    assert "ServiceAccount.iam.example.invalid/builder: kind-not-written" in v["events"][-1]["note"], notes(v)
+
+    retry(client, keys, rid)
+    run_jobs(ctx)
+    v = status(client, keys, rid)
+    assert v["status"] == "synced", notes(v)
+    assert core in kube.objects
+    applied = [e["note"] for e in v["events"] if e["event"] == "applied"][-1]
+    assert "ServiceAccount.iam.example.invalid/builder" in applied, applied
+
+
+@pytest.mark.parametrize(("api_version", "deleted"), [
+    ("iam.example.invalid/v1", False), ("v1/extra", False), (None, False), ("v1", True),
+], ids=["other-group", "not-an-apiversion", "none", "core"])
+def test_a_removal_is_deleted_only_in_the_api_group_cmapi_writes_its_kind_in(api_version, deleted):
+    """Finding 4, the prune alone: refused before any DELETE unless the removed document names the kind's own group."""
+    from unittest.mock import Mock
+
+    from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan
+
+    previous = {"old.yaml": yaml.safe_dump({**SA, "apiVersion": api_version})}
+    client = Mock()
+    if deleted:
+        check_plan("payments-dev", {}, {}, previous)
+        assert ApplyDelivery(client).prune_objects("payments-dev", {}, previous) == 1
+        client.delete.assert_called_once_with("ServiceAccount", "payments-dev", "deployer")
+        return
+    with pytest.raises(ApplyRefused, match="kind-not-written: cmapi deletes ServiceAccount of apiVersion v1 only"):
+        check_plan("payments-dev", {}, {}, previous)
+    with pytest.raises(PruneRefused, match="kind-not-written"):
+        ApplyDelivery(client).prune_objects("payments-dev", {}, previous)
+    client.delete.assert_not_called()
+
+
+def test_a_removal_of_an_older_version_of_the_same_group_is_still_deleted():
+    """The group decides, not the version: "all the different versions are actually representations of the same persisted
+    data" (Kubernetes, "The Kubernetes API")."""
+    from unittest.mock import Mock
+
+    from cmapi.core.sync import ApplyDelivery
+
+    binding = {"apiVersion": "rbac.authorization.k8s.io/v1beta1", "kind": "RoleBinding",
+               "metadata": {"name": "ci-view", "namespace": "payments-dev"}}
+    client = Mock()
+    assert ApplyDelivery(client).prune_objects("payments-dev", {}, {"old.yaml": yaml.safe_dump(binding)}) == 1
+    client.delete.assert_called_once_with("RoleBinding", "payments-dev", "ci-view")
+
+
+def test_a_retry_holds_the_request_against_a_revert_while_it_writes(world, monkeypatch):
+    """Finding 5 (predates #949). open_revert moves the request to reverted and opens the request that restores the folder; a
+    retry's watch that read sync_failed before that commit went on to write the cluster for a reverted request. The watch now
+    holds the request's row from its first read to its commit, so a revert, which locks the row to move it, waits for it.
+    Shown at the first write: a second connection cannot take the row (55P03, lock_not_available)."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import OperationalError
+
+    client, ctx, git, kube, validator, keys = world
+    rid = refused_on_merge(world, "serviceaccounts.yaml", yaml.safe_dump(POD, sort_keys=False))
+    take_out(git, "serviceaccounts.yaml")
+    apply, observed = kube.apply, []
+
+    def lock_held(doc, *args, **kwargs):
+        if not observed:
+            with pytest.raises(OperationalError) as caught:
+                with ctx.db.session() as other:
+                    other.execute(text("SELECT request_id FROM change_requests WHERE request_id = :rid FOR UPDATE NOWAIT"),
+                                  {"rid": rid}).one()
+            observed.append(getattr(caught.value.orig, "sqlstate", None))
+        return apply(doc, *args, **kwargs)
+
+    monkeypatch.setattr(kube, "apply", lock_held)
+    retry(client, keys, rid)
+    run_jobs(ctx)
+    assert observed == ["55P03"]
+    assert status(client, keys, rid)["status"] == "synced"
+
+
+def test_the_applied_note_names_the_revision_it_read(world):
+    """Finding 6: the retry applies Git main as a person left it after the refusal, not the merge, which still holds the Pod."""
+    client, ctx, git, kube, validator, keys = world
+    rid = refused_on_merge(world, "serviceaccounts.yaml", yaml.safe_dump(POD, sort_keys=False))
+    take_out(git, "serviceaccounts.yaml")
+    head = git.heads["main"]
+    retry(client, keys, rid)
+    run_jobs(ctx)
+    v = status(client, keys, rid)
+    applied = [e["note"] for e in v["events"] if e["event"] == "applied"][-1]
+    assert f"from Git {head[:8]}" in applied, applied
+
+
+def test_the_applied_note_names_every_object_set_aside_and_none_of_its_fields():
+    """Finding 6: every object set aside is named, from the plan and from the previous folder, and nothing but its name."""
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from cmapi.jobs.watch_sync import _apply_scope, _left_note
+
+    docs = [{"apiVersion": "v1", "kind": "Secret", "metadata": {"name": f"item-{i}", "annotations": {"fixture": "marker"}},
+             "stringData": {"fixture": "marker"}} for i in range(12)]
+    plan = {"namespace.yaml": NS_TEXT, "extra.yaml": yaml.safe_dump_all(docs)}
+    previous = {"extra.yaml": yaml.safe_dump_all(docs[:11])}
+    ctx = SimpleNamespace(git=Mock())
+    ctx.git.read_folder.return_value = ({"namespace.yaml": NS_TEXT}, "c" * 40)
+    row = SimpleNamespace(status="sync_failed", cluster_id="CRC", namespace="payments-dev", merge_sha="e" * 40)
+    left = _apply_scope(ctx, row, plan, previous, after_retry=True).left
+    assert set(left) == {f"Secret/item-{i}" for i in range(12)}
+    note = _left_note(left)
+    assert all(name in note for name in left) and "more" not in note
+    assert "marker" not in note and "stringData" not in note

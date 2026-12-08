@@ -23,6 +23,7 @@ All three end the same way: a request is synced only when a read shows the clust
 """
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, Mapping
 
@@ -32,6 +33,7 @@ from cmapi.core import kube_yaml
 from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, KubeClient, KubeError
 from cmapi.core.plan_read import (Difference, Getter, PlanRead, Unreadable, defaulted_limit, read_plan,  # noqa: F401 (the API)
                                   removed_objects)
+from cmapi.core.plan_read import _docs, _identity
 from cmapi.core.ports import AppStatus
 from cmapi.core.render.manifests import WRITTEN_KINDS
 
@@ -164,6 +166,48 @@ def _api_version(kind: str) -> str:
     return parts[2] if parts[1] == "api" else f"{parts[2]}/{parts[3]}"
 
 
+def _api_group(version: Any) -> str | None:
+    """The API group that an apiVersion names, "" for the core group, or None when the value is no apiVersion. "The core group
+    is not specified as part of the apiVersion field, for example, apiVersion: v1", and "The named groups are at REST path
+    /apis/$GROUP_NAME/$VERSION and use apiVersion: $GROUP_NAME/$VERSION" (Kubernetes, "API Overview",
+    https://kubernetes.io/docs/reference/using-api/, fetched 2026-12-08)."""
+    if not isinstance(version, str):
+        return None
+    parts = version.split("/")
+    if len(parts) > 2 or not all(parts):
+        return None
+    return parts[0] if len(parts) == 2 else ""
+
+
+def written_document(doc: Mapping[str, Any]) -> bool:
+    """Whether apply mode writes and deletes the object of this document: a kind that cmapi writes (written_kind) in the API
+    group that cmapi writes it in. A ServiceAccount of another group is another object, which no DELETE of cmapi may name:
+    "Kubernetes uniquely identifies objects using a combination of four attributes: API group, Resource type, Namespace,
+    Name" (Kubernetes, "Object Names and IDs", https://kubernetes.io/docs/concepts/overview/working-with-objects/names/,
+    fetched 2026-12-08), and kubectl's `--prune-allowlist` is "A list of group-version-kinds (GVKs) to consider for pruning"
+    (Kubernetes, "Declarative Management of Kubernetes Objects Using Configuration Files", fetched 2026-12-08). The version is
+    not asked: "all the different versions are actually representations of the same persisted data" (Kubernetes, "The
+    Kubernetes API", fetched 2026-12-08), and a write's version is _other_version's."""
+    kind = doc.get("kind")
+    return written_kind(kind) and _api_group(doc.get("apiVersion")) == _api_group(_api_version(kind))
+
+
+def document_name(doc: Mapping[str, Any]) -> str:
+    """kind.group/name, as kubectl names an object (deployment.apps/web), the group left out for the core group and for a
+    value that is no apiVersion: so a ServiceAccount of another group is never named as the one that cmapi writes."""
+    group = _api_group(doc.get("apiVersion"))
+    meta = doc.get("metadata")
+    return f"{doc.get('kind')}{'.' + group if group else ''}/{meta.get('name') if isinstance(meta, dict) else None}"
+
+
+def _other_group(doc: Mapping[str, Any]) -> str:
+    """Why a removal of this document, of a kind that cmapi writes in another API group, is refused (scoped_removals)."""
+    what = document_name(doc)
+    what = what if len(what) <= 120 else what[:117] + "..."          # cut as _not_written cuts, so the note keeps the code
+    return (f"{what}: {KIND_NOT_WRITTEN}: cmapi deletes {doc['kind']} of apiVersion {_api_version(doc['kind'])} only, and a "
+            f"delete names no API group")
+
+
 def _other_version(doc: Mapping[str, Any], kind: str, name: Any) -> str | None:
     """Why the API server would refuse to apply this document, a kind that cmapi writes, or None. The client writes a kind to
     its path in RESOURCES whatever the document's apiVersion, and the server refuses an apply patch of another version than
@@ -181,13 +225,18 @@ def scoped_removals(namespace: str, files: Mapping[str, str | None],
                     previous: Mapping[str, str | None]) -> tuple[list[tuple[str, str | None, str]], str | None]:
     """The objects the previous folder holds and the plan does not (removed_objects), and why the first that the request may
     not delete is refused, or None: an object of a kind that cmapi does not write (_not_written, asked first: #947), or
-    outside the request's namespace (_outside)."""
+    outside the request's namespace (_outside), or a document of such a removal that names another API group than the one
+    cmapi writes its kind in (written_document). removed_objects names an object by kind, namespace and name, and the client
+    deletes the kind at its own path (RESOURCES): a removed ServiceAccount of another group would delete the core
+    ServiceAccount of that name (#1040's review)."""
     removed = removed_objects(namespace, files, previous)
     for kind, ns, name in removed:
         why = _not_written(kind, name) or _outside(namespace, kind, ns, name)
         if why:
             return removed, why
-    return removed, None
+    gone = set(removed)
+    other = next((d for d in _docs(previous) if not written_document(d) and _identity(d, namespace) in gone), None)
+    return removed, (_other_group(other) if other is not None else None)
 
 
 def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, str | None],
@@ -202,15 +251,16 @@ def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, st
 
 
 def unwritten_set_aside(files: Mapping[str, str | None]) -> dict[str, str]:
-    """The folder with each document of a kind that cmapi does not write taken out (#949). A file that holds no such document
-    keeps its text, and one left with no document is left out, as Git holds no such file once a person takes the object out.
-    The documents kept are written again with kube_yaml.dump_all, which every reader takes back as the same data."""
+    """The folder with each object that cmapi does not write (written_document) taken out (#949). A file that holds no such
+    object keeps its text, and one left with no document is left out, as Git holds no such file once a person takes the object
+    out. A file that loses one keeps each other document, an object or not, written again with kube_yaml.dump_all, which every
+    reader takes back as the same data; an empty document (a `---` alone) is no document."""
     out: dict[str, str] = {}
     for path, text in files.items():
         if text is None:
             continue
-        docs = kube_yaml.load_all(text)
-        kept = [d for d in docs if written_kind(d.get("kind"))]
+        docs = [d for d in kube_yaml.load_stream(text) if d is not None]
+        kept = [d for d in docs if not isinstance(d, dict) or written_document(d)]
         if len(kept) == len(docs):
             out[path] = text
         elif kept:
@@ -218,17 +268,57 @@ def unwritten_set_aside(files: Mapping[str, str | None]) -> dict[str, str]:
     return out
 
 
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """A JSON object whose names are unique: two YAML keys that JSON writes as one name (true and "true") are refused, as "The
+    names within an object SHOULD be unique" and receivers differ on which one counts (RFC 8259, section 4)."""
+    out = dict(pairs)
+    if len(out) != len(pairs):
+        raise ValueError("one name twice in a JSON object")
+    return out
+
+
+def _wire(text: str) -> str:
+    """The documents of a YAML stream as the deliverer sends them (KubeClient.apply: json.dumps of each), in one canonical
+    form: each key as JSON writes it, then sorted, since "An object is an unordered collection of zero or more name/value
+    pairs" (RFC 8259, section 1). Python's equality is not the API server's: True == 1 == 1.0, while JSON writes true, 1 and
+    1.0, and as keys "true", "1" and "1.0": "When a dictionary is converted into JSON, all the keys of the dictionary are
+    converted to strings" (Python, json, https://docs.python.org/3/library/json.html, fetched 2026-12-08). ValueError or
+    TypeError for a value that JSON cannot write, which no apply could send."""
+    sent = json.dumps([d for d in kube_yaml.load_stream(text) if d is not None], allow_nan=False)
+    return json.dumps(json.loads(sent, object_pairs_hook=_unique), sort_keys=True, allow_nan=False)
+
+
 def written_documents_match(main: Mapping[str, str], files: Mapping[str, str]) -> bool:
-    """Git main's folder is the plan with only documents of the kinds that cmapi does not write taken out (#949): file by
-    file, main holds the plan's documents of the kinds that cmapi writes, in their order, and no other document. The files
-    are compared as the objects that the deliverer writes, so a file that a person rewrote to take one document out matches
-    by its objects, not its text. A file that is not YAML matches nothing."""
+    """Git main's folder is the plan with only objects that cmapi does not write taken out (#949): main holds exactly the files
+    of unwritten_set_aside(plan). A file that lost no document holds the plan's text. A file that lost one holds the plan's
+    other documents, compared as what the deliverer sends (_wire), never as Python values: YAML's `true` and `1` are two keys
+    ("Two nodes must have the same tag and content to be equal", YAML 1.2.2, 3.2.1.3, https://yaml.org/spec/1.2.2/, fetched
+    2026-12-08) and two annotation names on the wire, and Python takes them as one (#1040's review). A file that is not YAML,
+    or that holds a value JSON cannot write, matches nothing."""
     try:
-        return all(kube_yaml.load_all(main.get(path))
-                   == [d for d in kube_yaml.load_all(files.get(path)) if written_kind(d.get("kind"))]
-                   for path in set(main) | set(files))
-    except yaml.YAMLError:
+        expected = unwritten_set_aside(files)
+        return main.keys() == expected.keys() and all(
+            (main[path] == text) if text == files[path] else (_wire(main[path]) == _wire(text))
+            for path, text in expected.items())
+    except (yaml.YAMLError, ValueError, TypeError, RecursionError):
         return False
+
+
+def set_aside_names(namespace: str, *folders: Mapping[str, str | None]) -> list[str]:
+    """The name of each object that unwritten_set_aside takes out of these folders, once each, in order (document_name): for
+    the note of a :retry's `applied` (#949). Its name only, never a field, so a Secret's data stays in Git. One in another
+    namespace than the request's is named with it."""
+    names: dict[str, None] = {}
+    for files in folders:
+        for path in sorted(files):
+            for doc in kube_yaml.load_all(files[path]):
+                meta = doc.get("metadata")
+                name = meta.get("name") if isinstance(meta, dict) else None
+                if written_document(doc) or not isinstance(name, str) or not name:
+                    continue
+                ns = meta.get("namespace") or namespace
+                names[document_name(doc) if ns == namespace else f"{document_name(doc)} in namespace {ns}"] = None
+    return list(names)
 
 
 def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str, Any]]:
