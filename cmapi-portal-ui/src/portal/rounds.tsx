@@ -11,6 +11,7 @@
 import { List, ListItem } from "@patternfly/react-core";
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
+import { sameDryRun } from "../api/hooks";
 import type { ChangeRequest, Outcome, Plan } from "../api/hooks";
 import { ApiProblem } from "../api/problem";
 import type { ProblemItem } from "../api/problem";
@@ -207,9 +208,11 @@ export function PlannedRound({ text, specs, initial, etag, local, writeOf, planO
     setMoved(false);
     if (problems.length) { setChecked(null); setCheckedShape(null); return; }
     const next = writeOf(values, etag);
-    // Each Check asks the server again, also for a write that was checked before (#527).
-    if (isOfForm && JSON.stringify(next) === JSON.stringify(checked)) plan.reload();
-    else { setChecked(next); setCheckedShape(shapeOf(values)); }
+    // Each Check asks the server again, also for a write that was checked before (#527). The write decides which, not the form:
+    // two forms can make one write ("4" and "4 ": writeOf trims), and Query sends nothing for a key that does not change (#1016).
+    if (checked !== null && sameDryRun(next, checked)) plan.reload();
+    else setChecked(next);
+    setCheckedShape(shapeOf(values));
   };
   const onConfirm = () => {
     if (!write || sendStale || inFlight || sent) return;

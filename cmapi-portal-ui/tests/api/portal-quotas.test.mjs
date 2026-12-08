@@ -372,6 +372,41 @@ try {
     await context.close();
   });
 
+  await check("1016-L a Check of a form whose write is the one checked before (a quantity typed with a space) asks cmapi again: offline it is held, the confirm stays off and the pass before is not shown; online again it is sent once (review of PR #1032)", async () => {
+    const { context, page, errors } = await fresh();
+    try {
+      await quotas(page, LEDGER);
+      const c = card(page, "nx-limits");
+      await c.locator("table").waitFor();
+      await c.getByRole("button", { name: "Change some limits" }).click();
+      const p = page.locator("#nx-lim-panel");
+      const cpu = page.locator("#nx-lim-cpu");
+      const checkIt = p.getByRole("button", { name: "Check (dry run)" });
+      const confirm = p.getByRole("button", { name: "Change limits", exact: true });
+      const passed = p.getByText("The check passed (dry run, 200). Nothing is written yet.");
+      const status = async () => page.locator(`#${await confirm.getAttribute("aria-describedby")}`).innerText();
+      const dryRuns = () => seen((x) => x.method === "PATCH" && x.path === nsPath(LEDGER, "limitrange") && x.query.dryRun === "true");
+      await cpu.fill("4");
+      await checkIt.click();
+      await passed.waitFor();
+      // "4 " is another form and the same write: the writer trims each quantity.
+      await cpu.fill("4 ");
+      await page.evaluate(() => window.dispatchEvent(new Event("offline")));
+      await checkIt.click();
+      await p.getByText("The browser is offline: this check waits for a connection, and is sent when the browser is online again.").waitFor();
+      assert.equal(await status(), "This check is waiting for a connection. Change limits stays off until it passes.");
+      assert.equal(await confirm.getAttribute("aria-disabled"), "true");
+      assert.equal(await passed.count(), 0, "the pass before is not this check's");
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await passed.waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the check that waited is sent once");
+      assert.deepEqual(dryRuns()[1].body, dryRuns()[0].body, "the same write");
+      assert.equal(await confirm.getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("Q-AR Apply's refusals: a 412 of the dry run reads the namespace again and plans on its new etag, the stale etag sent once; a 409 recommendation-not-open at the send says so with nothing opened", async () => {
     const { context, page, errors } = await fresh();
     expectedStatus = [409, 412];

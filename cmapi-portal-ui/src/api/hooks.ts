@@ -1,5 +1,5 @@
 // One typed hook for each endpoint that the portal reads. Server data lives in TanStack Query, not in component state.
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { createContext, useContext, useRef, useState } from "react";
 import type { Api } from "./client";
@@ -158,6 +158,15 @@ export function planOutcomeOf(query: Pick<UseQueryResult<Plan>, "fetchStatus" | 
   if (query.fetchStatus === "fetching") return { state: "sending", offline: false, reload };
   return { ...outcomeOf({ isPending: false, isIdle: false, error: query.error, data: query.data }), offline: false, reload };
 }
+
+/**
+ * Whether a Check asks the very dry run that its page observes, by Query's own identity of a key: its default queryKeyHashFn,
+ * hashKey, for which "Query Keys are hashed deterministically", whatever the order of an object's keys (TanStack Query v5, Query
+ * Keys). A Check of that dry run changes no key, and Query sends nothing for a key that does not change, so the page asks again
+ * with its outcome's `reload`. Two forms can make one write ("4" and "4 " of a trimmed quantity), so a page decides this by the
+ * write, never by its form (#1016).
+ */
+export const sameDryRun = (a: unknown, b: unknown): boolean => hashKey([a]) === hashKey([b]);
 
 /** The states in which a request is not finished: the list contract's `state=open` (GET /api/v1/requests). */
 export const OPEN_STATES: ReadonlySet<ChangeRequest["status"]> = new Set([
