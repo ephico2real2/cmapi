@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { AxeBuilder } from "@axe-core/playwright";
-import { chromium } from "playwright";
+import { chromium, errors as playwrightErrors } from "playwright";
 import { checkComboBoxLifecycle } from "../combobox.mjs";
 import { withoutProposed } from "../proposed.mjs";
 import { capacityFleet, capacityGroups, COMPANY_KEYS, expirationsFrom, KEYS_479, heldPageRows, namespaceRecord, namespacesOfMockup, policyCluster, policyFleet, policyFleetWith, policyRowsFrom, quotaCsv, quotaQueryOf, quotasFrom, quotaSuggest,
@@ -3542,7 +3542,10 @@ try {
   // there: these read the page under the dialog by its markup.
   const under = (page) => page.locator("[role=tabpanel]");
   const rowUnder = (page, id) => under(page).locator("table[aria-label=Requests] tbody tr").filter({ hasText: id });
-  const focusInDialog = (page) => page.evaluate(() => Boolean(document.activeElement?.closest("[role=dialog]")));
+  // The dialog moves the focus in after it shows: wait for the focus itself, then answer (#1010).
+  // Only the wait running out answers false; a closed page or an error in the page keeps its own error (#1011, reviewer 1).
+  const focusInDialog = (page) => page.waitForFunction(() => Boolean(document.activeElement?.closest("[role=dialog]")), null, { timeout: 5000 })
+    .then(() => true, (error) => { if (error instanceof playwrightErrors.TimeoutError) return false; throw error; });
   const statusOf = (page, text) => dialog(page).locator("[role=status] .pf-v6-c-alert").filter({ hasText: text });
   const held = (match) => {
     let release;
