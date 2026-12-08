@@ -368,7 +368,7 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), and on 2026-12-01 for `0015` (#783)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0018`. Tables: 22.
+Migration head: `0019`. Tables: 22.
 
 ### `admin_switches`
 
@@ -590,6 +590,7 @@ Migration head: `0018`. Tables: 22.
 
 | Constraint or index | Kind | Definition |
 |---|---|---|
+| `ck_cr_cluster_id` | Check | `CHECK ((((cluster_id)::text COLLATE "C") ~ '^[A-Z][A-Z0-9_]{1,62}$'::text))` |
 | `ck_cr_idempotency_caller` | Check | `CHECK (((idempotency_key IS NULL) OR (idempotency_sub IS NOT NULL)))` |
 | `ck_cr_requester_kind` | Check | `CHECK (((requester_kind)::text = ANY ((ARRAY['user'::character varying, 'service'::character varying])::text[])))` |
 | `change_requests_pkey` | Primary key | `PRIMARY KEY (request_id)` |
