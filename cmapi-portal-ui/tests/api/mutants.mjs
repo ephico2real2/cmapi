@@ -514,6 +514,8 @@ const MUTANTS = [
   ["#15 Probe is connected to nothing", "src/portal/ClustersTab.tsx", "confirm: () => probe.run(id),", "confirm: () => undefined,", "portal-clusters", "CL-P"],
   ["#15 Close does not give the focus back", "src/portal/ClustersTab.tsx", ".find((b) => b.textContent?.trim() === OPENER[where][1])", ".find(() => false)", "portal-clusters", "CL-P"],
   ["#21 the history is not asked from today", "src/api/hooks/clusters.ts", `query: { scope: "cluster", resolution: "1h", from }`, `query: { scope: "cluster", resolution: "1h" }`, "portal-clusters", "CL-C"],
+  // CL-C fixes the page's clock at 13:40 and at 00:40 UTC of one day: no wall-clock time passes both, so this one dies whenever it runs.
+  ["#1020 the stand-in's capacity routes read the wall clock, not the check's", "tests/api/standin-clusters.mjs", "const now = state.now ?? Date.now();", "const now = Date.now();", "portal-clusters", "CL-C"],
   ["#15 the namespace search stays in the browser", "src/portal/ClustersTab.tsx", "const nsQuery = { ...(q ? { q } : {}), limit: NS_LIMIT };", "const nsQuery = { limit: NS_LIMIT };", "portal-clusters", "CL-N"],
   ["#26 the scan opens requests with no check", "src/portal/ClustersTab.tsx", "const blocked = !passed || todo.length > 0;", "const blocked = todo.length > 0;", "portal-clusters", "CL-SC"],
   ["#26 a new Idempotency-Key for the same scan", "src/portal/clustersParts.tsx", "if (held.current?.write !== fingerprint) held.current =", "held.current =", "portal-clusters", "CL-SC"],
