@@ -13,24 +13,31 @@ YES=false; REALM=false; APPROVED=false
 for a in "$@"; do case "$a" in --yes) YES=true;; --delete-realm) REALM=true;; --owner-approved) APPROVED=true;; *) echo "unknown argument $a" >&2; exit 2;; esac; done
 [ "$YES" = true ] || { sed -n '2,5p' "$0"; echo "nothing done: pass --yes"; exit 2; }
 if [ "$REALM" = true ] && [ "$APPROVED" != true ]; then echo "ERROR: --delete-realm needs --owner-approved" >&2; exit 2; fi
-del() { echo "delete $*"; oc_ delete "$@" --ignore-not-found; }
-# delete_owned <kind/name> <uid|version read below> <API path>: deletes an object only as it was read with the label it carries, so
-# one replaced since is refused (409), never deleted by its name alone (kind-import/write-import.sh). Nothing when it was absent.
-delete_owned() { [ -n "$2" ] || return 0; echo "delete $1"; delete_snapshot "$3" "$2" "$1" || exit 1; }
-# A namespace's delete deletes everything in it (Kubernetes, "Deleting a namespace"). cmapi-imports holds the import of every cluster
-# cmapi reads, each its own baseline's (KIND_CMAPI_TEST's is deploy/kind-import/up.sh's): only CRC's two are this run's, and only as
-# this baseline writes them. Any other stops the rollback; each goes first through its own teardown. A read with a selector, never a
-# delete with one; the list's bodies hold tokens, so its stderr goes nowhere.
-only_crc_imports() {
-  local listed others
-  listed=$(oc_ get secrets -n cmapi-imports -l cmapi.net/secret-type -o name 2>/dev/null) ||
-    { echo "ERROR: cannot list the imports in cmapi-imports" >&2; return 1; }
-  others=$(printf '%s\n' "$listed" | grep -vxE 'secret/cmapi-(cluster|issuer)-crc' || true)
-  [ -z "$others" ] || { echo "ERROR: cmapi-imports holds imports that are not CRC's; retire each through its own teardown first (deploy/kind-import/down.sh for KIND_CMAPI_TEST):" >&2; echo "$others" >&2; return 1; }
-  import_snapshot cmapi-cluster-crc cmapi-imports CRC cluster >/dev/null && import_snapshot cmapi-issuer-crc cmapi-imports CRC token-issuer >/dev/null
+# A Secret's delete answers with the Secret, which a verbose oc logs: nothing of it is printed.
+del() {
+  echo "delete $*"
+  if [ "$1" = secret ]; then
+    oc_ delete "$@" --ignore-not-found >/dev/null 2>&1 || { echo "ERROR: delete $* failed" >&2; return 1; }
+  else
+    oc_ delete "$@" --ignore-not-found
+  fi
 }
-# shellcheck source=SCRIPTDIR/kind-import/write-import.sh
-source "$HERE/kind-import/write-import.sh"
+# shellcheck source=SCRIPTDIR/kind-import/receipts.sh
+source "$HERE/kind-import/receipts.sh"
+# What docs/13's steps 6 and 7 and the CRC import scripts created and recorded (kind-import/receipts.sh, scope crc), in the order
+# they go: each import before the identity it holds a token of, a binding before its Role, the issuer's grant before the policy
+# that narrows it. Each goes only as its receipt names it. Namespaces cmapi-imports and cmapi-system stay: deleting one deletes
+# everything in it (Kubernetes, "Deleting a namespace"), which no receipt covers; the next run's step 3 knows them by their receipts.
+RECORDED=(
+  Secret/cmapi-imports/cmapi-issuer-crc Secret/cmapi-imports/cmapi-cluster-crc
+  RoleBinding/cmapi-system/cmapi-issuer-renew Role/cmapi-system/cmapi-issuer-renew ServiceAccount/cmapi-system/cmapi-issuer
+  ClusterRole//cmapi-issuer ValidatingAdmissionPolicyBinding//cmapi-issuer-declared-only ValidatingAdmissionPolicy//cmapi-issuer-declared-only
+  RoleBinding/openshift-monitoring/cmapi-reader-metrics-api RoleBinding/openshift-monitoring/cmapi-reader-thanos-route
+  RoleBinding/openshift-monitoring/cmapi-reader-grant-check Role/openshift-monitoring/cmapi-reader-thanos-route
+  Role/openshift-monitoring/cmapi-reader-grant-check
+  RoleBinding/cmapi-system/cmapi-reader-renew Role/cmapi-system/cmapi-reader-renew ServiceAccount/cmapi-system/cmapi-reader
+  ClusterRoleBinding//cmapi-reader ClusterRole//cmapi-reader
+)
 
 # Every name below is cmapi's on CRC and on no other cluster: oc must talk to CRC (docs/13, step 2).
 server=$(oc_ whoami --show-server) || { echo "ERROR: oc is not logged in" >&2; exit 1; }
@@ -40,17 +47,8 @@ server=$(oc_ whoami --show-server) || { echo "ERROR: oc is not logged in" >&2; e
 # goes first through a cmapi delete request (docs/13, Rollback). A read with a selector, never a delete with one.
 managed=$(oc_ get namespaces -l cmapi.net/managed=true -o name)
 [ -z "$managed" ] || { echo "ERROR: namespaces delivered by cmapi are still there; delete each through a cmapi delete request first:" >&2; echo "$managed" >&2; exit 1; }
-# What steps 6 and 7 made and the rollback deletes whole, each read with the label it was made with (app.kubernetes.io/part-of: cmapi,
-# from the manifests and examples/baseline/cmapi-issuer-rbac.yaml): one at those names that another writer made stops the rollback
-# here, before any delete, and the next run's step 3 names it. The token issuer's three cluster-wide objects (#895) and the two
-# namespaces, whose content goes with them.
-part_of='{.metadata.labels.app\.kubernetes\.io/part-of}'
-issuer_role=$(owned_snapshot cmapi "$part_of" clusterrole cmapi-issuer) || exit 1
-issuer_binding=$(owned_snapshot cmapi "$part_of" validatingadmissionpolicybinding cmapi-issuer-declared-only) || exit 1
-issuer_policy=$(owned_snapshot cmapi "$part_of" validatingadmissionpolicy cmapi-issuer-declared-only) || exit 1
-imports_ns=$(owned_snapshot cmapi "$part_of" namespace cmapi-imports) || exit 1
-system_ns=$(owned_snapshot cmapi "$part_of" namespace cmapi-system) || exit 1
-only_crc_imports || exit 1
+# One of them there without its receipt stops the rollback here, before any delete, with the command to delete it by hand.
+check_all_recorded crc "${RECORDED[@]}" || exit 1
 # Check LDAP ownership and measurements before deleting workloads, storage, or a realm.
 # The actual removal below repeats the checks; this is a preflight, not a lock.
 "$HERE/../examples/cmapi-sso/ldap/apply-test-identities.sh" --check-remove-test-identities
@@ -58,10 +56,16 @@ only_crc_imports || exit 1
 if [ "$REALM" = true ]; then
   # First, while its secret exists. Only this realm's name is ever in the URL.
   CA=${CMAPI_CRC_CA:?the bundle from deploy/crc-trust.sh --mac-ca}
-  secret=$(oc_ get secret cmapi-keycloak -n cmapi -o 'jsonpath={.data.realmAdminClientSecret}' | base64 -d)
+  # The client secret and the token stay in shell memory: no trace, no export (an inherited export attribute is unset first), and
+  # the Secret's read sends nothing of a verbose client's log anywhere.
+  set +ax
+  unset secret token
+  secret=$(oc_ get secret cmapi-keycloak -n cmapi -o 'jsonpath={.data.realmAdminClientSecret}' 2>/dev/null | base64 -d) || secret=
   [ -n "$secret" ] || { echo "ERROR: no realmAdminClientSecret; the realm stays" >&2; exit 1; }
   token=$(printf 'grant_type=client_credentials&client_id=cmapi-realm-admin&client_secret=%s' "$secret" | curl -sS -m 15 --cacert "$CA" -X POST --data @- "$KC/realms/cmapi/protocol/openid-connect/token" | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])') || { echo "ERROR: cmapi-realm-admin cannot sign in; the realm stays, and no other credential is used" >&2; exit 1; }
+  unset secret
   code=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | curl -sS -m 30 --cacert "$CA" --config - -o /dev/null -w '%{http_code}' -X DELETE "$KC/admin/realms/cmapi")
+  unset token
   [ "$code" = 204 ] || { echo "ERROR: deleting realm cmapi answered $code; it stays" >&2; exit 1; }
   echo "realm cmapi deleted"
   del secret cmapi-realm-secrets -n keycloak
@@ -97,28 +101,10 @@ for o in "service cmapi-api" "service cmapi-api-pods" "service cmapi-worker" "se
   # shellcheck disable=SC2086  # "kind name"
   del $o -n cmapi
 done
-# The reader's grants for Thanos in openshift-monitoring (#310) and their check's (#724): the bindings, then the Roles.
-# cluster-monitoring-metrics-api is the monitoring operator's Role and stays.
-del rolebinding cmapi-reader-metrics-api -n openshift-monitoring
-del rolebinding cmapi-reader-thanos-route -n openshift-monitoring
-del rolebinding cmapi-reader-grant-check -n openshift-monitoring
-del role cmapi-reader-thanos-route -n openshift-monitoring
-del role cmapi-reader-grant-check -n openshift-monitoring
 del namespace cmapi-np-probe
-# Read again: an import written since the check above stops it here.
-only_crc_imports || exit 1
-delete_owned namespace/cmapi-imports "$imports_ns" /api/v1/namespaces/cmapi-imports
-delete_owned namespace/cmapi-system "$system_ns" /api/v1/namespaces/cmapi-system
-del clusterrolebinding cmapi-reader
-del clusterrole cmapi-reader
-# The token issuer's cluster-wide objects (#895, step 7): the grant, then the policy that narrows it. No namespace binds the ClusterRole
-# now: the check above stops while one that cmapi delivered is there. Its ServiceAccount, Role and RoleBinding went with cmapi-system,
-# its import with cmapi-imports.
-delete_owned clusterrole/cmapi-issuer "$issuer_role" /apis/rbac.authorization.k8s.io/v1/clusterroles/cmapi-issuer
-delete_owned validatingadmissionpolicybinding/cmapi-issuer-declared-only "$issuer_binding" \
-  /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/cmapi-issuer-declared-only
-delete_owned validatingadmissionpolicy/cmapi-issuer-declared-only "$issuer_policy" \
-  /apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/cmapi-issuer-declared-only
+# The imports, the token issuer's objects and the reader's, as recorded (RECORDED above): the reader's grants for Thanos in
+# openshift-monitoring (#310) and their check's (#724) among them; the monitoring operator's Role cluster-monitoring-metrics-api stays.
+delete_all_recorded crc "${RECORDED[@]}" || exit 1
 # The test users, the new groups and Secret cmapi-ldap-test-users, each by exact name. It fails if the rest of the directory moved.
 "$HERE/../examples/cmapi-sso/ldap/apply-test-identities.sh" --remove-test-identities
 oc_ label namespace cmapi app.kubernetes.io/part-of- >/dev/null 2>&1 || true

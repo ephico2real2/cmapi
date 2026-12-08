@@ -27,15 +27,14 @@ request_token() {
   }
 }
 name=$(printf 'cmapi-cluster-%s' "$cluster_id" | tr 'A-Z_' 'a-z-')
-# Read before the TokenRequest, as the issuer's is (deploy/crc-issuer-import.sh); a Secret of that name that this baseline did not
-# write stops it here.
-pair=$(import_snapshot "$name" "$namespace" "$cluster_id" cluster)
-version=${pair#*|}
+# Read before the TokenRequest, as the issuer's is (deploy/crc-issuer-import.sh); a Secret of that name that is not an import
+# stops it here. A first write records its uid (receipts.sh).
+version=$(import_version "$name" "$namespace" "$cluster_id" cluster)
 import_document=$(request_token | python3 "$HERE/kind-import/import-secret.py" "$cluster_id" https://kubernetes.default.svc "$ca" --namespace "$namespace" --resource-version "$version")
 
 # Take ownership of the import fields previously applied by cmapi-wave1.
 if ! builtin printf '%s\n' "$import_document" |
-  write_import crc-reader-import.sh "$version" >/dev/null 2>&1; then
+  write_import crc-reader-import.sh "$version" crc "$namespace" "$name" >/dev/null 2>&1; then
   echo "ERROR: CRC import apply failed" >&2
   exit 1
 fi

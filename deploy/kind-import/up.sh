@@ -24,13 +24,15 @@ address_held || moved
 check_hub
 check_bundle "$1"
 if cluster_exists; then
-  # The name alone is not up.sh's: deploy/kind-test.sh makes a cluster by the same name.
-  check_owned_cluster
+  # The name alone is not up.sh's: deploy/kind-test.sh makes a cluster by the same name. Its node must be the one recorded.
+  node=$(recorded_node) || exit 1
+  [ -n "$node" ] || die "kind lists cluster $NAME, but podman has no node $NODE"
   say "kind cluster $NAME exists: reused, and its token rewritten"
   kind export kubeconfig --name "$NAME" --kubeconfig "$KC" >/dev/null 2>&1 || die "kind export kubeconfig --name $NAME failed"
 else
   say "creating kind cluster $NAME from $CONFIG"
   kind create cluster --config "$CONFIG" --kubeconfig "$KC" --wait 180s
+  record_node
 fi
 check_kind_target
 check_served
@@ -47,7 +49,7 @@ say "reader applied on $NAME: cmapi-system/cmapi-reader and ClusterRole cmapi-re
 # The file every cluster gets, as it is: the ClusterRole cmapi-issuer is bound in no namespace here, only by the RoleBinding cmapi
 # renders into each namespace it manages, and the policy cmapi-issuer-declared-only holds the issuer to the ServiceAccounts Git declares.
 # One document at a time: a refused policy or binding stops it before the ClusterRole (apply-in-order.sh).
-"$HERE/apply-in-order.sh" "$ISSUER_RBAC" kubectl --kubeconfig="$KC" apply --server-side --field-manager="$FIELD_MANAGER" >/dev/null
+"$HERE/apply-in-order.sh" "$ISSUER_RBAC" "$FIELD_MANAGER" kubectl --kubeconfig="$KC" >/dev/null
 say "token issuer applied on $NAME: cmapi-system/cmapi-issuer, ClusterRole cmapi-issuer and policy cmapi-issuer-declared-only"
 "$HERE/kyverno.sh" "$1"
 
@@ -57,11 +59,9 @@ say "token issuer applied on $NAME: cmapi-system/cmapi-issuer, ClusterRole cmapi
 # worker in between changes it, and the write then fails and leaves the worker's.
 set +ax
 unset import_document issuer_document
-# A Secret of either name that this baseline did not write stops it here, before any token exists (write-import.sh).
-reader_pair=$(import_snapshot "$SECRET" "$HUB_NS" "$CLUSTER_ID" cluster) || exit 1
-issuer_pair=$(import_snapshot "$ISSUER_SECRET" "$HUB_NS" "$CLUSTER_ID" token-issuer) || exit 1
-version=${reader_pair#*|}
-issuer_version=${issuer_pair#*|}
+# A Secret of either name that is not an import stops it here, before any token exists (write-import.sh).
+version=$(import_version "$SECRET" "$HUB_NS" "$CLUSTER_ID" cluster) || exit 1
+issuer_version=$(import_version "$ISSUER_SECRET" "$HUB_NS" "$CLUSTER_ID" token-issuer) || exit 1
 import_document=$(kc create token cmapi-reader -n cmapi-system --duration="$duration" 2>/dev/null |
   python3 "$HERE/import-secret.py" "$CLUSTER_ID" "https://$ADDRESS:$PORT" "$T/ca.pem" host.crc.testing --resource-version "$version") ||
   die "reader TokenRequest or import validation failed"
@@ -70,10 +70,10 @@ issuer_document=$(kc create token cmapi-issuer -n cmapi-system --duration="$dura
   python3 "$HERE/import-secret.py" --issuer "$CLUSTER_ID" --resource-version "$issuer_version") ||
   die "issuer TokenRequest or import validation failed"
 builtin printf '%s\n' "$import_document" |
-  write_import "$FIELD_MANAGER" "$version" >/dev/null 2>&1 ||
+  write_import "$FIELD_MANAGER" "$version" kind-cmapi-test "$HUB_NS" "$SECRET" >/dev/null 2>&1 ||
   die "kind import apply failed"
 say "Secret $HUB_NS/$SECRET is current on CRC; cmapi picks it up at its next relist (up to 5 min)"
 builtin printf '%s\n' "$issuer_document" |
-  write_import "$FIELD_MANAGER" "$issuer_version" >/dev/null 2>&1 ||
+  write_import "$FIELD_MANAGER" "$issuer_version" kind-cmapi-test "$HUB_NS" "$ISSUER_SECRET" >/dev/null 2>&1 ||
   die "kind issuer import apply failed"
 say "Secret $HUB_NS/$ISSUER_SECRET is current on CRC; cmapi reads it when it issues a token"

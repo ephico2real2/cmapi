@@ -6,6 +6,8 @@
 # Executable like every script under deploy/ (#86), but run by itself it would only define names: say so and stop.
 [[ ${BASH_SOURCE[0]} != "$0" ]] || { echo "deploy/kind-import/common.sh is sourced by up.sh, down.sh and kyverno.sh; run one of those" >&2; exit 2; }
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=SCRIPTDIR/receipts.sh
+source "$HERE/receipts.sh"
 CONFIG=$HERE/kind-cmapi-test.yaml
 PF_CONF=$HERE/pf-cmapi-kind.conf
 NAME=cmapi-test
@@ -103,20 +105,43 @@ check_bundle() {
   [ -z "$changes" ] || die "policies/env/$ENVIRONMENT in $repo differs from commit $BUNDLE_COMMIT: apply a commit, not a working copy"
 }
 
-# The cluster named cmapi-test is up.sh's only if its node publishes the API server on ADDRESS:PORT, as kind-cmapi-test.yaml asks
-# (kind's podman provider: --publish=<apiServerAddress>:<apiServerPort>:6443). deploy/kind-test.sh makes one by the same name that
-# kind publishes on 127.0.0.1 at a port it picks, and only up.sh's may be reused or deleted here. podman reads the binding from the
-# node's configuration, running or stopped (libpod container_inspect.go: HostConfig.PortBindings from c.config.PortMappings), so this
-# holds after the address moved too (--stale), when the node cannot start. The node is found by kind's own name and label.
-check_owned_cluster() {
-  local node=$NAME-control-plane found
-  found=$(podman inspect --type container --format '{{index .Config.Labels "io.x-k8s.kind.cluster"}} {{json .HostConfig.PortBindings}}' "$node" 2>/dev/null) ||
-    die "cannot read kind's node $node with podman, so the kind cluster $NAME is not known to be up.sh's: nothing done"
-  python3 -c 'import json, sys
-cluster, _, bindings = sys.argv[1].partition(" ")
-sys.exit(not (cluster == sys.argv[2] and json.loads(bindings or "{}").get("6443/tcp") == [{"HostIp": sys.argv[3], "HostPort": sys.argv[4]}]))' \
-    "$found" "$NAME" "$ADDRESS" "$PORT" 2>/dev/null ||
-    die "the kind cluster $NAME does not publish its API server on $ADDRESS:$PORT: not up.sh's (deploy/kind-test.sh makes one by this name), left as it is"
+# The cluster named cmapi-test is up.sh's only when its node is the container up.sh recorded right after kind made it: kind names
+# its node <cluster>-control-plane, and deploy/kind-test.sh makes a cluster of the same name, so the name alone is no proof, nor is
+# an address anyone can copy into a config. podman's container ID is the receipt (receipts.sh, scope kind-cmapi-test); podman
+# reads a container by ID, running or stopped, so this holds after a moved address too (--stale).
+NODE=$NAME-control-plane
+node_receipt() { receipt kind-cmapi-test PodmanContainer "" "$NODE"; }
+record_node() {
+  local id
+  id=$(podman inspect --type container --format '{{.Id}}' "$NODE") || die "cannot read kind's new node $NODE with podman"
+  [[ $id =~ ^[0-9a-f]{64}$ ]] || die "podman gave no container ID for $NODE"
+  (umask 077 && mkdir -p "$(dirname "$(node_receipt)")" && printf '%s\n' "$id" >"$(node_receipt)") || die "cannot record $NODE"
+}
+# recorded_node: the recorded ID when podman has a container of that ID named $NODE; nothing when it has none. Fails when the
+# cluster of that name exists without a receipt that names its node.
+recorded_node() {
+  local id found
+  if [ -f "$(node_receipt)" ]; then
+    id=$(cat "$(node_receipt)")
+    found=$(podman inspect --type container --format '{{.Id}} {{.Name}}' "$id" 2>/dev/null) || found=
+    if [ "$found" = "$id $NODE" ]; then printf '%s' "$id"; return 0; fi
+  fi
+  cluster_exists || return 0
+  echo "ERROR: kind cluster $NAME is there, but its node is not the one up.sh recorded when it made it ($(node_receipt)): not up.sh's" >&2
+  echo "       (deploy/kind-test.sh makes one by this name). If it is up.sh's, check it and delete it yourself:" >&2
+  echo "       KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name $NAME --kubeconfig $KC" >&2
+  return 1
+}
+# delete_node <recorded ID>: removes that container and the volumes mounted in it, as kind's own delete does (podman provider,
+# DeleteNodes: "rm -f -v", then its volumes), but by the recorded ID, never by a name that another cluster could hold now.
+delete_node() {
+  local volumes
+  volumes=$(podman inspect --type container --format '{{range .Mounts}}{{if eq .Type "volume"}}{{.Name}} {{end}}{{end}}' "$1") ||
+    die "cannot read the volumes of $NODE"
+  podman rm -f -v "$1" >/dev/null || die "cannot remove $NODE"
+  # shellcheck disable=SC2086  # one name per word, as podman printed them
+  [ -z "${volumes// /}" ] || podman volume rm --force $volumes >/dev/null || die "cannot remove the volumes of $NODE: $volumes"
+  rm -f "$(node_receipt)"
 }
 
 # A name taken is a cluster; not "| grep -q" in an if: under pipefail an early match can read as none (kind-test.sh).

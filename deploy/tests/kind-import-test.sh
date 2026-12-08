@@ -38,23 +38,40 @@ cert ca "DNS:kubernetes"
 cert served "DNS:cmapi-test-control-plane,DNS:host.crc.testing,DNS:localhost,IP:10.96.0.1,IP:192.168.86.110,IP:127.0.0.1"
 cert other-ip "DNS:host.crc.testing,IP:192.168.86.111,IP:127.0.0.1"
 cert no-crc "DNS:localhost,IP:192.168.86.110,IP:127.0.0.1"
-# What must never be seen, in any form a script could print it in: each token, its base64 (an import's data holds it so), each
-# signature alone and reversed, and the old import's token that a verbose GET would log. LEAKS holds them in a file, not the environment.
+# What must never be seen, in every form this suite knows a script could print or pass it in: each token as it is, reversed, in
+# base64 and in base64url (an import's data holds it in base64), each signature alone and reversed, and the old import's token that a
+# verbose GET would log. The list fails closed: the self-test below must see each form in the output and in a child's environment.
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 OLD_TOKEN=old-import-token-never-to-be-seen
-printf '%s\n' "$TOKEN" "$ISSUER_TOKEN" "$(b64 "$TOKEN")" "$(b64 "$ISSUER_TOKEN")" stub-signature-never-to-be-seen issuer-signature-never-to-be-seen \
-  "$(printf '%s' stub-signature-never-to-be-seen | rev)" "$(printf '%s' issuer-signature-never-to-be-seen | rev)" "$OLD_TOKEN" "$(b64 "$OLD_TOKEN")" >"$W/leaks"
-# Only the base64 forms in a child's environment: the harness hands the stubs the plain tokens themselves.
-printf '%s\n' "$(b64 "$TOKEN")" "$(b64 "$ISSUER_TOKEN")" >"$W/env-leaks"
+for t in "$TOKEN" "$ISSUER_TOKEN" "$OLD_TOKEN" stub-signature-never-to-be-seen issuer-signature-never-to-be-seen; do
+  printf '%s\n' "$t" "$(printf '%s' "$t" | rev)" "$(b64 "$t")" "$(b64 "$t" | tr '+/' '-_' | tr -d '=')"
+done >"$W/leaks"
+NODE_ID=$(printf 'a%.0s' $(seq 64))
 export ARGV_LOG=$W/argv.log TOKEN ISSUER_TOKEN OLD_TOKEN STUB_CA=$W/ca.pem STUB_SERVED=$W/served.pem REAL_OPENSSL REAL_PYTHON3 REAL_KUBECTL \
-  KIND_IMPORT_KUBECONFIG=$W/kc ENV_LEAKS=$W/env-leaks
+  KIND_IMPORT_KUBECONFIG=$W/kc LEAKS=$W/leaks NODE_ID
 stub() { cat >"$W/bin/$1"; chmod +x "$W/bin/$1"; }
-# Sourced first by every stub of a client: a rendered import (its base64 token) in the environment it was given fails the call.
+# Sourced first by every stub: a token in any of those forms in the environment the stub was given fails the call, except in the
+# variables by which this harness hands the stubs their fixtures.
 # shellcheck disable=SC2016  # expanded by the stub
-printf '%s\n' 'if env | grep -qF -f "$ENV_LEAKS"; then echo "a credential in the environment of ${0##*/}" >&2; exit 9; fi' >"$W/env-check"
+printf '%s\n' 'if env | grep -vE "^(TOKEN|ISSUER_TOKEN|OLD_TOKEN|STUB_[A-Z_]*)=" | grep -qF -f "$LEAKS"; then echo "a credential in the environment of ${0##*/}" >&2; exit 9; fi' >"$W/env-check"
 export ENV_CHECK=$W/env-check
+# The receipts up.sh records (deploy/kind-import/receipts.sh), in a folder of the test's own: seed_receipts makes a new one holding
+# those given, as up.sh would have recorded them (node: the node's ID; a Secret's name: the uid it was created with).
+n_receipts=0
+seed_receipts() {
+  n_receipts=$((n_receipts + 1)); export CMAPI_RECEIPTS=$W/receipts$n_receipts; mkdir -p "$CMAPI_RECEIPTS/kind-cmapi-test"
+  local r; for r in "$@"; do
+    case $r in
+      node) printf '%s\n' "$NODE_ID" >"$CMAPI_RECEIPTS/kind-cmapi-test/PodmanContainer.-.cmapi-test-control-plane";;
+      *) printf 'uid-%s\n' "$r" >"$CMAPI_RECEIPTS/kind-cmapi-test/Secret.cmapi-imports.$r";;
+    esac
+  done
+}
+seed_receipts node
 stub kind <<'S'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 printf 'kind %s\n' "$*" >>"$ARGV_LOG"
 case "$*" in
   "get clusters") [ -n "${STUB_KIND_CLUSTERS:-}" ] && printf '%s\n' "$STUB_KIND_CLUSTERS"; [ -n "${STUB_KIND_CLUSTERS:-}" ] || echo "No kind clusters found." >&2; exit 0;;
@@ -94,6 +111,8 @@ echo "stub kubectl: unhandled $s" >&2; exit 3
 S
 stub helm <<'S'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 printf 'helm %s\n' "$*" >>"$ARGV_LOG"
 # helm's HELM_KUBE* variables override --kubeconfig and --kube-context: record any that reached it.
 env | grep -E '^HELM_KUBE' | sed 's/^/helm-env /' >>"$ARGV_LOG"
@@ -112,7 +131,8 @@ case "$*" in "get secret "*) [ -z "${STUB_VERBOSE:-}" ] || echo "I1208 request.g
 # The two import Secrets on the hub, as the API returns them. The reader's is there unless STUB_SECRET is empty; the issuer's only
 # with STUB_ISSUER_VERSION, its resourceVersion (a cluster imported before #895 has none). STUB_*_ID, _TYPE and _MANAGER: its labels
 # and its annotation, another writer's when they are not import-secret.py's. STUB_REPLACED=<name>: deleted and made again by another
-# writer right after the script first read it, so it has a new uid and version.
+# writer right after the script first read it, so it has a new uid and version. STUB_RESTORED=<name>: made again by someone else
+# before the script ran (restored from a backup, labels and all), so its uid is not the one up.sh recorded.
 object() { # <name>: the Secret as stored, in $ARGV_LOG.obj; fails when there is none
   local id type manager version
   case "$1" in
@@ -124,6 +144,7 @@ object() { # <name>: the Secret as stored, in $ARGV_LOG.obj; fails when there is
   esac
   [ ! -e "$ARGV_LOG.gone-$1" ] || return 1
   uid=uid-$1
+  [ "${STUB_RESTORED:-}" != "$1" ] || uid=$uid-restored
   if [ "${STUB_REPLACED:-}" = "$1" ] && [ -e "$ARGV_LOG.read-$1" ]; then uid=$uid-again; version=$((version + 100)); fi
   printf '{"apiVersion":"v1","kind":"Secret","type":"Opaque","metadata":{"name":"%s","namespace":"cmapi-imports","uid":"%s","resourceVersion":"%s","labels":{"cmapi.net/cluster-id":"%s","cmapi.net/secret-type":"%s","app.kubernetes.io/part-of":"cmapi"},"annotations":{"cmapi.net/managed-by":"%s"}},"data":{"token":"%s"}}\n' \
     "$1" "$uid" "$version" "$id" "$type" "$manager" "$(printf '%s' "$OLD_TOKEN" | base64)" >"$ARGV_LOG.obj"
@@ -138,7 +159,7 @@ case "$*" in
   # Each written document kept by its import, the reader's in .applied and the issuer's in .issuer, with how it was written. A
   # document's resourceVersion is checked as the API checks it: another one is a 409. STUB_ISSUER_CONFLICT: the issuer's write
   # loses to a renewal by the worker.
-  "apply --server-side --field-manager=cmapi-baseline --force-conflicts -f -"|"create --field-manager=cmapi-baseline -f -")
+  "apply --server-side --field-manager=cmapi-baseline --force-conflicts -f -"|"create --field-manager=cmapi-baseline -f - -o jsonpath={.metadata.uid}")
     doc=$(cat); case "$doc" in *'"cmapi.net/secret-type": "token-issuer"'*) f=$ARGV_LOG.issuer;; *) f=$ARGV_LOG.applied;; esac
     name=$(printf '%s' "$doc" | "$REAL_PYTHON3" -c 'import json,sys; print(json.load(sys.stdin)["metadata"]["name"])')
     sent=$(printf '%s' "$doc" | "$REAL_PYTHON3" -c 'import json,sys; print(json.load(sys.stdin)["metadata"].get("resourceVersion", ""))')
@@ -149,7 +170,9 @@ case "$*" in
     else
       [ "$1" = create ] || { echo "Error from server (NotFound)" >&2; exit 1; }
     fi
-    printf '%s\n' "$doc" >"$f"; printf 'oc-wrote %s %s\n' "${f##*.}" "$1" >>"$ARGV_LOG"; exit 0;;
+    printf '%s\n' "$doc" >"$f"; printf 'oc-wrote %s %s\n' "${f##*.}" "$1" >>"$ARGV_LOG"
+    # A create answers with the new object, of which the caller prints the uid.
+    [ "$1" != create ] || printf 'uid-%s' "$name"; exit 0;;
   # A delete by name, as down.sh made it before #895's review: no precondition, so whatever holds the name goes.
   "delete secret "*" -n cmapi-imports")
     object "$3" || { echo "Error from server (NotFound)" >&2; exit 1; }
@@ -167,25 +190,32 @@ sys.exit(want != {"uid": got["uid"], "resourceVersion": got["resourceVersion"]})
 esac
 echo "stub oc: unhandled $*" >&2; exit 3
 S
-# kind's node, as podman reads it: kind's cluster label and the API server's binding, from the node's configuration. STUB_NODE_BINDINGS:
-# another cluster's, deploy/kind-test.sh's on 127.0.0.1 for one; STUB_NO_NODE: podman cannot read it.
+# kind's node, as podman reads it. STUB_NODE_ID: the ID of the container now named cmapi-test-control-plane, another than the one up.sh
+# recorded (NODE_ID) when someone made the cluster again by hand or deploy/kind-test.sh made its own; STUB_NO_NODE: no such container.
 stub podman <<'S'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 printf 'podman %s\n' "$*" >>"$ARGV_LOG"
+live=${STUB_NODE_ID:-$NODE_ID}; [ -z "${STUB_NO_NODE:-}" ] || live=none
 case "$*" in
-  "inspect --type container --format "*" cmapi-test-control-plane")
-    [ -z "${STUB_NO_NODE:-}" ] || { echo "Error: no such container cmapi-test-control-plane" >&2; exit 125; }
-    b=${STUB_NODE_BINDINGS:-}; [ -n "$b" ] || b='{"6443/tcp":[{"HostIp":"192.168.86.110","HostPort":"16443"}]}'
-    printf '%s %s\n' "${STUB_NODE_CLUSTER:-cmapi-test}" "$b"; exit 0;;
+  "inspect --type container --format {{.Id}} cmapi-test-control-plane") [ "$live" != none ] || exit 125; echo "$live"; exit 0;;
+  "inspect --type container --format {{.Id}} {{.Name}} "*) [ "${*: -1}" = "$live" ] || exit 125; echo "$live cmapi-test-control-plane"; exit 0;;
+  "inspect --type container --format {{range .Mounts}}"*) [ "${*: -1}" = "$live" ] || exit 125; echo "kind-var-volume "; exit 0;;
+  "rm -f -v "*|"volume rm --force "*) exit 0;;
 esac
 echo "stub podman: unhandled $*" >&2; exit 3
 S
 stub ifconfig <<'S'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 printf 'lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n\tinet 127.0.0.1 netmask 0xff000000\nen8: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n\tinet %s netmask 0xffffff00 broadcast 192.168.86.255\n' "${STUB_ADDR:-192.168.86.110}"
 S
 stub openssl <<'S'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 if [ "${1:-}" = s_client ]; then printf 'openssl %s\n' "$*" >>"$ARGV_LOG"; [ -n "${STUB_NO_SERVER:-}" ] && exit 1; cat "$STUB_SERVED"; exit 0; fi
 # STUB_LIBRESSL: macOS's own /usr/bin/openssl, LibreSSL 3.3.6, whose x509 has no -ext (measured: "unknown option -ext", rc 1).
 if [ -n "${STUB_LIBRESSL:-}" ]; then for a in "$@"; do [ "$a" = -ext ] && { echo "unknown option -ext" >&2; exit 1; }; done; fi
@@ -204,13 +234,15 @@ exec "$REAL_PYTHON3" "$@"
 S
 stub curl <<'S'
 #!/usr/bin/env bash
+# shellcheck source=/dev/null
+. "$ENV_CHECK"
 printf 'curl %s\n' "$*" >>"$ARGV_LOG"
 exit "${STUB_CURL_RC:-0}"
 S
 export PATH="$W/bin:$PATH"
 run() { : >"$ARGV_LOG"; rm -f "$ARGV_LOG.applied" "$ARGV_LOG.issuer" "$ARGV_LOG".gone-* "$ARGV_LOG".read-*; "$@" >"$W/out" 2>&1; echo $?; }
-no_secret() { if grep -qF -f "$W/leaks" "$ARGV_LOG" "$W/out"; then bad "$1: a token, in some form, is on an argument list or in the output"; else ok "$1: no token, in any form, on an argument list or in the output"; fi; }
-wrote_nothing() { if grep -qE '^(oc apply|oc create|oc delete|kind create|kind delete|kubectl .*(apply|create token)|helm )' "$ARGV_LOG"; then bad "$1: it wrote first: $(grep -E '^(oc apply|oc create|oc delete|kind create|kind delete|kubectl .*(apply|create token)|helm )' "$ARGV_LOG" | head -2 | tr '\n' ' ')"; else ok "$1: and wrote nothing"; fi; }
+no_secret() { if grep -qF -f "$LEAKS" "$ARGV_LOG" "$W/out"; then bad "$1: a token, in some form, is on an argument list or in the output"; else ok "$1: no token, in any form, on an argument list or in the output"; fi; }
+wrote_nothing() { if grep -qE '^(oc apply|oc create|oc delete|kind create|kind delete|kubectl .*(apply|create token)|helm |podman (rm|volume rm) )' "$ARGV_LOG"; then bad "$1: it wrote first: $(grep -E '^(oc apply|oc create|oc delete|kind create|kind delete|kubectl .*(apply|create token)|helm |podman (rm|volume rm) )' "$ARGV_LOG" | head -2 | tr '\n' ' ')"; else ok "$1: and wrote nothing"; fi; }
 no_bundle() { if grep -qE -- '--field-manager=cmapi-policies( -f |$)' "$ARGV_LOG"; then bad "$1: the bundle was applied"; else ok "$1: and no policy applied"; fi; }
 no_import() { [ -s "$ARGV_LOG.applied" ] || [ -s "$ARGV_LOG.issuer" ] && bad "$1: an import Secret was written" || ok "$1: and no import Secret written"; }
 says() { grep -qF -- "$2" "$W/out" && ok "$1: says \"$2\"" || bad "$1: the message does not say \"$2\": $(tr '\n' ' ' <"$W/out")"; }
@@ -250,6 +282,11 @@ assert v == {"token": os.environ["ISSUER_TOKEN"]}, sorted(v)      # a token alon
 PY
 grep -qxF "oc-wrote issuer create" "$ARGV_LOG" && grep -qxF "oc-wrote applied apply" "$ARGV_LOG" \
   && ok "the new issuer import is created, the reader's applied at its version" || bad "how the imports were written: $(grep '^oc-wrote' "$ARGV_LOG" | tr '\n' ' ')"
+# What up.sh made, recorded as it made it (receipts.sh): the node's ID and the created import's uid; the reader's, written over, none.
+r=$CMAPI_RECEIPTS/kind-cmapi-test
+[ "$(cat "$r/PodmanContainer.-.cmapi-test-control-plane")" = "$NODE_ID" ] && [ "$(cat "$r/Secret.cmapi-imports.cmapi-issuer-kind-cmapi-test")" = uid-cmapi-issuer-kind-cmapi-test ] \
+  && [ ! -e "$r/Secret.cmapi-imports.cmapi-cluster-kind-cmapi-test" ] && ok "and the new node and the created import are recorded, by ID and uid" || bad "the receipts: $(ls "$r")"
+seed_receipts node
 want "an existing cluster is reused and its token rewritten" 0 "$(STUB_KIND_CLUSTERS=$'other\ncmapi-test' run "$D/up.sh" "$CCFG")"; no_secret "a rerun"
 if grep -q '^kind create' "$ARGV_LOG"; then bad "it created again"; else ok "and not created again"; fi
 [ -s "$ARGV_LOG.applied" ] && ok "and the Secret written again (the rotation)" || bad "no Secret on a rerun"
@@ -287,7 +324,7 @@ cp -R "$D" "$W/repo/deploy/ksan"; sed -i.bak 's/certSANs: \[localhost, 127.0.0.1
 want "certSANs without the address stop" 1 "$(run "$W/repo/deploy/ksan/up.sh" "$CCFG")"; wrote_nothing "certSANs"
 
 echo "up.sh, #895's review"
-other_node='{"6443/tcp":[{"HostIp":"127.0.0.1","HostPort":"52345"}]}'
+other_node=$(printf 'b%.0s' $(seq 64))
 # Finding 1: an oc at -v=9 logs each response body, and an existing import's holds its token: no read of one reaches the output.
 want "an existing issuer import read by a verbose oc" 0 "$(STUB_VERBOSE=1 STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"; no_secret "a verbose oc"
 # Finding 2: a refused policy or binding stops the issuer's baseline before the ClusterRole they narrow; kubectl apply of the whole
@@ -301,14 +338,15 @@ done
 # never written over.
 for case in STUB_ISSUER_MANAGER=someone-else STUB_ISSUER_TYPE=cluster STUB_ISSUER_SECRET_ID=OTHER; do
   want "an issuer Secret that is not up.sh's ($case) stops" 1 "$(export "${case?}"; STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"
-  says "$case" "not as this baseline writes it"; no_import "$case"
+  says "$case" "not as import-secret.py writes it"; no_import "$case"
   if grep -q 'create token' "$ARGV_LOG"; then bad "$case: a token was made first"; else ok "$case: and no token was made"; fi
 done
 want "a reader Secret that is not up.sh's stops" 1 "$(STUB_SECRET_MANAGER='' STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"; no_import "another writer's reader Secret"
 want "an issuer import replaced after it was read is not written over" 1 "$(STUB_REPLACED=cmapi-issuer-kind-cmapi-test STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"
 [ -s "$ARGV_LOG.issuer" ] && bad "the replacement was written over" || ok "and the replacement stays as it was"
-# Finding 5: deploy/kind-test.sh makes a cluster by the same name, on 127.0.0.1; up.sh reuses only its own, and exports nothing of another.
-want "a cmapi-test that kind-test.sh made is not reused" 1 "$(STUB_NODE_BINDINGS=$other_node STUB_KIND_API=https://127.0.0.1:52345 STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"
+# Finding 5: deploy/kind-test.sh makes a cluster by the same name; up.sh reuses only the one whose node it recorded, and exports
+# nothing of another. A node made again by hand from kind-cmapi-test.yaml, same name and address, has another ID.
+want "a cmapi-test that kind-test.sh made is not reused" 1 "$(STUB_NODE_ID=$other_node STUB_KIND_API=https://127.0.0.1:52345 STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"
 says "kind-test.sh's cluster" "not up.sh's"; wrote_nothing "kind-test.sh's cluster"
 if grep -q '^kind export' "$ARGV_LOG"; then bad "kind-test.sh's cluster: its kubeconfig was exported over the shared file"; else ok "kind-test.sh's cluster: and its kubeconfig is not exported"; fi
 # Finding 7: under bash -x and -a, with the documents' names exported by the caller, nothing of a token reaches the output, an argument
@@ -320,10 +358,19 @@ for guard in 'set +ax' 'unset import_document issuer_document'; do
   n=$((n + 1)); cp -R "$D" "$W/repo/deploy/kguard$n"
   grep -vxF "$guard" "$D/up.sh" >"$W/repo/deploy/kguard$n/up.sh"
   rc=$(import_document=old issuer_document=old run bash -ax "$W/repo/deploy/kguard$n/up.sh" "$CCFG")
-  if [ "$rc" != 0 ] || grep -qF -f "$W/leaks" "$ARGV_LOG" "$W/out"; then ok "without '$guard' a token is seen (rc $rc)"; else bad "without '$guard' no leak was seen: the check cannot fail"; fi
+  if [ "$rc" != 0 ] || grep -qF -f "$LEAKS" "$ARGV_LOG" "$W/out"; then ok "without '$guard' a token is seen (rc $rc)"; else bad "without '$guard' no leak was seen: the check cannot fail"; fi
 done
-printf '%s' "$(b64 "$ISSUER_TOKEN")" >"$W/out"; : >"$ARGV_LOG"
-if grep -qF -f "$W/leaks" "$ARGV_LOG" "$W/out"; then ok "and the output check sees a token in base64"; else bad "the output check misses a token in base64"; fi
+# The leak checks themselves, fail-closed: every form in the list, written into the output, is seen there, and put in a child's
+# environment under a name this harness does not use, makes the child fail; and the list holds the form an import's data carries.
+missed=0
+# shellcheck disable=SC2094  # both only read the list
+while IFS= read -r form; do
+  printf 'before %s after\n' "$form" >"$W/out"; : >"$ARGV_LOG"
+  grep -qF -f "$LEAKS" "$ARGV_LOG" "$W/out" || missed=$((missed + 1))
+  LEAKED=$form "$W/bin/oc" whoami --show-server >/dev/null 2>&1; [ $? = 9 ] || missed=$((missed + 1))
+done <"$LEAKS"
+[ "$missed" = 0 ] && grep -qxF "$(b64 "$ISSUER_TOKEN")" "$LEAKS" && ok "the leak checks see each of the $(wc -l <"$LEAKS" | tr -d ' ') forms, in the output and in a child's environment" \
+  || bad "the leak checks missed $missed forms"
 # Finding 8: the two writes commit one by one. The issuer's losing to a renewal by the worker leaves the reader's new one in place.
 want "the issuer's write refused after the reader's" 1 "$(STUB_ISSUER_CONFLICT=1 STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/up.sh" "$CCFG")"
 [ -s "$ARGV_LOG.applied" ] && [ ! -s "$ARGV_LOG.issuer" ] && ok "and the reader's is written, the issuer's not" || bad "after the issuer's refused write: $(grep '^oc-wrote' "$ARGV_LOG" | tr '\n' ' ')"
@@ -381,40 +428,58 @@ env=$(awk -F= '$1 == "ENVIRONMENT" { print $2 }' "$D/common.sh")
 [ -n "$reg" ] && [ "$reg" = "$env" ] && ok "kind's bundle is its registry environment ($env)" || bad "deploy/environments/crc.yaml has KIND_CMAPI_TEST in '$reg', common.sh applies '$env'"
 
 echo "down.sh"
+# down.sh deletes what up.sh recorded when it made it (receipts.sh): each Secret with its recorded uid as a precondition, and the node
+# by its recorded ID, with the volumes mounted in it.
+both=(cmapi-issuer-kind-cmapi-test cmapi-cluster-kind-cmapi-test)
+seed_receipts node "${both[@]}"
 want "deletes both Secrets, then the cluster" 0 "$(STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=$'other\ncmapi-test' run "$D/down.sh")"
-deletes=$(grep -E '^(oc delete|kind delete|kubectl .* delete )' "$ARGV_LOG")
-# The issuer's first: an issuer import whose cluster has no reader import fails the worker's renewal on every scan (#895). Each
-# Secret by its path, with the uid and version it was read with as preconditions (#895 review).
+deletes=$(grep -E '^(oc delete|kind delete|kubectl .* delete |podman (rm|volume rm) )' "$ARGV_LOG")
+# The issuer's first: an issuer import whose cluster has no reader import fails the worker's renewal on every scan (#895).
 [ "$deletes" = "oc delete --raw /api/v1/namespaces/cmapi-imports/secrets/cmapi-issuer-kind-cmapi-test -f -
 oc delete --raw /api/v1/namespaces/cmapi-imports/secrets/cmapi-cluster-kind-cmapi-test -f -
-kind delete cluster --name cmapi-test --kubeconfig $W/kc" ] && ok "each by name, the issuer's Secret, the reader's, then the cluster, nothing else" || bad "the deletes: $deletes"
+podman rm -f -v $NODE_ID
+podman volume rm --force kind-var-volume" ] && ok "the issuer's Secret, the reader's, then the node and its volume, each as recorded, nothing else" || bad "the deletes: $deletes"
 [ "$(grep '^oc-deleted ' "$ARGV_LOG" | tr '\n' ' ')" = "oc-deleted cmapi-issuer-kind-cmapi-test uid-cmapi-issuer-kind-cmapi-test oc-deleted cmapi-cluster-kind-cmapi-test uid-cmapi-cluster-kind-cmapi-test " ] \
-  && ok "and each delete carried the uid and version it read" || bad "what was deleted: $(grep '^oc-deleted ' "$ARGV_LOG" | tr '\n' ' ')"
+  && ok "and each delete carried its recorded uid" || bad "what was deleted: $(grep '^oc-deleted ' "$ARGV_LOG" | tr '\n' ' ')"
+[ -z "$(ls "$CMAPI_RECEIPTS/kind-cmapi-test")" ] && ok "and the receipts are spent" || bad "receipts left: $(ls "$CMAPI_RECEIPTS/kind-cmapi-test")"
+seed_receipts node "${both[@]}"
 want "a moved DHCP lease stops" 1 "$(STUB_KIND_CLUSTERS=cmapi-test STUB_ADDR=192.168.86.57 run "$D/down.sh")"; says "down, a moved lease" "--stale"; wrote_nothing "down, a moved lease"
 want "--stale deletes both after a move" 0 "$(STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test STUB_ADDR=192.168.86.57 STUB_NO_SERVER=1 run "$D/down.sh" --stale)"
-[ "$(grep -cE '^(oc delete --raw /api/v1/namespaces/cmapi-imports/secrets/cmapi-(issuer|cluster)-kind-cmapi-test -f -|kind delete cluster --name cmapi-test )' "$ARGV_LOG")" = 3 ] && ok "and deletes the two Secrets and the cluster by name" || bad "--stale: $(grep delete "$ARGV_LOG")"
+[ "$(grep -cE '^(oc delete --raw /api/v1/namespaces/cmapi-imports/secrets/cmapi-(issuer|cluster)-kind-cmapi-test -f -|podman rm -f -v '"$NODE_ID"')$' "$ARGV_LOG")" = 3 ] && ok "and deletes the two Secrets and the node as recorded" || bad "--stale: $(grep -E 'delete|podman rm' "$ARGV_LOG")"
+seed_receipts node "${both[@]}"
 want "a served certificate for another address stops" 1 "$(STUB_KIND_CLUSTERS=cmapi-test STUB_SERVED=$W/other-ip.pem run "$D/down.sh")"; wrote_nothing "down, another address"
-want "a Secret of another cluster is left" 1 "$(STUB_KIND_CLUSTERS=cmapi-test STUB_SECRET_ID=CRC run "$D/down.sh")"; wrote_nothing "another cluster's Secret"
-want "an issuer Secret of another cluster is left" 1 "$(STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test STUB_ISSUER_SECRET_ID=CRC run "$D/down.sh")"; wrote_nothing "another cluster's issuer Secret"
-want "a cluster imported before #895, with no issuer import" 0 "$(run "$D/down.sh")"
+seed_receipts node cmapi-cluster-kind-cmapi-test
+want "a cluster imported before #895, with no issuer import" 0 "$(STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"
 [ "$(grep -E '^oc delete' "$ARGV_LOG")" = "oc delete --raw /api/v1/namespaces/cmapi-imports/secrets/cmapi-cluster-kind-cmapi-test -f -" ] && ok "and only the reader's Secret goes" || bad "the deletes: $(grep -E '^oc delete' "$ARGV_LOG")"
 want "an oc that is not CRC's stops" 1 "$(STUB_SERVER=https://api.other.example:6443 run "$D/down.sh")"; wrote_nothing "down, not CRC"
+seed_receipts
 want "nothing there: nothing deleted" 0 "$(STUB_SECRET='' run "$D/down.sh")"; wrote_nothing "nothing there"
 want "an unknown argument is refused" 2 "$(run "$D/down.sh" --all)"; wrote_nothing "--all"
-echo "down.sh, #895's review"
+echo "down.sh, #895's reviews"
 # Finding 1: no read of an import reaches the output, at -v=9 too.
+seed_receipts node "${both[@]}"
 want "down.sh with a verbose oc" 0 "$(STUB_VERBOSE=1 STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"; no_secret "down.sh, a verbose oc"
-# Finding 4: a Secret that import-secret.py did not write is left, with nothing deleted; one replaced after the check is refused (409).
-for case in STUB_SECRET_MANAGER=someone-else STUB_SECRET_TYPE=token-issuer STUB_ISSUER_MANAGER= STUB_ISSUER_TYPE=cluster; do
-  want "a Secret that is not up.sh's ($case) is left" 1 "$(export "${case?}"; STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"; wrote_nothing "down, $case"
-done
-want "an issuer import replaced after the check is not deleted" 1 "$(STUB_REPLACED=cmapi-issuer-kind-cmapi-test STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"
-if grep -qE '^(oc-deleted|kind delete)' "$ARGV_LOG"; then bad "a replacement or what follows it was deleted: $(grep -E '^(oc-deleted|kind delete)' "$ARGV_LOG" | tr '\n' ' ')"; else ok "and the replacement stays, with all after it"; fi
-# Finding 5: deploy/kind-test.sh's cmapi-test (127.0.0.1) survives down.sh, --stale too, when the served certificate is not read.
-want "kind-test.sh's cmapi-test survives down.sh --stale" 1 "$(STUB_NODE_BINDINGS=$other_node STUB_KIND_CLUSTERS=cmapi-test STUB_ADDR=192.168.86.57 STUB_NO_SERVER=1 run "$D/down.sh" --stale)"
-says "down, kind-test.sh's cluster" "not up.sh's"; wrote_nothing "down --stale, kind-test.sh's cluster"
-want "a node podman cannot read stops down.sh --stale" 1 "$(STUB_NO_NODE=1 STUB_KIND_CLUSTERS=cmapi-test STUB_ADDR=192.168.86.57 STUB_NO_SERVER=1 run "$D/down.sh" --stale)"; wrote_nothing "an unread node"
-want "a node labelled for another kind cluster stops" 1 "$(STUB_NODE_CLUSTER=other STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"; wrote_nothing "another cluster's node"
+# Second review: only what up.sh recorded goes. With no receipt (made before receipts, or by someone else), with a receipt of another
+# uid (restored from a backup with the same labels), or replaced after it was read (409), a Secret stops the script with nothing
+# deleted, and the message gives the command to delete it by hand.
+seed_receipts node cmapi-cluster-kind-cmapi-test
+want "an issuer import with no receipt is left" 1 "$(STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"; wrote_nothing "no receipt"
+says "no receipt" "oc delete secret cmapi-issuer-kind-cmapi-test -n cmapi-imports"
+seed_receipts node "${both[@]}"
+want "an import restored with the same labels is left" 1 "$(STUB_RESTORED=cmapi-cluster-kind-cmapi-test STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"; wrote_nothing "a restored import"
+want "an issuer import replaced after it was read is not deleted" 1 "$(STUB_REPLACED=cmapi-issuer-kind-cmapi-test STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test run "$D/down.sh")"
+if grep -qE '^(oc-deleted|kind delete|podman rm)' "$ARGV_LOG"; then bad "a replacement or what follows it was deleted: $(grep -E '^(oc-deleted|kind delete|podman rm)' "$ARGV_LOG" | tr '\n' ' ')"; else ok "and the replacement stays, with all after it"; fi
+# The cluster: deploy/kind-test.sh's cmapi-test, or one made again by hand from kind-cmapi-test.yaml (same name, same address), has a
+# node of another ID than the one recorded, and survives down.sh, --stale included; so does a cmapi-test with no receipt at all.
+seed_receipts node "${both[@]}"
+want "kind-test.sh's cmapi-test survives down.sh --stale" 1 "$(STUB_NODE_ID=$other_node STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test STUB_ADDR=192.168.86.57 STUB_NO_SERVER=1 run "$D/down.sh" --stale)"
+says "down, kind-test.sh's cluster" "not up.sh's"; says "down, kind-test.sh's cluster" "kind delete cluster --name cmapi-test"; wrote_nothing "down --stale, kind-test.sh's cluster"
+seed_receipts "${both[@]}"
+want "a cmapi-test with no node receipt survives" 1 "$(STUB_ISSUER_VERSION=9 STUB_KIND_CLUSTERS=cmapi-test STUB_ADDR=192.168.86.57 STUB_NO_SERVER=1 run "$D/down.sh" --stale)"; wrote_nothing "no node receipt"
+seed_receipts node "${both[@]}"
+want "a recorded node that is gone, and no cluster: the Secrets go" 0 "$(STUB_NO_NODE=1 STUB_ISSUER_VERSION=9 run "$D/down.sh")"
+if grep -q '^podman rm' "$ARGV_LOG"; then bad "a node was removed that was not there"; else ok "and no node is removed"; fi
+seed_receipts node
 
 echo "the scripts, read"
 # No broad delete, ever, and every kind delete names the cluster. Both rules must be able to fail: a mutant has to be caught.
@@ -423,12 +488,20 @@ named='kind delete cluster --name "$NAME" --kubeconfig "$KC"'
 # And the one delete with a body, write-import.sh's: the DeleteOptions on stdin, its preconditions the object's uid and version.
 # shellcheck disable=SC2016  # as written in write-import.sh
 raw='oc_ delete --raw "$path" -f - >/dev/null 2>&1 ||'
-broad() { cat "$@" | grep -vE '^[[:space:]]*#' | grep -nE '(oc_|oc|kc|kubectl) delete .*( --all| -l | --selector| -f | -R)|--prune|kind delete' | grep -vF -e "$named" -e "$raw"; }
+# And the node, removed only by the ID recorded for it, with the volumes read from it (common.sh, delete_node).
+# shellcheck disable=SC2016  # as written in common.sh, not expanded
+node_rm='podman rm -f -v "$1" >/dev/null'
+# shellcheck disable=SC2016  # as written in common.sh, not expanded
+node_volumes='podman volume rm --force $volumes >/dev/null'
+# An echo is a message (recorded_node prints the command to delete a cluster by hand), not a delete.
+broad() { cat "$@" | grep -vE '^[[:space:]]*(#|echo )' | grep -nE '(oc_|oc|kc|kubectl) delete .*( --all| -l | --selector| -f | -R)|--prune|kind delete|podman (rm|volume rm) ' | grep -vF -e "$named" -e "$raw" -e "$node_rm" -e "$node_volumes"; }
 if broad "$D"/*.sh; then bad "a broad delete in a script"; else ok "no broad delete in deploy/kind-import"; fi
 printf 'kind delete clusters --all\n' >"$W/mut.sh"; if broad "$W/mut.sh" >/dev/null; then ok "and that rule can fail (kind delete clusters --all)"; else bad "the broad-delete rule caught nothing"; fi
 printf 'kind delete cluster\n' >"$W/mut.sh"; if broad "$W/mut.sh" >/dev/null; then ok "and a kind delete without --name is caught"; else bad "a kind delete without --name passed"; fi
 printf 'oc_ delete secret -n cmapi-imports -l cmapi.net/secret-type=cluster\n' >"$W/mut.sh"; if broad "$W/mut.sh" >/dev/null; then ok "and a label-selector delete is caught"; else bad "a selector delete passed"; fi
 printf 'oc_ delete --raw /api/v1/namespaces/cmapi-imports/secrets -f - >/dev/null\n' >"$W/mut.sh"; if broad "$W/mut.sh" >/dev/null; then ok "and a raw delete of another form is caught"; else bad "a raw delete of the whole collection passed"; fi
+# shellcheck disable=SC2016  # a line of a script, not expanded
+printf 'podman rm -f -v "$NODE"\n' >"$W/mut.sh"; if broad "$W/mut.sh" >/dev/null; then ok "and a node removed by its name is caught"; else bad "a podman rm by name passed"; fi
 
 # The pf rule is this lab Mac's, never cmapi's: cmapi consumes a hub-to-cluster path and manages no firewall (docs/13).
 doc=$SRC/../docs/13-crc-deployment.md

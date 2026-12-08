@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# deploy/kind-import/receipts.sh: sourced, or run as "receipts.sh check" (the end of this file). What this tooling created, recorded when it created it: one file per object,
+# holding the uid the API server gave it on create (POST). A teardown deletes an object only when it holds that object's receipt and
+# the live object still has that uid, and the delete carries the uid and resourceVersion as DeleteOptions preconditions, so the API
+# server refuses it (409) for anything else at that name. Nothing is judged from a later read of names or labels: an object made
+# or restored by someone else has another uid ("Every object created over the whole lifetime of a Kubernetes cluster has a
+# distinct UID", Kubernetes, "Object Names and IDs"). No receipt, no delete: the teardown says what is left and the command to delete it by hand after checking it.
+#
+# The receipts live outside the checkout, so every worktree of this Mac shares them: CMAPI_RECEIPTS, by default
+# $XDG_STATE_HOME/cmapi/receipts (~/.local/state/cmapi/receipts), one folder per scope (crc: docs/13's run, baseline-crc.sh and
+# the CRC import scripts; kind-cmapi-test: deploy/kind-import/up.sh). The caller supplies oc_.
+RECEIPTS=${CMAPI_RECEIPTS:-${XDG_STATE_HOME:-$HOME/.local/state}/cmapi/receipts}
+
+lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+
+# receipt <scope> <kind> <namespace or empty> <name>: the receipt's file.
+receipt() { printf '%s/%s/%s.%s.%s' "$RECEIPTS" "$1" "$2" "${3:--}" "$4"; }
+
+# record_created <scope> <kind> <namespace or empty> <name> <uid>: called with the uid of a create's answer.
+record_created() {
+  [[ $5 =~ ^[0-9A-Za-z-]+$ ]] || { echo "ERROR: no uid in the answer to the create of $2 $4" >&2; return 1; }
+  (umask 077 && mkdir -p "$RECEIPTS/$1" && printf '%s\n' "$5" >"$(receipt "$1" "$2" "$3" "$4")")
+}
+
+# api_path <kind> <namespace or empty> <name>: the path a delete with preconditions goes to. Only the kinds the tooling records.
+api_path() {
+  case "$1" in
+    Namespace) printf '/api/v1/namespaces/%s' "$3";;
+    Secret|ServiceAccount) printf '/api/v1/namespaces/%s/%ss/%s' "$2" "$(lower "$1")" "$3";;
+    Role|RoleBinding) printf '/apis/rbac.authorization.k8s.io/v1/namespaces/%s/%ss/%s' "$2" "$(lower "$1")" "$3";;
+    ClusterRole|ClusterRoleBinding) printf '/apis/rbac.authorization.k8s.io/v1/%ss/%s' "$(lower "$1")" "$3";;
+    ValidatingAdmissionPolicy) printf '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/%s' "$3";;
+    ValidatingAdmissionPolicyBinding) printf '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/%s' "$3";;
+    *) echo "ERROR: $1 is not a kind this tooling records" >&2; return 1;;
+  esac
+}
+
+# recorded_version <scope> <kind> <namespace or empty> <name>: the live resourceVersion when the object is there with the uid of
+# its receipt; nothing when it is not there. Fails, printing what to check and the command to delete it by hand, when it is there
+# without a matching receipt. The GET's stderr goes nowhere: at -v=8 and above, client-go logs response bodies, a Secret's token too.
+recorded_version() {
+  local file live kind
+  file=$(receipt "$@")
+  kind=$(lower "$2")
+  live=$(oc_ get "$kind" "$4" ${3:+-n "$3"} --ignore-not-found -o 'jsonpath={.metadata.uid}|{.metadata.resourceVersion}' 2>/dev/null) ||
+    { echo "ERROR: cannot read $kind $4${3:+ in $3}" >&2; return 1; }
+  [ -n "$live" ] || return 0
+  if [ -f "$file" ] && [ "${live%%|*}" = "$(cat "$file")" ]; then
+    printf '%s' "${live#*|}"
+    return 0
+  fi
+  echo "ERROR: $kind $4${3:+ in $3} is there, but this tooling holds no receipt of creating it ($file): left as it is." >&2
+  echo "       If it is this tooling's, check it and delete it yourself: oc delete $kind $4${3:+ -n $3}" >&2
+  return 1
+}
+
+# delete_recorded <scope> <kind> <namespace or empty> <name> <resourceVersion from recorded_version>: deletes the object as its
+# receipt and that read name it, waits until it is gone, and spends the receipt. With no version (the object was not there), it
+# only spends the receipt. The delete's answer is the deleted object, a Secret's token included, so none of it is printed.
+delete_recorded() {
+  local file path kind
+  file=$(receipt "$1" "$2" "$3" "$4")
+  if [ -n "$5" ]; then
+    path=$(api_path "$2" "$3" "$4") || return 1
+    kind=$(lower "$2")
+    echo "delete $kind $4${3:+ -n $3}"
+    printf '{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions","preconditions":{"uid":"%s","resourceVersion":"%s"}}\n' \
+      "$(cat "$file")" "$5" | oc_ delete --raw "$path" -f - >/dev/null 2>&1 ||
+      { echo "ERROR: $kind $4${3:+ in $3} changed since it was read, or its delete failed: left as it is" >&2; return 1; }
+    oc_ wait --for=delete "$kind/$4" ${3:+-n "$3"} --timeout=300s >/dev/null 2>&1 ||
+      { echo "ERROR: $kind $4${3:+ in $3} is still there after 300 s" >&2; return 1; }
+  fi
+  rm -f "$file"
+}
+
+# check_all_recorded <scope> <kind>/<namespace or empty>/<name>...: fails, naming each, when any of them is there without its receipt.
+check_all_recorded() {
+  local scope=$1 target kind namespace name failed=0
+  shift
+  for target in "$@"; do
+    IFS=/ read -r kind namespace name <<<"$target"
+    recorded_version "$scope" "$kind" "$namespace" "$name" >/dev/null || failed=1
+  done
+  [ "$failed" = 0 ]
+}
+
+# delete_all_recorded <scope> <kind>/<namespace or empty>/<name>...: every object in the order given, each only as its receipt
+# names it. All are read first, so one there without its receipt stops the teardown before any of them is deleted.
+delete_all_recorded() {
+  local scope=$1 target kind namespace name version versions=() failed=0 i=0
+  shift
+  for target in "$@"; do
+    IFS=/ read -r kind namespace name <<<"$target"
+    version=$(recorded_version "$scope" "$kind" "$namespace" "$name") || failed=1
+    versions+=("$version")
+  done
+  [ "$failed" = 0 ] || return 1
+  for target in "$@"; do
+    IFS=/ read -r kind namespace name <<<"$target"
+    delete_recorded "$scope" "$kind" "$namespace" "$name" "${versions[i]}" || return 1
+    i=$((i + 1))
+  done
+}
+
+# Run, not sourced: deploy/kind-import/receipts.sh check <scope> <kind>/<namespace or empty>/<name>..., for docs/13 step 3.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+  set -euo pipefail
+  # shellcheck disable=SC2086  # CMAPI_OC may carry --kubeconfig
+  oc_() { ${CMAPI_OC:-oc} "$@"; }
+  { [ $# -ge 3 ] && [ "$1" = check ]; } || { echo "usage: $0 check <scope> <kind>/<namespace>/<name>..." >&2; exit 2; }
+  shift
+  check_all_recorded "$@"
+fi

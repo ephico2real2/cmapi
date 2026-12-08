@@ -439,10 +439,15 @@ case "$(basename "$0")" in
       "get configmap kube-root-ca.crt"*) printf '%s' "$TEST_READER_CA" ;;
       "create token cmapi-reader -n cmapi-system --duration=168h") printf '%s\n' "$TEST_READER" ;;
       "create token cmapi-issuer -n cmapi-system --duration=168h") printf '%s\n' "$TEST_ISSUER" ;;
-      *"--field-manager=crc-issuer-import.sh"*" -f -") cat > "$STATE/issuer.json" ;;
-      # The issuer's baseline, one document at a time (deploy/kind-import/apply-in-order.sh): each document's kind, in order.
-      "apply --server-side -f -") sed -n 's/^kind: //p' >> "$STATE/issuer-baseline" ;;
-      "apply "*" -f -"|"create --field-manager=crc-reader-import.sh -f -") cat > "$STATE/import.json" ;;
+      *"--field-manager=crc-issuer-import.sh"*" -f -"*) cat > "$STATE/issuer.json"; case "$*" in *jsonpath*) printf uid-issuer;; esac ;;
+      # The issuer's baseline, one document at a time (deploy/kind-import/apply-in-order.sh): none there yet, so each is created,
+      # its kind kept in order, and the answer carries what the receipt records.
+      "get -f - --ignore-not-found -o name") cat >/dev/null ;;
+      "create --field-manager=kubectl -f - -o jsonpath="*) d=$(cat); k=$(printf '%s\n' "$d" | sed -n 's/^kind: //p')
+        printf '%s\n' "$k" >> "$STATE/issuer-baseline"
+        printf '%s|%s|%s|uid-%s' "$k" "$(printf '%s\n' "$d" | sed -n 's/.*namespace: \([a-z-]*\).*/\1/p' | head -1)" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')" "$k" ;;
+      "apply "*" -f -") cat > "$STATE/import.json" ;;
+      "create --field-manager=crc-reader-import.sh -f - -o jsonpath={.metadata.uid}") cat > "$STATE/import.json"; printf uid-reader ;;
       apply*) f="${@: -1}"; cp "$f" "$STATE/applied.$(basename "$f")" ;;
       exec*) cat "$STATE/commit" ;;
     esac ;;
@@ -485,7 +490,8 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     now = int(time.time())
     token = fixture_token(now, 3600)
     issuer_token = fixture_token(now, 3600, ISSUER_IDENTITY)
-    env.update(TEST_READER=token, TEST_ISSUER=issuer_token, TEST_READER_CA=CA, CMAPI_OC="oc", KUBECONFIG=os.devnull)
+    env.update(TEST_READER=token, TEST_ISSUER=issuer_token, TEST_READER_CA=CA, CMAPI_OC="oc", KUBECONFIG=os.devnull,
+               CMAPI_RECEIPTS=str(tmp_path / "receipts"))
     r = subprocess.run(["bash", "deploy/baseline-crc.sh", *args], cwd=repo, env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     secret = yaml.safe_load((state / "import.json").read_text())
@@ -516,7 +522,14 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert issuer["metadata"]["labels"] == {"cmapi.net/secret-type": "token-issuer", "cmapi.net/cluster-id": cluster_id,
                                             "app.kubernetes.io/part-of": "cmapi"}
     assert {k: base64.b64decode(v).decode() for k, v in issuer["data"].items()} == {"token": issuer_token}
-    assert calls.index("oc apply --server-side -f -") \
+    # Each created with its receipt, by which crc-rollback.sh alone may delete it (#895's second review).
+    receipts = sorted(f.name for f in (tmp_path / "receipts/crc").iterdir())
+    assert receipts == sorted(["ClusterRole.-.cmapi-issuer", "Role.cmapi-system.cmapi-issuer-renew", "RoleBinding.cmapi-system.cmapi-issuer-renew",
+                               "ServiceAccount.cmapi-system.cmapi-issuer", "ValidatingAdmissionPolicy.-.cmapi-issuer-declared-only",
+                               "ValidatingAdmissionPolicyBinding.-.cmapi-issuer-declared-only",
+                               f"Secret.{namespace}.cmapi-cluster-{cluster_id.lower().replace('_', '-')}",
+                               f"Secret.{namespace}.cmapi-issuer-{cluster_id.lower().replace('_', '-')}"]), receipts
+    assert calls.index("oc create --field-manager=kubectl -f - -o jsonpath=") \
         < calls.index("oc create token cmapi-reader") < calls.index("oc create token cmapi-issuer") \
         < calls.index("oc create --field-manager=crc-issuer-import.sh -f -")
     assert issuer_token not in calls + r.stdout + r.stderr
