@@ -56,8 +56,17 @@ jobs:
           CMAPI_REQUIRE_CONTAINER_ENGINE: "1"
         run: python -m pytest tests -q
 
-  service:
+  service-shard:
+    # The service tests on six runners (#1074): one pytest process took 35 to 57 minutes. Each shard runs this whole job on its
+    # own runner with its own PostgreSQL, collects the whole suite and keeps the test files that tests/service/shards.py gives
+    # it: whole files, in the order of a whole run, split longest first on the seconds in tests/service/shard-durations.json.
+    # The service job below is the required check. fail-fast is off so that one shard's failure cancels no other shard, and a
+    # run reports every failing test as the single job did. The number of shards is the length of this list alone.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -123,7 +132,50 @@ jobs:
           CMAPI_REQUIRE_OASDIFF: "1"
           CMAPI_REQUIRE_SDK: "1"
           CMAPI_SDK_PYTHON: ${{ runner.temp }}/sdk-generator/bin/python
-        run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          RECORD: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json
+        run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning -p shard_plugin --shard "$SHARD" --shard-record "$RECORD"
+      # What this shard collected, kept and ran, for the service job. overwrite: a re-run of the shard replaces its record.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  service:
+    # The required check that branch protection names (#1074). It passes only when every shard passed and the shards' records
+    # show that they collected the same suite and, between them, kept and ran each of its tests exactly once. always(), not
+    # !cancelled(): "A job that is skipped will report its status as "Success". It will not prevent a pull request from
+    # merging, even if it is a required check" (GitHub's docs), so this job must run, and fail, when a shard failed or was
+    # cancelled. A failed shard uploads no record, which fails the check a second way.
+    needs: service-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: service-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/service-shards
+      # Also when the download failed: the check then names each shard whose record is missing.
+      - name: Every shard passed, and between them they ran each test once
+        if: always()
+        env:
+          RESULT: ${{ needs.service-shard.result }}
+        run: python3 cmapi/tests/service/shards.py check "$RUNNER_TEMP/service-shards" --result "$RESULT" --durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"
+      # The measured seconds of each test file. From a run on main, this is the next tests/service/shard-durations.json.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-durations
+          path: ${{ runner.temp }}/shard-durations.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   dependency-audit:
     # #655: every Python package that the image ships (cmapi/requirements.txt, the hashed lock the Containerfile installs), that
