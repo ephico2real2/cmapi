@@ -1,0 +1,151 @@
+# promtool test rules cases for CmapiWorkerBacklog (#1065). deploy/tests/alert-rules-test.py puts each rule source beside this
+# file as rules.yaml and runs promtool on it; the format is Prometheus's "Unit Testing for Rules"
+# (https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
+#
+# Every worker pod sets cmapi_jobs_pending{kind} from one count of the whole jobs table (cmapi/src/cmapi/worker.py,
+# Worker.gauges), so N pods export the same backlog N times. The series carry the labels a ServiceMonitor gives each pod.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: two workers report the same 60 merge jobs, so 60 are pending and nothing fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '60x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '60x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+
+  - name: two workers report the same 120 merge jobs; it fires after 15 minutes, once and with no pod's labels
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '120x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '120x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+
+  - name: the kinds add up; 60 merge and 50 sync jobs are 110 pending, reported by both workers
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '60x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="watch_sync"}'
+        values: '50x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '60x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="watch_sync"}'
+        values: '50x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+
+  - name: the kinds add up below the threshold; 40 merge and 40 sync jobs are 80 pending, reported by both workers
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '40x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="watch_sync"}'
+        values: '40x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '40x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="watch_sync"}'
+        values: '40x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+
+  # A pod refreshes its gauges only between jobs (worker.py, Worker.loop), so a pod in a long job exports an older read of the
+  # table. Here pod a read 80 merge and 10 sync jobs, and pod b, later, 10 merge and 80 sync: 90 pending in each read. The
+  # highest count of each kind, added up, would be 160, from two moments that never held more than 90.
+  - name: two reads of different ages are not mixed; each read holds 90 jobs, so nothing fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '80x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="watch_sync"}'
+        values: '10x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '10x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="watch_sync"}'
+        values: '80x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+
+  - name: one worker; 100 pending does not fire, 101 for 15 minutes does
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '100x20 101x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+      - eval_time: 36m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+
+  # A rollout replaces both pods, one at a time: c starts at 7m and a stops at 8m, d starts at 13m and b stops at 14m. No pod
+  # reports for 15 minutes, but some pod reports the same backlog at every evaluation, so the alert counts from 0m and fires
+  # at 15m. An alert held per pod would start its 15 minutes again with each new pod.
+  - name: a rollout that replaces every worker during the backlog does not restart the alert's 15 minutes
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '120x8 stale'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '120x14 stale'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-c", instance="10.0.0.3:9090", kind="merge"}'
+        values: '_x7 120x13'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-d", instance="10.0.0.4:9090", kind="merge"}'
+        values: '_x13 120x7'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+      - eval_time: 16m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+
+  # The pods' reads differ (worker.py, Worker.loop: a pod in a long job exports an older read). The rule takes the highest
+  # pod total, so the newer read of 120 fires; the lowest (60) or the average (90) would not.
+  - name: two reads that differ, 120 and 60; the highest pod total is read, so it fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '120x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '60x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
