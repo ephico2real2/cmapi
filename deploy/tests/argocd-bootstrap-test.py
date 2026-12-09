@@ -513,6 +513,20 @@ def credential(tmp: Path) -> None:
           f"a failed create: the reason shown, not kubectl's words ({said.strip().splitlines()[-1][:160] if said.strip() else ''!r})")
 
     live_uid = "66666666-6666-4666-8666-666666666666"
+    # A reason kubectl's stderr chooses is not a reason (Codex's final pass): only one of the API server's own is shown.
+    for case, answers, receipted in (
+            ("create", {("get", "configmap", name): known(reviewed),
+                        ("create",): ("Error from server (SYNTHETIC_PRIVATE_MARKER): refused", 1)}, False),
+            ("update", {("get", "configmap", name): known(reviewed), ("get", "secret", "cmapi-cluster-configs-repo"): (live_uid, 0),
+                        ("apply",): ("Error from server (SYNTHETIC_PRIVATE_MARKER): refused", 1)}, True)):
+        fake = Fake(answers)
+        fake.scope = f"cred-marker-{case}"
+        if receipted:
+            boot.Receipts(fake.scope).record(("", "Secret", "cmapi-argocd", "cmapi-cluster-configs-repo"), live_uid)
+        rc, said = run_main(fake)
+        check(rc == 1 and "SYNTHETIC_PRIVATE_MARKER" not in said and "kubectl exit 1" in said,
+              f"a failed {case} whose stderr names its own reason: neither output stream shows it "
+              f"({said.strip().splitlines()[-1][:110] if said.strip() else ''!r})")
     fake = Fake({("get", "configmap", name): known(reviewed),
                  ("get", "secret", "cmapi-cluster-configs-repo"): (live_uid, 0),
                  ("get", "Secret", "cmapi-cluster-configs-repo"): (json.dumps({"metadata": {"uid": live_uid}}), 0)})

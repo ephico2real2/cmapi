@@ -371,6 +371,12 @@ ARGO_APP_FINALIZERS = ("resources-finalizer.argocd.argoproj.io", "pre-delete-fin
                        "post-delete-finalizer.argocd.argoproj.io")
 # The label of Argo CD's repository and cluster credentials ("Repository details are stored in secrets", declarative-setup.md).
 SECRET_TYPE = "argocd.argoproj.io/secret-type"
+# The reasons the API server gives a failed request (k8s.io/apimachinery, metav1.StatusReason), which kubectl prints as
+# "Error from server (<reason>): ...". A failed Secret write shows one of these and nothing else of kubectl's stderr: the rest can
+# quote the request, and a reason read from that text with a pattern would be the text's to choose.
+STATUS_REASONS = ("AlreadyExists", "BadRequest", "Conflict", "Expired", "Forbidden", "Gone", "InternalError", "Invalid",
+                  "MethodNotAllowed", "NotAcceptable", "NotFound", "RequestEntityTooLarge", "ServerTimeout",
+                  "ServiceUnavailable", "Timeout", "TooManyRequests", "Unauthorized", "UnsupportedMediaType")
 
 
 def argo_items(c: Cluster, resource: str) -> list[dict]:
@@ -647,9 +653,10 @@ def repo_credential(c: Cluster, a: argparse.Namespace) -> None:
         """kubectl with the Secret on stdin. On a failure its words are not shown: they can quote what was sent."""
         out = c.run(*args, "-f", "-", stdin=json.dumps(secret), check=False)
         if out.returncode != 0:
-            reason = re.search(r"Error from server \((\w+)\)", out.stderr)
-            raise Stop(f"{args[0]} of Secret {REPO_SECRET} failed ({reason.group(1) if reason else f'kubectl exit {out.returncode}'}); "
-                       "kubectl's message is not shown, since it can quote the request")
+            reason = next((name for line in out.stderr.splitlines() for name in STATUS_REASONS
+                           if line.startswith(f"Error from server ({name}):")), f"kubectl exit {out.returncode}")
+            raise Stop(f"{args[0]} of Secret {REPO_SECRET} failed ({reason}); kubectl's message is not shown, since it can quote "
+                       "the request")
         return out.stdout.strip()
     # The uid alone, never the Secret's data: what is there is read without its key.
     uid = c.run("get", "secret", REPO_SECRET, "-n", NAMESPACE, "--ignore-not-found", "-o", "jsonpath={.metadata.uid}").stdout.strip()
