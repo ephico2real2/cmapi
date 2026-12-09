@@ -32,6 +32,8 @@ MUTANTS = {
     "the highest count of each kind, added up: reads of different ages mixed": f"sum(max by (kind) ({GAUGE})) > 100",
     "one alert for each pod, whose 15 minutes start again with each new pod": f"sum without (kind) ({GAUGE}) > 100",
     "100 pending is not more than 100": f"max(sum without (kind) ({GAUGE})) >= 100",
+    "the lowest pod total, not the highest": f"min(sum without (kind) ({GAUGE})) > 100",
+    "the average pod total, not the highest": f"avg(sum without (kind) ({GAUGE})) > 100",
 }
 promtool = sys.argv[1] if len(sys.argv) > 1 else "promtool"
 fails: list[str] = []

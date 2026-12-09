@@ -133,3 +133,19 @@ tests:
         exp_alerts:
           - exp_labels: {severity: warning}
             exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+
+  # The pods' reads differ (worker.py, Worker.loop: a pod in a long job exports an older read). The rule takes the highest
+  # pod total, so the newer read of 120 fires; the lowest (60) or the average (90) would not.
+  - name: two reads that differ, 120 and 60; the highest pod total is read, so it fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '120x20'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", kind="merge"}'
+        values: '60x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
