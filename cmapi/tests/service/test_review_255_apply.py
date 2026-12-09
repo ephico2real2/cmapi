@@ -15,6 +15,7 @@ from cmapi.core.metadata import MetadataKeys
 from cmapi.core.render.manifests import ManifestRenderer, NamespaceSpec, objects_of
 from cmapi.core.sync import ApplyDelivery, confirmed_by_read
 from cmapi.core.tiers import TierCatalog
+from conftest import FakeWrites
 
 ROOT = Path(__file__).resolve().parents[3]
 EXAMPLES = ROOT / "examples"
@@ -55,7 +56,7 @@ def old_layout(files: dict[str, str | None]) -> dict[str, str]:
     return out
 
 
-class MemoryClient:
+class MemoryClient(FakeWrites):
     def __init__(self):
         self.objects: dict = {}
         self.deleted: list = []
@@ -82,10 +83,11 @@ def test_a_file_rename_does_not_prune_the_reapplied_quota():
     d.apply_folder(previous, "abc-rnd")
     # Run watch_sync's own apply-and-prune block, with the real renderer and ApplyDelivery; no job, session or database.
     source = WATCH_SYNC.read_text()
-    start = source.index("            n = d.apply_folder(writes, row.namespace)")
+    start = source.index("            prepared = d.prepare(row.namespace, writes, files, previous)")
     end = source.index('            repo.event(row, "applied"', start)
     exec(textwrap.dedent(source[start:end]), {"d": d, "files": files, "writes": files, "previous": previous,
-                                             "row": SimpleNamespace(namespace="abc-rnd")})
+                                             "row": SimpleNamespace(namespace="abc-rnd"),
+                                             "jobs": SimpleNamespace(fence=lambda: None)})
     assert ("ResourceQuota", "abc-rnd", "abc-rnd-quota") in client.objects
     assert ("LimitRange", "abc-rnd", "abc-rnd-limits") in client.deleted
     assert confirmed_by_read(lambda k, ns, n: client.objects.get((k, ns, n)), "abc-rnd", files)[0]

@@ -13,11 +13,14 @@ import re
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+from unittest.mock import Mock
 
+import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -349,7 +352,43 @@ class FakeGit(HostGitProvider):
         self._sha(branch)
 
 
-class FakeKube(KubeClient):
+class FakeWrites:
+    """A fake deliverer's prepared writes. The client builds each write before the first is sent (KubeClient.prepare_apply,
+    #1048's review); a fake has nothing to build, so its prepared write is its own `apply` or `delete`, called when
+    ApplyDelivery sends it."""
+
+    def prepare_apply(self, doc):
+        return partial(self.apply, doc)
+
+    def prepare_delete(self, kind, namespace, name):
+        return partial(self.delete, kind, namespace, name)
+
+
+def deliverer_mock() -> Mock:
+    """A Mock deliverer whose prepared writes call its `apply` and `delete` when they are sent, so that a test reads what was
+    written from those, as before ApplyDelivery built every request first (KubeClient.prepare_apply, #1048's review)."""
+    client = Mock()
+    client.prepare_apply.side_effect = lambda doc: partial(client.apply, doc)
+    client.prepare_delete.side_effect = lambda kind, namespace, name: partial(client.delete, kind, namespace, name)
+    return client
+
+
+def sent_paths(monkeypatch, write) -> list[str]:
+    """The raw path of each request that `write(client)` sends with a real KubeClient, over a transport that answers 200: what
+    the API server receives, as httpx encodes it, the query left out."""
+    paths: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.raw_path.decode().split("?")[0])
+        return httpx.Response(200, json={"kind": "Status"})
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(answer)))
+    with closing(KubeClient("CRC", "https://cluster.invalid", "test")) as client:
+        write(client)
+    return paths
+
+
+class FakeKube(FakeWrites, KubeClient):
     """One cluster in memory: namespaces, quotas and limit ranges, applied by the deliverer.
 
     #302: `served_groups` is what API discovery serves (empty: Kyverno is not installed, as on CRC), `forbidden_kinds` the

@@ -12,13 +12,13 @@ change drops from the folder was deleted. Now each write and each removal of a p
 """
 from __future__ import annotations
 
-from unittest.mock import Mock
 
 import pytest
 import yaml
 
 from cmapi.core.clients.kube import RESOURCES
 from cmapi.core.sync import ApplyDelivery
+from conftest import deliverer_mock
 from test_deliverer_grants_only_what_the_worker_calls import granted_verbs
 from test_flow import NS, OLA, auth, run_jobs
 from test_review_d_delivery import run_until_merged, status
@@ -43,7 +43,7 @@ def notes(view):
 
 @pytest.mark.parametrize("doc", READ_ONLY, ids=lambda d: d["kind"])
 def test_a_kind_cmapi_only_reads_refuses_the_whole_apply_before_the_first_write(doc):
-    client = Mock()
+    client = deliverer_mock()
     files = {"namespace.yaml": yaml.safe_dump(NS_DOC), "extra.yaml": yaml.safe_dump(doc)}
     with pytest.raises(ValueError, match=f"nothing applied: {doc['kind']}/{doc['metadata']['name']}: kind-not-written"):
         ApplyDelivery(client).apply_folder(files, "payments-dev")
@@ -51,7 +51,7 @@ def test_a_kind_cmapi_only_reads_refuses_the_whole_apply_before_the_first_write(
 
 
 def test_a_folder_with_a_pod_a_pvc_and_a_policy_report_writes_nothing():
-    client = Mock()
+    client = deliverer_mock()
     files = {"namespace.yaml": yaml.safe_dump(NS_DOC), "workloads.yaml": yaml.safe_dump_all(READ_ONLY)}
     with pytest.raises(ValueError, match="nothing applied: Pod/web: kind-not-written"):
         ApplyDelivery(client).apply_folder(files, "payments-dev")
@@ -60,7 +60,7 @@ def test_a_folder_with_a_pod_a_pvc_and_a_policy_report_writes_nothing():
 
 @pytest.mark.parametrize("doc", READ_ONLY, ids=lambda d: d["kind"])
 def test_a_removal_of_a_kind_cmapi_only_reads_is_refused_before_the_first_delete(doc):
-    client = Mock()
+    client = deliverer_mock()
     previous = {"extra.yaml": yaml.safe_dump(doc)}
     with pytest.raises(ValueError, match=f"nothing pruned: {doc['kind']}/{doc['metadata']['name']}: kind-not-written"):
         ApplyDelivery(client).prune_objects("payments-dev", {}, previous)

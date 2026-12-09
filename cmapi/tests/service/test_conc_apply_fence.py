@@ -49,7 +49,7 @@ def test_apply_fences_before_it_marks_apply_started(monkeypatch):
         return True
 
     monkeypatch.setattr(watch, "_deliverer", lambda ctx, cluster_id: Cluster())
-    monkeypatch.setattr(apply_mod, "check_plan", lambda *a, **k: None)
+    monkeypatch.setattr(apply_mod.ApplyDelivery, "prepare", lambda self, *a, **k: None)     # check_plan and the requests
     monkeypatch.setattr(apply_mod, "apply_started", lambda repo, row: None)
     monkeypatch.setattr(apply_mod, "mark_apply_started", mark)
     row = SimpleNamespace(request_id="req-20261204-0001", cluster_id="CRC", namespace="payments-dev", plugin="namespaces",
