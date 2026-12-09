@@ -1,0 +1,44 @@
+the target guards:
+  ok   crc: another server stops the run (argocd-bootstrap: STOP: oc talks to 'https://api.other.example:6443', not CRC (https://api.crc.testing:6443): nothing do)
+  ok   crc: nothing is called after the server check (['oc whoami --show-server'])
+  ok   kind: a node that is not kind's stops the run (argocd-bootstrap: STOP: the context's nodes are not all kind's (providerIDs ['aws:///us-east-1a/i-0abc']): nothing done)
+  ok   kind: nothing is called after the node check (['kubectl --kubeconfig /dev/null --context kind-cmapi-test get nodes -o json'])
+receipts:
+  ok   a recorded uid reads back
+  ok   an answer with no uid is refused
+  ok   an object without its receipt is named (['ConfigMap/argocd-cm in cmapi-argocd (uid 22222222-2222-4222-8222-222222222222, receipt none)'])
+  ok   the survey writes nothing
+  ok   a served kind's 'no resource type' is not read as absent
+  ok   with no CRD for it, the kind's objects are absent
+rollback:
+  ok   an object of another uid is left and named
+argocd-bootstrap: deleted Namespace/cmapi-argocd
+  ok   ours is deleted by its URL ([(('delete', '--raw', '/api/v1/namespaces/cmapi-argocd', '-f', '-'), '{"apiVersion": "meta.k8s.io/v1", "kind": "DeleteOptions", "preconditions": {"uid": "11111111-1111-4111-8111-111111111111", "resourceVersion": "42"}}')])
+  ok   with the uid and the live version as preconditions ({'apiVersion': 'meta.k8s.io/v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': '11111111-1111-4111-8111-111111111111', 'resourceVersion': '42'}})
+  ok   a rollback with an Application left stops
+  ok   and deletes nothing
+  ok   --orphan-applications on a namespace with no receipt: stops, writes nothing ([]; 'these are there and this install did not create them; a rollback would delete th')
+  ok   an Application no ApplicationSet of this install owns: stops before the first write ([])
+argocd-bootstrap: deleted ApplicationSet cluster-configs-crc with its Applications orphaned
+argocd-bootstrap: deleted Application cluster-configs-crc-abc-rnd without Argo CD's finalizers: what it delivered stays (kept another controller's: example.com/keep)
+argocd-bootstrap: deleted ApplicationSet.argoproj.io/cluster-configs-crc in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-cm in cmapi-argocd
+argocd-bootstrap: deleted Namespace/cmapi-argocd
+argocd-bootstrap: rollback done
+  ok   this install's ApplicationSet goes, its Applications orphaned, by its uid ({'apiVersion': 'meta.k8s.io/v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': '11111111-1111-4111-8111-000000000003'}, 'propagationPolicy': 'Orphan'})
+  ok   the Application loses Argo CD's finalizers only, under a test of its uid and finalizers ([{'op': 'test', 'path': '/metadata/uid', 'value': '11111111-1111-4111-8111-000000000004'}, {'op': 'test', 'path': '/metadata/finalizers', 'value': ['resources-finalizer.argocd.argoproj.io', 'post-delete-finalizer.argocd.argoproj.io/cleanup', 'example.com/keep']}, {'op': 'replace', 'path': '/metadata/finalizers', 'value': ['example.com/keep']}])
+  ok   its uid is receipted before the first write, so a run stopped part-way can be run again
+  ok   an object of the files with another uid: stops before the first write, so the namespace never takes it ([])
+  ok   another party's AppProject in the namespace: stops before the first write ([])
+  ok   an Argo CD credential this tooling did not create: stops before the first write ([])
+  ok   a delete in the namespace that failed: the namespace stays and the rollback fails ('rollback incomplete; left as they are:\n  ConfigMap/argocd-cm in cmapi-argocd: changed since it was r')
+argocd-bootstrap: deleted ConfigMap/argocd-cm in cmapi-argocd
+argocd-bootstrap: deleted Namespace/cmapi-argocd
+argocd-bootstrap: rollback done
+  ok   this install's own objects: each deleted, the namespace last, and the rollback done (['/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm', '/api/v1/namespaces/cmapi-argocd']; '')
+  FAIL a known-hosts file with one more github.com key than the reviewed one: refused, no Secret written ([('create', '-f', '-', '-o', 'jsonpath={.metadata.uid}')])
+  FAIL a failed create: the reason shown, not kubectl's words ('argocd-bootstrap: STOP: create -f - -o: Error from server (Invalid): Secret "cmapi-cluster-configs-repo" is invalid: data: "c2VjcmV0LWJ5dGVzLW9mLXRoZS1kZXBsb3kt')
+  FAIL an update of this tooling's Secret names the uid it checked ([None])
+  ok   and neither the output nor any argument holds the key
+3 failure(s)
+rc=1

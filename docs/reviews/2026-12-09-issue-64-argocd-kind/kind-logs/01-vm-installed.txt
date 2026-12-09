@@ -1,0 +1,8 @@
+2026-12-09T08:47:18Z
+podman machine, Argo CD installed (proof running):
+               total        used        free      shared  buff/cache   available
+Mem:            4904        2571         617         164        2170        2333
+Swap:              0           0           0
+cmapi-test-pg 6.71% 11.12MB / 5.143GB
+cmapi-test-control-plane 90.86% 1.588GB / 5.143GB
+mac load: { 7.48 8.35 8.90 }

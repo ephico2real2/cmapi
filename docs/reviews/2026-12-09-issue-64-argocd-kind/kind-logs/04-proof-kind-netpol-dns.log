@@ -1,0 +1,26 @@
+argocd-bootstrap: target kind: cmapi-test-control-plane
+argocd-bootstrap: top (before the proof, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 1847m of 4, memory working set 1866Mi of 4905Mi
+argocd-bootstrap:   pod argocd-application-controller-0: cpu 8m, memory working set 20.5Mi
+argocd-bootstrap:   pod argocd-applicationset-controller-b746b764f-5nq5h: cpu 5m, memory working set 19.5Mi
+argocd-bootstrap:   pod argocd-redis-6cd5675688-c5fhk: cpu 17m, memory working set 4.4Mi
+argocd-bootstrap:   pod argocd-repo-server-5444896658-46k8p: cpu 24m, memory working set 18.5Mi
+argocd-bootstrap: requests on the node (before the proof): cpu 1230m (30%), memory 802Mi (16%)
+[    27s] proof: the fixture's port-forward answers: after 1 s
+[    27s] proof: fixture: git://cmapi-git.cmapi-argocd-proof.svc.cluster.local/cluster-configs.git on main at ac1aec28
+[    28s] proof: AppProject cmapi-namespaces and ApplicationSet cluster-configs-kind: CRC's files, repository and cluster id swapped
+[    28s] proof: plan: 5 file(s) for abc-argoproof-rnd from cmapi's renderer: ['limitrange-abc-argoproof-rnd-limits-cpu.yaml', 'limitrange-abc-argoproof-rnd-limits-memory.yaml', 'namespace.yaml', 'resourcequota-abc-argoproof-rnd-quota.yaml', 'token-issuer-rolebinding.yaml']
+[    29s] proof: merged 7e7df6e1: clusters/KIND/namespaces/abc-argoproof-rnd/
+[    99s] proof: the proof's own objects deleted: ['cluster-configs-kind', 'cmapi-namespaces', 'cmapi-argocd-proof']
+Traceback (most recent call last):
+  File "/Users/olasumbo/gitRepos/workbench/cmapi/wt-64-argo/deploy/argocd-proof.py", line 653, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "/Users/olasumbo/gitRepos/workbench/cmapi/wt-64-argo/deploy/argocd-proof.py", line 631, in main
+    (run_crc if a.target == "crc" else run_kind)(c, a)
+  File "/Users/olasumbo/gitRepos/workbench/cmapi/wt-64-argo/deploy/argocd-proof.py", line 344, in run_kind
+    proof_create(c, a, cfg, cid, ns, app_name, files, repo)
+  File "/Users/olasumbo/gitRepos/workbench/cmapi/wt-64-argo/deploy/argocd-proof.py", line 368, in proof_create
+    wait(f"the ApplicationSet generated {app_name}", lambda: application(c, app_name), 420)
+  File "/Users/olasumbo/gitRepos/workbench/cmapi/wt-64-argo/deploy/argocd-proof.py", line 86, in wait
+    time.sleep(every)
+KeyboardInterrupt

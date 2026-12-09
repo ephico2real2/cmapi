@@ -1,0 +1,70 @@
+# 2026-12-09T10:52:24Z probe objects, created by the cluster's admin (this script), under the names of CRC's environment files
+appproject.argoproj.io/cmapi-namespaces created
+applicationset.argoproj.io/cluster-configs-crc created
+  generated: cluster-configs-crc-r2-probe, finalizers ["resources-finalizer.argocd.argoproj.io"], owner ApplicationSet/cluster-configs-crc controller=true
+# 1. rollback --orphan-applications with no receipt for the ApplicationSet and AppProject: must stop, nothing done
+argocd-bootstrap: target kind: cmapi-test-control-plane
+argocd-bootstrap: STOP: these are there and this install did not create them; a rollback would delete them, or the namespace would take them with it. Nothing done:
+  AppProject.argoproj.io/cmapi-namespaces in cmapi-argocd (uid a06b81b3-2312-4fc6-b426-9d3dd4234c6a, receipt none)
+  ApplicationSet.argoproj.io/cluster-configs-crc in cmapi-argocd (uid 688713c5-5f65-4c99-9277-013709c0bfbd, receipt none)
+rc=1
+  state: applicationset.argoproj.io/cluster-configs-crc application.argoproj.io/cluster-configs-crc-r2-probe appproject.argoproj.io/cmapi-namespaces 
+# 2. the approval's write by uid, on a real Application: a merge patch carrying another uid
+The Application "cluster-configs-crc-r2-probe" is invalid: metadata.uid: Invalid value: "11111111-1111-4111-8111-111111111111": field is immutable
+# 3. receipts for the two, as install --environment crc writes them, then rollback --orphan-applications
+  receipt: AppProject/cmapi-namespaces a06b81b3-2312-4fc6-b426-9d3dd4234c6a
+  receipt: ApplicationSet/cluster-configs-crc 688713c5-5f65-4c99-9277-013709c0bfbd
+argocd-bootstrap: target kind: cmapi-test-control-plane
+argocd-bootstrap: deleted ApplicationSet cluster-configs-crc with its Applications orphaned
+argocd-bootstrap: deleted Application cluster-configs-crc-r2-probe without Argo CD's finalizers: what it delivered stays
+argocd-bootstrap: deleted Secret/cmapi-cluster-configs-repo in cmapi-argocd
+argocd-bootstrap: deleted AppProject.argoproj.io/cmapi-namespaces in cmapi-argocd
+argocd-bootstrap: deleted StatefulSet.apps/argocd-application-controller in cmapi-argocd
+argocd-bootstrap: deleted Deployment.apps/argocd-repo-server in cmapi-argocd
+argocd-bootstrap: deleted Deployment.apps/argocd-redis in cmapi-argocd
+argocd-bootstrap: deleted Deployment.apps/argocd-applicationset-controller in cmapi-argocd
+argocd-bootstrap: deleted Service/argocd-repo-server in cmapi-argocd
+argocd-bootstrap: deleted Service/argocd-redis in cmapi-argocd
+argocd-bootstrap: deleted Service/argocd-metrics in cmapi-argocd
+argocd-bootstrap: deleted Service/argocd-applicationset-controller in cmapi-argocd
+argocd-bootstrap: deleted Secret/argocd-secret in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-tls-certs-cm in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-ssh-known-hosts-cm in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-rbac-cm in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-gpg-keys-cm in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-cmd-params-cm in cmapi-argocd
+argocd-bootstrap: deleted ConfigMap/argocd-cm in cmapi-argocd
+argocd-bootstrap: deleted RoleBinding.rbac.authorization.k8s.io/argocd-redis in cmapi-argocd
+argocd-bootstrap: deleted RoleBinding.rbac.authorization.k8s.io/argocd-applicationset-controller in cmapi-argocd
+argocd-bootstrap: deleted RoleBinding.rbac.authorization.k8s.io/argocd-application-controller in cmapi-argocd
+argocd-bootstrap: deleted Role.rbac.authorization.k8s.io/argocd-redis in cmapi-argocd
+argocd-bootstrap: deleted Role.rbac.authorization.k8s.io/argocd-applicationset-controller in cmapi-argocd
+argocd-bootstrap: deleted Role.rbac.authorization.k8s.io/argocd-application-controller in cmapi-argocd
+argocd-bootstrap: deleted ServiceAccount/argocd-repo-server in cmapi-argocd
+argocd-bootstrap: deleted ServiceAccount/argocd-redis in cmapi-argocd
+argocd-bootstrap: deleted ServiceAccount/argocd-applicationset-controller in cmapi-argocd
+argocd-bootstrap: deleted ServiceAccount/argocd-application-controller in cmapi-argocd
+argocd-bootstrap: deleted RoleBinding.rbac.authorization.k8s.io/cmapi-reader-applications in cmapi-argocd
+argocd-bootstrap: deleted Role.rbac.authorization.k8s.io/cmapi-reader-applications in cmapi-argocd
+argocd-bootstrap: deleted ClusterRoleBinding.rbac.authorization.k8s.io/cmapi-argocd-application-controller
+argocd-bootstrap: deleted ClusterRole.rbac.authorization.k8s.io/cmapi-argocd-application-controller
+argocd-bootstrap: deleted ValidatingAdmissionPolicyBinding.admissionregistration.k8s.io/cmapi-argocd-managed-only
+argocd-bootstrap: deleted ValidatingAdmissionPolicy.admissionregistration.k8s.io/cmapi-argocd-managed-only
+argocd-bootstrap: deleted CustomResourceDefinition.apiextensions.k8s.io/applications.argoproj.io
+argocd-bootstrap: deleted CustomResourceDefinition.apiextensions.k8s.io/applicationsets.argoproj.io
+argocd-bootstrap: deleted CustomResourceDefinition.apiextensions.k8s.io/appprojects.argoproj.io
+argocd-bootstrap: deleted Namespace/cmapi-argocd
+argocd-bootstrap: rollback done
+rc=0
+# 4. after: the install's cluster-scoped objects, the namespace, and the probe's destination
+  ns/cmapi-argocd: 
+  ns/r2-probe-dest: 
+  crd/applications.argoproj.io: 
+  crd/applicationsets.argoproj.io: 
+  crd/appprojects.argoproj.io: 
+  validatingadmissionpolicy/cmapi-argocd-managed-only: 
+  validatingadmissionpolicybinding/cmapi-argocd-managed-only: 
+  clusterrole/cmapi-argocd-application-controller: 
+  clusterrolebinding/cmapi-argocd-application-controller: 
+  namespaces: namespace/cmapi-system namespace/default namespace/kube-node-lease namespace/kube-public namespace/kube-system namespace/kyverno namespace/local-path-storage 
+script rc=0

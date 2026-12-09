@@ -606,6 +606,14 @@ jobs:
         run: python deploy/tests/oidc-login-test.py
       - name: The realm on a real Keycloak and LDAP stand-in, beside other realms
         run: python deploy/tests/realm-test.py deploy/manifests/environments/crc/realm/10-realm-import.yaml
+      - name: Argo CD Core is upstream's v3.5.9 with only the listed changes (#64)
+        run: python deploy/tests/argocd-vendor-test.py
+      - name: The Argo CD bootstrap's guards and receipts, on stubs (#64)
+        run: python deploy/tests/argocd-bootstrap-test.py
+      - name: The Argo CD proof's approve-delete guards and request driver, on stubs (#64)
+        run: python deploy/tests/argocd-proof-test.py
+      - name: The containment test removes only what it created, and reads a failed can-i as a failure, on a stub kubectl (#65)
+        run: python deploy/tests/argocd-containment-stub-test.py
       - name: The dashboards are what percli migrate writes from dashboards/ (#16)
         # A Perses server in a container converts each Grafana JSON source and lints the result against its plugins; a panel, query
         # or variable that does not convert, or a written file that is not current, fails the job (docs/17, "The dashboards").
@@ -614,7 +622,7 @@ jobs:
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
           CRDS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-        run: kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" deploy/manifests/components deploy/manifests/environments
+        run: kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" deploy/manifests/components deploy/manifests/environments deploy/manifests/bootstrap
       - name: render.sh fills the placeholders and refuses a tag
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
@@ -642,6 +650,8 @@ jobs:
         run: deploy/tests/np-reach-test.sh "$PWD/.ci.kubeconfig"
       - name: What the worker may bind in apply mode, as the worker, under CRC's deliverer policy (#898)
         run: deploy/tests/deliverer-policy-test.sh "$PWD/.ci.kubeconfig"
+      - name: Argo CD's controller cannot leave its containment, as the controller (#65)
+        run: deploy/tests/argocd-containment-test.sh "$PWD/.ci.kubeconfig"
       - name: Delete the kind cluster
         if: ${{ !cancelled() }}
         run: kind delete cluster --name cmapi-ci --kubeconfig "$PWD/.ci.kubeconfig"

@@ -1,0 +1,14 @@
+a refusal before the first write writes nothing and deletes nothing:
+  ok   --installed with no policy: exit 2, writes []
+  ok   a namespace acn-managed there, not terminating: exit 2, writes []
+  ok   CI form, a ClusterRoleBinding of the files already there: exit 2, writes []
+a failed create cleans up only what this run created:
+  ok   the policy's file failed: only the namespace this run created is deleted (['/api/v1/namespaces/cmapi-argocd'], exit 1)
+  ok   by its uid as a precondition ({'apiVersion': 'meta.k8s.io/v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': '00000007-0000-4000-8000-000000000000'}})
+  ok   and nothing is deleted by name alone
+a can-i probe that failed is not a denial:
+  ok   an empty answer with exit 1: "FAIL can-i impersonate users: '' (exit 1), not no"
+  ok   a real 'no' with exit 1 is still a denial: 'ok   can-i impersonate groups: no'
+  ok   --installed: the cleanup deletes its three fixtures, in reverse, and nothing installed (['/api/v1/namespaces/acn-managed/resourcequotas/acn-quota', '/api/v1/namespaces/acn-unmanaged', '/api/v1/namespaces/acn-managed'])
+0 failure(s)
+rc=0

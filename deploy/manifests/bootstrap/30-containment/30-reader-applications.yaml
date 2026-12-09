@@ -1,0 +1,25 @@
+# cmapi's reader may read the Applications of this Argo CD, and only these: the worker's sync read in argocd mode
+# (core/sync.py, ArgoCdSignal: a get of one Application), GET .../sync (plugins/sync: a get, or one list of this namespace) and the
+# cluster check (ops). A Role in cmapi-argocd, not a cluster-wide rule, by the deployment design's decision (D2, "cmapi-reader's
+# Application right": "A cluster-wide read of every Application is more than cmapi needs, and the Role costs nothing").
+# The subject is the reader of every cluster's baseline (deploy/kind-import/reader.yaml, environments/crc/reader/).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: cmapi-reader-applications
+  namespace: cmapi-argocd
+  labels: {app.kubernetes.io/part-of: cmapi}
+rules:
+  - apiGroups: [argoproj.io]
+    resources: [applications]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: cmapi-reader-applications
+  namespace: cmapi-argocd
+  labels: {app.kubernetes.io/part-of: cmapi}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cmapi-reader-applications}
+subjects:
+  - {kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}

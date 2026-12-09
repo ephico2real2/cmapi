@@ -1,0 +1,5 @@
+
+tests/service/test_second_pass.py:584: AssertionError
+=========================== short test summary info ============================
+FAILED tests/service/test_second_pass.py::test_each_rule_of_the_policy_is_really_a_rule
+1 failed, 28 deselected in 1.59s

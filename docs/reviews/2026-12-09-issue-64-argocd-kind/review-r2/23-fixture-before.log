@@ -1,0 +1,3 @@
+# before (8e7ed874's script)
+  FAIL acn-managed answers AlreadyExists: no quota is sent into it and nothing is deleted (exit 1, quota creates 1, deletes [['delete', '--raw', '/api/v1/namespaces/acn-managed/resourcequotas/acn-quota', '-f', '-'], ['delete', '--raw', '/api/v1/namespaces/acn-unmanaged', '-f', '-']])
+1 failure(s)

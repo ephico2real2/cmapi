@@ -1,0 +1,4 @@
+# before: the orphan path at 9b3c8ad0 (patch, then a delete by uid alone), with this round's other changes
+  FAIL a finalizer put back after the patch: the delete fails and the Application stays (deleted with ['resources-finalizer.argocd.argoproj.io']; '')
+  FAIL an Application already being deleted: its finalizers removed, and no delete sent after (1)
+2 failure(s)

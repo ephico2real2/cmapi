@@ -1,0 +1,55 @@
+# Argo CD's application controller, narrowed (#65): the kinds cmapi renders into a namespace's folder and nothing else, in place of
+# upstream's ClusterRole argocd-application-controller (`*` on `*` and every non-resource URL), which could delete the containment
+# policy itself. Measured on kind, removal by removal, in the deployment design (D2, logs/e3.log): get, list, watch, create, patch
+# and delete are each needed, update is not. cmapi/tests/service/test_argocd_bootstrap_64.py holds the kinds equal to
+# WRITTEN_KINDS (core/render/manifests.py), to resource.inclusions in argocd-cm and to the AppProject's whitelists, and the bind
+# names equal to the worker's deliverer (environments/crc/deliverer/), so a kind or a grantable role added to one is added to all.
+#
+# Nothing on admissionregistration.k8s.io, so the controller cannot touch 10-managed-only-policy.yaml; nothing on ClusterRoles or
+# ClusterRoleBindings but bind on the names below; no Secrets, no ConfigMaps, no workloads, no exec, no impersonation. List and
+# watch are cluster-wide because a namespace cmapi delivers does not exist before its request, and the controller's cache must see
+# it; RBAC cannot narrow a list to names that do not exist yet (kubernetes.io, RBAC, "Referring to resources").
+#
+# Its own names (cmapi-argocd-...), not upstream's: those are cluster-scoped and shared, so another Argo CD installed from
+# upstream on the same cluster would replace this role with `*` on `*`, or this one would narrow that one.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: cmapi-argocd-application-controller
+  labels: {app.kubernetes.io/part-of: cmapi}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces, resourcequotas, limitranges, serviceaccounts]
+    verbs: [get, list, watch, create, patch, delete]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, list, watch, create, patch, delete]
+  # A RoleBinding to a ClusterRole the controller does not hold needs bind on that role ("You can only create/update a role binding
+  # if you already have all the permissions contained in the referenced role ... or if you have been authorized to perform the bind
+  # verb on the referenced role", kubernetes.io, RBAC, "Restrictions on role binding creation or update"). Without it, pruning a
+  # RoleBinding fails too (measured in the design, D2). Exactly the worker's deliverer's names: the token issuers' roles and what
+  # access.yaml allowlists. Never an empty list: "For resourceNames, an empty set means that everything is allowed" (same page).
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    resourceNames: [cmapi-issuer, cmapi-token-issuer, admin, edit, view, "system:openshift:scc:anyuid", "system:openshift:scc:nonroot-v2"]
+    verbs: [bind]
+  # A grant of a Role of the binding's own namespace, which a team names itself (docs/05, "Role allowlist"). The policy admits such a
+  # binding only in a managed namespace.
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles]
+    verbs: [bind]
+  # resource.respectRBAC: strict asks the API server before it lists a kind: "When set to use strict mode controller must have RBAC
+  # permission to create a SelfSubjectAccessReview resource" (Argo CD v3.5.9, operator-manual/declarative-setup.md). Kubernetes'
+  # system:basic-user grants it to every authenticated identity already; named here so that this role states all the controller uses.
+  - apiGroups: [authorization.k8s.io]
+    resources: [selfsubjectaccessreviews]
+    verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: cmapi-argocd-application-controller
+  labels: {app.kubernetes.io/part-of: cmapi}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cmapi-argocd-application-controller}
+subjects:
+  - {kind: ServiceAccount, name: argocd-application-controller, namespace: cmapi-argocd}
