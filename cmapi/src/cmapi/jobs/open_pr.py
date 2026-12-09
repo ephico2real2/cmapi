@@ -69,7 +69,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     from cmapi.core.access_plan import ACCESS_PLUGINS, restored_access_facts
 
     repo, jobs = RequestRepo(s), JobRepo(s)
-    row = repo.get(job.request_id)
+    # Locked, as watch_sync locks it: a retry's watch that holds it is writing the cluster, and the state is read once it is done.
+    row = repo.get_for_update(job.request_id)
     if row.status != S.SYNC_FAILED.value or row.plugin == "adoption":
         jobs.done(job)                    # an adoption is never reverted (D11 step 4): :revert refuses it first
         return

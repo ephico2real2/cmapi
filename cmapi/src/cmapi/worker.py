@@ -54,6 +54,10 @@ MAX_ATTEMPTS = 5
 RECHECK_SECONDS = BACKOFF[-1]
 # The jobs whose failure leaves a merge in doubt: the merge job, and the read that follows it. No other job sends a merge.
 MERGE_JOBS = ("merge", "merge_recheck")
+# The jobs whose handler locks its request before its own job row (jobs/watch_sync.py, jobs/open_pr.py open_revert). Their
+# failure is recorded in the same order: a handler of the same job, resumed after its lease passed to another worker, holds the
+# request and waits for the job, so a recording that held the job and waited for the request was a deadlock (#1040's review).
+REQUEST_FIRST = frozenset({"watch_sync", "open_revert"})
 LEASE_SECONDS = 300
 MAX_JOB_SECONDS = 1800   # past every timeout a job can add up: a handler still running is wedged, so stop renewing its lease
 GIT_SWEEP_SECONDS = 300  # Fable's git.sweepInterval
@@ -167,6 +171,8 @@ class Worker:
         with self.ctx.db.session() as s:
             jobs, repo = JobRepo(s), RequestRepo(s)
             job = s.get(JobRow, job_id)
+            if request_id and kind in REQUEST_FIRST:
+                repo.get_for_update(request_id)                      # the request, then the job: as the handler locks them
             JobRepo(s).assert_lease(job_id, self.worker_id, generation)
             if attempts >= MAX_ATTEMPTS or kind in RECURRING:
                 jobs.done(job)
