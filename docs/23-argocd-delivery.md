@@ -26,12 +26,17 @@ At run time Argo CD adds, in `cmapi-argocd`: Secret `argocd-redis` (Redis's pass
 Application per namespace folder. Through those Applications it creates and deletes the managed namespaces themselves.
 
 Requests: memory 256 Mi (controller 128, repo-server 64, ApplicationSet controller 48, Redis 16) and CPU 110m (50, 10, 25, 25); memory limits 960 Mi.
-CRC's stop line is 2 GiB of request headroom (`crc-guard.py headroom`), which the installer checks before its first write on CRC.
+CRC's stop line is 2 GiB of request headroom (`crc-guard.py headroom`), which the installer checks before its first write on CRC,
+for the requests of every workload of the install, the ones there already included: an update starts a Deployment's new pod before
+its old one stops ("Max Surge ... The absolute number is calculated from the percentage by rounding up. The default value is 25%",
+kubernetes.io, Deployments), so for that while the node holds both. The CRC proof checks the same line before its first write.
 
 ## Install
 
-Every script refuses a cluster it was not pointed at: `--target crc` stops unless `oc` talks to `https://api.crc.testing:6443`, and
-`--target kind` stops unless every node of the context is kind's. Run them with the cmapi venv's python (they need PyYAML), from the
+Every script refuses a cluster it was not pointed at: `--target crc` stops unless `oc`'s current context talks to
+`https://api.crc.testing:6443`, and then names that context and that server in every later call, so a context switched in another
+shell during the run changes nothing; `--target kind` stops unless every node of the context is kind's. `--environment crc` is
+refused with `--target kind`. Run them with the cmapi venv's python (they need PyYAML), from the
 repository's root.
 
 ```bash
@@ -42,8 +47,10 @@ deploy/argocd-bootstrap.py --target crc install --environment crc
 ```
 
 Each object is created with a receipt (`~/.local/state/cmapi/receipts/argocd-<target>/`), the uid the API server gave it. Run it
-again to update: an object whose receipt is current is applied server-side; an object that is there without a receipt stops the run
-before its first write, so the install never takes over another Argo CD's CRDs or anyone else's object.
+again to update: an object whose receipt is current is applied server-side with that uid, so an object made at that name since is
+refused by the API server ("metadata.uid: ... field is immutable"), not taken over; an object that is there without a receipt stops
+the run before its first write, so the install never takes over another Argo CD's CRDs or anyone else's object. Measured on kind:
+an install over this one updated its 35 objects, each by its uid (`reviews/2026-12-09-issue-64-argocd-kind/review-r2/08-M3-reinstall-kind.log`).
 
 The order holds the controller in: the admission policy is created before the controller's ClusterRole, and both before Argo CD runs.
 
@@ -90,7 +97,9 @@ PYTHONPATH=cmapi/src deploy/argocd-proof.py --target crc run --ca <bundle from d
 
 **On CRC** the proof creates and deletes one namespace, `abc-argoproof-dev` (`CRC_PROOF_NAMESPACE` in the script; it refuses any
 other name), with its folder `clusters/CRC/namespaces/abc-argoproof-dev/` in the configuration repository: that one name is what a
-CRC run adds outside the objects of the install, and the owner is shown it before the run. It uses cmapi's API alone:
+CRC run adds outside the objects of the install, and the owner is shown it before the run. It checks the stop line first, sends
+its tokens and the test users' passwords only to CRC's own front door and issuer, and never follows a redirect. It uses cmapi's API
+alone:
 `cmapi.requester` creates `abc-argoproof-dev`; the approval rules decide; the worker
 opens, checks and merges the pull request; Argo CD syncs; the request ends `synced` with the worker's `argocd` reads among its events.
 Then the delete, approved by `cmapi.approver-platform`, merged; the Application waits on `Delete=confirm` with the namespace still

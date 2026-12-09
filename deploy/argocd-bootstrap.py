@@ -3,7 +3,9 @@
 created. Needs PyYAML (the cmapi venv) and kubectl (kind) or oc (CRC).
 
   --target kind [--context kind-cmapi-test] [--kubeconfig FILE]   a kind cluster: the context's nodes must all be kind's
-  --target crc                                                     CRC: `oc` must talk to https://api.crc.testing:6443, nothing else
+  --target crc                                                     CRC: the current context's `oc` must talk to
+                                                                   https://api.crc.testing:6443; every later call names that context
+                                                                   and server, so switching contexts meanwhile changes nothing
 
   preflight                  the target guard, and that nothing of this install is there without its receipt
   install [--environment crc] [--without-netpol]
@@ -123,12 +125,16 @@ class Cluster:
         return json.loads(self.run("get", "--raw", path).stdout)
 
     def guard(self) -> None:
-        """The target is the cluster it names, before any read that matters and before every write."""
+        """The target is the cluster it names, before any read that matters and before every write. On CRC the context checked is
+        then named in every later call, with CRC's server: a run takes minutes, and a context switched meanwhile in another shell
+        (oc login, oc config use-context) would otherwise send the rest of it to another cluster with another cluster's token."""
         if self.target == "crc":
-            server = self.run("whoami", "--show-server").stdout.strip()
+            context = self.run("config", "current-context").stdout.strip()
+            server = self.run("--context", context, "whoami", "--show-server").stdout.strip() if context else ""
             if server != CRC_SERVER:
-                raise Stop(f"oc talks to {server!r}, not CRC ({CRC_SERVER}): nothing done")
-            say(f"target CRC: {server}")
+                raise Stop(f"oc's context {context!r} talks to {server!r}, not CRC ({CRC_SERVER}): nothing done")
+            self.base = [*self.base, "--context", context, "--server", CRC_SERVER]
+            say(f"target CRC: {server}, context {context}")
             return
         nodes = self.json("get", "nodes")["items"]
         ids = [n.get("spec", {}).get("providerID", "") for n in nodes]
@@ -279,7 +285,7 @@ def preflight(c: Cluster, a: argparse.Namespace) -> list[tuple[dict, dict | None
 
 
 def requests_mi(docs: Iterable[dict]) -> int:
-    """The memory requests of the workloads to be created, in Mi (each container's; the init containers run before, not beside)."""
+    """The memory requests of these workloads, in Mi (each container's; the init containers run before, not beside)."""
     total = 0
     for d in docs:
         if d["kind"] in ("Deployment", "StatefulSet"):
@@ -289,13 +295,23 @@ def requests_mi(docs: Iterable[dict]) -> int:
     return total
 
 
+def crc_headroom(c: Cluster, needs: int) -> None:
+    """crc-guard.py headroom on the cluster this run is pinned to (its oc calls take this run's context and server): stop unless
+    the node's request headroom less `needs` Mi stays at or above the stop line."""
+    guard = subprocess.run([sys.executable, str(HERE / "crc-guard.py"), "headroom", "--needs", str(needs)],
+                           env={**os.environ, "CMAPI_OC": shlex.join(c.base)})
+    if guard.returncode != 0:
+        raise Stop(f"crc-guard.py headroom refused {needs} Mi of requests (the stop line is {STOP_LINE_MI} Mi): nothing done")
+
+
 def install(c: Cluster, a: argparse.Namespace) -> None:
     found = preflight(c, a)
     if c.target == "crc":
-        need = requests_mi(d for d, o in found if o is None)
-        guard = subprocess.run([sys.executable, str(HERE / "crc-guard.py"), "headroom", "--needs", str(need)])
-        if guard.returncode != 0:
-            raise Stop(f"crc-guard.py headroom refused {need} Mi of new requests (the stop line is {STOP_LINE_MI} Mi): nothing done")
+        # Every workload of the install, the ones there already included: an update rolls a Deployment out with its new pod
+        # started before the old one stops ("Max Surge ... The absolute number is calculated from the percentage by rounding
+        # up. The default value is 25%", kubernetes.io, Deployments; Core's Deployments set no strategy, so one pod of one), and for
+        # that while the node holds both pods' requests.
+        crc_headroom(c, requests_mi(d for d, _ in found))
     top(c, "before the install")
     r = Receipts(c.scope)
     for d, obj in found:
@@ -307,8 +323,12 @@ def install(c: Cluster, a: argparse.Namespace) -> None:
             if d["kind"] == "CustomResourceDefinition":
                 established(c, d["metadata"]["name"])
         else:
-            # Ours (its receipt holds the live uid), so taking over every field of the file is right: --force-conflicts.
-            c.run("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "--force-conflicts", "-f", "-", stdin=json.dumps(d))
+            # Ours (its receipt holds the live uid), so taking over every field of the file is right: --force-conflicts. The uid
+            # checked goes with it: if another object was made at that name since, the API server refuses the apply ("metadata.uid:
+            # ... field is immutable").
+            update = {**d, "metadata": {**d["metadata"], "uid": obj["metadata"]["uid"]}}
+            c.run("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "--force-conflicts", "-f", "-",
+                  stdin=json.dumps(update))
             say(f"updated {label(k)}")
     if a.without_netpol:
         # This install's own NetworkPolicies from an earlier run with them go too: on Podman's kind they stop the pods' DNS.
@@ -691,6 +711,8 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.target == "crc" and getattr(a, "without_netpol", False):
         p.error("--without-netpol is for Podman's kind only: CRC keeps Core's NetworkPolicies")
+    if getattr(a, "environment", None) == "crc" and a.target != "crc":
+        p.error("--environment crc installs CRC's AppProject and ApplicationSet: with --target crc only")
     try:
         c = Cluster(a)
         if a.cmd == "preflight":

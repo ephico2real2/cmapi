@@ -14,6 +14,7 @@
 Prints one line per case; exit 1 on any failure."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -49,6 +50,7 @@ class Fake:
 
     def __init__(self, answers: dict[tuple[str, ...], tuple[str, int]], target: str = "kind"):
         self.answers, self.calls, self.target, self.scope = answers, [], target, "argocd-test"
+        self.base = ["oc"] if target == "crc" else ["kubectl"]
         self.stdin: list[str | None] = []
 
     def run(self, *args: str, stdin: str | None = None, check: bool = True, attempts: int = 4):
@@ -77,12 +79,15 @@ def main() -> int:
     bindir = tmp / "bin"
     bindir.mkdir()
     log = tmp / "calls"
-    stub(bindir, "oc", f'echo "oc $*" >> {log}\ncase "$*" in "whoami --show-server") echo https://api.other.example:6443;; esac\n')
+    stub(bindir, "oc", f'echo "oc $*" >> {log}\ncase "$*" in "config current-context") echo ctx-a;; '
+                       '*"whoami --show-server") echo https://api.other.example:6443;; esac\n')
     p = subprocess.run([sys.executable, str(SCRIPT), "--target", "crc", "preflight"], capture_output=True, text=True,
                        env={**os.environ, "CMAPI_OC": str(bindir / "oc")})
     calls = log.read_text().splitlines() if log.exists() else []
     check(p.returncode == 1 and "not CRC" in p.stderr, f"crc: another server stops the run ({p.stderr.strip()[:120]})")
-    check(calls == ["oc whoami --show-server"], f"crc: nothing is called after the server check ({calls})")
+    check(calls == ["oc config current-context", "oc --context ctx-a whoami --show-server"],
+          f"crc: nothing is called after the server check ({calls})")
+    pinned_context(bindir, tmp)
     log.unlink(missing_ok=True)
     nodes = json.dumps({"items": [{"spec": {"providerID": "aws:///us-east-1a/i-0abc"}}]})
     stub(bindir, "kubectl", f'echo "kubectl $*" >> {log}\ncase "$*" in *"get nodes -o json") echo \'{nodes}\';; esac\n')
@@ -157,6 +162,7 @@ def main() -> int:
     check(not any(c[0] in ("delete", "patch") for c in fake.calls), "and deletes nothing")
     rollback_ownership()
     credential(tmp)
+    reinstall()
     print(f"{fails} failure(s)")
     return 1 if fails else 0
 
@@ -292,7 +298,6 @@ def credential(tmp: Path) -> None:
     """#1079's review, M1: repo-credential trusts GitHub only through the reviewed known-hosts file, word for word; a failed write
     of the Secret shows the API server's reason and never kubectl's words; an update names the uid it checked. A throwaway key made
     here, no account; GitHub's published keys are the reviewed file's, from a stub of api.github.com/meta."""
-    import contextlib
     import io
     key_file = tmp / "throwaway_ed25519"
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "argocd-bootstrap-test", "-f", str(key_file)], check=True)
@@ -349,6 +354,80 @@ def credential(tmp: Path) -> None:
           "and neither the output nor any argument holds the key")
     for f in (key_file, key_file.with_suffix(".pub")):
         f.unlink()
+
+
+
+# ------------------------------------------------------------------------------------------- the CRC target and a reinstall (M2, M3)
+def pinned_context(bindir: Path, tmp: Path) -> None:
+    """#1079's review, M2: on CRC, every call after the server check names the context checked and CRC's server, so a context
+    switched in another shell meanwhile changes nothing; and --environment crc is refused on kind before any call."""
+    import argparse
+    log, state = tmp / "pinned-calls", tmp / "current-context"
+    state.write_text("ctx-a\n")
+    oc = stub(bindir, "oc-pinned", f'echo "oc $*" >> {log}\ncase "$*" in "config current-context") cat {state};; '
+                                   '*"whoami --show-server") echo https://api.crc.testing:6443;; esac\n')
+    old = os.environ.get("CMAPI_OC")
+    os.environ["CMAPI_OC"] = str(oc)
+    try:
+        c = boot.Cluster(argparse.Namespace(target="crc", context="", kubeconfig=None))
+        c.guard()
+        state.write_text("ctx-b\n")                       # another shell: oc config use-context ctx-b
+        c.run("get", "namespace", "cmapi-argocd", "--ignore-not-found", "-o", "name")
+    finally:
+        os.environ.pop("CMAPI_OC") if old is None else os.environ.__setitem__("CMAPI_OC", old)
+    calls = log.read_text().splitlines()
+    check(calls[-1] == f"oc --context ctx-a --server {boot.CRC_SERVER} get namespace cmapi-argocd --ignore-not-found -o name",
+          f"crc: a call after the check names the context checked and CRC's server ({calls[-1]!r})")
+
+    real = boot.Cluster
+    boot.Cluster = lambda a: (_ for _ in ()).throw(boot.Stop("no cluster in a stub test"))
+    try:
+        with open(os.devnull, "w") as quiet, contextlib.redirect_stderr(quiet):
+            rc = boot.main(["--target", "kind", "--kubeconfig", "/dev/null", "install", "--environment", "crc"])
+    except SystemExit as exc:
+        rc = exc.code
+    finally:
+        boot.Cluster = real
+    check(rc == 2, f"--target kind install --environment crc: a usage error before any call (exit {rc})")
+
+
+def reinstall() -> None:
+    """#1079's review, M2 and M3: a reinstall on CRC asks crc-guard for the requests of every workload, the ones there included (a
+    Deployment's update starts its new pod before the old one stops), and writes nothing when refused; an update applies the uid
+    it checked, so it cannot take over another object made at that name since."""
+    import argparse
+    deployment = next(d for d in boot.docs_of(boot.MANIFESTS / "bootstrap/20-argocd/argocd-core.yaml")
+                      if d["kind"] == "Deployment" and d["metadata"]["name"] == "argocd-repo-server")
+    there = {"metadata": {"uid": "77777777-7777-4777-8777-777777777777", "resourceVersion": "9"}}
+    asked: list[list[str]] = []
+    real = (boot.preflight, boot.top, boot.subprocess.run)
+    boot.preflight = lambda c, a: [(deployment, there)]
+    boot.top = lambda c, when: None
+
+    def guard_says_no(argv, *args, **kwargs):
+        asked.append([str(x) for x in argv])
+        return subprocess.CompletedProcess(argv, 1, "", "")
+    boot.subprocess.run = guard_says_no
+    a = argparse.Namespace(environment=None, without_netpol=False)
+    try:
+        fake = Fake({}, target="crc")
+        try:
+            boot.install(fake, a)
+            stopped = ""
+        except boot.Stop as exc:
+            stopped = str(exc)
+        needs = [x[x.index("--needs") + 1] for x in asked if "headroom" in x]
+        check(bool(stopped) and needs == [str(boot.requests_mi([deployment]))] and not writes(fake),
+              f"crc: a reinstall asks for the requests of the workloads there too ({needs}, of {boot.requests_mi([deployment])} Mi), "
+              f"and writes nothing when refused ({writes(fake)})")
+        boot.subprocess.run = real[2]
+        fake = Fake({}, target="kind")
+        boot.install(fake, a)
+        sent = [json.loads(s) for c, s in zip(fake.calls, fake.stdin) if c[0] == "apply"]
+        check(len(sent) == 1 and sent[0]["metadata"].get("uid") == there["metadata"]["uid"],
+              f"an update applies the uid it checked ({[s['metadata'].get('uid') for s in sent]})")
+    finally:
+        boot.preflight, boot.top, boot.subprocess.run = real
 
 
 if __name__ == "__main__":

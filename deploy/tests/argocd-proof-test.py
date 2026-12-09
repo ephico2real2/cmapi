@@ -158,6 +158,88 @@ def scale_lost_namespace() -> None:
     check(not approvals, f"and approves nothing ({len(approvals)} annotation(s))")
 
 
+def crc_run_guards() -> None:
+    """The CRC run checks the stop line before its first write, sends tokens and passwords only to CRC's own front door and issuer,
+    and never follows a redirect with a token."""
+    import http.server
+    import ssl
+    import threading
+    signed_in: list[str] = []
+
+    class Guarded:
+        def __init__(self, a):
+            pass
+
+        def guard(self) -> None:
+            pass
+
+        def run(self, *args: str, **kwargs):
+            return subprocess.CompletedProcess(args, 0, "x", "")
+
+    class Unreachable:
+        def __init__(self, base: str, ca: str):
+            pass
+
+        def call(self, *args, **kwargs):
+            return 503, {}, {}
+
+    def refuse(c, needs):
+        raise proof.Stop(f"crc-guard.py headroom refused {needs} Mi")
+    real = getattr(proof.boot, "crc_headroom", None)
+    proof.boot.crc_headroom = refuse
+    try:
+        with patched(Cluster=Guarded, Api=Unreachable, sign_in=lambda c, k, api, ca, uid: signed_in.append(uid) or "token"), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = proof.main(["--target", "crc", "run", "--ca", "/dev/null"])
+    finally:
+        if real is None:
+            del proof.boot.crc_headroom
+        else:
+            proof.boot.crc_headroom = real
+    check(rc == 1 and "headroom refused" in err.getvalue() and not signed_in,
+          f"run: the headroom check refuses before any sign-in or request ({rc}, signed in {signed_in})")
+
+    for argv in (["run", "--ca", "/dev/null", "--api", "https://cmapi.example.net"],
+                 ["approve-delete", "abc-argoproof-dev", "--request", "req-1", "--ca", "/dev/null", "--keycloak", "https://sso.example.net"]):
+        with patched(Cluster=lambda a: (_ for _ in ()).throw(proof.Stop("no cluster in a stub test"))), \
+                contextlib.redirect_stderr(io.StringIO()):
+            try:
+                rc = proof.main(["--target", "crc", *argv])
+            except SystemExit as exc:
+                rc = exc.code
+        check(rc == 2, f"{argv[0]} {argv[-2]} {argv[-1]}: refused before any call; tokens and passwords go only to CRC's (exit {rc})")
+
+    seen: list[str | None] = []
+
+    class Quiet(http.server.BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    class Elsewhere(Quiet):
+        def do_GET(self):
+            seen.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+    target = http.server.HTTPServer(("127.0.0.1", 0), Elsewhere)
+
+    class Redirects(Quiet):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/stolen")
+            self.end_headers()
+    front = http.server.HTTPServer(("127.0.0.1", 0), Redirects)
+    for s in (target, front):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        with patched(ssl=types.SimpleNamespace(create_default_context=lambda cafile=None: ssl.create_default_context())):
+            code, _, _ = proof.Api(f"http://127.0.0.1:{front.server_port}", "/dev/null").call("GET", "/api/v1/requests/req-1", "TOKEN")
+    finally:
+        for s in (target, front):
+            s.shutdown()
+    check(code == 302 and not seen, f"a redirect from the front door is answered, not followed with the token ({code}, sent on {seen})")
+
+
 def main() -> int:
     fake_sync()
     print("approve-delete:")
@@ -202,6 +284,9 @@ def main() -> int:
         except SystemExit as exc:
             rc = exc.code
     check(rc == 2, f"run --namespace payments-dev on CRC: a usage error before any call (exit {rc})")
+
+    print("the CRC run's guards (#1079's review, M2):")
+    crc_run_guards()
 
     print("the CRC request driver:")
 

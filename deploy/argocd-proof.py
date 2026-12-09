@@ -68,6 +68,9 @@ FIXTURE_NS = "cmapi-argocd-proof"
 FIXTURE_MARK = {"cmapi.net/proof": "argocd-64"}
 FIXTURE_REPO = f"git://cmapi-git.{FIXTURE_NS}.svc.cluster.local/cluster-configs.git"
 CRC_REPO = "git@github.com:ephico2real2/cmapi-cluster-configs.git"
+# Where the CRC path sends the test users' passwords and their bearer tokens: CRC's own issuer and front door
+# (environments/crc/20-config.yaml), and nowhere else; no option changes them.
+CRC_API, CRC_KEYCLOAK = "https://cmapi.apps-crc.testing", "https://keycloak.apps-crc.testing"
 APPLICATION_TEMPLATE = "cluster-configs-{clusterId}-{namespace}"   # what the worker must be configured with (#64)
 DELETION_APPROVED = "argocd.argoproj.io/deletion-approved"
 # The one namespace the CRC proof creates and deletes, through cmapi's API (#1079's review): named here so that the cluster-side effect
@@ -585,11 +588,21 @@ def scale(c: Cluster, cfg, cid: str, count: int, repo: Repo) -> None:
 
 # --------------------------------------------------------------------------------------------------------------- CRC
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """urllib follows a redirect with every header of the request, Authorization included (CPython Lib/urllib/request.py,
+    HTTPRedirectHandler.redirect_request: "newheaders = {k: v for k, v in req.headers.items() if k.lower() not in
+    CONTENT_HEADERS}"); cmapi's API never redirects, so a redirect is answered as it is, never followed (oidc-login.py does the same)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class Api:
-    """cmapi's API through the front door, TLS verified against --ca. A token is only ever in a header."""
+    """cmapi's API through the front door, TLS verified against --ca. A token is only ever in a header, sent to this base only."""
 
     def __init__(self, base: str, ca: str):
         self.base, self.ctx = base.rstrip("/"), ssl.create_default_context(cafile=ca)
+        self.opener = urllib.request.build_opener(urllib.request.HTTPSHandler(context=self.ctx), _NoRedirect())
 
     def call(self, method: str, path: str, token: str, body: dict | None = None, headers: dict | None = None,
              timeout: int = 130) -> tuple[int, dict, dict]:
@@ -597,7 +610,7 @@ class Api:
                                      headers={"Authorization": f"Bearer {token}", "Accept": "application/json",
                                               **({"Content-Type": "application/json"} if body is not None else {}), **(headers or {})})
         try:
-            with urllib.request.urlopen(req, context=self.ctx, timeout=timeout) as r:
+            with self.opener.open(req, timeout=timeout) as r:
                 return r.status, dict(r.headers), json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers), json.loads(e.read() or b"{}")
@@ -638,15 +651,17 @@ def crc_delete_reason(api: Api, token: str, rid: str, ns: str) -> str | None:
 def run_crc(c: Cluster, a: argparse.Namespace) -> None:
     from cmapi.core.sync import application_name
     c.guard()
+    # The stop line before the first write of the run: its namespace adds no pod, so it needs no more than what is there.
+    boot.crc_headroom(c, 0)
     cid, ns = "CRC", CRC_PROOF_NAMESPACE
     app_name, appset_name = application_name(APPLICATION_TEMPLATE, cid, ns), "cluster-configs-crc"
-    api = Api(a.api, a.ca)
+    api = Api(CRC_API, a.ca)
     for kind, name in boot.WORKLOADS:
         c.run("rollout", "status", f"{kind}/{name}", "-n", ARGO_NS, "--timeout=60s")
     if not c.run("get", "applicationsets.argoproj.io", appset_name, "-n", ARGO_NS, "--ignore-not-found", "-o", "name").stdout.strip():
         raise Stop(f"no ApplicationSet {appset_name}: install with --environment crc first")
-    requester = sign_in(c, a.keycloak, a.api, a.ca, "cmapi.requester")
-    approver = sign_in(c, a.keycloak, a.api, a.ca, "cmapi.approver-platform")
+    requester = sign_in(c, CRC_KEYCLOAK, CRC_API, a.ca, "cmapi.requester")
+    approver = sign_in(c, CRC_KEYCLOAK, CRC_API, a.ca, "cmapi.approver-platform")
     code, _, clusters = api.call("GET", "/api/v1/clusters", requester)
     mode = next(((x.get("delivery") or {}).get("mode") for x in clusters.get("items", []) if x.get("clusterId") == cid), None) \
         if code == 200 else None
@@ -735,14 +750,10 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--stages", default="proof,accidents,attack",
                    help="kind: which of proof, accidents, attack, scale to run, in that order (default all but scale)")
     r.add_argument("--scale", type=int, default=30, help="kind: the scale stage's namespace count (the design's 30)")
-    r.add_argument("--api", default="https://cmapi.apps-crc.testing", help="crc: the front door")
-    r.add_argument("--keycloak", default="https://keycloak.apps-crc.testing", help="crc")
     r.add_argument("--ca", help="crc: the bundle from deploy/crc-trust.sh --mac-ca")
     d = sub.add_parser("approve-delete")
     d.add_argument("namespace")
     d.add_argument("--request", help="crc: the cmapi delete request's id, which must be awaiting_prune for the namespace")
-    d.add_argument("--api", default="https://cmapi.apps-crc.testing")
-    d.add_argument("--keycloak", default="https://keycloak.apps-crc.testing")
     d.add_argument("--ca")
     a = p.parse_args(argv)
     if a.target == "crc" and not a.ca:
@@ -761,8 +772,8 @@ def main(argv: list[str] | None = None) -> int:
             cid = "CRC" if a.target == "crc" else "KIND"
             check = None
             if a.target == "crc":
-                api = Api(a.api, a.ca)
-                token = sign_in(c, a.keycloak, a.api, a.ca, "cmapi.approver-platform")
+                api = Api(CRC_API, a.ca)
+                token = sign_in(c, CRC_KEYCLOAK, CRC_API, a.ca, "cmapi.approver-platform")
 
                 def check() -> str | None:
                     return crc_delete_reason(api, token, a.request, a.namespace)
