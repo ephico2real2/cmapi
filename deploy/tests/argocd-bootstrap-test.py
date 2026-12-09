@@ -48,13 +48,13 @@ class Fake:
         self.answers, self.calls, self.target, self.scope = answers, [], target, "argocd-test"
         self.stdin: list[str | None] = []
 
-    def run(self, *args: str, stdin: str | None = None, check: bool = True):
+    def run(self, *args: str, stdin: str | None = None, check: bool = True, attempts: int = 4):
         self.calls.append(args)
         self.stdin.append(stdin)
         out, rc = next((v for k, v in sorted(self.answers.items(), key=lambda kv: -len(kv[0])) if args[:len(k)] == k), ("", 0))
         if check and rc:
             raise boot.Stop(f"{args}: rc {rc}")
-        return subprocess.CompletedProcess(args, rc, out, "")
+        return subprocess.CompletedProcess(args, rc, "" if rc else out, out if rc else "")
 
     def json(self, *args: str):
         return json.loads(self.run(*args, "-o", "json").stdout)
@@ -108,6 +108,21 @@ def main() -> int:
     _, foreign = boot.survey(fake, receipts, [ns, cm])
     check([f.split(" (")[0] for f in foreign] == ["ConfigMap/argocd-cm in cmapi-argocd"], f"an object without its receipt is named ({foreign})")
     check(not any(c[0] in ("create", "apply", "delete") for c in fake.calls), "the survey writes nothing")
+
+    # "No resource type" is an absence only when no CRD serves the kind: under load the API server says it of a served CRD too
+    # (measured on kind), and a rollback that read it as absent would skip an object it made.
+    nores = ('error: the server doesn\'t have a resource type "applicationsets" in group "argoproj.io"', 1)
+    appset = {"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationSet", "metadata": {"name": "x", "namespace": "cmapi-argocd"}}
+    crd = json.dumps({"items": [{"spec": {"group": "argoproj.io", "names": {"kind": "ApplicationSet"}}}]})
+    fake = Fake({("get", "ApplicationSet.argoproj.io"): nores, ("get", "customresourcedefinitions.apiextensions.k8s.io"): (crd, 0)})
+    try:
+        boot.live(fake, appset)
+        check(False, "a served kind's 'no resource type' is not read as absent")
+    except boot.Stop:
+        check(True, "a served kind's 'no resource type' is not read as absent")
+    fake = Fake({("get", "ApplicationSet.argoproj.io"): nores,
+                 ("get", "customresourcedefinitions.apiextensions.k8s.io"): (json.dumps({"items": []}), 0)})
+    check(boot.live(fake, appset) is None, "with no CRD for it, the kind's objects are absent")
 
     print("rollback:")
     discovery = json.dumps({"resources": [{"name": "namespaces", "kind": "Namespace", "namespaced": False},

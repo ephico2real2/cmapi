@@ -97,8 +97,17 @@ class Cluster:
             self.base = ["kubectl", "--kubeconfig", kubeconfig, "--context", a.context]
             self.scope = f"argocd-{a.context}"
 
-    def run(self, *args: str, stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
-        p = subprocess.run([*self.base, *args], input=stdin, capture_output=True, text=True, timeout=300)
+    # What an API server under load answers for a moment (measured on kind with 30 Applications syncing: "the server doesn't
+    # have a resource type \"applications\" in group \"argoproj.io\"" while the CRD was served): asked again, never read as an answer.
+    TRANSIENT = ("the server doesn't have a resource type", "TLS handshake timeout", "i/o timeout", "connection refused",
+                 "the server is currently unable to handle the request", "etcdserver: request timed out")
+
+    def run(self, *args: str, stdin: str | None = None, check: bool = True, attempts: int = 4) -> subprocess.CompletedProcess:
+        for n in range(1, attempts + 1):
+            p = subprocess.run([*self.base, *args], input=stdin, capture_output=True, text=True, timeout=300)
+            if p.returncode == 0 or n == attempts or not any(t in p.stderr for t in self.TRANSIENT):
+                break
+            time.sleep(3 * n)
         if check and p.returncode != 0:
             raise Stop(f"{' '.join(args[:4])}: {p.stderr.strip()[:400]}")
         return p
@@ -228,10 +237,17 @@ def live(c: Cluster, doc: dict) -> dict | None:
     args = ["get", f"{kind}.{group}" if group else kind, name, "--ignore-not-found", "-o", "json"] + (["-n", ns] if ns else [])
     out = c.run(*args, check=False)
     if out.returncode != 0:
-        if "the server doesn't have a resource type" in out.stderr:
+        if "the server doesn't have a resource type" in out.stderr and group and not served(c, group, kind):
             return None                                 # a CR whose CRD is not there yet: not there either
         raise Stop(f"cannot read {label(key(doc))}: {out.stderr.strip()[:300]}")
     return json.loads(out.stdout) if out.stdout.strip() else None
+
+
+def served(c: Cluster, group: str, kind: str) -> bool:
+    """Whether a CRD of this group and kind is there: the one case where "no resource type" means the object is absent. Any other
+    case of that answer is the API server's moment, never an absence (a rollback would otherwise skip an object it made)."""
+    crds = c.json("get", "customresourcedefinitions.apiextensions.k8s.io")["items"]
+    return any(d["spec"]["group"] == group and d["spec"]["names"]["kind"] == kind for d in crds)
 
 
 # --------------------------------------------------------------------------------------------------------------- commands
@@ -407,6 +423,13 @@ def delete_recorded(c: Cluster, r: Receipts, d: dict, cache: dict[str, Any], lef
     if out.returncode != 0:
         left.append(f"{label(k)}: changed since it was read, or its delete failed: {out.stderr.strip()[:200]}")
         return
+    if d["kind"] in ("Namespace", "CustomResourceDefinition"):
+        # Finalizers keep these a while (a namespace's contents, a CRD's stored objects): the rollback ends when they are gone.
+        resource = f"{d['kind']}.{k[0]}" if k[0] else d["kind"]
+        gone = c.run("wait", "--for=delete", f"{resource}/{k[3]}", "--timeout=300s", check=False)
+        if gone.returncode != 0 and "not found" not in gone.stderr:
+            left.append(f"{label(k)}: deleted, and still there after 300 s")
+            return
     say(f"deleted {label(k)}")
 
 

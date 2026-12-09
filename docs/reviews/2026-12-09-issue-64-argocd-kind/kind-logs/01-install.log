@@ -1,0 +1,8 @@
+argocd-bootstrap: target kind: cmapi-test-control-plane
+argocd-bootstrap: 39 object(s) to create, 0 of this install's to update; receipts in /Users/olasumbo/.local/state/cmapi/receipts/argocd-kind-cmapi-test
+argocd-bootstrap: top (before the install, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 1134m of 4, memory working set 1245Mi of 4905Mi
+argocd-bootstrap: requests on the node (before the install): cpu 1150m (28%), memory 546Mi (11%)
+argocd-bootstrap: created Namespace/cmapi-argocd
+argocd-bootstrap: created CustomResourceDefinition.apiextensions.k8s.io/applications.argoproj.io
+argocd-bootstrap: STOP: wait --for=condition=Established --timeout=60s crd/applications.argoproj.io: error: .status.conditions accessor error: <nil> is of the type <nil>, expected []interface{}
+rc=1

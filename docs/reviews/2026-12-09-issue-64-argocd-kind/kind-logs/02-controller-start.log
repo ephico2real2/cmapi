@@ -1,0 +1,15 @@
+{"built":"2026-11-24T15:57:26Z","commit":"70204ad7508c42758f196a6fdbf81e6e798ad51a","level":"info","msg":"ArgoCD Application Controller is starting","namespace":"cmapi-argocd","time":"2026-12-09T08:30:08Z","version":"v3.5.9"}
+{"level":"info","msg":"Loading Redis credentials from environment variables","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Processing all cluster shards","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Processing all cluster shards","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"appResyncPeriod=2m0s, appHardResyncPeriod=0s, appResyncJitter=1m0s","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Starting configmap/secret informers","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Configmap/secret informer synced","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Cluster cache informer synced","time":"2026-12-09T08:30:08Z"}
+{"level":"warning","msg":"The cluster https://kubernetes.default.svc has no assigned shard.","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Cluster https://kubernetes.default.svc has been assigned to shard 0","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Ignore status for all objects","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Using diffing customizations to ignore resource updates","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Ignore status for all objects","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"Starting secretInformer forcluster","time":"2026-12-09T08:30:08Z"}
+{"level":"info","msg":"0x33849abae0e0 subscribed to settings updates","time":"2026-12-09T08:30:08Z"}

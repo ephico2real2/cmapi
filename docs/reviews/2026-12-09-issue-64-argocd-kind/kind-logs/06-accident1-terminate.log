@@ -1,0 +1,6 @@
+2026-12-09T09:00:45Z
+before: Synced cdb924c1cc75fad40aa4e4cc5ec6160b57272baf | Running | waiting for pruning confirmation of /Namespace/abc-argoprune-rnd
+application.argoproj.io/cluster-configs-kind-abc-argoprune-rnd patched
+2026-12-09T09:00:46Z
+after: Synced cdb924c1cc75fad40aa4e4cc5ec6160b57272baf | Failed | Operation terminated
+namespace: Active

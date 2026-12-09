@@ -1,0 +1,50 @@
+argocd-bootstrap: target kind: cmapi-test-control-plane
+argocd-bootstrap: top (before the proof, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 1631m of 4, memory working set 1887Mi of 4905Mi
+argocd-bootstrap:   pod argocd-application-controller-0: cpu 10m, memory working set 21.0Mi
+argocd-bootstrap:   pod argocd-applicationset-controller-b746b764f-5nq5h: cpu 5m, memory working set 19.7Mi
+argocd-bootstrap:   pod argocd-redis-6cd5675688-c5fhk: cpu 13m, memory working set 4.5Mi
+argocd-bootstrap:   pod argocd-repo-server-5444896658-46k8p: cpu 3m, memory working set 18.5Mi
+argocd-bootstrap: requests on the node (before the proof): cpu 1230m (30%), memory 802Mi (16%)
+[    23s] proof: the fixture's port-forward answers: after 1 s
+[    24s] proof: fixture: git://cmapi-git.cmapi-argocd-proof.svc.cluster.local/cluster-configs.git on main at d4fe6a0c
+[    25s] proof: AppProject cmapi-namespaces and ApplicationSet cluster-configs-kind: CRC's files, repository and cluster id swapped
+[    25s] proof: plan: 5 file(s) for abc-argoproof-rnd from cmapi's renderer: ['limitrange-abc-argoproof-rnd-limits-cpu.yaml', 'limitrange-abc-argoproof-rnd-limits-memory.yaml', 'namespace.yaml', 'resourcequota-abc-argoproof-rnd-quota.yaml', 'token-issuer-rolebinding.yaml']
+[    25s] proof: merged e0cfb852: clusters/KIND/namespaces/abc-argoproof-rnd/
+[   209s] proof: the ApplicationSet generated cluster-configs-kind-abc-argoproof-rnd: after 184 s
+[   222s] proof: the worker's read confirms abc-argoproof-rnd (cluster-configs-kind-abc-argoproof-rnd Synced at the merge, every object as planned): after 12 s
+[   222s] proof: synced: Synced Healthy at e0cfb852; read: 1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding
+[   222s] proof: Application cluster-configs-kind-abc-argoproof-rnd: Synced/Healthy at e0cfb852; resources [('LimitRange', 'abc-argoproof-rnd-limits-cpu', 'Synced'), ('LimitRange', 'abc-argoproof-rnd-limits-memory', 'Synced'), ('Namespace', 'abc-argoproof-rnd', 'Synced'), ('ResourceQuota', 'abc-argoproof-rnd-quota', 'Synced'), ('RoleBinding', 'cmapi-issuer', 'Synced')]
+[   222s] proof: merged 784a979a: clusters/KIND/namespaces/abc-argoproof-rnd/ removed
+[   571s] proof: cluster-configs-kind-abc-argoproof-rnd is deleting: after 349 s
+[   633s] proof: held: abc-argoproof-rnd Active and cluster-configs-kind-abc-argoproof-rnd deleting for 60 s with no approval (Delete=confirm)
+[   634s] proof: controller log: 1 line(s) "requires manual confirmation to delete" for abc-argoproof-rnd, e.g. {"app-namespace":"cmapi-argocd","application":"cluster-configs-kind-abc-argoproof-rnd","level":"info","msg":"Resource { LimitRange abc-argoproof-rnd abc-argoproof-rnd-limits-memory} requires manual co
+[   635s] proof: deletion of cluster-configs-kind-abc-argoproof-rnd approved at 2026-12-09T08:47:59Z (it began 2026-12-09T08:46:51Z)
+[   646s] proof: abc-argoproof-rnd is gone: after 11 s
+[   647s] proof: prune confirmed: the reader's read finds no namespace abc-argoproof-rnd (jobs/watch_sync.py prune's rule)
+[   647s] proof: cluster-configs-kind-abc-argoproof-rnd is gone: after 1 s
+[   825s] proof: cluster-configs-kind-abc-argoprune-rnd Synced and Healthy: after 176 s
+[   825s] proof: accident 1: clusters/KIND/namespaces/abc-argoprune-rnd/namespace.yaml removed alone
+[  1021s] proof: cluster-configs-kind-abc-argoprune-rnd reports the Namespace as to be pruned: after 196 s
+[  1081s] proof: accident 1 held: abc-argoprune-rnd still Active 60 s after Argo CD found it to prune (OutOfSync/Healthy at fcce705c)
+[  1398s] proof: cluster-configs-kind-abc-argoprune-rnd Synced again: after 317 s
+[  1545s] proof: cluster-configs-kind-abc-argoprune-rnd deleting: after 147 s
+[  1546s] proof: deletion of cluster-configs-kind-abc-argoprune-rnd approved at 2026-12-09T09:03:10Z (it began 2026-12-09T09:03:09Z)
+[  1557s] proof: abc-argoprune-rnd is gone: after 10 s
+[  1742s] proof: cluster-configs-kind-abc-argoappset-rnd Synced and Healthy: after 185 s
+[  1742s] proof: accident 2: ApplicationSet cluster-configs-kind deleted (kubectl's default, background; its finalizers ['resources-finalizer.argocd.argoproj.io'])
+[  1742s] proof: ApplicationSet cluster-configs-kind is gone: after 0 s
+[  1772s] proof: accident 2, 30 s after: cluster-configs-kind-abc-argoappset-rnd Synced/Healthy at 9a654c0a deleting; abc-argoappset-rnd Active
+[  1773s] proof: ApplicationSet cluster-configs-kind re-applied
+[  1773s] proof: rescue: the finalizer of cluster-configs-kind-abc-argoappset-rnd removed by hand
+[  1783s] proof: cluster-configs-kind-abc-argoappset-rnd Synced and Healthy under the new ApplicationSet: after 11 s
+[  2134s] proof: cluster-configs-kind-abc-argoappset-rnd deleting: after 350 s
+[  2135s] proof: deletion of cluster-configs-kind-abc-argoappset-rnd approved at 2026-12-09T09:12:59Z (it began 2026-12-09T09:12:58Z)
+[  2145s] proof: abc-argoappset-rnd is gone: after 10 s
+[  2159s] proof: the proof's own objects deleted: ['cluster-configs-kind', 'cmapi-namespaces', 'cmapi-argocd-proof']
+argocd-bootstrap: top (after the proof, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 683m of 4, memory working set 2124Mi of 4905Mi
+argocd-bootstrap:   pod argocd-application-controller-0: cpu 19m, memory working set 59.1Mi
+argocd-bootstrap:   pod argocd-applicationset-controller-b746b764f-5nq5h: cpu 9m, memory working set 21.8Mi
+argocd-bootstrap:   pod argocd-redis-6cd5675688-c5fhk: cpu 9m, memory working set 4.5Mi
+argocd-bootstrap:   pod argocd-repo-server-5444896658-46k8p: cpu 5m, memory working set 25.5Mi
+argocd-bootstrap: requests on the node (after the proof): cpu 1230m (30%), memory 802Mi (16%)
+rc=0

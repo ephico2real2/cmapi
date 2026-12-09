@@ -1,0 +1,201 @@
+# Argo CD delivery: install, prove, take away
+
+This guide installs cmapi's own Argo CD on a cluster, proves one namespace through it, and removes it again (#64, #65, story #28).
+The design is [`docs/reviews/2026-11-05-deployment-design.md`](reviews/2026-11-05-deployment-design.md): Argo CD Core in namespace
+`cmapi-argocd`, an ApplicationSet that makes one Application per namespace folder, deletes held until an operator confirms them, and
+an admission policy that keeps Argo CD's controller to the namespaces cmapi manages. The sources each decision rests on, quoted, are
+in [`reviews/2026-12-09-issue-64-argocd-kind/research.md`](reviews/2026-12-09-issue-64-argocd-kind/research.md).
+
+Run on kind (`cmapi-test`, Podman) on 2026-12-09. **Not run on CRC yet**: CRC still delivers with `apply` (docs/13, "The full request
+flow"), and the steps below for CRC are Wave 5's.
+
+## What it installs
+
+| Object | Scope | From |
+|---|---|---|
+| Namespace `cmapi-argocd` | cluster | `deploy/manifests/bootstrap/00-namespace.yaml` |
+| CRDs `applications.argoproj.io`, `applicationsets.argoproj.io`, `appprojects.argoproj.io` | cluster | upstream `core-install.yaml` at v3.5.9's commit, checked by SHA-256 |
+| ValidatingAdmissionPolicy and binding `cmapi-argocd-managed-only` | cluster | `bootstrap/30-containment/10-managed-only-policy.yaml` |
+| ClusterRole and ClusterRoleBinding `cmapi-argocd-application-controller` | cluster | `bootstrap/30-containment/20-controller-rbac.yaml` |
+| Role and RoleBinding `cmapi-reader-applications` | `cmapi-argocd` | `bootstrap/30-containment/30-reader-applications.yaml` |
+| Argo CD Core: 4 ServiceAccounts, 3 Roles and their bindings, 6 ConfigMaps, Secret `argocd-secret`, 4 Services, 3 Deployments, the controller's StatefulSet, 4 NetworkPolicies | `cmapi-argocd` | `bootstrap/20-argocd/argocd-core.yaml` |
+| AppProject `cmapi-namespaces`, ApplicationSet `cluster-configs-crc` | `cmapi-argocd` | `bootstrap/crc/`, with `--environment crc` only |
+| Secret `cmapi-cluster-configs-repo` (the deploy key) | `cmapi-argocd` | `argocd-bootstrap.py repo-credential` |
+
+At run time Argo CD adds, in `cmapi-argocd`: Secret `argocd-redis` (Redis's password, made by its init container) and one
+Application per namespace folder. Through those Applications it creates and deletes the managed namespaces themselves.
+
+Requests: memory 256 Mi (controller 128, repo-server 64, ApplicationSet controller 48, Redis 16) and CPU 110m (50, 10, 25, 25); memory limits 960 Mi.
+CRC's stop line is 2 GiB of request headroom (`crc-guard.py headroom`), which the installer checks before its first write on CRC.
+
+## Install
+
+Every script refuses a cluster it was not pointed at: `--target crc` stops unless `oc` talks to `https://api.crc.testing:6443`, and
+`--target kind` stops unless every node of the context is kind's. Run them with the cmapi venv's python (they need PyYAML), from the
+repository's root.
+
+```bash
+# kind, Podman: Core's NetworkPolicies stop the pods' DNS replies there (below), so they are left out
+deploy/argocd-bootstrap.py --target kind --kubeconfig <kind kubeconfig> install --without-netpol
+# CRC (Wave 5): with CRC's AppProject and ApplicationSet; the NetworkPolicies stay
+deploy/argocd-bootstrap.py --target crc install --environment crc
+```
+
+Each object is created with a receipt (`~/.local/state/cmapi/receipts/argocd-<target>/`), the uid the API server gave it. Run it
+again to update: an object whose receipt is current is applied server-side; an object that is there without a receipt stops the run
+before its first write, so the install never takes over another Argo CD's CRDs or anyone else's object.
+
+The order holds the controller in: the admission policy is created before the controller's ClusterRole, and both before Argo CD runs.
+
+On kind each Argo CD pod runs as UID 54321 in group 0, as OpenShift runs a pod with an arbitrary UID; the files ship with no UID, and
+CRC's `restricted-v2` assigns one.
+
+## The repository credential
+
+The configuration repository `ephico2real2/cmapi-cluster-configs` is private, so Argo CD needs a read-only key. One deploy key per
+cluster, made by the repository's owner, never the bot's key (which can write):
+
+1. Make the key, with no passphrase (Argo CD cannot type one):
+   `ssh-keygen -t ed25519 -N '' -C 'argocd-crc' -f ~/cmapi-argocd-key/id_ed25519` (in a folder made with `mkdir -m 700`).
+2. On GitHub, the repository's **Settings → Deploy keys → Add deploy key**: the `.pub` file, **Allow write access** left off.
+3. Load it: `deploy/argocd-bootstrap.py --target crc repo-credential --key-file ~/cmapi-argocd-key/id_ed25519`. It refuses a key with a
+   passphrase or of another type, a URL other than the ApplicationSet's, and a host whose published keys (`api.github.com/meta`) are
+   not all in `argocd-ssh-known-hosts-cm`. The key goes to the API server in the request body; it is never an argument or a line of output.
+4. Delete the local copy.
+
+## The instance's configuration
+
+In `deploy/manifests/environments/crc/20-config.yaml`, `integrations.yaml` (or CRC's own `delivery` in `clusters.yaml`):
+
+```yaml
+delivery:
+  mode: argocd
+  argocd: {"controllerServiceAccount":"system:serviceaccount:cmapi-argocd:argocd-application-controller","namespace":"cmapi-argocd","rootApplication":"cluster-configs-{clusterId}-{namespace}"}
+```
+
+`rootApplication` names one Application per namespace, as the ApplicationSet makes them (`core/sync.py`, `application_name`). This
+change is Wave 5's, with the CRC run; apply mode is removed by #84 only after it.
+
+## The proof
+
+```bash
+PYTHONPATH=cmapi/src deploy/argocd-proof.py --target kind --kubeconfig <kind kubeconfig> run
+PYTHONPATH=cmapi/src deploy/argocd-proof.py --target crc run --ca <bundle from deploy/crc-trust.sh --mac-ca>
+```
+
+**On CRC** the proof uses cmapi's API alone: `cmapi.requester` creates `abc-argoproof-dev`; the approval rules decide; the worker
+opens, checks and merges the pull request; Argo CD syncs; the request ends `synced` with the worker's `argocd` reads among its events.
+Then the delete, approved by `cmapi.approver-platform`, merged; the Application waits on `Delete=confirm` with the namespace still
+there and the request `awaiting_prune`; the proof's `approve-delete` confirms it; the namespace goes and the request ends `synced` on
+the worker's read of absence. It records `oc adm top node` before and after.
+
+**On kind** cmapi has no Git host, so the proof plays the request path and nothing else: cmapi's renderer makes the folder from CRC's
+configuration, and a commit to a repository served by `git daemon` inside the cluster, to Argo CD only, stands for the merged pull
+request. The AppProject and ApplicationSet are CRC's files with only the repository and the cluster id swapped. Argo CD and the
+worker's read are the real ones: `ArgoCdSignal`, `not_synced` and `confirmed_by_read` from `core/sync.py`, with the reader's identity.
+It then measures the two accidents the design left open: `namespace.yaml` removed alone, and the ApplicationSet deleted.
+
+## Confirming a delete
+
+```bash
+deploy/argocd-proof.py --target crc approve-delete <namespace> --request <the delete request's id> --ca <bundle>
+```
+
+It refuses unless the cluster's ApplicationSet is there, this namespace's Application alone is deleting, and on CRC the cmapi delete
+request for the namespace is `awaiting_prune`. Then it sets `argocd.argoproj.io/deletion-approved` to the current UTC time, which
+must not be earlier than the Application's deletion: an approval given in advance is ignored. A person running `oc annotate` by hand
+skips these checks; the admission policy cannot look up a request.
+
+## If a commit removes `namespace.yaml` alone
+
+The Namespace's own `Prune=confirm` (cmapi's renderer) holds it: the Application's sync waits, "waiting for pruning confirmation of
+/Namespace/<namespace>", and the namespace stays Active. Restore the file in Git. The waiting operation was planned at the earlier
+commit, so the restore does not end it: once the Application compares the restored commit, terminate the operation, and never approve
+it, because `deletion-approved` also confirms that prune and would delete the namespace:
+
+```bash
+oc patch applications.argoproj.io <application> -n cmapi-argocd --type=merge -p '{"status":{"operationState":{"phase":"Terminating"}}}'
+```
+
+Measured on kind: 5 minutes after the restore the Application compared the restored commit as Synced while its operation still waited
+at the earlier one; the patch ended it in a second ("Failed: Operation terminated"), the Application Synced and the namespace Active.
+`approve-delete` refuses an Application that is not deleting, so it cannot confirm such a prune.
+
+## If the ApplicationSet is deleted, or every folder goes at once
+
+Each Application goes into deletion, and `Delete=confirm` holds every namespace. Nobody may approve meanwhile: `approve-delete`
+refuses while the ApplicationSet is absent or another Application is deleting. Recovery: re-apply the ApplicationSet (or restore the
+folders), then remove each held Application's finalizer
+(`oc patch applications.argoproj.io <name> -n cmapi-argocd --type=json -p '[{"op":"replace","path":"/metadata/finalizers","value":[]}]'`);
+the ApplicationSet makes it again, and it finds its namespace as Git has it.
+
+## Take it away
+
+```bash
+deploy/argocd-bootstrap.py --target crc rollback --yes
+```
+
+It stops while any Application exists: deleting one deletes its namespace once approved. Delete each namespace through a cmapi delete
+request first, or pass `--orphan-applications`, which deletes each ApplicationSet with its Applications orphaned and each Application
+with its finalizer removed, so every namespace and object they delivered stays where it is. Then it deletes, in reverse order, each
+object whose live uid is its receipt's, with that uid and the live resourceVersion as preconditions; the policy goes after the
+controller's role, a CRD stays while any object of it exists anywhere, and it waits until the namespace and the CRDs are gone. Whatever is not this install's is left and named. Measured on kind: every object of the install deleted, and the cluster's namespaces back to the seven it had (`09-rollback.log`).
+
+## Measured on kind
+
+On `cmapi-test` (kind v0.33.0, node v1.35.8, one node of 4 CPUs and 4,905 Mi in Podman's machine), 2026-12-09. The logs are in
+[`reviews/2026-12-09-issue-64-argocd-kind/kind-logs/`](reviews/2026-12-09-issue-64-argocd-kind/kind-logs/).
+
+**The proof** (`05-proof-kind.log`), every stage passed:
+
+| Stage | Measured |
+|---|---|
+| Create: merge to the Application | 184 s (the ApplicationSet's 3-minute Git poll) |
+| Create: the Application Synced at the merge, and the worker's read confirming it | 12 s more: "1 Namespace, 1 ResourceQuota and 2 LimitRanges match the plan, as do 1 RoleBinding", every resource `Synced`, under the narrowed role with the policy in force |
+| Delete: merge to the Application deleting | 349 s (the poll and the repo-server's revision cache) |
+| Delete: held | the namespace Active for 60 s with no approval; the controller logged "Resource { LimitRange ... } requires manual confirmation to delete" |
+| Delete: approved to gone | 11 s; the reader's read then found no namespace (the prune job's rule) |
+| `namespace.yaml` removed alone | held: "waiting for pruning confirmation of /Namespace/abc-argoprune-rnd", the namespace Active; after the restore, see "If a commit removes `namespace.yaml` alone" |
+| The ApplicationSet deleted (with the design's finalizer) | gone at once, its Application deleting 30 s later, the namespace Active; re-applied and the Application's finalizer removed, it was `Synced` again 11 s later with its namespace (#1067) |
+| A folder holding a Deployment and a ResourceQuota for `kube-system` (`07-proof-kind-attack-scale.log`) | neither created: "Resource apps/Deployment miner is excluded in the settings" (`resource.inclusions`), and "namespace kube-system is not permitted in project 'cmapi-namespaces'", which fails the whole sync, so nothing of the folder was applied |
+
+**The repository credential** (`08-credential-check.log`, with a throwaway key on no account): a key with a passphrase and an RSA key
+refused; GitHub's three published keys found in `argocd-ssh-known-hosts-cm`; with the Secret loaded, Argo CD's answer for the private
+repository was "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey]": the host was verified and the
+key was offered, and only GitHub's refusal of an unknown key stopped it.
+**Containment** (`03-containment-installed.log`, as the running controller's identity): 37 of 37 RBAC cases and 32 of 32 admission
+cases as they must be: it may not delete or change its policy or binding, any webhook, ClusterRole or ClusterRoleBinding, escalate,
+impersonate, exec, read a Secret elsewhere, or write a workload, a Role, a ConfigMap or a Secret; the policy refuses an unlabelled
+namespace, a reserved name, another project's namespace (also by labelling it first), `pod-security.kubernetes.io/enforce` and other
+reserved keys, and every RoleBinding cmapi does not render. The same test as CI runs it (it applies and removes the files itself) passed after the rollback (`10-containment-selfcontained.log`); against upstream's `*`-on-`*` role in place of the narrowed one, 36 cases failed, among them "can-i delete validatingadmissionpolicies: yes" and "admitted: the delete of the containment policy" (`11-containment-upstream-role.log`).
+
+**Cost.** Before the install the node's requests were CPU 1,150m and memory 546 Mi, its working set 1,245 Mi
+(`01-install.log`). The install added 256 Mi and 80m of requests (802 Mi after; the CPU requests have since been set from the
+measurements below, 110m in all). Working sets, from the kubelet's `/metrics/resource` (kind has no Metrics API, so not `kubectl top`;
+it is what metrics-server reads), each CPU figure a rate over 15 s:
+
+| When | Controller | ApplicationSet controller | Repo-server | Redis | Together |
+|---|---|---|---|---|---|
+| Idle, just installed | 21.6 Mi, 4m | 22.3 Mi, 2m | 20.6 Mi, 2m | 4.4 Mi, 20m | 69 Mi |
+| After the proof (5 namespaces made and deleted) | 59.1 Mi, 19m | 21.8 Mi, 9m | 25.5 Mi, 5m | 4.5 Mi, 9m | 111 Mi |
+| 30 Applications, all Synced | 89.8 Mi, 27m | 39.1 Mi, 50m | 29.2 Mi, 0m | 4.8 Mi, 12m | 163 Mi |
+
+Each is under its memory request (128, 48, 64, 16 Mi) and well under its limit. The node's own working set moved from 1,245 Mi to
+2,444 Mi over the whole run, which counts the images pulled into the page cache, Kyverno's work on each new namespace and the
+proof's own objects, not Argo CD alone; the Podman machine's available memory went from 2,837 to 2,333 MiB with Argo CD idle.
+**30 namespaces at once** (`07-proof-kind-attack-scale.log`, `07b-scale-finish.log`; the design's unmeasured condition for the
+layout, D1): one merge of 30 folders gave 30 Applications, all `Synced` and `Healthy` 369 s after the merge, at the working sets above
+(163 Mi together). One merge removing all 30 put every Application into deletion with all 30 namespaces still Active; approved
+together (the proof's own namespaces, deleted on purpose), all 30 were gone 104 s later. On this node, already loaded, the burst
+saturated the CPU (4,729m over 15 s on 4 CPUs): the repo-server's liveness probe timed out and the kubelet restarted it once, and
+the controller's readiness probe timed out once; every Application recovered without help. The proof's run stopped there on one
+`kubectl` answer of that moment ("the server doesn't have a resource type \"applications\"" while the CRD was served); the scripts now
+ask again on such an answer and never read it as an absence, and the deletion was finished by `07b-scale-finish.log`.
+
+## Podman's kind and Core's NetworkPolicies
+
+With Core's four NetworkPolicies applied, the ApplicationSet controller could not resolve the repo-server: "dns: A record lookup error:
+lookup argocd-repo-server on 10.96.0.10:53: dial udp 10.96.0.10:53: i/o timeout" (2026-12-09, `cmapi-test`). The policies are
+ingress-only, so a correct enforcer lets the reply back in; this is the deployment design's measured failure of Podman's kind (D8),
+again. `--without-netpol` leaves them out on Podman's kind only; CI's Docker-backed kind and CRC keep them, and CRC's OVN-Kubernetes is
+where they are proven.

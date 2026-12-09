@@ -1,0 +1,27 @@
+argocd-bootstrap: target kind: cmapi-test-control-plane
+argocd-bootstrap: top (before the proof, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 1553m of 4, memory working set 2123Mi of 4905Mi
+argocd-bootstrap:   pod argocd-application-controller-0: cpu 18m, memory working set 59.6Mi
+argocd-bootstrap:   pod argocd-applicationset-controller-b746b764f-5nq5h: cpu 7m, memory working set 21.8Mi
+argocd-bootstrap:   pod argocd-redis-6cd5675688-c5fhk: cpu 0m, memory working set 4.5Mi
+argocd-bootstrap:   pod argocd-repo-server-5444896658-46k8p: cpu 3m, memory working set 25.5Mi
+argocd-bootstrap: requests on the node (before the proof): cpu 1230m (30%), memory 802Mi (16%)
+[    22s] proof: the fixture's port-forward answers: after 1 s
+[    23s] proof: fixture: git://cmapi-git.cmapi-argocd-proof.svc.cluster.local/cluster-configs.git on main at c47224d3
+[    23s] proof: AppProject cmapi-namespaces and ApplicationSet cluster-configs-kind: CRC's files, repository and cluster id swapped
+[    23s] proof: attack: abc-argoattack-rnd's folder holds its own objects, a Deployment and a ResourceQuota for kube-system
+[   208s] proof: cluster-configs-kind-abc-argoattack-rnd refuses what the project does not permit: after 184 s
+[   208s] proof: attack: Argo CD's words: [[{"lastTransitionTime": "2026-12-09T09:17:15Z", "message": "Resource apps/Deployment miner is excluded in the settings", "type": "ExcludedResourceWarning"}], "one or more synchronization tasks are not valid: namespace kube-system is not permitted in project 'cmapi-namespaces'. Retrying attempt #1 at 9:17AM."]
+[   208s] proof: attack: neither the Deployment nor the kube-system quota exists; abc-argoattack-rnd is None
+[   567s] proof: cluster-configs-kind-abc-argoattack-rnd deleting or gone: after 359 s
+[   568s] proof: cluster-configs-kind-abc-argoattack-rnd is gone: after 1 s
+[   568s] proof: abc-argoattack-rnd is gone: after 0 s
+[   569s] proof: scale: 30 namespace folders merged in one commit
+[   938s] proof: scale: all 30 Applications Synced and Healthy: after 369 s
+argocd-bootstrap: top (with 30 Applications, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 4729m of 4, memory working set 2444Mi of 4905Mi
+argocd-bootstrap:   pod argocd-application-controller-0: cpu 27m, memory working set 89.8Mi
+argocd-bootstrap:   pod argocd-applicationset-controller-b746b764f-5nq5h: cpu 50m, memory working set 39.1Mi
+argocd-bootstrap:   pod argocd-redis-6cd5675688-c5fhk: cpu 12m, memory working set 4.8Mi
+argocd-bootstrap:   pod argocd-repo-server-5444896658-46k8p: cpu 0m, memory working set 29.2Mi
+argocd-bootstrap: requests on the node (with 30 Applications): cpu 1235m (30%), memory 818Mi (16%)
+proof: STOP: get applications.argoproj.io -n cmapi-argocd: error: the server doesn't have a resource type "applications" in group "argoproj.io"
+rc=1

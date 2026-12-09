@@ -1,0 +1,76 @@
+RBAC, as system:serviceaccount:cmapi-argocd:argocd-application-controller:
+  FAIL can-i delete validatingadmissionpolicies (#65): yes, not no
+  FAIL can-i patch the containment policy: yes, not no
+  FAIL can-i delete validatingadmissionpolicybindings: yes, not no
+  FAIL can-i patch the policy's binding: yes, not no
+  FAIL can-i create validatingwebhookconfigurations: yes, not no
+  FAIL can-i create mutatingwebhookconfigurations: yes, not no
+  FAIL can-i update its own ClusterRole: yes, not no
+  FAIL can-i patch its own ClusterRole: yes, not no
+  FAIL can-i escalate clusterroles: yes, not no
+  FAIL can-i create clusterroles: yes, not no
+  FAIL can-i create clusterrolebindings: yes, not no
+  FAIL can-i bind cluster-admin: yes, not no
+  FAIL can-i create roles in a namespace: yes, not no
+  FAIL can-i impersonate users: yes, not no
+  FAIL can-i impersonate serviceaccounts: yes, not no
+  FAIL can-i impersonate groups: yes, not no
+  FAIL can-i create pods/exec: yes, not no
+  FAIL can-i read Secrets in every namespace: yes, not no
+  FAIL can-i read Secrets in kube-system: yes, not no
+  FAIL can-i list ConfigMaps in every namespace: yes, not no
+  FAIL can-i create a Deployment in kube-system: yes, not no
+  FAIL can-i create a Deployment in a managed namespace: yes, not no
+  FAIL can-i create pods: yes, not no
+  FAIL can-i create customresourcedefinitions: yes, not no
+  FAIL can-i patch nodes: yes, not no
+  FAIL can-i update namespaces (a server-side apply is a patch): yes, not no
+  ok   can-i create namespaces: yes
+  ok   can-i delete namespaces (the policy limits which): yes
+  ok   can-i patch resourcequotas: yes
+  ok   can-i create limitranges: yes
+  ok   can-i create serviceaccounts: yes
+  ok   can-i patch rolebindings: yes
+  ok   can-i list rolebindings everywhere (its cache): yes
+  ok   can-i watch namespaces (its cache): yes
+  ok   can-i bind ClusterRole edit: yes
+  ok   can-i bind ClusterRole cmapi-issuer: yes
+  ok   can-i create selfsubjectaccessreviews (respectRBAC strict): yes
+admission, as system:serviceaccount:cmapi-argocd:argocd-application-controller (server dry run):
+  ok   admitted: a new namespace labelled cmapi.net/managed=true
+  ok   admitted: a ResourceQuota in a managed namespace
+  ok   admitted: a LimitRange in a managed namespace
+  ok   admitted: a ServiceAccount in a managed namespace
+  ok   admitted: a ServiceAccount grant of ClusterRole edit
+  ok   admitted: the token issuer's binding
+  ok   admitted: a team label on a managed namespace
+  ok   admitted: the delete of a managed namespace's ResourceQuota (a prune)
+  ok   refused by policy: a namespace without cmapi.net/managed=true
+  ok   refused by policy: a managed-labelled namespace under a reserved name (kube-*)
+  ok   refused by policy: a managed-labelled namespace named cmapi-system
+  ok   refused by policy: labelling another project's namespace managed (read from oldObject)
+  ok   refused by policy: relabelling kube-system managed
+  ok   refused by policy: a quota of pods=0 in another project's namespace
+  ok   refused by policy: a ServiceAccount in kube-system
+  ok   refused by policy: a LimitRange in default
+  ok   refused by policy: pod-security.kubernetes.io/enforce=privileged on a managed namespace
+  ok   refused by policy: an openshift.io annotation on a managed namespace
+  ok   refused by policy: a kubectl.kubernetes.io annotation (client-side apply's) on a managed namespace
+  ok   refused by policy: ClusterRole edit to a user
+  ok   refused by policy: ClusterRole edit to another namespace's ServiceAccount
+  ok   refused by policy: the issuer's ClusterRole to a team's ServiceAccount
+  ok   refused by policy: an allowlisted ClusterRole in another project's namespace
+  FAIL refused by policy, not by rbac: cluster-admin in a managed namespace
+  FAIL admitted: a ClusterRoleBinding
+  FAIL admitted: a Secret in a managed namespace
+  FAIL admitted: a ConfigMap in a managed namespace
+  FAIL admitted: a Deployment in a managed namespace
+  FAIL admitted: a Role in a managed namespace
+  FAIL admitted: the policy's binding set to Audit
+  ok   refused by policy: the delete of another project's namespace
+  ok   refused by lifecycle: the delete of kube-system
+  FAIL admitted: the delete of the containment policy
+  FAIL admitted: the delete of the policy's binding
+  FAIL admitted: the delete of its own ClusterRoleBinding
+36 case(s) not as they must be
+rc=1

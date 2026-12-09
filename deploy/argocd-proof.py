@@ -361,7 +361,10 @@ def run_kind(c: Cluster, a: argparse.Namespace) -> None:
                     c.run("delete", resource, name, "-n", where, "--cascade=orphan", "--ignore-not-found", check=False)
                 else:
                     c.run("delete", resource, name, *(["-n", where] if where else []), "--ignore-not-found", "--timeout=180s", check=False)
-            left = [x["metadata"]["name"] for x in c.json("get", "applications.argoproj.io", "-n", ARGO_NS)["items"]]
+            try:
+                left = [x["metadata"]["name"] for x in c.json("get", "applications.argoproj.io", "-n", ARGO_NS)["items"]]
+            except Stop as exc:                         # the cleanup reports what it could not read, and goes on
+                left = [f"(not read: {exc})"]
             if left:
                 say(f"left for a person to look at: Applications {left} (their namespaces stay)")
             say(f"the proof's own objects deleted: {[m[1] for m in made]}")

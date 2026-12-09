@@ -1,0 +1,13 @@
+[     2s] proof: scale: all 30 Applications deleting: after 2 s
+[    15s] proof: scale: 30 of 30 namespaces still Active before any approval
+[    93s] proof: scale: 30 deletions approved at 2026-12-09T09:39:59Z
+[   197s] proof: scale: all 30 namespaces gone: after 104 s
+[   198s] proof: scale: all 30 Applications gone: after 0 s
+[   231s] proof: scale: the proof's ApplicationSet, AppProject and fixture namespace deleted
+argocd-bootstrap: top (after the scale stage, kubelet /metrics/resource, no Metrics API on this cluster): node cmapi-test-control-plane cpu 2248m of 4, memory working set 2139Mi of 4905Mi
+argocd-bootstrap:   pod argocd-application-controller-0: cpu 24m, memory working set 88.3Mi
+argocd-bootstrap:   pod argocd-applicationset-controller-b746b764f-5nq5h: cpu 16m, memory working set 30.5Mi
+argocd-bootstrap:   pod argocd-redis-6cd5675688-c5fhk: cpu 17m, memory working set 4.8Mi
+argocd-bootstrap:   pod argocd-repo-server-5444896658-46k8p: cpu 2m, memory working set 29.4Mi
+argocd-bootstrap: requests on the node (after the scale stage): cpu 1230m (30%), memory 802Mi (16%)
+rc=0

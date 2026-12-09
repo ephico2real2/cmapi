@@ -48,13 +48,16 @@ IMAGES = {
     "public.ecr.aws/docker/library/redis:8.2.3-alpine":
         "public.ecr.aws/docker/library/redis:8.2.3-alpine@sha256:08ad0b1d280850169a790dba1393ff7a90aef951fc19632cf4d3ce4f78e679ba",
 }
-# Memory as the design decided (D2, Opus's figures); CPU requests from the idle use measured on kind (out-64-argo/measure),
-# with no CPU limit: a limit throttles the controller during a sync and buys nothing on a node that is not CPU-bound.
+# Memory as the design decided (D2, Opus's figures), each above the working set measured on kind with 30 Applications (controller
+# 89.8 Mi, ApplicationSet controller 39.1 Mi, repo-server 29.2 Mi, Redis 4.8 Mi; docs/reviews/2026-12-09-issue-64-argocd-kind).
+# CPU requests at or above the highest 15-second rate measured there (controller 27m, ApplicationSet controller 50m while it made 30
+# Applications and 0 to 9m otherwise, Redis 0 to 28m, repo-server 0 to 5m), and no CPU limit: a limit throttles a sync and buys
+# nothing on a node whose scarce resource is memory (CRC: the 2 GiB stop line).
 RESOURCES = {
     "argocd-application-controller": {"requests": {"cpu": "50m", "memory": "128Mi"}, "limits": {"memory": "512Mi"}},
     "argocd-repo-server": {"requests": {"cpu": "10m", "memory": "64Mi"}, "limits": {"memory": "256Mi"}},
-    "argocd-applicationset-controller": {"requests": {"cpu": "10m", "memory": "48Mi"}, "limits": {"memory": "128Mi"}},
-    "argocd-redis": {"requests": {"cpu": "10m", "memory": "16Mi"}, "limits": {"memory": "64Mi"}},
+    "argocd-applicationset-controller": {"requests": {"cpu": "25m", "memory": "48Mi"}, "limits": {"memory": "128Mi"}},
+    "argocd-redis": {"requests": {"cpu": "25m", "memory": "16Mi"}, "limits": {"memory": "64Mi"}},
 }
 # The kinds cmapi writes to a namespace's folder (cmapi/src/cmapi/core/render/manifests.py, WRITTEN_KINDS), by API group.
 # cmapi/tests/service/test_argocd_bootstrap_64.py holds this list equal to WRITTEN_KINDS and to the narrowed ClusterRole.
