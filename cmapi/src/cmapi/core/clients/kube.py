@@ -88,6 +88,16 @@ def _collection(entry: tuple[str, bool], namespace: str | None) -> str:
     return path
 
 
+def apply_body(doc: Mapping[str, Any]) -> str:
+    """The body of a server-side apply: the document as JSON, which "All JSON messages are valid YAML" makes an
+    application/apply-patch+yaml body (Kubernetes, "Server-Side Apply"). TypeError or ValueError for a value that JSON cannot
+    carry, before anything is sent: core/sync.py builds every document's body with this before an apply's first write
+    (#1048). allow_nan=False, as RFC 8259 permits no NaN or Infinity: json.dumps would otherwise write the token NaN, and the
+    API server reads such a body with apimachinery's util/yaml.Unmarshal (apiserver, endpoints/handlers/patch.go), that is
+    sigs.k8s.io/yaml, which takes NaN as the string "NaN" (measured, sigs.k8s.io/yaml v1.6.0)."""
+    return json.dumps(doc, allow_nan=False)
+
+
 _JSON_TYPES = {list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null"}
 
 
@@ -462,7 +472,7 @@ class KubeClient:
         path = resource_path(kind, meta.get("namespace"))
         # Quoted as in delete: httpx would read a "#" or "?" in the name as a fragment or a query, and write another object.
         r = self._request("PATCH", f"{path}/{quote(meta['name'], safe='')}", params={"fieldManager": field_manager, "force": "true"},
-                          content=json.dumps(doc), headers={"Content-Type": "application/apply-patch+yaml"})
+                          content=apply_body(doc), headers={"Content-Type": "application/apply-patch+yaml"})
         if r.status_code >= 400:
             raise self._error(r.status_code, path, r.text)
         return self._object(r, path)

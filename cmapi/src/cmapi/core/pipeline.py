@@ -1387,17 +1387,15 @@ def folder_not_utf8(ns: str, exc: NotUtf8) -> Problem:
 
 
 def folder_not_yaml(ns: str, errors: Mapping[str, yaml.YAMLError]) -> Problem:
-    """409: a manifest of the folder is not YAML (#680), so no plan can read the namespace. A conflict with the folder's state
-    that the caller resolves in Git and then sends again (RFC 9110, section 15.5.10), as folder-not-utf8 is. The detail names
-    the first file and where PyYAML stopped (a MarkedYAMLError's problem and mark); `paths` names each file."""
+    """409: a manifest of the folder is not YAML (#680), or holds a value that JSON cannot carry (#1048), so no plan can read
+    the namespace. A conflict with the folder's state that the caller resolves in Git and then sends again (RFC 9110, section
+    15.5.10), as folder-not-utf8 is. The detail names the first file and where PyYAML stopped (kube_yaml.problem_at, the words
+    that apply mode's refusal of the same file uses); `paths` names each file."""
     paths = sorted(errors)
-    first = errors[paths[0]]
-    mark = getattr(first, "problem_mark", None)
-    where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
-    what = getattr(first, "problem", None) or type(first).__name__
     more = f" and {len(paths) - 1} more" if len(paths) > 1 else ""
-    return Problem.conflict("folder-not-yaml", f"The folder of {ns} holds {paths[0]}{more}, which is not YAML: {what}{where}. "
-                                               "Correct it in Git, then send the request again", paths=paths)
+    return Problem.conflict("folder-not-yaml", f"The folder of {ns} holds {paths[0]}{more}, which is not YAML: "
+                                               f"{kube_yaml.problem_at(errors[paths[0]])}. Correct it in Git, then send the "
+                                               "request again", paths=paths)
 
 
 def several_quotas(ns: str, quotas: list[dict[str, Any]], *, kept: bool) -> Problem:

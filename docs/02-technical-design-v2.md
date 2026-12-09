@@ -169,7 +169,7 @@ Reads return the live object now; writes return a ChangeRequest at once (202) an
 | not-found | 404 | No route and no file of the instance has the path, under `/static` too: the router's own 404, before any route runs (#644) |
 | method-not-allowed | 405 | The path does not take the method. `Allow` lists every method of the path, also on a HEAD, which has no content (#634, #644) |
 | change-pending | 409 | An open request already targets this object |
-| folder-not-yaml | 409 | A manifest of the namespace's folder does not parse as YAML (#680); `paths` names each one and `detail` says where the parser stopped. Nothing is planned |
+| folder-not-yaml | 409 | A manifest of the namespace's folder does not parse as YAML (#680), or holds a value that JSON cannot carry (#1048: `!!binary`, `!!set`, `!!omap`, `!!pairs`, `.nan`, `.inf`, a null or float key); `paths` names each one and `detail` says where the parser stopped. Nothing is planned |
 | namespace-not-adoptable | 409 | `POST .../namespaces/{ns}:adopt`: the namespace is not a candidate for adoption (story #26, the adoption design's D1); `rule` says why: `not-labelled`, `managed`, `tracked-elsewhere` (with `application`), `excluded` or `terminating`. Nothing is planned |
 | several-resource-quotas | 409 | The namespace's folder holds several ResourceQuotas, and the change sends `quota` or moves the tier (or, when none of them is cmapi's `<ns>-quota`, sends `limitRange`) without naming the object it changes (the adoption design's D9, #250); `resourceQuotas` names them. A change of labels, annotations or the expiry keeps them |
 | precondition-required / failed | 428 / 412 | Missing If-Match, or `If-Match: *` (428); no strong tag it lists is the current ETag (412). A conditional read answers 412 too, in the order of RFC 9110, section 13.2.2: an If-Match that is not `*` and lists no strong tag equal to the answer's ETag, and, on a file under `/static/swagger` or `/static/redoc`, an If-Unmodified-Since earlier than its Last-Modified (`not_modified`, `cmapi/src/cmapi/core/etag.py`; #590, #604, #619) |
@@ -2568,6 +2568,23 @@ note names the object, with `kind-not-written` for a kind (`/problems/kind-not-w
 Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scoped resources from being created, except for
 ..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The
 gitops and argocd modes are unchanged: their deliverer applies the folder with its own grants.
+
+**Every body before the first write, each value as Kubernetes reads it (#1048).** `check_plan` builds the body of every
+document the plan writes (`scoped_documents`, with `apply_body` of `core/clients/kube.py`, the JSON that `KubeClient.apply`
+sends), and `apply_folder` hands the client those bodies, so an apply writes every approved document or none. Before, the
+body was built at each write, and a plain date in a kept document (`reviewed: 2026-01-02`, which PyYAML builds as a
+`datetime.date`) raised `TypeError` after the documents before it were written. The folder's one reader (`core/kube_yaml.py`)
+now gives a YAML timestamp's text, as kubectl and Argo CD do: their reader, sigs.k8s.io/yaml, takes it from go-yaml v2, which
+"for backward compatibility reasons ... set[s] it as a string" (go.yaml.in/yaml/v2 v2.4.2, `decode.go`), and kubectl 1.37.1
+sends `"2001-12-14t21:59:43.10-05:00"` for that plain value. It refuses at its place a value that JSON cannot carry
+("Numeric values that cannot be represented in the grammar below (such as Infinity and NaN) are not permitted", and "A name is
+a string", [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), sections 6 and 4): `!!binary`, `!!set`, `!!omap` and
+`!!pairs`, `.nan` and `.inf`, and a key that is null or a float. kubectl refuses `.nan`, `.inf` and a null key too ("json:
+unsupported value: NaN"), writes a float key in Go's float32 spelling (`1.0` as `"1"`), and sends the tagged ones without the
+type their tag declares. The plan's gate reads the folder with that reader, so
+the dry run refuses such a file with 409 `folder-not-yaml`, at the line and column that apply mode's refusal of a stored
+plan names, and accepts exactly what the apply sends; the confirming read compares a date's text with the text the API
+server holds. The record: `docs/reviews/2026-12-08-issue-1048/README.md`.
 
 **The way out of a refused kind on the merged path (#949).** On the PR path the request ends `failed`, holding nothing: a
 person takes the object out of the folder in Git and sends the request again. On the merged path main already holds the plan

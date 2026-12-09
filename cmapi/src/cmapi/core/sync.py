@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Literal, Mapping
 import yaml
 
 from cmapi.core import kube_yaml
-from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, KubeClient, KubeError
+from cmapi.core.clients.kube import RESOURCES, BadResponse, ClusterUnreachable, KubeClient, KubeError, apply_body
 from cmapi.core.plan_read import (Difference, Getter, PlanRead, Unreadable, defaulted_limit, read_plan,  # noqa: F401 (the API)
                                   removed_objects)
 from cmapi.core.plan_read import _docs, _identity
@@ -243,11 +243,15 @@ def scoped_removals(namespace: str, files: Mapping[str, str | None],
 
 def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, str | None],
                previous: Mapping[str, str | None]) -> None:
-    """Every write and every removal of a plan, checked before the first write: ApplyRefused, so that a plan that apply mode
-    cannot finish is not applied in part (#924). `writes` is what apply_folder writes, `files` and `previous` what
-    prune_objects compares; each still checks its own on its own."""
+    """Every write, with the body it sends (scoped_documents), and every removal of a plan, checked before the first write:
+    ApplyRefused, so that a plan that apply mode cannot finish is not applied in part (#924, #1048). `writes` is what
+    apply_folder writes, `files` and `previous` what prune_objects compares; each still checks its own on its own."""
     scoped_documents(writes, namespace)
-    _, why = scoped_removals(namespace, files, previous)
+    try:
+        _, why = scoped_removals(namespace, files, previous)
+    except yaml.YAMLError as exc:
+        # A plan stored before the reader refused a value that JSON cannot carry (#1048) may hold one in its previous folder.
+        raise ApplyRefused(f"nothing applied or pruned: {kube_yaml.problem_at(exc)}") from exc
     if why:
         raise ApplyRefused(f"nothing applied or pruned: {why}")
 
@@ -326,18 +330,26 @@ def set_aside_names(namespace: str, *folders: Mapping[str, str | None]) -> list[
 
 
 def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str, Any]]:
-    """The documents of a folder that apply writes, the Namespace first, each in the request's namespace. ApplyRefused,
-    before anything is written, when one is of a kind that cmapi does not write (_not_written, #924), is not the request's
-    Namespace or an object in it (_outside), or names another apiVersion than the path it is written to (_other_version).
+    """The documents of a folder that apply writes, the Namespace first, each in the request's namespace and as the JSON that
+    the API server receives (apply_body). ApplyRefused, before anything is written, when one is of a kind that cmapi does not
+    write (_not_written, #924), is not the request's Namespace or an object in it (_outside), names another apiVersion than
+    the path it is written to (_other_version), or holds a value that JSON cannot carry (#1048).
 
     The renderer keeps each ResourceQuota and LimitRange that is not cmapi's own as Git holds it (D9), so the plan can hold
     a document that a person wrote. A namespaced document that names no namespace is the request's, as the read takes it
     (plan_read._identity) and as `kubectl apply -n` does (cli-runtime RequireNamespace: it "will either set a namespace if
     none is provided ... or if the namespace is set and does not match the provided value, returns an error"). Each is
-    written with metadata.namespace set, so the URL and the body name the same namespace."""
+    written with metadata.namespace set, so the URL and the body name the same namespace.
+
+    Every body is built here, before the first write, and apply_folder hands the client these: KubeClient.apply's json.dumps
+    raised at a document holding a date after the documents before it were written (#1048). The reader refuses such a value
+    (kube_yaml), so a plan has none since; a file of a plan stored before that is refused here, by its path, as a whole."""
     docs: list[dict[str, Any]] = []
-    for _, text in sorted(files.items(), key=lambda kv: not kv[0].endswith("namespace.yaml")):
-        docs.extend(kube_yaml.load_all(text))
+    for path, text in sorted(files.items(), key=lambda kv: not kv[0].endswith("namespace.yaml")):
+        try:
+            docs.extend(kube_yaml.load_all(text))
+        except yaml.YAMLError as exc:
+            raise ApplyRefused(f"nothing applied: {path}: {kube_yaml.problem_at(exc)}") from exc
     out: list[dict[str, Any]] = []
     for d in docs:
         kind, meta = d.get("kind"), d.get("metadata")
@@ -353,7 +365,11 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
                    or _other_version(d, kind, name))
         if why:
             raise ApplyRefused(f"nothing applied: {why}")
-        out.append(d if kind == "Namespace" else {**d, "metadata": {**meta, "namespace": namespace}})
+        scoped = d if kind == "Namespace" else {**d, "metadata": {**meta, "namespace": namespace}}
+        try:
+            out.append(json.loads(apply_body(scoped)))
+        except (TypeError, ValueError) as exc:
+            raise ApplyRefused(f"nothing applied: {kind}/{meta.get('name')}: a value that JSON cannot carry: {exc}") from exc
     return out
 
 
@@ -364,8 +380,8 @@ class ApplyDelivery:
         self.client = client
 
     def apply_folder(self, files: Mapping[str, str], namespace: str) -> int:
-        """Apply each document of the folder in the request's namespace (scoped_documents): one that is not refuses the
-        whole apply before the first write (ApplyRefused, #756)."""
+        """Apply each document of the folder in the request's namespace (scoped_documents): one that is not, or whose body
+        cannot be built, refuses the whole apply before the first write (ApplyRefused, #756, #1048)."""
         docs = scoped_documents(files, namespace)
         for d in docs:
             self.client.apply(d)

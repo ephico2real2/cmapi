@@ -84,7 +84,9 @@ ACTIONS: dict[str, str] = {
                        "`git ls-tree` shows the same name quoted, with each byte in octal (`caf\\351.yaml`).",
     "folder-not-yaml": "Correct each file that `paths` lists in the namespace's folder in Git so that it parses as YAML, then send "
                        "the request again. `detail` says where the parser stopped in the first one. A file may hold several "
-                       "documents separated by `---`.",
+                       "documents separated by `---`. A value that JSON cannot carry stops it too, as the Kubernetes API takes "
+                       "JSON: a `!!binary`, `!!set`, `!!omap` or `!!pairs` value, `.nan` or `.inf`, or a key that is `~` or a "
+                       "decimal number. Write the value as a string, in quotes.",
     "several-resource-quotas": "Send the change of labels, annotations or the expiry without `quota`, `tier` or `limitRange`, "
                                "and cmapi keeps each ResourceQuota that `resourceQuotas` lists as Git holds it. To change the "
                                "quota, the tier or the limits, leave one ResourceQuota in the namespace's folder in Git, then "

@@ -8,6 +8,28 @@ manifest with a second object, or only a trailing `---`, made each change of its
 parses a folder file calls load_all, which reads every document, and finds the objects it needs by kind. The record is
 docs/reviews/2026-11-25-issue-250/README.md.
 
+The reader's values (#1048). The API server takes JSON, and every Kubernetes reader converts a manifest to JSON before it
+reads it: kubectl, Argo CD, kubeconform and the Kyverno CLI through sigs.k8s.io/yaml's YAMLToJSON, and apply mode's
+deliverer through json.dumps (clients/kube.py, apply_body). PyYAML's safe loader builds YAML 1.1's types as Python's, so
+`reviewed: 2026-01-02` was a datetime.date, and json.dumps raised TypeError at that document, after the documents before it
+in the same apply were written. So this reader builds each value as Kubernetes reads it, or refuses it:
+
+- A timestamp is its text, the type go-yaml v2 gives sigs.k8s.io/yaml: "It looks like a timestamp but for backward
+  compatibility reasons we set it as a string" (go.yaml.in/yaml/v2 v2.4.2, decode.go). kubectl 1.37.1 sends
+  "2001-12-14t21:59:43.10-05:00" for that plain value, and the same text for a key or an explicit !!timestamp.
+- A value of a type that JSON has no form for ("A name is a string", and "Numeric values that cannot be represented in the
+  grammar below (such as Infinity and NaN) are not permitted", RFC 8259, sections 4 and 6) is a YAMLError at its place, as
+  #680 made a value its tag cannot construct: !!binary (bytes), !!set (set), !!omap and !!pairs (lists of tuples), a float
+  that is not finite, and a key that is null or a float. kubectl refuses a float that is not finite and a null key ("json:
+  unsupported value: NaN", "unsupported map key of type"), writes a float key in Go's float32 spelling (1.0 as "1"), and
+  sends the tagged ones without the type their tag declares (the base64 decoded, a set as a mapping of nulls). A key that
+  is an integer or a Boolean is text on the wire, "1" or "true", in both.
+
+So a plan's dry run, whose gate parses each file of the folder with this reader (Pipeline._read_folder), refuses exactly
+the files that the apply would refuse, and every reader (the renderer, the confirming read, the comparator of #949) sees the
+value the API server holds. A timestamp that cmapi writes again (a kept object moved to its own file) is a string now, so
+the writer quotes it. The record is docs/reviews/2026-12-08-issue-1048/README.md.
+
 The writer: YAML text that every reader of a Kubernetes manifest takes back as the same data (#355).
 
 PyYAML quotes a string only when its own resolver would read the plain form as something else, and that resolver is not
@@ -30,6 +52,7 @@ options that were not taken.
 """
 from __future__ import annotations
 
+import math
 import re
 from typing import Any, Iterable
 
@@ -107,12 +130,16 @@ def dump_all(docs: Iterable[Any], **kwargs: Any) -> str:
 
 
 class _KubeSafeLoader(yaml.SafeLoader):
-    """SafeLoader whose value that a standard tag cannot construct fails as a YAMLError at that value (#680).
+    """SafeLoader whose value that a standard tag cannot construct fails as a YAMLError at that value (#680), and whose
+    values are those that Kubernetes reads (#1048, see the module).
 
     SafeConstructor builds a scalar with Python's own types, and they raise their own errors: construct_yaml_timestamp calls
     datetime.date(year, month, day), so a plain 2026-02-30 raises ValueError "day is out of range for month"; !!int abc
     raises ValueError, !!bool maybe KeyError, !!timestamp nope AttributeError (PyYAML 6.0.2, lib/yaml/constructor.py).
-    None of them is a yaml.YAMLError, so no reader would refuse the file as one that PyYAML cannot read."""
+    None of them is a yaml.YAMLError, so no reader would refuse the file as one that PyYAML cannot read.
+
+    Each refusal names the tag's short name or the type and the node's place only: never the value, which is the file's
+    text."""
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
         try:
@@ -120,16 +147,60 @@ class _KubeSafeLoader(yaml.SafeLoader):
         except yaml.YAMLError:
             raise
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
-            # The tag's short name and the node's place only: never the value, which is the file's text.
             raise yaml.constructor.ConstructorError(None, None, f"a value that is not a valid {node.tag.rsplit(':', 1)[-1]}",
                                                     node.start_mark) from exc
+
+    def construct_yaml_timestamp(self, node: yaml.Node) -> str:
+        """The timestamp's text, as sigs.k8s.io/yaml reads it. Built as PyYAML builds it first, so that a date that does
+        not exist (2026-02-30) is still refused as #680 decided."""
+        super().construct_yaml_timestamp(node)
+        return self.construct_scalar(node)
+
+    def construct_yaml_float(self, node: yaml.Node) -> float:
+        value = super().construct_yaml_float(node)
+        if not math.isfinite(value):          # .nan, .inf, and a number past float's range such as 1.0e+400
+            raise yaml.constructor.ConstructorError(None, None, "a float that is not finite, which JSON cannot carry",
+                                                    node.start_mark)
+        return value
+
+    def construct_not_json(self, node: yaml.Node) -> Any:
+        raise yaml.constructor.ConstructorError(None, None, f"a !!{node.tag.rsplit(':', 1)[-1]} value, which JSON cannot carry",
+                                                node.start_mark)
+
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
+        mapping = super().construct_mapping(node, deep=deep)
+        for key_node, _ in node.value:
+            # Built already by the call above, so construct_object hands back the same key (its constructed_objects): this
+            # finds the node of a key that JSON has no name for. An integer or a Boolean is written as its text by both.
+            key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, (str, int)):
+                kind = "null" if key is None else type(key).__name__
+                raise yaml.constructor.ConstructorError(None, None, f"a {kind} key, which JSON cannot carry",
+                                                        key_node.start_mark)
+        return mapping
+
+
+_KubeSafeLoader.add_constructor(_TIMESTAMP, _KubeSafeLoader.construct_yaml_timestamp)
+_KubeSafeLoader.add_constructor(_FLOAT, _KubeSafeLoader.construct_yaml_float)
+for _tag in ("binary", "set", "omap", "pairs"):
+    _KubeSafeLoader.add_constructor(f"tag:yaml.org,2002:{_tag}", _KubeSafeLoader.construct_not_json)
+
+
+def problem_at(exc: yaml.YAMLError) -> str:
+    """What a YAMLError says is wrong and where: "<problem> at line L, column C", 1-based. For a refusal that a person reads,
+    never str(exc): a MarkedYAMLError's text quotes the file's line at the mark (Mark.get_snippet), and a file's values stay
+    out of answers and notes (#680)."""
+    mark = getattr(exc, "problem_mark", None)
+    where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
+    return f"{getattr(exc, 'problem', None) or type(exc).__name__}{where}"
 
 
 def load_all(text: str | None) -> list[dict[str, Any]]:
     """Every Kubernetes object of a YAML stream, in order: each document that is a mapping. A file may hold one object or
     several. An empty document (a leading or trailing `---`, a comment alone) and a document that is not a mapping are no
-    object, so no reader is handed one. Safe loading: only YAML's standard tags. A stream that is not YAML, or that holds a
-    value its tag cannot construct, or that is nested deeper than Python's stack allows, raises yaml.YAMLError."""
+    object, so no reader is handed one. Safe loading: only YAML's standard tags, each value as Kubernetes reads it (a
+    timestamp is its text, #1048). A stream that is not YAML, or that holds a value its tag cannot construct or that JSON
+    cannot carry, or that is nested deeper than Python's stack allows, raises yaml.YAMLError."""
     return [d for d in load_stream(text) if isinstance(d, dict)]
 
 
