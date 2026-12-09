@@ -25,9 +25,9 @@ The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only),
 
 `main` is `854132b8` (PR #1040, merged 2026-12-09T00:26:45Z, which is 18:26 on 12-08 at UTC-6). **Seventeen PRs merged since `baa43b73`** (`git log --first-parent baa43b73..origin/main`): #1004 and #1003 on 12-06, and fifteen from 12-07 to 12-08. `REQUIRED_REVISION` is now `"0020"` (`cmapi/src/cmapi/core/db/__init__.py:87`; 0019 in #1031, 0020 in #1045; migrations 0013 to 0018 ran on CRC in run 49 below). The contract has **112 operations** (unchanged). **Stories: 8 of 17 closed at the start of this write** (`gh issue view` of #13 to #29: #13, #14, #17 to #22 closed; #15, #16, #23 to #29 open). The coordinator is closing some stories now.
 
-STORIES: coordinator fills
+**Stories: 13 of 17 closed.** On 2026-12-08 the coordinator closed #15, #23, #25, #27 and #29 at the owner's instruction (decision 39), each with a proof comment per criterion checked against main `854132b8` and main CI run 48196080993. #15 has live proof on CRC and kind (run 49b); #23, #25, #27 and #29 are proven on stand-in tests, with their real-cluster or real-time checks after launch (decision 35). Still open: #24 (its criteria are proven; it waits for PR #1038, #895, so a token can be issued on CRC), #26 (criterion 3 waits for PR #1047, #765, and a CRC run of the operations with the smoke test on, decision 37), #16 (Perses dashboards not built; an alert not yet fired on CRC) and #28 (dashboards, KPIs, load test #92, Argo CD #64/#65/#84, v1 freeze, the final walk).
 
-**Main's CI** (`gh run list --branch main`, the last 14 push runs): 11 `success`, 3 `failure`. `f36de8c8` (PR #1011): job `front-door` failed; this is #1021, fixed by #1025. `7397db94` (PR #1005) and `2d662b50` (PR #1032): job `portal-ui` failed in each; the cause of each: not verified (open portal flakes are #1012 and #1034).
+**Main's CI** (`gh run list --branch main`, the last 14 push runs): 11 `success`, 3 `failure`. `f36de8c8` (PR #1011): job `front-door` failed; this is #1021, fixed by #1025. `7397db94` (PR #1005) and `2d662b50` (PR #1032): job `portal-ui` failed in each. At `7397db94` it was check CL-C, the clock defect #1020, fixed by #1029. At `2d662b50` it was check 23-V: axe found low color contrast on the sa-menu tooltip at 390 px in the dark theme (`portal.test.mjs:5797`); the next three runs on main passed it, so it is intermittent, filed as #1059 (sev:low). The last three runs on main (`2b1c3e33`, `ef574cb6`, `854132b8`) are `success`.
 
 **CRC run 49 passed on 2026-12-08, at main `4ff330a3`** (`workbench/cmapi/ob1-run49/resume.md`, run 49b; owner decision 36). The first attempt (main `b4b776ae`) stopped at step 1; the owner's go ("Resume, with (a)-(d)") cleared it. CRC was stopped and started 15:21Z to 15:27Z under the owner's authorization. What the file records, from cluster CRC unless it says kind:
 
@@ -72,7 +72,7 @@ Proof and reviewers per PR: the records of each PR's review comments were not re
 | #1047 | #765; Part of #26 (criterion 3): cluster-onboard's `smoke-test` step and the engine's `onExit` cleanup | Head `31d0fccb`; `DIRTY` (it conflicts with main). **Ships with `operations.smokeTest.enabled: false`** (owner decision 37); the kind and CRC lab manifests set it true. Per the coordinator, the Opus validation of the merge found a deadlock that exists only in the merge, between #1040's row lock and #1047's birth record; the coordinator fixed it in the merge, with the regression test `test_smoke_birth_lock_1047.py` (not on origin; not verified here) |
 | #1054 | #1048 (sev:medium): an apply builds every body before its first write and sends dates as kubectl does | Head `adb210fc`; `BLOCKED`; rollup 5 success, 1 failure, 5 in progress, 1 skipped. Follow-ups filed: #1056, #1057 |
 
-**Owner decisions 34 to 37** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+**Owner decisions 34 to 39** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
 
 | No. | Date | Decision |
 |---|---|---|
@@ -80,8 +80,10 @@ Proof and reviewers per PR: the records of each PR's review comments were not re
 | 35 | 2026-12-08 | #27 (one real month of KPI export) and #29 criterion 2 (a real rightsizing PR and a 30-day zero-breach backtest) close at launch on the tested mechanism; the real windows start on CRC now and the checks are after launch |
 | 36 | 2026-12-08 | The coordinator may run the remaining real-cluster proofs on CRC: deploy main (run 49), the reader grants, Argo CD for cmapi's own delivery, then the proofs of #15, #16, #25, #26, #27 and #28 with the final walk; one run at a time behind the gate; cmapi namespaces only; no restart of the VM or shared services |
 | 37 | 2026-12-08 | #765's smoke test ships switched off (`operations.smokeTest` disabled by default); an operator enables it per cluster; CRC proves #26 criterion 3 with it on; further edge cases are follow-up issues, not blockers |
+| 38 | 2026-12-08 | Every line Codex writes (a PR, a review's fix snippet, a `land.sh` conflict resolution) is validated by an Opus 5.5 xhigh agent that did not write it, before it lands; a coordinator read does not replace it. Owner: "Can you review things with opus 5.5 xhigh for validating works built by codex" |
+| 39 | 2026-12-08 | Close the stories that are done: every acceptance criterion proven as written (its named test on main, main's CI green), with a proof comment per criterion that says what ran live, on which cluster, and what did not |
 
-**Owner rule of 2026-12-08, from the PR bodies, not from the decisions file.** PR #1026's body quotes the owner: "review things with opus 5.5 xhigh for validating works built by codex". The working rule is that a non-author Opus 5.5 at `xhigh` validates every line Codex wrote before it lands. The decisions file at the time of writing has no entry with this text: not verified there.
+**First catch under decision 38.** The Opus validation of the #1047 merge accepted Codex's text and found a High defect made by the merge alone: #1040's FOR UPDATE row lock in `watch_sync` blocked the smoke birth record's own transaction, so the worker hung with the Namespace made. Fixed in the merge commit `0164913a` (FOR NO KEY UPDATE, PostgreSQL 16 §13.3.2); `test_smoke_birth_lock_1047.py` fails without it with `LockNotAvailable` and passes with it (recorded on PR #1047).
 
 **Issues filed 2026-12-07 and 2026-12-08** (`gh issue list --state all --search "created:>=2026-12-07"`): 38 issues, 12 closed and 26 open. By severity label: closed 1 high, 10 medium, 1 low; open 4 medium, 22 low.
 

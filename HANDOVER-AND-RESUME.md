@@ -11,7 +11,7 @@ The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only),
 - **`main`** is `854132b8` (PR #1040, merged 2026-12-09T00:26:45Z). Seventeen PRs merged since `baa43b73`: #1004, #1003, #1000, #1001, #1005, #1011, #1009, #1019, #1017, #1026, #1029, #1025, #1031, #1032, #1045, #1042, #1040. `REQUIRED_REVISION` is `"0020"` (migrations 0019 and 0020 are new since 2026-12-06); the contract has 112 operations.
 - **CRC run 49 passed on 2026-12-08, at main `4ff330a3`.** It deployed main (migrations 0013 to 0018), applied the policy bundle (PR #35 in `cmapi-cluster-configs`, merge `c55475d8`), ran the realm sync (step 20) and the reader grants, and proved #15 (every read 200 with the right `clusterId`, on CRC and on kind) and #16 (`up` = 1 for both targets, 16 alerts inactive, `GET /api/v1/admin/kpi` 200 with 21 KPIs). CRC was stopped and started 15:21Z to 15:27Z under the owner's authorization. Not run: an alert fired on purpose, Argo CD, adoption, operations.
 - **Main's CI:** 11 success and 3 failure in the last 14 push runs (`front-door` on #1011's merge, which is #1021 and is fixed; `portal-ui` on `7397db94` and `2d662b50`, cause not verified).
-- **Stories:** 8 of 17 closed when this was written (#15, #16 and #23 to #29 open). The coordinator is closing some now: STORIES: coordinator fills.
+- **Stories:** 13 of 17 closed on 2026-12-08 (#15, #23, #25, #27 and #29 closed that day, decision 39). Open: #24 (waits for PR #1038), #26 (waits for PR #1047 and a CRC run of the operations), #16 and #28 (dashboards, Argo CD, load test, v1 freeze, final walk).
 
 **What is open, and its next step.**
 
