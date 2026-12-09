@@ -30,12 +30,14 @@ groups:
         labels: {severity: critical}
         annotations: {summary: "Import token has at most 10% of its issued lifetime remaining. Check worker renewal or rerun the import writer."}
       - alert: CmapiWorkerNotLooping
-        # A Running worker whose loop died would pass its probes while every request stalls; absent() is the
-        # worker that is gone or never started, which the age alone cannot see (measured with promtool).
+        # A Running worker whose loop died would pass its probes while every request stalls. Each worker pod's heartbeat
+        # is read on its own, so a stopped loop fires while another pod still loops (#1069); a job inside MAX_JOB_SECONDS
+        # keeps its pod's heartbeat current (worker.py, Worker.alive_at). absent() is the worker that is gone or never
+        # started, which the age alone cannot see (measured with promtool).
         expr: |
           absent(cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"})
           or
-          (time() - max(cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"})) > 120
+          (time() - cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"}) > 120
         for: 2m
         labels: {severity: critical}
         annotations: {summary: "The cmapi worker loop has not run for 120 seconds"}
