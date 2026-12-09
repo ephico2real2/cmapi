@@ -2,7 +2,7 @@
 
 Nov 3, 2026 · @Ola
 
-**Rendered page:** [https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb](https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+**Rendered page:** built from this file and its figures by diagram-kit's `doc-page`, light only, and published privately. This file stays the source.
 
 The API is rebuilt in Python with FastAPI as a small core plus plugins; the consolidated design (Doc) is the business requirements baseline, and this doc is how we build it.
 
@@ -221,6 +221,8 @@ Authorization has two halves. Keycloak client roles decide what a caller may do;
 
 ![cmapi authentication · LDAP, Keycloak, callers, four checks](diagrams/v2-authentication.png)
 
+*cmapi authentication: LDAP, Keycloak, callers, four checks.*
+
 Every caller gets its token from Keycloak and sends it on each call; cmapi verifies it offline, checks the role and, for a role limited to some environments, the target's environment before the write pipeline runs.
 
 **How it works at runtime.** A person signs in once per session; after that every call carries a short-lived token that cmapi checks without contacting Keycloak.
@@ -229,7 +231,7 @@ Every caller gets its token from Keycloak and sends it on each call; cmapi verif
 2. **Token.** Keycloak returns a 5-minute access token and a refresh token. The access token carries the user's ID, username, email, cmapi groups and effective cmapi roles, composite roles already expanded.
 3. **Call.** The portal sends the token as Authorization: Bearer. cmapi verifies the signature with its cached copy of the realm keys, builds the Principal, checks the route's permission, and checks the role's environments in pipeline step 2.
 4. **Refresh.** About every 5 minutes the portal swaps the refresh token for a new access token. Keycloak rebuilds it from current memberships, so a person removed from an LDAP group loses the role at the next refresh, and a disabled account cannot refresh at all.
-5. **Pipelines and the CLI.** Pipelines run the client-credentials flow on each job, with no LDAP involved. cmapi login runs the device flow: it prints a code, the person approves it in a browser, and the CLI keeps an offline refresh token in the OS keychain, good for 30 days idle and 90 days total.
+5. **Pipelines and the CLI.** Pipelines run the client-credentials flow on each job, with no LDAP involved. cmapi login runs the device flow: it prints a code, the person approves it in a browser, and the CLI keeps an offline refresh token in the OS keychain, good for 30 days idle and 90 days total. Not built: `cmapi login` (#892; `cmapi-sdk/README.md`).
 
 How fast a removal takes effect depends on Keycloak's user cache as well as the token lifetime. Set the LDAP provider's cache policy to MAX\_LIFESPAN with 15 minutes, so a removed membership reaches tokens within 15 minutes plus one refresh.
 
@@ -253,6 +255,8 @@ A decoded access token for a person who requests for payments and approves prod:
 With these roles, Ola can ask for any namespace name on any cluster the prod instance serves (cmapi-requester) and approve prod requests where app-cmapi-rbac-approver-prod is an approving group (cmapi-approver). Nothing ties her to a team or a name prefix; the approval rules decide what needs approval.
 
 ![Keycloak at runtime · sign-in, call, refresh](diagrams/v2-keycloak-runtime.png)
+
+*Keycloak at runtime: sign-in, call, refresh.*
 
 Keycloak and LDAP are involved only at sign-in and refresh; the call itself (steps 5 to 7) never leaves cmapi.
 
@@ -850,6 +854,8 @@ Refused, as `invalid-secret` before any client is built, so the token is never s
 
 ![Cluster import path · six checks, each with its refusal](diagrams/v2-cluster-import.png)
 
+*Cluster import path: six checks, each with its refusal.*
+
 Each refusal is a finding on that cluster only; the other clusters keep being read.
 
 **The usage grants in the capability check.** Built (#724): when the instance reads usage (`capacity.yaml` `usage.source: thanos`), the capability check also asks whether the reader holds its own grants for the cluster's Thanos Querier (`ClusterRegistry._usage_grants`, `core/registry.py`). First, discovery of `monitoring.coreos.com/v1`: a cluster that does not serve it has no OpenShift monitoring, and one finding says so. Then one LocalSubjectAccessReview in `openshift-monitoring` per grant, for `system:serviceaccount:cmapi-system:cmapi-reader` with the groups `system:serviceaccounts` and `system:serviceaccounts:cmapi-system` and without `system:authenticated`: `get` on Route `thanos-querier` (skipped when clusters.yaml has a `thanosUrl`), and `get` on `prometheuses/api` `k8s`. The API server judges a review's user and groups as written (kubernetes `pkg/registry/authorization/util/helpers.go`, `AuthorizationAttributesFrom`), so a grant to every authenticated user does not count; a live query could not tell, because the Querier's kube-rbac-proxy reviews the token's own user with all its groups. Each grant missing is a finding `usage: missing grant in openshift-monitoring: <the grant and the baseline's objects that give it>`. A review the reader may not create is the finding `usage: the reader's grants could not be checked: missing grant in openshift-monitoring: create localsubjectaccessreviews (Role and RoleBinding cmapi-reader-grant-check)`: a grant that cannot be checked is not taken as held. These findings do not refuse the import. The cluster stays `connected` and read, its `findingDetails` give the fix "Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster". Two findings have another fix, because no grant fixes them: a cluster with no OpenShift monitoring, and a review that came back with an `evaluationError` and no allow, which is inconclusive and asked again at the next check or `:probe`. While any of them stands, the cluster's usage is `unavailable` with the findings as the reason, without a query (`ThanosQuerier.query`, `capacity/thanos.py`). A warm usage cache is not served while a finding stands (`ThanosQuerier.check_grants`). The registry publishes a cluster's new client and the findings of its own check together, so no query uses a client whose grants were not yet checked. The `cluster_import` event of a connected cluster with such a finding is a warning, also at its first import; its clearing is info.
@@ -996,7 +1002,7 @@ CREATE UNIQUE INDEX uq_cr_open_namespace ON change_requests (cluster_id, (coales
 -- Work queue for the status worker (Postgres SKIP LOCKED, no extra broker)
 CREATE TABLE jobs (
   job_id      BIGSERIAL   PRIMARY KEY,
-  kind        VARCHAR(40) NOT NULL,   -- open_pr, sync_pr_state, watch_sync, notify, expire_check, operation_step (capacity jobs here only in embedded mode)
+  kind        VARCHAR(40) NOT NULL,   -- push_branch, open_pr, open_revert, pr_checks, apply, token_renew, merge, merge_recheck, watch_sync, prune, git_cleanup, git_reconcile, approval_timeout, channel_notify, rejections_prune, usage_sweep, expire_check, capacity_snapshot, webhook_prune, kpi_export, capacity_weekly, placement_backtest, operation_step (one step of an operation on the built-in engine, #26; its state is in the operation_steps table, migration 0013) (capacity jobs here only in embedded mode)
   request_id  VARCHAR(40) REFERENCES change_requests (request_id),
   cluster_id  VARCHAR(63) NOT NULL,
   run_after   TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -1506,7 +1512,7 @@ All Thanos work runs in one long-lived service, cmapi-capacity, deployed as its 
 | GET /api/v1/clusters/{clusterId}/namespaces/{ns}/analysis | capacity:read on that cluster and namespace | GET /v1/clusters/{clusterId}/namespaces/{ns}/analysis: latest verdicts and recommendation |
 | GET /api/v1/clusters/{clusterId}/analysis/namespaces?verdict=&kind=&team= | capacity:read on that cluster; results filtered to the caller's namespace patterns | GET /v1/clusters/{clusterId}/analysis/namespaces with the allowed patterns as parameters |
 | POST /api/v1/clusters/{clusterId}/capacity/snapshots:run and /analysis/sweeps:run | operations:run on that cluster | POST /v1/clusters/{clusterId}/snapshots:run and /sweeps:run |
-| GET /api/v1/capacity and /api/v1/analysis/summary?groupBy=&clusterSelector= | capacity:read; the gateway resolves the caller's scope to explicit cluster IDs and namespace patterns | GET /v1/capacity and /v1/analysis/summary with those IDs and patterns as parameters |
+| GET /api/v1/capacity and /api/v1/analysis/summary?groupBy=&clusterSelector= | capacity:read; the gateway resolves the caller's scope to explicit cluster IDs and namespace patterns | GET /v1/capacity and /v1/analysis/summary with those IDs and patterns as parameters. `GET /api/v1/capacity` is built; `/api/v1/analysis/summary` is not, and neither is the gateway (`docs/08-code-status.md`, section 4) |
 
 What stays in the cmapi API, because it writes requests or reservations: POST /api/v1/capacity:place, the capacity check inside every plan, and recommendation apply and dismiss.
 
@@ -1766,9 +1772,9 @@ The total is multiplied by the cluster's placement.weight and capped at 100. Tie
 
 ## Adoption plugin
 
-Built for one namespace at a time (story #26, criterion 1): `cmapi/src/cmapi/plugins/adoption/router.py` and `cmapi/src/cmapi/core/adoption.py`, with the candidates, the skipped list, `:adopt` and its dry run, the reads of D16 in the delivery jobs, the snapshot as the policies' base (#248), no revert of an adoption, and the Adopt view of the portal's Namespaces tab. Built (#26): `POST .../adoption:scan`, an admin operation of #252 under `adoption:write`. Not built yet: the unmanaged-namespaces report (#252), the namespace admin's SubjectAccessReview path, the worker's comparison after the sync (B4), the in-place change of a named adopted object (B3) and the label removal of D18. The design, with each decision, its reason and its sources, is docs/reviews/2026-11-14-issue-26-adoption/README.md; this section is its short form. The owner decided on #26: opt-in with `cmapi.net/adopt: "true"`, which stays on the namespace and is ignored once it is managed; cmapi reads only the live namespace state from the cluster and stays read-only there; the Namespace, ResourceQuota and LimitRange go to `cmapi-cluster-configs` as raw YAML, as they are, under tier `custom`; values that break a rule, and a missing required key, are adopted and reported, never changed or forced.
+Built for one namespace at a time (story #26, criterion 1): `cmapi/src/cmapi/plugins/adoption/router.py` and `cmapi/src/cmapi/core/adoption.py`, with the candidates, the skipped list, `:adopt` and its dry run, the reads of D16 in the delivery jobs, the snapshot as the policies' base (#248), no revert of an adoption, and the Adopt view of the portal's Namespaces tab. Built (#26): `POST .../adoption:scan`, an admin operation of #252 under `adoption:write`. The unmanaged-namespaces report is built (`GET /api/v1/reports/unmanaged-namespaces`, `plugins/reports/router.py:221`, story #27). Not built yet: the namespace admin's SubjectAccessReview path, the worker's comparison after the sync (B4), the in-place change of a named adopted object (B3) and the label removal of D18. The design, with each decision, its reason and its sources, is docs/reviews/2026-11-14-issue-26-adoption/README.md; this section is its short form. The owner decided on #26: opt-in with `cmapi.net/adopt: "true"`, which stays on the namespace and is ignored once it is managed; cmapi reads only the live namespace state from the cluster and stays read-only there; the Namespace, ResourceQuota and LimitRange go to `cmapi-cluster-configs` as raw YAML, as they are, under tier `custom`; values that break a rule, and a missing required key, are adopted and reported, never changed or forced.
 
-<img alt="cmapi adopts a namespace that carries the opt-in label. It reads the live Namespace, ResourceQuota and LimitRange from the cluster, drops server-set fields and skipped keys, adds its system keys under tier custom, and lists each difference from the rules as a finding. After approval the bot opens a pull request with the raw YAML; Argo CD applies it, and cmapi checks that only its own keys and the field managers changed. The opt-in label stays, inert." src="diagrams/adoption/adoption.light.png">
+![cmapi adopts a namespace that carries the opt-in label. It reads the live Namespace, ResourceQuota and LimitRange from the cluster, drops server-set fields and skipped keys, adds its system keys under tier custom, and lists each difference from the rules as a finding. After approval the bot opens a pull request with the raw YAML; Argo CD applies it, and cmapi checks that only its own keys and the field managers changed. The opt-in label stays, inert.](diagrams/adoption/adoption.light.png)
 
 *The adoption flow, on the owner's sample of an existing namespace. Dashed: designed, not built. The source is `diagrams/adoption/source.html`, drawn by `diagrams/tools/draft-adoption.py`; the picture, this text and the page change together.*
 
@@ -1833,7 +1839,7 @@ Server-set fields (uid, resourceVersion, generation, creationTimestamp, managedF
 
 **Flow.**
 
-1. **Request.** A caller asks to adopt one namespace or scans a cluster. One namespace is self-service (#739, the owner's decision of 2026-11-26 on #26): `namespaces:write` in the cluster's environment, the permission of every change of a namespace, and the approval rules are the gate. The scan, and the namespace admin's SubjectAccessReview path, are not built. The request may add the metadata the namespace lacks (`labels`, `annotations`, below).
+1. **Request.** A caller asks to adopt one namespace or scans a cluster. One namespace is self-service (#739, the owner's decision of 2026-11-26 on #26): `namespaces:write` in the cluster's environment, the permission of every change of a namespace, and the approval rules are the gate. The scan is built (`POST .../adoption:scan`, `plugins/adoption/router.py:218`); the namespace admin's SubjectAccessReview path is not built. The request may add the metadata the namespace lacks (`labels`, `annotations`, below).
 2. **Plan.** The plugin reads the live objects, drops what is listed above, renders the folder `clusters/<cluster>/namespaces/<namespace>/` and lists the findings. It changes nothing on the cluster.
 3. **Approve, then PR.** One request for each namespace, plugin `adoption`, with the findings and the facts `findings`, `beyondTier` and `beyondTierKeys`. The default rules ask one approver of approver-platform, and one more when the plan has findings that a person should judge (`actionableFindingCount`: every finding but `skipped-key`, `not-adopted`, `adoption-label`, `scoped-only` and `uninterpreted-key`, #746); auto-approval never covers an adoption unless a rule names it. Once approved, the bot opens the PR.
 4. **Sync.** cmapi reads the objects again on approval, when the bot opens the PR and in the PR check; a changed `uid` or `resourceVersion` fails the request (`adoption-plan-stale`), and removing `cmapi.net/adopt` before the merge cancels it. On merge, the cluster's Argo CD applies the folder with ServerSideApply and FailOnSharedResource. The first sync adds only cmapi's system keys and Argo CD's tracking annotation.
@@ -2116,13 +2122,15 @@ Capacity adds one gauge and one alert: cmapi\_capacity\_snapshot\_age\_seconds{c
 
 Adoption adds cmapi\_namespaces{cluster\_id, state} (state = managed, candidate, unmanaged, excluded) and cmapi\_adoptions\_total{cluster\_id, result}; the Change flow dashboard gets a managed-coverage panel per cluster.
 
-**Dashboards** (kept as Grafana JSON in the Helm chart and converted by percli into PersesDashboards for the OpenShift console; dashboards.provider picks perses, grafana or both; the data source is each instance hub's Thanos Querier). The first three of the eight:
+**Dashboards** (kept as Grafana JSON in the Helm chart and converted by percli into PersesDashboards for the OpenShift console; dashboards.provider picks perses, grafana or both; the data source is each instance hub's Thanos Querier). The eight are built (see "As built" below). The first three of the eight:
 
 1. **Service health.** Request rate, error rate, p50/p95/p99 latency, pods, worker backlog.
 2. **Change flow.** Requests by cluster, plugin and status; lead time and approval wait percentiles; failures and rejections by reason.
 3. **Fleet dependencies.** Cluster reachability heatmap, cluster API and Thanos latency per cluster, Git host latency, drift events.
 
-**Logs and traces.** structlog JSON to stdout with request\_id, cluster\_id, plugin, caller and trace\_id; tokens and manifests with secrets are never logged. OpenTelemetry instruments FastAPI, httpx and SQLAlchemy and exports OTLP if a collector exists; it is off by default.
+**Logs and traces.** structlog JSON to stdout with request\_id, cluster\_id, plugin, caller and trace\_id; tokens and manifests with secrets are never logged. OpenTelemetry instruments FastAPI, httpx and SQLAlchemy and exports OTLP if a collector exists; it is off by default. Not built: OpenTelemetry (no code uses it, `docs/08-code-status.md`, section 4) and the `trace_id` log field; the log fields are request\_id, caller, cluster\_id and plugin (`cmapi/src/cmapi/core/observability.py:3`).
+
+**As built (2026-12-09).** The API and the worker each ship a ServiceMonitor (`helm/cmapi-api/templates/api.yaml:224`, `helm/cmapi-worker/templates/worker.yaml:229`), and the chart ships a PrometheusRule of 16 alerts (`helm/cmapi-instance/files/prometheus-rules.yaml`; the list is in `docs/01`, "Alerts"). Built (#16, `docs/17-kpis.md`, "The dashboards"): the eight dashboards are PersesDashboards (`perses.dev/v1alpha2`) with the PersesDatasource `cmapi-thanos`, converted from the Grafana JSON in `dashboards/` by `dashboards/convert.py` (`dashboards/convert.py:1-9`). They are in the plain YAML (`deploy/manifests/environments/crc/55-perses-datasource.yaml:14`, `56-perses-dashboards.yaml`) and in the chart cmapi-instance (`helm/cmapi-instance/templates/dashboards.yaml:1`), where `dashboards.provider` defaults to `perses` (`helm/cmapi-instance/values.yaml:32`; `helm/values/kind.yaml:451` sets `none`, `helm/values/crc.yaml:523` sets `perses`). Not built: 25 designed figures have no metric (#1061), and each dashboard shows them as a "Not built yet" panel (`docs/17-kpis.md:173`, `:177`); `grafana` and `both` (#1063). Not deployed on CRC yet. The panel table is `docs/17-kpis.md`, "The dashboards". Not built: `CmapiDriftDetected` and `CmapiApprovalBacklog`, and `CmapiCapacitySnapshotStale`. The code names three metrics of the table differently or not at all: `cmapi_cluster_reachable` is `cmapi_cluster_status{cluster_id, status}`, `cmapi_open_change_requests` is `cmapi_open_change_requests_oldest_age_seconds{status, environment}`, and `cmapi_sync_drift_total` is not declared (`core/observability.py:96`: no code sees an OutOfSync state with no open request). `cmapi_plugin_info`, `cmapi_thanos_query_duration_seconds` and `cmapi_token_issuances_total` are not in the code.
 
 ## KPIs
 
@@ -2239,6 +2247,8 @@ cmapi/
 
 Each plugin folder has the same five files, so adding an offering is copying one folder, renaming it and registering its entry point.
 
+**As built (2026-12-09).** The tree is the design's layout. The repository differs in these places, each checked in the tree of `main`. There is no `config/` folder: an instance's files are in `examples/instances/<instance>/` and `examples/config/`. The charts are in `helm/` (`cmapi-api`, `cmapi-worker`, `cmapi-database`, `cmapi-portal`, `cmapi-instance`); there is no `helm/cmapi/` and no chart of cmapi-capacity (`deploy/helm/` holds earlier charts that are not the deployment path). In `core/`, `channels` is the file `channels.py`, `kpi` is `kpi.py` and `kpi_catalog.py`, and there are no `audit.py`, `notify.py`, `events.py`, `identity/ldap.py` or `clients/argocd.py`. A plugin folder does not always hold five files: `plugins/serviceaccounts/router.py` serves the grants and the SCC grants, so there are no `sa_grants/` or `scc_grants/` folders, and `plugins/quotas`, `plugins/metadata` and `plugins/directory` hold one `__init__.py` each. The tests are `cmapi/tests/core` and `cmapi/tests/service`, and the contract is in `cmapi/contract/`; there are no `tests/contract/` or `tests/integration/` folders.
+
 ### The names of instances and environments
 
 The owner gives each instance and each environment its name, and cmapi takes each name from the configuration: the instance from `instance.name`, its environments from `allowedEnvironments` (`instance.yaml`). No code of the service reads a literal instance name. One tool has a default: `tools/realm_sync.py` takes the audience `cmapi-nonprod` when `CMAPI_REALM_AUDIENCE` is not set, and the chart always sets it. The portal's links of the email channel start with the running instance's name, `#<instance>/approvals` (`core/channels.py`, #222). The shipped portal now reads that address (#236): the email link opens the request in the portal. The API authorizes approval using the person's own sign-in.
@@ -2258,7 +2268,7 @@ So a production environment with another name (for example `production` or `prd`
 
 ## Module catalog
 
-Every module cmapi needs for the features agreed so far: approval-first lifecycle, optional expiration, the Policies, Expiration, Quotas and Approvals views, system KPIs, identity from the token with a directory, the tier catalog, plain-manifest rendering and configurable email domains. Status says how far each is taken. **Reference code** is working, tested Python in examples/src/cmapi (120 tests in examples/tests, run with `PYTHONPATH=src:tests python -m pytest -q` from examples/). **Protocol** means the interface is fixed in core/ports.py and the adapter is still to write. **Specified** means the design text is complete and no code exists yet. Phases are the delivery plan's.
+Every module cmapi needs for the features agreed so far: approval-first lifecycle, optional expiration, the Policies, Expiration, Quotas and Approvals views, system KPIs, identity from the token with a directory, the tier catalog, plain-manifest rendering and configurable email domains. Status says how far each is taken. **Reference code** is working, tested Python in examples/src/cmapi (1556 tests in examples/tests, counted by `pytest --collect-only` on 2026-12-09; `examples/src/cmapi` and `examples/tests` are symlinks to `cmapi/src/cmapi` and `cmapi/tests/core`; run with `PYTHONPATH=src:tests python -m pytest -q` from examples/). **Protocol** means the interface is fixed in core/ports.py and the adapter is still to write. **Specified** means the design text is complete and no code exists yet. Phases are the delivery plan's.
 
 ### Core (cmapi-core)
 
@@ -2267,7 +2277,7 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | core/config.py | Loads one instance's files, checks them against each other (environments served, prod never expires, auto-approval tiers exist in the catalog), reloads on a ConfigMap change and keeps the running config when the new one fails | config/\*.yaml, metadata-keys.yaml | approvals, tiers, expiration, metadata, authz | 1 | Reference code (load and checks); watch Specified |
 | core/errors.py | RFC 9457 problems: one shape for every refusal | {type, status, code, detail, errors\[\]} | — | 1 | Reference code |
 | core/ports.py | Protocols for every extension point and outside dependency | Authenticator, Renderer, GitProvider, Validator, CapacityBackend, MetricsSource, SyncSignal, OperationsEngine, EventPublisher, Notifier, ApprovalChannel, KubeReader, PolicyReportReader, AuditLog, Plugin | — | 1 | Reference code (Protocols) |
-| core/auth.py | Verifies every bearer token offline against the cached JWKS; stale-on-error | Identity | Keycloak JWKS | 1 | Specified (code in Identity and access) |
+| core/auth.py | Verifies every bearer token offline against the cached JWKS; stale-on-error | Identity | Keycloak JWKS | 1 | Built (`core/auth.py`) |
 | core/identity/claims.py | Identity from the verified token (username, email, names, employee ID); Person for directory entries | Identity, Person | — | 1 | Reference code |
 | core/identity/directory.py | DirectoryProvider protocol and the 15-minute cache with stale-on-error | DirectoryProvider, CachedDirectory | an adapter | 1 | Reference code |
 | core/identity/keycloak\_admin.py | The only Keycloak admin API client: client credentials as cmapi-directory, read-only lookups by username, employee ID and search | DirectoryProvider | Keycloak admin API | 1 | Reference code (HTTP injected) |
@@ -2279,23 +2289,23 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | core/metadata.py | Key classes, validation and error codes, merge patch, change facts, render order | MetadataKeys | metadata-keys.yaml | 2 | Reference code |
 | core/tiers.py | Tier catalog: resolve, custom bounds, normalise, match, compare, render, tier hash | TierCatalog | tiers.yaml | 2 | Reference code |
 | core/approvals.py | Rules engine (environment, patterns, thresholds), auto-approval with fixed and policy guards, approval ledger with eligibility | ApprovalRules, Requirement, ApprovalLedger | approval-rules.yaml, expression, authz | 2 | Reference code |
-| core/channels/ | ApprovalChannel adapters: portal (default), email signed link, servicenow relay, argo-events, chat | notify\_pending, notify\_decision | Notifier, EventPublisher | 2 (portal, email); later others | Protocol |
+| core/channels/ | ApprovalChannel adapters: portal (default), email signed link, servicenow relay, argo-events, chat | notify\_pending, notify\_decision | Notifier, EventPublisher | 2 (portal, email); later others | Built as `core/channels.py`: portal and email (#997). servicenow, argo-events and chat are not built |
 | core/lifecycle.py | Request state machine; lock and reservation ownership follow the state | State, Event, transition() | — | 2 | Reference code |
-| core/pipeline.py | authorize, idempotency, lock, plan (plugin planner, render, validate, capacity), decide; on approval, re-check capacity; commit hand-off to the worker | Plan, ChangeRequest | everything above | 2 | Specified |
+| core/pipeline.py | authorize, idempotency, lock, plan (plugin planner, render, validate, capacity), decide; on approval, re-check capacity; commit hand-off to the worker | Plan, ChangeRequest | everything above | 2 | Built (`core/pipeline.py`) |
 | core/render/manifests.py | Raw manifest renderer: the namespace folder, ordered keys, request ID kept on unchanged objects, folder delete, plan hash, file diff | ManifestRenderer, plan\_hash, diff\_files | tiers, metadata | 2 | Reference code |
 | core/render/project\_meta.py | Alternative renderer for the old project-meta format | Renderer | — | Later | Specified |
-| core/validate/ | Runs the Kyverno CLI bundle and kubeconform on the rendered files | Validator | kyverno, kubeconform binaries | 2 | Protocol |
-| core/git/ | The Git layer (git CLI and OpenSSH) and a thin PR adapter per host: GitHub REST, Gitea REST; bot PRs, merges pinned to a sha | GitProvider | Git host | 2 | Protocol |
-| core/clients/ | kube.py watch cache, argocd.py Applications, policyreports.py Kyverno reports; all through the read-only cmapi-reader | KubeReader, SyncSignal, PolicyReportReader | clusters | 1 (kube, argocd), 5 (reports) | Protocol |
+| core/validate/ | Runs the Kyverno CLI bundle and kubeconform on the rendered files | Validator | kyverno, kubeconform binaries | 2 | Built (`core/validate/__init__.py`) |
+| core/git/ | The Git layer (git CLI and OpenSSH) and a thin PR adapter per host: GitHub REST, Gitea REST; bot PRs, merges pinned to a sha | GitProvider | Git host | 2 | Built (`core/git/github.py`, `gitea.py`, `transport.py`) |
+| core/clients/ | kube.py watch cache, argocd.py Applications, policyreports.py Kyverno reports; all through the read-only cmapi-reader | KubeReader, SyncSignal, PolicyReportReader | clusters | 1 (kube, argocd), 5 (reports) | Built: `kube.py`, `policyreports.py`, `access.py`, `nodes.py`. There is no `argocd.py`: the Argo CD Application read is in `core/sync.py:490` |
 | core/listquery.py | One paging, search, suggest and export contract: keyset cursor signed and bound to filters, letter jump, CSV export | Lister, ListQuery | — | 2 | Reference code |
 | core/ratelimit.py | Token buckets per caller and team, separate buckets for :place, :suggest, :export, active placements per team | RateLimiter | — | 2 | Reference code |
-| core/audit.py | audit\_events rows: reads of many, exports, approvals, token issuance; never token values | AuditLog | db | 1 | Protocol |
-| core/notify.py | Email (default), Teams, Slack; notices go to the team DL | Notifier | SMTP or webhooks | 2 | Protocol |
+| core/audit.py | audit\_events rows: reads of many, exports, approvals, token issuance; never token values | AuditLog | db | 1 | Protocol. There is no `core/audit.py`: the `audit_events` rows are written in `core/db/repo.py:446` |
+| core/notify.py | Email (default), Teams, Slack; notices go to the team DL | Notifier | SMTP or webhooks | 2 | Protocol. There is no `core/notify.py`: the email notifier is `EmailNotifier` in `core/channels.py`; Teams and Slack are not built |
 | core/events.py | Outbox and EventPublisher (none, signed webhook, Kafka) | EventPublisher | db | Backlog | Protocol |
-| core/sync.py | poll (default) or Argo CD Notifications webhook, always confirmed by a read | SyncSignal | argocd client | 2 | Protocol |
+| core/sync.py | poll (default) or Argo CD Notifications webhook, always confirmed by a read | SyncSignal | argocd client | 2 | Built (`core/sync.py`); the Argo CD webhook is `core/argocd_webhook.py` (#26) |
 | core/operations.py | builtin engine, Argo Workflows, Tekton | OperationsEngine | ops/ | 5 | Built: the builtin engine (#26); Argo Workflows and Tekton not built |
-| core/kpi/ | One definition per system metric for /metrics and GET /api/v1/admin/kpi | KPI registry | cgroup, db | 1 | Specified |
-| core/db/ | SQLAlchemy models, repositories, Alembic migrations (expand and contract) | tables in Data model | PostgreSQL | 1 | Specified |
+| core/kpi/ | One definition per system metric for /metrics and GET /api/v1/admin/kpi | KPI registry | cgroup, db | 1 | Built as `core/kpi.py` and `core/kpi_catalog.py` |
+| core/db/ | SQLAlchemy models, repositories, Alembic migrations (expand and contract) | tables in Data model | PostgreSQL | 1 | Built (`core/db/`, 20 migrations in `core/db/migrations/versions/`) |
 
 ### Routers and plugins
 
@@ -2304,21 +2314,21 @@ Every module cmapi needs for the features agreed so far: approval-first lifecycl
 | routers/requests.py | GET /requests (status=, approver=me, paged), GET /requests/{id}, /events; :approve, :reject, :cancel, :retry, :revert. approver=me keeps a pending request only when :approve would take the caller's approval of it now: one rule, shared with :approve, so a viewer, the requester, the submitter, an owner of the client that filed it and a person who approved it already see none of those rows. It reads the candidates' ledgers in two statements, not two per row (#851) | lifecycle, approvals ledger, authz, listquery | 2 | Specified |
 | routers/operations.py | POST, GET /operations, GET /operations/{id}, :cancel | OperationsEngine | 5 | Built (#26) |
 | routers/admin.py | GET /admin/kpi, POST /admin/reload, /admin/auto-approval:pause and :resume | kpi, config | 1, 2 | Built. /admin/reload (#26): approval-rules, tiers, expiration, authz-roles and adoption.yaml reload all or nothing; a change of any other file is 409 reload-needs-restart (`core/reload.py`) |
-| routers/me.py | GET /me: identity, roles, permissions and their environments | authz, identity | 1 | Specified |
-| plugins/namespaces | POST, GET, PATCH, DELETE …/namespaces\[/{ns}\] | tiers, metadata, identity checks, expiration rules, render, approvals | 2 | Specified (its logic is reference code) |
-| plugins/metadata | GET, PATCH, PUT …/metadata for namespaces and service accounts | metadata | 2 | Built for service accounts (story #23: `plugins/serviceaccounts/router.py`, `metadata`); the namespace's routes are specified |
-| plugins/quotas | GET, PUT, PATCH …/quota; GET /quotas, :suggest, :export | tiers.normalise and compare, listquery, CapacityBackend | 3 | Specified |
+| routers/me.py | GET /me: identity, roles, permissions and their environments | authz, identity | 1 | Built (`routers/me.py`) |
+| plugins/namespaces | POST, GET, PATCH, DELETE …/namespaces\[/{ns}\] | tiers, metadata, identity checks, expiration rules, render, approvals | 2 | Built (`plugins/namespaces/router.py`) |
+| plugins/metadata | GET, PATCH, PUT …/metadata for namespaces and service accounts | metadata | 2 | Built for service accounts (story #23: `plugins/serviceaccounts/router.py`, `metadata`); the namespace's routes are built too (`GET`, `PATCH` and `PUT` `.../namespaces/{ns}/metadata`, `GET /metadata-keys`; stories #22 and #25) |
+| plugins/quotas | GET, PUT, PATCH …/quota; GET /quotas, :suggest, :export | tiers.normalise and compare, listquery, CapacityBackend | 3 | Built (`plugins/quotas/__init__.py`: the quota and LimitRange routes, `GET /quotas`, `:suggest`, `:export`) |
 | plugins/tiers | GET /tiers, /tiers/{tier}, /tiers/{tier}/namespaces | tiers, listquery | 2 | Built (#26) |
-| plugins/expiration | GET, POST …/expiration, :extend, :set, :makePermanent; GET /expirations | plugins/expiration/rules.py, listquery | 5 | Reference code (rules) |
+| plugins/expiration | GET, POST …/expiration, :extend, :set, :makePermanent; GET /expirations | plugins/expiration/rules.py, listquery | 5 | Built (`plugins/expiration/router.py`; the rules are `plugins/expiration/rules.py`) |
 | plugins/policies | GET /policies, /policies/results, /policies/rejections | PolicyReportReader, listquery | 5 | Built (#302; GET /policies #26) |
-| plugins/directory | GET /directory/users?q=, /directory/users/{username} | identity | 1 | Specified |
+| plugins/directory | GET /directory/users?q=, /directory/users/{username} | identity | 1 | Built (`plugins/directory/__init__.py`) |
 | plugins/serviceaccounts, sa\_grants, scc\_grants | …/serviceaccounts, /grants, /scc | `core/access.py` (allowlists of `access.yaml`, the live role checks, serviceaccounts.yaml and rolebindings.yaml), `core/access_plan.py` | 4 | Built (story #23, `plugins/serviceaccounts/router.py`); decisions in `docs/reviews/2026-12-02-sa/README.md` |
 | plugins/sa\_tokens | POST …/serviceaccounts/{sa}/tokens (direct TokenRequest) | the token issuer: the issuer import and the cmapi-issuer RoleBinding | 4 | Built (#24) |
 | plugins/rbac\_read, identity\_read | Read-only RBAC, users and groups | clients | 1 | Built (story #15): every endpoint of the catalog, from a watch cache of the cluster's access (`core/clients/access.py`) that the first read starts; Identity, OAuth and GroupSync are not read (docs/reviews/2026-12-02-read) |
-| plugins/adoption | Adoption requests for labelled namespaces | tiers.match, metadata, render | 5 | Specified |
+| plugins/adoption | Adoption requests for labelled namespaces | tiers.match, metadata, render | 5 | Built (#26: `plugins/adoption/router.py`) |
 | plugins/sync | POST /webhooks/argocd (per-cluster token) and sync status | SyncSignal | 2 | Built (story #15): GET /sync, the Argo CD Application read live, and GET /namespaces/{ns}/drift, Git against the live cluster by read\_plan. GET /sync shows Argo CD's own messages, so Argo CD must be at or above v2.13.4, v2.12.10 or v2.11.13 (GHSA-47g2-qmh2-749v: earlier versions put secret values in them). The receiver is built (#26) in `routers/webhooks.py` and `core/argocd_webhook.py`: it moves the waiting read of the Application's merged requests to now. The per-cluster `syncSignal: notify` and its 10-minute reconcile pass are #767 |
 | plugins/reports | Unmanaged namespaces, creations, quota efficiency, the monthly KPI export; drift is not built | clients, db | 5 | Built (story #27) |
-| plugins/capacity | Gateway to cmapi-capacity: capacity, :place, usage, analysis | CapacityBackend | 3 | Specified |
+| plugins/capacity | Gateway to cmapi-capacity: capacity, :place, usage, analysis | CapacityBackend | 3 | Built in the embedded mode (`plugins/capacity/router.py`). The gateway to a separate cmapi-capacity is not built (`docs/08-code-status.md`, section 4) |
 
 The limitranges plugin is gone: the LimitRange now comes from the tier catalog, and its read sits under quotas.
 
@@ -2340,9 +2350,7 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 
 **Git delivery (#286).** The worker's two layers, the request's states in both modes, and one request in apply mode. The decisions are in `docs/reviews/2026-11-15-issue-286/README.md`.
 
-<!-- markdownlint-disable MD033 -->
-<img alt="Two layers in the worker: a Git layer with one bare partial mirror and one worktree per request in an emptyDir, and a thin PR adapter. The API reads through the host's API. The bot's token is in both pods; its SSH key and known hosts only in the worker. GitLab and Bitbucket are proposed. A pull request's base other than main is refused before the merge, and a merge that main holds is adopted (#818, #844). A rebuild after a restore reads the live cluster first (#813). Only this repository's PR into main is taken up (#812)." src="diagrams/git-delivery/architecture.light.png">
-<!-- markdownlint-enable MD033 -->
+![Two layers in the worker: a Git layer with one bare partial mirror and one worktree per request in an emptyDir, and a thin PR adapter. The API reads through the host's API. The bot's token is in both pods; its SSH key and known hosts only in the worker. GitLab and Bitbucket are proposed. A pull request's base other than main is refused before the merge, and a merge that main holds is adopted (#818, #844). A rebuild after a restore reads the live cluster first (#813). Only this repository's PR into main is taken up (#812).](diagrams/git-delivery/architecture.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. The architecture: the Git layer and the thin PR adapter in the worker, the bot account's credentials, and the hosts. Dashed box: proposed, not built.*
 
@@ -2361,9 +2369,7 @@ worker -> the host's PR API: GitHub REST, Gitea REST; proposed: GitLab, Bitbucke
 apply job -> the cluster: server-side apply, then read back (apply mode). Argo CD reads main (argocd mode)
 ```
 
-<!-- markdownlint-disable MD033 -->
-<img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/states.light.png">
-<!-- markdownlint-enable MD033 -->
+![From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted.](diagrams/git-delivery/states.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
 
@@ -2382,9 +2388,7 @@ apply mode, create or change: pr_open --apply job--> apply_started (event, own t
 
 A merge that the host or a person already made is adopted, never counted as a failure: when the merge check refuses, or the merge call fails for any reason, cmapi reads the PR back, and a PR that the default branch holds goes on as merged. A person can change a PR's base after cmapi opened it, and the merge call names no base. cmapi never merges an open PR whose base is not the default branch, and never takes a merge as its own unless the default branch holds the merge sha. Before an apply, the request fails and the PR is closed with the reason (the event pr\_retargeted). After an apply, it is merge\_failed, the PR and the branch are kept, and :retry merges once a person sets the base back. A PR that a person merges into another base fails the request before an apply; after an apply, a new PR from the same branch is opened into the default branch. GitHub's 405 "Merge already in progress" is waited for, not refused. This holds while a read-back succeeds within the worker's five attempts: a merge job that gives up with its merge call sent and the PR unreadable is not covered yet (#858, #861; PR #863).
 
-<!-- markdownlint-disable MD033 -->
-<img alt="One request in apply mode: fetch, worktree, commit, push of the branch with a lease, the PR, the checks, the merge check, apply_started, the apply and its read, the merge check again, the merge pinned to the applied head, the cleanup; merge_failed when refused after the apply. Step 6 reads the PR and needs its base to be main; step 11 reads it again; a refusal or an error at step 12 reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/apply-sequence.light.png">
-<!-- markdownlint-enable MD033 -->
+![One request in apply mode: fetch, worktree, commit, push of the branch with a lease, the PR, the checks, the merge check, apply_started, the apply and its read, the merge check again, the merge pinned to the applied head, the cleanup; merge_failed when refused after the apply. Step 6 reads the PR and needs its base to be main; step 11 reads it again; a refusal or an error at step 12 reads the PR back, and a merge that main holds is adopted.](diagrams/git-delivery/apply-sequence.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. One request in apply mode, each numbered step one Git or host operation.*
 
@@ -2399,12 +2403,12 @@ git_cleanup  13 delete the branch with a lease, worktree remove
 refused at 11 or 12 while the PR is not merged, or 5 attempts: merge_failed, PR and branch kept, lock held, :retry
 ```
 | watch\_sync | Requests in merged | SyncSignal plus a direct read; synced, awaiting\_prune, or sync\_failed after 30 minutes | 2 |
-| prune\_watch | Requests in awaiting\_prune | Synced once the operator confirms the prune; CmapiPruneAwaiting after 24 hours | 5 |
+| prune\_watch | Requests in awaiting\_prune | Synced once the operator confirms the prune; CmapiPruneAwaiting after 24 hours | 5. Built as the job `prune` (`jobs/watch_sync.py`) |
 | approval\_timeout | Hourly | pending\_approval past timeoutHours becomes timeout | 2 |
 | channel\_notify | pending\_approval and each decision | ApprovalChannel adapters | 2 |
 | expire\_check | Daily | Notices at 14, 7 and 1 days, grace flags, expired-namespace deletes; deletes a guard holds are listed for action | 5 |
-| reservation\_expiry | Every minute | Ends placement reservations past their TTL | 3 |
-| policy\_report\_sweep | Every 5 minutes | cmapi\_policy\_results and the Policies tab cache | 5 |
+| reservation\_expiry | Every minute | Ends placement reservations past their TTL | 3. Not built (`docs/08-code-status.md`, section 4) |
+| policy\_report\_sweep | Every 5 minutes | cmapi\_policy\_results and the Policies tab cache | 5. Not built (`docs/08-code-status.md`, section 4) |
 | token\_renew | Every minute | Renew bounded baseline imports at the configured point in the issued lifetime | 1 |
 | reconcile | After a restore, or on demand | Rebuilds open requests from bot PRs; auto-approval starts paused | 5. Built (#26, #762) as the reconcile operation. It pauses auto-approval and lists the bot branches and PRs whose requests the database lacks. It rebuilds each one whose head is the bot's commit for the request, with files that hash to its plan hash, under its own ID and in pending\_approval: the approval was lost with the database, so people approve it again, with no auto-approval or self-approval. Any other branch is reported, not rebuilt. Approved, the request takes up the same branch and PR (`core/rebuild.py`; docs/reviews/2026-12-01-issue-762). A new request's ID is one past the highest number of the day that the database or a bot branch in Git holds, so after a restore it never repeats the ID of a lost request whose branch is still in Git; a host that cannot list the branches refuses the submit with 502 git-unavailable. A lost request that has no branch is not covered yet (#855). In apply mode a create or a change is rebuilt only when a live read finds the cluster as main holds it: a request lost after its apply, its change on the cluster and not in main, is reported as `cluster-ahead`, so no rejection can leave the cluster ahead of Git; a person merges its PR by the break-glass path, or puts the cluster back and runs reconcile again (#813; docs/reviews/2026-12-01-issue-813) |
 | kpi\_export | Monthly | KPI rows for the 30-day KPIs | 5. Built (story #27): runs daily and writes the last complete calendar month once, for the instance, each cluster and each team, to `kpi_exports`; `GET /api/v1/reports/kpis` serves it (`core/kpi_export.py`) |
@@ -2415,16 +2419,16 @@ refused at 11 or 12 while the PR is not merged, or 5 attempts: merge_failed, PR 
 
 | Module | Responsibility | Phase | Status |
 | --- | --- | --- | --- |
-| capacity/thanos.py | MetricsSource for each cluster's Thanos Querier | 3 | Protocol |
-| capacity/snapshots.py | Cluster capacity every capacity.snapshotInterval, per zone and role | 3 | Specified |
-| capacity/placement.py | Ranking with reservations and zone-failure headroom, CPU and memory separately | 3 | Specified |
-| capacity/reservations.py | Reserve, release, expire | 3 | Specified |
-| capacity/sweep.py | Daily usage verdicts and recommendations (tiers.match snaps within 10%) | 6 | Specified |
-| capacity/api.py | The internal API behind the gateway | 3 | Specified |
+| capacity/thanos.py | MetricsSource for each cluster's Thanos Querier | 3 | Built (`capacity/thanos.py`) |
+| capacity/snapshots.py | Cluster capacity every capacity.snapshotInterval, per zone and role | 3 | Built (`capacity/snapshots.py`, run by the worker job `capacity_snapshot`) |
+| capacity/placement.py | Ranking with reservations and zone-failure headroom, CPU and memory separately | 3 | Built as `core/placement.py` and `plugins/capacity/placement.py` |
+| capacity/reservations.py | Reserve, release, expire | 3 | Built in `core/capacity_backend.py` (`reserve`) and the table `capacity_reservations` (#62) |
+| capacity/sweep.py | Daily usage verdicts and recommendations (tiers.match snaps within 10%) | 6 | Built (`capacity/sweep.py`, the job `usage_sweep`, #310) |
+| capacity/api.py | The internal API behind the gateway | 3 | Not built: the separate service (`docs/08-code-status.md`, section 4) |
 
 ### Portal (cmapi-portal-ui)
 
-React with TypeScript, built with Vite, using PatternFly as the component library. PagedTable on the list contract; WorkflowViewer for any request; schema-driven forms; TierPicker from GET /tiers; PeoplePicker from GET /directory/users; the Workflow, New namespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity and KPIs tabs. Specified, with the clickable mockup as the reference.
+React with TypeScript, built with Vite, using PatternFly as the component library. PagedTable on the list contract; WorkflowViewer for any request; schema-driven forms; TierPicker from GET /tiers; PeoplePicker from GET /directory/users; the Workflow, New namespace, Quotas, Expiration, Requests, Approvals, Policies, Capacity and KPIs tabs. Built in part, with the clickable mockup as the reference: sign-in with oidc-client-ts 3.5.0 and react-oidc-context 3.3.1, TanStack Query 5.107.1 for the data, PatternFly 6.7.0 on React 19.3.1 (`cmapi-portal-ui/package.json`), and every tab of the mockup on the API (`cmapi-portal-ui/MOCKUP-CONTRACT.md`, "On the API today"). PagedTable, WorkflowViewer, SchemaForm, TierPicker and PeoplePicker are names in comments only: `cmapi-portal-ui/src` holds no component of those names, and no form-generation library is a dependency.
 
 **Why PatternFly.** It is Red Hat's design system, built on React, and the OpenShift console is made from it. Users already know its tables, filters, forms and wizards, and it brings accessibility we would otherwise build and test ourselves. It keeps open the option of turning parts of the portal into an OpenShift console plugin later; those are React and PatternFly too.
 
@@ -2444,7 +2448,7 @@ Each candidate was updated on npm in 2026 (checked 2026-11-04). uniforms-pattern
 
 Each instance has one host, on nginx: the portal at `/`, and the API's paths sent to the API pods, so the browser sees one origin and the API needs no CORS (#226, #206). The image is `cmapi-portal-ui/Containerfile`: nginx 1.30.6 (stable), the portal's build and the mockup. The configuration is code in `cmapi-portal-ui/nginx/`, filled at start with four values from the chart; a start check refuses a missing or malformed one.
 
-<img alt="The browser and the CLI reach one host, the Route cmapi, which goes to the front door, nginx in the cmapi-portal image. The front door serves the portal's files and sends the API's paths to the API pods, which it finds through the headless Service cmapi-api-pods. A failed GET goes to another pod; a POST is never sent twice. Keycloak is on its own host." src="diagrams/front-door/front-door.light.png">
+![The browser and the CLI reach one host, the Route cmapi, which goes to the front door, nginx in the cmapi-portal image. The front door serves the portal's files and sends the API's paths to the API pods, which it finds through the headless Service cmapi-api-pods. A failed GET goes to another pod; a POST is never sent twice. Keycloak is on its own host.](diagrams/front-door/front-door.light.png)
 
 *The request path through the front door, with CRC's host names. Built in the chart; measured on this Mac only (#157). The source is `diagrams/front-door/source.html`, drawn by `diagrams/tools/draft-front-door.py`; the picture, this text and the page change together.*
 
@@ -2686,9 +2690,7 @@ request. A Flux signal needs `get` on that Kustomization for the reader, in its 
 `merged`, `awaiting_prune` and `sync_failed`, so a later request for the namespace is refused with 409 `change-pending`
 until this one ends. A change of the folder that no request made (a direct commit) is refused at once.
 
-<!-- markdownlint-disable MD033 -->
-<img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
-<!-- markdownlint-enable MD033 -->
+![In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752).](diagrams/gitops-delivery/gitops-read.light.png)
 
 *Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
