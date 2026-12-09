@@ -73,7 +73,7 @@ panels:
     spec:
       display:
         name: Backtest breaches (30 days)
-        description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches).'
+        description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches). One process''s view, not the stored report (#1075): each worker pod reports the backtest it last ran, and this shows the highest, so it can show an older backtest''s count, or 0 before a restarted worker has run one. GET /api/v1/capacity/reports holds the stored report.'
       plugin:
         kind: StatChart
         spec:

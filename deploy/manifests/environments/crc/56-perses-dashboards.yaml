@@ -331,7 +331,7 @@ spec:
         spec:
           display:
             name: Requests in the states the alerts watch
-            description: Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled).
+            description: 'Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). The stalled line is one process''s view (#1075): each worker pod reports the reconcile it last ran, and this shows the highest, so it can show an older count, or 0 before a worker has run one.'
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -971,7 +971,7 @@ spec:
         spec:
           display:
             name: Kill switch
-            description: 1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused).
+            description: '1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused). One process''s view, not the stored switch (#1075): each cmapi pod reports the switch as it last read it, and this shows the highest, so it can lag a pause or a resume. GET /api/v1/admin/auto-approval reads the stored switch.'
           plugin:
             kind: StatChart
             spec:
@@ -1266,7 +1266,7 @@ spec:
         spec:
           display:
             name: Backtest breaches (30 days)
-            description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches).'
+            description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches). One process''s view, not the stored report (#1075): each worker pod reports the backtest it last ran, and this shows the highest, so it can show an older backtest''s count, or 0 before a restarted worker has run one. GET /api/v1/capacity/reports holds the stored report.'
           plugin:
             kind: StatChart
             spec:

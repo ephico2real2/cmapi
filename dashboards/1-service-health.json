@@ -564,7 +564,7 @@
       "type": "timeseries",
       "id": 15,
       "title": "Requests in the states the alerts watch",
-      "description": "Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled).",
+      "description": "Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). The stalled line is one process's view (#1075): each worker pod reports the reconcile it last ran, and this shows the highest, so it can show an older count, or 0 before a worker has run one.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

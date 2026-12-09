@@ -72,7 +72,7 @@ panels:
     spec:
       display:
         name: Kill switch
-        description: 1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused).
+        description: '1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused). One process''s view, not the stored switch (#1075): each cmapi pod reports the switch as it last read it, and this shows the highest, so it can lag a pause or a resume. GET /api/v1/admin/auto-approval reads the stored switch.'
       plugin:
         kind: StatChart
         spec:
