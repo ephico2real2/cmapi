@@ -593,7 +593,7 @@ spec:
         spec:
           display:
             name: Lead time p90 by approval
-            description: 'Submit to synced, 90th percentile over the last day, for requests a policy approved (auto) and requests people approved (human). docs/17: lead-time-auto-p90, lead-time-approved-p90 (cmapi_change_lead_time_seconds).'
+            description: 'Submit to synced, 90th percentile over the last day, for requests a policy approved (auto) and requests people approved (human). docs/17: lead-time-auto-p90, lead-time-approved-p90 (cmapi_change_lead_time_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).'
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -618,7 +618,7 @@ spec:
         spec:
           display:
             name: Lead time p50 by approval
-            description: The same, the median (cmapi_change_lead_time_seconds).
+            description: The same, the median (cmapi_change_lead_time_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -643,7 +643,7 @@ spec:
         spec:
           display:
             name: Approval wait p50 and p90
-            description: 'Created to approved by people, over the last day. docs/17: approval-turnaround-p50 and p90 (cmapi_approval_wait_seconds).'
+            description: 'Created to approved by people, over the last day. docs/17: approval-turnaround-p50 and p90 (cmapi_approval_wait_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).'
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -946,7 +946,7 @@ spec:
         spec:
           display:
             name: Approval wait p90 by rule
-            description: Created to approved by people, 90th percentile over the last day, by approval rule (cmapi_approval_wait_seconds).
+            description: Created to approved by people, 90th percentile over the last day, by approval rule (cmapi_approval_wait_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -1072,7 +1072,7 @@ spec:
         spec:
           display:
             name: Namespace expiry actions
-            description: 'What expire_check did each day, by action and environment: notice, grace, delete_opened, delete_held (cmapi_expiry_actions_total).'
+            description: 'What expire_check did each day, by action and environment: notice, grace, delete_opened, delete_held (cmapi_expiry_actions_total). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).'
           plugin:
             kind: TimeSeriesChart
             spec:

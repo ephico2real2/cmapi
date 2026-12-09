@@ -93,7 +93,7 @@
       "type": "timeseries",
       "id": 3,
       "title": "Approval wait p90 by rule",
-      "description": "Created to approved by people, 90th percentile over the last day, by approval rule (cmapi_approval_wait_seconds).",
+      "description": "Created to approved by people, 90th percentile over the last day, by approval rule (cmapi_approval_wait_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -318,7 +318,7 @@
       "type": "timeseries",
       "id": 9,
       "title": "Namespace expiry actions",
-      "description": "What expire_check did each day, by action and environment: notice, grace, delete_opened, delete_held (cmapi_expiry_actions_total).",
+      "description": "What expire_check did each day, by action and environment: notice, grace, delete_opened, delete_held (cmapi_expiry_actions_total). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

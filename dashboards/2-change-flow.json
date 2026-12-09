@@ -188,7 +188,7 @@
       "type": "timeseries",
       "id": 6,
       "title": "Lead time p90 by approval",
-      "description": "Submit to synced, 90th percentile over the last day, for requests a policy approved (auto) and requests people approved (human). docs/17: lead-time-auto-p90, lead-time-approved-p90 (cmapi_change_lead_time_seconds).",
+      "description": "Submit to synced, 90th percentile over the last day, for requests a policy approved (auto) and requests people approved (human). docs/17: lead-time-auto-p90, lead-time-approved-p90 (cmapi_change_lead_time_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -228,7 +228,7 @@
       "type": "timeseries",
       "id": 7,
       "title": "Lead time p50 by approval",
-      "description": "The same, the median (cmapi_change_lead_time_seconds).",
+      "description": "The same, the median (cmapi_change_lead_time_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -268,7 +268,7 @@
       "type": "timeseries",
       "id": 8,
       "title": "Approval wait p50 and p90",
-      "description": "Created to approved by people, over the last day. docs/17: approval-turnaround-p50 and p90 (cmapi_approval_wait_seconds).",
+      "description": "Created to approved by people, over the last day. docs/17: approval-turnaround-p50 and p90 (cmapi_approval_wait_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
