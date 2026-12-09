@@ -155,7 +155,7 @@ def test_the_records_of_a_whole_run_pass():
 MUTANTS = [
     (lose, "success", "no shard kept 1 of the collected tests"),
     (lose_a_run, "success", "no shard ran 1 of the collected tests"),
-    (twice, "success", "more than one shard kept 1 of the tests"),
+    (twice, "success", "kept more than once (1): tests/service/test_b.py::TestB::test_one"),
     (stranger, "success", "a shard ran what was not collected (1): tests/service/test_z.py::test_never_collected"),
     (other_suite, "success", "shard 3/3 collected another suite than shard 1/3"),
     (missing, "success", "no record from shard 3/3"),

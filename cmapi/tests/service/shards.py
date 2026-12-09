@@ -141,7 +141,7 @@ def check(records: list[dict[str, Any]], result: str | None) -> list[str]:
         if lost:
             problems.append(f"no shard {verb} {len(lost)} of the collected tests: {_named(lost)}")
         if again:
-            problems.append(f"more than one shard {verb} {len(again)} of the tests: {_named(again)}")
+            problems.append(f"{verb} more than once ({len(again)}): {_named(again)}")
         if unknown:
             problems.append(f"a shard {verb} what was not collected ({len(unknown)}): {_named(unknown)}")
     holders: dict[str, set[str]] = {}
