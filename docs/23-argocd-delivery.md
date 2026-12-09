@@ -83,7 +83,10 @@ PYTHONPATH=cmapi/src deploy/argocd-proof.py --target kind --kubeconfig <kind kub
 PYTHONPATH=cmapi/src deploy/argocd-proof.py --target crc run --ca <bundle from deploy/crc-trust.sh --mac-ca>
 ```
 
-**On CRC** the proof uses cmapi's API alone: `cmapi.requester` creates `abc-argoproof-dev`; the approval rules decide; the worker
+**On CRC** the proof creates and deletes one namespace, `abc-argoproof-dev` (`CRC_PROOF_NAMESPACE` in the script; it refuses any
+other name), with its folder `clusters/CRC/namespaces/abc-argoproof-dev/` in the configuration repository: that one name is what a
+CRC run adds outside the objects of the install, and the owner is shown it before the run. It uses cmapi's API alone:
+`cmapi.requester` creates `abc-argoproof-dev`; the approval rules decide; the worker
 opens, checks and merges the pull request; Argo CD syncs; the request ends `synced` with the worker's `argocd` reads among its events.
 Then the delete, approved by `cmapi.approver-platform`, merged; the Application waits on `Delete=confirm` with the namespace still
 there and the request `awaiting_prune`; the proof's `approve-delete` confirms it; the namespace goes and the request ends `synced` on
@@ -101,9 +104,12 @@ It then measures the two accidents the design left open: `namespace.yaml` remove
 deploy/argocd-proof.py --target crc approve-delete <namespace> --request <the delete request's id> --ca <bundle>
 ```
 
-It refuses unless the cluster's ApplicationSet is there, this namespace's Application alone is deleting, and on CRC the cmapi delete
-request for the namespace is `awaiting_prune`. Then it sets `argocd.argoproj.io/deletion-approved` to the current UTC time, which
-must not be earlier than the Application's deletion: an approval given in advance is ignored. A person running `oc annotate` by hand
+It refuses unless the cluster's ApplicationSet is there, this namespace's Application is deleting, and on CRC the request is a cmapi
+delete of this namespace on CRC (its `clusterId`) that is `awaiting_prune`. It names every other Application that is deleting and
+does not refuse for them: two deliberate deletes at once are each approved on their own request (the coordinator's ruling 1 in the
+deployment design). Then it sets `argocd.argoproj.io/deletion-approved` to the current UTC time, by the uid of the Application it
+inspected (a merge patch that carries `metadata.uid` fails on any other object of that name), and the time must not be earlier than
+the Application's deletion: an approval given in advance is ignored. A person running `oc annotate` by hand
 skips these checks; the admission policy cannot look up a request.
 
 ## If a commit removes `namespace.yaml` alone
@@ -124,7 +130,8 @@ at the earlier one; the patch ended it in a second ("Failed: Operation terminate
 ## If the ApplicationSet is deleted, or every folder goes at once
 
 Each Application goes into deletion, and `Delete=confirm` holds every namespace. Nobody may approve meanwhile: `approve-delete`
-refuses while the ApplicationSet is absent or another Application is deleting. Recovery: re-apply the ApplicationSet (or restore the
+refuses while the ApplicationSet is absent, and on CRC for any namespace without its own cmapi delete request awaiting the prune
+(a removed folder has none); it names every Application that is deleting. Recovery: re-apply the ApplicationSet (or restore the
 folders), then remove each held Application's finalizer
 (`oc patch applications.argoproj.io <name> -n cmapi-argocd --type=json -p '[{"op":"replace","path":"/metadata/finalizers","value":[]}]'`);
 the ApplicationSet makes it again, and it finds its namespace as Git has it.

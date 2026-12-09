@@ -3,12 +3,15 @@
 stubs; no cluster, no cmapi. Needs PyYAML.
 
 approve-delete is the one step that releases a namespace's deletion, so it refuses (the coordinator's ruling 1 in the deployment
-design): the ApplicationSet absent, the Application not deleting, another Application deleting, and on CRC a cmapi request that is
-not this namespace's delete awaiting_prune. When it does approve, the time it writes is not earlier than the deletion. The CRC driver
-approves a request once, and stops on a state the request cannot leave. Prints one line per case; exit 1 on any failure."""
+design): the ApplicationSet absent, the Application not deleting, and on CRC a cmapi request that is not this namespace's delete on CRC
+awaiting_prune (clusterId included, #1079's review, H2). Another Application deleting is named, not refused (ruling 1). When it does
+approve, it writes by the uid it inspected a time not earlier than the deletion. The CRC proof creates only its named namespace. The
+CRC driver approves a request once, and stops on a state the request cannot leave. Prints one line per case; exit 1 on any failure."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import subprocess
 import sys
@@ -21,6 +24,7 @@ proof = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proof)                                   # type: ignore[union-attr]
 fails = 0
 APP = "cluster-configs-crc-abc-argoproof-dev"
+APP_UID = "33333333-3333-4333-8333-333333333333"
 
 
 def check(ok: bool, what: str) -> None:
@@ -49,9 +53,14 @@ class Fake:
         return {"items": self.apps}
 
 
-def app(name: str, deleting: str | None) -> dict:
-    meta = {"name": name, **({"deletionTimestamp": deleting} if deleting else {})}
+def app(name: str, deleting: str | None, uid: str = APP_UID) -> dict:
+    meta = {"name": name, "uid": uid, **({"deletionTimestamp": deleting} if deleting else {})}
     return {"metadata": meta, "status": {"sync": {"status": "Synced"}, "health": {"status": "Healthy"}}}
+
+
+def approvals(fake: Fake) -> list[tuple[str, ...]]:
+    """Each write that can carry argocd.argoproj.io/deletion-approved."""
+    return [c for c in fake.calls if c[0] in ("annotate", "patch", "apply", "replace")]
 
 
 def refused(case: str, fake: Fake, request_check=None, why: str = "") -> None:
@@ -59,16 +68,55 @@ def refused(case: str, fake: Fake, request_check=None, why: str = "") -> None:
         proof.approve_delete(fake, "cluster-configs-crc", APP, request_check)
         check(False, f"refused: {case}")
     except proof.Stop as exc:
-        annotated = [c for c in fake.calls if c[0] == "annotate"]
-        check(why in str(exc) and not annotated, f"refused, and nothing annotated: {case} ({str(exc)[:90]})")
+        check(why in str(exc) and not approvals(fake), f"refused, and nothing approved: {case} ({str(exc)[:90]})")
+
+
+def fake_sync() -> None:
+    """cmapi's application_name, which the proof imports from cmapi: this test runs without cmapi on the path."""
+    sync = types.ModuleType("cmapi.core.sync")
+    sync.application_name = lambda template, cid, ns: template.format(clusterId=cid.lower(), namespace=ns)   # type: ignore[attr-defined]
+    sys.modules["cmapi.core.sync"] = sync
+
+
+@contextlib.contextmanager
+def patched(**names):
+    """The proof module's names replaced for the block, then put back."""
+    old = {n: getattr(proof, n) for n in names}
+    for n, v in names.items():
+        setattr(proof, n, v)
+    try:
+        yield
+    finally:
+        for n, v in old.items():
+            setattr(proof, n, v)
+
+
+def cli_request_check(body: dict) -> str | None:
+    """What `--target crc approve-delete abc-argoproof-dev --request req-1` checks the request with, given GET request's body."""
+    captured = {}
+
+    class Guarded:
+        def __init__(self, a):
+            pass
+
+        def guard(self) -> None:
+            pass
+
+    class RequestApi:
+        def __init__(self, base: str, ca: str):
+            pass
+
+        def call(self, method: str, path: str, token: str, *a, **k):
+            return 200, {}, dict(body)
+    with patched(Cluster=Guarded, Api=RequestApi, sign_in=lambda *a, **k: "token",
+                 approve_delete=lambda c, appset, name, check: captured.update(check=check)):
+        proof.main(["--target", "crc", "approve-delete", "abc-argoproof-dev", "--request", "req-1", "--ca", "/dev/null"])
+    return captured["check"]()
 
 
 def scale_lost_namespace() -> None:
     """scale() measures that Delete=confirm holds every namespace of one removal merge: one namespace Terminating before any approval
     stops the stage, and nothing is approved (#1079's review, M5). Stubs: cmapi's application_name, the renderer, top and the repo."""
-    sync = types.ModuleType("cmapi.core.sync")
-    sync.application_name = lambda template, cid, ns: template.format(clusterId=cid.lower(), namespace=ns)   # type: ignore[attr-defined]
-    sys.modules["cmapi.core.sync"] = sync
     proof.render = lambda cfg, cid, ns: {f"clusters/{cid}/namespaces/{ns}/namespace.yaml": "kind: Namespace\n"}
     proof.boot.top = lambda c, when: None
     names = [f"abc-scale{i:02d}-rnd" for i in (1, 2, 3)]
@@ -111,21 +159,49 @@ def scale_lost_namespace() -> None:
 
 
 def main() -> int:
+    fake_sync()
     print("approve-delete:")
     deleting = "2026-12-09T08:00:00Z"
     refused("the ApplicationSet is absent", Fake(False, [app(APP, deleting)]), why="is absent")
     refused("the Application is not deleting", Fake(True, [app(APP, None)]), why="is not deleting")
     refused("the Application does not exist", Fake(True, []), why="is not deleting")
-    refused("another Application is deleting too", Fake(True, [app(APP, deleting), app("cluster-configs-crc-other-dev", deleting)]),
-            why="other Applications are deleting")
     refused("the cmapi request is not awaiting_prune", Fake(True, [app(APP, deleting)]),
             lambda: "request req-1 is synced for abc-argoproof-dev, not a delete awaiting_prune", why="not a delete awaiting_prune")
-    fake = Fake(True, [app(APP, deleting), app("cluster-configs-crc-neighbour-dev", None)])
+    other = "cluster-configs-crc-other-dev"
+    fake, said, stopped = Fake(True, [app(APP, deleting), app(other, deleting, "44444444-4444-4444-8444-444444444444")]), io.StringIO(), ""
+    with contextlib.redirect_stdout(said):
+        try:
+            proof.approve_delete(fake, "cluster-configs-crc", APP, lambda: None)
+        except proof.Stop as exc:
+            stopped = str(exc)
+    check(not stopped and len(approvals(fake)) == 1 and other in said.getvalue(),
+          f"two deliberate deletes at once: this one approved on its request, the other named (ruling 1) ({stopped[:80]!r})")
+    fake = Fake(True, [app(APP, deleting), app("cluster-configs-crc-neighbour-dev", None, "55555555-5555-4555-8555-555555555555")])
     proof.approve_delete(fake, "cluster-configs-crc", APP, lambda: None)
-    notes = [c for c in fake.calls if c[0] == "annotate"]
-    stamp = notes[0][-2].split("=", 1)[1] if notes else ""
-    check(len(notes) == 1 and notes[0][2] == APP and notes[0][-1] == "--overwrite", f"approved: one annotation, on {APP} alone")
+    notes = approvals(fake)
+    body = json.loads(notes[0][notes[0].index("-p") + 1]) if notes and "-p" in notes[0] else {}
+    check(len(notes) == 1 and notes[0][:3] == ("patch", "applications.argoproj.io", APP)
+          and body.get("metadata", {}).get("uid") == APP_UID,
+          f"approved: one write, on {APP} alone, by the uid it inspected ({notes})")
+    stamp = body.get("metadata", {}).get("annotations", {}).get(proof.DELETION_APPROVED, "")
     check(stamp >= deleting, f"the approval ({stamp}) is not earlier than the deletion ({deleting})")
+
+    print("the CRC request check (approve-delete --request):")
+    request = {"requestId": "req-1", "clusterId": "CRC", "namespace": "abc-argoproof-dev", "action": "delete", "status": "awaiting_prune"}
+    check(cli_request_check(request) is None, "a delete of this namespace on CRC awaiting_prune allows it")
+    for field, value in (("clusterId", "OTHER"), ("namespace", "abc-other-dev"), ("action", "create"), ("status", "synced"),
+                         ("requestId", "req-2")):
+        why = cli_request_check({**request, field: value})
+        check(bool(why), f"{field} {value}: refused ({(why or '')[:90]})")
+
+    print("the CRC proof's namespace:")
+    with patched(Cluster=lambda a: (_ for _ in ()).throw(proof.Stop("no cluster in a stub test"))), \
+            contextlib.redirect_stderr(io.StringIO()):
+        try:
+            rc = proof.main(["--target", "crc", "run", "--ca", "/dev/null", "--namespace", "payments-dev"])
+        except SystemExit as exc:
+            rc = exc.code
+    check(rc == 2, f"run --namespace payments-dev on CRC: a usage error before any call (exit {rc})")
 
     print("the CRC request driver:")
 

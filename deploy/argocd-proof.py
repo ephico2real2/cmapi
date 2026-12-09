@@ -3,13 +3,15 @@
 cmapi venv's python and PYTHONPATH=cmapi/src (it uses cmapi's renderer and the worker's read). Needs deploy/argocd-bootstrap.py's
 install on the target first.
 
-  --target crc run --ca FILE [--api URL] [--keycloak URL] [--namespace NAME]
-      The whole request path on CRC, through cmapi's API and nothing else: cmapi.requester submits a create, the approval rules
+  --target crc run --ca FILE
+      The whole request path on CRC, through cmapi's API and nothing else, for one namespace only, abc-argoproof-dev
+      (CRC_PROOF_NAMESPACE, the one name the owner is shown; any other is refused): cmapi.requester submits a create, the approval rules
       decide it, the worker opens the pull request on GitHub, merges it, Argo CD syncs the folder, and the worker's read confirms
       it (request status synced, with its argocd events). Then a delete: submitted, approved by cmapi.approver-platform, merged;
       the Application waits on Delete=confirm with the namespace still there (request awaiting_prune); the deletion is approved
       in Argo CD (approve-delete's guards); the namespace goes, and the worker's read of its absence ends the request. Refuses any
-      server but https://api.crc.testing:6443. Passwords come from Secret cmapi-ldap-test-users and go to Keycloak on stdin only.
+      server but https://api.crc.testing:6443, and any front door or issuer but CRC's own. Passwords come from Secret
+      cmapi-ldap-test-users and go to Keycloak on stdin only.
 
   --target kind run [--kubeconfig FILE] [--context kind-cmapi-test] [--namespace NAME] [--keep-fixture]
       The same delivery on kind, where cmapi has no Git host: the proof plays the request path. cmapi's renderer makes the folder
@@ -23,9 +25,10 @@ install on the target first.
       must create neither); and with --stages ...,scale, 30 namespaces at once. Removes everything it made, its fixture last.
 
   --target crc|kind approve-delete NAMESPACE [--request ID]
-      An operator's confirmation of one namespace's deletion: refuses unless the ApplicationSet of the cluster is there, the
-      namespace's Application is deleting, no other Application is deleting, and on CRC a cmapi delete request for the namespace
-      is awaiting_prune (the coordinator's ruling 1 in the deployment design). Then annotates that Application with
+      An operator's confirmation of one namespace's deletion (the coordinator's ruling 1 in the deployment design): refuses unless
+      the ApplicationSet of the cluster is there, the namespace's Application is deleting, and on CRC the request is a cmapi delete
+      of this namespace on CRC that is awaiting_prune; names every other Application that is deleting (two deliberate deletes at
+      once are allowed, each approved on its own request). Then annotates that Application, by the uid it inspected, with
       argocd.argoproj.io/deletion-approved, a time later than its deletion.
 
 Each stage prints what it measured, with the time it took; `top` before and after (deploy/argocd-bootstrap.py top). Exits 1 on the
@@ -67,6 +70,10 @@ FIXTURE_REPO = f"git://cmapi-git.{FIXTURE_NS}.svc.cluster.local/cluster-configs.
 CRC_REPO = "git@github.com:ephico2real2/cmapi-cluster-configs.git"
 APPLICATION_TEMPLATE = "cluster-configs-{clusterId}-{namespace}"   # what the worker must be configured with (#64)
 DELETION_APPROVED = "argocd.argoproj.io/deletion-approved"
+# The one namespace the CRC proof creates and deletes, through cmapi's API (#1079's review): named here so that the cluster-side effect
+# of a CRC run is one name the owner can be shown, not whatever --namespace says. It follows the CRC proofs' abc-*-dev names
+# (crc-proof.sh: abc-proof-plan-dev); its folder is clusters/CRC/namespaces/abc-argoproof-dev/ in the configuration repository.
+CRC_PROOF_NAMESPACE = "abc-argoproof-dev"
 T0 = time.monotonic()
 
 
@@ -119,7 +126,11 @@ def deleting_applications(c: Cluster) -> list[str]:
 
 def approve_delete(c: Cluster, appset: str, app_name: str, request_check: Callable[[], str | None] | None = None) -> None:
     """The guards of the coordinator's ruling 1 (deployment design), then the annotation. request_check names why the cmapi request
-    does not allow it, or None when it does (CRC); kind has no cmapi request, and the proof's own record stands for it."""
+    does not allow it, or None when it does (CRC, crc_delete_reason); kind has no cmapi request, and the proof's own record stands
+    for it. Another Application deleting at the same time is named, not refused: "Refuse when more than one Application is deleting
+    would also block two deliberate deletes requested at the same time, so it is not the rule ... It lists every other
+    Application that is deleting" (ruling 1). The annotation is written by the uid inspected here: a merge patch that carries
+    metadata.uid fails ("metadata.uid: ... field is immutable") on any other object at that name."""
     present = c.run("get", "applicationsets.argoproj.io", appset, "-n", ARGO_NS, "--ignore-not-found", "-o", "name").stdout.strip()
     if not present:
         raise Stop(f"ApplicationSet {appset} is absent: every Application may be deleting by mistake; approve nothing "
@@ -129,8 +140,7 @@ def approve_delete(c: Cluster, appset: str, app_name: str, request_check: Callab
         raise Stop(f"Application {app_name} is not deleting ({app_state(app)}): nothing to approve")
     others = [n for n in deleting_applications(c) if n != app_name]
     if others:
-        raise Stop(f"other Applications are deleting too ({', '.join(others)}): a deliberate delete is one request at a time; "
-                   "approve nothing until each is explained")
+        say(f"other Applications are deleting too, each to be approved on its own request or explained: {', '.join(others)}")
     if request_check is not None:
         why = request_check()
         if why:
@@ -141,7 +151,8 @@ def approve_delete(c: Cluster, appset: str, app_name: str, request_check: Callab
     if stamp <= app["metadata"]["deletionTimestamp"]:
         time.sleep(1)
         stamp = utc_now()
-    c.run("annotate", "applications.argoproj.io", app_name, "-n", ARGO_NS, f"{DELETION_APPROVED}={stamp}", "--overwrite")
+    patch = {"metadata": {"uid": app["metadata"]["uid"], "annotations": {DELETION_APPROVED: stamp}}}
+    c.run("patch", "applications.argoproj.io", app_name, "-n", ARGO_NS, "--type=merge", "-p", json.dumps(patch), "-o", "name")
     say(f"deletion of {app_name} approved at {stamp} (it began {app['metadata']['deletionTimestamp']})")
 
 
@@ -538,7 +549,7 @@ def attack_folder(c: Cluster, cfg, cid: str, appset_name: str, repo: Repo) -> No
 def scale(c: Cluster, cfg, cid: str, count: int, repo: Repo) -> None:
     """The design's unmeasured condition for the layout (D1, "memory at 30 Applications"): `count` namespaces in one merge, each
     its own Application, then all removed in one merge. Their deletions are approved together: these are the proof's own
-    namespaces, removed on purpose, where approve-delete's one-at-a-time rule is for an operator's single request."""
+    namespaces, removed on purpose, with no cmapi request to check each against."""
     from cmapi.core.sync import application_name
     names = [f"abc-scale{i:02d}-rnd" for i in range(1, count + 1)]
     folders = {ns: render(cfg, cid, ns) for ns in names}
@@ -613,10 +624,21 @@ def request_status(api: Api, token: str, rid: str) -> dict:
     return body
 
 
+def crc_delete_reason(api: Api, token: str, rid: str, ns: str) -> str | None:
+    """Why the cmapi request does not allow confirming the deletion of `ns` on CRC, or None when it does: it must be this request,
+    a delete, of this namespace, on this cluster, awaiting the prune (ruling 1). The fields are the request's own
+    (GET /api/v1/requests/{id}, core/views.py request_view), clusterId included: a delete of a namespace of the same name on
+    another cluster does not release CRC's."""
+    st = request_status(api, token, rid)
+    want = {"requestId": rid, "clusterId": "CRC", "namespace": ns, "action": "delete", "status": "awaiting_prune"}
+    wrong = {k: st.get(k) for k, v in want.items() if st.get(k) != v}
+    return f"request {rid} is not a delete of {ns} on CRC awaiting_prune: {wrong}" if wrong else None
+
+
 def run_crc(c: Cluster, a: argparse.Namespace) -> None:
     from cmapi.core.sync import application_name
     c.guard()
-    cid, ns = "CRC", a.namespace or "abc-argoproof-dev"
+    cid, ns = "CRC", CRC_PROOF_NAMESPACE
     app_name, appset_name = application_name(APPLICATION_TEMPLATE, cid, ns), "cluster-configs-crc"
     api = Api(a.api, a.ca)
     for kind, name in boot.WORKLOADS:
@@ -665,12 +687,7 @@ def run_crc(c: Cluster, a: argparse.Namespace) -> None:
         raise Stop(f"{ns} is {namespace_phase(c, ns)} before any approval: Delete=confirm did not hold it")
     say(f"held: {ns} Active and {app_name} deleting 60 s with no approval; request {did} awaiting_prune")
 
-    def request_allows() -> str | None:
-        st = request_status(api, requester, did)
-        if st.get("status") != "awaiting_prune" or st.get("namespace") != ns or st.get("action") != "delete":
-            return f"request {did} is {st.get('status')} for {st.get('namespace')} ({st.get('action')}), not a delete of {ns} awaiting_prune"
-        return None
-    approve_delete(c, appset_name, app_name, request_allows)
+    approve_delete(c, appset_name, app_name, lambda: crc_delete_reason(api, requester, did, ns))
     drive(api, requester, approver, did, {"synced"}, 900)
     if namespace_phase(c, ns) is not None:
         raise Stop(f"request {did} is synced and {ns} is still there")
@@ -713,7 +730,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--kubeconfig", help="kind only")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--namespace")
+    r.add_argument("--namespace", help=f"kind only (default abc-argoproof-rnd); on CRC the proof uses {CRC_PROOF_NAMESPACE} and refuses any other")
     r.add_argument("--keep-fixture", action="store_true", help="kind: leave the fixture and the proof's Argo CD objects")
     r.add_argument("--stages", default="proof,accidents,attack",
                    help="kind: which of proof, accidents, attack, scale to run, in that order (default all but scale)")
@@ -732,6 +749,8 @@ def main(argv: list[str] | None = None) -> int:
         p.error("--target crc needs --ca, the bundle from deploy/crc-trust.sh --mac-ca")
     if a.cmd == "approve-delete" and a.target == "crc" and not a.request:
         p.error("on CRC, approve-delete needs --request: the cmapi delete request it confirms")
+    if a.cmd == "run" and a.target == "crc" and a.namespace not in (None, CRC_PROOF_NAMESPACE):
+        p.error(f"on CRC the proof creates and deletes {CRC_PROOF_NAMESPACE} only, the name the owner is shown")
     try:
         c = Cluster(a)
         if a.cmd == "run":
@@ -746,9 +765,7 @@ def main(argv: list[str] | None = None) -> int:
                 token = sign_in(c, a.keycloak, a.api, a.ca, "cmapi.approver-platform")
 
                 def check() -> str | None:
-                    st = request_status(api, token, a.request)
-                    ok = st.get("status") == "awaiting_prune" and st.get("namespace") == a.namespace and st.get("action") == "delete"
-                    return None if ok else f"request {a.request} is {st.get('status')} for {st.get('namespace')}, not a delete of {a.namespace} awaiting_prune"
+                    return crc_delete_reason(api, token, a.request, a.namespace)
             approve_delete(c, f"cluster-configs-{cid.lower()}", application_name(APPLICATION_TEMPLATE, cid, a.namespace), check)
     except Stop as exc:
         print(f"proof: STOP: {exc}", file=sys.stderr)
