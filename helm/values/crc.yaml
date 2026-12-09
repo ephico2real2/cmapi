@@ -519,3 +519,5 @@ routes:
   apiTimeout: 130s
 monitoring:
   enabled: true
+dashboards:
+  provider: perses
