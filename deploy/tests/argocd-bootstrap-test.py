@@ -248,7 +248,9 @@ def rollback_ownership() -> None:
 
     argo_finalizers = ["resources-finalizer.argocd.argoproj.io", "post-delete-finalizer.argocd.argoproj.io/cleanup"]
     app = application(APP_UID, SET_UID, [*argo_finalizers, "example.com/keep"])
-    fake, stopped = rollback_case("orphan", cluster(NS_UID, [app], [set_ours]), ours, orphan=True)
+    patched = {**app, "metadata": {**app["metadata"], "resourceVersion": "8", "finalizers": ["example.com/keep"]}}
+    fake, stopped = rollback_case("orphan", cluster(NS_UID, [app], [set_ours], {("patch", "applications.argoproj.io"):
+                                                                               (json.dumps(patched), 0)}), ours, orphan=True)
     ops = [(c, s) for c, s in zip(fake.calls, fake.stdin) if c[0] in ("delete", "patch")]
     set_delete = next((json.loads(s) for c, s in ops if c[:3] == ("delete", "--raw",
                        "/apis/argoproj.io/v1alpha1/namespaces/cmapi-argocd/applicationsets/cluster-configs-crc")), {})
@@ -261,6 +263,7 @@ def rollback_ownership() -> None:
           f"the Application loses Argo CD's finalizers only, under a test of its uid and finalizers ({patch})")
     check(boot.Receipts(fake.scope).uid(("argoproj.io", "Application", "cmapi-argocd", "cluster-configs-crc-abc-rnd")) == APP_UID,
           "its uid is receipted before the first write, so a run stopped part-way can be run again")
+    orphan_races(set_ours, ours)
 
     fake, stopped = rollback_case("foreign-cm", cluster(NS_UID, [], [], {("get", "ConfigMap", "argocd-cm"):
                                                                          (json.dumps({"metadata": meta(OTHER)}), 0)}), ours)
@@ -290,14 +293,177 @@ def rollback_ownership() -> None:
     body = next((json.loads(s) for c, s in zip(fake.calls, fake.stdin) if c[:3] == ("delete", "--raw",
                  "/apis/argoproj.io/v1alpha1/namespaces/cmapi-argocd/applicationsets/cluster-configs-crc")), {})
     check(body.get("propagationPolicy") == "Orphan",
-          f"#1087: with no Application, this install's ApplicationSet still goes with propagationPolicy Orphan, so an Application "
-          f"it makes meanwhile stays ({body})")
+          f"#1087: with no Application, this install's ApplicationSet still goes with propagationPolicy Orphan (an Application it "
+          f"makes meanwhile surviving: rollback_keeps_parents) ({body})")
 
     fake, stopped = rollback_case("clean", cluster(NS_UID, [], []), ours)
     deleted = [c[2] for c in fake.calls if c[:2] == ("delete", "--raw")]
-    check(not stopped and deleted == ["/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm", "/api/v1/namespaces/cmapi-argocd"],
-          f"this install's own objects: each deleted, the namespace last, and the rollback done ({deleted}; {stopped[:80]!r})")
+    check(not stopped and deleted == ["/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm"],
+          f"this install's own objects: each deleted, the namespace kept, and the rollback done ({deleted}; {stopped[:80]!r})")
+    rollback_keeps_parents(ours)
 
+
+
+# ------------------------------------------------------------------------------------------- the orphan path's finalizer race (final pass)
+class Racing(Fake):
+    """One Application whose state moves as the orphan path writes to it: the finalizers' patch answers version 8; with
+    `put_back`, a controller then puts Argo CD's resources finalizer back at version 9 before the delete; with `terminating`, the
+    Application was being deleted already. A delete checks its preconditions as the API server does (409 on a mismatch)."""
+
+    def __init__(self, answers: dict, app: dict, put_back: bool = False):
+        super().__init__(answers)
+        self.app, self.put_back, self.deleted_with = json.loads(json.dumps(app)), put_back, None
+
+    def run(self, *args: str, stdin: str | None = None, check: bool = True, attempts: int = 4):
+        name = self.app["metadata"]["name"]
+        if args[:3] == ("get", "Application.argoproj.io", name):
+            self.calls.append(args)
+            self.stdin.append(stdin)
+            return subprocess.CompletedProcess(args, 0, "" if self.deleted_with is not None else json.dumps(self.app), "")
+        if args[:3] == ("patch", "applications.argoproj.io", name):
+            self.calls.append(args)
+            self.stdin.append(stdin)
+            ops = json.loads(args[args.index("-p") + 1])
+            self.app["metadata"]["finalizers"] = next(o["value"] for o in ops if o["op"] == "replace")
+            self.app["metadata"]["resourceVersion"] = "8"
+            answer = json.dumps(self.app)
+            if self.put_back:
+                self.app["metadata"]["finalizers"] = ["resources-finalizer.argocd.argoproj.io"]
+                self.app["metadata"]["resourceVersion"] = "9"
+            return subprocess.CompletedProcess(args, 0, answer, "")
+        if args[:2] == ("delete", "--raw") and args[2].endswith(f"/applications/{name}"):
+            self.calls.append(args)
+            self.stdin.append(stdin)
+            want = json.loads(stdin)["preconditions"]
+            meta = self.app["metadata"]
+            if want.get("uid") != meta["uid"] or want.get("resourceVersion", meta["resourceVersion"]) != meta["resourceVersion"]:
+                err = "Operation cannot be fulfilled on applications.argoproj.io: the object has been modified (Conflict)"
+                if check:
+                    raise boot.Stop(err)
+                return subprocess.CompletedProcess(args, 1, "", err)
+            self.deleted_with = list(meta.get("finalizers") or [])
+            return subprocess.CompletedProcess(args, 0, "{}", "")
+        return super().run(*args, stdin=stdin, check=check, attempts=attempts)
+
+
+def orphan_races(set_ours: dict, ours: dict) -> None:
+    """The orphan path never runs a finalizer it removed (Codex's final pass on #1079): the Application's delete names the
+    resourceVersion the finalizers' patch left, so a finalizer put back in between makes it fail and the Application stays; and an
+    Application already being deleted gets no delete once its finalizers are gone."""
+    class A:
+        yes, orphan_applications = True, True
+    app = application(APP_UID, SET_UID, ["resources-finalizer.argocd.argoproj.io"])
+    fake = Racing(cluster(NS_UID, [app], [set_ours]), app, put_back=True)
+    fake.scope = "rb-race-put-back"
+    r = boot.Receipts(fake.scope)
+    for k, uid in ours.items():
+        r.record(k, uid)
+    try:
+        boot.rollback(fake, A())
+        stopped = ""
+    except boot.Stop as exc:
+        stopped = str(exc)
+    check(bool(stopped) and fake.deleted_with is None,
+          f"a finalizer put back after the patch: the delete fails and the Application stays (deleted with {fake.deleted_with}; "
+          f"{stopped[:70]!r})")
+
+    terminating = application(APP_UID, SET_UID, ["resources-finalizer.argocd.argoproj.io"])
+    terminating["metadata"]["deletionTimestamp"] = "2026-12-09T08:00:00Z"
+    fake = Racing(cluster(NS_UID, [terminating], [set_ours]), terminating)
+    fake.scope = "rb-race-terminating"
+    r = boot.Receipts(fake.scope)
+    for k, uid in ours.items():
+        r.record(k, uid)
+    try:
+        boot.rollback(fake, A())
+    except boot.Stop:
+        pass
+    deletes = [c for c in fake.calls if c[:2] == ("delete", "--raw") and "/applications/" in c[2]]
+    check(not deletes, f"an Application already being deleted: its finalizers removed, and no delete sent after ({len(deletes)})")
+
+
+# ------------------------------------------------------------------------------------------- rollback keeps the parents (final pass)
+CRDS = ("applications.argoproj.io", "applicationsets.argoproj.io", "appprojects.argoproj.io")
+
+
+class Stateful(Fake):
+    """A cluster that changes while the rollback runs (Codex's final pass on #1079): an Application appears when the ApplicationSet
+    is deleted with propagationPolicy Orphan (one the ApplicationSet made after the rollback's first list), or right after the
+    first empty list of a CRD's objects in every namespace."""
+
+    def __init__(self, answers: dict, when: str):
+        super().__init__(answers)
+        self.when, self.apps = when, []
+
+    def appear(self) -> None:
+        if not self.apps:
+            self.apps.append(application("88888888-8888-4888-8888-888888888888", None, []))
+
+    def run(self, *args: str, stdin: str | None = None, check: bool = True, attempts: int = 4):
+        if args[:2] == ("get", "applications.argoproj.io"):
+            items = list(self.apps)
+            self.calls.append(args)
+            self.stdin.append(stdin)
+            if "--all-namespaces" in args and not items and self.when == "after-empty-list":
+                self.appear()
+            return subprocess.CompletedProcess(args, 0, json.dumps({"items": items}), "")
+        out = super().run(*args, stdin=stdin, check=check, attempts=attempts)
+        if (args[:2] == ("delete", "--raw") and args[2].endswith("/applicationsets/cluster-configs-crc")
+                and json.loads(stdin or "{}").get("propagationPolicy") == "Orphan" and self.when == "on-orphan"):
+            self.appear()
+        return out
+
+
+def rollback_keeps_parents(ours: dict) -> None:
+    """Rollback never deletes the namespace or a CRD, so nothing the receipts do not cover goes with them: an Application made
+    during the rollback, a ConfigMap someone put in the namespace, an object made between a CRD's empty list and its delete. Each
+    parent is named with the commands that check it and delete it."""
+    import io
+    crd_docs = [{"apiVersion": "apiextensions.k8s.io/v1", "kind": "CustomResourceDefinition", "metadata": {"name": n}} for n in CRDS]
+    real = boot.crds
+    boot.crds = lambda: [dict(d) for d in crd_docs]
+    crd_uids = {n: "aaaaaaaa-aaaa-4aaa-8aaa-%012d" % i for i, n in enumerate(CRDS)}
+    receipts = {**ours, **{("apiextensions.k8s.io", "CustomResourceDefinition", "", n): u for n, u in crd_uids.items()}}
+    set_ours = {**SET, "metadata": {**SET["metadata"], **meta(SET_UID)}}
+    extra = {("get", "appprojects.argoproj.io"): (json.dumps({"items": []}), 0),
+             ("get", "--raw", "/apis/apiextensions.k8s.io/v1"):
+             (json.dumps({"resources": [{"name": "customresourcedefinitions", "kind": "CustomResourceDefinition", "namespaced": False}]}), 0),
+             **{("get", "CustomResourceDefinition.apiextensions.k8s.io", n): (json.dumps({"metadata": meta(u)}), 0)
+                for n, u in crd_uids.items()}}
+
+    def parent_deletes(fake: Fake) -> list[str]:
+        return [c[2] for c in fake.calls if c[:2] == ("delete", "--raw") and (
+            c[2] == "/api/v1/namespaces/cmapi-argocd" or c[2].startswith("/apis/apiextensions.k8s.io/v1/customresourcedefinitions/"))]
+    try:
+        cases = (("an Application made during the rollback", "on-orphan", {}),
+                 ("the same, with a ConfigMap someone put in the namespace", "on-orphan",
+                  {("get", "configmaps", "-n", "cmapi-argocd"): ("configmap/team-x-settings\n", 0)}),
+                 ("an Application made right after a CRD's empty list", "after-empty-list", {}))
+        for case, when, more in cases:
+            fake = Stateful(cluster(NS_UID, [], [set_ours], {**extra, **more}), when)
+            fake.scope = f"rb-parents-{when}-{len(more)}"
+            r = boot.Receipts(fake.scope)
+            for k, uid in receipts.items():
+                r.record(k, uid)
+
+            class A:
+                yes, orphan_applications = True, False
+            said = io.StringIO()
+            try:
+                with contextlib.redirect_stdout(said):
+                    boot.rollback(fake, A())
+                stopped = ""
+            except boot.Stop as exc:
+                stopped = str(exc)
+            app_deletes = [c[2] for c in fake.calls if c[:2] == ("delete", "--raw") and "/applications/" in c[2]]
+            commands = said.getvalue()
+            check(not parent_deletes(fake) and not app_deletes and "kubectl delete namespace cmapi-argocd" in commands
+                  and all(f"kubectl delete customresourcedefinition {n}" in commands for n in CRDS)
+                  and (when == "after-empty-list" or "rollback incomplete" in stopped),
+                  f"{case}: no Namespace or CRD delete ({parent_deletes(fake)}), the Application untouched ({app_deletes}), each "
+                  f"parent named with its delete command, incomplete when an Argo CD object remains ({stopped[:60]!r})")
+    finally:
+        boot.crds = real
 
 
 # ------------------------------------------------------------------------------------------- the repository credential (M1)
