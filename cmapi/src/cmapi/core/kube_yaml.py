@@ -174,8 +174,10 @@ def _go_reads(tag: str, text: str) -> bool:
     """Whether go-yaml v2 builds this text with this explicit tag. Its resolver must give the tag back, or an integer for a
     float, else it fails: "cannot decode %s `%s` as a %s" (go.yaml.in/yaml/v2 v2.4.2, resolve.go). foreign_tag is that
     resolver, and its timestamp is the shape of go-yaml's time layouts (allowedTimestampFormats, which leave out "2001-12-14
-    21:59:43.10 -5"); time.Parse takes an offset of at most 60 minutes ("if mm > 60", Go's time/format.go). An integer is not
-    asked its size, as foreign_tag does not: one past 64 bits is a difference that the record lists."""
+    21:59:43.10 -5"); time.Parse takes an offset of at most 60 minutes ("if mm > 60", Go's time/format.go, from Go 1.23: Go
+    1.22 has no such check). Kubernetes' tools are built with a later Go: kubectl 1.37.1 with go1.26.10 refuses
+    `!!timestamp 2001-12-14t21:59:43.10-05:99` and reads -05:60 (measured), and k8s.io/apiserver v0.35.1 requires go 1.25.0.
+    An integer is not asked its size, as foreign_tag does not: one past 64 bits is a difference that the record lists."""
     found = foreign_tag(text) or _STR
     if tag == _TIMESTAMP:
         offset = _OFFSET_MINUTES.search(text)

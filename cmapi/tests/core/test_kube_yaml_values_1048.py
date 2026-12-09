@@ -203,7 +203,7 @@ EXPLICIT_REFUSED = [
     ("v: !!timestamp 2001-12-14 21:59:43.10 -5\n", "timestamp"),        # YAML 1.1's example, not one of Go's layouts
     ("v: !!timestamp 2001-12-15T02:59:43.1\n", "timestamp"),             # a T and no offset
     ("v: !!timestamp 2001-12-14t21:59:43.-05:00\n", "timestamp"),        # a period and no fraction
-    ("v: !!timestamp 2001-12-14t21:59:43.10-05:99\n", "timestamp"),      # an offset of 99 minutes
+    ("v: !!timestamp 2001-12-14t21:59:43.10-05:99\n", "timestamp"),      # an offset of 99 minutes: Go 1.23 on (yamlread/go.mod)
     ("v: !!null not-null\n", "null"),
     ("v: !!int 1:30\n", "int"),                                          # sexagesimal: PyYAML 90
     ("v: !!float 1:30.5\n", "float"),
@@ -440,7 +440,8 @@ def test_the_alias_byte_limit_counts_the_whole_file(monkeypatch):
     assert kube_yaml.load_all(one)
     with pytest.raises(kube_yaml.Refused) as caught:
         kube_yaml.load_stream(one + "---\n" + one)
-    assert kube_yaml.problem_at(caught.value) == "aliases that add more than 1000 bytes to the file, cmapi's limit at line 4, column 1"
+    assert kube_yaml.problem_at(caught.value) == ("aliases that add more than 1000 bytes to the file, cmapi's limit at line 4, "
+                                                   "column 1")
 
 
 def chain(exc: BaseException) -> list[BaseException]:

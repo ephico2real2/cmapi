@@ -187,3 +187,17 @@ Follow-ups, found in this round and not fixed here: a folder file whose object's
 and the confirming read's differences (annotation values) reach request notes and logs; plain scalar values that go-yaml
 resolves otherwise (`y`, `0o17`, `1:30`) are read as PyYAML reads them, as listed above; an explicit `!!int` past 64 bits is
 read; a duplicate anchor is refused where go-yaml rebinds it.
+
+## A mis-measured case (review 3)
+
+CI's reference-code job failed one case on adb210fc: `!!timestamp 2001-12-14t21:59:43.10-05:99`, which the test said
+go-yaml refuses, was read by CI's reader. go-yaml reads a timestamp with Go's `time.Parse`, and its range check of an offset
+(`if mm > 60 { rangeErrString = "time zone offset minute" }`, `time/format.go`) is in Go 1.23.0 and later and not in
+1.22.0 (both fetched from github.com/golang/go, 2026-12-08). CI built the reader with Go 1.22.12 (`yamlread/go.mod`: `go
+1.22`); the review measured with Go 1.27.4. Measured with the reader built by each: Go 1.22.12 reads it, Go 1.25.0 and
+1.26.10 refuse it; kubectl 1.37.1, built with go1.26.10, refuses it ("cannot decode !!str ... as a !!timestamp") and reads
+`-05:60`, as cmapi does. Kubernetes' tools are built with a Go past 1.23 (k8s.io/apiserver v0.35.1 requires go 1.25.0), so
+the reader stays as it is and the test's reader is built with that Go: `yamlread/go.mod` says `go 1.25.0`, which setup-go
+installs. Every other Go-backed case of the 1048 and #355 tests passes under Go 1.22.12 and 1.26.10 alike (238 of 238 with
+1.26.10; 237 with 1.22.12, the one failure this case). The reference-code job's command with Go 1.25.0: 1,439 passed, 117
+skipped, every skip "no kyverno on PATH" (no Kyverno CLI on this Mac), none for Go.
