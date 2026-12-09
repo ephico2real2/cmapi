@@ -27,7 +27,6 @@ case "$key" in
   "crc-guard.py preflight "*) printf '%s\n' "$PREFLIGHT";;
   "git status"*) printf '%s' "${STUB_DIRTY:-}";;
   "oc get sa "*) echo x;;
-  "oc get secret cmapi-git-bot "*) echo present;;
   "oc get ns cmapi-imports"*|"oc get clusterrole,"*) printf '%s' "${STUB_LISTED:-}";;
 esac
 exit 0
@@ -63,7 +62,8 @@ def run_blocks(doc, steps, only=None, watch_delay="", failing=""):
     try:
         bin_dir = os.path.join(work, "bin"); deploy = os.path.join(work, "deploy"); os.mkdir(bin_dir); os.mkdir(deploy)
         names = [os.path.join(bin_dir, n) for n in ("oc", "git", "sleep")] + [os.path.join(deploy, "crc-guard.py")]
-        names += [os.path.join(work, p) for p in set(re.findall(r"\b(?:deploy|examples)/[\w./-]+\.sh", "\n".join(steps.values())))]
+        # Every script a step runs, a Python one too (deploy/git-bot-probe.py, #1094): each is called by its path, as the stub is.
+        names += [os.path.join(work, p) for p in set(re.findall(r"\b(?:deploy|examples)/[\w./-]+\.(?:sh|py)", "\n".join(steps.values())))]
         for n in names:
             os.makedirs(os.path.dirname(n), exist_ok=True)
             with open(n, "w") as f:
@@ -604,6 +604,9 @@ def problems(doc, only=None):
     need('$G watching "$STOP"' in steps.get(12, ""), "nothing checks that the watch began")
     need('rm -f "$RUN/watch.log.done"' in steps.get(12, ""), "a done file left from before would end the new watch at once")
     need("--issuer https://keycloak.apps-crc.testing/realms/cmapi " in steps.get(11, ""), "step 11 does not name this Keycloak's realm cmapi")
+    # #1094: the bot's token makes host checks' reads before step 11 writes anything, and its refusal stops the step.
+    eleven = steps.get(11, "")
+    need(0 <= eleven.find("deploy/git-bot-probe.py 2>&1 | tee") < eleven.find("deploy/secrets.sh"), "step 11 does not probe the bot's token before its writes (#1094)")
     # Every name resolves.
     subcommands = set(re.findall(r'sub\.add_parser\("([a-z-]+)"\)', GUARD)) | set(re.findall(r'p = sub\.add_parser\("([a-z-]+)"\)', GUARD))
     for sub in set(re.findall(r"\$G ([a-z-]+)", run)):
@@ -674,6 +677,11 @@ MUTANTS = {
     "( ... ) || stopped, which turns set -e off inside": ("); stopped $? 13", ") || stopped $? 13"),
     "a failure that is only printed": ("); stopped $? 5", "); echo done"),
     "a step that closes the shell": ("); stopped $? 11", "); stopped $? 11 || exit 1"),
+    # The bot's token (#1094)
+    "step 11 without the bot token's probe": ('  deploy/git-bot-probe.py 2>&1 | tee "$RUN/git-bot-probe.txt"\n', ""),
+    "the probe's refusal only printed": ('deploy/git-bot-probe.py 2>&1 | tee "$RUN/git-bot-probe.txt"\n', 'deploy/git-bot-probe.py 2>&1 | tee "$RUN/git-bot-probe.txt" || true\n'),
+    "the probe after step 11's writes": ('  deploy/git-bot-probe.py 2>&1 | tee "$RUN/git-bot-probe.txt"\n  deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file "$CMAPI_CRC_CA" --test-users\n',
+                                         '  deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file "$CMAPI_CRC_CA" --test-users\n  deploy/git-bot-probe.py 2>&1 | tee "$RUN/git-bot-probe.txt"\n'),
     "another step's number": ("); stopped $? 14", "); stopped $? 21"),
     "an AND-list": ('  deploy/crc-trust.sh --check\n  deploy/crc-trust.sh --mac-ca', '  deploy/crc-trust.sh --check && deploy/crc-trust.sh --mac-ca'),
     "stopped writes nothing": (' | tee -a "$STOP"; return', "; return"),

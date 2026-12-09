@@ -592,6 +592,8 @@ jobs:
         run: python deploy/tests/mutate-secrets-test.py
       - name: The CRC guards, on a stub oc and a local TLS server
         run: python deploy/tests/crc-guard-test.py
+      - name: docs/13 step 11's probe of the bot's token, on a stub oc and a stub GitHub over local TLS (#1094)
+        run: python deploy/tests/git-bot-probe-test.py
       - name: The CRC scripts, on a stub oc
         run: deploy/tests/crc-scripts-test.sh
       - name: The kind import scripts, on stubs of kind, kubectl and oc
