@@ -18,6 +18,7 @@ from cmapi.core.clients.kube import KubeError
 from cmapi.core.metadata import MetadataKeys
 from cmapi.core.render.manifests import plan_hash
 from cmapi.jobs import delivery
+from conftest import deliverer_mock
 
 SETTINGS = AdoptionSettings()
 apply_job = import_module("cmapi.jobs.apply")
@@ -62,7 +63,7 @@ def _sent(client):
 
 def test_each_adopted_object_is_written_with_the_uid_and_resource_version_of_the_plan():
     ctx, row, _, _ = _world()
-    client, repo = Mock(), Mock()
+    client, repo = deliverer_mock(), Mock()
     repo.events.return_value = []
     _apply(ctx, row, client, repo, Mock())
     assert _sent(client) == [("Namespace", "ns-uid", "7"), ("ResourceQuota", "rq-uid", "8")]
@@ -71,7 +72,7 @@ def test_each_adopted_object_is_written_with_the_uid_and_resource_version_of_the
 def test_an_object_changed_between_the_last_read_and_the_write_is_refused_and_nothing_is_written():
     """The window that head's comment called closed: the read passes, then the quota changes before the write."""
     ctx, row, ns, rq = _world()
-    client, repo, jobs = Mock(), Mock(), Mock()
+    client, repo, jobs = deliverer_mock(), Mock(), Mock()
     repo.events.return_value = []
     jobs.fence.side_effect = lambda: rq["metadata"].update(resourceVersion="9")       # after the read, before the write
     written = []
@@ -116,7 +117,7 @@ def test_after_the_merge_a_namespace_that_is_gone_is_not_made_again():
     row.status, row.merge_sha, row.merged_at = "merged", "main", datetime.now(timezone.utc)
     ctx.pipeline.live_objects.side_effect = lambda cluster, name: (None, [], [])
     ctx.git.read_folder.return_value = row.plan["files"], "main"
-    client, repo, jobs = Mock(), Mock(), Mock()
+    client, repo, jobs = deliverer_mock(), Mock(), Mock()
     client.get_object.return_value = None
     repo.get_for_update.return_value = row           # watch_sync reads the request locked (#1040's review)
     with patch.object(watch_sync, "RequestRepo", return_value=repo), patch.object(watch_sync, "JobRepo", return_value=jobs), \
@@ -133,7 +134,7 @@ def test_after_the_merge_a_managed_replacement_namespace_is_refused_too():
     row.status, row.merge_sha, row.merged_at = "merged", "main", datetime.now(timezone.utc)
     ns["metadata"].update(uid="another", labels={"cmapi.net/adopt": "true", "cmapi.net/managed": "true"})
     ctx.git.read_folder.return_value = row.plan["files"], "main"
-    client, repo, jobs = Mock(), Mock(), Mock()
+    client, repo, jobs = deliverer_mock(), Mock(), Mock()
     client.get_object.return_value = ns
     repo.get_for_update.return_value = row           # watch_sync reads the request locked (#1040's review)
     with patch.object(watch_sync, "RequestRepo", return_value=repo), patch.object(watch_sync, "JobRepo", return_value=jobs), \
