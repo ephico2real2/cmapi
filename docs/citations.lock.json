@@ -1274,7 +1274,7 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/auth.py|40-40": [
   "    def __init__(self, issuer: str, url: str, *, verify: str | bool = True, lifespan: float = 600.0,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|20-20": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|22-22": [
   "OPEN_STATES = (\"pending_approval\", \"approved\", \"pr_open\", \"applied\", \"merge_failed\", \"merged\", \"awaiting_prune\", \"sync_failed\")"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|160-160": [
@@ -1869,22 +1869,22 @@
   "                out[kind] = None",
   "        return out"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|149-150": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|156-157": [
   "            if finding == USAGE_NO_MONITORING:",
   "                return \"No grant can fix this: the cluster has no OpenShift monitoring, so its usage stays unavailable.\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|151-153": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|158-160": [
   "            if finding.startswith(USAGE_UNCHECKED) and GRANT_CHECK not in finding:",
   "                # The API server or one of its authorizers failed, which no grant fixes (#724): the next check asks again.",
   "                return \"Check the cluster's API server and its authorizers; the next import check, or :probe, asks again.\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|154-154": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|161-161": [
   "            return USAGE_FIX"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|678-678": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|693-693": [
   "            usage = self._usage_grants(client, st.policy) if self.usage_grants else []"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|685-690": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|700-705": [
   "                with self._lock:",
   "                    # Together, under the lock `quota_watch` reads them under: a read never pairs one cache with another's ledger.",
   "                    st.client, st.ledger, st.cache = client, ledger, cache",
@@ -1892,23 +1892,18 @@
   "                    forms = _diagnostic_forms(secret)",
   "                    st.usage_findings = [redact(f, forms) for f in usage]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|69-72": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|76-79": [
   "ROUTE_READ = ({\"verb\": \"get\", \"group\": \"route.openshift.io\", \"resource\": \"routes\", \"name\": \"thanos-querier\"},",
   "              \"get on Route thanos-querier (Role and RoleBinding cmapi-reader-thanos-route)\")",
   "QUERY_READ = ({\"verb\": \"get\", \"group\": \"monitoring.coreos.com\", \"resource\": \"prometheuses\", \"subresource\": \"api\", \"name\": \"k8s\"},",
   "              \"get on prometheuses/api k8s (RoleBinding cmapi-reader-metrics-api of Role cluster-monitoring-metrics-api)\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|74-76": [
-  "# The reader's groups as a ServiceAccount, without system:authenticated: a grant to every user (on CRC, another project's",
-  "# ClusterRoleBinding of cluster-monitoring-view) is not cmapi's and must not hide a missing one of its own (#724).",
-  "READER_GROUPS = [\"system:serviceaccounts\", \"system:serviceaccounts:cmapi-system\"]"
- ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|749-751": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|764-766": [
   "        try:",
   "            client.list(\"Namespace\")",
   "        except KubeError as exc:"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|761-789": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|776-804": [
   "    def _usage_grants(client: KubeClient, policy: ClusterPolicy | None) -> list[str]:",
   "        \"\"\"The findings of the reader's own grants for the cluster's Thanos Querier, [] when it holds them (#724).",
   "",
@@ -1939,40 +1934,45 @@
   "            return [USAGE_UNCHECKED + str(exc)[:200]]",
   "        return missing"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|771-772": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|786-787": [
   "            if not client.served(\"monitoring.coreos.com/v1\"):",
   "                return [USAGE_NO_MONITORING]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|775-775": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|790-790": [
   "        reads = [QUERY_READ] if policy and policy.thanos_url else [ROUTE_READ, QUERY_READ]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|780-781": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|795-796": [
   "                if allowed is None:          # the authorizer failed to decide: not a missing grant",
   "                    return [USAGE_UNCHECKED + \"the API server reported an authorization evaluation error\"]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|782-783": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|797-798": [
   "                if not allowed:",
   "                    missing.append(f\"{USAGE_FINDING}missing grant in {MONITORING_NAMESPACE}: {grant}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|784-786": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|799-801": [
   "        except KubeError as exc:",
   "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
   "            return [USAGE_UNCHECKED + cause]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|785-788": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|800-803": [
   "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
   "            return [USAGE_UNCHECKED + cause]",
   "        except (ClusterUnreachable, BadResponse) as exc:",
   "            return [USAGE_UNCHECKED + str(exc)[:200]]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|79-79": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|81-83": [
+  "# The reader's groups as a ServiceAccount, without system:authenticated: a grant to every user (on CRC, another project's",
+  "# ClusterRoleBinding of cluster-monitoring-view) is not cmapi's and must not hide a missing one of its own (#724).",
+  "READER_GROUPS = [\"system:serviceaccounts\", \"system:serviceaccounts:cmapi-system\"]"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|86-86": [
   "USAGE_NO_MONITORING = USAGE_FINDING + \"the cluster serves no monitoring.coreos.com/v1, so it has no OpenShift monitoring\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|80-81": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|87-88": [
   "USAGE_FIX = (\"Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until \"",
   "             \"then its usage is unavailable.\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|918-924": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|941-947": [
   "    def probe(self, cluster_id: str) -> dict[str, Any]:",
   "        \"\"\"Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock.\"\"\"",
   "        with self._refresh_lock:",
@@ -1987,7 +1987,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|224-224": [
   "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|346-372": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
   "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
@@ -2016,7 +2016,7 @@
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|398-398": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|401-401": [
   "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [

@@ -79,12 +79,12 @@ def test_startup_refuses_invalid_policy(tmp_path, values, scope):
 def test_cluster_inheritance(tmp_path):
     from cmapi.core.cluster_tokens import TokenPolicy
     path = tmp_path / "clusters.yaml"
-    path.write_text("clusters:\n  A: {environment: rnd}\n  B: {environment: rnd, clusterTokens: {renewBefore: 15m}}")
+    path.write_text("clusters:\n  A1: {environment: rnd}\n  B1: {environment: rnd, clusterTokens: {renewBefore: 15m}}")
     policy = TokenPolicy().override({"duration": "1h", "renewBeforePercentage": 30})
     clusters = load_policies(path, {"rnd"}, policy)
-    assert clusters["A"].cluster_tokens == policy
-    assert clusters["B"].cluster_tokens.window(3600) == 900
-    assert clusters["B"].cluster_tokens.duration == 3600
+    assert clusters["A1"].cluster_tokens == policy
+    assert clusters["B1"].cluster_tokens.window(3600) == 900
+    assert clusters["B1"].cluster_tokens.duration == 3600
 
 
 class Endpoints:
@@ -283,6 +283,45 @@ def test_legacy_and_external_imports(endpoints):
     api.logs.info.assert_called_once_with("cluster_token_renew_skipped", cluster_id="TEST", reason="missing expiry annotation")
     ann.update({"cmapi.net/token-expires-at": expiry, "cmapi.net/managed-by": "other"})
     assert not api.scan() and not api.requests and not api.patches
+
+
+@pytest.mark.parametrize("label", ["ocp-gf1", "OCP-GF1", "OCP.GF1"])
+def test_an_import_whose_label_is_no_cluster_id_is_never_renewed(endpoints, label):
+    """#891, review of PR #1031: the registry refuses such an import before any client is made, and renewal, which lists the
+    hub on its own, must not send its token either. The import is otherwise renewable: due, baseline-managed, a valid grant."""
+    api = endpoints()
+    api.doc["metadata"]["labels"]["cmapi.net/cluster-id"] = label
+    built = []
+    api.registry.client_factory = lambda cid, *args, **kwargs: built.append(cid)
+    api.now += 3000                                                 # due, as in test_failure_preserves_import
+    assert api.scan() is False
+    assert built == [] and not api.requests and not api.patches
+    api.logs.info.assert_called_once_with("cluster_token_renew_skipped", cluster_id=label, reason="label is no cluster ID")
+
+
+def test_renewal_dispatch_requires_a_cluster_id_for_both_identities(monkeypatch):
+    """Both dispatch sites, the reader's and the token issuer's (#24), skip a label that is no cluster ID, and still renew a
+    cluster ID beside it: the issuer over its cluster's one reader import (reviewer 1's test, PR #1031)."""
+    from unittest.mock import call
+
+    from cmapi.core.cluster_tokens import TokenPolicy
+
+    job = import_module("cmapi.jobs.token_renew")
+
+    def item(cid, name):
+        return {"name": name, "labels": {"cmapi.net/cluster-id": cid},
+                "annotations": {"cmapi.net/managed-by": "cluster-baseline", "cmapi.net/token-expires-at": "2030-01-01T00:00:00Z"}}
+
+    source = Mock(spec=HubImportSource)
+    reader, issuer = item("CRC", "valid-reader"), item("CRC", "valid-issuer")
+    source.list.return_value = [item("ocp-gf1", "refused-reader"), reader]
+    source.issuer_imports.return_value = [item("ocp-gf1", "refused-issuer"), issuer]
+    reg, defaults = SimpleNamespace(source=source), TokenPolicy()
+    renew = Mock()
+    monkeypatch.setattr(job, "_renew", renew)
+    assert job.renew_imports(reg, defaults) is False
+    assert renew.call_args_list == [call(reg, source, "CRC", reader, defaults),
+                                    call(reg, source, "CRC", issuer, defaults, account=job.ISSUER, connection=reader)]
 
 
 def test_recurring_job_backs_off_and_recovers(endpoints, monkeypatch):

@@ -98,8 +98,9 @@ def _standings(c: AppContext, who: Identity, cluster_id: str, permission: str = 
     return sorted(out, key=lambda s: s.name)
 
 
-def _view(c: AppContext, rows: list[Standing]) -> dict[str, Any]:
-    return {"items": [{"name": s.name, "state": s.state, "rule": s.rule, "detail": s.detail, "labelled": s.labelled,
+def _view(c: AppContext, cluster_id: str, rows: list[Standing]) -> dict[str, Any]:
+    return {"clusterId": cluster_id,
+            "items": [{"name": s.name, "state": s.state, "rule": s.rule, "detail": s.detail, "labelled": s.labelled,
                        "recognised": list(s.recognised), "application": s.application,
                        "missingKeys": [dict(m) for m in s.missing_keys] if s.state == "candidate" else None} for s in rows],
             "total": len(rows), "label": c.cfg.adoption.label}
@@ -117,7 +118,7 @@ def candidates(cluster_id: ClusterId, who: Identity = Depends(require(ADOPT_PERM
     a mark of another tool, which never selects a namespace by itself. `missingKeys` lists each declared label and annotation
     that a candidate lacks, which `:adopt` may add (#739), with the one value of a key that cmapi fills in or that starts the
     name."""
-    return _view(c, [s for s in _standings(c, who, cluster_id) if s.state == "candidate"])
+    return _view(c, cluster_id, [s for s in _standings(c, who, cluster_id) if s.state == "candidate"])
 
 
 @router.read("/adoption/skipped", summary="List the labelled namespaces that a rule skips",
@@ -126,7 +127,7 @@ def candidates(cluster_id: ClusterId, who: Identity = Depends(require(ADOPT_PERM
 def skipped(cluster_id: ClusterId, who: Identity = Depends(require(ADOPT_PERMISSION)), c: AppContext = Depends(ctx)) -> dict:
     """The namespaces that carry the opt-in label and are not candidates: `rule` is `excluded`, `terminating`, `managed`
     (already adopted: the label stays and is ignored) or `tracked-elsewhere` (with the Application in `application`)."""
-    return _view(c, [s for s in _standings(c, who, cluster_id) if s.labelled and s.state != "candidate"])
+    return _view(c, cluster_id, [s for s in _standings(c, who, cluster_id) if s.labelled and s.state != "candidate"])
 
 
 @router.write("/namespaces/{ns}:adopt", summary="Adopt an existing namespace", permission=ADOPT_PERMISSION,

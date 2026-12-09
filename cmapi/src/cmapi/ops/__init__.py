@@ -289,11 +289,14 @@ def rebuild_requests(sc: StepContext) -> StepResult:
 
 
 def _check_cluster_id(ctx: Any, p: dict[str, Any]) -> None:
-    from cmapi.core.operations import valid_cluster_id
-    if not valid_cluster_id(p["cluster-id"]):
+    """The ID that the import Secret's label must hold. The registry refuses an import whose label is no cluster ID (#891), so
+    a run started for one would wait out wait-import's 24 hours for a cluster that never connects: 422 at the start instead.
+    The pattern also refuses an ID that ends in `_`, which no label value can (#1030), whatever the import source."""
+    from cmapi.core.models import is_cluster_id
+    from cmapi.core.registry import CLUSTER_ID_FORM
+    if not is_cluster_id(p["cluster-id"]):
         raise Problem(422, "validation-failed", "cluster-id is not a cluster ID",
-                      [{"field": "parameters.cluster-id", "code": "invalid_value",
-                        "message": "1 to 63 letters, digits, '-', '_' or '.', starting and ending with a letter or digit"}])
+                      [{"field": "parameters.cluster-id", "code": "invalid_value", "message": CLUSTER_ID_FORM}])
 
 
 START_CHECKS["cluster-onboard"] = _check_cluster_id

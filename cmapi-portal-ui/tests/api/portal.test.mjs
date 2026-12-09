@@ -1594,6 +1594,565 @@ try {
     } finally { await context.close(); }
   });
 
+  // #1016: what a page says while its dry run is held because the browser is offline. The portal's queries follow the window's
+  // offline and online events (TanStack Query's onlineManager): offline, a dry run is not sent; online again, it is sent once.
+  const HELD_CHECK = "The browser is offline: this check waits for a connection, and is sent when the browser is online again.";
+  const HELD_PLAN = "The browser is offline: this plan waits for a connection, and is sent when the browser is online again.";
+  const goOffline = (page) => page.evaluate(() => window.dispatchEvent(new Event("offline")));
+  const goOnline = (page) => page.evaluate(() => window.dispatchEvent(new Event("online")));
+  /** Holds the calls that `match` names in the stand-in until the returned function releases them. */
+  const holdCalls = (match) => {
+    let release;
+    api.state.hold = { match, until: new Promise((resolve) => { release = resolve; }) };
+    return () => { api.state.hold = null; release(); };
+  };
+  /**
+   * The next dry run on `path` reaches the stand-in as usual, and its answer gives the approval `reason`: a check that the page
+   * shows the new answer of a plan asked again, not the answer before it (review of PR #1032, finding 4).
+   */
+  const markNextPlan = async (page, path, reason) => {
+    let used = false;
+    await page.route((url) => url.pathname === path && url.searchParams.get("dryRun") === "true", async (route) => {
+      if (used || route.request().method() === "OPTIONS") return route.fallback();
+      used = true;
+      const response = await route.fetch();
+      const body = await response.json();
+      await route.fulfill({ response, json: { ...body, approval: { ...body.approval, reasons: [reason] } } });
+    });
+  };
+
+  await check("1016-N New namespace: a Check made again offline is no pass: Submit is off, its status says the check waits for a connection, and nothing is sent; online again the check is sent once, and while it is in flight, as while any Check again is, the pass before is not shown and Submit is off", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      const status = async () => (await page.locator(`#${await submitButton(page).getAttribute("aria-describedby")}`).innerText()).replace(/\s+/g, " ").trim();
+      const isDryRun = (c) => c.method === "POST" && c.path === "/api/v1/clusters/CRC/namespaces" && c.query.dryRun === "true";
+      // Offline and online again with no Check: the plan on the page is not asked again by itself (DRY_RUN, refetchOnReconnect).
+      await goOffline(page);
+      await goOnline(page);
+      await page.waitForTimeout(500);
+      assert.equal(dryRuns().length, 1, "no dry run without a Check");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await status(), HELD_CHECK, "the status that Submit names says so");
+      assert.equal(await passed(page).count(), 0, "the pass before is not this check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await submitButton(page).click({ force: true });
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      assert.equal(posts().length, 1, "and no create");
+      assert.equal(holds().length, 0, "and no placement");
+      // Online again the held check is sent once; held in the stand-in it is in flight, and the pass before is still not this check's.
+      let release = holdCalls(isDryRun);
+      await goOnline(page);
+      await waitFor(page, () => dryRuns().length === 2, "online again, the check that waited is sent");
+      await panel(page).getByText("Checking with cmapi…").waitFor();
+      assert.equal(await passed(page).count(), 0, "a check in flight shows no pass");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true", "Submit is off while the check is in flight");
+      release();
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2, "sent once");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 0);
+      // A Check again online: the same while it is in flight.
+      release = holdCalls(isDryRun);
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 3, "a Check again sends a dry run");
+      await panel(page).getByText("Checking with cmapi…").waitFor();
+      assert.equal(await passed(page).count(), 0, "a check in flight shows no pass");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      release();
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.equal(posts().filter((c) => c.query.dryRun !== "true").length, 0, "checking writes nothing");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-K New namespace: a Check made offline when the ranking is older than its 60 s waits for the ranking: the pass before is not shown, Submit is off and the status says the check waits for a connection; online again the ranking and then the dry run are sent, once each", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      // The page's clock, so that the ranking's 60 s (PLACEMENT_FRESH_MS) pass without a real wait. Playwright installs it
+      // before the page loads; time then runs as usual until fastForward jumps it.
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      const isRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true";
+      const ranks = () => api.state.seen.filter(isRank).length;
+      const status = async () => (await page.locator(`#${await submitButton(page).getAttribute("aria-describedby")}`).innerText()).replace(/\s+/g, " ").trim();
+      const ranked = ranks();
+      await page.clock.fastForward("01:01");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await status(), HELD_CHECK, "the status that Submit names says so");
+      assert.equal(await passed(page).count(), 0, "the pass before is not this check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await submitButton(page).click({ force: true });
+      assert.equal(ranks(), ranked, "no ranking is sent offline");
+      assert.equal(dryRuns().length, 1, "nor a dry run");
+      assert.equal(posts().length, 1, "nor a create");
+      assert.equal(holds().length, 0, "nor a placement");
+      // Online again the held ranking is sent; held in the stand-in it is in flight, and the check still waits for it.
+      const release = holdCalls(isRank);
+      await goOnline(page);
+      await waitFor(page, () => ranks() === ranked + 1, "online again, the ranking that waited is sent");
+      await panel(page).getByText("Checking with cmapi…").waitFor();
+      assert.equal(await passed(page).count(), 0, "a check in flight shows no pass");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(dryRuns().length, 1, "the dry run waits for the ranking");
+      release();
+      await passed(page).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(ranks(), ranked + 1, "the ranking is sent once");
+      assert.equal(dryRuns().length, 2, "and then the dry run, once");
+      const seen = api.state.seen;
+      assert.ok(seen.findLastIndex(isRank) < seen.findLastIndex((c) => c.path === "/api/v1/clusters/CRC/namespaces" && c.query.dryRun === "true"), "the ranking before the dry run");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  // Review of PR #1032 (reviewer 1 Codex gpt-6.2-astra, reviewer 2 Opus 5.5): a pass counts only for the write that this Check
+  // asked, on the cluster that its ranking names, and only until the form changes (P7).
+  const CHANGED = "Changed since the last check. Press Check (dry run) again.";
+  const CRC_CLUSTER = SAMPLES.operations.core_clusters.response.body.items.find((c) => c.clusterId === "CRC");
+  /** Each dry run of a create, on any cluster: its cluster, its name and its justification. */
+  const plansMade = () => api.state.seen
+    .filter((c) => c.method === "POST" && /^\/api\/v1\/clusters\/[^/]+\/namespaces$/.test(c.path) && c.query.dryRun === "true")
+    .map((c) => [c.path.split("/")[4], c.body.namespace, c.body.justification]);
+  /** The stand-in ranks these clusters, first to last, from now on. */
+  const rankFirst = (...ids) => {
+    const ranked = SAMPLES.operations["capacity_place:dryRun"].response.body.ranked[0];
+    api.state.placement = () => ({ ranked: ids.map((clusterId) => ({ ...ranked, clusterId, reserved: false })), excluded: [] });
+  };
+  const WHY = "Payments service dev namespace";
+
+  await check("1016-C New namespace: a Check whose ranking names the cluster and the body checked before asks cmapi again, also after the region changed: offline it waits for a connection with no pass and Submit off", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      // The region of the only cluster: the ranking names the same cluster, and a body has no region, so the write is the same.
+      const isRegionRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true" && c.body?.constraints?.region === "us-central";
+      await page.locator("#ns-region").selectOption("us-central");
+      await waitFor(page, () => api.state.seen.some(isRegionRank), "the region is ranked");
+      await page.waitForTimeout(300);   // its answer, which the stand-in gives at once, is in the page's cache
+      await panel(page).getByText(CHANGED).waitFor();
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await passed(page).count(), 0, "the pass before is not this check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      await goOnline(page);
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the check that waited is sent once");
+      assert.deepEqual(dryRuns()[1].body, dryRuns()[0].body, "the same write");
+      // Online, back to Any region, whose ranking is still fresh: Check asks cmapi again.
+      await page.locator("#ns-region").selectOption("any");
+      await panel(page).getByText(CHANGED).waitFor();
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 3, "a Check online sends a dry run");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-V New namespace: a Check whose ranking, older than its 60 s, now names another cluster first plans on that cluster, not on the one checked before", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479, clusters: [CRC_CLUSTER, { ...CRC_CLUSTER, clusterId: "OTHER" }] });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.deepEqual(plansMade(), [["CRC", "abc-payments-dev", WHY]]);
+      rankFirst("OTHER", "CRC");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 2, "the Check sends one dry run");
+      assert.deepEqual(plansMade()[1], ["OTHER", "abc-payments-dev", WHY], "on the cluster that the ranking names");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      await page.waitForTimeout(300);
+      assert.equal(plansMade().length, 2, "one dry run for one Check");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-W New namespace: with a name that ends with the cluster's ID, a Check whose ranking names another cluster checks and plans the name on that cluster; a name too long there is not sent", async () => {
+    const keys = structuredClone(KEYS_479);
+    keys.labels.properties["company.net/app-environment"]["x-cmapi-derived-from"] = "cluster";
+    const long = `c${"x".repeat(50)}`;
+    const clusters = ["dev-a", "dev-b", long].map((clusterId) => ({ ...CRC_CLUSTER, clusterId }));
+    const { context, page, errors } = await fresh({ metadataKeys: keys, clusters });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 1, "the Check sends one dry run");
+      assert.deepEqual(plansMade(), [["dev-a", "abc-payments-dev-a", WHY]], "the name on the cluster that the ranking names");
+      await passed(page).waitFor();
+      rankFirst("dev-b");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 2, "the Check sends one dry run");
+      assert.deepEqual(plansMade()[1], ["dev-b", "abc-payments-dev-b", WHY], "the name on the cluster that the ranking names");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      // A first cluster whose ID makes the name longer than 63 characters: the form's own check stops the Check.
+      rankFirst(long);
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await panel(page).getByText("The check did not run. Fix these:").waitFor();
+      assert.match(await statusText(page), /Namespace: The full name is longer than 63 characters\./);
+      assert.equal(await passed(page).count(), 0);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await page.waitForTimeout(300);
+      assert.equal(plansMade().length, 2, "a name that the form refuses is not sent");
+      // The ranking moves back to a short ID: Check asks it, and the name on that cluster passes (review 2 of PR #1032, M6).
+      rankFirst("dev-a");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().length === 3, "Check ranks again after the cluster before made the name too long");
+      assert.deepEqual(plansMade()[2], ["dev-a", "abc-payments-dev-a", WHY]);
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-3N New namespace: the browser's own checks of a Check are of the cluster that its ranking names: a team-wide name with an end copied from that cluster is planned at the first press, not refused on the page before the ranking (review 3 of PR #1032)", async () => {
+    const keys = structuredClone(KEYS_479);
+    const suffix = "company.net/app-environment";
+    keys.labels.properties[suffix]["x-cmapi-derived-from"] = "cluster";
+    keys.labels.required = keys.labels.required.filter((key) => key !== suffix);
+    const { context, page, errors } = await fresh({ metadataKeys: keys, clusters: [{ ...CRC_CLUSTER, clusterId: "dev-a" }] });
+    try {
+      // No pattern worker: the form's own checks then end at once (patterns.ts falls back to the API's own check).
+      await page.addInitScript(() => { Object.defineProperty(window, "Worker", { configurable: true, value: undefined }); });
+      await page.clock.install();
+      rankFirst();
+      await newTab(page);
+      await page.getByLabel("Mnemonic (required)").fill("abc");
+      await page.getByLabel("Line of business (required)").fill("amgsst");
+      await page.getByLabel("Critical level (required)").selectOption("1");
+      await page.getByLabel("Team DL (required)").fill("payments-team@company.net");
+      await page.getByLabel("Justification").fill(WHY);
+      await placementCard(page).getByText(/No dev cluster in scope has room/).waitFor();
+      // No cluster: the optional end is absent, so the page asks for the middle of the name.
+      const name = page.locator("#ns-name");
+      assert.equal(await name.evaluate((el) => el.validity.valueMissing), true);
+      // Capacity comes back on dev-a, and the ranking is older than its 60 s: the Check ranks it, and abc-dev-a is a whole name.
+      rankFirst("dev-a");
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await placementCard(page).getByText(/Submitting reserves dev-a/).waitFor();
+      await waitFor(page, () => plansMade().length === 1, "the first press plans the team-wide name");
+      assert.deepEqual(plansMade(), [["dev-a", "abc-dev-a", WHY]]);
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-T New namespace: a form changed and changed back is not the form checked (P7): no pass shows and Submit stays off until a new Check, which asks cmapi again", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      const why = page.getByLabel("Justification");
+      await why.fill("Another reason");
+      await panel(page).getByText(CHANGED).waitFor();
+      await why.fill(WHY);
+      await page.waitForTimeout(300);
+      assert.ok((await statusText(page)).endsWith(CHANGED), "the form changed since the last check");
+      assert.equal(await passed(page).count(), 0, "the pass of the form before is not shown");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(dryRuns().length, 1, "a change sends nothing");
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 2, "the new Check asks cmapi again");
+      await passed(page).waitFor();
+      assert.deepEqual(dryRuns()[1].body, dryRuns()[0].body);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-U New namespace: a Check that the form left while it waited for its ranking plans nothing: no dry run of the form left, and the next Check's pass stands", async () => {
+    const east = { ...CRC_CLUSTER, clusterId: "EAST", labels: { ...CRC_CLUSTER.labels, region: "east" } };
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479, clusters: [CRC_CLUSTER, east] });
+    let release = () => {};
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      await page.getByLabel("Justification").fill("Reason B");
+      // The ranking of Any region is older than its 60 s: Check asks it again, and the stand-in holds that ranking.
+      await page.clock.fastForward("01:01");
+      const isAnyRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true" && !c.body?.constraints?.region;
+      const ranks = () => api.state.seen.filter(isAnyRank).length;
+      const before = ranks();
+      release = holdCalls(isAnyRank);
+      await checkButton(page).click();
+      await waitFor(page, () => ranks() === before + 1, "the Check asks its ranking");
+      await panel(page).getByText("Checking with cmapi…").waitFor();
+      // The form changes while that Check waits. The ranking shown moves to region east, and the page lets go of the ranking of
+      // Any region: Query answers that Check with the ranking it had (a cancel that reverts), so it resumes now, on a form left.
+      const isEastRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true" && c.body?.constraints?.region === "east";
+      await page.locator("#ns-region").selectOption("east");
+      await waitFor(page, () => api.state.seen.some(isEastRank), "the ranking shown moves to region east");
+      await page.waitForTimeout(300);
+      assert.deepEqual(plansMade(), [["CRC", "abc-payments-dev", WHY]], "the Check that the form left sends no dry run");
+      assert.equal(await statusText(page).then((t) => t.endsWith(CHANGED)), true, "and the status says the form changed");
+      // The next Check ranks region east and passes on EAST.
+      await checkButton(page).click();
+      await waitFor(page, () => plansMade().some(([cluster]) => cluster === "EAST"), "the next Check plans EAST");
+      await passed(page).waitFor();
+      // The stand-in answers the held ranking; the page let go of it when the ranking shown moved to region east.
+      release();
+      await page.waitForTimeout(500);
+      assert.deepEqual(plansMade(), [["CRC", "abc-payments-dev", WHY], ["EAST", "abc-payments-dev", "Reason B"]], "no dry run of the form that was left");
+      assert.equal(await passed(page).count(), 1, "the next Check's pass stands");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-H New namespace: a Check held offline is ended by a change of the form: changed back, the form says it changed, not that a check waits, and online again the ended Check sends nothing", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      const isRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true";
+      const ranks = () => api.state.seen.filter(isRank).length;
+      const ranked = ranks();
+      // The ranking is older than its 60 s, and the browser offline: the Check waits for its ranking.
+      await page.clock.fastForward("01:01");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      const why = page.getByLabel("Justification");
+      await why.fill("Another reason");
+      await panel(page).getByText(CHANGED).waitFor();
+      await why.fill(WHY);
+      await page.waitForTimeout(300);
+      assert.ok((await statusText(page)).endsWith(CHANGED), "the form came back, and its Check was ended by the change");
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 0);
+      assert.equal(await passed(page).count(), 0);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      // Online again the ranking that the preview shows is sent; the Check that the change ended plans nothing.
+      await goOnline(page);
+      await waitFor(page, () => ranks() === ranked + 1, "online again, the held ranking is sent");
+      await page.waitForTimeout(500);
+      assert.equal(dryRuns().length, 1, "the ended Check sends no dry run");
+      assert.ok((await statusText(page)).endsWith(CHANGED));
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      // A new Check of the form plans it.
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 2, "the new Check asks cmapi");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  // Review 2 of PR #1032 (Codex gpt-6.2-astra; reproduced and fixed by Opus 5.5): a Check is its own request from its first
+  // answer on, a Check that plans nothing or that a change ended leaves no plan, and the form's stamp is its raw inputs.
+  await check("1016-J New namespace: a Check pressed again before the first answer is its own: offline it waits for a connection with Submit off, the first answer is no pass for it, and online again it is sent (H1)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    let release = () => {};
+    try {
+      await newTab(page);
+      await fill479(page);
+      release = holdCalls((c) => c.method === "POST" && c.path === "/api/v1/clusters/CRC/namespaces" && c.query.dryRun === "true");
+      await checkButton(page).click();
+      await waitFor(page, () => dryRuns().length === 1, "the first dry run reaches cmapi");
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      release();
+      await page.waitForTimeout(500);
+      assert.equal(await passed(page).count(), 0, "the first answer is not this Check's");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 1, "the Check still waits for a connection");
+      await goOnline(page);
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the Check that waited is sent");
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-B New namespace: a Check that ranks no cluster leaves no plan: a ranking that comes back later does not bring the pass before back (M3)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      rankFirst();
+      await page.clock.fastForward("01:01");
+      await checkButton(page).click();
+      await panel(page).getByText("No cluster is ranked for this request yet. The Placement preview says why.").waitFor();
+      // Capacity comes back: the preview, older than its 60 s, is ranked again when the browser is online again.
+      rankFirst("CRC");
+      await page.clock.fastForward("01:01");
+      await goOffline(page);
+      await goOnline(page);
+      await placementCard(page).getByText(/Submitting reserves CRC/).waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(dryRuns().length, 1, "no dry run since the first Check");
+      assert.equal(await passed(page).count(), 0, "the pass of the Check before the one that ranked nothing is not shown");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-F New namespace: a dry run held offline is ended by a change of the form: online again it is not sent (M4)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      // The ranking is fresh, so the Check goes on to its dry run, which waits for a connection.
+      await goOffline(page);
+      await checkButton(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      await page.getByLabel("Justification").fill("Another reason");
+      await panel(page).getByText(CHANGED).waitFor();
+      await goOnline(page);
+      await page.waitForTimeout(800);
+      assert.equal(dryRuns().length, 1, "the dry run of the form left is not sent");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.equal(dryRuns().length, 2);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-I New namespace: with an optional name end copied from the cluster, a middle emptied and typed again is a change of the form: Submit stays off until a new Check (M5)", async () => {
+    const keys = structuredClone(KEYS_479);
+    delete keys.labels.properties["company.net/mnemonic"]["x-cmapi-namespace-prefix"];
+    keys.labels.properties["company.net/app-environment"]["x-cmapi-derived-from"] = "cluster";
+    keys.labels.required = keys.labels.required.filter((k) => k !== "company.net/app-environment");
+    const { context, page, errors } = await fresh({ metadataKeys: keys, clusters: [{ ...CRC_CLUSTER, clusterId: "dev-a" }] });
+    try {
+      await newTab(page);
+      await page.getByLabel("Mnemonic (required)").fill("abc");
+      await page.getByLabel("Line of business (required)").fill("amgsst");
+      await page.getByLabel("Critical level (required)").selectOption("1");
+      await page.getByLabel("Team DL (required)").fill("payments-team@company.net");
+      await page.getByLabel("Justification").fill(WHY);
+      await placementCard(page).getByText(/Submitting reserves dev-a/).waitFor();
+      const middle = page.locator("#ns-name");
+      await middle.fill("abc-dev");
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      assert.deepEqual(plansMade(), [["dev-a", "abc-dev-dev-a", WHY]]);
+      await middle.fill("");
+      await page.waitForTimeout(200);
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      await middle.fill("abc-dev");
+      await page.waitForTimeout(300);
+      assert.equal(await passed(page).count(), 0, "the pass of the form before is not shown");
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), "true");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-O New namespace: the calendar day turning is no change of a form with no expiry date: a Check that waits for its ranking then plans (M8)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    let release = () => {};
+    try {
+      await page.clock.install();
+      await newTab(page);
+      await fill479(page);
+      await checkButton(page).click();
+      await passed(page).waitFor();
+      await page.clock.fastForward("01:01");
+      const isRank = (c) => c.method === "POST" && c.path === "/api/v1/capacity:place" && c.query.dryRun === "true";
+      const before = api.state.seen.filter(isRank).length;
+      release = holdCalls(isRank);
+      await checkButton(page).click();
+      await waitFor(page, () => api.state.seen.filter(isRank).length > before, "the ranking is held");
+      // The next day for the form's calendar (new Date()), not for Query's clock (Date.now()).
+      await page.evaluate(() => {
+        const ClockDate = Date;
+        window.Date = new Proxy(ClockDate, {
+          construct(target, args, newTarget) { return Reflect.construct(target, args.length ? args : [ClockDate.now() + 864e5], newTarget); }
+        });
+      });
+      await extraToggle(page).click();   // a render on the new day
+      release();
+      await waitFor(page, () => dryRuns().length === 2, "the Check plans on the next day");
+      await passed(page).waitFor();
+      assert.equal(await submitButton(page).getAttribute("aria-disabled"), null);
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
+  await check("1016-Z New namespace: the form's own checks of a Check that a change ended do not replace the checks of the form now (L7)", async () => {
+    const { context, page, errors } = await fresh({ metadataKeys: KEYS_479 });
+    try {
+      // The pattern worker's answers go through this, so one check of a pattern can be held.
+      await page.addInitScript(() => {
+        const Real = window.Worker;
+        window.__held = null;
+        window.Worker = class extends Real {
+          addEventListener(type, fn, options) {
+            if (type !== "message") return super.addEventListener(type, fn, options);
+            const wrapped = (e) => (window.__held ? window.__held.push(() => fn(e)) : fn(e));
+            (this.__wrapped ??= new Map()).set(fn, wrapped);
+            return super.addEventListener(type, wrapped, options);
+          }
+          removeEventListener(type, fn, options) { return super.removeEventListener(type, this.__wrapped?.get(fn) ?? fn, options); }
+        };
+      });
+      await newTab(page);
+      await fill479(page);
+      const dl = page.getByLabel("Team DL (required)");
+      await dl.fill("not-an-address");
+      await page.getByLabel("Cost center (optional)").fill("cc-1234");
+      await page.getByLabel("App (optional)").fill("pay-app");
+      await page.waitForTimeout(500);
+      // Form A: a mnemonic not checked before, and Check at once. Its first pattern check waits in the worker.
+      await page.evaluate(() => { window.__held = []; });
+      await page.getByLabel("Mnemonic (required)").fill("abcd");
+      await checkButton(page).click();
+      await page.waitForFunction(() => window.__held.length > 0);
+      // Form B: two fewer values to check. Its own checks run after A's first one, and end before A's.
+      await page.getByLabel("Cost center (optional)").fill("");
+      await page.getByLabel("App (optional)").fill("");
+      await page.waitForTimeout(300);
+      await page.evaluate(() => { const held = window.__held; window.__held = null; for (const go of held) go(); });
+      await page.waitForTimeout(1000);
+      assert.equal(await dl.getAttribute("aria-invalid"), "true", "the form now still shows its own problem");
+      assert.equal(dryRuns().length, 0);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("506-02 a required default copied from a key that cmapi fills in is filled, and the check runs", async () => {
     const keys = structuredClone(KEYS_479);
     keys.labels.properties["cmapi.net/team"]["x-cmapi-default-from"] = "company.net/app-environment";
@@ -2641,6 +3200,54 @@ try {
     await context.close();
   });
 
+  await check("1016-Q Quotas change: a plan made offline waits for a connection: the page says so, the plan before is not shown, and neither Plan change nor Submit change sends anything; online again the plan is sent once", async () => {
+    const { context, page, errors } = await quotaFresh();
+    try {
+      await manage(page, target);
+      const approval = changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi from approver-platform" });
+      const dryRuns = () => patches().filter((c) => c.query.dryRun === "true");
+      await planOf(page, "medium");
+      await approval.waitFor();
+      // Another size and this one again: the plan of the size before is dropped, and Plan change asks for it again.
+      await changeCard(page).getByRole("group", { name: "New size" }).getByRole("button", { name: /^large/ }).click();
+      await changeCard(page).getByRole("group", { name: "New size" }).getByRole("button", { name: /^medium/ }).click();
+      await goOffline(page);
+      await planOf(page);
+      await changeCard(page).getByText(HELD_PLAN).waitFor();
+      assert.equal(await approval.count(), 0, "the plan before is not this plan");
+      await changeCard(page).getByRole("button", { name: "Submit change" }).click();
+      await page.waitForTimeout(200);
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      assert.equal(patches().length, 1, "and no change");
+      await goOnline(page);
+      await approval.waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the plan that waited is sent once");
+      assert.equal(await changeCard(page).getByText(HELD_PLAN).count(), 0);
+      assert.equal(patches().length, 2, "nothing but the dry runs was sent");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-Y Quotas change: Plan change on the change that is planned asks cmapi again (#527), and the page shows the new answer", async () => {
+    const { context, page, errors } = await quotaFresh();
+    try {
+      await manage(page, target);
+      const approval = changeCard(page).locator(".pf-v6-c-alert").filter({ hasText: "1 approval in cmapi from approver-platform" });
+      const dryRuns = () => patches().filter((c) => c.query.dryRun === "true");
+      await planOf(page, "medium");
+      await approval.waitFor();
+      assert.equal(dryRuns().length, 1);
+      // The second answer differs from the first, so the page is seen to show the new one.
+      await markNextPlan(page, dryRuns()[0].path, "Capacity reviewed again for this quota");
+      await planOf(page);
+      await waitFor(page, () => dryRuns().length === 2, "Plan change on the change that is planned asks again");
+      await approval.getByText(/Capacity reviewed again for this quota\./).waitFor();
+      assert.deepEqual(dryRuns().map((c) => c.body), [{ tier: "medium", justification: null }, { tier: "medium", justification: null }]);
+      assert.equal(patches().length, 2, "planning writes nothing");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("Quota controls use the two write grants in the namespace's environment", async () => {
     // A named tier is the namespace's PATCH (namespaces:write) and custom sizes the quota's (quotas:write): a grant held only
     // in another environment offers nothing here (docs/14, "environments"; review of #908, M6).
@@ -3067,6 +3674,33 @@ try {
     await page.waitForFunction(() => location.hash.startsWith("#workflow?request="));
     assert.deepEqual(errors.filter((e) => !/net::ERR_EMPTY_RESPONSE/.test(e)), []);
     await context.close();
+  });
+
+  await check("1016-P Protection: a dialog opened offline waits for a connection: it says so, the plan of the opening before is not shown, Submit request is off and nothing is sent; online again the plan is sent once", async () => {
+    const { context, page, errors } = await protectFresh("operator");
+    try {
+      const opener = detailCard(page, protectedTarget).getByRole("button", { name: "Protect from deletion" });
+      const approval = dialog(page).locator(".pf-v6-c-alert").filter({ hasText: "No approval needed" });
+      const submit = dialog(page).getByRole("button", { name: "Submit request" });
+      const dryRuns = () => patches(protectedTarget).filter((c) => c.query.dryRun === "true");
+      await opener.click();
+      await approval.waitFor();
+      await dialog(page).getByRole("button", { name: "Cancel" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await goOffline(page);
+      await opener.click();
+      await dialog(page).getByText(HELD_PLAN).waitFor();
+      assert.equal(await approval.count(), 0, "the plan of the opening before is not this one's");
+      assert.equal(await submit.isDisabled(), true, "no submit without a plan");
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      await goOnline(page);
+      await approval.waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the plan that waited is sent once");
+      assert.equal(await submit.isDisabled(), false);
+      assert.equal(await dialog(page).getByText(HELD_PLAN).count(), 0);
+      assert.equal(patches(protectedTarget).length, 2, "nothing but the dry runs was sent");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
   });
 
   await check("19 Protection: an operator limited to rnd has the control and the create box in rnd, and neither in dev", async () => {
@@ -3894,6 +4528,34 @@ try {
     }
   });
 
+  await check("1016-D Delete namespace: a dialog opened offline waits for a connection: it says so, the plan of the opening before is not shown, Delete namespace is off and nothing is sent; online again the plan is sent once", async () => {
+    const { context, page, errors } = await quotaFresh({ user: "requester" });
+    try {
+      await manage(page, deleteTarget);
+      const opener = deleteCard(page).getByRole("button", { name: "Delete namespace" });
+      const go = dialog(page).getByRole("button", { name: "Delete namespace" });
+      const planned = dialog(page).getByText("1 from approver-platform", { exact: true });
+      const dryRuns = () => deletes(deleteTarget).filter((c) => c.query.dryRun === "true");
+      await opener.click();
+      await planned.waitFor();
+      await dialog(page).getByRole("button", { name: "Keep namespace" }).click();
+      await dialog(page).waitFor({ state: "detached" });
+      await goOffline(page);
+      await opener.click();
+      await dialog(page).getByText(HELD_PLAN).waitFor();
+      assert.equal(await planned.count(), 0, "the plan of the opening before is not this one's");
+      assert.equal(await go.isDisabled(), true, "no delete without a plan");
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      await goOnline(page);
+      await planned.waitFor();
+      assert.equal(dryRuns().length, 2, "online again, the plan that waited is sent once");
+      assert.equal(await go.isDisabled(), false);
+      assert.equal(await dialog(page).getByText(HELD_PLAN).count(), 0);
+      assert.equal(deletes(deleteTarget).length, 2, "nothing but the dry runs was sent");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("150-H a lost answer: the call may have been done, so its refusal when sent again is not read as \"not done\", and the page says the state now", async () => {
     // :cancel, :retry, :revert and prune:confirm take no Idempotency-Key (docs/04), so the API cannot replay a call it already did.
     for (const [user, r, pickName, confirm, route, refusal, state] of [
@@ -4314,6 +4976,42 @@ try {
     await context.close();
   });
 
+  await check("1016-S create: a Check made again offline is no pass: the check's line says it waits for a connection, Submit request is off and its status says to wait, and nothing is sent; online again the check is sent once and passes", async () => {
+    const { context, page, errors } = await quotaFresh();
+    try {
+      await saOpen(page);
+      await saCard(page).getByRole("button", { name: "Create service account" }).click();
+      await saPanel(page).getByLabel("Team · label cmapi.net/team (required)").waitFor();
+      await page.locator("#sa-name").fill("payments-ci");
+      const checkIt = saPanel(page).getByRole("button", { name: "Check (dry run)" });
+      const submit = saPanel(page).getByRole("button", { name: "Submit request" });
+      const busy = saPanel(page).locator("span[role=status].cp-live");
+      const status = async () => saPanel(page).locator(`#${await submit.getAttribute("aria-describedby")}`).innerText();
+      const passed = saPanel(page).getByText("The check passed (dry run, 200). Nothing is written yet.");
+      const posts = () => saCalls().filter((c) => c.method === "POST");
+      await checkIt.click();
+      await passed.waitFor();
+      assert.equal(await ariaDisabled(submit), null);
+      await goOffline(page);
+      await checkIt.click();
+      await busy.getByText(HELD_CHECK).waitFor();
+      // The held check is sent by itself once the browser is online, so the status says to wait, not to press Check.
+      assert.equal(await status(), "This check is waiting for a connection. Submit request stays off until it passes.");
+      assert.equal(await passed.count(), 0, "the pass before is not this check's");
+      assert.equal(await ariaDisabled(submit), "true");
+      await submit.click({ force: true });
+      assert.equal(posts().length, 1, "no dry run and no create is sent offline");
+      await goOnline(page);
+      await passed.waitFor();
+      assert.equal(posts().length, 2, "online again, the check that waited is sent once");
+      assert.equal(posts().filter((c) => c.query.dryRun !== "true").length, 0, "and nothing but dry runs");
+      assert.equal(await ariaDisabled(submit), null);
+      assert.equal(await status(), "The check passed. Submit request sends this plan.");
+      assert.equal(await busy.innerText(), "");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
   await check("23-R create refusals: reserved, existing in Git, existing outside cmapi and Metadata refused as the check failed with the API's problem; 409 change-pending and a lost answer at submit", async () => {
     const { context, page, errors } = await quotaFresh();
     expectedStatus = [409, 422];
@@ -4473,6 +5171,39 @@ try {
     assert.match(gone.key, UUID);
     assert.deepEqual([...errors, ...second.errors], []);
     await second.context.close();
+  });
+
+  await check("1016-R removals: a removal opened offline waits for a connection: its line says so, the plan of the opening before is not shown, its confirm is off and its status says to wait, and nothing is sent; online again the plan is sent once", async () => {
+    const { context, page, errors } = await quotaFresh();
+    try {
+      await saOpen(page);
+      const opener = saCard(page).getByRole("button", { name: `Remove ClusterRole edit from ${deployer}` });
+      const confirm = saPanel(page).getByRole("button", { name: "Remove grant" });
+      const busy = saPanel(page).locator("span[role=status].cp-live");
+      const status = async () => saPanel(page).locator(`#${await confirm.getAttribute("aria-describedby")}`).innerText();
+      const planned = saPanel(page).getByText("If-Match matches the ETag");
+      const removals = () => saCalls().filter((c) => c.method === "DELETE");
+      await opener.click();
+      await planned.waitFor();
+      await saPanel(page).getByRole("button", { name: "Keep grant" }).click();
+      await saPanel(page).waitFor({ state: "detached" });
+      await goOffline(page);
+      await opener.click();
+      await busy.getByText(HELD_CHECK).waitFor();
+      assert.equal(await status(), "This check is waiting for a connection. Remove grant stays off until it passes.");
+      assert.equal(await planned.count(), 0, "the plan of the opening before is not this one's");
+      assert.equal(await ariaDisabled(confirm), "true");
+      await confirm.click({ force: true });
+      assert.equal(removals().length, 1, "no dry run and no removal is sent offline");
+      await goOnline(page);
+      await planned.waitFor();
+      assert.equal(removals().length, 2, "online again, the plan that waited is sent once");
+      assert.equal(removals().filter((c) => c.query.dryRun !== "true").length, 0, "and nothing but dry runs");
+      assert.equal(await ariaDisabled(confirm), null);
+      assert.equal(await status(), "");
+      assert.equal(await busy.innerText(), "");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
   });
 
   await check("23-E a 412 reads the namespace again and plans the removal on its new etag; the stale etag is never sent again; the confirm keeps its Idempotency-Key", async () => {
@@ -5166,6 +5897,72 @@ try {
     assert.match(await expCard(page).locator(".pf-v6-c-code-block").innerText(), new RegExp(`POST /api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration:extend[\\s\\S]*"expiresAt": "${to}"`));
     assert.deepEqual(errors, []);
     await context.close();
+  });
+
+  await check("1016-E Expiration: a change planned before, planned again offline, is no pass: the page says the plan waits for a connection and Extend sends nothing; online again the plan is sent once, and while it is in flight the plan before is not shown and Extend sends nothing", async () => {
+    const { context, page, errors } = await expFresh();
+    try {
+      await manageExp(page, dated);
+      const extend = expCard(page).getByRole("button", { name: "Extend", exact: true });
+      const planned = expCard(page).locator(".pf-v6-c-alert").filter({ hasText: "No approval needed" });
+      const dryRuns = () => expPosts(dated, "extend").filter((c) => c.query.dryRun === "true");
+      const writes = () => expPosts(dated, "extend").filter((c) => c.query.dryRun !== "true");
+      await actOf(page, "Extend 7 days");
+      await planned.waitFor();
+      assert.equal(dryRuns().length, 1);
+      // Plan change on the change that is planned asks cmapi again: offline, that plan is held.
+      await goOffline(page);
+      await expCard(page).getByRole("button", { name: "Plan change" }).click();
+      await expCard(page).getByText(HELD_PLAN).waitFor();
+      assert.equal(await planned.count(), 0, "the plan before is not this plan");
+      await extend.click();
+      await page.waitForTimeout(200);
+      assert.equal(dryRuns().length, 1, "no dry run is sent offline");
+      assert.equal(writes().length, 0, "and Extend sends nothing");
+      // Online again the held plan is sent once; held in the stand-in it is in flight, and the plan before is still not shown.
+      const release = holdCalls((c) => c.method === "POST" && c.path === `/api/v1/clusters/${dated.clusterId}/namespaces/${dated.name}/expiration:extend` && c.query.dryRun === "true");
+      await goOnline(page);
+      await waitFor(page, () => dryRuns().length === 2, "online again, the plan that waited is sent");
+      await expCard(page).getByText("Planning…", { exact: true }).waitFor();
+      assert.equal(await planned.count(), 0, "a plan in flight shows no plan");
+      await extend.click();
+      await page.waitForTimeout(200);
+      assert.equal(writes().length, 0, "Extend sends nothing while the plan is in flight");
+      release();
+      await planned.waitFor();
+      assert.equal(dryRuns().length, 2, "sent once");
+      assert.equal(await expCard(page).getByText(HELD_PLAN).count(), 0);
+      assert.equal(writes().length, 0);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-X Expiration: each Plan change asks cmapi again (#527): a change planned, another action, then the first planned again within the cache's 15 s, and Plan change on the change that is planned", async () => {
+    const { context, page, errors } = await expFresh();
+    try {
+      await manageExp(page, dated);
+      const pick = (name) => expCard(page).getByRole("group", { name: "Action" }).getByRole("button", { name: new RegExp(`^${name}`) }).click();
+      const planned = expCard(page).locator(".pf-v6-c-alert").filter({ hasText: "No approval needed" });
+      const dryRuns = () => expPosts(dated, "extend").filter((c) => c.query.dryRun === "true");
+      const started = Date.now();
+      await actOf(page, "Extend 7 days");
+      await planned.waitFor();
+      assert.equal(dryRuns().length, 1);
+      await pick("Extend 14 days");
+      await pick("Extend 7 days");
+      await expCard(page).getByRole("button", { name: "Plan change" }).click();
+      await waitFor(page, () => dryRuns().length === 2, "the change planned again is asked again, not answered from the cache");
+      await planned.waitFor();
+      // The third answer differs from the ones before, so the page is seen to show the new one.
+      await markNextPlan(page, dryRuns()[0].path, "Policy reviewed again for this extension");
+      await expCard(page).getByRole("button", { name: "Plan change" }).click();
+      await waitFor(page, () => dryRuns().length === 3, "Plan change on the change that is planned asks again");
+      await planned.getByText(/Policy reviewed again for this extension\./).waitFor();
+      assert.ok(Date.now() - started < 15_000, "within the portal's default staleTime of 15 s");
+      assert.deepEqual(dryRuns().map((c) => c.body), [{ days: 7 }, { days: 7 }, { days: 7 }]);
+      assert.equal(expPosts(dated, "extend").length, 3, "planning writes nothing");
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
   });
 
   await check("15 Expiration: a date for a permanent namespace through :set, and make permanent through :makePermanent with its approval", async () => {
@@ -7091,6 +7888,56 @@ try {
     });
   });
 
+  await check("1016-M a Check made again offline is no pass: Submit is off, its status says the check waits for a connection, and nothing is sent; online again the check is sent once and passes", async () => {
+    const { context, page, errors } = await nsFresh();
+    try {
+      await openNamespace(page);
+      await draftExample(page);
+      await nsCheck(page).click();
+      await nsPassed(page).waitFor();
+      assert.equal(await nsSubmit(page).getAttribute("aria-disabled"), null);
+      const status = async () => (await page.locator(`#${await nsSubmit(page).getAttribute("aria-describedby")}`).innerText()).replace(/\s+/g, " ").trim();
+      await goOffline(page);
+      await nsCheck(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await status(), HELD_CHECK, "the status that Submit names says so");
+      assert.equal(await nsPassed(page).count(), 0, "the pass before is not this check's");
+      assert.equal(await nsSubmit(page).getAttribute("aria-disabled"), "true");
+      await nsSubmit(page).click({ force: true });
+      assert.equal(nsPatches().length, 1, "no dry run and no change is sent offline");
+      await goOnline(page);
+      await nsPassed(page).waitFor();
+      assert.equal(nsDryRuns().length, 2, "online again, the check that waited is sent once");
+      assert.equal(nsPatches().length, 2, "and nothing but dry runs");
+      assert.equal(await nsSubmit(page).getAttribute("aria-disabled"), null);
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
+  });
+
+  await check("1016-G Namespaces: a Check pressed again before the first answer is its own: offline it waits for a connection with Submit off, and the first answer is no pass for it (review 2 of PR #1032, H1)", async () => {
+    const { context, page, errors } = await nsFresh();
+    let release = () => {};
+    try {
+      await openNamespace(page);
+      await draftExample(page);
+      release = holdCalls((c) => c.method === "PATCH" && c.path === "/api/v1/clusters/CRC/namespaces/abc-payments-dev/metadata" && c.query.dryRun === "true");
+      await nsCheck(page).click();
+      await waitFor(page, () => nsDryRuns().length === 1, "the first dry run reaches cmapi");
+      await goOffline(page);
+      await nsCheck(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      release();
+      await page.waitForTimeout(500);
+      assert.equal(await nsPassed(page).count(), 0, "the first answer is not this Check's");
+      assert.equal(await nsSubmit(page).getAttribute("aria-disabled"), "true");
+      await goOnline(page);
+      await nsPassed(page).waitFor();
+      assert.equal(nsDryRuns().length, 2, "online again, the Check that waited is sent");
+      assert.deepEqual(errors, []);
+    } finally { release(); await context.close(); }
+  });
+
   await check("484-T8 409: the holder is shown and Submit stays off until Reload, also when the holder has already finished", async () => {
     await atEachNsView(async (page) => {
       await openNamespace(page);
@@ -7550,6 +8397,31 @@ try {
     await page.waitForURL(/#workflow\?request=req-/);
     assert.deepEqual(errors, []);
     await context.close();
+  });
+
+  await check("1016-A a Check of an adoption made again offline is no pass: Submit is off, its status says the check waits for a connection, and nothing is sent; online again the check is sent once and passes", async () => {
+    const { context, page, errors } = await fresh({ user: "operator", clusters: NS_CLUSTERS });
+    try {
+      await planAdoption(page);
+      const passed = panel(page).locator("#adopt-status").getByText("The check passed (dry run, 200). Nothing is written yet.");
+      assert.equal(await adoptSubmit(page).getAttribute("aria-disabled"), null);
+      const status = async () => (await page.locator(`#${await adoptSubmit(page).getAttribute("aria-describedby")}`).innerText()).replace(/\s+/g, " ").trim();
+      await goOffline(page);
+      await adoptCheck(page).click();
+      await panel(page).getByText(HELD_CHECK).waitFor();
+      assert.equal(await status(), HELD_CHECK, "the status that Submit names says so");
+      assert.equal(await passed.count(), 0, "the pass before is not this check's");
+      assert.equal(await adoptSubmit(page).getAttribute("aria-disabled"), "true");
+      await adoptSubmit(page).click({ force: true });
+      assert.equal(adoptPosts().length, 1, "no dry run and no adoption is sent offline");
+      await goOnline(page);
+      await passed.waitFor();
+      assert.equal(adoptPosts().length, 2, "online again, the check that waited is sent once");
+      assert.equal(adoptPosts().filter((c) => c.query.dryRun !== "true").length, 0, "and nothing but dry runs");
+      assert.equal(await adoptSubmit(page).getAttribute("aria-disabled"), null);
+      assert.equal(await panel(page).getByText(HELD_CHECK).count(), 0);
+      assert.deepEqual(errors, []);
+    } finally { await context.close(); }
   });
 
   await check("26-R a namespace that is not a candidate is refused by the API, and the page says so", async () => {
