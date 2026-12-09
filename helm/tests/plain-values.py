@@ -72,6 +72,8 @@ def values(site: str) -> dict:
         out["routes"] = {"enabled": True, "apiTimeout": timeout}
     if [o for o in objs if o["kind"] in ("ServiceMonitor", "PrometheusRule")]:
         out["monitoring"] = {"enabled": True}
+    if [o for o in objs if o["kind"] in ("PersesDatasource", "PersesDashboard")]:
+        out["dashboards"] = {"provider": "perses"}
     return out
 
 

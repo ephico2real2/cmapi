@@ -1,0 +1,46 @@
+{{- if eq (.Values.dashboards.provider | default "none") "perses" }}
+# The dashboards of the instance (environments/crc/55-perses-datasource.yaml and 56-perses-dashboards.yaml), for the Cluster
+# Observability Operator's Perses. Each files/dashboards/<name>.yaml is a dashboard's spec.config, written by dashboards/convert.py
+# from the Grafana JSON in dashboards/; each namespace="cmapi" matcher is pointed at this release's namespace, as in the alerts.
+apiVersion: perses.dev/v1alpha2
+kind: PersesDatasource
+metadata:
+  name: cmapi-thanos
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" . | nindent 4 }}
+spec:
+  client:
+    tls:
+      enable: true
+      caCert:
+        type: file
+        certPath: /ca/service-ca.crt
+  config:
+    display:
+      name: Hub Thanos Querier
+    default: true
+    plugin:
+      kind: PrometheusDatasource
+      spec:
+        proxy:
+          kind: HTTPProxy
+          spec:
+            url: https://thanos-querier.openshift-monitoring.svc.cluster.local:9091
+            secret: cmapi-thanos-secret
+{{- range $path, $_ := .Files.Glob "files/dashboards/*.yaml" }}
+---
+apiVersion: perses.dev/v1alpha2
+kind: PersesDashboard
+metadata:
+  name: {{ base $path | trimSuffix ".yaml" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: cmapi
+    {{- include "cmapi.helmLabels" $ | nindent 4 }}
+spec:
+  config:
+    {{- $.Files.Get $path | replace "namespace=\"cmapi\"" (printf "namespace=%q" $.Release.Namespace) | nindent 4 }}
+{{- end }}
+{{- end }}
