@@ -222,7 +222,7 @@ MUTANTS = [
 # issuerpolicy's Go (#895): each job's setup-go, told apart by the step after it.
 GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
 GO_STEP = "      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0\n        with:\n          go-version: 1.25.0\n"
-for jid, after in (("reference-code", "      - name: The Kyverno CLI"), ("service", "      # The tests run on what the image ships")):
+for jid, after in (("reference-code", "      - name: The Kyverno CLI"), ("service-shard", "      # The tests run on what the image ships")):
     tail = "          cache-dependency-path: |\n            cmapi/tests/core/yamlread/go.sum\n            cmapi/tests/core/issuerpolicy/go.sum\n" + after
     MUTANTS += [
         (f"{jid}: setup-go by a moving tag", CI, GO_STEP + tail, GO_STEP.replace("b7ad1dad31e06c5925ef5d2fc7ad053ef454303e", "v7") + tail,

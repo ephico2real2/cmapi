@@ -16,7 +16,7 @@ GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
 module = open(os.path.join(ROOT, GO_MOD)).read()
 go_line = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.M)
 check(go_line is not None and not re.search(r"^(toolchain|replace)\s", module, re.M), "issuerpolicy Go: an exact go line, no toolchain or replace")
-for jid in ("reference-code", "service"):
+for jid in ("reference-code", "service-shard"):    # service-shard: the service tests in shards (#1074)
     js = ci["jobs"][jid]["steps"]
     setup = [s for s in js if s.get("uses", "").startswith("actions/setup-go@")]
     test = next((s for s in js if s.get("name") == "Test"), None)
