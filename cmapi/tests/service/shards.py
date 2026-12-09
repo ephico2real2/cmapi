@@ -167,9 +167,8 @@ def durations(records: list[dict[str, Any]]) -> dict[str, float]:
 
 
 def average(runs: list[Mapping[str, float]]) -> dict[str, float]:
-    """Each test file's mean seconds over the runs that measured it. One run's seconds vary by file: on a split from run
-    48275399121 alone, the fullest shard of run 48278123291 ran 10.9% over the six shards' mean; on a split from the mean of
-    the two runs it would have run 3.5% over (#1074, measured in-sample)."""
+    """Each test file's mean seconds over the runs that measured it. A file's seconds vary from run to run (a median of 11 to
+    19% between two runs, docs/reviews/2026-12-09-issue-1074), so the mean of several runs weighs it more steadily than one."""
     files = sorted({f for run in runs for f in run})
     return {f: round(sum(run[f] for run in runs if f in run) / sum(1 for run in runs if f in run), 1) for f in files}
 

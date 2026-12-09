@@ -228,9 +228,9 @@ was at its 20 concurrent jobs, so the shards queued 506 to 929 s before they sta
   `9c56b4c7`, and the shards' tests took 2,545 s in all in run 48275399121 and 3,143 s in run 48278123291.
 - **Balance:** on run 48275399121's seconds the shards of run 48278123291 ran 390 to 581 s, shard 3 light. A file's seconds vary
   from run to run (`test_git_layer.py` took 71.9 s, then 48.5 s in a run whose files took 21% longer in all), so
-  `shard-durations.json` is now the mean of the two runs' seconds, `shards.py average`. Split on that mean, each run's
-  fullest shard would have been 3.5% (run 48278123291) and 6.2% (run 48275399121) over its shards' mean, against 10.9% and 5.3%
-  on one run's seconds (measured in-sample).
+  `shard-durations.json` is now the mean of the two runs' seconds, `shards.py average`. Split on that mean, each of those two
+  runs' fullest shard would have been 3.5% (run 48278123291) and 6.2% (run 48275399121) over its shards' mean, against 10.9% and
+  5.3% on the other run's seconds; that is in-sample. Out of sample, run 48287702286 below ran its fullest shard 15.5% over.
 
 **The loss check, by a mutant in CI.** Draft pull request #1084, closed once it reported, was this branch at `4fb0579e` with one
 line changed: `SHARD: ${{ matrix.shard }}/7`, so six shards each ran their seventh of the suite and the seventh part ran
@@ -265,3 +265,23 @@ service shards: 5 records, problems: 4
 
 So, measured: with one matrix entry failed and five passed, `needs.service-shard.result` is `failure`, which the docs do not
 state; and the missing record fails the check on its own.
+
+**Run 48287702286** (`ce23e860` merged into `main` at `9c56b4c7`, the split on the mean of the two runs' seconds). No queueing:
+all six shards started 3 s after the run was created. Every job of the run passed.
+
+| Job | Job time | pytest's summary |
+|---|---|---|
+| `service-shard (1)` | 7.7 min | `819 passed, 4029 deselected, 1 warning in 363.97s` |
+| `service-shard (2)` | 9.5 min | `910 passed, 3938 deselected, 208 warnings in 447.20s` |
+| `service-shard (3)` | 9.5 min | `686 passed, 4162 deselected, 1 warning, 37 subtests passed in 480.45s` |
+| `service-shard (4)` | 10.6 min | `601 passed, 4247 deselected, 2 warnings in 543.82s` |
+| `service-shard (5)` | 9.7 min | `739 passed, 4109 deselected, 1 warning in 492.75s` |
+| `service-shard (6)` | 10.0 min | `1093 passed, 3755 deselected, 1 warning in 495.07s` |
+| `service` | 13 s | `service shards: 6 records, problems: 0` |
+
+- **Wall time:** created 11:04:52, `service` done 11:15:49: **11.0 min**.
+- **Counts:** 4,848 passed and 37 subtests passed: `main`'s 4,795 at `9c56b4c7` plus the 53 of `test_shards_1074.py`.
+- **Balance:** 357 to 533 s of tests a shard, the fullest 15.5% over the mean of 461 s. For the files of 5 s or more, with each
+  run scaled to the same total, a file's seconds differ between two of these three runs by a median of 11 to 19%, and by 44 to
+  48% at the 90th percentile; recorded seconds cannot balance closer than that noise allows. Averaging more runs on `main`
+  into `shard-durations.json` steadies it.
