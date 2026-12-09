@@ -431,7 +431,8 @@ check(not {"if", "continue-on-error", "permissions", "needs"} & set(sjob) and al
 SHARD_RUN = ("python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning "
              '-p shard_plugin --shard "$SHARD" --shard-record "$RECORD"')
 SHARD_ENV = {"PYTHONPATH": "src:tests/service", "CMAPI_TEST_DATABASE_URL": "postgresql://cmapi:cmapi@127.0.0.1:55432/cmapi",
-             "CMAPI_TEST_REQUIRE_SSHD": "1", "CMAPI_REQUIRE_GO": "1", "CMAPI_REQUIRE_OASDIFF": "1", "CMAPI_REQUIRE_SDK": "1",
+             "CMAPI_TEST_REQUIRE_SSHD": "1", "CMAPI_REQUIRE_GO": "1", "CMAPI_REQUIRE_OASDIFF": "1", "CMAPI_REQUIRE_PROMTOOL": "1",
+             "CMAPI_REQUIRE_SDK": "1",
              "CMAPI_SDK_PYTHON": "${{ runner.temp }}/sdk-generator/bin/python", "SHARD": "${{ matrix.shard }}/${{ strategy.job-total }}",
              "RECORD": "${{ runner.temp }}/service-shard-${{ matrix.shard }}.json"}
 tests = [s for s in ssteps if re.search(r"\bpytest\b", s.get("run", ""))]
