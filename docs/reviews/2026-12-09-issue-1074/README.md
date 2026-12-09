@@ -168,7 +168,7 @@ are both `[]`. The aggregating job keeps the name `service`, so protection needs
   number missing, `--shard` of a larger total (a seventh of the suite runs nowhere), a `--deselect`, a shard with
   `continue-on-error`, an optional record, `service` without `always()`, `service` without `needs`, a constant `RESULT`, a
   download from another run, and `|| true` after the check.
-- `cmapi/tests/service/test_shards_1074.py` (53 tests, no database) proves the split on this suite for 1 to 8 shards (each
+- `cmapi/tests/service/test_shards_1074.py` (61 tests since the review's M2, no database) proves the split on this suite for 1 to 8 shards (each
   file once, collection order kept, the same under three hash seeds, within list scheduling's bound), the check against fifteen
   mutants of a whole run's records (a test lost from kept, from ran, kept twice, run but not collected, another collection, a
   record missing, twice or out of range, totals that disagree, a non-zero exit, no records, a torn file, and the results
@@ -285,3 +285,39 @@ all six shards started 3 s after the run was created. Every job of the run passe
   run scaled to the same total, a file's seconds differ between two of these three runs by a median of 11 to 19%, and by 44 to
   48% at the 90th percentile; recorded seconds cannot balance closer than that noise allows. Averaging more runs on `main`
   into `shard-durations.json` steadies it.
+
+## Review
+
+Reviewer 1 (Codex) on `24f83c9c`: no High, two Medium, one Low. The coordinator's rulings, applied here.
+
+**M2, accepted: a skipped test passed the gate.** The plugin put a skipped test in `ran`, and the check asked only that every
+collected test ran once with pytest exiting 0, which it does on a skip. So a tool missing from one shard's runner would pass
+`service` with that tool's tests unrun: `test_bot_role_841.py:204-205` skips without `jq`, and `test_review_g_chart.py:18`
+skips the whole module without `helm` (`pytestmark = pytest.mark.skipif(shutil.which("helm") is None, ...)`). `main`'s single
+job reported no skip: `4723 passed, 209 warnings, 37 subtests passed` on `854132b8` (run 48196080993) and `4802 passed, 209
+warnings, 37 subtests passed` on `27664abc` (run 48287796712), so no test is legitimately skipped in CI today and there is no
+allowlist. The fix makes "every test passed" the gate's invariant:
+
+- `shard_plugin.py` records each test's outcome as pytest's own summary counts it (`pytest_report_teststatus`: `passed`,
+  `skipped`, `xfailed`, `xpassed`, `failed`, `error`), with the reason of any outcome but a pass (a skip's message, an
+  xfail's reason, the first line of a failure's exception), and every file or class skipped at collection
+  (`pytest_collectreport`), which has no test to record.
+- `shards.py check` fails when a test ran with no outcome recorded, when any test's outcome is not `passed`, naming each test
+  with its outcome and reason (`... skipped (Skipped: told to skip)`), and when anything was skipped at collection.
+- `test_shards_1074.py`: four mutants of a whole run's records (a skip, an xfail, a test with no outcome, a module skipped at
+  collection), and end to end on its own suite, a skip in a test's body, a skip in its fixture, an xfail and a module skipped
+  at collection, each with every shard exiting 0 and the check failing on it alone. On the code before the fix (`24f83c9c`)
+  these fail; after it they pass (below). The end-to-end suite now passes every test by default, as the service suite does.
+
+**M1, rejected: records from different attempts.** Codex proposed naming each record by its run attempt, so that `service` would
+read only records of its own attempt. Every record of a run is of the same commit. The check already requires the shards'
+result `success`, one record per shard, the same collection in every record, and every collected test run, and now passed,
+exactly once with pytest exiting 0. A partial "re-run failed jobs" therefore proves the whole suite passed on that commit:
+the re-run shard's new record replaces its old one (`overwrite: true`), and the shards that passed keep theirs. Names scoped to
+the attempt would make every partial re-run fail for want of the records of shards that were not re-run.
+
+**Low, fixed:** `ci-guard-mutants.py` had no mutant that deletes the verifier step outright; it has one now, caught by the check
+that `service` runs `shards.py check` (73 mutants, none missed).
+
+Run locally on `test_shards_1074.py`'s 13 tests that M2 added or changed: on `24f83c9c`'s `shards.py` and `shard_plugin.py`,
+`11 failed, 2 passed`; on the fix, `13 passed`; the whole file, `61 passed`.

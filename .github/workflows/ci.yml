@@ -154,7 +154,8 @@ jobs:
 
   service:
     # The required check that branch protection names (#1074). It passes only when every shard passed and the shards' records
-    # show that they collected the same suite and, between them, kept and ran each of its tests exactly once. always(), not
+    # show that they collected the same suite and, between them, kept and ran each of its tests exactly once, and that each
+    # passed: pytest exits 0 on a skip, and the single job skipped none, so a skip fails here. always(), not
     # !cancelled(): "A job that is skipped will report its status as "Success". It will not prevent a pull request from
     # merging, even if it is a required check" (GitHub's docs), so this job must run, and fail, when a shard failed or was
     # cancelled. A failed shard uploads no record, which fails the check a second way.
@@ -171,7 +172,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/service-shards
       # Also when the download failed: the check then names each shard whose record is missing.
-      - name: Every shard passed, and between them they ran each test once
+      - name: Every shard passed, and between them they ran and passed each test once
         if: always()
         env:
           RESULT: ${{ needs.service-shard.result }}

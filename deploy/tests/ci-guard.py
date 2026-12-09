@@ -454,7 +454,7 @@ check(len(gcheck) == 1 and bool(gdown) and gsteps.index(gdown[0]) < gsteps.index
                                        '--durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"'
       and gcheck[0].get("env") == {"RESULT": "${{ needs.service-shard.result }}"} and gcheck[0].get("if") == "always()"
       and "continue-on-error" not in gcheck[0],
-      "service: it fails unless the shards' result is success and their records show each test kept and run once")
+      "service: it fails unless the shards' result is success and their records show each test kept, run and passed once")
 check(all(re.search(r"@[0-9a-f]{40}$", s["uses"]) for s in ssteps + gsteps if "uses" in s), "service-shard and service: actions by full SHA")
 gco = next((s for s in gsteps if s.get("uses", "").startswith("actions/checkout@")), {})
 check((gco.get("with") or {}).get("persist-credentials") is False, "service: persist-credentials: false")

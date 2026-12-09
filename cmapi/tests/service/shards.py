@@ -3,8 +3,10 @@
 
 CI's `service-shard` job runs this suite on N runners, each with its own PostgreSQL. Every runner collects the whole suite and
 keeps the test files that split() gives its shard (shard_plugin.py). The required check `service` then reads each shard's
-record and fails unless every shard passed and the shards, between them, kept and ran each collected test exactly once
-(check()).
+record and fails unless every shard passed and the shards, between them, kept and ran each collected test exactly once, and
+each of those tests passed: a skip, an xfail or a skip at collection fails it too, naming the test and its reason (check()).
+`main`'s single service job reported no skip (4,723 and 4,802 passed, nothing else, on 854132b8 and 27664abc), and pytest
+exits 0 on a skip, so without this a tool missing from one shard's runner would pass the gate with its tests unrun.
 
 The split is by file, so a file's tests stay in one process, in their order and with their module fixtures, as in a whole run.
 It is longest processing time first (Graham, 1969): the files in falling order of their recorded seconds, each to the shard
@@ -32,7 +34,8 @@ from typing import Any, Mapping
 
 DURATIONS = Path(__file__).with_name("shard-durations.json")
 RECORD_KEYS = {"shard": str, "index": int, "total": int, "exitstatus": int, "wall": (int, float),
-               "collected": list, "selected": list, "ran": list, "seconds": dict}
+               "collected": list, "selected": list, "ran": list, "outcomes": dict, "reasons": dict, "collect_skipped": dict,
+               "seconds": dict}
 SHOWN = 20      # node IDs named per problem; the count says how many more
 
 
@@ -147,6 +150,16 @@ def check(records: list[dict[str, Any]], result: str | None) -> list[str]:
             problems.append(f"{verb} more than once ({len(again)}): {_named(again)}")
         if unknown:
             problems.append(f"a shard {verb} what was not collected ({len(unknown)}): {_named(unknown)}")
+    unrecorded = [f"{r['shard']}: {n}" for r in records for n in r["ran"] if n not in r["outcomes"]]
+    if unrecorded:
+        problems.append(f"a shard ran {len(unrecorded)} tests with no outcome recorded: {_named(unrecorded)}")
+    not_passed = [f"{n} {r['outcomes'][n]} ({r['reasons'].get(n, '')})" for r in records for n in r["ran"]
+                  if r["outcomes"].get(n, "passed") != "passed"]
+    if not_passed:
+        problems.append(f"{len(not_passed)} tests did not pass, and the suite passes every test: {_named(not_passed)}")
+    skipped_whole = sorted({f"{n} ({why})" for r in records for n, why in r["collect_skipped"].items()})
+    if skipped_whole:
+        problems.append(f"{len(skipped_whole)} files or classes were skipped at collection: {_named(skipped_whole)}")
     holders: dict[str, set[str]] = {}
     for r in records:
         for f in {file_of(n) for n in r["selected"]}:
@@ -176,14 +189,16 @@ def average(runs: list[Mapping[str, float]]) -> dict[str, float]:
 def summary(records: list[dict[str, Any]], problems: list[str]) -> str:
     """A Markdown table of the shards, for the job's summary page."""
     lines = ["### The service shards (#1074)", "",
-             "| Shard | Exit | Files | Tests kept | Tests ran | Seconds in tests | Seconds in pytest |", "|---|---|---|---|---|---|---|"]
+             "| Shard | Exit | Files | Tests kept | Tests ran | Passed | Seconds in tests | Seconds in pytest |",
+             "|---|---|---|---|---|---|---|---|"]
     for r in sorted(records, key=lambda r: r["index"]):
         files = len({file_of(n) for n in r["selected"]})
-        lines.append(f"| {r['shard']} | {r['exitstatus']} | {files} | {len(r['selected'])} | {len(r['ran'])} "
+        passed = sum(1 for n in r["ran"] if r["outcomes"].get(n) == "passed")
+        lines.append(f"| {r['shard']} | {r['exitstatus']} | {files} | {len(r['selected'])} | {len(r['ran'])} | {passed} "
                      f"| {sum(r['seconds'].values()):.0f} | {r['wall']:.0f} |")
     full = records[0]["collected"] if records else []
     lines += ["", f"Collected: {len(full)} tests in {len({file_of(n) for n in full})} files.", ""]
-    lines += [f"- FAIL {p}" for p in problems] or ["Every shard passed, and between them they kept and ran each collected test once."]
+    lines += [f"- FAIL {p}" for p in problems] or ["Every shard passed, and between them they kept, ran and passed each collected test once."]
     return "\n".join(lines) + "\n"
 
 
@@ -204,8 +219,9 @@ def main(argv: list[str] | None = None) -> int:
     records, problems = load_records(args.records)
     problems += check(records, args.result)
     for r in sorted(records, key=lambda r: r["index"]):
+        passed = sum(1 for n in r["ran"] if r["outcomes"].get(n) == "passed")
         print(f"  shard {r['shard']}: exit {r['exitstatus']}, {len(r['selected'])} of {len(r['collected'])} tests kept, "
-              f"{len(r['ran'])} ran, {sum(r['seconds'].values()):.0f} s in tests, {r['wall']:.0f} s in pytest")
+              f"{len(r['ran'])} ran, {passed} passed, {sum(r['seconds'].values()):.0f} s in tests, {r['wall']:.0f} s in pytest")
     for p in problems:
         print(f"  FAIL {p}")
     if args.durations and records:

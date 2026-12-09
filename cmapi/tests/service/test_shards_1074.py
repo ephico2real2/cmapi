@@ -2,7 +2,7 @@
 
 The split must give each test file to exactly one shard, the same in every process; the plugin must keep a shard's files whole
 and in the order of a whole run; and the check behind the required `service` check must fail on every way a test can be lost
-or run twice, and on a shard that failed. The plugin's cases run pytest on a small suite of their own, in a subprocess, so
+or run twice, on a shard that failed, and on a test that did not pass: a skip passes pytest, and must not pass the gate. The plugin's cases run pytest on a small suite of their own, in a subprocess, so
 they need no database.
 """
 from __future__ import annotations
@@ -96,6 +96,7 @@ def records(total: int = 3) -> list[dict]:
         kept = [n for n in COLLECTED if shards.file_of(n) in part]
         out.append({"shard": f"{i}/{total}", "index": i, "total": total, "exitstatus": 0, "wall": 1.0,
                     "collected": list(COLLECTED), "selected": kept, "ran": list(kept),
+                    "outcomes": {n: "passed" for n in kept}, "reasons": {}, "collect_skipped": {},
                     "seconds": {f: 1.0 for f in part}})
     return out
 
@@ -155,6 +156,26 @@ def torn(rs):
         other[key].append("tests/service/test_a.py::test_two[c]")
 
 
+def skipped(rs):
+    n = rs[0]["ran"][0]
+    rs[0]["outcomes"][n], rs[0]["reasons"][n] = "skipped", "Skipped: helm is not installed"
+
+
+def xfailed(rs):
+    n = rs[1]["ran"][0]
+    rs[1]["outcomes"][n], rs[1]["reasons"][n] = "xfailed", "a known bug"
+
+
+def unrecorded(rs):
+    del rs[2]["outcomes"][rs[2]["ran"][0]]
+
+
+def module_skipped(rs):
+    """A module skipped while it is collected: every shard collects it, so every record names it; the check names it once."""
+    for r in rs:
+        r["collect_skipped"]["tests/service/test_f.py"] = "Skipped: jq is not installed"
+
+
 def test_the_records_of_a_whole_run_pass():
     assert shards.check(records(), "success") == []
     assert shards.check(records(1), "success") == []
@@ -173,6 +194,12 @@ MUTANTS = [
     (failed, "success", "shard 2/3 ended with pytest's exit status 1"),
     (none, "success", "no shard record"),
     (torn, "success", "a test file's tests were kept by more than one shard: tests/service/test_a.py"),
+    (skipped, "success", "1 tests did not pass, and the suite passes every test: "
+                         "tests/service/test_a.py::test_one skipped (Skipped: helm is not installed)"),
+    (xfailed, "success", "1 tests did not pass, and the suite passes every test: tests/service/test_b.py::TestB::test_one xfailed "
+                         "(a known bug)"),
+    (unrecorded, "success", "a shard ran 1 tests with no outcome recorded: 3/3: tests/service/test_c.py::test_one"),
+    (module_skipped, "success", "1 files or classes were skipped at collection: tests/service/test_f.py (Skipped: jq is not installed)"),
     (None, "failure", "result is 'failure'"),
     (None, "cancelled", "result is 'cancelled'"),
     (None, "skipped", "result is 'skipped'"),
@@ -204,10 +231,16 @@ SUITE = {
     "test_b.py": "import pytest\n\nCALLS = []\n\n\n@pytest.fixture(scope='module')\ndef once():\n    CALLS.append(1)\n"
                  "    return len(CALLS)\n\n\ndef test_first(once):\n    assert once == 1\n\n\n"
                  "def test_second(once):\n    assert once == 1 and CALLS == [1]\n",
-    "test_c.py": "import pytest\n\n\n@pytest.mark.skip(reason='skipped wherever it runs')\ndef test_skipped():\n    pass\n\n\n"
-                 "@pytest.mark.xfail(strict=True)\ndef test_xfail():\n    assert False\n\n\ndef test_c():\n    pass\n",
-    "test_d.py": "class TestD:\n    def test_one(self):\n        pass\n\n    def test_two(self):\n        pass\n",
-    "test_e.py": "import os\n\n\ndef test_e():\n    assert not os.environ.get('SHARD_TEST_FAIL')\n",
+    # SHARD_TEST_MODE makes a test skip, in its body or its fixture, or xfail, or a module skip, or a test fail.
+    "test_c.py": "import os\n\nimport pytest\n\nMODE = os.environ.get('SHARD_TEST_MODE', '')\n\n\n@pytest.fixture\ndef tool():\n"
+                 "    if MODE == 'setup-skip':\n        pytest.skip('no tool on this runner')\n\n\n"
+                 "def test_skipped_when_told(tool):\n    if MODE == 'skip':\n        pytest.skip('told to skip')\n\n\n"
+                 "def test_xfail_when_told():\n    if MODE == 'xfail':\n        pytest.xfail('told to xfail')\n\n\n"
+                 "def test_c():\n    pass\n",
+    "test_d.py": "import os\n\nimport pytest\n\nif os.environ.get('SHARD_TEST_MODE') == 'module-skip':\n"
+                 "    pytest.skip('no tool for this module', allow_module_level=True)\n\n\n"
+                 "class TestD:\n    def test_one(self):\n        pass\n\n    def test_two(self):\n        pass\n",
+    "test_e.py": "import os\n\n\ndef test_e():\n    assert os.environ.get('SHARD_TEST_MODE') != 'fail', 'told to fail'\n",
 }
 SECONDS = {"test_a.py": 30, "test_b.py": 20, "test_c.py": 10, "test_d.py": 10}     # test_e.py is new: the mean, 17.5
 # Longest first, each to the emptiest shard: a 30 to 1, b 20 to 2, e 17.5 to 3, c 10 to 3 (27.5), d 10 to 2 (30).
@@ -224,18 +257,16 @@ def suite(tmp_path):
     return tmp_path
 
 
-def run_shard(suite: Path, *args: str, fail: bool = False) -> subprocess.CompletedProcess:
-    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k != "SHARD_TEST_FAIL"}
-    env.update(PYTHONPATH=str(HERE), PYTHONDONTWRITEBYTECODE="1")
-    if fail:
-        env["SHARD_TEST_FAIL"] = "1"
+def run_shard(suite: Path, *args: str, mode: str = "") -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_") and k != "SHARD_TEST_MODE"}
+    env.update(PYTHONPATH=str(HERE), PYTHONDONTWRITEBYTECODE="1", SHARD_TEST_MODE=mode)
     return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "shard_plugin", *args],
                           cwd=suite, env=env, capture_output=True, text=True, timeout=120)
 
 
-def shard(suite: Path, i: int, total: int = 3, seconds: str = "seconds.json", fail: bool = False) -> subprocess.CompletedProcess:
+def shard(suite: Path, i: int, total: int = 3, seconds: str = "seconds.json", mode: str = "") -> subprocess.CompletedProcess:
     return run_shard(suite, "--shard", f"{i}/{total}", "--shard-record", str(suite / "records" / f"shard-{i}.json"),
-                     "--shard-durations", str(suite / seconds), fail=fail)
+                     "--shard-durations", str(suite / seconds), mode=mode)
 
 
 def recorded(suite: Path) -> list[dict]:
@@ -256,8 +287,9 @@ def test_three_shards_run_the_suite_once(suite):
         assert sorted({shards.file_of(n) for n in r["selected"]}) == EXPECTED[r["index"]]
         assert r["selected"] == [n for n in collected if n in r["selected"]], "a shard runs its tests in the collection's order"
         assert r["ran"] == r["selected"]
+        assert r["outcomes"] == {n: "passed" for n in r["ran"]} and r["reasons"] == {} and r["collect_skipped"] == {}
         assert sorted(r["seconds"]) == EXPECTED[r["index"]]
-    assert "1 skipped" in runs[3].stdout and "1 xfailed" in runs[3].stdout and "7 deselected" in runs[3].stdout
+    assert "4 passed, 7 deselected" in runs[3].stdout
     assert "shard 2/3: 2 of 5 test files, 4 of 11 tests kept, 4 ran" in runs[2].stdout
     assert "shard 3/3: 2 of 5 test files, 4 of 11 tests kept, 4 ran; files with no recorded seconds, weighed at the mean: 1" \
         in runs[3].stdout
@@ -268,8 +300,8 @@ def test_the_check_fails_when_a_shard_never_ran(suite):
     shard(suite, 2)
     problems = shards.check(recorded(suite), "success")
     assert "no record from shard 3/3" in problems
-    assert "no shard kept 4 of the collected tests: test_c.py::test_skipped, test_c.py::test_xfail, test_c.py::test_c, " \
-           "test_e.py::test_e" in problems, problems
+    assert "no shard kept 4 of the collected tests: test_c.py::test_skipped_when_told, test_c.py::test_xfail_when_told, " \
+           "test_c.py::test_c, test_e.py::test_e" in problems, problems
 
 
 def test_the_check_fails_when_a_shard_splits_on_other_seconds(suite):
@@ -286,11 +318,33 @@ def test_the_check_fails_when_a_shard_splits_on_other_seconds(suite):
 def test_the_check_fails_when_a_shard_fails(suite):
     shard(suite, 1)
     shard(suite, 2)
-    p = shard(suite, 3, fail=True)
+    p = shard(suite, 3, mode="fail")
     assert p.returncode == 1, p.stdout
     assert shards.check(recorded(suite), "failure") == ["the service-shard jobs' result is 'failure', not 'success': "
                                                         "a shard failed, was cancelled or did not run",
-                                                        "shard 3/3 ended with pytest's exit status 1"]
+                                                        "shard 3/3 ended with pytest's exit status 1",
+                                                        "1 tests did not pass, and the suite passes every test: test_e.py::test_e "
+                                                        "failed (AssertionError: told to fail)"]
+
+
+@pytest.mark.parametrize("mode, named", [
+    ("skip", "test_c.py::test_skipped_when_told skipped (Skipped: told to skip)"),
+    ("setup-skip", "test_c.py::test_skipped_when_told skipped (Skipped: no tool on this runner)"),
+    ("xfail", "test_c.py::test_xfail_when_told xfailed (told to xfail)"),
+], ids=["skip", "setup-skip", "xfail"])
+def test_the_check_fails_when_a_test_does_not_pass(suite, mode, named):
+    """pytest passes a skip or an xfail, so every shard here exits 0 and its job is green: the check is what fails."""
+    for i in (1, 2, 3):
+        assert shard(suite, i, mode=mode).returncode == 0
+    assert shards.check(recorded(suite), "success") == [f"1 tests did not pass, and the suite passes every test: {named}"]
+
+
+def test_the_check_fails_when_a_module_is_skipped_at_collection(suite):
+    """test_d.py skips itself while it is collected: it has no test to run, so only the record of collection names it."""
+    for i in (1, 2, 3):
+        assert shard(suite, i, mode="module-skip").returncode == 0
+    assert shards.check(recorded(suite), "success") == ["1 files or classes were skipped at collection: test_d.py "
+                                                        "(Skipped: no tool for this module)"]
 
 
 def test_the_command_line_check(suite):
@@ -302,7 +356,7 @@ def test_the_command_line_check(suite):
     p = subprocess.run(cmd, capture_output=True, text=True)
     assert p.returncode == 0, p.stdout + p.stderr
     assert sorted(json.loads(out.read_text())) == sorted(SUITE)
-    assert "| 2/3 | 0 | 2 | 4 | 4 |" in summary.read_text()
+    assert "| 2/3 | 0 | 2 | 4 | 4 | 4 |" in summary.read_text()
     (suite / "records" / "shard-2.json").unlink()
     p = subprocess.run(cmd, capture_output=True, text=True)
     assert p.returncode == 1 and "  FAIL no record from shard 2/3" in p.stdout, p.stdout
@@ -327,4 +381,4 @@ def test_seconds_that_are_not_seconds_are_a_usage_error(suite):
 
 def test_without_a_shard_the_plugin_keeps_the_whole_suite(suite):
     p = run_shard(suite)
-    assert p.returncode == 0 and "9 passed, 1 skipped, 1 xfailed" in p.stdout and "deselected" not in p.stdout, p.stdout
+    assert p.returncode == 0 and "11 passed" in p.stdout and "deselected" not in p.stdout, p.stdout

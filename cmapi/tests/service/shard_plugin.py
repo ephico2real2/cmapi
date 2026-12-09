@@ -1,8 +1,9 @@
 """pytest -p shard_plugin --shard I/N [--shard-record FILE] [--shard-durations FILE]: one CI shard of the service suite (#1074).
 
 The shard collects the whole suite, keeps the test files that shards.split() gives it and deselects the rest, so it runs its
-files in the order of a whole run. With --shard-record it writes what it collected, kept and ran, with each file's seconds,
-for `shards.py check`. Without --shard the plugin does nothing. shards.py explains the split and the check."""
+files in the order of a whole run. With --shard-record it writes what it collected, kept and ran, each test's outcome as
+pytest's summary counts it (a skip and its reason too), anything skipped at collection, and each file's seconds, for
+`shards.py check`. Without --shard the plugin does nothing. shards.py explains the split and the check."""
 from __future__ import annotations
 
 import json
@@ -33,16 +34,30 @@ def pytest_configure(config: pytest.Config) -> None:
         seconds = shards.load_durations(config.getoption("shard_durations"))
     except (OSError, ValueError) as e:
         raise pytest.UsageError(f"--shard {spec}: {e}") from None
-    config.pluginmanager.register(Shard(index, total, seconds, config.getoption("shard_record")), "service-shard")
+    config.pluginmanager.register(Shard(config, index, total, seconds, config.getoption("shard_record")), "service-shard")
+
+
+def reason(report: pytest.CollectReport | pytest.TestReport) -> str:
+    """Why a report did not pass: an xfail's reason, a skip's message, or the first line of a failure's exception."""
+    if hasattr(report, "wasxfail"):
+        return str(report.wasxfail)
+    if isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
+        return str(report.longrepr[2])
+    crash = getattr(report.longrepr, "reprcrash", None)
+    lines = (crash.message if crash is not None else report.longreprtext).strip().splitlines()
+    return lines[0][:300] if lines else ""
 
 
 class Shard:
-    def __init__(self, index: int, total: int, seconds: dict[str, float], record: str | None):
-        self.index, self.total, self.known, self.record = index, total, seconds, record
+    def __init__(self, config: pytest.Config, index: int, total: int, seconds: dict[str, float], record: str | None):
+        self.config, self.index, self.total, self.known, self.record = config, index, total, seconds, record
         self.started = time.monotonic()
         self.collected: list[str] = []
         self.selected: list[str] = []
         self.ran: list[str] = []
+        self.outcomes: dict[str, str] = {}
+        self.reasons: dict[str, str] = {}
+        self.collect_skipped: dict[str, str] = {}
         self.seconds: dict[str, float] = {}
         self.files = 0
         self.new: list[str] = []
@@ -78,6 +93,23 @@ class Shard:
         self.ran.append(item.nodeid)
         return result
 
+    # A file or class skipped while it is collected has no test to run: pytest counts it as skipped all the same.
+    def pytest_collectreport(self, report: pytest.CollectReport) -> None:
+        if report.skipped:
+            self.collect_skipped[report.nodeid] = reason(report)
+
+    # Each test's outcome in pytest's own words, the category its summary line counts ("passed", "skipped", "xfailed",
+    # "failed", "error", ...). A setup or teardown that passed has none; a subtest's "subtests passed" is the parent's pass.
+    # The first outcome that is not a pass stands, with its reason.
+    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+        category = self.config.hook.pytest_report_teststatus(report=report, config=self.config)[0]
+        if category in ("", "subtests passed"):
+            return
+        if self.outcomes.get(report.nodeid, "passed") == "passed":
+            self.outcomes[report.nodeid] = category
+            if category != "passed":
+                self.reasons[report.nodeid] = reason(report)
+
     def pytest_terminal_summary(self, terminalreporter) -> None:
         kept = len({shards.file_of(n) for n in self.selected})
         new = f"; files with no recorded seconds, weighed at the mean: {len(self.new)}" if self.new else ""
@@ -91,5 +123,6 @@ class Shard:
             "shard": self.name, "index": self.index, "total": self.total, "exitstatus": int(exitstatus),
             "wall": round(time.monotonic() - self.started, 1),
             "collected": self.collected, "selected": self.selected, "ran": self.ran,
+            "outcomes": self.outcomes, "reasons": self.reasons, "collect_skipped": self.collect_skipped,
             "seconds": {f: round(s, 3) for f, s in sorted(self.seconds.items())},
         }, indent=0) + "\n")

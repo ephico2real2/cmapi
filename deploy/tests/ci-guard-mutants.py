@@ -202,6 +202,13 @@ MUTANTS = [
     ("the required check reads another run's records", CI,
      "          pattern: service-shard-*\n", "          pattern: service-shard-*\n          run-id: 1\n          github-token: ${{ github.token }}\n",
      "service: the records are this run's"),
+    ("the required check has no verifier step", CI,
+     "      # Also when the download failed: the check then names each shard whose record is missing.\n"
+     "      - name: Every shard passed, and between them they ran and passed each test once\n        if: always()\n"
+     "        env:\n          RESULT: ${{ needs.service-shard.result }}\n"
+     '        run: python3 cmapi/tests/service/shards.py check "$RUNNER_TEMP/service-shards" --result "$RESULT" '
+     '--durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"\n', "",
+     "service: it fails unless the shards' result is success"),
     ("the required check passes whatever it finds", CI,
      '--summary "$GITHUB_STEP_SUMMARY"\n', '--summary "$GITHUB_STEP_SUMMARY" || true\n',
      "service: it fails unless the shards' result is success"),
