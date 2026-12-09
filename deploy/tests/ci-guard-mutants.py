@@ -187,6 +187,27 @@ MUTANTS = [
 ]
 
 
+# issuerpolicy's Go (#895): each job's setup-go, told apart by the step after it.
+GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
+GO_STEP = "      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0\n        with:\n          go-version: 1.25.0\n"
+for jid, after in (("reference-code", "      - name: The Kyverno CLI"), ("service", "      # The tests run on what the image ships")):
+    tail = "          cache-dependency-path: |\n            cmapi/tests/core/yamlread/go.sum\n            cmapi/tests/core/issuerpolicy/go.sum\n" + after
+    MUTANTS += [
+        (f"{jid}: setup-go by a moving tag", CI, GO_STEP + tail, GO_STEP.replace("b7ad1dad31e06c5925ef5d2fc7ad053ef454303e", "v7") + tail,
+         f"{jid}: issuerpolicy's Go"),
+        (f"{jid}: no setup-go", CI, "      # The exact Go of issuerpolicy/go.mod's go line, which ci-guard.py holds them to (#895).\n" + GO_STEP + tail, after,
+         f"{jid}: issuerpolicy's Go"),
+        (f"{jid}: a floating Go", CI, GO_STEP + tail, GO_STEP.replace("1.25.0", "'1.25'") + tail, f"{jid}: issuerpolicy's Go"),
+    ]
+MUTANTS += [
+    ("reference-code: the core tests may skip without Go", CI, '          CMAPI_REQUIRE_NODE: "1"\n          CMAPI_REQUIRE_GO: "1"\n',
+     '          CMAPI_REQUIRE_NODE: "1"\n', "reference-code: issuerpolicy's Go"),
+    ("issuerpolicy's go line floats", GO_MOD, "\ngo 1.25.0\n", "\ngo 1.25\n", "issuerpolicy Go: an exact go line"),
+    ("issuerpolicy's apiserver module unhashed", GO_MOD[:-3] + "sum", "k8s.io/apiserver v0.35.1 h1:potxdhhTL4i6AYAa2QCwtlhtB1eCdWQFvJV6fXgJzxs=\n", "",
+     "issuerpolicy go.sum"),
+]
+
+
 def mutate(text, old, new, name):
     if name == "the reference code's lock drifts from the image's":
         old = otel_entry()

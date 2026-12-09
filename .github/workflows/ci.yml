@@ -29,11 +29,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355).
+      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355), and
+      # tests/service/test_issuer_policy_cel_895.py builds tests/core/issuerpolicy/main.go: the API server's admission CEL (#895).
+      # The exact Go of issuerpolicy/go.mod's go line, which ci-guard.py holds them to (#895).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: cmapi/tests/core/yamlread/go.mod
-          cache-dependency-path: cmapi/tests/core/yamlread/go.sum
+          go-version: 1.25.0
+          cache-dependency-path: |
+            cmapi/tests/core/yamlread/go.sum
+            cmapi/tests/core/issuerpolicy/go.sum
       - name: The Kyverno CLI that the image pins
         # The version and SHA-256 come from cmapi/Containerfile, so the image and this job cannot drift apart. The rendered
         # policies (#212) are run through it by tests/core/test_policygen.py, which fails here rather than skip.
@@ -76,11 +80,15 @@ jobs:
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
           version: v3.19.0
-      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355).
+      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355), and
+      # tests/service/test_issuer_policy_cel_895.py builds tests/core/issuerpolicy/main.go: the API server's admission CEL (#895).
+      # The exact Go of issuerpolicy/go.mod's go line, which ci-guard.py holds them to (#895).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: cmapi/tests/core/yamlread/go.mod
-          cache-dependency-path: cmapi/tests/core/yamlread/go.sum
+          go-version: 1.25.0
+          cache-dependency-path: |
+            cmapi/tests/core/yamlread/go.sum
+            cmapi/tests/core/issuerpolicy/go.sum
       # The tests run on what the image ships (#655): its hashed lock, then the test tools (pytest, jsonschema and what they
       # need) from the reference code's hashed lock, which holds every package the two share at the image's version
       # (cmapi/lock.sh); then cmapi as the image installs it, with no dependencies, the lock's build backend and no index.
@@ -491,7 +499,7 @@ jobs:
           # the image's too and none floats (#912, #961).
           python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt
       - name: Shellcheck
-        run: shellcheck cmapi/audit.sh cmapi/lock.sh cmapi/locked-pip.sh deploy/render.sh deploy/render-test.sh deploy/secrets.sh deploy/secrets-test.sh deploy/kind-test.sh deploy/crc-image.sh deploy/crc-trust.sh deploy/crc-reader-import.sh deploy/crc-backup.sh deploy/crc-proof.sh deploy/crc-rollback.sh deploy/kind-import/*.sh examples/cmapi-sso/ldap/apply-test-identities.sh deploy/tests/*.sh helm/tests/kind-lib.sh deploy/tests/kind-test-stubs/* deploy/tests/secrets-stub/stub.sh cmapi/contract/gate.sh cmapi/contract/gate-test.sh cmapi/contract/lint.sh
+        run: shellcheck cmapi/audit.sh cmapi/lock.sh cmapi/locked-pip.sh deploy/render.sh deploy/render-test.sh deploy/secrets.sh deploy/secrets-test.sh deploy/kind-test.sh deploy/crc-image.sh deploy/crc-trust.sh deploy/crc-reader-import.sh deploy/crc-issuer-import.sh deploy/crc-backup.sh deploy/crc-proof.sh deploy/crc-rollback.sh deploy/kind-import/*.sh examples/cmapi-sso/ldap/apply-test-identities.sh deploy/tests/*.sh helm/tests/kind-lib.sh deploy/tests/kind-test-stubs/* deploy/tests/secrets-stub/stub.sh cmapi/contract/gate.sh cmapi/contract/gate-test.sh cmapi/contract/lint.sh
       - name: This job's own guards
         run: python deploy/tests/ci-guard.py .github/workflows/ci.yml
       - name: The tracked tree holds no node_modules and no link out of the repository (#1018)

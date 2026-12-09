@@ -21,8 +21,8 @@ from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (KIND_NOT_WRITTEN, ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable,
-                             application_name, check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan,
-                             set_aside_names, unwritten_set_aside, written_documents_match)
+                             application_name, check_plan, check_readable, confirmed_by_read, deliverer_signal, not_synced,
+                             read_plan, set_aside_names, unwritten_set_aside, written_documents_match)
 from cmapi.jobs.delivery import ADOPTION_STALE, SmokeRefused, adoption_stored, adoption_writes, make_smoke_namespace, smoke_birth
 
 
@@ -256,6 +256,8 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
         return
     try:
         if mode == "apply":
+            # Each stored file first, so that one the reader refuses (a plan stored before #1048) is a refusal that names it.
+            check_readable(files, previous)
             scope = _apply_scope(ctx, row, files, previous, _retry_asked(repo, row))
             if scope is None:
                 return _refuse(repo, jobs, row, job, "Git main's folder differs from the approved plan; nothing applied")
@@ -276,12 +278,17 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
                 if live is not None and not _managed(live):
                     # The plan-time check is hours old by now. Server-side apply with force would take it over.
                     return _refuse(repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied")
-            check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
+            # check_plan (#924), then every request of the apply built, none sent (#1048's review).
+            delivery_writes = writes
+            if is_smoke_name(row.namespace):
+                check_plan(row.namespace, writes, files, previous)
+                # The Namespace is created once by POST; build only its children's PATCHes before that write.
+                delivery_writes = {p: t for p, t in writes.items() if not p.endswith("/namespace.yaml")}
+            prepared = d.prepare(row.namespace, delivery_writes, files, previous)
             jobs.fence()
             if is_smoke_name(row.namespace):
-                writes = make_smoke_namespace(ctx, repo, d.client, row, writes)   # its first write, create-only (#765)
-            n = d.apply_folder(writes, row.namespace)
-            d.prune_objects(row.namespace, files, previous)
+                make_smoke_namespace(ctx, repo, d.client, row, writes)   # its first write, create-only (#765)
+            n, _ = d.deliver(prepared)
             repo.event(row, "applied", "cmapi-deliverer",
                        f"server-side applied {n} objects from Git {scope.revision[:8] if scope.revision else 'main'}"
                        f"{_left_note(scope.left)}")
