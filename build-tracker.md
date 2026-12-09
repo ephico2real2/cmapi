@@ -34,7 +34,7 @@ The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only),
 | #1066: the eight Perses dashboards, converted from one Grafana JSON source | Closes #1076; Part of #1075, #16, #28 | `e28b646d`, 14:40Z |
 | #1092: docs/01, 02 and 21 as built | Closes #1091; Part of #28 | `c3c5544c`, 16:42Z |
 | #1078: the service tests in six CI shards; the required service check fails when a test is lost (about 11 minutes a run, against a median of 47) | Closes #1074; Part of #28 | `8d69d851`, 17:24Z |
-| #1079: Argo CD Core 3.5.9 on kind, with the narrowed controller role, containment, a per-namespace ApplicationSet and a proof | Part of #64, #65, #28; closes #1087 | `87d390b6`, 18:07Z |
+| #1079: Argo CD Core 3.5.9 on kind, with the narrowed controller role, containment, a per-namespace ApplicationSet and a proof | Part of #64, #65, #28; #1087 closed by its commit `b3775fd7` | `87d390b6`, 18:07Z |
 
 **#64 was closed by mistake and is reopened.** The description of #1079 said it "does not close #64"; GitHub read that as a closing keyword. #64 is open again (`gh issue view 64`: OPEN, with the coordinator's comment of 18:08Z). Its criteria run on CRC, so #1079 proves Argo CD on kind only. #65 and #84 are open.
 
