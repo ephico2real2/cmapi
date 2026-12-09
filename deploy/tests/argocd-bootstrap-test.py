@@ -56,7 +56,7 @@ class Fake:
         self.stdin.append(stdin)
         out, rc = next((v for k, v in sorted(self.answers.items(), key=lambda kv: -len(kv[0])) if args[:len(k)] == k), ("", 0))
         if check and rc:
-            raise boot.Stop(f"{args}: rc {rc}")
+            raise boot.Stop(f"{' '.join(args[:4])}: {out.strip()[:400]}")            # Cluster.run's own message
         return subprocess.CompletedProcess(args, rc, "" if rc else out, out if rc else "")
 
     def json(self, *args: str):
@@ -156,6 +156,7 @@ def main() -> int:
         check("still deliver namespaces" in str(exc), "a rollback with an Application left stops")
     check(not any(c[0] in ("delete", "patch") for c in fake.calls), "and deletes nothing")
     rollback_ownership()
+    credential(tmp)
     print(f"{fails} failure(s)")
     return 1 if fails else 0
 
@@ -283,6 +284,71 @@ def rollback_ownership() -> None:
     deleted = [c[2] for c in fake.calls if c[:2] == ("delete", "--raw")]
     check(not stopped and deleted == ["/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm", "/api/v1/namespaces/cmapi-argocd"],
           f"this install's own objects: each deleted, the namespace last, and the rollback done ({deleted}; {stopped[:80]!r})")
+
+
+
+# ------------------------------------------------------------------------------------------- the repository credential (M1)
+def credential(tmp: Path) -> None:
+    """#1079's review, M1: repo-credential trusts GitHub only through the reviewed known-hosts file, word for word; a failed write
+    of the Secret shows the API server's reason and never kubectl's words; an update names the uid it checked. A throwaway key made
+    here, no account; GitHub's published keys are the reviewed file's, from a stub of api.github.com/meta."""
+    import contextlib
+    import io
+    key_file = tmp / "throwaway_ed25519"
+    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "argocd-bootstrap-test", "-f", str(key_file)], check=True)
+    name = "argocd-ssh-known-hosts-cm"
+    reviewed = next(d["data"]["ssh_known_hosts"] for d in boot.docs_of(boot.MANIFESTS / "bootstrap/20-argocd/argocd-core.yaml")
+                    if d["kind"] == "ConfigMap" and d["metadata"]["name"] == name)
+    # api.github.com/meta lists ssh_keys as "<type> <key>" (GitHub's REST API, "Get GitHub meta information")
+    github = [f"{parts[1]} {parts[2]}" for parts in (line.split() for line in reviewed.splitlines())
+              if len(parts) >= 3 and parts[0] == "github.com"]
+    boot.urllib.request.urlopen = lambda url, timeout=0: contextlib.nullcontext(io.BytesIO(json.dumps({"ssh_keys": github}).encode()))
+    known = lambda text: (json.dumps({"data": {"ssh_known_hosts": text}}), 0)                                  # noqa: E731
+    extra = "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIHJldmlld2VyLTItbm90LWdpdGh1YnMta2V5LWF0LWFsbA\n"
+
+    def run_main(fake: Fake) -> tuple[int, str]:
+        out = io.StringIO()
+        real = boot.Cluster
+        boot.Cluster = lambda a: fake
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                rc = boot.main(["--target", "crc", "repo-credential", "--key-file", str(key_file)])
+        finally:
+            boot.Cluster = real
+        return rc, out.getvalue()
+
+    def secret_writes(fake: Fake) -> list[tuple[str, ...]]:
+        return [c for c in fake.calls if c[0] in ("create", "apply", "replace", "patch")]
+
+    fake = Fake({("get", "configmap", name): known(reviewed + extra)})
+    fake.scope = "cred-extra"
+    rc, said = run_main(fake)
+    check(rc == 1 and not secret_writes(fake),
+          f"a known-hosts file with one more github.com key than the reviewed one: refused, no Secret written ({secret_writes(fake)})")
+
+    marker = "c2VjcmV0LWJ5dGVzLW9mLXRoZS1kZXBsb3kta2V5"
+    fake = Fake({("get", "configmap", name): known(reviewed),
+                 ("create",): (f'Error from server (Invalid): Secret "cmapi-cluster-configs-repo" is invalid: data: "{marker}"', 1)})
+    fake.scope = "cred-failed"
+    rc, said = run_main(fake)
+    check(rc == 1 and marker not in said and "Invalid" in said,
+          f"a failed create: the reason shown, not kubectl's words ({said.strip().splitlines()[-1][:160] if said.strip() else ''!r})")
+
+    live_uid = "66666666-6666-4666-8666-666666666666"
+    fake = Fake({("get", "configmap", name): known(reviewed),
+                 ("get", "secret", "cmapi-cluster-configs-repo"): (live_uid, 0),
+                 ("get", "Secret", "cmapi-cluster-configs-repo"): (json.dumps({"metadata": {"uid": live_uid}}), 0)})
+    fake.scope = "cred-update"
+    boot.Receipts(fake.scope).record(("", "Secret", "cmapi-argocd", "cmapi-cluster-configs-repo"), live_uid)
+    rc, said = run_main(fake)
+    sent = [json.loads(s) for c, s in zip(fake.calls, fake.stdin) if c[0] == "apply"]
+    check(rc == 0 and len(sent) == 1 and sent[0]["metadata"].get("uid") == live_uid,
+          f"an update of this tooling's Secret names the uid it checked ({[s['metadata'].get('uid') for s in sent]})")
+    secret_line = key_file.read_text().splitlines()[2][:24]         # a line of the key's own random body
+    check(secret_line not in said and all(secret_line not in " ".join(c) for c in fake.calls),
+          "and neither the output nor any argument holds the key")
+    for f in (key_file, key_file.with_suffix(".pub")):
+        f.unlink()
 
 
 if __name__ == "__main__":

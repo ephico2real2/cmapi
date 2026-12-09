@@ -59,8 +59,13 @@ cluster, made by the repository's owner, never the bot's key (which can write):
    `ssh-keygen -t ed25519 -N '' -C 'argocd-crc' -f ~/cmapi-argocd-key/id_ed25519` (in a folder made with `mkdir -m 700`).
 2. On GitHub, the repository's **Settings → Deploy keys → Add deploy key**: the `.pub` file, **Allow write access** left off.
 3. Load it: `deploy/argocd-bootstrap.py --target crc repo-credential --key-file ~/cmapi-argocd-key/id_ed25519`. It refuses a key with a
-   passphrase or of another type, a URL other than the ApplicationSet's, and a host whose published keys (`api.github.com/meta`) are
-   not all in `argocd-ssh-known-hosts-cm`. The key goes to the API server in the request body; it is never an argument or a line of output.
+   passphrase or of another type, a URL other than the ApplicationSet's, an `argocd-ssh-known-hosts-cm` that is not the reviewed
+   file's word for word (one more key, a wildcard or a hashed host line there would decide which server Argo CD trusts as GitHub),
+   and a reviewed file that lacks a key GitHub publishes (`api.github.com/meta`: a rotation, to review into the file first). The key
+   goes to the API server in the request body; it is never an argument or a line of output, and a failed write shows the API
+   server's reason (`Invalid`, `Conflict`, ...) but not kubectl's message, which can quote the request. Run again, it replaces the
+   key of the Secret it made, by that Secret's uid. Measured on kind with a throwaway key: created, replaced, and refused once the
+   live file held one more `github.com` line (`reviews/2026-12-09-issue-64-argocd-kind/review-r2/07-M1-credential-kind.log`).
 4. Delete the local copy.
 
 ## The instance's configuration

@@ -548,9 +548,13 @@ def repo_credential(c: Cluster, a: argparse.Namespace) -> None:
     argocd.argoproj.io/secret-type=repository ("Repository details are stored in secrets", Argo CD v3.5.9,
     operator-manual/declarative-setup.md, "Repositories"), holding a read-only deploy key. The key is read from a file the operator
     names and goes to the API server inside the request body on stdin: never an argument, an environment variable or a line of
-    output. Refused: a key with a passphrase (Argo CD has no way to give one), a key that is not ed25519, a repository URL other
-    than the ApplicationSet's, and a host whose published keys are not all in argocd-ssh-known-hosts-cm ("In order for Argo CD to
-    connect via SSH the public key(s) for each repository server must be pre-configured", the same page)."""
+    output, and a failed write shows only the API server's reason (Invalid, Conflict, ...), never kubectl's words, which can quote
+    the request. Refused: a key with a passphrase (Argo CD has no way to give one), a key that is not ed25519, a repository URL other
+    than the ApplicationSet's, for github.com an argocd-ssh-known-hosts-cm that is not the reviewed file's word for word (one more
+    key, a wildcard or a hashed host line would decide which server Argo CD trusts as GitHub: "In order for Argo CD to connect via
+    SSH the public key(s) for each repository server must be pre-configured", the same page) or a reviewed file that lacks a key
+    GitHub publishes (api.github.com/meta: a rotation to review into the file first), and a Secret of that name this tooling did
+    not create. An update names the uid it checked, so it cannot land on another Secret made at that name since."""
     c.guard()
     appset = next(d for d in docs_of(MANIFESTS / "bootstrap/crc/60-applicationset.yaml") if d["kind"] == "ApplicationSet")
     url = a.url or appset["spec"]["generators"][0]["git"]["repoURL"]
@@ -568,14 +572,21 @@ def repo_credential(c: Cluster, a: argparse.Namespace) -> None:
         raise Stop(f"{key_file} is a {public.stdout.split()[0]} key, not ed25519 (docs/19's rule for cmapi's keys)")
     fingerprint = subprocess.run(["ssh-keygen", "-lf", "-"], input=public.stdout, capture_output=True, text=True).stdout.split()[1]
     if host == "github.com":
+        name, core = "argocd-ssh-known-hosts-cm", MANIFESTS / "bootstrap/20-argocd/argocd-core.yaml"
+        reviewed = next(d["data"]["ssh_known_hosts"] for d in docs_of(core)
+                        if d["kind"] == "ConfigMap" and d["metadata"]["name"] == name)
+        installed = c.json("get", "configmap", name, "-n", NAMESPACE)["data"]["ssh_known_hosts"]
+        if installed != reviewed:
+            raise Stop(f"{name} in {NAMESPACE} is not the reviewed file's ({core.relative_to(HERE.parent)}): a key added, changed or "
+                       f"removed there decides which server Argo CD trusts as {host}. Install the file again, or review the change "
+                       "into it first; nothing done")
         with urllib.request.urlopen("https://api.github.com/meta", timeout=30) as r:          # TLS verified by default
             published = {line.split()[1] for line in json.load(r)["ssh_keys"]}
-        known = c.json("get", "configmap", "argocd-ssh-known-hosts-cm", "-n", NAMESPACE)["data"]["ssh_known_hosts"]
-        pinned = {parts[2] for parts in (line.split() for line in known.splitlines()) if len(parts) >= 3 and parts[0] == host}
+        pinned = {parts[2] for parts in (line.split() for line in reviewed.splitlines()) if len(parts) >= 3 and parts[0] == host}
         if published - pinned:
-            raise Stop(f"argocd-ssh-known-hosts-cm lacks {len(published - pinned)} of the keys GitHub publishes for {host} "
-                       "(api.github.com/meta): compare them with GitHub's published fingerprints before you add any")
-        say(f"{host}: the {len(published)} keys GitHub publishes are all in argocd-ssh-known-hosts-cm")
+            raise Stop(f"the reviewed {name} lacks {len(published - pinned)} of the keys GitHub publishes for {host} "
+                       "(api.github.com/meta): compare them with GitHub's published fingerprints, then review them into the file")
+        say(f"{host}: {name} is the reviewed file's, and holds the {len(published)} keys GitHub publishes")
     secret = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
               "metadata": {"name": REPO_SECRET, "namespace": NAMESPACE,
                            "labels": {"argocd.argoproj.io/secret-type": "repository", "app.kubernetes.io/part-of": "cmapi"}},
@@ -583,14 +594,23 @@ def repo_credential(c: Cluster, a: argparse.Namespace) -> None:
                        "sshPrivateKey": base64.b64encode(key_file.read_bytes()).decode()}}
     r = Receipts(c.scope)
     k = key(secret)
-    obj = live(c, secret)
-    if obj is None:
-        created = c.run("create", "-f", "-", "-o", "jsonpath={.metadata.uid}", stdin=json.dumps(secret))
-        r.record(k, created.stdout.strip())
+
+    def write(*args: str) -> str:
+        """kubectl with the Secret on stdin. On a failure its words are not shown: they can quote what was sent."""
+        out = c.run(*args, "-f", "-", stdin=json.dumps(secret), check=False)
+        if out.returncode != 0:
+            reason = re.search(r"Error from server \((\w+)\)", out.stderr)
+            raise Stop(f"{args[0]} of Secret {REPO_SECRET} failed ({reason.group(1) if reason else f'kubectl exit {out.returncode}'}); "
+                       "kubectl's message is not shown, since it can quote the request")
+        return out.stdout.strip()
+    # The uid alone, never the Secret's data: what is there is read without its key.
+    uid = c.run("get", "secret", REPO_SECRET, "-n", NAMESPACE, "--ignore-not-found", "-o", "jsonpath={.metadata.uid}").stdout.strip()
+    if not uid:
+        r.record(k, write("create", "-o", "jsonpath={.metadata.uid}"))
         say(f"created Secret {REPO_SECRET} in {NAMESPACE} for {url}, deploy key {fingerprint}")
-    elif obj["metadata"]["uid"] == r.uid(k):
-        c.run("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "--force-conflicts", "-f", "-", "-o", "name",
-              stdin=json.dumps(secret))
+    elif uid == r.uid(k):
+        secret["metadata"]["uid"] = uid                # "metadata.uid: ... field is immutable" if another Secret is there now
+        write("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "--force-conflicts", "-o", "name")
         say(f"replaced the key of Secret {REPO_SECRET} for {url}: deploy key {fingerprint}")
     else:
         raise Stop(f"Secret {REPO_SECRET} in {NAMESPACE} is there and this tooling did not create it: nothing done")
