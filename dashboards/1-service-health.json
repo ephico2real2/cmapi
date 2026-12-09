@@ -92,7 +92,7 @@
       "type": "timeseries",
       "id": 3,
       "title": "Server errors (share of requests)",
-      "description": "5xx answers divided by all answers. CmapiHighErrorRate fires above 2% for 10 minutes (cmapi_http_requests_total).",
+      "description": "5xx answers divided by all answers: 0 while every answer succeeds, and nothing while there are none. CmapiHighErrorRate fires above 2% for 10 minutes (cmapi_http_requests_total).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -130,7 +130,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "sum(rate(cmapi_http_requests_total{namespace=\"cmapi\", status=~\"5..\"}[5m])) / sum(rate(cmapi_http_requests_total{namespace=\"cmapi\"}[5m]))",
+          "expr": "(sum(rate(cmapi_http_requests_total{namespace=\"cmapi\", status=~\"5..\"}[5m])) or vector(0)) / (sum(rate(cmapi_http_requests_total{namespace=\"cmapi\"}[5m])) > 0)",
           "legendFormat": "5xx share"
         }
       ],

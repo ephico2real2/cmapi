@@ -11,8 +11,11 @@ from __future__ import annotations
 import copy
 import importlib
 import json
+import os
 import pkgutil
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import jsonschema
@@ -225,6 +228,41 @@ def test_the_metric_check_can_fail(expr, why, exported):
     with pytest.raises(AssertionError, match=why):
         unknown = set(metrics_of(expr)) - exported - set(PLATFORM)
         assert not unknown, f"nothing exports {unknown}"
+
+
+def promtool() -> str:
+    """promtool from PATH. Skipped without it; CMAPI_REQUIRE_PROMTOOL=1 (the service job, which installs the release by its
+    SHA-256) fails instead."""
+    found = shutil.which("promtool")
+    if found is None:
+        if os.environ.get("CMAPI_REQUIRE_PROMTOOL") == "1":
+            pytest.fail("CMAPI_REQUIRE_PROMTOOL=1 and no promtool on PATH")
+        pytest.skip("no promtool on PATH")
+    return found
+
+
+def test_the_error_share_is_0_under_healthy_traffic_and_absent_with_none(tmp_path):
+    """A 5xx label set exists only once a process has answered one (prometheus_client creates a labelled child on its first
+    inc), so a numerator with no 0 drew nothing for a healthy instance. The shipped query, evaluated by promtool: 0 under
+    traffic with no error, nothing with no traffic (0/0 is not a share) or no series, and the share with errors."""
+    board = next(d for d in dashboards() if d["metadata"]["name"] == "cmapi-service-health")
+    panel = next(p for p in board["spec"]["config"]["panels"].values()
+                 if p["spec"]["display"]["name"] == "Server errors (share of requests)")
+    (expr,) = queries(panel)
+    ok, err = ('cmapi_http_requests_total{namespace="cmapi", method="GET", route="/x", status="%s"}' % s for s in ("200", "503"))
+    cases = [
+        ("traffic, no 5xx yet", [(ok, "0+10x10")], [{"labels": "{}", "value": 0}]),
+        ("no traffic since a 5xx", [(ok, "10+0x10"), (err, "1+0x10")], []),
+        ("no series", [('up{namespace="cmapi"}', "1x10")], []),
+        ("1 in 10 a 5xx", [(ok, "0+9x10"), (err, "0+1x10")], [{"labels": "{}", "value": 0.1}]),
+    ]
+    path = tmp_path / "error-share.yaml"
+    path.write_text(yaml.safe_dump({"rule_files": [], "tests": [
+        {"name": name, "interval": "1m", "input_series": [{"series": s, "values": v} for s, v in series],
+         "promql_expr_test": [{"expr": expr, "eval_time": "10m", "exp_samples": expected}]}
+        for name, series, expected in cases]}))
+    done = subprocess.run([promtool(), "test", "rules", str(path)], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, f"{expr}\n{done.stdout}{done.stderr}"
 
 
 def test_the_metric_check_reads_what_the_code_exports(exported):

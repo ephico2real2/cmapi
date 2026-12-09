@@ -99,6 +99,14 @@ jobs:
           echo "eac87307d31d08c36800c58a409c247f1c5db37fbb72e2544402f22a87cbca3c  $RUNNER_TEMP/oasdiff.tar.gz" | sha256sum -c -
           tar xzf "$RUNNER_TEMP/oasdiff.tar.gz" -C "$RUNNER_TEMP" oasdiff && sudo mv "$RUNNER_TEMP/oasdiff" /usr/local/bin/
           oasdiff --version
+      # tests/service/test_dashboards.py evaluates a dashboard's query with promtool (#16), and fails here rather than skip.
+      # The release's own SHA-256 (sha256sums.txt of v3.16.0, the same as GitHub's digest of the asset).
+      - name: promtool v3.16.0
+        run: |
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/prometheus.tar.gz" https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  $RUNNER_TEMP/prometheus.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 prometheus-3.16.0.linux-amd64/promtool && sudo mv "$RUNNER_TEMP/promtool" /usr/local/bin/
+          promtool --version
       # The Git layer's SSH tests (#286) run a throwaway sshd as the runner's user; /run/sshd is its privilege separation folder.
       - name: sshd for the SSH tests
         run: |
@@ -121,6 +129,7 @@ jobs:
           CMAPI_TEST_REQUIRE_SSHD: "1"
           CMAPI_REQUIRE_GO: "1"
           CMAPI_REQUIRE_OASDIFF: "1"
+          CMAPI_REQUIRE_PROMTOOL: "1"
           CMAPI_REQUIRE_SDK: "1"
           CMAPI_SDK_PYTHON: ${{ runner.temp }}/sdk-generator/bin/python
         run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning
