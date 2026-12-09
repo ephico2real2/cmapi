@@ -15,6 +15,7 @@ from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.git.base import NotUtf8
 from cmapi.core.git.workspace import BranchRefused, request_branch
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import GIT_ORPHANS
 from cmapi.core.render.manifests import folder
 from cmapi.jobs.delivery import adoption_staleness, branch_request, end_adoption, request_context
@@ -34,6 +35,10 @@ def push_branch(ctx: AppContext, s: Session, job: JobRow) -> None:
             # one that became a submodule, is a changed folder too, or the merge would leave it in Git (#616).
             moved = row.action == "delete" and \
                 ctx.git.list_folder(folder(row.cluster_id, row.namespace), main)[0] != dict.fromkeys(row.plan["files"], "blob")
+            # A smoke create's folder holds nothing but what it writes (#765, D8): any path there since its plan, a manifest
+            # or not, at any depth, is a moved folder.
+            moved = moved or (row.action == "create" and is_smoke_name(row.namespace)
+                              and bool(ctx.git.list_folder(folder(row.cluster_id, row.namespace), main)[0]))
             if current != row.plan["prev"] or moved:
                 changed = f"folder changed in Git since the plan (at {main[:8]})"
         except NotUtf8 as exc:

@@ -1,0 +1,5 @@
+# before (8e7ed874's proof)
+  FAIL a deletion stamped later than this machine's clock: the approval is not earlier than it (2026-12-09T11:30:21Z)
+  ok   and approves nothing (0 approval(s))
+  FAIL every namespace held: each approved by the uid listed, as approve-delete does ([None, None, None])
+2 failure(s)

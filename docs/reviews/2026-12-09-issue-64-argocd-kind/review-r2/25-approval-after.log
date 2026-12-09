@@ -1,0 +1,5 @@
+# after
+  ok   a deletion stamped later than this machine's clock: the approval is not earlier than it (2099-01-01T00:00:00Z)
+  ok   and approves nothing (0 approval(s))
+  ok   every namespace held: each approved by the uid listed, as approve-delete does (['uid-abc-scale01-rnd', 'uid-abc-scale02-rnd', 'uid-abc-scale03-rnd'])
+0 failure(s)

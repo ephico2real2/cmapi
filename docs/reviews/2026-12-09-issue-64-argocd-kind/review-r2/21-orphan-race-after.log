@@ -1,0 +1,4 @@
+# after
+  ok   a finalizer put back after the patch: the delete fails and the Application stays (deleted with None; 'Application.argoproj.io/cluster-configs-crc-abc-rnd in cmapi-argocd wa')
+  ok   an Application already being deleted: its finalizers removed, and no delete sent after (0)
+0 failure(s)

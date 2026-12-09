@@ -2,7 +2,7 @@
 
 Nov 3, 2026 · @Ola
 
-**Rendered page:** [https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq](https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+**Rendered page:** built from this file and its figures by diagram-kit's `doc-page`, light only, and published privately. This file stays the source.
 
 ## Summary
 
@@ -52,12 +52,14 @@ Each cmapi instance runs on its zone's hub cluster as three workloads: the API, 
 
 ![cmapi system architecture · hub, Git, managed clusters](diagrams/architecture.png)
 
+*cmapi system architecture: hub, Git, managed clusters.*
+
 The only path from cmapi to a cluster's desired state is a merged PR that the cluster's own Argo CD pulls. Every arrow into a managed cluster is a read.
 
 | Component | Where | Role | Talks to |
 | --- | --- | --- | --- |
 | cmapi-api | Hub, namespace cmapi | Gateway for every caller. Verifies the token, authorizes, plans, applies approval rules, records approvals, places namespaces, serves reads | Keycloak (JWKS, and the read-only admin API for directory lookups), Git host, PostgreSQL (cmapi schema), cmapi-capacity, each cluster's API (read) |
-| cmapi-worker | Hub, namespace cmapi | Jobs from the jobs table: open\_pr, sync\_pr\_state, watch\_sync, notify, expire\_check, built-in operation steps | Git host, Argo CD Applications on each cluster (read), PostgreSQL |
+| cmapi-worker | Hub, namespace cmapi | Jobs from the jobs table: push\_branch, open\_pr, open\_revert, pr\_checks, apply, token\_renew, merge, merge\_recheck, watch\_sync, prune, git\_cleanup, git\_reconcile, approval\_timeout, channel\_notify, rejections\_prune, usage\_sweep, expire\_check, capacity\_snapshot, webhook\_prune, kpi\_export, capacity\_weekly, placement\_backtest, operation\_step (one step of an operation on the built-in engine, #26; its state is in the operation\_steps table) | Git host, Argo CD Applications on each cluster (read), PostgreSQL |
 | cmapi-capacity | Hub, namespace cmapi, ClusterIP only | All Thanos work: snapshots, live namespace usage, daily sweep, retention | Each cluster's Thanos Querier and API (read), PostgreSQL (capacity schema) |
 | PostgreSQL | Hub | Two schemas: cmapi (requests, approvals, reservations, jobs, audit) and capacity (snapshots, verdicts, recommendations) | — |
 | Keycloak | Hub, namespace cmapi-sso | Realm ephico2real; LDAP federation, read-only | LDAP or AD |
@@ -78,6 +80,8 @@ cmapi runs as several independent instances, one per network zone, because each 
 | prod | prod | cmapi.ephico2real.com | portal.ephico2real.com |
 
 ![deployment instances · three zones, nothing shared at runtime but Keycloak](diagrams/deployment-instances.png)
+
+*deployment instances: three zones, nothing shared at runtime but Keycloak.*
 
 To create something in rnd or dev, a team calls the nonprod API or portal; for qa or uat, staging; for prod, prod. Calling the wrong one returns 422 environment-not-served with the URL of the instance that serves that environment.
 
@@ -122,6 +126,8 @@ instance:
 cmapi is modular at four levels, and every level is chosen by configuration, not code: an offering is a plugin, an integration is an adapter behind a core interface, a heavy concern is a separately deployable service, and a network zone is an instance. Everything else is one shared core that every plugin, service, engine and instance reuses. A review of the whole design against this found seven gaps; they are closed below.
 
 ![modular layers · clients, plugins, shared core, adapters, per-instance config](diagrams/modular-layers.png)
+
+*modular layers: clients, plugins, shared core, adapters, per-instance config.*
 
 Each layer only calls the one below it through a published interface: clients through the API, plugins through core, core through an extension point.
 
@@ -208,9 +214,7 @@ With no core or portal change, it then has routes in the spec, Swagger and ReDoc
 
 Every write runs the same pipeline, whatever the plugin. **Approval happens in cmapi, before anything reaches Git.** The API answers 202 with a ChangeRequest in pending\_approval, or already approved when an auto-approval policy matches. Only an approved request is rendered into a pull request, which the cmapi bot merges once cmapi's checks pass: after the apply, in apply mode, so that `main` records only what succeeded. The caller follows the request, not the PR.
 
-<!-- markdownlint-disable MD033 -->
-<img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/states.light.png">
-<!-- markdownlint-enable MD033 -->
+![From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted.](diagrams/git-delivery/states.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
 
@@ -262,9 +266,7 @@ The figure is steps 8 and 9 as they are since #286. The nine steps:
 | superseded | The namespace's files changed in Git after the plan | End; the caller re-plans | Released | Released |
 | reverted | :revert on a sync\_failed request; the revert is a new request through the same approval rules | End | Released, so the revert request can take it | Released |
 
-<!-- markdownlint-disable MD033 -->
-<img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
-<!-- markdownlint-enable MD033 -->
+![In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752).](diagrams/gitops-delivery/gitops-read.light.png)
 
 *Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
@@ -354,14 +356,14 @@ Keycloak is the only identity provider cmapi trusts. Roles in the token decide w
 | cmapi | None (resource server, audience); one per instance: cmapi-nonprod, cmapi-staging, cmapi-prod | Owns the six client roles |
 | cmapi-portal | Authorization Code + PKCE | Namespace portal |
 | cmapi-docs | Authorization Code + PKCE | Swagger UI |
-| cmapi-cli | Device Authorization Grant + offline\_access | cmapi login |
+| cmapi-cli | Device Authorization Grant + offline\_access | cmapi login (not built, #892; `cmapi-sdk/README.md`) |
 | svc-{team}-{purpose} | Client Credentials | One per pipeline or automation |
 
 **Roles.** cmapi-viewer, cmapi-onboarding, cmapi-requester, cmapi-approver, cmapi-operator, cmapi-admin and cmapi-auditor, plus cmapi-approval-relay for channel integrations such as ServiceNow (approvals:relay only; the named person must be eligible), and cmapi-automation, the bot role, for the service accounts of automation clients only. core/authz.py maps each to permissions such as namespaces:create (ask for a new namespace), namespaces:write (change or delete one), capacity:read or operations:run (operator and admin). A caller may do what the union of its roles grants: a lesser role held beside a greater one takes nothing away. Approver does not include requester, and self-approval is excluded by the caller's sub unless the environment allows it (rnd, dev).
 
 **Onboarding and automation accounts.** cmapi-onboarding is viewer plus namespaces:create and requests:cancel: it creates namespaces and follows their requests, and cannot change or delete one. cmapi-requester is onboarding plus namespaces:write, quotas:write, serviceaccounts:write and grants:write. Onboarding is assigned to people, directly or through the group /cmapi/app-cmapi-rbac-onboarding, and is an ordinary role: it makes no one an automation account. cmapi-automation, the bot role, carries the same permissions and is assigned only to the service account of an automation client such as cmapi-automation, which an AI agent or a script signs in as with the client credentials grant. No client takes the resource owner password grant (RFC 9700, section 2.4). Accounts holding a role in identity.automationRoles (default \[cmapi-automation\], the bot role) need no employee ID, may send onBehalfOf, and decide no request. Every request records whether it was automated, and approval rules get the facts automated and requesterClient, so agent requests can be routed differently; otherwise they follow the same rules, auto-approval included. Anyone holding namespaces:write may change or delete any managed namespace: approval rules still apply, and a delete still needs its approvals and an operator's prune confirmation.
 
-**Namespace names.** Any caller with namespaces:create picks the name, so the name itself is checked (core/naming.py): a DNS-1123 label of 2 to 63 characters (422 invalid-namespace-name); not reserved, either built in (default, openshift, openshift-\*, kube-\*, cmapi-system, cmapi-imports) or in the instance's namespaces.reservedPatterns in instance.yaml, such as ocp-\* and kubernetes-\* (422 reserved-namespace); and at create, not a namespace that already exists on the cluster without cmapi.net/managed (409 namespace-exists-unmanaged; adoption is the way in). cmapi.net/team stays required as ownership and cost metadata; any valid value is accepted and it is not checked against the caller.
+**Namespace names.** Any caller with namespaces:create picks the name, so the name itself is checked (core/naming.py): a DNS-1123 label of 2 to 63 characters (422 invalid-namespace-name); not reserved, either built in (default, openshift, openshift-\*, kube-\*, cmapi-system, cmapi-imports) or in the instance's namespaces.reservedPatterns in instance.yaml, such as ocp-\* and kubernetes-\* (422 reserved-namespace); and at create, not a namespace that already exists on the cluster without cmapi.net/managed (409 namespace-exists-unmanaged; adoption is the way in). A smoke name, `cmapi-smoke-*` or `*-cmapi-smoke-*`, is taken by cluster-onboard's smoke test alone (422 reserved-namespace for any other request, #765). cmapi.net/team stays required as ownership and cost metadata; any valid value is accepted and it is not checked against the caller.
 
 **Role policy.** config/authz-roles.yaml maps each Keycloak client role on the instance's client (cmapi-nonprod, cmapi-staging, cmapi-prod) to permissions. Keycloak decides who holds a role: a person directly or through a group the role is assigned to, or a service-account client such as cmapi-automation. An entry may replace a role's permissions (permissions), add another role's (inherits) or limit the role to some of the instance's environments (environments), for example cmapi-bot-rnd: inherits cmapi-requester, environments \[rnd\]. Built-in roles not listed keep their built-in permissions in every environment the instance serves. A missing permission is 403 forbidden; a role limited to other environments is 403 environment-forbidden. Retired: scope bindings and config/authz-scopes.yaml (cluster, namespace-pattern and team per caller), cluster-scope-forbidden, team\_not\_bound and mustMatchBinding.
 
@@ -433,6 +435,8 @@ Cluster capacity is measured ahead of time and stored; namespace usage is read l
 
 ![capacity data flow · three reads of Thanos, one per question](diagrams/capacity-data-flow.png)
 
+*capacity data flow: three reads of Thanos, one per question.*
+
 Placement also reads committed quota from the API watch cache and active reservations from the cmapi schema, both current to the second. The 30-minute label is the default interval; 60 minutes is the other common setting.
 
 | Question | Data | Read when | Stored? |
@@ -499,7 +503,7 @@ All Thanos work runs in cmapi-capacity, a long-lived internal microservice with 
 | GET /api/v1/clusters/{clusterId}/namespaces/{ns}/analysis | Latest verdicts and recommendation |
 | GET /api/v1/clusters/{clusterId}/analysis/namespaces | Namespaces by verdict, within the caller's patterns |
 | POST /api/v1/clusters/{clusterId}/capacity/snapshots:run and /analysis/sweeps:run | Run now (operations:run) |
-| GET /api/v1/capacity and /api/v1/analysis/summary | Fleet aggregates over the caller's clusters |
+| GET /api/v1/capacity and /api/v1/analysis/summary | Fleet aggregates over the caller's clusters. `GET /api/v1/capacity` is built; `/api/v1/analysis/summary` is not (`docs/08-code-status.md`, section 4; it is not in `cmapi/contract/openapi.json`) |
 
 Placement, the capacity check inside every plan, and applying or dismissing recommendations stay in the API, because they write requests or reservations.
 
@@ -609,6 +613,10 @@ Every instance measures itself the same way: each component exposes /metrics, Se
 
 ![observability flow · per instance](diagrams/observability-flow.png)
 
+*observability flow: per instance.*
+
+**As built (2026-12-09).** The API and the worker each ship a ServiceMonitor (`helm/cmapi-api/templates/api.yaml:224`, `helm/cmapi-worker/templates/worker.yaml:229`) and the chart ships the PrometheusRule. Built (#16, `docs/17-kpis.md`, "The dashboards"): the eight dashboards are PersesDashboards (`perses.dev/v1alpha2`) with the PersesDatasource `cmapi-thanos`, converted from the Grafana JSON in `dashboards/` by `dashboards/convert.py` (`dashboards/convert.py:1-9`). They are in the plain YAML (`deploy/manifests/environments/crc/55-perses-datasource.yaml:14`, `56-perses-dashboards.yaml`) and in the chart cmapi-instance (`helm/cmapi-instance/templates/dashboards.yaml:1`), where `dashboards.provider` defaults to `perses` (`helm/cmapi-instance/values.yaml:32`; `helm/values/kind.yaml:451` sets `none`, `helm/values/crc.yaml:523` sets `perses`). Not built: 25 designed figures have no metric (#1061), and each dashboard shows them as a "Not built yet" panel (`docs/17-kpis.md:173`, `:177`); `grafana` and `both` (#1063). Not deployed on CRC yet. The panel table is `docs/17-kpis.md`, "The dashboards". Not built: cmapi-capacity as a service of its own, so it has no ServiceMonitor. These metrics of the lists below are not in the code: `cmapi_adoptions_total`, `cmapi_analysis_runs_total`, `cmapi_analysis_slack_cores`, `cmapi_approval_timeout_seconds`, `cmapi_capacity_snapshot_age_seconds`, `cmapi_capacity_snapshot_runs_total`, `cmapi_capacity_target_ratio`, `cmapi_cluster_commitment_ratio`, `cmapi_component_replicas`, `cmapi_db_backup_last_success_timestamp_seconds`, `cmapi_db_backup_size_bytes`, `cmapi_db_connections`, `cmapi_db_connections_max`, `cmapi_db_oldest_transaction_seconds`, `cmapi_db_pool_connections`, `cmapi_db_pool_size`, `cmapi_db_size_bytes`, `cmapi_db_wal_bytes`, `cmapi_event_loop_lag_seconds`, `cmapi_leader`, `cmapi_outbox_pending`, `cmapi_policy_bundle_info`, `cmapi_policy_results`, `cmapi_recommendations`, `cmapi_reservations_active` and `cmapi_thanos_query_duration_seconds`. The self-reported system metrics that exist are `cmapi_process_memory_bytes`, `cmapi_process_memory_limit_bytes`, `cmapi_process_cpu_usage_seconds`, `cmapi_process_cpu_limit_cores`, `cmapi_process_cpu_periods`, `cmapi_process_cpu_throttled_periods` and `cmapi_process_cpu_throttled_seconds` (`core/observability.py`, `core/component_samples.py`).
+
 **Metrics.** Prefix cmapi\_. Labels stay low-cardinality: cluster\_id, environment, plugin, kind, action, status, reason. Never namespace, user or request ID; per-namespace figures are served by the API. cmapi\_build\_info{instance, version} on every component says which instance and release a series came from.
 
 | Component | Key metrics |
@@ -666,7 +674,7 @@ Keycloak's own metrics reach the same Prometheus through a ServiceMonitor in cma
 
 Two figures come from the platform rather than from cmapi, and are read by the rules and dashboards through the hub's Thanos Querier: container restarts and OOM kills (kube-state-metrics) and the database volume's fill (kubelet\_volume\_stats). prometheus\_client's own process\_\* and python\_gc\_\* series stay on as a cross-check.
 
-**Alerts (PrometheusRule, shipped in the chart).**
+**Alerts (PrometheusRule).** The chart ships 16 (`helm/cmapi-instance/files/prometheus-rules.yaml`): CmapiHighErrorRate, CmapiIdpUnavailable, CmapiGitUnavailable, CmapiClusterTokenExpiring, CmapiWorkerNotLooping, CmapiClusterUnreachable, CmapiMergeFailed, CmapiAppliedNotMerged, CmapiGitForeignBranch, CmapiSyncStuck, CmapiPruneStuck, CmapiWorkerBacklog, CmapiAutoApprovalPaused, CmapiMemoryNearLimit, CmapiCpuThrottled and CmapiPodRestarting. Of the table's rows, CmapiApprovalBacklog, CmapiCapacityServiceDown, CmapiCapacitySnapshotStale, CmapiCapacityTargetBreached, CmapiDbBackupStale, CmapiDbConnectionsHigh, CmapiDbLongTransaction, CmapiDbVolumeFilling, CmapiDriftDetected, CmapiEventLoopBlocked, CmapiPolicyBundleDrift and CmapiPruneAwaiting are designed, not built. CmapiWorkerNotLooping, CmapiMergeFailed, CmapiAppliedNotMerged, CmapiGitForeignBranch and CmapiPruneStuck are built and not in the table.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
@@ -724,13 +732,15 @@ Which format ships is a chart value, so dashboards are pluggable like everything
 
 **Cross-instance view.** Each zone's Prometheus sees only its own instance, and instances never call each other. A fleet-wide KPI view would come from each instance's monthly KPI export, the same open question as the cross-instance report.
 
-**Logs and traces.** structlog JSON to stdout with request\_id, cluster\_id, plugin, caller and trace\_id; tokens and secret-bearing manifests are never logged. OpenTelemetry instruments FastAPI, httpx and SQLAlchemy and exports OTLP when a collector exists; it is off by default.
+**Logs and traces.** structlog JSON to stdout with request\_id, cluster\_id, plugin, caller and trace\_id; tokens and secret-bearing manifests are never logged. OpenTelemetry instruments FastAPI, httpx and SQLAlchemy and exports OTLP when a collector exists; it is off by default. Not built: OpenTelemetry (no code uses it, `docs/08-code-status.md`, section 4) and the `trace_id` log field; the log fields are request\_id, caller, cluster\_id and plugin (`cmapi/src/cmapi/core/observability.py:3`).
 
 ## API documentation: Swagger UI and ReDoc
 
 Every instance documents itself. The OpenAPI document is generated from the running code, so Swagger UI and ReDoc can never drift from what the API accepts. A documentation layer in core refuses to start a route that is not fully described, and CI refuses a spec that breaks v1.
 
 ![self-documentation layer · code to spec to docs and checks](diagrams/self-documentation-layer.png)
+
+*self-documentation layer: code to spec to docs and checks.*
 
 | Path (per instance) | What it is | Auth |
 | --- | --- | --- |
@@ -840,7 +850,7 @@ One PostgreSQL, two schemas, each owned by one service: cmapi (API and worker) o
 | cmapi | change\_requests | One row per write: plugin, plan, idempotency key, base Git commit, status, Keycloak sub | API, worker |
 | cmapi | request\_events | Every state change of a request | API, worker |
 | cmapi | approvals | Required rule and each approval, including auto:\<policy> | API, worker |
-| cmapi | jobs | Work queue (open\_pr, sync\_pr\_state, watch\_sync, notify, expire\_check, operation\_step) | API, worker |
+| cmapi | jobs | Work queue (push\_branch, open\_pr, open\_revert, pr\_checks, apply, token\_renew, merge, merge\_recheck, watch\_sync, prune, git\_cleanup, git\_reconcile, approval\_timeout, channel\_notify, rejections\_prune, usage\_sweep, expire\_check, capacity\_snapshot, webhook\_prune, kpi\_export, capacity\_weekly, placement\_backtest, operation\_step) | API, worker |
 | cmapi | capacity\_reservations | Placement holds per cluster and zone, with release reason | API |
 | cmapi | operations, operation\_steps | Operation runs and step state for the built-in engine | API, worker |
 | capacity | capacity\_snapshots | Cluster, zone and role rows every snapshot interval; 13 months in monthly partitions | cmapi-capacity |
@@ -868,6 +878,8 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 4. **Service account access.** serviceaccounts, sa-grants and scc-grants with allowlists; sa-tokens. *Exit:* a team SA with a namespace edit grant and the anyuid SCC created through the API, audited end to end.
 5. **Lifecycle and launch.** Adoption; optional expiration (never in prod) with extend, set, make permanent, notices, grace and expired-namespace deletes, and the Expiration tab; deletes with extra approvals, Prune=confirm and operator confirmation; the Policies tab from Kyverno policy reports; daily usage sweep and verdicts with a 30-day shadow period, and the Namespace efficiency dashboard; reports, notifier, operations engine (built-in by default) with cluster-onboard and rebuild-verify; portal integration, generated CLI, runbooks, alerts, database backups with a tested restore; the staging and prod instances stood up from the same chart. *Exit:* every KPI in the KPI table reported from its dashboard and the monthly export for one month; v1 contract frozen.
 6. **After launch, first quarter.** Recommendations and the rightsizing loop for opted-in rnd and qa namespaces; weekly rebalance report; placement and recommendation backtests. *Exit:* first rightsizing PRs merged, and the placement backtest shows zero overcommit breaches over 30 days.
+
+**As built (2026-12-09).** `docs/08-code-status.md`, section 4, and `build-tracker.md` say what is built, phase by phase. From these phases, not built: cmapi-capacity as a service of its own with its remote mode and gateway (phase 3; the capacity plugin runs the embedded mode), `GET /api/v1/analysis/summary` (phase 3), and the 25 dashboard figures that have no metric (phase 5, #1061; the eight dashboards are built). Built in phase 4: serviceaccounts, grants, SCC grants and sa-tokens (stories #23 and #24).
 
 **Backlog.** Change sets and promote (promote now crosses instances, so it becomes an export from one instance submitted to the next), temporary quota bursts, capacity forecasting, showback, ownership attestation, outbound events, tamper-evident audit. SA token guardrails stay deferred.
 

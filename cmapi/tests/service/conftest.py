@@ -13,11 +13,15 @@ import re
 import sys
 import threading
 import time
-from contextlib import contextmanager
+import uuid
+from contextlib import closing, contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any, Iterator, Mapping
+from unittest.mock import Mock
 
+import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -349,7 +353,43 @@ class FakeGit(HostGitProvider):
         self._sha(branch)
 
 
-class FakeKube(KubeClient):
+class FakeWrites:
+    """A fake deliverer's prepared writes. The client builds each write before the first is sent (KubeClient.prepare_apply,
+    #1048's review); a fake has nothing to build, so its prepared write is its own `apply` or `delete`, called when
+    ApplyDelivery sends it."""
+
+    def prepare_apply(self, doc):
+        return partial(self.apply, doc)
+
+    def prepare_delete(self, kind, namespace, name):
+        return partial(self.delete, kind, namespace, name)
+
+
+def deliverer_mock() -> Mock:
+    """A Mock deliverer whose prepared writes call its `apply` and `delete` when they are sent, so that a test reads what was
+    written from those, as before ApplyDelivery built every request first (KubeClient.prepare_apply, #1048's review)."""
+    client = Mock()
+    client.prepare_apply.side_effect = lambda doc: partial(client.apply, doc)
+    client.prepare_delete.side_effect = lambda kind, namespace, name: partial(client.delete, kind, namespace, name)
+    return client
+
+
+def sent_paths(monkeypatch, write) -> list[str]:
+    """The raw path of each request that `write(client)` sends with a real KubeClient, over a transport that answers 200: what
+    the API server receives, as httpx encodes it, the query left out."""
+    paths: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.raw_path.decode().split("?")[0])
+        return httpx.Response(200, json={"kind": "Status"})
+
+    monkeypatch.setattr(httpx, "Client", partial(httpx.Client, transport=httpx.MockTransport(answer)))
+    with closing(KubeClient("CRC", "https://cluster.invalid", "test")) as client:
+        write(client)
+    return paths
+
+
+class FakeKube(FakeWrites, KubeClient):
     """One cluster in memory: namespaces, quotas and limit ranges, applied by the deliverer.
 
     #302: `served_groups` is what API discovery serves (empty: Kyverno is not installed, as on CRC), `forbidden_kinds` the
@@ -446,7 +486,11 @@ class FakeKube(KubeClient):
             obj = {**doc, "status": {"hard": dict(doc["spec"]["hard"]), "used": {k: "0" for k in doc["spec"]["hard"]}}}
         if kind == "Namespace":
             obj = {**doc, "status": {"phase": "Active"}}
-            obj["metadata"] = {**doc["metadata"], "creationTimestamp": datetime.now(timezone.utc).isoformat()}
+            # The API server gives an object its UID when it makes it, and an apply to it keeps it (#765: a delete is bound
+            # to the UID it read). An adoption's write carries the UID its plan read.
+            held = (self.objects.get(key) or {}).get("metadata", {})
+            uid = doc["metadata"].get("uid") or held.get("uid") or str(uuid.uuid4())
+            obj["metadata"] = {**doc["metadata"], "creationTimestamp": datetime.now(timezone.utc).isoformat(), "uid": uid}
         existed = key in self.objects
         self.objects[key] = obj
         self.rv += 1
@@ -454,7 +498,18 @@ class FakeKube(KubeClient):
         self.applied.append(f"{kind}/{meta.get('namespace', '')}/{meta['name']}")
         return obj
 
-    def delete(self, kind, namespace, name):
+    def create(self, doc):
+        """POST: a create-only write, 409 AlreadyExists when the name is held (the API conventions' "name idempotency")."""
+        meta = doc["metadata"]
+        if self._k(doc["kind"], meta.get("namespace"), meta["name"]) in self.objects:
+            raise KubeError(409, f"create {doc['kind']} {meta['name']}", "AlreadyExists")
+        return self.apply(doc)
+
+    def delete(self, kind, namespace, name, *, uid=None):
+        held = self.objects.get(self._k(kind, namespace, name))
+        if uid is not None and held is not None and held.get("metadata", {}).get("uid") != uid:
+            # DeleteOptions.preconditions: "If not possible, a 409 Conflict status will be returned."
+            raise KubeError(409, f"delete {kind} {name}", f"Precondition failed: UID in precondition: {uid}")
         obj = self.objects.pop(self._k(kind, namespace, name), None)
         gone = [] if obj is None else [(kind, obj)]
         if kind == "Namespace":

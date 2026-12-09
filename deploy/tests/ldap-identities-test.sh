@@ -19,7 +19,10 @@ cat >"$W/bin/oc" <<'OC'
 #!/usr/bin/env bash
 printf 'oc %s\n' "$*" >>"$LT_ARGV"
 # For crc-rollback.sh: what it would delete on the cluster is logged and not made. The LDAP script's own Secret goes the usual way, below.
+# It talks to CRC unless LT_SERVER names another server, and none of the objects it recorded creating (kind-import/receipts.sh) is there.
 if [ -n "${LT_CLUSTER:-}" ]; then case "$*" in
+  "whoami --show-server") echo "${LT_SERVER:-https://api.crc.testing:6443}"; exit 0;;
+  "get "*' --ignore-not-found -o jsonpath={.metadata.uid}|{.metadata.resourceVersion}') exit 0;;
   "delete secret cmapi-ldap-test-users "*) ;;
   "delete "*) printf '%s\n' "$*" >>"$LT_CLUSTER"; exit 0;;
   "get pvc "*|"label namespace "*) exit 0;;
@@ -408,6 +411,8 @@ changetype: modify
 delete: description
 description: set by directory policy
 LDIF
+  # The entries are as written, so only the server can stop this one: the rollback deletes cmapi's names on CRC alone.
+  rc=$(export LT_SERVER=https://api.other.example:6443; rollback); [ "$rc" != 0 ] && [ ! -s "$W/cluster" ] && [ ! -s "$LT_DELETES" ] && grep -q 'not CRC' "$W/out" && ok "refused: the rollback on a server that is not CRC, before any delete on the cluster or in LDAP" || bad "the rollback on a server that is not CRC: rc $rc, $(wc -l <"$W/cluster" | tr -d ' ') deletes on the cluster, $(wc -l <"$LT_DELETES" | tr -d ' ') in LDAP: $(tail -2 "$W/out")"
   rc=$(rollback); [ "$rc" = 0 ] && [ -s "$W/cluster" ] && new_dns | deleted_exactly && ok "the rollback goes through on entries that are as written: the control, $(wc -l <"$W/cluster" | tr -d ' ') deletes on the cluster and the 23 in LDAP" || bad "the rollback, the control: rc $rc: $(tail -3 "$W/out")"
   remove_ours
   # openssl on the machine running the script.

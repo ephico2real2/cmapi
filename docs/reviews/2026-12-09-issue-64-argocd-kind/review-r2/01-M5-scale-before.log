@@ -1,0 +1,35 @@
+approve-delete:
+  ok   refused, and nothing annotated: the ApplicationSet is absent (ApplicationSet cluster-configs-crc is absent: every Application may be deleting by mistake)
+  ok   refused, and nothing annotated: the Application is not deleting (Application cluster-configs-crc-abc-argoproof-dev is not deleting (Synced/Healthy at ?): n)
+  ok   refused, and nothing annotated: the Application does not exist (Application cluster-configs-crc-abc-argoproof-dev is not deleting (absent): nothing to app)
+  ok   refused, and nothing annotated: another Application is deleting too (other Applications are deleting too (cluster-configs-crc-other-dev): a deliberate delete i)
+  ok   refused, and nothing annotated: the cmapi request is not awaiting_prune (request req-1 is synced for abc-argoproof-dev, not a delete awaiting_prune)
+[     0s] proof: deletion of cluster-configs-crc-abc-argoproof-dev approved at 2026-12-09T10:30:37Z (it began 2026-12-09T08:00:00Z)
+  ok   approved: one annotation, on cluster-configs-crc-abc-argoproof-dev alone
+  ok   the approval (2026-12-09T10:30:37Z) is not earlier than the deletion (2026-12-09T08:00:00Z)
+the CRC request driver:
+[     0s] proof: request req-1: pending_approval after 0 s
+[     0s] proof: request req-1 approved by cmapi.approver-platform
+[     0s] proof: request req-1: approved after 0 s
+[     0s] proof: request req-1: pr_open after 0 s
+[     0s] proof: request req-1: merged after 0 s
+[     0s] proof: request req-1: awaiting_prune after 0 s
+  ok   a request waiting for approval is approved once (1)
+[     0s] proof: request req-2: pending_approval after 0 s
+[     0s] proof: request req-2 approved by cmapi.approver-platform
+[     0s] proof: request req-2: rejected after 0 s
+  ok   a rejected request stops the proof
+[     0s] proof: request req-3: merged after 0 s
+[     0s] proof: request req-3: sync_failed after 0 s
+  ok   a sync_failed request stops the proof
+the scale stage (kind):
+[     0s] proof: scale: 3 namespace folders merged in one commit
+[     0s] proof: scale: all 3 Applications Synced and Healthy: after 0 s
+[     0s] proof: scale: all 3 Applications deleting: after 0 s
+[     0s] proof: scale: 2 of 3 namespaces still Active before any approval
+[     0s] proof: scale: all 3 namespaces gone: after 0 s
+[     0s] proof: scale: all 3 Applications gone: after 0 s
+  FAIL a namespace not held stops the stage ('')
+  FAIL and approves nothing (3 annotation(s))
+2 failure(s)
+rc=1

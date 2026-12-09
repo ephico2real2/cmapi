@@ -1,0 +1,2 @@
+
+[{"critical":{"identity":{"docker-reference":"quay.io/argoproj/argocd@sha256:3b7416d6a448f3cb9c445fb72f90b4f76be204f4541cd146115e53c8534a8d5a"},"image":{"docker-manifest-digest":"sha256:3b7416d6a448f3cb9c445fb72f90b4f76be204f4541cd146115e53c8534a8d5a"},"type":"https://sigstore.dev/cosign/sign/v1"},"optional":{"repo":"argoproj/argo-cd","sha":"70204ad7508c42758f196a6fdbf81e6e798ad51a","workflow":"Publish ArgoCD Release"}}]

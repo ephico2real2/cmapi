@@ -6,11 +6,17 @@
 # Executable like every script under deploy/ (#86), but run by itself it would only define names: say so and stop.
 [[ ${BASH_SOURCE[0]} != "$0" ]] || { echo "deploy/kind-import/common.sh is sourced by up.sh, down.sh and kyverno.sh; run one of those" >&2; exit 2; }
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=SCRIPTDIR/receipts.sh
+source "$HERE/receipts.sh"
 CONFIG=$HERE/kind-cmapi-test.yaml
 PF_CONF=$HERE/pf-cmapi-kind.conf
 NAME=cmapi-test
 CLUSTER_ID=KIND_CMAPI_TEST
 SECRET=cmapi-cluster-kind-cmapi-test
+# The token issuer's import beside the reader's (#895; docs/02 "The token issuer"), and the baseline every cluster gets for it, applied
+# as it is: the ServiceAccount, the policy cmapi-issuer-declared-only before the ClusterRole it narrows, and the renewal Role.
+ISSUER_SECRET=cmapi-issuer-kind-cmapi-test
+ISSUER_RBAC=$HERE/../../examples/baseline/cmapi-issuer-rbac.yaml
 HUB_NS=cmapi-imports
 HUB_SERVER=https://api.crc.testing:6443
 FIELD_MANAGER=cmapi-baseline
@@ -97,6 +103,47 @@ check_bundle() {
   for f in "${BUNDLE_FILES[@]}"; do [ -f "$BUNDLE_DIR/$f" ] || die "no $f in $BUNDLE_DIR"; done
   changes=$(git -C "$repo" status --porcelain -- "policies/env/$ENVIRONMENT") || die "git status failed in $repo"
   [ -z "$changes" ] || die "policies/env/$ENVIRONMENT in $repo differs from commit $BUNDLE_COMMIT: apply a commit, not a working copy"
+}
+
+# The cluster named cmapi-test is up.sh's only when its node is the container up.sh recorded right after kind made it (receipts.sh,
+# scope kind-cmapi-test): its full ID and its creation time, as podman gives them. kind counts a container as the cluster's by its
+# label (podman provider, ListNodes: "--filter", "label=io.x-k8s.kind.cluster=<name>"), and kind delete cluster removes each container
+# so labelled, with its volumes (DeleteNodes: "rm", "-f", "-v", then its volumes). So up.sh reuses, and down.sh lets kind delete, the
+# cluster only when that label names exactly one container and it is the recorded one: deploy/kind-test.sh makes a cluster by the
+# same name, and neither the name nor an address anyone can copy into a config proves whose it is. podman reads a container
+# running or stopped, so this holds after a moved address too (--stale). The receipt is read right after kind create: a node
+# replaced in that instant would be the one recorded; and kind's delete lists the label again after this check.
+NODE=$NAME-control-plane
+node_receipt() { receipt kind-cmapi-test PodmanContainer "" "$NODE"; }
+# cluster_node: "<full ID>|<created>" of the one container kind counts as the cluster's; nothing when there is none. Fails when
+# there are more, or podman cannot be read.
+cluster_node() {
+  local ids
+  ids=$(podman ps -a --no-trunc --filter "label=io.x-k8s.kind.cluster=$NAME" --format '{{.ID}}') || return 1
+  [ -n "$ids" ] || return 0
+  [[ $ids =~ ^[0-9a-f]{64}$ ]] || return 1
+  podman inspect --type container --format '{{.Id}}|{{.Created}}' "$ids"
+}
+record_node() {
+  local node
+  node=$(cluster_node) && [ -n "$node" ] || die "cannot read kind's new node of $NAME with podman"
+  publish_receipt "$(node_receipt)" "$node" || die "cannot record $NODE"
+}
+# recorded_node: the recorded node when it is the one container kind counts as the cluster's now; nothing when there is no
+# cluster. Fails, with the command to delete it by hand, when there is one and it is not the recorded node.
+recorded_node() {
+  local node
+  node=$(cluster_node) || node=unreadable
+  if [ -n "$node" ] && [ -f "$(node_receipt)" ] && [ "$node" = "$(cat "$(node_receipt)")" ]; then
+    printf '%s' "$node"
+    return 0
+  fi
+  [ -n "$node" ] || ! cluster_exists || node=unlisted
+  [ -n "$node" ] || return 0
+  echo "ERROR: kind cluster $NAME is there, but its node is not the one up.sh recorded when it made it ($(node_receipt)): not up.sh's" >&2
+  echo "       (deploy/kind-test.sh makes one by this name). If it is up.sh's, check it and delete it yourself:" >&2
+  echo "       KIND_EXPERIMENTAL_PROVIDER=podman kind delete cluster --name $NAME --kubeconfig $KC" >&2
+  return 1
 }
 
 # A name taken is a cluster; not "| grep -q" in an if: under pipefail an early match can read as none (kind-test.sh).

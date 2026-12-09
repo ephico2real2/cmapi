@@ -1,0 +1,164 @@
+{
+  "uid": "cmapi-namespace-efficiency",
+  "title": "cmapi: Namespace efficiency",
+  "description": "Namespaces by management state and the managed coverage of each cluster. docs/01, dashboard 5.",
+  "tags": [
+    "cmapi"
+  ],
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "label": "Data source",
+        "query": "prometheus",
+        "hide": 2,
+        "current": {},
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "panels": [
+    {
+      "type": "row",
+      "id": 1,
+      "title": "Management",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Namespaces by state",
+      "description": "Namespaces of each cluster: managed by cmapi, unmanaged, or excluded (a reserved name), from the watch caches (cmapi_namespaces).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (cluster_id, state) (cmapi_namespaces{namespace=\"cmapi\"})",
+          "legendFormat": "{{cluster_id}} {{state}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 3,
+      "title": "Managed coverage by cluster",
+      "description": "Managed namespaces divided by managed and unmanaged ones. docs/17: managed-coverage (cmapi_namespaces).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (cluster_id) (cmapi_namespaces{namespace=\"cmapi\", state=\"managed\"}) / (max by (cluster_id) (cmapi_namespaces{namespace=\"cmapi\", state=\"managed\"}) + max by (cluster_id) (cmapi_namespaces{namespace=\"cmapi\", state=\"unmanaged\"}))",
+          "legendFormat": "{{cluster_id}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 4,
+      "title": "Not built yet",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      }
+    },
+    {
+      "type": "text",
+      "id": 5,
+      "title": "Not built yet",
+      "description": "The designed panels of this dashboard that wait for a metric (#1061).",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "These figures of docs/01 have no metric today (#1061); nothing here is drawn as zero.\n\n- Slack cores by environment and region: `cmapi_analysis_slack_cores`, `cmapi_analysis_runs_total`.\n- Verdict counts: no metric. `GET /api/v1/admin/kpi` computes quota-efficiency from the database.\n- Recommendations by state: `cmapi_recommendations`.\n- Capacity recovered: `cmapi_recommendations`."
+      }
+    }
+  ]
+}

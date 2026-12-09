@@ -1,0 +1,9 @@
+2026-12-09T08:19:48Z
+podman machine:
+               total        used        free      shared  buff/cache   available
+Mem:            4904        2067        1454         163        1832        2837
+Swap:              0           0           0
+cmapi-test-pg 6.71% 11.14MB / 5.143GB
+cmapi-test-control-plane 89.85% 1.031GB / 5.143GB
+cmapi16-perses 6.13% 55.22MB / 5.143GB
+mac load: { 5.74 6.45 6.69 }

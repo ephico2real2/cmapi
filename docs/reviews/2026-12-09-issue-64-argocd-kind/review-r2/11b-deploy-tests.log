@@ -1,0 +1,4 @@
+# 2026-12-09T10:59:52Z at 562a15af: the three the first loop did not start (zsh does not split words)
+## argocd-vendor-test.py --upstream: rc=0; last: 29 objects, 0 failure(s)
+## ci-guard.py: rc=0; FAIL lines 0; last: ci cases failed: 0
+## doc13-test.py: rc=0; last: doc13 cases failed: 0, mutants survived: 0

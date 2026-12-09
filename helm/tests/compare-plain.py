@@ -17,7 +17,8 @@ any other folder of an environment is compared. An object that either side decla
 first unseen. A key written twice in one object is kubeconform -strict's to refuse (CI job charts), not this test's.
 Then the charts' own behaviour, each a case that fails without it: a changed instance file changes the api's and the worker's
 checksum, a changed portal config the front door's; a tag in place of a digest is refused; a restored database may not archive
-under the server name it restores from; the profiles of nonprod, staging and prod render; every chart lints.
+under the server name it restores from; the chart's default dashboards.provider, perses, renders the eight dashboards, none
+renders no Perses object, and perses follows the release's namespace; the profiles of nonprod, staging and prod render; every chart lints.
 
 usage: compare-plain.py. Needs helm 3.x or 4.x and PyYAML. Exit 1 on any failure.
 """
@@ -192,6 +193,26 @@ def behaviour() -> None:
     check(refused("cmapi-portal", "-f", "helm/values/kind.yaml", "--set", "images.portal=ghcr.io/ephico2real2/cmapi-portal:dev",
                   says="a deployment is by digest only"), "cmapi-portal: a tag in place of a digest is refused")
     check(refused("cmapi-instance", says="config.files.instance.yaml is required"), "cmapi-instance: no configuration, no render")
+    # The dashboards (#16): none renders no perses.dev object, so a site without the CRDs installs; in another namespace each
+    # dashboard and each of its namespace matchers follow the release, and none still reads the cmapi namespace.
+    perses = ("PersesDatasource", "PersesDashboard")
+    # docs/01: "dashboards.provider is perses (the default)". Only the required configuration is passed, so the provider is the
+    # chart's own default: an OpenShift site that relies on it gets the eight dashboards and their datasource.
+    config = yaml.safe_load((ROOT / "helm/values/kind.yaml").read_text())["config"]
+    default = template("cmapi-instance", "--set-json", "config=" + json.dumps(config))
+    boards = sorted(o["metadata"]["name"] for o in default if o["kind"] == "PersesDashboard")
+    check(len(boards) == 8 and boards == sorted(p.stem for p in (ROOT / "helm/cmapi-instance/files/dashboards").glob("*.yaml"))
+          and [o["metadata"]["name"] for o in default if o["kind"] == "PersesDatasource"] == ["cmapi-thanos"],
+          "cmapi-instance: the chart's default provider, perses, renders the eight dashboards and their datasource")
+    check(not [o for o in template("cmapi-instance", "-f", "helm/values/kind.yaml") if o["kind"] in perses],
+          "cmapi-instance: dashboards.provider none renders no Perses object")
+    moved = [o for o in template("cmapi-instance", "-f", "helm/values/crc.yaml", namespace="cmapi-staging") if o["kind"] in perses]
+    text = json.dumps([o["spec"] for o in moved])
+    check(len(moved) == 9 and {o["metadata"]["namespace"] for o in moved} == {"cmapi-staging"}
+          and 'namespace=\\"cmapi\\"' not in text and 'namespace=\\"cmapi-staging\\"' in text,
+          "cmapi-instance: in another namespace the dashboards and their queries follow the release")
+    check(refused("cmapi-instance", "-f", "helm/values/kind.yaml", "--set", "dashboards.provider=grafana", says="dashboards"),
+          "cmapi-instance: a dashboards.provider that is not built (grafana, #1063) is refused")
     # deploy/render.sh's rule (check_image): each image from its own GHCR repository or CRC's internal registry, nothing else.
     digest = "@sha256:" + "c" * 64
     for chart, value, repo in (("cmapi-api", "images.cmapi", "cmapi"), ("cmapi-worker", "images.cmapi", "cmapi"),

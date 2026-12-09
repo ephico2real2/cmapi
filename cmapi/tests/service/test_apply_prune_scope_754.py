@@ -11,13 +11,12 @@ before the first delete. Both apply paths are run on PostgreSQL: the PR path (jo
 """
 from __future__ import annotations
 
-from unittest.mock import Mock
 
 import pytest
 import yaml
 
-from cmapi.core.clients.kube import KubeClient
 from cmapi.core.sync import ApplyDelivery
+from conftest import deliverer_mock, sent_paths
 from test_flow import NS, OLA, auth, run_jobs
 from test_review_d_delivery import run_until_merged, status
 
@@ -85,7 +84,7 @@ def test_a_removed_object_that_names_another_namespace_is_never_deleted_there(wo
     (account(404), "not one URL path segment"),
 ])
 def test_an_unsafe_removal_refuses_the_whole_prune_before_the_first_delete(candidate, reason):
-    client = Mock()
+    client = deliverer_mock()
     kept = account("kept", "payments-dev")
     previous = {"accounts.yaml": yaml.safe_dump_all([account("gone"), candidate, kept])}
     with pytest.raises(ValueError, match=reason):
@@ -94,18 +93,15 @@ def test_an_unsafe_removal_refuses_the_whole_prune_before_the_first_delete(candi
 
 
 def test_a_prune_deletes_each_removed_object_once_in_the_request_namespace():
-    client = Mock()
+    client = deliverer_mock()
     previous = {"one.yaml": yaml.safe_dump(account("old")), "two.yaml": yaml.safe_dump(account("old", "payments-dev"))}
     assert ApplyDelivery(client).prune_objects("payments-dev", {}, previous) == 1
     client.delete.assert_called_once_with("ServiceAccount", "payments-dev", "old")
 
 
 @pytest.mark.parametrize(("name", "sent"), [("review#1", "review%231"), ("a?b=c", "a%3Fb%3Dc"), ("legacy-view", "legacy-view")])
-def test_a_delete_sends_the_whole_name_as_one_path_segment(name, sent):
+def test_a_delete_sends_the_whole_name_as_one_path_segment(name, sent, monkeypatch):
     """httpx reads '#' as the start of a fragment and '?' as the start of a query, so review#1 was sent as review: another
     object, which the plan may still hold."""
-    client = Mock()
-    client._request.return_value.status_code = 200
-    KubeClient.delete(client, "RoleBinding", "payments-dev", name)
-    client._request.assert_called_once_with(
-        "DELETE", f"/apis/rbac.authorization.k8s.io/v1/namespaces/payments-dev/rolebindings/{sent}")
+    assert sent_paths(monkeypatch, lambda client: client.delete("RoleBinding", "payments-dev", name)) == [
+        f"/apis/rbac.authorization.k8s.io/v1/namespaces/payments-dev/rolebindings/{sent}"]

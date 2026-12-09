@@ -14,13 +14,13 @@
 """
 from __future__ import annotations
 
-from unittest.mock import Mock
 
 import pytest
 import yaml
 
 from cmapi.core.clients.kube import RESOURCES, KubeError
 from cmapi.core.sync import ApplyDelivery, check_plan
+from conftest import deliverer_mock
 from test_apply_kind_scope_924 import NS_DOC, POD, a_change_after, notes
 from test_flow import run_jobs
 from test_review_d_delivery import status
@@ -60,7 +60,7 @@ def test_a_pod_with_a_long_name_ends_the_pr_with_the_code_in_its_note(world):
 
 @pytest.mark.parametrize("api_version", ["rbac.authorization.k8s.io/v1beta1", "v1", "example.io/v1", None])
 def test_a_write_of_another_api_version_than_the_path_refuses_the_whole_apply(api_version):
-    client = Mock()
+    client = deliverer_mock()
     files = {"namespace.yaml": yaml.safe_dump(NS_DOC), "rolebindings.yaml": yaml.safe_dump(binding(api_version))}
     with pytest.raises(ValueError, match="nothing applied: RoleBinding/ci-view: apiVersion"):
         ApplyDelivery(client).apply_folder(files, "payments-dev")
@@ -68,14 +68,14 @@ def test_a_write_of_another_api_version_than_the_path_refuses_the_whole_apply(ap
 
 
 def test_a_namespace_of_another_api_version_refuses_the_whole_apply():
-    client = Mock()
+    client = deliverer_mock()
     with pytest.raises(ValueError, match="nothing applied: Namespace/payments-dev: apiVersion"):
         ApplyDelivery(client).apply_folder({"namespace.yaml": yaml.safe_dump({**NS_DOC, "apiVersion": "v2"})}, "payments-dev")
     client.apply.assert_not_called()
 
 
 def test_each_written_kind_at_its_own_version_is_applied():
-    client = Mock()
+    client = deliverer_mock()
     docs = [NS_DOC, binding("rbac.authorization.k8s.io/v1"),
             *({"apiVersion": "v1", "kind": k, "metadata": {"name": "x"}} for k in ("ResourceQuota", "LimitRange", "ServiceAccount"))]
     assert ApplyDelivery(client).apply_folder({"all.yaml": yaml.safe_dump_all(docs)}, "payments-dev") == 5

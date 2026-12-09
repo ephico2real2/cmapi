@@ -3,8 +3,10 @@
 RBAC alone lets the issuer mint for every ServiceAccount of a namespace that holds its RoleBinding. The renderer lists the
 declared ServiceAccounts on the Namespace (cmapi.net/token-serviceaccounts), and the baseline's ValidatingAdmissionPolicy
 cmapi-issuer-declared-only refuses the issuer any other name and any workload token over cmapi's ceiling. These tests hold
-the two halves, the renderer and the baseline file, to one another; the policy's own behaviour is proven on a cluster
-(deploy/kind-test.sh, "the issuer's policy"). No database.
+the two halves, the renderer and the baseline file, to one another. The policy's own behaviour is run in the API server's own
+admission CEL code (issuerpolicy/main.go, k8s.io/apiserver v0.35.1) on the bodies cmapi's client sends by
+tests/service/test_issuer_policy_cel_895.py, which needs cmapi's own dependencies, and proven on a cluster by
+deploy/kind-test.sh, "the issuer's policy". No database.
 """
 from __future__ import annotations
 
@@ -50,7 +52,8 @@ def test_the_baseline_narrows_the_issuer_before_it_grants_it():
     kinds = [d["kind"] for d in docs]
     policy = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicy")
     binding = next(d for d in docs if d["kind"] == "ValidatingAdmissionPolicyBinding")
-    # oc apply creates the objects in the file's order: the policy and its binding are there before the grant.
+    # The baselines apply the file one document at a time and stop at the first refusal (deploy/kind-import/apply-in-order.sh):
+    # the ClusterRole is created only once the policy and its binding were.
     assert kinds.index("ValidatingAdmissionPolicy") < kinds.index("ValidatingAdmissionPolicyBinding") < kinds.index("ClusterRole")
     spec_ = policy["spec"]
     assert spec_["failurePolicy"] == "Fail"
@@ -69,10 +72,21 @@ def test_the_baseline_policy_reads_the_renderers_annotation_and_cmapis_ceiling()
                                      f'variables.annotations["{TOKEN_ACCOUNTS_ANNOTATION}"].split(",")')
     names, lifetime = policy["spec"]["validations"]
     assert names["expression"] == "variables.ownRenewal || variables.declared"
-    assert lifetime["expression"] == ("variables.ownRenewal || (has(object.spec.expirationSeconds) && "
-                                      f"object.spec.expirationSeconds <= {MAX_WORKLOAD_TOKEN_SECONDS})")
+    # Unbound only: the API server extends a Pod-bound token asked for 3607 seconds up to a year, past the seconds this caps
+    # (pkg/registry/core/serviceaccount/storage/token.go, "Only perform the extension when token is pod-bound"; #895 review).
+    # Unset reaches CEL as a null key, so the test is for null too: tests/service/test_issuer_policy_cel_895.py runs it.
+    assert " ".join(lifetime["expression"].split()) == (
+        "variables.ownRenewal || ((!has(object.spec.boundObjectRef) || object.spec.boundObjectRef == null) && "
+        f"has(object.spec.expirationSeconds) && object.spec.expirationSeconds <= {MAX_WORKLOAD_TOKEN_SECONDS})")
     # 403 Forbidden, as RBAC answers, which the route reads as token-issuer-not-bound; the default reason is 422 Invalid.
     assert {v["reason"] for v in (names, lifetime)} == {"Forbidden"}
+
+
+def test_every_object_of_the_baseline_carries_the_label_the_rollback_checks():
+    """deploy/crc-rollback.sh deletes the issuer's cluster-wide objects only when they carry app.kubernetes.io/part-of: cmapi, as
+    cmapi's namespaces do (#895 review, finding 6): an object of the same name that another writer made stays."""
+    docs = list(yaml.safe_load_all(BASELINE.read_text()))
+    assert docs and all(d["metadata"]["labels"] == {"app.kubernetes.io/part-of": "cmapi"} for d in docs)
 
 
 def test_the_grant_is_still_one_clusterrole_never_bound_cluster_wide():

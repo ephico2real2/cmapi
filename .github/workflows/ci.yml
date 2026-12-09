@@ -29,11 +29,15 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24'
-      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355).
+      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355), and
+      # tests/service/test_issuer_policy_cel_895.py builds tests/core/issuerpolicy/main.go: the API server's admission CEL (#895).
+      # The exact Go of issuerpolicy/go.mod's go line, which ci-guard.py holds them to (#895).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: cmapi/tests/core/yamlread/go.mod
-          cache-dependency-path: cmapi/tests/core/yamlread/go.sum
+          go-version: 1.25.0
+          cache-dependency-path: |
+            cmapi/tests/core/yamlread/go.sum
+            cmapi/tests/core/issuerpolicy/go.sum
       - name: The Kyverno CLI that the image pins
         # The version and SHA-256 come from cmapi/Containerfile, so the image and this job cannot drift apart. The rendered
         # policies (#212) are run through it by tests/core/test_policygen.py, which fails here rather than skip.
@@ -56,8 +60,17 @@ jobs:
           CMAPI_REQUIRE_CONTAINER_ENGINE: "1"
         run: python -m pytest tests -q
 
-  service:
+  service-shard:
+    # The service tests on six runners (#1074): one pytest process took 35 to 57 minutes. Each shard runs this whole job on its
+    # own runner with its own PostgreSQL, collects the whole suite and keeps the test files that tests/service/shards.py gives
+    # it: whole files, in the order of a whole run, split longest first on the seconds in tests/service/shard-durations.json.
+    # The service job below is the required check. fail-fast is off so that one shard's failure cancels no other shard, and a
+    # run reports every failing test as the single job did. The number of shards is the length of this list alone.
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: postgres:16-alpine@sha256:0cefaabd882e42bcb2a2f3dc56d3ce4770560ba62fd7f197f1a2e008fd5731ab
@@ -76,11 +89,15 @@ jobs:
       - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
         with:
           version: v3.19.0
-      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355).
+      # tests/core/kube_readers.py builds yamlread/main.go: the YAML readers of kubectl, Argo CD and Kyverno (#355), and
+      # tests/service/test_issuer_policy_cel_895.py builds tests/core/issuerpolicy/main.go: the API server's admission CEL (#895).
+      # The exact Go of issuerpolicy/go.mod's go line, which ci-guard.py holds them to (#895).
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: cmapi/tests/core/yamlread/go.mod
-          cache-dependency-path: cmapi/tests/core/yamlread/go.sum
+          go-version: 1.25.0
+          cache-dependency-path: |
+            cmapi/tests/core/yamlread/go.sum
+            cmapi/tests/core/issuerpolicy/go.sum
       # The tests run on what the image ships (#655): its hashed lock, then the test tools (pytest, jsonschema and what they
       # need) from the reference code's hashed lock, which holds every package the two share at the image's version
       # (cmapi/lock.sh); then cmapi as the image installs it, with no dependencies, the lock's build backend and no index.
@@ -99,6 +116,14 @@ jobs:
           echo "eac87307d31d08c36800c58a409c247f1c5db37fbb72e2544402f22a87cbca3c  $RUNNER_TEMP/oasdiff.tar.gz" | sha256sum -c -
           tar xzf "$RUNNER_TEMP/oasdiff.tar.gz" -C "$RUNNER_TEMP" oasdiff && sudo mv "$RUNNER_TEMP/oasdiff" /usr/local/bin/
           oasdiff --version
+      # tests/service/test_dashboards.py evaluates a dashboard's query with promtool (#16), and fails here rather than skip.
+      # The release's own SHA-256 (sha256sums.txt of v3.16.0, the same as GitHub's digest of the asset).
+      - name: promtool v3.16.0
+        run: |
+          curl -fsSL --retry 5 -o "$RUNNER_TEMP/prometheus.tar.gz" https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  $RUNNER_TEMP/prometheus.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/prometheus.tar.gz" -C "$RUNNER_TEMP" --strip-components=1 prometheus-3.16.0.linux-amd64/promtool && sudo mv "$RUNNER_TEMP/promtool" /usr/local/bin/
+          promtool --version
       # The Git layer's SSH tests (#286) run a throwaway sshd as the runner's user; /run/sshd is its privilege separation folder.
       - name: sshd for the SSH tests
         run: |
@@ -121,9 +146,55 @@ jobs:
           CMAPI_TEST_REQUIRE_SSHD: "1"
           CMAPI_REQUIRE_GO: "1"
           CMAPI_REQUIRE_OASDIFF: "1"
+          CMAPI_REQUIRE_PROMTOOL: "1"
           CMAPI_REQUIRE_SDK: "1"
           CMAPI_SDK_PYTHON: ${{ runner.temp }}/sdk-generator/bin/python
-        run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning
+          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          RECORD: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json
+        run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning -p shard_plugin --shard "$SHARD" --shard-record "$RECORD"
+      # What this shard collected, kept and ran, for the service job. overwrite: a re-run of the shard replaces its record.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
+  service:
+    # The required check that branch protection names (#1074). It passes only when every shard passed and the shards' records
+    # show that they collected the same suite and, between them, kept and ran each of its tests exactly once, and that each
+    # passed: pytest exits 0 on a skip, and the single job skipped none, so a skip fails here. always(), not
+    # !cancelled(): "A job that is skipped will report its status as "Success". It will not prevent a pull request from
+    # merging, even if it is a required check" (GitHub's docs), so this job must run, and fail, when a shard failed or was
+    # cancelled. A failed shard uploads no record, which fails the check a second way.
+    needs: service-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: service-shard-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/service-shards
+      # Also when the download failed: the check then names each shard whose record is missing.
+      - name: Every shard passed, and between them they ran and passed each test once
+        if: always()
+        env:
+          RESULT: ${{ needs.service-shard.result }}
+        run: python3 cmapi/tests/service/shards.py check "$RUNNER_TEMP/service-shards" --result "$RESULT" --durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"
+      # The measured seconds of each test file. Averaged over two or more runs on main (`shards.py average`), they refresh
+      # tests/service/shard-durations.json.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: service-durations
+          path: ${{ runner.temp }}/shard-durations.json
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
 
   dependency-audit:
     # #655: every Python package that the image ships (cmapi/requirements.txt, the hashed lock the Containerfile installs), that
@@ -461,7 +532,8 @@ jobs:
   manifests:
     # The plain manifests (deploy/manifests), the render, the scripts and the secrets cases: what deploys cmapi
     # (docs/reviews/2026-11-05-deployment-design.md). kubeconform checks every object against the Kubernetes 1.35 schemas
-    # and the CRDs catalog for CloudNativePG; the secrets cases and the NetworkPolicy's reach run on a kind cluster.
+    # and the CRDs catalog for CloudNativePG; the secrets cases and the NetworkPolicy's reach run on a kind cluster. The catalog
+    # has no perses.dev schema (#1062), so kubeconform skips the dashboards; test_dashboards.py checks them against the CRD.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -487,11 +559,17 @@ jobs:
           echo "874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl" | sha256sum -c -
           chmod +x kubectl && sudo mv kubectl /usr/local/bin/
           kubectl version --client
+          # promtool runs the alert rules' cases (#1065). v3.16.0 is the newest Prometheus release at least two weeks old (the owner's
+          # rule, cmapi/lock.sh), as the service job's; the SHA-256 is the release's sha256sums.txt.
+          curl -fsSL --retry 5 -o prometheus.tar.gz https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  prometheus.tar.gz" | sha256sum -c -
+          tar xzf prometheus.tar.gz --strip-components=1 prometheus-3.16.0.linux-amd64/promtool && sudo mv promtool /usr/local/bin/
+          promtool --version
           # The stubs and the guards read YAML and use httpx and RE2: from the image's hashed lock, so their dependencies are
           # the image's too and none floats (#912, #961).
           python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt
       - name: Shellcheck
-        run: shellcheck cmapi/audit.sh cmapi/lock.sh cmapi/locked-pip.sh deploy/render.sh deploy/render-test.sh deploy/secrets.sh deploy/secrets-test.sh deploy/kind-test.sh deploy/crc-image.sh deploy/crc-trust.sh deploy/crc-reader-import.sh deploy/crc-backup.sh deploy/crc-proof.sh deploy/crc-rollback.sh deploy/kind-import/*.sh examples/cmapi-sso/ldap/apply-test-identities.sh deploy/tests/*.sh helm/tests/kind-lib.sh deploy/tests/kind-test-stubs/* deploy/tests/secrets-stub/stub.sh cmapi/contract/gate.sh cmapi/contract/gate-test.sh cmapi/contract/lint.sh
+        run: shellcheck cmapi/audit.sh cmapi/lock.sh cmapi/locked-pip.sh deploy/render.sh deploy/render-test.sh deploy/secrets.sh deploy/secrets-test.sh deploy/kind-test.sh deploy/crc-image.sh deploy/crc-trust.sh deploy/crc-reader-import.sh deploy/crc-issuer-import.sh deploy/crc-backup.sh deploy/crc-proof.sh deploy/crc-rollback.sh deploy/kind-import/*.sh examples/cmapi-sso/ldap/apply-test-identities.sh deploy/tests/*.sh helm/tests/kind-lib.sh deploy/tests/kind-test-stubs/* deploy/tests/secrets-stub/stub.sh cmapi/contract/gate.sh cmapi/contract/gate-test.sh cmapi/contract/lint.sh
       - name: This job's own guards
         run: python deploy/tests/ci-guard.py .github/workflows/ci.yml
       - name: The tracked tree holds no node_modules and no link out of the repository (#1018)
@@ -500,6 +578,8 @@ jobs:
         run: python deploy/tests/ci-guard-mutants.py
       - name: Each download survives a transient 503, and each base image two refused tokens (#609, #663)
         run: python deploy/tests/download-retry-test.py
+      - name: The alert rules' cases under promtool, and against the expressions that are wrong (#1065)
+        run: python deploy/tests/alert-rules-test.py
       - name: docs/12's commands and claims
         run: python deploy/tests/doc12-test.py docs/12-existing-postgresql.md
       - name: kind-test.sh's failures, on stubs
@@ -526,11 +606,23 @@ jobs:
         run: python deploy/tests/oidc-login-test.py
       - name: The realm on a real Keycloak and LDAP stand-in, beside other realms
         run: python deploy/tests/realm-test.py deploy/manifests/environments/crc/realm/10-realm-import.yaml
+      - name: Argo CD Core is upstream's v3.5.9 with only the listed changes (#64)
+        run: python deploy/tests/argocd-vendor-test.py
+      - name: The Argo CD bootstrap's guards and receipts, on stubs (#64)
+        run: python deploy/tests/argocd-bootstrap-test.py
+      - name: The Argo CD proof's approve-delete guards and request driver, on stubs (#64)
+        run: python deploy/tests/argocd-proof-test.py
+      - name: The containment test removes only what it created, and reads a failed can-i as a failure, on a stub kubectl (#65)
+        run: python deploy/tests/argocd-containment-stub-test.py
+      - name: The dashboards are what percli migrate writes from dashboards/ (#16)
+        # A Perses server in a container converts each Grafana JSON source and lints the result against its plugins; a panel, query
+        # or variable that does not convert, or a written file that is not current, fails the job (docs/17, "The dashboards").
+        run: python dashboards/convert.py --check --engine docker
       - name: kubeconform on the manifests
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
           CRDS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-        run: kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" deploy/manifests/components deploy/manifests/environments
+        run: kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" deploy/manifests/components deploy/manifests/environments deploy/manifests/bootstrap
       - name: render.sh fills the placeholders and refuses a tag
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
@@ -539,13 +631,13 @@ jobs:
           deploy/render.sh kind "ghcr.io/ephico2real2/cmapi@sha256:$(printf 'a%.0s' {1..64})" --portal-image "ghcr.io/ephico2real2/cmapi-portal@sha256:$(printf 'b%.0s' {1..64})" /tmp/rendered
           # An if, not "! grep": bash -e does not stop on a negated command, so that form could never fail the step.
           if grep -rn 'sha256:DIGEST' /tmp/rendered; then echo "a placeholder was left in the render"; exit 1; fi
-          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered
+          kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered
           if deploy/render.sh kind localhost/cmapi:dev --portal-image localhost/cmapi-portal:dev /tmp/rendered-tag; then echo "a tag was accepted without --allow-tag"; exit 1; fi
           deploy/render.sh kind localhost/cmapi:dev --portal-image localhost/cmapi-portal:dev /tmp/rendered-tag --allow-tag
           # Everything the render must do and must not do, on a throwaway copy: exactly the placeholder, nothing else changed.
           deploy/render-test.sh
           deploy/render.sh crc "image-registry.openshift-image-registry.svc:5000/cmapi/cmapi@sha256:$(printf 'a%.0s' {1..64})" --portal-image "image-registry.openshift-image-registry.svc:5000/cmapi/cmapi-portal@sha256:$(printf 'b%.0s' {1..64})" /tmp/rendered-crc
-          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered-crc
+          kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered-crc
       - name: kind for the secrets cases
         run: |
           curl -fsSL --retry 5 -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
@@ -558,6 +650,8 @@ jobs:
         run: deploy/tests/np-reach-test.sh "$PWD/.ci.kubeconfig"
       - name: What the worker may bind in apply mode, as the worker, under CRC's deliverer policy (#898)
         run: deploy/tests/deliverer-policy-test.sh "$PWD/.ci.kubeconfig"
+      - name: Argo CD's controller cannot leave its containment, as the controller (#65)
+        run: deploy/tests/argocd-containment-test.sh "$PWD/.ci.kubeconfig"
       - name: Delete the kind cluster
         if: ${{ !cancelled() }}
         run: kind delete cluster --name cmapi-ci --kubeconfig "$PWD/.ci.kubeconfig"
@@ -655,7 +749,7 @@ jobs:
           CRDS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
         run: |
           helm/tests/render-all.sh "$RUNNER_TEMP/charts"
-          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" "$RUNNER_TEMP/charts"
+          kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" "$RUNNER_TEMP/charts"
       - name: Download the PR images
         if: github.event_name == 'pull_request'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

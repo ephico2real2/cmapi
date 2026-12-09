@@ -7,8 +7,8 @@
 # RBAC cannot scope create to names that do not exist yet, so the ClusterRole alone would let the worker write any namespace.
 # The ValidatingAdmissionPolicy is what contains it: only namespaces labelled cmapi.net/managed=true (read from oldObject on an
 # update, so another project's namespace cannot be labelled first), never a reserved name, no kubernetes.io, k8s.io or
-# openshift.io key it adds or changes, and only the RoleBindings cmapi writes: the token issuer's, and a ServiceAccount grant
-# (#898) whose subjects are all ServiceAccounts of its own namespace and whose role is a Role of it, a ClusterRole that the
+# openshift.io key it adds, changes or removes, and only the RoleBindings cmapi writes: the token issuer's, and a ServiceAccount
+# grant (#898) whose subjects are all ServiceAccounts of its own namespace and whose role is a Role of it, a ClusterRole that the
 # instance's access.yaml allowlists, or the ClusterRole system:openshift:scc:<name> of an allowlisted SCC. create and patch both:
 # a server-side apply that creates an object needs create as well as patch (kubernetes.io, Server-Side Apply, "Access control
 # and permissions").
@@ -50,7 +50,8 @@ spec:
         ? (request.operation == "CREATE" ? object.metadata.labels : (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}))
         : (has(namespaceObject.metadata.labels) ? namespaceObject.metadata.labels : {})
     # What the request leaves on a Namespace, and what was there. OpenShift's controllers write reserved keys on
-    # every namespace (pod-security sync, sa.scc ranges), so only a key this request adds or changes is refused.
+    # every namespace (pod-security sync, sa.scc ranges), so a key this request adds, changes or removes is refused, and one it
+    # leaves as it is passes.
     - name: newLabels
       expression: 'variables.isNamespace && request.operation != "DELETE" && has(object.metadata.labels) ? object.metadata.labels : {}'
     - name: oldLabels
@@ -89,6 +90,15 @@ spec:
         variables.newAnnotations.all(k, !k.matches(variables.reservedKey)
         || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k]))
       message: cmapi-deliverer may not set a kubernetes.io, k8s.io or openshift.io annotation
+    # Nor remove one that is there (a change is refused above): the cluster's administrators and OpenShift's controllers set them
+    # (pod-security levels, the sa.scc ranges, a project's node selector), and dropping one weakens what it enforces. A delivery
+    # never drops one: adoption keeps in Git every reserved key a sync would otherwise remove (core/adoption.py, skipped_keys).
+    # oldLabels and oldAnnotations hold something only on a Namespace UPDATE, so a create or a delete is not affected.
+    - expression: >-
+        variables.oldLabels.all(k, k == "kubernetes.io/metadata.name" || !k.matches(variables.reservedKey) || k in variables.newLabels)
+      message: cmapi-deliverer may not remove a kubernetes.io, k8s.io or openshift.io label
+    - expression: 'variables.oldAnnotations.all(k, !k.matches(variables.reservedKey) || k in variables.newAnnotations)'
+      message: cmapi-deliverer may not remove a kubernetes.io, k8s.io or openshift.io annotation
     # The bindings cmapi writes: the token issuer's (TOKEN_ISSUER in core/render/manifests.py), the issuer to itself alone (#24),
     # and the reserved, empty cmapi-token-issuer to the reader, still admitted for a request planned before #24; and a
     # ServiceAccount grant (#898).

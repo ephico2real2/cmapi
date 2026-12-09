@@ -29,6 +29,7 @@ from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
 from cmapi.core.git.base import IncompleteList, NotUtf8
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.ports import PrRef, PrStatus
 from cmapi.core.rejections import record_ci
 from cmapi.core.render.manifests import folder, plan_hash
@@ -186,7 +187,15 @@ def _pr_checks(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobR
         jobs.done(job)
         return
     jobs.done(job)
-    nxt = "apply" if mode_of(ctx, row.cluster_id) == "apply" and row.action != "delete" else "merge"
+    mode = mode_of(ctx, row.cluster_id)
+    if mode != "apply" and is_smoke_name(row.namespace):
+        # #765, D15: a smoke request is delivered only where cmapi applies it, by its create-only write and its UID. A mode
+        # changed since the step opened it ends it here, before the merge that another deliverer would act on.
+        why = f"{row.cluster_id} is delivered in {mode} mode now: a smoke request is delivered only in apply mode (D15)"
+        repo.move(row, E.PR_FAILED, "worker", why)
+        end_pr(ctx, repo, jobs, row, why)
+        return
+    nxt = "apply" if mode == "apply" and row.action != "delete" else "merge"
     jobs.enqueue(nxt, request_id=row.request_id, cluster_id=row.cluster_id, payload={"head": head})
 
 

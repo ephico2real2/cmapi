@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# H1 end to end on kind cmapi-test: rollback --orphan-applications refuses objects it has no receipt for, then, with receipts for an
+# ApplicationSet and AppProject under the names install --environment crc gives them, orphans the generated Application and removes
+# the whole install. The probe ApplicationSet has a list generator (no repository): one Application, never synced.
+set -uo pipefail
+KC=<kind kubeconfig>
+WT=<worktree>
+O=<home>
+PY=<cmapi venv python>
+export CMAPI_RECEIPTS=$O/receipts
+k() { kubectl --kubeconfig "$KC" --context kind-cmapi-test "$@" 2>&1 | grep -v "version difference"; }
+boot() { "$PY" "$WT/deploy/argocd-bootstrap.py" --target kind --kubeconfig "$KC" "$@"; echo "rc=$?"; }
+state() {
+  echo "  state: $(k get applicationsets.argoproj.io,applications.argoproj.io,appprojects.argoproj.io -n cmapi-argocd -o name 2>&1 | tr '\n' ' ')"
+}
+echo "# $(date -u +%FT%TZ) probe objects, created by the cluster's admin (this script), under the names of CRC's environment files"
+k create -f - <<'YAML'
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata: {name: cmapi-namespaces, namespace: cmapi-argocd}
+spec:
+  sourceRepos: ["git://r2-probe.invalid/none.git"]
+  destinations: [{server: "https://kubernetes.default.svc", namespace: r2-probe-dest}]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata: {name: cluster-configs-crc, namespace: cmapi-argocd}
+spec:
+  goTemplate: true
+  generators: [{list: {elements: [{name: r2-probe}]}}]
+  template:
+    metadata:
+      name: "cluster-configs-crc-{{.name}}"
+      finalizers: [resources-finalizer.argocd.argoproj.io]
+    spec:
+      project: cmapi-namespaces
+      source: {repoURL: "git://r2-probe.invalid/none.git", targetRevision: main, path: "."}
+      destination: {server: "https://kubernetes.default.svc", namespace: r2-probe-dest}
+YAML
+for _ in $(seq 1 60); do [ -n "$(k get applications.argoproj.io cluster-configs-crc-r2-probe -n cmapi-argocd --ignore-not-found -o name)" ] && break; sleep 2; done
+k get applications.argoproj.io cluster-configs-crc-r2-probe -n cmapi-argocd -o jsonpath='  generated: {.metadata.name}, finalizers {.metadata.finalizers}, owner {.metadata.ownerReferences[0].kind}/{.metadata.ownerReferences[0].name} controller={.metadata.ownerReferences[0].controller}{"\n"}'
+echo "# 1. rollback --orphan-applications with no receipt for the ApplicationSet and AppProject: must stop, nothing done"
+boot rollback --yes --orphan-applications
+state
+echo "# 2. the approval's write by uid, on a real Application: a merge patch carrying another uid"
+k patch applications.argoproj.io cluster-configs-crc-r2-probe -n cmapi-argocd --type=merge --dry-run=server \
+  -p '{"metadata":{"uid":"11111111-1111-4111-8111-111111111111","annotations":{"argocd.argoproj.io/deletion-approved":"2026-12-09T00:00:00Z"}}}'
+echo "# 3. receipts for the two, as install --environment crc writes them, then rollback --orphan-applications"
+"$PY" - "$WT/deploy/argocd-bootstrap.py" <<'PYEOF'
+import importlib.util, json, subprocess, sys
+spec = importlib.util.spec_from_file_location("b", sys.argv[1]); b = importlib.util.module_from_spec(spec); spec.loader.exec_module(b)
+kc = "<kind kubeconfig>"
+r = b.Receipts("argocd-kind-cmapi-test")
+for res, kind, name in (("appprojects.argoproj.io", "AppProject", "cmapi-namespaces"), ("applicationsets.argoproj.io", "ApplicationSet", "cluster-configs-crc")):
+    uid = subprocess.run(["kubectl", "--kubeconfig", kc, "--context", "kind-cmapi-test", "get", res, name, "-n", "cmapi-argocd", "-o", "jsonpath={.metadata.uid}"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    r.record(("argoproj.io", kind, "cmapi-argocd", name), uid)
+    print(f"  receipt: {kind}/{name} {uid}")
+PYEOF
+boot rollback --yes --orphan-applications
+echo "# 4. after: the install's cluster-scoped objects, the namespace, and the probe's destination"
+for o in ns/cmapi-argocd ns/r2-probe-dest crd/applications.argoproj.io crd/applicationsets.argoproj.io crd/appprojects.argoproj.io \
+         validatingadmissionpolicy/cmapi-argocd-managed-only validatingadmissionpolicybinding/cmapi-argocd-managed-only \
+         clusterrole/cmapi-argocd-application-controller clusterrolebinding/cmapi-argocd-application-controller; do
+  printf '  %s: %s\n' "$o" "$(k get "$o" --ignore-not-found -o name)"
+done
+echo "  namespaces: $(k get ns -o name | tr '\n' ' ')"

@@ -17,12 +17,13 @@ from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.errors import Problem
 from cmapi.core.git.base import GitUnavailable, as_plan
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (KIND_NOT_WRITTEN, ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable,
-                             application_name, check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan,
-                             set_aside_names, unwritten_set_aside, written_documents_match)
-from cmapi.jobs.delivery import ADOPTION_STALE, adoption_stored, adoption_writes
+                             application_name, check_plan, check_readable, confirmed_by_read, deliverer_signal, not_synced,
+                             read_plan, set_aside_names, unwritten_set_aside, written_documents_match)
+from cmapi.jobs.delivery import ADOPTION_STALE, SmokeRefused, adoption_stored, adoption_writes, make_smoke_namespace, smoke_birth
 
 
 def _deliverer(ctx: AppContext, cluster_id: str):
@@ -230,7 +231,8 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
     repo, jobs = RequestRepo(s), JobRepo(s)
     # Locked until this job's transaction ends, so the request's state cannot move under its write: a :revert (open_revert)
     # or a :retry waits for this watch to record what it did, and a revert committed first ends it here (#1040's review).
-    row = repo.get_for_update(job.request_id)
+    # FOR NO KEY UPDATE: make_smoke_namespace records the smoke namespace's birth in its own transaction under this lock (#765).
+    row = repo.get_for_update(job.request_id, no_key=True)
     if row.status not in (S.MERGED.value, S.SYNC_FAILED.value):
         jobs.done(job)
         return
@@ -254,6 +256,8 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
         return
     try:
         if mode == "apply":
+            # Each stored file first, so that one the reader refuses (a plan stored before #1048) is a refusal that names it.
+            check_readable(files, previous)
             scope = _apply_scope(ctx, row, files, previous, _retry_asked(repo, row))
             if scope is None:
                 return _refuse(repo, jobs, row, job, "Git main's folder differs from the approved plan; nothing applied")
@@ -274,10 +278,17 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
                 if live is not None and not _managed(live):
                     # The plan-time check is hours old by now. Server-side apply with force would take it over.
                     return _refuse(repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied")
-            check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
+            # check_plan (#924), then every request of the apply built, none sent (#1048's review).
+            delivery_writes = writes
+            if is_smoke_name(row.namespace):
+                check_plan(row.namespace, writes, files, previous)
+                # The Namespace is created once by POST; build only its children's PATCHes before that write.
+                delivery_writes = {p: t for p, t in writes.items() if not p.endswith("/namespace.yaml")}
+            prepared = d.prepare(row.namespace, delivery_writes, files, previous)
             jobs.fence()
-            n = d.apply_folder(writes, row.namespace)
-            d.prune_objects(row.namespace, files, previous)
+            if is_smoke_name(row.namespace):
+                make_smoke_namespace(ctx, repo, d.client, row, writes)   # its first write, create-only (#765)
+            n, _ = d.deliver(prepared)
             repo.event(row, "applied", "cmapi-deliverer",
                        f"server-side applied {n} objects from Git {scope.revision[:8] if scope.revision else 'main'}"
                        f"{_left_note(scope.left)}")
@@ -317,7 +328,7 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
             ok, why = confirmed_by_read(_live(cache.client), row.namespace, files, previous, **_rules(ctx))
             if not ok:
                 raise _NotYet(why)
-    except (ApplyRefused, PruneRefused) as exc:           # nothing written (check_plan)
+    except (ApplyRefused, PruneRefused, SmokeRefused) as exc:     # nothing written
         return _refuse(repo, jobs, row, job, str(exc))
     except (_NotYet, ClusterUnreachable, KubeError, BadResponse, GitUnavailable) as exc:
         # BadResponse: an answer that is not JSON (a proxy's page, #419) is the cluster's answer for now, a wait as an
@@ -407,17 +418,22 @@ def _prune_wait(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, poll: int, w
     job.attempts = 0
 
 
+# The clock of a smoke prune's workload read (#765): the Namespace read before it succeeds on every pass and clears its own.
+WORKLOADS_CLOCK = "workloads_unreadable_since"
+
+
 def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str,
-                 failing: str = "the cluster could not be read") -> None:
+                 failing: str = "the cluster could not be read", clock: str = "unreachable_since") -> None:
     """A cluster that cannot be read, unreachable or its reader not connected (never connecting included), is a wait
     bounded by time, not by attempts: one clock from the first failed read, running for the design's syncTimeout, the
     bound watch_sync gives the same failure. The registry's relist, up to five minutes away, never decides the outcome.
     Within the bound the reason lands on the request once; past it the request is sync_failed, a legal state that
-    keeps the lock and offers :retry (this job again, a new clock) and :revert."""
+    keeps the lock and offers :retry (this job again, a new clock) and :revert. `clock`: the payload key of the clock; a
+    read that the namespace's own read does not make has its own (WORKLOADS_CLOCK), so that read's success never resets it."""
     now = datetime.now(timezone.utc)
-    since = (job.payload or {}).get("unreachable_since")
+    since = (job.payload or {}).get(clock)
     if since is None:
-        job.payload = {**(job.payload or {}), "unreachable_since": now.isoformat()}
+        job.payload = {**(job.payload or {}), clock: now.isoformat()}
         since = now.isoformat()
     waited = (now - datetime.fromisoformat(since)).total_seconds()
     if waited < ctx.delivery.sync_timeout_seconds:
@@ -431,9 +447,10 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
     jobs.done(job)
 
 
-def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow) -> None:
-    """The namespace a delete would remove is not cmapi's: nothing is deleted, and waiting cannot fix it."""
-    why = f"{row.namespace} on the cluster is not cmapi-managed; nothing deleted"
+def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str | None = None) -> None:
+    """The namespace a delete would remove is not cmapi's, or not the one the delete was opened for (`why`): nothing is
+    deleted, and waiting cannot fix it."""
+    why = why or f"{row.namespace} on the cluster is not cmapi-managed; nothing deleted"
     if row.status == S.AWAITING_PRUNE.value:
         repo.move(row, E.SYNC_TIMEOUT, "worker", why)      # :revert restores the folder; waiting cannot fix this
     else:
@@ -462,6 +479,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     if row.action != "delete":
         return _prune_change(ctx, repo, jobs, row, job)
     mode = _mode(ctx, row.cluster_id)
+    smoke = mode == "apply" and is_smoke_name(row.namespace)
     if retrying:
         # A delete is done when its folder has left Git and its namespace the cluster. A sync_failed delete may have failed on
         # the first (_merged found a path left at the merge, #616), so the retry reads main before the cluster. A Git error is
@@ -502,14 +520,53 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         if target is not None and not _managed(target):
             deliverer.close()
             return _not_managed(repo, jobs, row, job)
-        jobs.fence()
-        deliverer.delete("Namespace", None, row.namespace)
-        repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
+        uid = None
+        if smoke:
+            # cluster-onboard's smoke delete (#765) removes the namespace its own create made and nothing else: by the UID that
+            # create recorded (the create the delete names), sent as the delete's precondition. No record, another object
+            # under the name for the deliverer or for the reader, or a pod or PVC in it (the namespace's delete would take
+            # them), counted by that same reader, is refused; with no namespace there, nothing is sent.
+            uid = smoke_birth(repo, (row.plan.get("facts") or {}).get("smokeCreate"), row.cluster_id, row.namespace)
+            seen = {((o or {}).get("metadata") or {}).get("uid") for o in (live, target) if o is not None}
+            if uid is None or seen - {uid}:
+                deliverer.close()
+                return _not_managed(repo, jobs, row, job, f"{row.namespace} on the cluster is not the namespace its smoke "
+                                                          f"create made (UID {uid}); nothing deleted")
+            if target is not None:
+                try:
+                    pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
+                except Problem as exc:
+                    deliverer.close()
+                    _cannot_read(ctx, repo, jobs, row, job, exc.detail, clock=WORKLOADS_CLOCK)
+                    return
+                job.payload = {k: v for k, v in (job.payload or {}).items() if k != WORKLOADS_CLOCK}
+                if pods or pvcs:
+                    deliverer.close()
+                    return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
+                                                              "the smoke test does not make; nothing deleted")
+        if target is not None or not smoke:
+            jobs.fence()
+            deliverer.delete("Namespace", None, row.namespace, **({"uid": uid} if smoke else {}))
+            repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
         try:
             live = reader.get_object("Namespace", None, row.namespace)
         except ClusterUnreachable as exc:
             _cannot_read(ctx, repo, jobs, row, job, f"after the delete, {type(exc).__name__}: {exc}")
             return
+    if live is None and smoke:
+        # A smoke delete is done when the namespace is gone from the cluster it deletes on, which the deliverer reads (#765).
+        try:
+            deliverer = _deliverer(ctx, row.cluster_id)
+        except ClusterUnreachable as exc:
+            _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
+            return
+        try:
+            live = deliverer.get_object("Namespace", None, row.namespace)
+        except ClusterUnreachable as exc:
+            _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
+            return
+        finally:
+            deliverer.close()
     if live is not None:
         # Terminating is not gone: a finalizer can hold it for ever; CmapiPruneStuck says when it has waited too long.
         _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({live.get('status', {}).get('phase', 'Unknown')})")
