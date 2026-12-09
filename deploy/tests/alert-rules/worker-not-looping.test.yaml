@@ -1,0 +1,120 @@
+# promtool test rules cases for CmapiWorkerNotLooping (#1069). deploy/tests/alert-rules-test.py puts each rule source beside this
+# file as rules.yaml and runs promtool on it; the format is Prometheus's "Unit Testing for Rules"
+# (https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
+#
+# Each worker pod exports its own cmapi_worker_last_loop_timestamp_seconds (cmapi/src/cmapi/worker.py, Worker.alive_at), read at
+# each scrape: the start of the loop's newest pass or the end of its last job, and the scrape's own time while a job runs inside
+# MAX_JOB_SECONDS (1800 s). So a value that keeps pace with the clock is a loop that is alive, also during a long job. The series
+# carry the labels a ServiceMonitor gives each pod, and time() starts at 0 in a promtool test.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  # The case of #1069. Pod b's heartbeat stays at 0: its age passes 120 s at 3m, and the alert fires 2 minutes later. Pod a loops.
+  - name: one of two worker loops stopped for 20 minutes; the alert fires for that pod, with its labels
+    interval: 1m
+    input_series:
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '0+60x20'
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090"}'
+        values: '0x20'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: cmapi, job: cmapi-worker, pod: cmapi-worker-b, instance: "10.0.0.2:9090"}
+            exp_annotations: {summary: "The cmapi worker loop has not run for 120 seconds"}
+      - eval_time: 20m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: cmapi, job: cmapi-worker, pod: cmapi-worker-b, instance: "10.0.0.2:9090"}
+            exp_annotations: {summary: "The cmapi worker loop has not run for 120 seconds"}
+
+  - name: two worker loops that run; nothing fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '0+60x20'
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090"}'
+        values: '0+60x20'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts: []
+
+  # One worker, scraped every 30 s as the ServiceMonitors do, runs one job from 1m to 11m. While the job runs, the worker exports
+  # the scrape's own time (test_worker_heartbeat_1069.py holds the worker to it); before #1069 it kept the start of the pass,
+  # 60, for the whole job, and the alert fired at 5m. Every minute is checked, so an alert that fired and cleared would show.
+  - name: one worker runs one job for 10 minutes; nothing fires during or after it
+    interval: 30s
+    input_series:
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '0+30x30'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 2m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 3m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 4m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 5m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 6m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 7m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 8m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 9m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 10m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 11m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 12m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 13m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 14m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+      - {eval_time: 15m, alertname: CmapiWorkerNotLooping, exp_alerts: []}
+
+  # A job that runs past MAX_JOB_SECONDS (1800 s) is wedged: the worker stops renewing its lease, and its heartbeat stays at
+  # 1800, the job's start plus MAX_JOB_SECONDS. The age passes 120 s at 33m, and the alert fires at 35m.
+  - name: one worker's job runs past MAX_JOB_SECONDS; the alert fires 2 minutes after the heartbeat is 120 s old
+    interval: 1m
+    input_series:
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '0+60x30 1800x10'
+    alert_rule_test:
+      - eval_time: 34m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts: []
+      - eval_time: 35m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: cmapi, job: cmapi-worker, pod: cmapi-worker-a, instance: "10.0.0.1:9090"}
+            exp_annotations: {summary: "The cmapi worker loop has not run for 120 seconds"}
+
+  # No worker is scraped: absent() fires, with the namespace of its selector.
+  - name: no worker is scraped; absent() fires after 2 minutes
+    interval: 1m
+    input_series:
+      - series: 'up{namespace="cmapi", job="cmapi-api", pod="cmapi-api-a", instance="10.0.0.9:9090"}'
+        values: '1x10'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts:
+          - exp_labels: {severity: critical, namespace: cmapi}
+            exp_annotations: {summary: "The cmapi worker loop has not run for 120 seconds"}
+
+  # A rollout replaces pod a with pod c: c starts at 7m and a stops at 8m. A pod that is gone exports nothing, so it does not
+  # alert, and the one left loops.
+  - name: a rollout that replaces a worker; the pod that left does not alert
+    interval: 1m
+    input_series:
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '0+60x8 stale'
+      - series: 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-c", instance="10.0.0.3:9090"}'
+        values: '_x7 420+60x13'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: CmapiWorkerNotLooping
+        exp_alerts: []

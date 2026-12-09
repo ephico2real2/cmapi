@@ -12,7 +12,8 @@ runs them, and re-enqueues the recurring ones.
   worker runs one job at a time, so that idle moment is "when no job is running". Every WATCH_SECONDS, also between
   jobs, the config files are read again and the rules reloaded when they changed (core/reload.py).
 - cmapi_worker_last_loop_timestamp_seconds is the heartbeat the CmapiWorkerNotLooping alert
-  watches: a Running pod with a dead loop would otherwise look healthy.
+  watches, for each pod: a Running pod with a dead loop would otherwise look healthy. It is read at each scrape
+  (Worker.alive_at), so a long job keeps it current for up to MAX_JOB_SECONDS (#1069).
 - SIGTERM: the loop finishes the current job and exits.
 - A heartbeat renews the lease while a job runs, so only a dead worker's job is claimed again.
 """
@@ -46,7 +47,8 @@ from cmapi.jobs import HANDLERS, RECURRING
 from cmapi.jobs.delivery import APPLY_STARTED, merge_started
 from cmapi.settings import Settings, settings
 
-LAST_LOOP = Gauge("cmapi_worker_last_loop_timestamp_seconds", "When the worker loop last ran")
+LAST_LOOP = Gauge("cmapi_worker_last_loop_timestamp_seconds",
+                  "When the worker loop last showed it is alive: a pass, or now during a job within MAX_JOB_SECONDS")
 BACKOFF = (5, 15, 45, 135, 405)
 MAX_ATTEMPTS = 5
 # A merge sent before any apply whose outcome no read could confirm in MAX_ATTEMPTS (#858): the next read of the PR comes after
@@ -68,6 +70,18 @@ class Worker:
     def __init__(self, ctx: AppContext, worker_id: str, poll_seconds: float = 2.0):
         self.ctx, self.worker_id, self.poll = ctx, worker_id, poll_seconds
         self._stop = threading.Event()
+        self._looped_at = 0.0                     # the start of the loop's newest pass, or the end of its last job
+        self._job_started: float | None = None    # when the job that runs now started; None between jobs
+
+    def alive_at(self) -> float:
+        """cmapi_worker_last_loop_timestamp_seconds, computed at each scrape (#1069). Between jobs, the start of the loop's newest
+        pass or the end of its last job. While a job runs, now: _heartbeat renews its lease for MAX_JOB_SECONDS, so it may run
+        that long. Past that the job is wedged, and the time stops at its limit, which CmapiWorkerNotLooping then reports. No
+        lock and no database: the lease renewal waits on the row a fenced job holds, so it could not keep this current."""
+        job_started = self._job_started
+        if job_started is None:
+            return self._looped_at
+        return min(time.time(), job_started + MAX_JOB_SECONDS)
 
     def stop(self, *_: Any) -> None:
         log.info("worker_stopping", worker=self.worker_id)
@@ -128,6 +142,7 @@ class Worker:
         finished = threading.Event()
         threading.Thread(target=self._heartbeat, args=(job_id, finished), name=f"lease-{job_id}", daemon=True).start()
         try:
+            self._job_started = time.time()                         # until the finally below: alive_at reads the job
             if handler is None:
                 raise RuntimeError(f"no handler for job kind {kind}")
             with self.ctx.db.session() as s, git_context(job_id=job_id, job_kind=kind, worker=self.worker_id,
@@ -165,6 +180,9 @@ class Worker:
                                       last_error=f"{err}; failure recording: {detail}"[:2000]))
         finally:
             finished.set()
+            # The end of the job first: a scrape between the two lines reads the job, not the pass that started before it.
+            self._looped_at = time.time()
+            self._job_started = None
         return True
 
     def _record_failure(self, job_id: int, kind: str, request_id: str | None, attempts: int, generation: int, err: str) -> None:
@@ -217,12 +235,13 @@ class Worker:
                     repo.event(repo.get_for_update(request_id), "error", "worker", f"{kind}: {err[:200]}; retrying")
 
     def loop(self) -> None:
+        LAST_LOOP.set_function(self.alive_at)
         last_gauges = 0.0
         last_sweep = 0.0
         last_config = time.time()
         recurring_ready = False
         while not self._stop.is_set():
-            LAST_LOOP.set_to_current_time()
+            self._looped_at = time.time()
             try:
                 # In the loop, not before it: this replica's own migrate initContainer may be behind another's
                 # commit, and a database restart must not end the process.
