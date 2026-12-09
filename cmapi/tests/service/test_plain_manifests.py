@@ -725,14 +725,25 @@ def test_crc_realm_sync_runs_on_an_account_and_secrets_that_exist():
     assert 'cmapi-tools = "cmapi.tools:run"' in (ROOT / "cmapi/pyproject.toml").read_text()
 
 
+# The rollback keeps these namespaces: deleting one deletes what no receipt covers, and the next run's step 3 accepts them by
+# their receipts (docs/13, "Rollback", #895).
+ROLLBACK_KEEPS = {("Namespace", "cmapi-imports"), ("Namespace", "cmapi-system")}
+
+
 def rollback_missing(text, objects):
     """Each object that the rollback's text does not name, kind and whole name. The name ends at a quote, a space or the line's end:
     with a word boundary, "route.route.openshift.io cmapi-mockup" stood for Route cmapi too, and "service cmapi-api-pods" for Service
-    cmapi-api (BUG-60, #246). Objects in cmapi-imports and cmapi-system go with their namespace; namespace cmapi was there before this wave."""
+    cmapi-api (BUG-60, #246). An object deleted by its receipt is named Kind/namespace/name in the RECORDED list (#895), the
+    namespace empty for a cluster-scoped one. Objects in cmapi-imports and cmapi-system go by their receipts or stay with their
+    namespace; namespace cmapi was there before this wave."""
+    block = re.search(r"^RECORDED=\((.*?)^\)", text, re.M | re.S)
+    recorded = set(block.group(1).split()) if block else set()
     missing = []
     for d in objects:
         kind, name, ns = d["kind"], d["metadata"]["name"], d["metadata"].get("namespace")
-        if ns in ("cmapi-imports", "cmapi-system") or (kind == "Namespace" and name == "cmapi"):
+        if ns in ("cmapi-imports", "cmapi-system") or (kind == "Namespace" and name == "cmapi") or (kind, name) in ROLLBACK_KEEPS:
+            continue
+        if f"{kind}/{ns or ''}/{name}" in recorded:
             continue
         if not re.search(rf"\b{kind.lower()}(\.[a-z.]+)? {re.escape(name)}(?=[\s\"]|$)", text, re.M):
             missing.append(f"{kind}/{name}")
@@ -751,6 +762,20 @@ def test_crc_rollback_names_every_object_the_run_creates():
 ])
 def test_the_rollback_guard_tells_a_name_from_a_longer_one(text, missing):
     objects = [{"kind": "Route", "metadata": {"name": "cmapi", "namespace": "cmapi"}}, {"kind": "Service", "metadata": {"name": "cmapi-api", "namespace": "cmapi"}}]
+    assert rollback_missing(text, objects) == missing
+
+
+@pytest.mark.parametrize("text,missing", [
+    pytest.param("RECORDED=(\n  Role/openshift-monitoring/cmapi-reader-grant-check ClusterRole//cmapi-reader\n)", [], id="each recorded"),
+    pytest.param("RECORDED=(\n  Role/openshift-monitoring/cmapi-reader-grant-check\n)", ["ClusterRole/cmapi-reader"], id="one not recorded"),
+    pytest.param("RECORDED=(\n  Role//cmapi-reader-grant-check ClusterRole/openshift-monitoring/cmapi-reader\n)",
+                 ["Role/cmapi-reader-grant-check", "ClusterRole/cmapi-reader"], id="each recorded with another namespace"),
+    pytest.param("# Role/openshift-monitoring/cmapi-reader-grant-check ClusterRole//cmapi-reader",
+                 ["Role/cmapi-reader-grant-check", "ClusterRole/cmapi-reader"], id="named outside the list"),
+])
+def test_the_rollback_guard_reads_the_recorded_list(text, missing):
+    objects = [{"kind": "Role", "metadata": {"name": "cmapi-reader-grant-check", "namespace": "openshift-monitoring"}},
+               {"kind": "ClusterRole", "metadata": {"name": "cmapi-reader"}}]
     assert rollback_missing(text, objects) == missing
 
 
@@ -813,6 +838,13 @@ def test_crc_routes_are_the_charts(chart):
     for name in ("cmapi", "cmapi-mockup"):
         plain, ours = crc("Route", name), charts(chart, "Route", name)
         assert plain["spec"] == ours["spec"] and plain["metadata"]["annotations"] == ours["metadata"]["annotations"], name
+
+
+def test_crc_alert_rules_are_the_charts(chart):
+    """#1065: the alert rules are written three times. helm/tests/compare-plain.py holds helm/cmapi-instance's equal to this
+    PrometheusRule, and deploy/tests/alert-rules-test.py runs promtool's cases on those two; this holds the old chart's equal,
+    so a rule fixed in two files and not in deploy/helm/cmapi fails here."""
+    assert crc("PrometheusRule", "cmapi")["spec"] == charts(chart, "PrometheusRule", "cmapi")["spec"]
 
 
 def test_crc_gives_the_front_door_the_charts_values(chart):

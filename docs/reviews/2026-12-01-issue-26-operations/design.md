@@ -129,7 +129,7 @@ cancellation, the operation is not deleted". Argo Workflows' `argo stop` (<https
 - A request that a step opened is not cancelled: it is an ordinary request, which its requester or an operator cancels on its
   own (`POST /api/v1/requests/{id}:cancel`). The report lists it. Cancelling an approval in flight behind people's backs would
   be a decision the person who cancels the run did not make.
-- A cancel of a run that ended is 409 `invalid-transition`. No template has an exit handler in this slice (D12).
+- A cancel of a run that ended is 409 `invalid-transition`. No template had an exit handler in this slice (D12); since #765 a template's exit step runs after a cancel, and the cancel does not stop it (docs/reviews/2026-12-08-issue-765, D9).
 
 ## D7. How a waiting step ends with its request
 
@@ -185,10 +185,10 @@ stops the start (`parse_template`). An instance does not override them in this s
 | Template | Step | Today | Issue |
 |---|---|---|---|
 | cluster-onboard | propose-registry | Skipped when clusters.yaml names the cluster; refuses otherwise. `POST /api/v1/admin/clusters:propose` is not built, and which repository holds clusters.yaml is an owner decision | #761 |
-| cluster-onboard | smoke-test | refuses (`notBuilt`), after the steps before it ran | #765 |
+| cluster-onboard | smoke-test | built (#765): a namespace of its own created and deleted through ordinary requests, each waited on until synced (docs/reviews/2026-12-08-issue-765) | #765 |
 | cluster-onboard | preflight | checks the import: connected, no finding (with the Thanos grants, #724). Thanos retention and the root Application's sync are listed as not checked | #763 |
 | reconcile | rebuild-requests | succeeds when every bot branch and pull request has its request; refuses when find-unrecorded lists any (a security design: a rebuilt row is an approved request made from Git text) | #762 |
-| every template | `onExit` | not supported: docs/02's cluster-onboard has `onExit: cleanup` for the bootstrap Secret, and the bootstrap left cluster-onboard for the baseline | |
+| every template | `onExit` | built with #765: the exit step runs once every other step has ended, a cancel included, and cluster-onboard's `cleanup` removes what its smoke test left (docs/02's `onExit: cleanup` was for the bootstrap Secret, which left cluster-onboard for the baseline) | #765 |
 
 A step that is not built refuses with its issue's number in `last_error`, so a run stops there and says why; it never reports
 a pass for what it did not do.

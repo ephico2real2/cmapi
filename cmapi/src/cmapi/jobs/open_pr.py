@@ -15,6 +15,7 @@ from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.errors import Problem
 from cmapi.core.git.workspace import request_branch
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import log
 from cmapi.core.render.manifests import folder
 from cmapi.jobs.delivery import adoption_staleness, body_of, end_adoption, request_context, title_of
@@ -71,8 +72,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
     repo, jobs = RequestRepo(s), JobRepo(s)
     # Locked, as watch_sync locks it: a retry's watch that holds it is writing the cluster, and the state is read once it is done.
     row = repo.get_for_update(job.request_id)
-    if row.status != S.SYNC_FAILED.value or row.plugin == "adoption":
-        jobs.done(job)                    # an adoption is never reverted (D11 step 4): :revert refuses it first
+    if row.status != S.SYNC_FAILED.value or row.plugin == "adoption" or is_smoke_name(row.namespace):
+        jobs.done(job)                    # an adoption (D11 step 4) and a smoke request (#765, D14) are never reverted
         return
     prev = row.plan.get("prev") or {}
     now_files, base_sha = ctx.git.read_folder(folder(row.cluster_id, row.namespace))

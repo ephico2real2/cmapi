@@ -1,6 +1,7 @@
 # The baseline's part on the kind cluster cmapi-test, applied by deploy/kind-import/up.sh: the reader of deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml,
 # rule for rule, plus nodes get/list/watch (the owner's grant, 2026-11-18). No long-lived token Secret: the import carries a
-# TokenRequest token with a 7-day lifetime (docs/02, "Tokens are bounded and rotated by the writer").
+# TokenRequest token with a 7-day lifetime (docs/02, "Tokens are bounded and rotated by the writer"). The token issuer is not here (#895):
+# up.sh applies examples/baseline/cmapi-issuer-rbac.yaml as it is, the same file as CRC's, and writes the issuer's import beside the reader's.
 apiVersion: v1
 kind: Namespace
 metadata:

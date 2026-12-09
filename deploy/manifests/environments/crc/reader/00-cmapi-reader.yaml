@@ -8,6 +8,8 @@
 # Discovery needs no rule (system:discovery).
 # The identity check needs no rule here: users/~ and selfsubjectreviews are for every authenticated user. Later waves add their own
 # rule in their own pull request. The import Secret holding this token is not YAML: deploy/crc-reader-import.sh writes it.
+# The token issuer is not here (#24, #895): it is a separate identity, and docs/13 step 7 applies examples/baseline/cmapi-issuer-rbac.yaml,
+# the file every cluster's baseline applies, as it is, after this reader's import, then deploy/crc-issuer-import.sh writes its import.
 apiVersion: v1
 kind: Namespace
 metadata:

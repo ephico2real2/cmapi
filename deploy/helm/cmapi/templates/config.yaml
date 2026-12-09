@@ -56,6 +56,7 @@ data:
       pollInterval: {{ .Values.delivery.pollInterval }}
     operations:
       engine: builtin
+      smokeTest: {{ toJson ((.Values.operations | default dict).smokeTest | default dict) }}
     events:
       publisher: none
     notifier:

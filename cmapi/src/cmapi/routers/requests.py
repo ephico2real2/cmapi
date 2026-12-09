@@ -18,6 +18,7 @@ from cmapi.core.identity.claims import Identity, automation_roles_of, is_automat
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
 from cmapi.core.models import ApprovalStatus, ChangeRequest, DecisionBody, RequestEvents, RequestPage
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import APPROVAL_WAIT
 from cmapi.core.reports import window_days
 from cmapi.core.views import request_view
@@ -298,6 +299,12 @@ def retry(request_id: RequestId, who: Identity = Depends(require("requests:retry
         row = repo.get(request_id)
         c.cfg.roles.require(who, "requests:retry", row.env)
         before = row.status
+        if before == S.FAILED.value and is_smoke_name(row.namespace):
+            # #765: a failed smoke request ended its step and the run's cleanup with it; sent again, it would make or remove a
+            # namespace that no run waits on. A new run of cluster-onboard tries again.
+            raise Problem.conflict("invalid-transition", f"{request_id} is cluster-onboard's smoke test's and failed, which ended "
+                                                         "its run: it is not retried; start cluster-onboard again",
+                                   state=row.status)
         after = repo.move(row, E.RETRY, who.username, "retry requested")
         if after is S.APPROVED:
             c.pipeline.capacity.confirm(s, row.request_id, row.cluster_id, row.env)   # the hold it took again still fits (#62)
@@ -338,6 +345,12 @@ def revert(request_id: RequestId, who: Identity = Depends(require("requests:retr
             raise Problem.conflict("invalid-transition", f"{request_id} is an adoption: it is never reverted, because a revert "
                                                          "would prune objects that existed before cmapi; :retry it once the "
                                                          "cause is removed", state=row.status)
+        if is_smoke_name(row.namespace):
+            # #765, D14: a revert is an ordinary request on a namespace that only cluster-onboard's smoke test may change (D13),
+            # and it would undo what the smoke test checked: a create's revert deletes by name what the create refused to touch.
+            raise Problem.conflict("invalid-transition", f"{request_id} is cluster-onboard's smoke test's: it is never reverted, "
+                                                         "since its run alone changes its namespace; :retry it once the cause "
+                                                         "is removed", state=row.status)
         if not row.merge_sha:
             # Before any merge Git holds nothing to revert, while the cluster may hold part of the plan: the owner decides how
             # that is undone (#286, the arbitration's row 15). Until then, :retry.

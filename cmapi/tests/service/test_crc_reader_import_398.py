@@ -36,8 +36,12 @@ with open("calls", "a") as log:
     print(json.dumps(args), file=log)
 version = Path("version")
 if args[:3] == ["get", "secret", "cmapi-cluster-crc"]:
-    assert args[3:] == ["-n", "cmapi-imports", "--ignore-not-found", "-o", "jsonpath={.metadata.resourceVersion}"]
-    print(version.read_text() if version.exists() else os.environ.get("INITIAL_VERSION", "1"))
+    # One read of the version and the import contract (deploy/kind-import/write-import.sh, import_version; #895's review).
+    assert args[3:6] == ["-n", "cmapi-imports", "--ignore-not-found"] and args[6] == "-o", args
+    assert args[7].startswith("jsonpath={.metadata.resourceVersion}|"), args
+    current = version.read_text() if version.exists() else os.environ.get("INITIAL_VERSION", "1")
+    if current:
+        print(f"{current}|CRC|cluster|cmapi|{os.environ.get('MANAGED_BY', 'cluster-baseline')}", end="")
 elif args[:2] == ["create", "token"]:
     if os.environ.get("WORKER_WINS"):
         version.write_text("2")
@@ -51,7 +55,7 @@ elif args == ["get", "configmap", "kube-root-ca.crt", "-n", "cmapi-system", "-o"
     print(os.environ["ISSUER_CA"], end="")
 elif args == ["get", "secret", "cmapi-reader-token", "-n", "cmapi-system", "-o", "json"]:
     print(json.dumps({"data": {"token": "bGVnYWN5", "ca.crt": "Y2E="}}))
-elif args[0] in ("apply", "create") and args[-2:] == ["-f", "-"]:
+elif args[0] in ("apply", "create") and args[args.index("-f") + 1:args.index("-f") + 2] == ["-"]:
     document = json.load(sys.stdin)
     current = version.read_text() if version.exists() else os.environ.get("INITIAL_VERSION", "1")
     observed = document["metadata"].get("resourceVersion")
@@ -64,13 +68,15 @@ elif args[0] in ("apply", "create") and args[-2:] == ["-f", "-"]:
         if os.environ["CLIENT_DIAGNOSTICS"] == "reject":
             sys.exit(1)
     Path("applied").write_text(json.dumps(document))
+    if args[0] == "create":  # the uid of what it created, which the writer records (deploy/kind-import/receipts.sh)
+        print("uid-created", end="")
 else:
     sys.exit("unexpected client call: " + repr(args))
 """
 
 
-def fixture_token(issued_at, lifetime):
-    claims = {"sub": "system:serviceaccount:cmapi-system:cmapi-reader", "iat": issued_at, "exp": issued_at + lifetime}
+def fixture_token(issued_at, lifetime, subject="system:serviceaccount:cmapi-system:cmapi-reader"):
+    claims = {"sub": subject, "iat": issued_at, "exp": issued_at + lifetime}
     payload = base64.urlsafe_b64encode(json.dumps(claims).encode()).rstrip(b"=").decode()
     return f"stub.{payload}.stub"
 
@@ -81,7 +87,7 @@ def import_crc(work, issued_at, lifetime=24 * 3600, ca=CA):
         client.write_text(STUB)
         client.chmod(0o755)
     token = fixture_token(issued_at, lifetime)
-    env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", CMAPI_OC="oc", KUBECONFIG=os.devnull,
+    env = dict(os.environ, PATH=f"{work}:{os.environ['PATH']}", CMAPI_OC="oc", KUBECONFIG=os.devnull, CMAPI_RECEIPTS=str(work / "receipts"),
                ISSUED_TOKEN=token, ISSUER_CA=ca)
     result = subprocess.run([ROOT / "deploy/crc-reader-import.sh"], cwd=work, env=env,
                             check=True, capture_output=True, text=True, timeout=10)
@@ -227,12 +233,24 @@ def test_manual_import_cannot_overwrite_a_concurrent_winner(tmp_path, monkeypatc
     assert json.loads((tmp_path / "applied").read_text()) == {"winner": "concurrent"}
 
 
+def test_a_secret_another_writer_made_is_left_and_no_token_is_made(tmp_path, monkeypatch):
+    """#895's review, finding 4: a Secret at the import's name without import-secret.py's annotation is not the baseline's."""
+    monkeypatch.setenv("MANAGED_BY", "someone-else")
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        import_crc(tmp_path, int(time.time()))
+    assert "not as import-secret.py writes it" in failed.value.stderr
+    calls = [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
+    assert REQUEST not in calls and not (tmp_path / "applied").exists(), calls
+
+
 def test_first_import_creates_with_the_bootstrap_manager(tmp_path, monkeypatch):
     monkeypatch.setenv("INITIAL_VERSION", "")
     secret, _, _ = import_crc(tmp_path, int(time.time()))
     assert "resourceVersion" not in secret["metadata"]
     calls = [json.loads(line) for line in (tmp_path / "calls").read_text().splitlines()]
-    assert calls[-1] == ["create", "--field-manager=crc-reader-import.sh", "-f", "-"]
+    assert calls[-1] == ["create", "--field-manager=crc-reader-import.sh", "-f", "-", "-o", "jsonpath={.metadata.uid}"]
+    # Its uid recorded at its creation, by which the rollback alone may delete it (#895's second review).
+    assert (tmp_path / "receipts/crc/Secret.cmapi-imports.cmapi-cluster-crc").read_text() == "uid-created\n"
 
 
 def test_bootstrap_accepts_short_grant_with_long_absolute_window(tmp_path, monkeypatch):

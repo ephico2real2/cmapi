@@ -93,6 +93,7 @@ def plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Call
 def _plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Callable[[Target], Edit], *, plugin: str,
                  action: str, permission: str, body: Mapping[str, Any], if_match: str | None,
                  precondition: str | None) -> Plan:
+    p.refuse_smoke_name(ns)
     st = p.registry.writable(cluster_id)
     env = st.policy.environment
     p.check_env_served(env)

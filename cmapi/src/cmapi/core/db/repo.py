@@ -83,9 +83,12 @@ class RequestRepo:
             raise Problem(404, "object-not-found", f"No request {request_id}")
         return row
 
-    def get_for_update(self, request_id: str) -> ChangeRequestRow:
-        """The row, locked until this transaction ends: what a decision reads before it counts anything."""
-        row = self.s.get(ChangeRequestRow, request_id, with_for_update=True, populate_existing=True)
+    def get_for_update(self, request_id: str, *, no_key: bool = False) -> ChangeRequestRow:
+        """The row, locked until this transaction ends: what a decision reads before it counts anything. `no_key` takes FOR NO
+        KEY UPDATE, which blocks every lock of the row but FOR KEY SHARE, the lock a foreign key check of an inserted event
+        takes, so another transaction of the same job can record an event (PostgreSQL 16, 13.3.2)."""
+        lock = {"key_share": True} if no_key else True
+        row = self.s.get(ChangeRequestRow, request_id, with_for_update=lock, populate_existing=True)
         if row is None:
             raise Problem(404, "object-not-found", f"No request {request_id}")
         return row

@@ -10,6 +10,24 @@ steps = job["steps"]; fails = []
 def check(ok, label):
     print(("  ok   " if ok else "  FAIL ") + label)
     if not ok: fails.append(label)
+# The two jobs that run the core tests build issuerpolicy/main.go, the API server's admission CEL (#895): each sets up the exact Go
+# of its go.mod by a pinned action before its Test step, which requires Go rather than skip, and the module's sums lock each module.
+GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
+module = open(os.path.join(ROOT, GO_MOD)).read()
+go_line = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.M)
+check(go_line is not None and not re.search(r"^(toolchain|replace)\s", module, re.M), "issuerpolicy Go: an exact go line, no toolchain or replace")
+for jid in ("reference-code", "service"):
+    js = ci["jobs"][jid]["steps"]
+    setup = [s for s in js if s.get("uses", "").startswith("actions/setup-go@")]
+    test = next((s for s in js if s.get("name") == "Test"), None)
+    check(len(setup) == 1 and re.fullmatch(r"actions/setup-go@[0-9a-f]{40}", setup[0]["uses"]) is not None
+          and go_line is not None and str((setup[0].get("with") or {}).get("go-version")) == go_line.group(1)
+          and "issuerpolicy/go.sum" in str((setup[0].get("with") or {}).get("cache-dependency-path"))
+          and test is not None and js.index(setup[0]) < js.index(test) and (test.get("env") or {}).get("CMAPI_REQUIRE_GO") == "1",
+          f"{jid}: issuerpolicy's Go set up, pinned and required")
+sums = {tuple(l.split()[:2]) for l in open(os.path.join(ROOT, GO_MOD[:-3] + "sum")).read().splitlines() if re.fullmatch(r"\S+ \S+ h1:\S+=", l)}
+deps = re.findall(r"^\s*(?:require\s+)?(\S+) (v\S+)(?: // indirect)?$", module, re.M)
+check(bool(deps) and all((n, v + x) in sums for n, v in deps for x in ("", "/go.mod")), "issuerpolicy go.sum: every module and its go.mod hashed")
 check(job["runs-on"] == "ubuntu-24.04", "the runner is a named release, not ubuntu-latest")
 envs = [v for s in steps for v in (s.get("env") or {}).values() if "raw.githubusercontent" in v]
 check(envs and not [e for e in envs if re.search(r"/(master|main)/", e)], "the schema URLs are pinned by commit, not master or main")
@@ -24,7 +42,7 @@ check((co.get("with") or {}).get("persist-credentials") is False, "persist-crede
 check(all(re.search(r"@[0-9a-f]{40}", s["uses"]) for s in steps if "uses" in s), "actions by full SHA")
 check("https://dl.k8s.io" in runs, "kubectl is pinned too: the runner's floats with the runner image")
 check("deploy/render-test.sh" in runs, "render.sh's result is checked, not only the absence of the placeholder")
-for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/ci-guard-mutants.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py", "deploy/tests/tree-hygiene.py"):
+for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/ci-guard-mutants.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py", "deploy/tests/tree-hygiene.py", "deploy/tests/alert-rules-test.py", "dashboards/convert.py --check"):
     check(script in runs, f"the job runs {script}")
 # #90, twice now: GNU's stat -f writes the file system's details on stdout before it fails, so "stat -f ... || stat -c ..." on Linux gives both. -c goes first, wherever a script reads a mode.
 bsd_first = [f"{os.path.relpath(os.path.join(d, f), ROOT)}:{n}" for d, _, fs in os.walk(os.path.join(ROOT, "deploy")) for f in fs if f.endswith((".sh", ".py")) and f != "ci-guard.py"
