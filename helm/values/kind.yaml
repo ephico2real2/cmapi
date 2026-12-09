@@ -442,3 +442,5 @@ portal:
       "environments": ["rnd","dev"],
       "otherInstances": {"prod":{"environments":["prod"],"url":"https://cmapi.ephico2real.com"},"staging":{"environments":["qa","uat"],"url":"https://cmapi-staging.ephico2real.com"}}
     }
+dashboards:
+  provider: none

@@ -162,7 +162,7 @@ The eight dashboards of `docs/01` ("Dashboards") are Perses dashboards in the Op
 | The source: one Grafana JSON for each dashboard | `dashboards/1-service-health.json` to `dashboards/8-system-resources.json` |
 | The conversion | `python dashboards/convert.py --write`, with podman or docker: `percli migrate --online` against Perses v0.54.0 in a container, the version that the operator runs on the hub, then `percli lint --online`. CI runs `--check` (job `manifests`). It fails when a panel, a query or a variable does not convert, or when a written file is not what the script writes |
 | The plain YAML | `deploy/manifests/environments/crc/55-perses-datasource.yaml` (PersesDatasource `cmapi-thanos`) and `56-perses-dashboards.yaml` (the eight PersesDashboards), `perses.dev/v1alpha2` |
-| The chart | `cmapi-instance`, `dashboards.provider: perses`. The default is `none`, because kind has no `perses.dev` CRDs; `helm/values/crc.yaml` sets `perses`. `grafana` and `both` are not built (#1063) |
+| The chart | `cmapi-instance`, `dashboards.provider: perses`, the default, as `docs/01` says. `helm/values/kind.yaml` sets `none`, because kind has no `perses.dev` CRDs; `helm/values/crc.yaml` sets `perses`. `grafana` and `both` are not built (#1063) |
 | The test | `cmapi/tests/service/test_dashboards.py` |
 | The decisions and their sources | [`docs/reviews/2026-12-09-dashboards/README.md`](reviews/2026-12-09-dashboards/README.md) |
 

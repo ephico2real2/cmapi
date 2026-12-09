@@ -17,8 +17,8 @@ any other folder of an environment is compared. An object that either side decla
 first unseen. A key written twice in one object is kubeconform -strict's to refuse (CI job charts), not this test's.
 Then the charts' own behaviour, each a case that fails without it: a changed instance file changes the api's and the worker's
 checksum, a changed portal config the front door's; a tag in place of a digest is refused; a restored database may not archive
-under the server name it restores from; dashboards.provider none renders no Perses object, and perses follows the release's
-namespace; the profiles of nonprod, staging and prod render; every chart lints.
+under the server name it restores from; the chart's default dashboards.provider, perses, renders the eight dashboards, none
+renders no Perses object, and perses follows the release's namespace; the profiles of nonprod, staging and prod render; every chart lints.
 
 usage: compare-plain.py. Needs helm 3.x or 4.x and PyYAML. Exit 1 on any failure.
 """
@@ -196,6 +196,14 @@ def behaviour() -> None:
     # The dashboards (#16): none renders no perses.dev object, so a site without the CRDs installs; in another namespace each
     # dashboard and each of its namespace matchers follow the release, and none still reads the cmapi namespace.
     perses = ("PersesDatasource", "PersesDashboard")
+    # docs/01: "dashboards.provider is perses (the default)". Only the required configuration is passed, so the provider is the
+    # chart's own default: an OpenShift site that relies on it gets the eight dashboards and their datasource.
+    config = yaml.safe_load((ROOT / "helm/values/kind.yaml").read_text())["config"]
+    default = template("cmapi-instance", "--set-json", "config=" + json.dumps(config))
+    boards = sorted(o["metadata"]["name"] for o in default if o["kind"] == "PersesDashboard")
+    check(len(boards) == 8 and boards == sorted(p.stem for p in (ROOT / "helm/cmapi-instance/files/dashboards").glob("*.yaml"))
+          and [o["metadata"]["name"] for o in default if o["kind"] == "PersesDatasource"] == ["cmapi-thanos"],
+          "cmapi-instance: the chart's default provider, perses, renders the eight dashboards and their datasource")
     check(not [o for o in template("cmapi-instance", "-f", "helm/values/kind.yaml") if o["kind"] in perses],
           "cmapi-instance: dashboards.provider none renders no Perses object")
     moved = [o for o in template("cmapi-instance", "-f", "helm/values/crc.yaml", namespace="cmapi-staging") if o["kind"] in perses]

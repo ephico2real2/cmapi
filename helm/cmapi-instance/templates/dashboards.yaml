@@ -1,4 +1,4 @@
-{{- if eq (.Values.dashboards.provider | default "none") "perses" }}
+{{- if eq .Values.dashboards.provider "perses" }}
 # The dashboards of the instance (environments/crc/55-perses-datasource.yaml and 56-perses-dashboards.yaml), for the Cluster
 # Observability Operator's Perses. Each files/dashboards/<name>.yaml is a dashboard's spec.config, written by dashboards/convert.py
 # from the Grafana JSON in dashboards/; each namespace="cmapi" matcher is pointed at this release's namespace, as in the alerts.

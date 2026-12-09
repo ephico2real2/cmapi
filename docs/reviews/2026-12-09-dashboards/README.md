@@ -39,7 +39,7 @@ Branch `feat/16-perses-dashboards`, 2026-12-09. Implementer: Opus 5.5 at xhigh. 
 
 **What percli drops.** `duration` is always `1h` (`migrate.go`, `Duration: "1h"`), and the Grafana `refresh` and `time` are not carried. The dashboards ship as percli writes them; a viewer sets the range and the refresh in the console.
 
-**The chart's default is `none`, not `perses`.** docs/01 says `perses (the default)`. The charts also install on kind, which has no `perses.dev` CRDs, so a default of `perses` fails there; the CRC site values set `perses`. docs/01 is the export of a live document, so its sentence changes there first.
+**The chart's default is `perses`, as docs/01 says: "dashboards.provider is perses (the default)".** The first build made it `none`, because kind has no `perses.dev` CRDs. Reviewer 1 (Codex) found that a departure from the decided design: an OpenShift site that relies on the documented default got no dashboards. The chart defaults to `perses`. The kind profile sets `none`, because kind has no Perses CRDs. The CRC profile sets `perses` explicitly. `helm/tests/compare-plain.py` renders the chart with only its required configuration and expects the eight dashboards and the datasource.
 
 **kubeconform skips the two kinds.** The pinned CRDs catalog has no `perses.dev` schema (HTTP 404, also on its `main`). The command that would make one from the operator's CRD with kubeconform's own script was refused by Claude Code's permission check, and that refusal stands (#1062). `cmapi/tests/service/test_dashboards.py` checks each object against the operator's CRD, kept verbatim in `dashboards/crds/`.
 
