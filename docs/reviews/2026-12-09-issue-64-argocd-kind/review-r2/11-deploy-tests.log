@@ -1,0 +1,18 @@
+# 2026-12-09T10:54:53Z deploy-side tests at ecdf82eb
+## argocd-vendor-test.py --upstream <implementer out>/vendor/core-install-70204ad7.yaml: rc=2; 0 ok lines; FAIL lines: 0; last: <python> can't open file 'deploy/tests/argocd-vendor-test.py --upstream <implementer out>/vendor/core-install-70204ad7.yaml': [Errno 2] No such file or directory
+## argocd-bootstrap-test.py: rc=0; 33 ok lines; FAIL lines: 0; last: 0 failure(s)
+## argocd-proof-test.py: rc=0; 23 ok lines; FAIL lines: 0; last: 0 failure(s)
+## argocd-containment-stub-test.py: rc=0; 9 ok lines; FAIL lines: 1; last: 0 failure(s)
+  ok   an empty answer with exit 1: "FAIL can-i impersonate users: '' (exit 1), not no"
+## ci-guard.py .github/workflows/ci.yml: rc=2; 0 ok lines; FAIL lines: 0; last: <python> can't open file 'deploy/tests/ci-guard.py .github/workflows/ci.yml': [Errno 2] No such file or directory
+## ci-guard-mutants.py: rc=0; 53 ok lines; FAIL lines: 0; last: ci-guard mutants: 52, not caught: 0
+## tree-hygiene.py: rc=0; 4 ok lines; FAIL lines: 0; last: tree cases failed: 0
+## doc13-test.py docs/13-crc-deployment.md: rc=2; 0 ok lines; FAIL lines: 0; last: <python> can't open file 'deploy/tests/doc13-test.py docs/13-crc-deployment.md': [Errno 2] No such file or directory
+## crc-scripts-test.sh: rc=0; last: crc script cases failed: 0
+
+In deploy/tests/restore-test.sh line 17:
+. "$(dirname "$0")/../../helm/tests/kind-lib.sh"
+  ^-- SC1091 (info): Not following: SCRIPTDIR/../../helm/tests/kind-lib.sh was not specified as input (see shellcheck -x).
+
+For more information:
+  https://www.shellcheck.net/wiki/SC1091 -- Not following: SCRIPTDIR/../../he...
