@@ -1,0 +1,9 @@
+# 2026-12-09T11:38:32Z deploy-side tests at d29560b2
+## argocd-bootstrap-test.py: rc=0; 41 ok; 0 failure(s)
+## argocd-proof-test.py: rc=0; 25 ok; 0 failure(s)
+## argocd-containment-stub-test.py: rc=0; 10 ok; 0 failure(s)
+## argocd-vendor-test.py --upstream: rc=0; 29 objects, 0 failure(s)
+## ci-guard.py: rc=0; ci cases failed: 0
+## ci-guard-mutants.py: rc=0; ci-guard mutants: 52, not caught: 0
+## tree-hygiene.py: rc=0; tree cases failed: 0
+## shellcheck argocd-containment-test.sh: clean
