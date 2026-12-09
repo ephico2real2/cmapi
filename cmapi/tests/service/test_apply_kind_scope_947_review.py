@@ -12,13 +12,13 @@
 """
 from __future__ import annotations
 
-from unittest.mock import Mock
 
 import pytest
 import yaml
 
 from cmapi.core.problem_docs import ACTIONS
 from cmapi.core.sync import ApplyDelivery
+from conftest import deliverer_mock
 from test_apply_kind_scope_924 import FOLDER, NS_DOC, POD, a_change_after, notes
 from test_flow import OLA, OPAL, auth, run_jobs
 from test_review_d_delivery import status
@@ -34,7 +34,7 @@ def doc(api_version, kind):
 
 @pytest.mark.parametrize(("api_version", "kind"), NOT_WRITTEN, ids=lambda v: v.rsplit("/", 1)[-1])
 def test_every_kind_cmapi_does_not_write_is_refused_with_the_code(api_version, kind):
-    client = Mock()
+    client = deliverer_mock()
     text = yaml.safe_dump(doc(api_version, kind))
     with pytest.raises(ValueError, match=f"nothing applied: {kind}/web: kind-not-written"):
         ApplyDelivery(client).apply_folder({"namespace.yaml": yaml.safe_dump(NS_DOC), "extra.yaml": text}, "payments-dev")
@@ -46,7 +46,7 @@ def test_every_kind_cmapi_does_not_write_is_refused_with_the_code(api_version, k
 
 def test_a_kind_that_is_no_text_is_refused_and_not_a_crash():
     """`kind: [Pod]` is not hashable: asked of a frozenset first, it must be a refusal, not a TypeError that the job retries."""
-    client = Mock()
+    client = deliverer_mock()
     files = {"namespace.yaml": yaml.safe_dump(NS_DOC), "extra.yaml": yaml.safe_dump({**POD, "kind": ["Pod"]})}
     with pytest.raises(ValueError, match="kind-not-written"):
         ApplyDelivery(client).apply_folder(files, "payments-dev")
