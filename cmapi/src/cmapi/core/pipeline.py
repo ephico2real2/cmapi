@@ -40,7 +40,7 @@ from cmapi.core.identity.claims import EXPIRY_NAME, RIGHTSIZING_NAME, Identity, 
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.owners import OwnerUnknown
 from cmapi.core.lifecycle import Event as E
-from cmapi.core.naming import check_name, check_not_unmanaged, is_label
+from cmapi.core.naming import check_name, check_not_unmanaged, is_label, is_smoke_name
 from cmapi.core.observability import (AUTO_APPROVALS, AUTO_FALLBACKS, CHANGE_REQUESTS, ENV_NOT_SERVED, PLUGIN_DISABLED,
                                       VALIDATION_FAILURES, VALIDATOR_BUSY, log)
 from cmapi.core.ports import CapacityBackend, CapacityResult, Finding, Validator
@@ -265,6 +265,14 @@ class Pipeline:
                                                        "instance: plugins.yaml disables it there",
                                     plugin=plugin, environment=env)
 
+    def refuse_smoke_name(self, ns: str, *, smoke: bool = False) -> None:
+        """#765: a smoke name (core/naming.is_smoke_name) is taken by no request but cluster-onboard's smoke test's own create
+        and delete (`smoke`). Every planner calls this first, so no other request can make, change, adopt, rebuild or delete
+        such a namespace, and the smoke test deletes only what its own create made (docs/reviews/2026-12-08-issue-765, D13)."""
+        if is_smoke_name(ns) and not smoke:
+            raise Problem.unprocessable("reserved-namespace", f"{ns} is reserved for cluster-onboard's smoke test, which alone "
+                                                              "makes, changes and deletes it", pattern="cmapi-smoke-*")
+
     def _read_folder(self, cluster_id: str, ns: str) -> tuple[dict[str, str], str]:
         if not is_label(ns):              # a path parameter such as "..": never a folder, never sent to the Git host
             raise Problem(404, "object-not-found", f"{ns!r} is not a namespace name")
@@ -326,9 +334,10 @@ class Pipeline:
                                    "Remove it in Git, then delete the namespace", paths=submodules)
         return listed
 
-    def workload_counts(self, cluster_id: str, ns: str) -> tuple[int, int]:
-        """Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0."""
-        client = self.registry.cache(cluster_id).client
+    def workload_counts(self, cluster_id: str, ns: str, client: Any = None) -> tuple[int, int]:
+        """Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0. `client`: the reader
+        that the caller has already checked is reading the cluster it means (a smoke prune, #765); else the registry's now."""
+        client = client or self.registry.cache(cluster_id).client
         try:
             # `items` without a default: KubeClient.list refuses an answer without it (#421), so none counts as 0 workloads.
             return (len(client.list("Pod", namespace=ns)["items"]),
@@ -340,7 +349,7 @@ class Pipeline:
     # ---- plan a create or update
     def plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
                        if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
-                       plugin: str = "namespaces", permission: str | None = None) -> Plan:
+                       plugin: str = "namespaces", permission: str | None = None, smoke: bool = False) -> Plan:
         """`submitted_by`: the client that sends the request for `who`, when it is not `who` (an operation's step: `who` is
         the person who started the run and `submitted_by` is svc-cmapi-workflows, docs/02 rule 4). `who` is checked as on
         their own request: the permission, the identity rules (requester_for) and the approval rules. The approval rules
@@ -350,10 +359,13 @@ class Pipeline:
         change as a namespace update, checked by its own plugin's switch (plugins.yaml) and its route's permission in the
         cluster's environment, and its request names its plugin, which the approval rules match on (`match.plugin`). The
         body keys that only they send: `sizes` and `replaceSizes` (quota), `replaceLimits` and a null limit (limitrange),
-        and `replaceMetadata` (metadata). Left out, the namespace plugin and the action's own permission."""
+        and `replaceMetadata` (metadata). Left out, the namespace plugin and the action's own permission.
+
+        `smoke`: cluster-onboard's smoke create (#765), the one request that may take a smoke name (refuse_smoke_name). Its
+        folder must be empty, at any depth, at the plan's own base: the plan judges the commit it read, never an older one."""
         try:
             return self._plan_namespace(who, cluster_id, body, action=action, if_match=if_match, reason=reason,
-                                        submitted_by=submitted_by, plugin=plugin, permission=permission)
+                                        submitted_by=submitted_by, plugin=plugin, permission=permission, smoke=smoke)
         except Problem as exc:
             count_refusal(exc)
             raise
@@ -377,13 +389,15 @@ class Pipeline:
     def _plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
                         if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
                         plugin: str = "namespaces", permission: str | None = None,
-                        system: Requester | None = None, extra_facts: Mapping[str, Any] | None = None) -> Plan:
+                        system: Requester | None = None, extra_facts: Mapping[str, Any] | None = None,
+                        smoke: bool = False) -> Plan:
         """`system`: the requester of a request that cmapi opens itself (plan_rightsizing), checked for no role and resolved
         through no directory; `extra_facts`: what the approval rules read beside the plan's own facts."""
+        ns = body["namespace"]
+        self.refuse_smoke_name(ns, smoke=smoke)
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
-        ns = body["namespace"]
         if system is None:
             self.cfg.roles.require(who, permission or ("namespaces:create" if action == "create" else "namespaces:write"), env)
         self.check_plugin_offered(plugin, env)
@@ -410,6 +424,10 @@ class Pipeline:
         prev_ns = namespace_doc(prev_files)
         if action == "create" and prev_ns:
             raise Problem.conflict("namespace-exists", f"{ns} is already in Git")
+        if action == "create" and smoke and (prev_files or self.removable_folder(cluster_id, ns, base_sha)):
+            # A delete removes every file of the folder (#616): the smoke test's folder holds nothing but what it writes.
+            raise Problem.conflict("namespace-exists", f"{ns} is in Git already at {base_sha[:8]}: the smoke test makes a "
+                                                       "namespace of its own, in an empty folder")
         if action != "create" and not prev_ns:
             raise Problem(404, "object-not-found", f"{ns} is not managed on {cluster_id}")
         etag = folder_etag(prev_files)
@@ -766,14 +784,28 @@ class Pipeline:
 
     # ---- plan a delete
     def plan_delete(self, who: Identity, cluster_id: str, ns: str, *, if_match: str | None, reason: str | None = None,
-                    extra_facts: Mapping[str, Any] | None = None) -> Plan:
+                    extra_facts: Mapping[str, Any] | None = None, submitted_by: Identity | None = None,
+                    smoke: bool = False) -> Plan:
+        """`submitted_by`: the client that sends the delete for `who`, as plan_namespace's (an operation's step, #765): `who` is
+        checked as on their own delete, and the rules decide it as sent and as `who`'s own (`starterApprovalFacts`,
+        ApprovalRules.decide), so the step never gets an approval that `who`'s own delete would not (design.md, D3).
+        `smoke`: cluster-onboard's smoke delete (#765), the one delete that may take a smoke name (refuse_smoke_name)."""
+        self.refuse_smoke_name(ns, smoke=smoke)
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
         self.cfg.roles.require(who, "namespaces:write", env)
         self.check_plugin_offered("namespaces", env)
-        return self._plan_delete(st, who, self.requester_for(who, None), ns, if_match=if_match, reason=reason,
-                                 extra_facts=extra_facts)
+        direct = self.requester_for(who, None)
+        if submitted_by is None:
+            return self._plan_delete(st, who, direct, ns, if_match=if_match, reason=reason, extra_facts=extra_facts)
+        requester = self.with_client_owners(Requester(direct.person, submitted_by, automated=True,
+                                                      starter_client_owners=direct.client_owners))
+        delegated = {**(extra_facts or {}), "requesterClient": submitted_by.client_id,
+                     "starterApprovalFacts": {"automated": direct.automated,
+                                              "requesterClient": who.client_id if who.kind == "service" else None,
+                                              "reason": None}}
+        return self._plan_delete(st, who, requester, ns, if_match=if_match, reason=reason, extra_facts=delegated)
 
     def plan_expiry_delete(self, cluster_id: str, ns: str, *, expires_at: date, facts: Mapping[str, Any]) -> Plan:
         """The delete that expire_check opens after grace (docs/01, Namespace expiration): the normal delete plan, decided by
@@ -784,6 +816,7 @@ class Pipeline:
         Refused, so the check holds it and tries the next day, when expiration is off in the environment (prod is always
         off) or when Git's `cmapi.net/expires-at` is not the date the check acted on (412 precondition-failed): the date moved
         after the read."""
+        self.refuse_smoke_name(ns)
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
@@ -885,6 +918,7 @@ class Pipeline:
 
         Self-service (#739): namespaces:write in the cluster's environment, as for any change of a namespace; the approval
         rules gate the adoption (D10)."""
+        self.refuse_smoke_name(ns)
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)
@@ -1173,7 +1207,9 @@ class Pipeline:
         ID the rendered objects carry), and a validator error refuses the plan as it refuses a request's.
 
         The fact `rebuilt` makes the rules ask people again, at least one, with no auto-approval and no self-approval
-        (ApprovalRules): the approvals were lost with the database, and Git carries no authority (docs/01)."""
+        (ApprovalRules): the approvals were lost with the database, and Git carries no authority (docs/01). A smoke name
+        is refused (refuse_smoke_name): Git does not say that a branch is the smoke test's, so none is rebuilt as another's."""
+        self.refuse_smoke_name(ns)
         st = self.registry.writable(cluster_id)
         env = st.policy.environment
         self.check_env_served(env)

@@ -2418,6 +2418,7 @@ var EVENT_LABELS = [
   ["base_changed", "Superseded by Git", "The namespace's files changed in Git after the plan.", "state change"],
   ["merge_check", "Main compared with the plan", "Before a merge or an apply, cmapi compared main with the plan's base.", "note"],
   ["apply_started", "Apply started", "Apply delivery: cmapi began applying the PR's head before the merge.", "note"],
+  ["namespace_created", "Namespace made", "The smoke test's create made its namespace with a create-only write; its delete removes that UID and no other (#765).", "note"],
   ["merge_started", "Merge sent", "The merge was sent to the Git host, so main may hold the change; the request can no longer be cancelled (#858).", "note"],
   ["merge_unconfirmed", "Merge not confirmed yet", "The merge attempts ran out with no read of the PR; the request stays pr_open and the PR is read again (#858).", "note"],
   ["applied", "Applied to the cluster", "Apply delivery: the plan was applied and confirmed by a read.", "state change"],

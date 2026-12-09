@@ -8,7 +8,9 @@ itself is checked:
 - not reserved: the built-in names below (cannot be removed) and the instance's
   namespaces.reservedPatterns (shell globs);
 - at create, not already on the cluster unless cmapi manages it (an existing, unmanaged namespace
-  is brought in through adoption, never taken over by a create).
+  is brought in through adoption, never taken over by a create);
+- not a smoke name (`cmapi-smoke-...`, alone or after the instance's prefix): cluster-onboard's smoke test alone makes,
+  changes and deletes such a namespace (#765), so no other request can take one, and the smoke test can delete what it made.
 """
 from __future__ import annotations
 
@@ -20,6 +22,15 @@ from cmapi.core.errors import Problem
 
 BUILT_IN_RESERVED = ("default", "openshift", "openshift-*", "kube-*", "cmapi-system", "cmapi-imports")
 _DNS1123_LABEL = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
+
+
+# cluster-onboard's smoke namespace, `cmapi-smoke-<hex>` between the instance's name ends (ops.smoke_name): reserved for it.
+SMOKE_PATTERNS = ("cmapi-smoke-*", "*-cmapi-smoke-*")
+
+
+def is_smoke_name(name: str) -> bool:
+    """Whether the name is one that only cluster-onboard's smoke test may use (#765)."""
+    return any(fnmatchcase(name, p) for p in SMOKE_PATTERNS)
 
 
 def reserved(name: str, patterns: Iterable[str] = ()) -> str | None:

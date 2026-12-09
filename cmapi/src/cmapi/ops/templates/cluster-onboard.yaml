@@ -1,12 +1,14 @@
-# docs/02, "Onboarding becomes shorter", and its template (config/operations/cluster-onboard.yaml). The steps that the build
-# has: wait-import (the baseline's import Secret appears and connects) and preflight (the import's checks, the Thanos retention
-# and the root Application, #763). propose-registry
-# needs POST /api/v1/admin/clusters:propose and smoke-test a namespace made and removed, which are not built: each refuses with
-# its issue, after the steps before it ran. A cluster that clusters.yaml already names skips propose-registry and wait-request.
-# docs/02's onExit: cleanup is left out: the bootstrap left cluster-onboard for the baseline, so no step makes anything to
-# clean up.
+# docs/02, "Onboarding becomes shorter", and its template (config/operations/cluster-onboard.yaml). wait-import (the baseline's
+# import Secret appears and connects) and preflight (the import's checks, the Thanos retention and the root Application, #763).
+# propose-registry needs POST /api/v1/admin/clusters:propose, which is not built: adding a cluster is a manual request (owner
+# decision 20), so for a cluster that clusters.yaml does not name it refuses with the manual instructions, after the steps
+# before it ran. A cluster that clusters.yaml names skips propose-registry and wait-request. smoke-test (#765) creates a
+# namespace of its own through cmapi's request path, waits until it is synced, deletes it and waits again: both requests take
+# the approval rules, and the delete's prune is an operator's (docs/01). cleanup is the exit step (docs/02's onExit): it runs
+# whatever the run's end, a cancel included, and removes the smoke namespace when the smoke test left it.
+# The design and its sources: docs/reviews/2026-12-08-issue-765/README.md.
 name: cluster-onboard
-description: Onboard a cluster whose baseline is applied - wait for its import, check it, propose its clusters.yaml entry.
+description: Onboard a cluster whose baseline is applied - wait for its import, check it, then create and delete a namespace on it.
 scope: new-cluster
 parameters:
   - {name: cluster-id, type: string, required: true, description: "The ID the import Secret's cmapi.net/cluster-id names"}
@@ -17,4 +19,5 @@ steps:
   - {name: propose-registry, after: [preflight]}
   - {name: wait-request, after: [propose-registry],
      inputs: {request-id: "{{steps.propose-registry.outputs.request-id}}"}}
-  - {name: smoke-test, after: [wait-request], notBuilt: "#765"}
+  - {name: smoke-test, after: [wait-request]}
+onExit: cleanup

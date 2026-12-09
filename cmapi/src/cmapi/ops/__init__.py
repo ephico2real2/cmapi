@@ -16,9 +16,10 @@ from typing import Any, Callable
 
 from sqlalchemy import select
 
-from cmapi.core.db.models import ChangeRequestRow
+from cmapi.core.db.models import ChangeRequestRow, OperationStepRow
 from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, SwitchRepo, fingerprint
 from cmapi.core.errors import Problem
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.operations import WORKFLOWS_CLIENT, StepContext, StepRefused, StepResult
 from cmapi.core.render.manifests import objects_of, own_quota
 
@@ -99,6 +100,8 @@ def select_outdated(sc: StepContext) -> StepResult:
             name = ns["metadata"]["name"]
             if labels.get("cmapi.net/managed") != "true" or labels.get("cmapi.net/tier") != tier:
                 continue
+            if is_smoke_name(name):
+                continue                                # cluster-onboard's smoke test alone changes its namespace (#765, D13)
             rq = own_quota(quotas.get(name, []), name)
             if rq is None:
                 continue                                 # nothing of the catalog is rendered there (an adopted quota, D9)
@@ -432,3 +435,239 @@ def wait_request(sc: StepContext) -> StepResult:
     if request_id is None:
         return StepResult.skipped("propose-registry opened no request", outcome="registered")
     return wait_for_request(sc, request_id)
+
+
+# --------------------------------------------------------------------------- cluster-onboard: the smoke test (#765)
+# The design and its sources: docs/reviews/2026-12-08-issue-765/README.md (D1 to D12).
+
+SMOKE_REASON = "operation:cluster-onboard"
+# A smoke request's final states in which nothing of it reached Git's main or the cluster: its approval path ended it, or its
+# delivery failed before any apply or merge (docs/02, "Git delivery": "before any apply: failed | superseded | cancelled").
+SMOKE_NOTHING_MADE = ("rejected", "cancelled", "timeout", "failed", "superseded")
+
+
+def smoke_name(ctx: Any, operation_id: str, cluster_id: str) -> str:
+    """D3: `cmapi-smoke-<the 8 hex of the operation ID>`, the same each time the step runs, between the ends the instance's
+    names take: `<value>-` of the namespacePrefix key, from operations.smokeTest's labels or annotations, and `-<value>` of the
+    namespaceSuffix key as the create fills it in (the cluster's environment on CRC)."""
+    smoke, md = ctx.operations.settings.smoke_test, ctx.cfg.metadata
+    labels, annotations = dict(smoke.labels), dict(smoke.annotations)
+    name = f"cmapi-smoke-{operation_id.rsplit('-', 1)[-1]}"
+    prefix = md.prefix_key()
+    if prefix is not None:
+        value = (labels if prefix[0] == "label" else annotations).get(prefix[1])
+        if value:
+            name = f"{value}-{name}"
+    suffix = md.suffix_key()
+    if suffix is not None:
+        sources = {"environment": ctx.pipeline.environment_of(cluster_id), "cluster": cluster_id, "instance": ctx.cfg.name}
+        value = md.filled(labels, annotations, sources)[suffix[0]].get(suffix[1])
+        if value:
+            name = f"{name}-{value}"
+    return name
+
+
+def _held_request(repo: RequestRepo, request_id: str | None, key: str) -> ChangeRequestRow | None:
+    """The request a row opened: by the ID its outputs recorded, else by its Idempotency-Key (D12)."""
+    if request_id is not None:
+        return repo.get(request_id)
+    return repo.by_idempotency(WORKFLOWS_CLIENT, key)
+
+
+def _retried(exc: Problem) -> bool:
+    """A problem the engine retries (run_step): a 5xx, a 409 or a 412. The rest are the same answer every time."""
+    return exc.status >= 500 or exc.status in (409, 412)
+
+
+def _refusal(exc: Problem) -> str:
+    """A refusal with each of its errors, which run_step's own text leaves out: a policy-violation names every key there."""
+    errors = "; ".join(f"{e.get('kind', '')} {e.get('key') or e.get('field') or ''}: "
+                       f"{e.get('detail') or e.get('message') or e.get('code')}".strip() for e in exc.errors)
+    return f"{exc.status} {exc.code}: {exc.detail}" + (f" ({errors})" if errors else "")
+
+
+def _last_note(repo: RequestRepo, request_id: str) -> str:
+    return next((e.note for e in reversed(repo.events(request_id)) if e.note), "")
+
+
+def _smoke_wait(sc: StepContext, repo: RequestRepo, row: ChangeRequestRow, what: str, known: dict[str, Any]) -> StepResult:
+    """D7: a smoke request that is not synced. Final, it fails the step: a smoke test that did not run proved nothing. Open, the
+    step waits, and the note says what a person does. A smoke request is never reverted (D14): :retry is the way on."""
+    rid, status, name, cid = row.request_id, row.status, known["namespace"], row.cluster_id
+    out = {**known, "outcome": status}
+    if status in SMOKE_NOTHING_MADE or status == "reverted":
+        if what == "create":
+            return StepResult.failed(f"the smoke create {rid} ended {status}, so the smoke test proved nothing", **out)
+        return StepResult.failed(f"the smoke delete {rid} ended {status}: {name} remains on {cid}. Its name is the smoke "
+                                 "test's alone (D13), so an operator removes it by hand, from Git and from the cluster", **out)
+    note = f"the smoke {what} {rid} is {status}"
+    if status == "awaiting_prune":
+        # D6 and D15: the smoke test runs only in apply mode, where an operator confirms the prune through cmapi.
+        note += (f": an operator confirms the prune: POST /api/v1/admin/prune:confirm with "
+                 f'{{"namespace": "{name}", "clusterId": "{cid}"}}')
+    elif status in ("sync_failed", "merge_failed"):
+        verb = "merges it" if status == "merge_failed" else "applies or watches it again"
+        last = _last_note(repo, rid)[:200]
+        note += (f" ({last})" if last else "") + f": once the cause is fixed, :retry {verb} (POST /api/v1/requests/{rid}:retry)"
+    return StepResult.wait(note, **out)
+
+
+@step("cluster-onboard", "smoke-test")
+def smoke_test(sc: StepContext) -> StepResult:
+    """docs/02, step 5: "an rnd namespace is created, synced and deleted"; docs/07: "create, wait synced, delete, wait synced"
+    (D1). Both are ordinary requests that the approval rules decide (docs/02, rule 1), opened for the person who started the run
+    and sent by svc-cmapi-workflows (D5), in the cluster's own environment (D2), on a name that only this step may take (D13).
+    The delete's prune is an operator's, as every delete's (D6). It runs only where cmapi delivers, apply mode (D15). Each
+    move resumes from the row's outputs: `namespace`, `createRequestId`, `deleteRequestId` (D12)."""
+    repo, cid = RequestRepo(sc.session), sc.parameters["cluster-id"]
+    name = sc.previous.get("namespace") or smoke_name(sc.ctx, sc.operation.operation_id, cid)
+    create = _held_request(repo, sc.previous.get("createRequestId"), sc.key_for("create"))
+    if create is None:
+        if not sc.ctx.operations.settings.smoke_test.enabled:
+            # Owner decision 37: off unless the instance enables it. Skipped is not a pass: the report says it did not run.
+            return StepResult.skipped("the smoke test is not enabled on this instance: integrations.yaml "
+                                      "operations.smokeTest.enabled is false (docs/18)", outcome="not-enabled")
+        return _open_smoke_create(sc, repo, cid, name)
+    known = {"namespace": name, "createRequestId": create.request_id, "requests": {"create": create.request_id}}
+    if create.status != "synced":
+        return _smoke_wait(sc, repo, create, "create", known)
+    return _remove_smoke(sc, repo, create, name, sc.previous.get("deleteRequestId"), known, cleanup=False)
+
+
+def _open_smoke_create(sc: StepContext, repo: RequestRepo, cluster_id: str, name: str) -> StepResult:
+    """D8: the smoke test creates a namespace of its own. The create's plan refuses a folder that Git holds at the commit it
+    plans on (Pipeline._plan_namespace, `smoke`), and its delivery makes the Namespace with a create-only write, which the API
+    server refuses for a name the cluster holds (jobs/delivery.make_smoke_namespace). D15: only where cmapi delivers."""
+    from cmapi.core.naming import check_name
+    from cmapi.jobs.delivery import mode_of
+
+    ctx = sc.ctx
+    mode = mode_of(ctx, cluster_id)
+    if mode != "apply":
+        raise StepRefused(f"{cluster_id} is delivered in {mode} mode: the smoke test runs only where cmapi applies what it "
+                          "deletes, apply mode, since only there it can make its namespace with a create-only write and delete "
+                          "that one object (docs/reviews/2026-12-08-issue-765, D15)")
+    try:
+        check_name(name, ctx.pipeline.reserved)
+    except Problem as exc:
+        raise StepRefused(f"the smoke namespace's name is refused: {exc.detail}. Its first part is the namespacePrefix value "
+                          "of integrations.yaml operations.smokeTest") from exc
+    smoke = ctx.operations.settings.smoke_test
+    body: dict[str, Any] = {"namespace": name, "labels": dict(smoke.labels), "annotations": dict(smoke.annotations)}
+    if smoke.tier:
+        body["tier"] = smoke.tier
+    key = sc.key_for("create")
+    try:
+        plan = ctx.pipeline.plan_namespace(sc.starter, cluster_id, body, action="create", reason=SMOKE_REASON,
+                                           submitted_by=sc.actor, smoke=True)
+        row = ctx.pipeline.submit(sc.actor, plan, repo, JobRepo(sc.session), idempotency_key=key,
+                                  body_fingerprint=fingerprint({"operation": key}),
+                                  justification=f"Operation {sc.operation.operation_id}: cluster-onboard's smoke test of "
+                                                f"{cluster_id}")
+    except Problem as exc:
+        held = exc.code in ("namespace-exists", "namespace-exists-unmanaged")     # the same answer at each try
+        if _retried(exc) and not held:
+            raise
+        hint = "" if held else ". Its labels, annotations and tier are integrations.yaml operations.smokeTest"
+        return StepResult.failed(f"the smoke namespace's create was refused: {_refusal(exc)}{hint}", namespace=name,
+                                 outcome="refused")
+    return StepResult.wait(f"the smoke create {row.request_id} is {row.status}", namespace=name,
+                           createRequestId=row.request_id, requests={"create": row.request_id}, outcome=row.status)
+
+
+def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, name: str, delete_id: str | None,
+                  known: dict[str, Any], *, cleanup: bool) -> StepResult:
+    """The delete of the smoke namespace, opened once, then waited on. D8: only what the smoke create made, identified by that
+    create, never by the name alone: the live Namespace is the one whose UID the create recorded when it made it, and the
+    delete's own plan removes exactly the files the create wrote (_not_as_made). Otherwise it is left as it is, and the
+    report names it. No other request can hold or change the namespace (D13), and the prune deletes that UID only (D8)."""
+    from cmapi.core.pipeline import folder_etag, namespace_doc
+    from cmapi.jobs.delivery import mode_of, smoke_birth
+
+    ctx, cid = sc.ctx, create.cluster_id
+    key = sc.key_for("delete")
+    delete = _held_request(repo, delete_id, key)
+    if delete is None:
+        mode = mode_of(ctx, cid)
+        if mode != "apply":
+            return StepResult.failed(f"{cid} is delivered in {mode} mode now: the smoke test deletes its namespace only where "
+                                     f"cmapi delivers (D15), so {name} is left for an operator", **known, outcome="mode-changed")
+        birth = smoke_birth(repo, create.request_id, cid, name)
+        live = ctx.registry.cache(cid).client.get_object("Namespace", None, name)
+        uid = ((live or {}).get("metadata") or {}).get("uid")
+        if birth is None or uid != birth:
+            return StepResult.failed(f"{name} on {cid} is not the namespace that the smoke create {create.request_id} made "
+                                     f"(UID {birth}; on the cluster: {uid}): the smoke test deletes only what it made, so it "
+                                     "leaves it as it is", **known, outcome="changed")
+        files, _ = ctx.pipeline.read_folder(cid, name)
+        if namespace_doc(files) is None:
+            gone = f"{name} has left Git: something other than the smoke test removed it"
+            return StepResult.skipped(gone, **known, outcome="gone") if cleanup else \
+                StepResult.failed(gone, **known, outcome="gone")
+        try:
+            # The delete names its create, whose recorded UID alone its prune may delete (jobs/watch_sync.prune).
+            plan = ctx.pipeline.plan_delete(sc.starter, cid, name, if_match=f'"{folder_etag(files)}"', reason=SMOKE_REASON,
+                                            submitted_by=sc.actor, smoke=True, extra_facts={"smokeCreate": create.request_id})
+            if (why := _not_as_made(create, plan)) is not None:
+                return StepResult.failed(f"{why}: the smoke test deletes only the namespace it made, as it made it, so it "
+                                         "leaves it as it is", **known, outcome="changed")
+            delete = ctx.pipeline.submit(sc.actor, plan, repo, JobRepo(sc.session), idempotency_key=key,
+                                         body_fingerprint=fingerprint({"operation": key}),
+                                         justification=f"Operation {sc.operation.operation_id}: cluster-onboard's "
+                                                       f"{'cleanup' if cleanup else 'smoke test'} of {cid}")
+        except Problem as exc:
+            if _retried(exc):
+                raise
+            return StepResult.failed(f"the smoke namespace's delete was refused: {_refusal(exc)}. {name} remains on {cid}",
+                                     **known, outcome="refused")
+    out = {**known, "deleteRequestId": delete.request_id, "requests": {**known["requests"], "delete": delete.request_id}}
+    if delete.status == "synced":
+        return StepResult.done(**out, outcome="synced")
+    return _smoke_wait(sc, repo, delete, "delete", out)
+
+
+def _not_as_made(create: ChangeRequestRow, plan: Any) -> str | None:
+    """D8 on the delete's own plan, read at one commit: what it removes is exactly what the smoke create wrote. A delete removes
+    every file of the folder at any depth (#616), so a path the create did not write, or a file that is not as it wrote it, is
+    someone's edit of Git outside cmapi (no request but the smoke test's may write the folder, D13). None when the delete may
+    be opened."""
+    wrote = {p: t for p, t in create.plan["files"].items() if t is not None}
+    other = sorted(set(plan.files) - set(wrote))
+    if other:
+        return f"{other[0]} is in the folder of {plan.namespace}, and the smoke create {create.request_id} did not write it"
+    changed = sorted(p for p, t in wrote.items() if plan.prev.get(p) != t)
+    if changed:
+        return f"{changed[0]} is not as the smoke create {create.request_id} wrote it"
+    return None
+
+
+@step("cluster-onboard", "cleanup")
+def cleanup(sc: StepContext) -> StepResult:
+    """The template's exit step (D9): it runs once every other step has ended, whatever the end, a cancel included, and removes
+    the smoke namespace when the smoke test left it, through the same delete and its checks. It waits on a smoke create that
+    is still open, and never cancels it: a run's end does not decide a request (design.md of #26, D6)."""
+    repo = RequestRepo(sc.session)
+    smoke_row = sc.session.get(OperationStepRow, (sc.operation.operation_id, "smoke-test", ""))
+    made = dict(smoke_row.outputs or {}) if smoke_row is not None else {}
+    rid = made.get("createRequestId")
+    if rid is None:
+        return StepResult.skipped("the smoke test created nothing", outcome="nothing")
+    create, name = repo.get(rid), made["namespace"]
+    known = {"namespace": name, "createRequestId": rid, "requests": {"create": rid}}
+    if create.status in SMOKE_NOTHING_MADE:
+        # A create-only write whose answer was lost made a namespace with no record: cleanup removes only a recorded one.
+        return StepResult.skipped(f"the smoke create {rid} ended {create.status}: it recorded no namespace that it made, so "
+                                  "there is nothing for cleanup to remove; its events say why", **known, outcome="nothing")
+    if create.status == "reverted":
+        return StepResult.skipped(f"the smoke create {rid} was reverted: the request its revert opened removes {name}",
+                                  **known, outcome="reverted")
+    if create.status != "synced":
+        waiting = _smoke_wait(sc, repo, create, "create", known)
+        waiting.note = f"{waiting.note}; the cleanup removes {name} once it is synced"
+        return waiting
+    smoke_delete = made.get("deleteRequestId")
+    # Skipped only when the smoke test saw its delete through; a delete this step waited on ends it Succeeded.
+    if smoke_delete is not None and not sc.previous and repo.get(smoke_delete).status == "synced":
+        return StepResult.skipped(f"the smoke test removed {name} ({smoke_delete})", **known, deleteRequestId=smoke_delete,
+                                  outcome="removed")
+    return _remove_smoke(sc, repo, create, name, smoke_delete or sc.previous.get("deleteRequestId"), known, cleanup=True)
