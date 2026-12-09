@@ -151,7 +151,11 @@ spec:
           labels: {severity: warning}
           annotations: {summary: "A delete has waited in awaiting_prune for over a day: no confirmation, or a namespace stuck Terminating"}
         - alert: CmapiWorkerBacklog
-          expr: sum(cmapi_jobs_pending{namespace="{{ .Release.Namespace }}"}) > 100
+          # Every worker pod exports the count of the whole jobs table (worker.py, Worker.gauges), so a sum over pods counts the
+          # backlog once per pod (#1065). Each pod's total is one read of the table, and the rule takes the highest worker total
+          # reported; a busy pod may still report an older read (#1071, #1072). The highest of each kind, added up, would mix
+          # reads of different ages: a pod refreshes its gauges only between jobs.
+          expr: max(sum without (kind) (cmapi_jobs_pending{namespace="{{ .Release.Namespace }}"})) > 100
           for: 15m
           labels: {severity: warning}
           annotations: {summary: "More than 100 jobs pending for 15 minutes"}

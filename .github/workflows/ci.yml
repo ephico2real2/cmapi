@@ -505,6 +505,12 @@ jobs:
           echo "874d5e72dbb819f43cff16bcd1e4f8bac5b7f2361fe1e55049b0a6c676fb0cbf  kubectl" | sha256sum -c -
           chmod +x kubectl && sudo mv kubectl /usr/local/bin/
           kubectl version --client
+          # promtool runs the alert rules' cases (#1065). v3.16.0 is the newest Prometheus release at least two weeks old (the owner's
+          # rule, cmapi/lock.sh), as the service job's; the SHA-256 is the release's sha256sums.txt.
+          curl -fsSL --retry 5 -o prometheus.tar.gz https://github.com/prometheus/prometheus/releases/download/v3.16.0/prometheus-3.16.0.linux-amd64.tar.gz
+          echo "68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34  prometheus.tar.gz" | sha256sum -c -
+          tar xzf prometheus.tar.gz --strip-components=1 prometheus-3.16.0.linux-amd64/promtool && sudo mv promtool /usr/local/bin/
+          promtool --version
           # The stubs and the guards read YAML and use httpx and RE2: from the image's hashed lock, so their dependencies are
           # the image's too and none floats (#912, #961).
           python -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi/requirements.txt
@@ -518,6 +524,8 @@ jobs:
         run: python deploy/tests/ci-guard-mutants.py
       - name: Each download survives a transient 503, and each base image two refused tokens (#609, #663)
         run: python deploy/tests/download-retry-test.py
+      - name: The alert rules' cases under promtool, and against the expressions that are wrong (#1065)
+        run: python deploy/tests/alert-rules-test.py
       - name: docs/12's commands and claims
         run: python deploy/tests/doc12-test.py docs/12-existing-postgresql.md
       - name: kind-test.sh's failures, on stubs
