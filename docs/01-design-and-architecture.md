@@ -2,7 +2,7 @@
 
 Nov 3, 2026 · @Ola
 
-**Rendered page:** [https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq](https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+**Rendered page:** built from this file and its figures by diagram-kit's `doc-page`, light only, and published privately. This file stays the source.
 
 ## Summary
 
@@ -52,6 +52,8 @@ Each cmapi instance runs on its zone's hub cluster as three workloads: the API, 
 
 ![cmapi system architecture · hub, Git, managed clusters](diagrams/architecture.png)
 
+*cmapi system architecture: hub, Git, managed clusters.*
+
 The only path from cmapi to a cluster's desired state is a merged PR that the cluster's own Argo CD pulls. Every arrow into a managed cluster is a read.
 
 | Component | Where | Role | Talks to |
@@ -78,6 +80,8 @@ cmapi runs as several independent instances, one per network zone, because each 
 | prod | prod | cmapi.ephico2real.com | portal.ephico2real.com |
 
 ![deployment instances · three zones, nothing shared at runtime but Keycloak](diagrams/deployment-instances.png)
+
+*deployment instances: three zones, nothing shared at runtime but Keycloak.*
 
 To create something in rnd or dev, a team calls the nonprod API or portal; for qa or uat, staging; for prod, prod. Calling the wrong one returns 422 environment-not-served with the URL of the instance that serves that environment.
 
@@ -122,6 +126,8 @@ instance:
 cmapi is modular at four levels, and every level is chosen by configuration, not code: an offering is a plugin, an integration is an adapter behind a core interface, a heavy concern is a separately deployable service, and a network zone is an instance. Everything else is one shared core that every plugin, service, engine and instance reuses. A review of the whole design against this found seven gaps; they are closed below.
 
 ![modular layers · clients, plugins, shared core, adapters, per-instance config](diagrams/modular-layers.png)
+
+*modular layers: clients, plugins, shared core, adapters, per-instance config.*
 
 Each layer only calls the one below it through a published interface: clients through the API, plugins through core, core through an extension point.
 
@@ -208,9 +214,7 @@ With no core or portal change, it then has routes in the spec, Swagger and ReDoc
 
 Every write runs the same pipeline, whatever the plugin. **Approval happens in cmapi, before anything reaches Git.** The API answers 202 with a ChangeRequest in pending\_approval, or already approved when an auto-approval policy matches. Only an approved request is rendered into a pull request, which the cmapi bot merges once cmapi's checks pass: after the apply, in apply mode, so that `main` records only what succeeded. The caller follows the request, not the PR.
 
-<!-- markdownlint-disable MD033 -->
-<img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/states.light.png">
-<!-- markdownlint-enable MD033 -->
+![From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted.](diagrams/git-delivery/states.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
 
@@ -262,9 +266,7 @@ The figure is steps 8 and 9 as they are since #286. The nine steps:
 | superseded | The namespace's files changed in Git after the plan | End; the caller re-plans | Released | Released |
 | reverted | :revert on a sync\_failed request; the revert is a new request through the same approval rules | End | Released, so the revert request can take it | Released |
 
-<!-- markdownlint-disable MD033 -->
-<img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
-<!-- markdownlint-enable MD033 -->
+![In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752).](diagrams/gitops-delivery/gitops-read.light.png)
 
 *Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
@@ -432,6 +434,8 @@ The metadata becomes a label set per cluster: region, zone, environment, provide
 Cluster capacity is measured ahead of time and stored; namespace usage is read live and only when it changes a decision. Creating a namespace never waits on Thanos.
 
 ![capacity data flow · three reads of Thanos, one per question](diagrams/capacity-data-flow.png)
+
+*capacity data flow: three reads of Thanos, one per question.*
 
 Placement also reads committed quota from the API watch cache and active reservations from the cmapi schema, both current to the second. The 30-minute label is the default interval; 60 minutes is the other common setting.
 
@@ -609,6 +613,8 @@ Every instance measures itself the same way: each component exposes /metrics, Se
 
 ![observability flow · per instance](diagrams/observability-flow.png)
 
+*observability flow: per instance.*
+
 **Metrics.** Prefix cmapi\_. Labels stay low-cardinality: cluster\_id, environment, plugin, kind, action, status, reason. Never namespace, user or request ID; per-namespace figures are served by the API. cmapi\_build\_info{instance, version} on every component says which instance and release a series came from.
 
 | Component | Key metrics |
@@ -731,6 +737,8 @@ Which format ships is a chart value, so dashboards are pluggable like everything
 Every instance documents itself. The OpenAPI document is generated from the running code, so Swagger UI and ReDoc can never drift from what the API accepts. A documentation layer in core refuses to start a route that is not fully described, and CI refuses a spec that breaks v1.
 
 ![self-documentation layer · code to spec to docs and checks](diagrams/self-documentation-layer.png)
+
+*self-documentation layer: code to spec to docs and checks.*
 
 | Path (per instance) | What it is | Auth |
 | --- | --- | --- |

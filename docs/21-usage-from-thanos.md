@@ -1,5 +1,7 @@
 # Usage from Thanos: how cmapi reads a managed cluster's metrics
 
+Nov 26, 2026 · @Ola
+
 With `usage.source: thanos` in `capacity.yaml`, cmapi asks each managed cluster's own Thanos Querier for the last 14 days
 of a namespace's CPU and memory, when a quota change is planned and in the daily usage sweep. This document says how it
 connects, as whom, why the cluster lets it, what the reader may do on the cluster, how the import check proves the grants,
@@ -9,13 +11,7 @@ to the code it names (see "Diagram sources").
 
 ## How it works
 
-<!-- markdownlint-disable MD033 -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="diagrams/thanos-usage/thanos-usage.dark.png">
-  <source srcset="diagrams/thanos-usage/thanos-usage.light.png">
-  <img alt="The hub checks the reader's grants at the import with a discovery call and two reviews, reads the host of the thanos-querier Route, then queries the cluster's Thanos Querier with the reader token; a missing grant leaves usage unavailable and sends no query. The CRC live run is not yet proven." src="diagrams/thanos-usage/thanos-usage.light.png">
-</picture>
-<!-- markdownlint-enable MD033 -->
+![The hub checks the reader's grants at the import with a discovery call and two reviews, reads the host of the thanos-querier Route, then queries the cluster's Thanos Querier with the reader token; a missing grant leaves usage unavailable and sends no query. The CRC live run is not yet proven.](diagrams/thanos-usage/thanos-usage.light.png)
 
 *The import check (① discovery, ② the reviews) decides whether a query is allowed. Then come the Route lookup (③), the query
 (④) and the answer (⑤). The three RoleBindings in `openshift-monitoring` are the reader's grants. A finding stops the path

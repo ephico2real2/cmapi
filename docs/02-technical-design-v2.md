@@ -2,7 +2,7 @@
 
 Nov 3, 2026 · @Ola
 
-**Rendered page:** [https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb](https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb). It is built from this file and its figures by `scripts/doc-page.sh` (pandoc 3) and published on claude.ai. It is private until it is shared from the page's Share menu. This file stays the source.
+**Rendered page:** built from this file and its figures by diagram-kit's `doc-page`, light only, and published privately. This file stays the source.
 
 The API is rebuilt in Python with FastAPI as a small core plus plugins; the consolidated design (Doc) is the business requirements baseline, and this doc is how we build it.
 
@@ -221,6 +221,8 @@ Authorization has two halves. Keycloak client roles decide what a caller may do;
 
 ![cmapi authentication · LDAP, Keycloak, callers, four checks](diagrams/v2-authentication.png)
 
+*cmapi authentication: LDAP, Keycloak, callers, four checks.*
+
 Every caller gets its token from Keycloak and sends it on each call; cmapi verifies it offline, checks the role and, for a role limited to some environments, the target's environment before the write pipeline runs.
 
 **How it works at runtime.** A person signs in once per session; after that every call carries a short-lived token that cmapi checks without contacting Keycloak.
@@ -253,6 +255,8 @@ A decoded access token for a person who requests for payments and approves prod:
 With these roles, Ola can ask for any namespace name on any cluster the prod instance serves (cmapi-requester) and approve prod requests where app-cmapi-rbac-approver-prod is an approving group (cmapi-approver). Nothing ties her to a team or a name prefix; the approval rules decide what needs approval.
 
 ![Keycloak at runtime · sign-in, call, refresh](diagrams/v2-keycloak-runtime.png)
+
+*Keycloak at runtime: sign-in, call, refresh.*
 
 Keycloak and LDAP are involved only at sign-in and refresh; the call itself (steps 5 to 7) never leaves cmapi.
 
@@ -849,6 +853,8 @@ Refused, as `invalid-secret` before any client is built, so the token is never s
 5. smoke-test: an rnd namespace is created, synced and deleted.
 
 ![Cluster import path · six checks, each with its refusal](diagrams/v2-cluster-import.png)
+
+*Cluster import path: six checks, each with its refusal.*
 
 Each refusal is a finding on that cluster only; the other clusters keep being read.
 
@@ -1768,7 +1774,7 @@ The total is multiplied by the cluster's placement.weight and capped at 100. Tie
 
 Built for one namespace at a time (story #26, criterion 1): `cmapi/src/cmapi/plugins/adoption/router.py` and `cmapi/src/cmapi/core/adoption.py`, with the candidates, the skipped list, `:adopt` and its dry run, the reads of D16 in the delivery jobs, the snapshot as the policies' base (#248), no revert of an adoption, and the Adopt view of the portal's Namespaces tab. Built (#26): `POST .../adoption:scan`, an admin operation of #252 under `adoption:write`. Not built yet: the unmanaged-namespaces report (#252), the namespace admin's SubjectAccessReview path, the worker's comparison after the sync (B4), the in-place change of a named adopted object (B3) and the label removal of D18. The design, with each decision, its reason and its sources, is docs/reviews/2026-11-14-issue-26-adoption/README.md; this section is its short form. The owner decided on #26: opt-in with `cmapi.net/adopt: "true"`, which stays on the namespace and is ignored once it is managed; cmapi reads only the live namespace state from the cluster and stays read-only there; the Namespace, ResourceQuota and LimitRange go to `cmapi-cluster-configs` as raw YAML, as they are, under tier `custom`; values that break a rule, and a missing required key, are adopted and reported, never changed or forced.
 
-<img alt="cmapi adopts a namespace that carries the opt-in label. It reads the live Namespace, ResourceQuota and LimitRange from the cluster, drops server-set fields and skipped keys, adds its system keys under tier custom, and lists each difference from the rules as a finding. After approval the bot opens a pull request with the raw YAML; Argo CD applies it, and cmapi checks that only its own keys and the field managers changed. The opt-in label stays, inert." src="diagrams/adoption/adoption.light.png">
+![cmapi adopts a namespace that carries the opt-in label. It reads the live Namespace, ResourceQuota and LimitRange from the cluster, drops server-set fields and skipped keys, adds its system keys under tier custom, and lists each difference from the rules as a finding. After approval the bot opens a pull request with the raw YAML; Argo CD applies it, and cmapi checks that only its own keys and the field managers changed. The opt-in label stays, inert.](diagrams/adoption/adoption.light.png)
 
 *The adoption flow, on the owner's sample of an existing namespace. Dashed: designed, not built. The source is `diagrams/adoption/source.html`, drawn by `diagrams/tools/draft-adoption.py`; the picture, this text and the page change together.*
 
@@ -2340,9 +2346,7 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 
 **Git delivery (#286).** The worker's two layers, the request's states in both modes, and one request in apply mode. The decisions are in `docs/reviews/2026-11-15-issue-286/README.md`.
 
-<!-- markdownlint-disable MD033 -->
-<img alt="Two layers in the worker: a Git layer with one bare partial mirror and one worktree per request in an emptyDir, and a thin PR adapter. The API reads through the host's API. The bot's token is in both pods; its SSH key and known hosts only in the worker. GitLab and Bitbucket are proposed. A pull request's base other than main is refused before the merge, and a merge that main holds is adopted (#818, #844). A rebuild after a restore reads the live cluster first (#813). Only this repository's PR into main is taken up (#812)." src="diagrams/git-delivery/architecture.light.png">
-<!-- markdownlint-enable MD033 -->
+![Two layers in the worker: a Git layer with one bare partial mirror and one worktree per request in an emptyDir, and a thin PR adapter. The API reads through the host's API. The bot's token is in both pods; its SSH key and known hosts only in the worker. GitLab and Bitbucket are proposed. A pull request's base other than main is refused before the merge, and a merge that main holds is adopted (#818, #844). A rebuild after a restore reads the live cluster first (#813). Only this repository's PR into main is taken up (#812).](diagrams/git-delivery/architecture.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. The architecture: the Git layer and the thin PR adapter in the worker, the bot account's credentials, and the hosts. Dashed box: proposed, not built.*
 
@@ -2361,9 +2365,7 @@ worker -> the host's PR API: GitHub REST, Gitea REST; proposed: GitLab, Bitbucke
 apply job -> the cluster: server-side apply, then read back (apply mode). Argo CD reads main (argocd mode)
 ```
 
-<!-- markdownlint-disable MD033 -->
-<img alt="From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/states.light.png">
-<!-- markdownlint-enable MD033 -->
+![From approved, a request opens its PR. Before any apply it can end failed, superseded or cancelled with no lock. In argocd mode and for every delete it merges first. In apply mode it records apply_started, becomes applied after a confirming read, then merged and synced; a merge that does not happen is merge_failed, which keeps the lock, the PR and the branch until :retry merges it. A PR whose base is not main is refused with pr_retargeted: the request fails and the PR is closed before an apply, and after an apply it is merge_failed. When a merge is refused or fails, the merge job reads the PR back, and a merge that main holds is adopted.](diagrams/git-delivery/states.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. The request states from approved to the end, in both delivery modes. `lock`: the state holds the namespace's lock.*
 
@@ -2382,9 +2384,7 @@ apply mode, create or change: pr_open --apply job--> apply_started (event, own t
 
 A merge that the host or a person already made is adopted, never counted as a failure: when the merge check refuses, or the merge call fails for any reason, cmapi reads the PR back, and a PR that the default branch holds goes on as merged. A person can change a PR's base after cmapi opened it, and the merge call names no base. cmapi never merges an open PR whose base is not the default branch, and never takes a merge as its own unless the default branch holds the merge sha. Before an apply, the request fails and the PR is closed with the reason (the event pr\_retargeted). After an apply, it is merge\_failed, the PR and the branch are kept, and :retry merges once a person sets the base back. A PR that a person merges into another base fails the request before an apply; after an apply, a new PR from the same branch is opened into the default branch. GitHub's 405 "Merge already in progress" is waited for, not refused. This holds while a read-back succeeds within the worker's five attempts: a merge job that gives up with its merge call sent and the PR unreadable is not covered yet (#858, #861; PR #863).
 
-<!-- markdownlint-disable MD033 -->
-<img alt="One request in apply mode: fetch, worktree, commit, push of the branch with a lease, the PR, the checks, the merge check, apply_started, the apply and its read, the merge check again, the merge pinned to the applied head, the cleanup; merge_failed when refused after the apply. Step 6 reads the PR and needs its base to be main; step 11 reads it again; a refusal or an error at step 12 reads the PR back, and a merge that main holds is adopted." src="diagrams/git-delivery/apply-sequence.light.png">
-<!-- markdownlint-enable MD033 -->
+![One request in apply mode: fetch, worktree, commit, push of the branch with a lease, the PR, the checks, the merge check, apply_started, the apply and its read, the merge check again, the merge pinned to the applied head, the cleanup; merge_failed when refused after the apply. Step 6 reads the PR and needs its base to be main; step 11 reads it again; a refusal or an error at step 12 reads the PR back, and a merge that main holds is adopted.](diagrams/git-delivery/apply-sequence.light.png)
 
 *Built in PR #288 (#286 PR-A); merged, in use on CRC. One request in apply mode, each numbered step one Git or host operation.*
 
@@ -2444,7 +2444,7 @@ Each candidate was updated on npm in 2026 (checked 2026-11-04). uniforms-pattern
 
 Each instance has one host, on nginx: the portal at `/`, and the API's paths sent to the API pods, so the browser sees one origin and the API needs no CORS (#226, #206). The image is `cmapi-portal-ui/Containerfile`: nginx 1.30.6 (stable), the portal's build and the mockup. The configuration is code in `cmapi-portal-ui/nginx/`, filled at start with four values from the chart; a start check refuses a missing or malformed one.
 
-<img alt="The browser and the CLI reach one host, the Route cmapi, which goes to the front door, nginx in the cmapi-portal image. The front door serves the portal's files and sends the API's paths to the API pods, which it finds through the headless Service cmapi-api-pods. A failed GET goes to another pod; a POST is never sent twice. Keycloak is on its own host." src="diagrams/front-door/front-door.light.png">
+![The browser and the CLI reach one host, the Route cmapi, which goes to the front door, nginx in the cmapi-portal image. The front door serves the portal's files and sends the API's paths to the API pods, which it finds through the headless Service cmapi-api-pods. A failed GET goes to another pod; a POST is never sent twice. Keycloak is on its own host.](diagrams/front-door/front-door.light.png)
 
 *The request path through the front door, with CRC's host names. Built in the chart; measured on this Mac only (#157). The source is `diagrams/front-door/source.html`, drawn by `diagrams/tools/draft-front-door.py`; the picture, this text and the page change together.*
 
@@ -2686,9 +2686,7 @@ request. A Flux signal needs `get` on that Kustomization for the reader, in its 
 `merged`, `awaiting_prune` and `sync_failed`, so a later request for the namespace is refused with 409 `change-pending`
 until this one ends. A change of the folder that no request made (a direct commit) is refused at once.
 
-<!-- markdownlint-disable MD033 -->
-<img alt="In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752)." src="diagrams/gitops-delivery/gitops-read.light.png">
-<!-- markdownlint-enable MD033 -->
+![In gitops mode cmapi merges, whatever deliverer applies main, and watch_sync confirms by read_plan: the live Namespace keys, quota hard values, LimitRange limits and the absence of removed objects against the approved plan. Argo CD's gate runs first only in argocd mode. The deliverer's status is signal only. Matches: synced. Differs at syncTimeout: sync_failed with each difference named. Only unpruned removals: awaiting_prune with an operator's notice, then a read of absence. Built in #751 (PR #752).](diagrams/gitops-delivery/gitops-read.light.png)
 
 *Built in #751's pull request (PR #752); merged. On CRC the confirming read has run in apply mode (run 48b); `gitops` mode has not run there yet. One request after the merge, in `gitops` mode, and the read every mode ends with.*
 
