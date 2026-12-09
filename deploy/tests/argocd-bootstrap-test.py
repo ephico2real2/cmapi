@@ -286,6 +286,13 @@ def rollback_ownership() -> None:
     check("rollback incomplete" in stopped and "ConfigMap/argocd-cm" in stopped and not namespace_deleted,
           f"a delete in the namespace that failed: the namespace stays and the rollback fails ({stopped[:100]!r})")
 
+    fake, stopped = rollback_case("set-orphaned", cluster(NS_UID, [], [set_ours]), ours)
+    body = next((json.loads(s) for c, s in zip(fake.calls, fake.stdin) if c[:3] == ("delete", "--raw",
+                 "/apis/argoproj.io/v1alpha1/namespaces/cmapi-argocd/applicationsets/cluster-configs-crc")), {})
+    check(body.get("propagationPolicy") == "Orphan",
+          f"#1087: with no Application, this install's ApplicationSet still goes with propagationPolicy Orphan, so an Application "
+          f"it makes meanwhile stays ({body})")
+
     fake, stopped = rollback_case("clean", cluster(NS_UID, [], []), ours)
     deleted = [c[2] for c in fake.calls if c[:2] == ("delete", "--raw")]
     check(not stopped and deleted == ["/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm", "/api/v1/namespaces/cmapi-argocd"],

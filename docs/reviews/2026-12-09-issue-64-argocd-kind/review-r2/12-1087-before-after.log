@@ -1,0 +1,6 @@
+# #1087 before: delete_recorded without the Orphan propagation
+  FAIL #1087: with no Application, this install's ApplicationSet still goes with propagationPolicy Orphan, so an Application it makes meanwhile stays ({'apiVersion': 'meta.k8s.io/v1', 'kind': 'DeleteO
+1 failure(s)
+# after
+  ok   #1087: with no Application, this install's ApplicationSet still goes with propagationPolicy Orphan, so an Application it makes meanwhile stays ({'apiVersion': 'meta.k8s.io/v1', 'kind': 'DeleteO
+0 failure(s)
