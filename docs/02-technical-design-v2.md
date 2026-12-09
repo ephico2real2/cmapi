@@ -14,7 +14,7 @@ Every decision in the requirements doc still stands except the stack; v2 adds th
 
 | Requirement | Source | Status in v2 |
 | --- | --- | --- |
-| Cluster ID on every object, format ^\[A-Z\]\[A-Z0-9\_\]{1,62}$ | Requirements doc | Kept; enforced by the ClusterScoped base model |
+| Cluster ID on every object, format `^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$` | Requirements doc | Kept; enforced by the ClusterScoped base model, checked (#891) where an ID enters: clusters.yaml, the import Secret's label `cmapi.net/cluster-id` and the lookup of a path's cluster, and held on every stored request by the check `ck_cr_cluster_id` (migrations 0019 and 0020). It ends with a letter or digit, as a Kubernetes label value must (#1030). `GET /api/v1/clusters` lists a refused import under its label, so its `clusterId` is plain text |
 | Git (cluster-configs) is desired state; each cluster's ArgoCD applies its own folder | Requirements doc | Kept |
 | Reads go live to the target cluster | Requirements doc | Kept; one read-only ServiceAccount per cluster |
 | Database records history, never replays | Requirements doc, n8n design | Kept; tables extended (Schemas) |
@@ -809,6 +809,7 @@ The region and zones also go into capacity\_snapshots, so capacity can be report
 **Discovery.** Built: cmapi lists the Secrets of cmapi-imports labelled cmapi.net/secret-type=cluster at start and every 5 minutes (`HubImportSource.list`, `ClusterRegistry._loop`), so a new or rotated Secret is picked up within 5 minutes. There is no watch of the namespace yet, and the shorter delay of a watch is not built. Each Secret goes through the checks in the diagram below, one cluster after another in one thread (`ClusterRegistry.refresh`). A Secret that fails a check becomes a finding on that cluster, and the clusters after it are still checked. Built (#419): every failure of one cluster's check is a status and a finding on that cluster, and none stops the others, the start of the API and the worker (`registry.start()` in `build_context`, `core/context.py`) or the relist. That covers an answer the client cannot read (`bad-response`, see "Client rules"), an apiUrl that `urlparse` refuses (`apiUrl is not a URL`), a Secret value that is not base64 of UTF-8 text (`field <key> is not base64 of UTF-8 text`; before, it failed the list of every Secret), and, as a last net in `ClusterRegistry.refresh`, any other error (`unreachable`, `the check failed: <error>`, with the trace in the log `cluster_check_failed`). A relist pass that raises is logged as `imports_relist_failed`, and the relist goes on (`ClusterRegistry._loop`). A failed check closes its client.
 
 - A failed LIST keeps the previous set of clusters. Nothing is retired on a read error. Built (#421): an answer that is not a list of Secrets (not JSON, not an object, no `items` field, `items` not an array, or an item that is not an object) is a failed LIST, logged as `imports_list_failed` with the reason (`HubImportSource.list`, `list_items` in `core/clients/kube.py`). Only a list that says it is empty, `items: []` or `items: null`, retires the clusters it no longer holds.
+- A cluster ID is 2 to 63 upper-case letters, digits or underscores, starting with a letter and ending with a letter or digit (`^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$`, `CLUSTER_ID_PATTERN` and `is_cluster_id`, `core/models.py`), such as `OCP_GF1`. It is stamped as the label `cmapi.net/cluster-id` on every object, and a label value, "unless empty, must begin and end with an alphanumeric character" ([Labels and Selectors](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/), fetched 2026-12-08), so an ID cannot end in `_` (#1030; #891's pattern took `OCP_`). Built (#891): an ID of another form is refused, never rewritten. (1) A clusters.yaml ID of another form stops the start with a ConfigError that identifies the offending key or list entry (`load_policies`): a text ID by its value, a list entry whose `clusterId` is not text by its index. (2) An import Secret with no label `cmapi.net/cluster-id`, or an empty one, is no import, as before #891. One whose label is text of another form is refused as `invalid-secret` before any client is made (`ClusterRegistry._check_import`), and token renewal skips it (`jobs/token_renew.py`), so its token is never sent, nor that of a token-issuer import with the same label; `GET /api/v1/clusters` lists it with its finding and its fix. (3) The lookup of a path's cluster finds none for such an ID: 404 `cluster-not-found` (`ClusterRegistry.get`), on each route that reaches the lookup; a refusal that comes first stands, such as 401, or 400 `idempotency-key-required` for a write sent without its key. (4) `cluster-onboard` refuses such an ID at its start, 422 `validation-failed`, where it would otherwise wait 24 hours for an import that is always refused, from either import source, and only a key of `cmapi-argocd-webhook` that is a cluster ID authenticates the Argo CD webhook: a token that a cluster ID's key shares with a key named with such an ID is refused as ambiguous, as before #891, and so is one it shares with a key that ends in `_`, which #891 read as a cluster ID. (5) Migration 0019 adds the check `ck_cr_cluster_id`, so every stored request has the form and the `clusterId` of a ChangeRequest response made from it satisfies its pattern; it refuses, changing nothing, while a request recorded before #891 holds another form, and docs/12, "0019", has the repair. Migration 0020 gives the check #1030's pattern and refuses in the same way while a stored request's ID ends in `_` (docs/12, "0020").
 - Two Secrets claiming one clusterId are both refused: the status is `invalid-secret` and the finding is `duplicate cluster ID in [<the two Secret names>]`. (There is no code `duplicate-cluster-id`.)
 - A Secret that disappears retires the cluster: the status is `not-imported` with the finding `no import Secret`, reads stop and its watch caches stop. Its history and requests stay in the database. `refresh` sets that status without `_set`, so it logs nothing and the metric `cmapi_cluster_status` keeps the cluster's last status.
 
@@ -910,7 +911,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from pydantic.alias_generators import to_camel
 
-ClusterId = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{1,62}$")]
+ClusterId = Annotated[str, StringConstraints(pattern=r"^[A-Z][A-Z0-9_]{0,61}[A-Z0-9]$")]
 DnsLabel  = Annotated[str, StringConstraints(pattern=r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")]
 
 class Api(BaseModel):
@@ -2567,6 +2568,39 @@ note names the object, with `kind-not-written` for a kind (`/problems/kind-not-w
 Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scoped resources from being created, except for
 ..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The
 gitops and argocd modes are unchanged: their deliverer applies the folder with its own grants.
+
+**The way out of a refused kind on the merged path (#949).** On the PR path the request ends `failed`, holding nothing: a
+person takes the object out of the folder in Git and sends the request again. On the merged path main already holds the plan
+and the request holds the namespace, so `:retry` is the way out, as for any `sync_failed` request. Only a watch that a person's
+`:retry` asked for, after the request last became `sync_failed`, reads main this way: a watch queued before the failure, still
+waiting when another job of the request failed it, reads main as the first attempt does (`_retry_asked`, `jobs/watch_sync.py`).
+Such a retry (`_apply_scope`) delivers when Git main's folder is the approved plan with only documents that cmapi does not
+write taken out (`written_documents_match`, `core/sync.py`): main holds exactly the plan's files less those left with no
+document, each file that lost no document holds the plan's text, and each that did holds the plan's other documents, objects or
+not (a written `null` is a document, an empty `---` none), compared as the JSON that the deliverer sends, keys sorted, never as Python values. Python takes `True`, `1` and `1.0` as
+equal; YAML does not ("Two nodes must have the same tag and content to be equal", [YAML 1.2.2](https://yaml.org/spec/1.2.2/),
+3.2.1.3), and JSON writes them as three annotation names, `"true"`, `"1"` and `"1.0"` ("When a dictionary is converted into
+JSON, all the keys of the dictionary are converted to strings", [Python `json`](https://docs.python.org/3/library/json.html)).
+What it applies is the approved plan with those documents set aside, in the plan's order, never main's text, so exactly the
+approved objects of the kinds that cmapi writes are written. A document that cmapi does not write is an object of a kind not in
+`WRITTEN_KINDS`, or of such a kind in another API group (`written_document`): Kubernetes "uniquely identifies objects using a
+combination of four attributes: API group, Resource type, Namespace, Name" ([Object Names and
+IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/), fetched 2026-12-08), and kubectl's
+`--prune-allowlist` is "A list of group-version-kinds (GVKs) to consider for pruning" ([Declarative Management of Kubernetes
+Objects](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/declarative-config/), fetched 2026-12-08). A DELETE names
+no group, so a removed document of another group is refused before the first write with `kind-not-written`, never sent as a
+delete of the core object of that name, and a core object of the same name that the plan keeps does not hide it (#1040's review; before it, the prune deleted that object). The retry sets such objects
+aside from the previous folder too: one that the plan removes is neither deleted nor refused, and the read does not wait for its
+absence. cmapi's prune deletes only the objects of the kinds it writes that the previous folder holds and the delivered folder
+does not, as `--prune-allowlist` limits `--prune` to the kinds it names. The note of `applied` names every object set aside,
+from the plan and from the previous folder, by kind, group and name only, and the Git revision it read. A main that still holds
+such a document is refused again with `kind-not-written`, and a main that differs in anything else is refused as before. The
+first attempt is unchanged: main must hold the plan exactly. The watch holds the request's row from its first read to its
+commit, and `open_revert` takes the same row first, so a `:revert` cannot release the request while a retry writes the
+cluster; the worker records a failure of either job in the same order, the request before the job (`REQUEST_FIRST`,
+`worker.py`), so a handler resumed after its lease passed on and the recording of its job's failure never wait on each other. A `:revert` delivers nothing here: it restores the folder as it was before the plan, object included
+(`jobs/open_pr.py`, `open_revert`), so the revert's own request is refused the same way and ends `failed`, and main keeps the
+change that the cluster lacks.
 
 **What the read compares.** The Namespace's labels and annotations that the plan writes, and the absence of each one it
 drops from the previous folder; each ResourceQuota's `spec.hard` in both directions, by value, and its `scopes` and

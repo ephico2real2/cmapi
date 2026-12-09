@@ -5,6 +5,17 @@ import { policyOf } from "./format";
 
 export const MARK = { pass: "✓", warn: "!", fail: "✕" } as const;
 
+/**
+ * The line of a dry run held because the browser is offline (PlanOutcome's `offline`, #1013, #1016): Query does not send it,
+ * and sends it once when the browser is online again. `what` is the page's word for its dry run: "check" where it has Check
+ * (dry run), "plan" where it has Plan change or plans as it opens.
+ */
+export const heldOffline = (what: "check" | "plan"): string =>
+  `The browser is offline: this ${what} waits for a connection, and is sent when the browser is online again.`;
+
+/** The status under a confirm whose check is held offline: the check is sent by itself, so it says to wait, not to press Check. */
+export const heldStatus = (confirm: string): string => `This check is waiting for a connection. ${confirm} stays off until it passes.`;
+
 /** The API's reasons, as one sentence: "dev create: 1 from approver-platform; threshold beyondTier: +1 approver-platform." */
 export const sentence = (reasons: string[]): string => (reasons.length ? `${reasons.join("; ")}.` : "");
 

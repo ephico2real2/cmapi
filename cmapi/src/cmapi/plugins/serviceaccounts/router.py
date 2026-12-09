@@ -145,7 +145,8 @@ def list_serviceaccounts(cluster_id: ClusterId, ns: NamespaceName, who: Identity
     etag = folder_etag(files)
     bindings = _live(c, cluster_id, "RoleBinding", ns)          # one list for every item's grants (the portal's one call)
     names = sorted(set(live) | {_name(d) for d in folder_.service_accounts})
-    return {"items": [_sa_view(cluster_id, ns, n, live.get(n), folder_.service_account(n), etag, folder_, bindings)
+    return {"clusterId": cluster_id,
+            "items": [_sa_view(cluster_id, ns, n, live.get(n), folder_.service_account(n), etag, folder_, bindings)
                       for n in names]}
 
 

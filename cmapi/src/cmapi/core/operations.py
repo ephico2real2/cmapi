@@ -63,13 +63,7 @@ FINAL_RUN = ("Succeeded", "Failed", "Error", "Stopped")
 DONE_OK = ("Succeeded", "Skipped")
 _DURATION = re.compile(r"^([0-9]+)([smh])$")
 _REFERENCE = re.compile(r"^\{\{(steps|parameters)\.([A-Za-z0-9-]+)(?:\.outputs\.([A-Za-z0-9-]+))?\}\}$")
-_CLUSTER_ID = re.compile(r"^[A-Za-z0-9]([-A-Za-z0-9_.]{0,61}[A-Za-z0-9])?$")
 _ENGINE_LOCK = int.from_bytes(hashlib.sha256(b"cmapi-operations").digest()[:8], "big", signed=True)
-
-
-def valid_cluster_id(value: str) -> bool:
-    """A cluster ID as an import Secret's cmapi.net/cluster-id label holds one: a label value of 1 to 63 characters."""
-    return bool(_CLUSTER_ID.fullmatch(value))
 
 
 def seconds(value: Any, where: str) -> int:

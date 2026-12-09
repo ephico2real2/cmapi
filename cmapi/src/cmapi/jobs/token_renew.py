@@ -17,9 +17,12 @@ from cmapi.core.cluster_tokens import ISSUER_IDENTITY, ISSUER_NAME, ISSUER_NAMES
 from cmapi.core.context import AppContext
 from cmapi.core.db.models import JobRow
 from cmapi.core.db.repo import JobRepo
+from cmapi.core.models import is_cluster_id
 from cmapi.core.observability import CLUSTER_TOKEN_RENEWALS, log
 from cmapi.core.registry import ClusterRegistry, HubImportSource, parse_token_expiry, token_expiry
 
+# The reason of cluster_token_renew_skipped for an import whose label cmapi.net/cluster-id is no cluster ID (#891).
+NOT_A_CLUSTER_ID = "label is no cluster ID"
 # Scan every minute; failed scans retry using the capped delays below.
 TOKEN_RENEW_EVERY = 60
 RETRY_DELAYS = (5, 10, 20, 40, 60)
@@ -99,6 +102,11 @@ def renew_imports(registry: ClusterRegistry, defaults: TokenPolicy) -> bool:
             continue
         if annotations.get("cmapi.net/managed-by") != "cluster-baseline":
             continue
+        if not is_cluster_id(cid):
+            # The registry refuses this import before any client is made (#891), so its token is not sent from here either.
+            # Named, as CmapiClusterTokenExpiring will come for it: its label is the fix (GET /api/v1/clusters).
+            log.info("cluster_token_renew_skipped", cluster_id=cid, reason=NOT_A_CLUSTER_ID)
+            continue
         try:
             if counts[cid] != 1:
                 raise RenewalError("duplicate cluster ID")
@@ -135,6 +143,9 @@ def _renew_issuers(registry: ClusterRegistry, source: HubImportSource, defaults:
             log.info("cluster_token_renew_skipped", cluster_id=cid, identity=ISSUER_IDENTITY, reason="missing expiry annotation")
             continue
         if annotations.get("cmapi.net/managed-by") != "cluster-baseline":
+            continue
+        if not is_cluster_id(cid):                      # as for the reader: neither token goes out for such a label (#891)
+            log.info("cluster_token_renew_skipped", cluster_id=cid, identity=ISSUER_IDENTITY, reason=NOT_A_CLUSTER_ID)
             continue
         try:
             if counts[cid] != 1:

@@ -22,8 +22,8 @@ from cmapi.core import kube_yaml
 from cmapi.core.adoption import ADOPT_LABEL, AdoptionSettings, Staleness, cleaned, snapshot_hash, stale
 from cmapi.core.clients.kube import KubeError
 from cmapi.core.context import AppContext
-from cmapi.core.db.models import ChangeRequestRow, JobRow
-from cmapi.core.db.repo import JobRepo, RequestRepo
+from cmapi.core.db.models import ChangeRequestRow, JobRow, RequestEventRow
+from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
 from cmapi.core.git.base import BranchRequest, GitUnavailable
 from cmapi.core.git.oplog import git_context
 from cmapi.core.git.workspace import TRAILER_PLAN_HASH, TRAILER_REQUEST, request_branch
@@ -165,12 +165,13 @@ def make_smoke_namespace(ctx: AppContext, repo: RequestRepo, client: Any, row: A
     if made.get("metadata", {}).get("name") != row.namespace or not (isinstance(uid, str) and uid):
         raise SmokeRefused(f"the API server's answer to the create of {row.namespace} names no UID of it: whether and what it "
                            "made is not known, so nothing more is applied; an operator checks it", made=True)
-    # Its own transaction, as mark_apply_started's, so a crash after it still finds the record. The job's own session holds
-    # no lock on the request's row before its first write, so the two cannot deadlock.
+    # Its own transaction, as mark_apply_started's, so a crash after it still finds the record. watch_sync's session holds the
+    # request's row FOR NO KEY UPDATE (#1040): this one only inserts the event, whose foreign key check takes FOR KEY SHARE, and
+    # writes no request row, so it never waits for the job's. The job's session marks the row updated.
     with ctx.db.session() as s:
-        records = RequestRepo(s)
-        records.event(records.get(row.request_id), NAMESPACE_CREATED, "cmapi-deliverer",
-                      f"made {row.namespace} with a create-only write (UID {uid})", {"uid": uid})
+        s.add(RequestEventRow(request_id=row.request_id, event=NAMESPACE_CREATED, status=row.status, by="cmapi-deliverer",
+                              note=f"made {row.namespace} with a create-only write (UID {uid})", detail={"uid": uid}))
+    row.updated_at = utcnow()
     return children
 
 

@@ -118,7 +118,7 @@ def test_after_the_merge_a_namespace_that_is_gone_is_not_made_again():
     ctx.git.read_folder.return_value = row.plan["files"], "main"
     client, repo, jobs = Mock(), Mock(), Mock()
     client.get_object.return_value = None
-    repo.get.return_value = row
+    repo.get_for_update.return_value = row           # watch_sync reads the request locked (#1040's review)
     with patch.object(watch_sync, "RequestRepo", return_value=repo), patch.object(watch_sync, "JobRepo", return_value=jobs), \
             patch.object(watch_sync, "_mode", return_value="apply"), patch.object(watch_sync, "_deliverer", return_value=client), \
             patch.object(watch_sync, "confirmed_by_read", return_value=(True, "ok")):
@@ -135,7 +135,7 @@ def test_after_the_merge_a_managed_replacement_namespace_is_refused_too():
     ctx.git.read_folder.return_value = row.plan["files"], "main"
     client, repo, jobs = Mock(), Mock(), Mock()
     client.get_object.return_value = ns
-    repo.get.return_value = row
+    repo.get_for_update.return_value = row           # watch_sync reads the request locked (#1040's review)
     with patch.object(watch_sync, "RequestRepo", return_value=repo), patch.object(watch_sync, "JobRepo", return_value=jobs), \
             patch.object(watch_sync, "_mode", return_value="apply"), patch.object(watch_sync, "_deliverer", return_value=client), \
             patch.object(watch_sync, "confirmed_by_read", return_value=(True, "ok")):

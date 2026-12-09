@@ -380,7 +380,7 @@
   "        if problems:",
   "            raise ValueError(\"; \".join(sorted(set(problems))))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|306-329": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/db/repo.py|315-338": [
   "    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:",
   "        \"\"\"The ledger of each request whose requirement has a slot, by request ID: every ledger the service builds, one or",
   "        many, is built here (#851). Two statements whatever the number of rows, one for the names that rebuilt requests'",
@@ -654,10 +654,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|925-925": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|156-156": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|158-158": [
   "    \"on-behalf-of-not-allowed\": \"Remove `onBehalfOf`. A person calls as themselves.\","
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|157-157": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|159-159": [
   "    \"on-behalf-of-required\": \"Name the person in `onBehalfOf`. A service client must say for whom it calls.\","
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/views.py|29-31": [
@@ -1274,16 +1274,16 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/auth.py|40-40": [
   "    def __init__(self, issuer: str, url: str, *, verify: str | bool = True, lifespan: float = 600.0,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|20-20": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/models.py|22-22": [
   "OPEN_STATES = (\"pending_approval\", \"approved\", \"pr_open\", \"applied\", \"merge_failed\", \"merged\", \"awaiting_prune\", \"sync_failed\")"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|160-160": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|169-169": [
   "    def by_idempotency(self, caller_sub: str, key: str) -> ChangeRequestRow | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|225-225": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|234-234": [
   "    def insert(self, row: ChangeRequestRow, first_event: E, by: str, note: str = \"\") -> ChangeRequestRow:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|253-258": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|262-267": [
   "    def event(self, row: ChangeRequestRow, event: str, by: str, note: str = \"\", detail: Mapping[str, Any] | None = None) -> None:",
   "        self.s.add(RequestEventRow(request_id=row.request_id, event=event, status=row.status, by=by, note=note,",
   "                                   detail=dict(detail) if detail else None))",
@@ -1291,50 +1291,50 @@
   "",
   "    def move(self, row: ChangeRequestRow, event: E, by: str, note: str = \"\", **kw: Any) -> S:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|258-258": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|267-267": [
   "    def move(self, row: ChangeRequestRow, event: E, by: str, note: str = \"\", **kw: Any) -> S:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|306-306": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|315-315": [
   "    def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|324-325": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|333-334": [
   "            for a in self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id.in_(list(ledgers)),",
   "                                                              ApprovalRow.decision == \"approve\").order_by(ApprovalRow.id)):"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|331-331": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|340-340": [
   "    def record_approval(self, row: ChangeRequestRow, who: Identity, comment: str, relayed_by: str | None,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|342-342": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|351-351": [
   "    def record_rejection(self, row: ChangeRequestRow, who: Identity, comment: str, decided_for: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|354-354": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|363-363": [
   "    def enqueue(self, kind: str, *, request_id: str | None = None, cluster_id: str = \"\", delay: float = 0,"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|367-367": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|376-376": [
   "    def claim(self, worker_id: str, lease_seconds: int = 300) -> JobRow | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|380-380": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|389-389": [
   "    def assert_lease(self, job_id: int, worker_id: str, generation: int) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|439-439": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|448-448": [
   "    def record(self, actor: Identity, action: str, target: str, detail: Mapping[str, Any] | None = None) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|443-443": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|452-452": [
   "    def recent(self, limit: int = 200) -> list[AuditEventRow]:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|451-451": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|460-460": [
   "    def get(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|455-455": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|464-464": [
   "    def value(self, name: str) -> dict[str, Any] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|461-461": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|470-470": [
   "    def set(self, name: str, value: Mapping[str, Any], by: str) -> None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|475-475": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|484-484": [
   "    def load(self, issuer: str) -> list[dict[str, Any]] | None:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|480-480": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/db/repo.py|489-489": [
   "    def save(self, issuer: str, keys: list[dict[str, Any]]) -> None:"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/identity/claims.py|73-78": [
@@ -1870,22 +1870,22 @@
   "                out[kind] = None",
   "        return out"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|149-150": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|156-157": [
   "            if finding == USAGE_NO_MONITORING:",
   "                return \"No grant can fix this: the cluster has no OpenShift monitoring, so its usage stays unavailable.\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|151-153": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|158-160": [
   "            if finding.startswith(USAGE_UNCHECKED) and GRANT_CHECK not in finding:",
   "                # The API server or one of its authorizers failed, which no grant fixes (#724): the next check asks again.",
   "                return \"Check the cluster's API server and its authorizers; the next import check, or :probe, asks again.\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|154-154": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|161-161": [
   "            return USAGE_FIX"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|678-678": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|693-693": [
   "            usage = self._usage_grants(client, st.policy) if self.usage_grants else []"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|685-690": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|700-705": [
   "                with self._lock:",
   "                    # Together, under the lock `quota_watch` reads them under: a read never pairs one cache with another's ledger.",
   "                    st.client, st.ledger, st.cache = client, ledger, cache",
@@ -1893,23 +1893,18 @@
   "                    forms = _diagnostic_forms(secret)",
   "                    st.usage_findings = [redact(f, forms) for f in usage]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|69-72": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|76-79": [
   "ROUTE_READ = ({\"verb\": \"get\", \"group\": \"route.openshift.io\", \"resource\": \"routes\", \"name\": \"thanos-querier\"},",
   "              \"get on Route thanos-querier (Role and RoleBinding cmapi-reader-thanos-route)\")",
   "QUERY_READ = ({\"verb\": \"get\", \"group\": \"monitoring.coreos.com\", \"resource\": \"prometheuses\", \"subresource\": \"api\", \"name\": \"k8s\"},",
   "              \"get on prometheuses/api k8s (RoleBinding cmapi-reader-metrics-api of Role cluster-monitoring-metrics-api)\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|74-76": [
-  "# The reader's groups as a ServiceAccount, without system:authenticated: a grant to every user (on CRC, another project's",
-  "# ClusterRoleBinding of cluster-monitoring-view) is not cmapi's and must not hide a missing one of its own (#724).",
-  "READER_GROUPS = [\"system:serviceaccounts\", \"system:serviceaccounts:cmapi-system\"]"
- ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|749-751": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|764-766": [
   "        try:",
   "            client.list(\"Namespace\")",
   "        except KubeError as exc:"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|761-789": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|776-804": [
   "    def _usage_grants(client: KubeClient, policy: ClusterPolicy | None) -> list[str]:",
   "        \"\"\"The findings of the reader's own grants for the cluster's Thanos Querier, [] when it holds them (#724).",
   "",
@@ -1940,40 +1935,45 @@
   "            return [USAGE_UNCHECKED + str(exc)[:200]]",
   "        return missing"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|771-772": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|786-787": [
   "            if not client.served(\"monitoring.coreos.com/v1\"):",
   "                return [USAGE_NO_MONITORING]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|775-775": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|790-790": [
   "        reads = [QUERY_READ] if policy and policy.thanos_url else [ROUTE_READ, QUERY_READ]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|780-781": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|795-796": [
   "                if allowed is None:          # the authorizer failed to decide: not a missing grant",
   "                    return [USAGE_UNCHECKED + \"the API server reported an authorization evaluation error\"]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|782-783": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|797-798": [
   "                if not allowed:",
   "                    missing.append(f\"{USAGE_FINDING}missing grant in {MONITORING_NAMESPACE}: {grant}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|784-786": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|799-801": [
   "        except KubeError as exc:",
   "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
   "            return [USAGE_UNCHECKED + cause]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|785-788": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|800-803": [
   "            cause = f\"missing grant in {MONITORING_NAMESPACE}: {GRANT_CHECK}\" if exc.status == 403 else str(exc)[:200]",
   "            return [USAGE_UNCHECKED + cause]",
   "        except (ClusterUnreachable, BadResponse) as exc:",
   "            return [USAGE_UNCHECKED + str(exc)[:200]]"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|79-79": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|81-83": [
+  "# The reader's groups as a ServiceAccount, without system:authenticated: a grant to every user (on CRC, another project's",
+  "# ClusterRoleBinding of cluster-monitoring-view) is not cmapi's and must not hide a missing one of its own (#724).",
+  "READER_GROUPS = [\"system:serviceaccounts\", \"system:serviceaccounts:cmapi-system\"]"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|86-86": [
   "USAGE_NO_MONITORING = USAGE_FINDING + \"the cluster serves no monitoring.coreos.com/v1, so it has no OpenShift monitoring\""
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|80-81": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|87-88": [
   "USAGE_FIX = (\"Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until \"",
   "             \"then its usage is unavailable.\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|918-924": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|941-947": [
   "    def probe(self, cluster_id: str) -> dict[str, Any]:",
   "        \"\"\"Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock.\"\"\"",
   "        with self._refresh_lock:",
@@ -1982,13 +1982,13 @@
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|268-268": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|401-401": [
   "        app = self.client.get(f\"/apis/argoproj.io/v1alpha1/namespaces/{self.namespace}/applications/{self.application}\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|227-227": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|305-305": [
   "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|352-378": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
   "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
@@ -2017,7 +2017,7 @@
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|401-401": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|404-404": [
   "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [

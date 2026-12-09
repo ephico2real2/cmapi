@@ -182,7 +182,7 @@ def _mnemonic_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
-def _namespace_page(c: AppContext, rows: list[dict[str, Any]], q: str | None, mnemonic: str | None,
+def _namespace_page(c: AppContext, cluster_id: str, rows: list[dict[str, Any]], q: str | None, mnemonic: str | None,
                     limit: int | None) -> dict[str, Any]:
     """NamespaceList (#481, design section 4.4). With none of q, mnemonic and limit sent: every row by name, as before.
     With any sent, even empty: the first `limit` matches, best first (Lister.ranked, the Quotas list's matching). The
@@ -195,7 +195,7 @@ def _namespace_page(c: AppContext, rows: list[dict[str, Any]], q: str | None, mn
         matched = [row for row in matched if row["mnemonic"] == mnemonic]
     shown = matched[:limit or SEARCH_LIMIT] if searching else matched
     items = [{k: v for k, v in row.items() if k != "app"} for row in shown]
-    return {"items": items, "total": len(matched), "facets": {"mnemonics": counts}}
+    return {"clusterId": cluster_id, "items": items, "total": len(matched), "facets": {"mnemonics": counts}}
 
 
 @router.read("/namespaces", summary="List managed namespaces on a cluster",
@@ -219,7 +219,7 @@ def list_namespaces(cluster_id: ClusterId, q: SearchText = None, mnemonic: Mnemo
         holders = RequestRepo(s).open_holders(cluster_id)
     rows = [_search_row(_namespace_view(c, cluster_id, o, holders, live_fresh=live_fresh)) for o in cache.all("Namespace")
             if (o["metadata"].get("labels") or {}).get("cmapi.net/managed") == "true"]
-    return _namespace_page(c, rows, q, mnemonic, limit)
+    return _namespace_page(c, cluster_id, rows, q, mnemonic, limit)
 
 
 # The ETag that get_namespace sets, declared so a client generated from the document can read it (#565). It is opaque

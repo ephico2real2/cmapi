@@ -153,7 +153,7 @@ const MUTANTS = [
   ["no If-Match on the change", "src/api/hooks.ts", "header: { \"Idempotency-Key\": key, \"If-Match\": ifMatchOf(etag) }", "header: { \"Idempotency-Key\": key }", "portal", "12 Quotas change: the plan"],
   ["If-Match is not a quoted entity tag", "src/api/hooks.ts", "(etag.startsWith(\"\\\"\") ? etag : `\"${etag}\"`)", "(etag)", "portal", "12 Quotas change: the plan"],
   ["the change's dry run writes", "src/api/hooks.ts", "query: { dryRun: true }, header: { \"If-Match\"", "query: { dryRun: false }, header: { \"If-Match\"", "portal", "12 Quotas change: the plan"],
-  ["the same size is planned", "src/portal/QuotasTab.tsx", "if (!same) setPlanned(change);", "setPlanned(change);", "portal", "12 Quotas change: the plan"],
+  ["the same size is planned", "src/portal/QuotasTab.tsx", "    if (same) return;\n    // Plan change on the change", "    // Plan change on the change", "portal", "12 Quotas change: the plan"],
   ["the quota approval count is wrong", "src/portal/QuotasTab.tsx", "tone: need > 1 ? \"warn\" : \"info\", title: `${need} approval", "tone: need > 1 ? \"warn\" : \"info\", title: `${need + 1} approval", "portal", "12 Quotas change: the plan"],
   ["the 202 is not shown", "src/portal/QuotasTab.tsx", "{answered?.state === \"ok\" && (", "{false && (", "portal", "12 Quotas change: the plan"],
   ["the detail's used is the hard", "src/portal/QuotasTab.tsx", "pair[0] === null ? \"—\" : `${fmt(pair[0])}${unit}`", "pair[1] === null ? \"—\" : `${fmt(pair[1])}${unit}`", "portal", "12 Quotas change: the plan"],
@@ -308,9 +308,9 @@ const MUTANTS = [
   ["#479 a changed status sentence", "src/portal/NewNamespaceTab.tsx", `title="Changed since the last check. Press Check (dry run) again."`, `title="Changed since the last check."`, "portal", "6 the Workflow"],
   ["#479 an invented sentence in the preview", "src/portal/NewNamespaceTab.tsx", "<Small>What will be created. It updates as you type.</Small>", "<Small>What will be created. It updates as you type, every second.</Small>", "portal", "6 the Workflow"],
   // PR #506 review: each defect that reviewer 1 (Codex) and reviewer 2 (Opus) found, put back; the check named for it must fail.
-  ["N1 a dry run reuses a cached pass", "src/api/hooks.ts", "even when returning to a previously checked draft.\n    staleTime: 0,\n    gcTime: 0,\n", "even when returning to a previously checked draft.\n", "portal", "N1 New namespace"],
+  ["N1 a dry run reuses a cached pass", "src/api/hooks.ts", "useQuery({ queryKey, ...DRY_RUN, enabled,", "useQuery({ queryKey, enabled,", "portal", "N1 New namespace"],
   ["#506 a change that leaves the body does not close Submit", "src/portal/NewNamespaceTab.tsx", " && planned.draft === draft;", ";", "portal", "506-01"],
-  ["#506 Check on a checked form does not ask cmapi again", "src/portal/NewNamespaceTab.tsx", "if (planIsOfForm) plan.reload();\n    else setPlanned(", "setPlanned(", "portal", "506-01"],
+  ["#506 Check on a checked form does not ask cmapi again", "src/api/hooks.ts", "{ staleTime: 0, gcTime: 0, refetchOnReconnect: false }", "{ gcTime: 0, refetchOnReconnect: false }", "portal", "506-01"],
   ["#506 an emptied default is not sent", "src/portal/metadataForm.ts", "const emptied = f.defaultFrom !== null && valueKey(f) in values;", "const emptied = false;", "direct"],
   ["#506 a default from a key that cmapi fills in stays empty", "src/portal/metadataForm.ts", "source?.derivedFrom ? target[source.derivedFrom] : typed", "typed", "portal", "506-02"],
   ["#506 a refused extra row is not marked", "src/portal/NewNamespaceTab.tsx", "if (id) refusedAt[id] = item.detail ?? item.code;", "", "portal", "506-04"],
@@ -338,10 +338,9 @@ const MUTANTS = [
   ["484-T6 the Justification is not required", "src/portal/NamespacesTab.tsx", `if (!why.trim()) out.push(`, `if (false) out.push(`, "portal", "484-T6"],
   ["484-T7 Submit is on before a check", "src/portal/NamespacesTab.tsx", `const canSubmit = planOk !== null && !held`, `const canSubmit = !held`, "portal", "484-T7"],
   ["484-T7 reverting an edit restores the old plan", "src/portal/NamespacesTab.tsx", `if (planned?.draft != null && planned.draft !== draftText)`, `if (false)`, "portal", "484-T7"],
-  ["484-T7 a pending recheck exposes its old pass", "src/api/hooks.ts", `if (query.isFetching) return { state: "sending", reload: () => void query.refetch() };`, ``, "portal", "484-T7"],
+  ["484-T7 a pending recheck exposes its old pass", "src/api/hooks.ts", `  if (query.fetchStatus === "fetching") return { state: "sending", offline: false, reload };\n`, ``, "portal", "484-T7"],
   ["#527 a re-checked change is answered from the cache", "src/api/hooks.ts", `Git, capacity and the lock move.
-    staleTime: 0,
-    gcTime: 0,`, `Git, capacity and the lock move.`, "portal", "484-T7"],
+    ...DRY_RUN,`, `Git, capacity and the lock move.`, "portal", "484-T7"],
   ["484-T8 a 409 leaves Submit on once the holder is gone", "src/portal/NamespacesTab.tsx", `{ setHeld(true); view.reload(); }`, `{ view.reload(); }`, "portal", "484-T8 409"],
   ["484-T2 a fixed key that Git holds has no row", "src/portal/namespaceChange.ts", `      else rows.push(row(kind, key, key, edit, "locked"));
 `, ``, "portal", "484-T2"],
@@ -488,9 +487,50 @@ const MUTANTS = [
   ["QR the dismissal's date has no bounds", "src/portal/QuotasRound.tsx", "kind: \"date\", min: tomorrow, max: last,", "kind: \"date\",", "portal-quotas", "Q-X"],
   ["QR the limits' quantities are not checked", "src/portal/QuotasRound.tsx", "...(cpu && !QUANTITY.cpu.test(cpu) ? [{ field: \"cpu\", text: `max.cpu: '${cpu}' is not a CPU quantity.` }] : []),", "", "portal-quotas", "Q-L"],
   ["QR PUT sends PATCH", "src/api/hooks/quotas.ts", "return w.method === \"PUT\"", "return false", "portal-quotas", "Q-LW"],
-  ["QR #1013 a check held offline reads as the plan before it", "src/api/hooks/quotas.ts", "  if (query.fetchStatus === \"paused\") return { state: \"idle\", offline: true, reload };\n", "", "portal-quotas", "1013-O"],
-  ["QR #1013 the confirm's status says to press Check while the check is held offline", "src/portal/rounds.tsx", "      status: isOfForm && plan.offline ? `This check is waiting for a connection. ${text.confirmLabel} stays off until it passes.`\n        : sendStale", "      status: sendStale", "portal-quotas", "1013-O"],
-  ["QR #1013 the held check's status stands after the form changed", "src/portal/rounds.tsx", "      status: isOfForm && plan.offline ? `This check", "      status: plan.offline ? `This check", "portal-quotas", "1013-F"],
+  // #1016: planOutcomeOf (src/api/hooks.ts) reads every dry run, useNsWritePlan's of #1013 among them.
+  ["QR #1013 a check held offline reads as the plan before it", "src/api/hooks.ts", "  if (query.fetchStatus === \"paused\") return { state: \"idle\", offline: true, reload };\n", "", "portal-quotas", "1013-O"],
+  ["QR #1013 the confirm's status says to press Check while the check is held offline", "src/portal/rounds.tsx", "      status: isOfForm && plan.offline ? heldStatus(text.confirmLabel)\n        : sendStale", "      status: sendStale", "portal-quotas", "1013-O"],
+  ["QR #1013 the held check's status stands after the form changed", "src/portal/rounds.tsx", "      status: isOfForm && plan.offline ? heldStatus", "      status: plan.offline ? heldStatus", "portal-quotas", "1013-F"],
+  ["#1016 New namespace: a check held offline is a check not made", "src/portal/NewNamespaceTab.tsx", "    if (planIsOfForm && plan.offline) return <span role=\"status\">{heldOffline(\"check\")}</span>;\n", "", "portal", "1016-N"],
+  ["#1016 New namespace: a check again in flight shows the pass before it", "src/api/hooks.ts", "  if (query.fetchStatus === \"fetching\") return { state: \"sending\", offline: false, reload };\n", "", "portal", "1016-N"],
+  ["#1016 Namespaces: a check held offline is a check not made", "src/portal/NamespacesTab.tsx", "    if (planIsOfForm && plan.offline) return <span role=\"status\">{heldOffline(\"check\")}</span>;\n", "", "portal", "1016-M"],
+  ["#1016 Adopt: a check held offline is a check not made", "src/portal/AdoptView.tsx", "    if (planIsOfForm && plan.offline) return <span role=\"status\">{heldOffline(\"check\")}</span>;\n", "", "portal", "1016-A"],
+  ["#1016 Service accounts, create: a check held offline has no line", "src/portal/ServiceAccountsCard.tsx", "busy: isOfForm && plan.offline ? heldOffline(\"check\") : checked !== null", "busy: checked !== null", "portal", "1016-S"],
+  ["#1016 Service accounts, create: a check held offline says it did not pass", "src/portal/ServiceAccountsCard.tsx", "      status: isOfForm && plan.offline ? heldStatus(\"Submit request\")\n        : !checked", "      status: !checked", "portal", "1016-S"],
+  ["#1016 Service accounts, removal: a check held offline has no line", "src/portal/ServiceAccountsCard.tsx", "panel.busy = plan.offline ? heldOffline(\"check\") : plan.state", "panel.busy = plan.state", "portal", "1016-R"],
+  ["#1016 Service accounts, removal: a check held offline has no status", "src/portal/ServiceAccountsCard.tsx", "status: plan.offline ? heldStatus(confirmLabel) : \"\"", "status: \"\"", "portal", "1016-R"],
+  ["#1016 Expiration: a plan held offline is a plan not made", "src/portal/ExpirationTab.tsx", "      {plan.offline && planIsOfForm && <span role=\"status\">{heldOffline(\"plan\")}</span>}\n", "", "portal", "1016-E"],
+  ["#1016 Expiration: a plan again in flight shows the plan before it", "src/api/hooks.ts", "  if (query.fetchStatus === \"fetching\") return { state: \"sending\", offline: false, reload };\n", "", "portal", "1016-E"],
+  ["#1016 Quotas change: a plan held offline is a plan not made", "src/portal/QuotasTab.tsx", "Submit change sends nothing until it passes (#1016). */}\n      {plan.offline && <span", "Submit change sends nothing until it passes (#1016). */}\n      {false && <span", "portal", "1016-Q"],
+  ["#1016 Protection: a plan held offline is a plan not made", "src/portal/QuotasTab.tsx", "Submit request stays off (#1016). */}\n            {plan.offline && <span", "Submit request stays off (#1016). */}\n            {false && <span", "portal", "1016-P"],
+  ["#1016 Delete namespace: a plan held offline is a plan not made", "src/portal/DeleteNamespace.tsx", "          {plan.offline && <span role=\"status\">{heldOffline(\"plan\")}</span>}\n", "", "portal", "1016-D"],
+  ["#1016 New namespace: a Check waiting for its ranking says nothing of it", "src/portal/NewNamespaceTab.tsx", "    if (live?.step === \"running\") return <span role=\"status\">{preview.paused ? heldOffline(\"check\") : \"Checking with cmapi\u2026\"}</span>;\n", "", "portal", "1016-K"],
+  ["#1016 New namespace: the pass before stays on while a Check waits for its ranking", "src/portal/NewNamespaceTab.tsx", "    setCheck({ id, form: formKey, step: \"running\" });\n", "", "portal", "1016-K"],
+  ["#1016 a dry run on the page is asked again by itself on reconnect", "src/api/hooks.ts", "export const DRY_RUN = { staleTime: 0, gcTime: 0, refetchOnReconnect: false } as const;", "export const DRY_RUN = { staleTime: 0, gcTime: 0 } as const;", "portal", "1016-N"],
+  ["#1016 Expiration: Plan change on the change that is planned asks nothing", "src/portal/ExpirationTab.tsx", "    if (planIsOfForm) plan.reload();\n    else setPlanned(change);\n", "    setPlanned(change);\n", "portal", "1016-X"],
+  ["#1016 Quotas change: Plan change on the change that is planned asks nothing", "src/portal/QuotasTab.tsx", "    if (planIsOfForm) plan.reload();\n    else setPlanned(change);\n", "    setPlanned(change);\n", "portal", "1016-Y"],
+  // Review of PR #1032 (reviewer 1 Codex, reviewer 2 Opus): a pass is of the write that this Check asked, on the cluster that its
+  // ranking names, until the form changes; a Check of the write checked asks again; X and Y see the new answer.
+  ["#1016 review, New namespace: a Check plans the cluster on the page, not the one its ranking names", "src/portal/NewNamespaceTab.tsx", "write: { cluster: first, body:", "write: { cluster: cluster ?? first, body:", "portal", "1016-V"],
+  ["#1016 review, New namespace: a Check plans the name on the cluster on the page", "src/portal/NewNamespaceTab.tsx", "body: { ...body, namespace: at.nsName }, ask } });", "body, ask } });", "portal", "1016-W"],
+  ["#1016 review, New namespace: a form changed back has its pass again", "src/portal/NewNamespaceTab.tsx", "  if (check?.form != null && check.form !== formKey) setCheck({ ...check, form: null });\n", "", "portal", "1016-T"],
+  ["#1016 review, New namespace: a Check that the form left goes on", "src/portal/NewNamespaceTab.tsx", "  useLayoutEffect(() => () => { checkNumber.current += 1; }, [formKey]);\n", "", "portal", "1016-Z"],
+  ["#1016 review, New namespace: a Check that the form left still says it waits", "src/portal/NewNamespaceTab.tsx", "if (live?.step === \"running\")", "if (check?.step === \"running\")", "portal", "1016-H"],
+  ["#1016 review, Quotas change: the page keeps the first approval", "src/portal/QuotasTab.tsx", "const appr = planOk ? approvalOf(planOk, env) : null;", "const firstApproval = useRef<ReturnType<typeof approvalOf> | null>(null);\n  const appr = planOk ? (firstApproval.current ??= approvalOf(planOk, env)) : null;", "portal", "1016-Y"],
+  ["#1016 review, Expiration: the page keeps the first approval", "src/portal/ExpirationTab.tsx", "const appr = planOk ? approvalOf(planOk) : null;", "const firstApproval = useRef<ReturnType<typeof approvalOf> | null>(null);\n  const appr = planOk ? (firstApproval.current ??= approvalOf(planOk)) : null;", "portal", "1016-X"],
+  // Review 2 of PR #1032 (Codex; reproduced and fixed by Opus): one Check state on New namespace, the Check number in the
+  // rounds' key, one dry-run hook that asks again without joining an earlier fetch, the rounds' pass by the write it sends.
+  ["#1016 review 2, a Check again joins the dry run in flight", "src/api/hooks.ts", "    void client.cancelQueries({ queryKey, exact: true }, { silent: true });\n", "", "portal", "1016-G"],
+  ["#1016 review 2, Quotas rounds: a Check again is the query of the Check before", "src/api/hooks/quotas.ts", "useDryRun([\"ns-write-plan\", check, w]", "useDryRun([\"ns-write-plan\", w]", "portal-quotas", "1016-RG"],
+  ["#1016 review 2, Quotas rounds: a Check keeps the number of the Check before", "src/portal/rounds.tsx", "    setCheckNumber((n) => n + 1);\n", "", "portal-quotas", "1016-L"],
+  ["#1016 review 2, Quotas rounds: the pass is of the form's fields, not of the write it sends", "src/portal/rounds.tsx", "JSON.stringify(writeOf(Object.fromEntries(Object.entries(v).map(([k, x]) => [k, planned.has(k) ? x : \"\"])), \"\"))", "JSON.stringify(Object.entries(v).filter(([k]) => planned.has(k)).sort())", "portal-quotas", "1016-RA"],
+  ["#1016 review 2, New namespace: a Check that ranks nothing keeps the plan before", "src/portal/NewNamespaceTab.tsx", "if (!first || !ask) return end(\"unplaced\");", "if (!first || !ask) return setCheck(check);", "portal", "1016-B"],
+  ["#1016 review 2, New namespace: a plan that a change ended is still asked", "src/portal/NewNamespaceTab.tsx", "const write = live?.step === \"planned\" ? live.write : null;", "const write = check?.step === \"planned\" ? check.write : null;", "portal", "1016-F"],
+  ["#1016 review 2, New namespace: the middle of the name is not in the form's stamp", "src/portal/NewNamespaceTab.tsx", "current?.name ?? tier, desired, typed, extras, why,", "current?.name ?? tier, typed, extras, why,", "portal", "1016-I"],
+  ["#1016 review 2, New namespace: the day is in the stamp of a form with no date", "src/portal/NewNamespaceTab.tsx", "expiryRules && expires ? [expires, today] : null]);", "today]);", "portal", "1016-O"],
+  ["#1016 review 2, New namespace: a Check checks the name on the cluster on the page", "src/portal/NewNamespaceTab.tsx", "const at = fieldsOn(first ?? cluster ?? \"\");", "const at = fieldsOn(cluster ?? \"\");", "portal", "1016-W"],
+  ["#1016 review 2, New namespace: the checks of a Check that a change ended are kept", "src/portal/NewNamespaceTab.tsx", "    if (!current()) return;\n    setChecked(", "    setChecked(", "portal", "1016-Z"],
+  ["#1016 review 3, New namespace: the browser checks the page of the ranking before this Check's", "src/portal/NewNamespaceTab.tsx", "    flushSync(() => setChecked({ inputs: inputsOf(at), result: found }));\n", "    setChecked({ inputs: inputsOf(at), result: found });\n", "portal", "1016-3N"],
   ["QR the limits' Git and live columns swap", "src/portal/QuotasRound.tsx", "cell(limitOf(v.limitRange, type, part, res)), cell(limitOf(v.live?.limitRange, type, part, res))", "cell(limitOf(v.live?.limitRange, type, part, res)), cell(limitOf(v.limitRange, type, part, res))", "portal-quotas", "Q-L"],
   ["QR a key the cluster changed is not marked", "src/portal/QuotasRound.tsx", "const drift = k.owner !== \"unmanaged\" && k.git !== k.value;", "const drift = false;", "portal-quotas", "Q-M"],
   ["QR the custom tier is a choice", "src/portal/QuotasRound.tsx", "if (typeof t.name !== \"string\" || t.custom === true || out.some((x) => x.name === t.name)) continue;", "if (typeof t.name !== \"string\" || out.some((x) => x.name === t.name)) continue;", "portal-quotas", "Q-T "],
@@ -585,11 +625,12 @@ const MUTANTS = [
 
 const SUITE_TIMEOUT_MS = 240_000;
 const only = process.argv[2];
-// Each text must be in its file exactly one time. Check all of them before the first build, not in the middle of a run.
-const stale = MUTANTS.filter(([, file, from]) => readFileSync(join(app, file), "utf8").split(from).length !== 2).map(([what, file]) => `${what} (${file})`);
-if (stale.length) throw new Error(`the text of these mutants is not in the source exactly one time: ${stale.join("; ")}`);
 const selected = MUTANTS.filter(([what]) => !only || what.includes(only));
 if (!selected.length) throw new Error(`No mutant matches ${only}`);
+// Each text must be in its file exactly one time. Check those of the mutants selected before the first build, not in the middle
+// of a run: a run with a name stops on the text of its own mutants, never on another's, and a run of all checks every one.
+const stale = selected.filter(([, file, from]) => readFileSync(join(app, file), "utf8").split(from).length !== 2).map(([what, file]) => `${what} (${file})`);
+if (stale.length) throw new Error(`the text of these mutants is not in the source exactly one time: ${stale.join("; ")}`);
 function runSuite(suite, checks) {
   return spawnSync(process.execPath, [join(app, "tests", "api", `${suite}.test.mjs`)], {
     cwd: app, env: { ...process.env, CHECK: checks ?? "" }, encoding: "utf8", timeout: SUITE_TIMEOUT_MS, killSignal: "SIGKILL"
