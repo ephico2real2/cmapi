@@ -1002,7 +1002,7 @@ CREATE UNIQUE INDEX uq_cr_open_namespace ON change_requests (cluster_id, (coales
 -- Work queue for the status worker (Postgres SKIP LOCKED, no extra broker)
 CREATE TABLE jobs (
   job_id      BIGSERIAL   PRIMARY KEY,
-  kind        VARCHAR(40) NOT NULL,   -- push_branch, open_pr, open_revert, pr_checks, apply, token_renew, merge, merge_recheck, watch_sync, prune, git_cleanup, git_reconcile, approval_timeout, channel_notify, rejections_prune, usage_sweep, expire_check, capacity_snapshot, webhook_prune, kpi_export, capacity_weekly, placement_backtest (capacity jobs here only in embedded mode; operation steps are in the operation_steps table, migration 0013)
+  kind        VARCHAR(40) NOT NULL,   -- push_branch, open_pr, open_revert, pr_checks, apply, token_renew, merge, merge_recheck, watch_sync, prune, git_cleanup, git_reconcile, approval_timeout, channel_notify, rejections_prune, usage_sweep, expire_check, capacity_snapshot, webhook_prune, kpi_export, capacity_weekly, placement_backtest, operation_step (one step of an operation on the built-in engine, #26; its state is in the operation_steps table, migration 0013) (capacity jobs here only in embedded mode)
   request_id  VARCHAR(40) REFERENCES change_requests (request_id),
   cluster_id  VARCHAR(63) NOT NULL,
   run_after   TIMESTAMPTZ NOT NULL DEFAULT now(),

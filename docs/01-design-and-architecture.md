@@ -59,7 +59,7 @@ The only path from cmapi to a cluster's desired state is a merged PR that the cl
 | Component | Where | Role | Talks to |
 | --- | --- | --- | --- |
 | cmapi-api | Hub, namespace cmapi | Gateway for every caller. Verifies the token, authorizes, plans, applies approval rules, records approvals, places namespaces, serves reads | Keycloak (JWKS, and the read-only admin API for directory lookups), Git host, PostgreSQL (cmapi schema), cmapi-capacity, each cluster's API (read) |
-| cmapi-worker | Hub, namespace cmapi | Jobs from the jobs table: push\_branch, open\_pr, open\_revert, pr\_checks, apply, token\_renew, merge, merge\_recheck, watch\_sync, prune, git\_cleanup, git\_reconcile, approval\_timeout, channel\_notify, rejections\_prune, usage\_sweep, expire\_check, capacity\_snapshot, webhook\_prune, kpi\_export, capacity\_weekly, placement\_backtest; the built-in engine's steps are the operation\_steps table | Git host, Argo CD Applications on each cluster (read), PostgreSQL |
+| cmapi-worker | Hub, namespace cmapi | Jobs from the jobs table: push\_branch, open\_pr, open\_revert, pr\_checks, apply, token\_renew, merge, merge\_recheck, watch\_sync, prune, git\_cleanup, git\_reconcile, approval\_timeout, channel\_notify, rejections\_prune, usage\_sweep, expire\_check, capacity\_snapshot, webhook\_prune, kpi\_export, capacity\_weekly, placement\_backtest, operation\_step (one step of an operation on the built-in engine, #26; its state is in the operation\_steps table) | Git host, Argo CD Applications on each cluster (read), PostgreSQL |
 | cmapi-capacity | Hub, namespace cmapi, ClusterIP only | All Thanos work: snapshots, live namespace usage, daily sweep, retention | Each cluster's Thanos Querier and API (read), PostgreSQL (capacity schema) |
 | PostgreSQL | Hub | Two schemas: cmapi (requests, approvals, reservations, jobs, audit) and capacity (snapshots, verdicts, recommendations) | — |
 | Keycloak | Hub, namespace cmapi-sso | Realm ephico2real; LDAP federation, read-only | LDAP or AD |
@@ -850,7 +850,7 @@ One PostgreSQL, two schemas, each owned by one service: cmapi (API and worker) o
 | cmapi | change\_requests | One row per write: plugin, plan, idempotency key, base Git commit, status, Keycloak sub | API, worker |
 | cmapi | request\_events | Every state change of a request | API, worker |
 | cmapi | approvals | Required rule and each approval, including auto:\<policy> | API, worker |
-| cmapi | jobs | Work queue (push\_branch, open\_pr, open\_revert, pr\_checks, apply, token\_renew, merge, merge\_recheck, watch\_sync, prune, git\_cleanup, git\_reconcile, approval\_timeout, channel\_notify, rejections\_prune, usage\_sweep, expire\_check, capacity\_snapshot, webhook\_prune, kpi\_export, capacity\_weekly, placement\_backtest) | API, worker |
+| cmapi | jobs | Work queue (push\_branch, open\_pr, open\_revert, pr\_checks, apply, token\_renew, merge, merge\_recheck, watch\_sync, prune, git\_cleanup, git\_reconcile, approval\_timeout, channel\_notify, rejections\_prune, usage\_sweep, expire\_check, capacity\_snapshot, webhook\_prune, kpi\_export, capacity\_weekly, placement\_backtest, operation\_step) | API, worker |
 | cmapi | capacity\_reservations | Placement holds per cluster and zone, with release reason | API |
 | cmapi | operations, operation\_steps | Operation runs and step state for the built-in engine | API, worker |
 | capacity | capacity\_snapshots | Cluster, zone and role rows every snapshot interval; 13 months in monthly partitions | cmapi-capacity |
