@@ -360,3 +360,13 @@ default (decision 37), the step is Skipped: `test_the_smoke_test_is_off_unless_e
 - Not tested: a real cluster. The create-only POST's 409, the UID precondition and D16's window are proven on the fake
   cluster, which answers as the API conventions and the API reference say the API server does.
 
+### Measured for the third #1047 review (2026-12-09, PostgreSQL 16, no cluster)
+
+- Before, on 974eedbb with the third review's tests copied in (its fixture without the switch, which 974eedbb does not read):
+  the smoke file, 13 failed and 35 passed: the 11 reproductions of the six findings and the 2 tests of the switch.
+- After, at 694efb47: 51 service files (the smoke file, `test_operations_26.py`, the 38 delivery, contract and citation files
+  of the second review, the chart and plain-manifest files, and the delivery-state, merge and non-UTF-8 files the change
+  touches): 1066 passed. `tests/core`: 1206 passed, 117 skipped. The portal's `api-types`, `event-labels` and `extract-model`
+  `--check`: ok; `tests/api/portal-admin.test.mjs`: 21 ok. `scripts/doc-citations.py`: two citations read and recorded, 0
+  problems.
+
