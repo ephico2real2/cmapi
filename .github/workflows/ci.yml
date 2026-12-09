@@ -132,7 +132,7 @@ jobs:
           CMAPI_REQUIRE_OASDIFF: "1"
           CMAPI_REQUIRE_SDK: "1"
           CMAPI_SDK_PYTHON: ${{ runner.temp }}/sdk-generator/bin/python
-          SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          SHARD: ${{ matrix.shard }}/7
           RECORD: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json
         run: python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning -p shard_plugin --shard "$SHARD" --shard-record "$RECORD"
       # What this shard collected, kept and ran, for the service job. overwrite: a re-run of the shard replaces its record.
