@@ -15,6 +15,7 @@ from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.errors import Problem
 from cmapi.core.git.workspace import request_branch
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import log
 from cmapi.core.render.manifests import folder
 from cmapi.jobs.delivery import adoption_staleness, body_of, end_adoption, request_context, title_of
@@ -70,7 +71,7 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
 
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
-    if row.status != S.SYNC_FAILED.value or row.plugin == "adoption" or row.smoke:
+    if row.status != S.SYNC_FAILED.value or row.plugin == "adoption" or is_smoke_name(row.namespace):
         jobs.done(job)                    # an adoption (D11 step 4) and a smoke request (#765, D14) are never reverted
         return
     prev = row.plan.get("prev") or {}

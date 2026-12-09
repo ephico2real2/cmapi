@@ -36,6 +36,7 @@ from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
 from cmapi.core.errors import Problem
 from cmapi.core.git.oplog import Op
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.ports import PrStatus
 from cmapi.core.render.manifests import folder
@@ -137,7 +138,7 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             started = True
         jobs.fence()
         with Op("apply", head_sha=head) as op:
-            if row.smoke:
+            if is_smoke_name(row.namespace):
                 make_smoke_namespace(ctx, repo, d.client, row, files)       # its first write, create-only (#765)
             n = d.apply_folder(writes, row.namespace)
             pruned = d.prune_objects(row.namespace, files, previous)

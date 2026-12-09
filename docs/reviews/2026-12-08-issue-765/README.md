@@ -136,11 +136,11 @@ key lookup (`by_idempotency`, held 24 hours) is the fallback only.
 name ends (D3), are refused with 422 `reserved-namespace` for every request but the smoke step's own create and delete:
 `Pipeline.refuse_smoke_name`, which every planner calls first (a create, a change and its sub-resources, a delete and the
 expiry's, an adoption, a ServiceAccount's, a rightsizing, a rebuild). So the smoke test owns the only namespace that can have
-the name, and no other request changes it between its create and its delete. The request's kind is its name
-(`ChangeRequestRow.smoke`): the name is in Git, so a restore or a row from before cannot lose it, where a stored flag could be
-missing and read as "ordinary". tiers-rerender selects no smoke namespace. Kubernetes has no rename, and cmapi none. The
-price: a smoke namespace the run leaves (a rejected delete, a refused provenance) is removed by an operator by hand, from Git
-and the cluster, since no request may take its name.
+the name, and no other request changes it between its create and its delete. The request's kind is read from its own `namespace`
+field, `is_smoke_name(row.namespace)`, where the coordinator asked for a field on the request: the name is in Git, so a restore
+or a row from before cannot lose it, where a stored flag could be missing and read as "ordinary". tiers-rerender selects no
+smoke namespace. Kubernetes has no rename, and cmapi none. The price: a smoke namespace the run leaves (a rejected delete, a
+refused provenance) is removed by an operator by hand, from Git and the cluster, since no request may take its name.
 
 **D14. A smoke request is never reverted.** `:revert` opens an ordinary request on the folder: a create's revert is a delete by
 name, which would remove a namespace the create refused to touch; a delete's revert is a create with none of D8. The route
@@ -160,11 +160,12 @@ D13 no request of cmapi's puts one there, so one is a person's misuse of a names
 
 ## The #1047 review
 
-The first review's fixes below were replaced by the second review's redesign (D13 to D16, the next section); the table is
-kept as the record of what was found. Reviewer 1, Codex gpt-6.2-astra xhigh, confirmed delegation, the exit step and request
-idempotency, and found four things on 890412b9. Reviewer 2, a separate Opus 5.5 xhigh, reproduced or refuted each with a service test run on 890412b9 and on the
-fix (the measured runs are below), and wrote the fix. The principle: the smoke test deletes what its own create request
-wrote, identified by that request and by the live object's UID, never by the name alone. Sources, fetched 2026-12-08:
+The first review's fixes below were replaced by the second review's redesign (D13 to D16, the next section); the table is kept
+as the record of what was found. Reviewer 1, Codex gpt-6.2-astra xhigh, confirmed delegation, the exit step and request
+idempotency, and found four things on 890412b9. Reviewer 2, a separate Opus 5.5 xhigh, reproduced or refuted each with a service
+test run on 890412b9 and on the fix (the measured runs are below), and wrote the fix. The principle: the smoke test deletes what
+its own create request wrote, identified by that request and by the live object's UID, never by the name alone. Sources, fetched
+2026-12-08:
 
 - Kubernetes `DeleteOptions.preconditions` (k8s.io/apimachinery `pkg/apis/meta/v1/types.go`): "Must be fulfilled before a
   deletion is carried out. If not possible, a 409 Conflict status will be returned", with `Preconditions.UID` "Specifies the
@@ -235,7 +236,8 @@ nothing else checks.
   in `_end_if_done`; `StepContext.key_for`; `requests` in `build_report`; `OperationsSettings.smoke_test`.
 - `core/pipeline.py`: `plan_delete(..., submitted_by=)`; `refuse_smoke_name`, which every planner calls first, and the
   `smoke` of `plan_namespace` and `plan_delete` (D13); the smoke create's empty folder at its own base (D8).
-  `core/access_plan.py`: the same call. `core/naming.py`: `is_smoke_name`. `core/db/models.py`: `ChangeRequestRow.smoke`.
+  `core/access_plan.py`: the same call. `core/naming.py`: `is_smoke_name`, with which the revert route, `open_revert`, the
+  apply job and watch_sync read a request's kind.
 - `jobs/delivery.py`: `make_smoke_namespace` (the create-only first write and its `namespace_created` record) and
   `smoke_birth`, which `jobs/apply.py` and `jobs/watch_sync.py` use; `jobs/watch_sync.py` `prune`: a smoke delete's UID,
   workload read and its clock (D8, D16). `core/clients/kube.py`: `KubeClient.create` (POST) and `delete(..., uid=)`.

@@ -16,6 +16,7 @@ from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.errors import Problem
 from cmapi.core.git.base import GitUnavailable, as_plan
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable, application_name,
@@ -201,7 +202,7 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
                     return _refuse(repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied")
             check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
             jobs.fence()
-            if row.smoke:
+            if is_smoke_name(row.namespace):
                 make_smoke_namespace(ctx, repo, d.client, row, files)   # its first write, create-only (#765)
             n = d.apply_folder(writes, row.namespace)
             d.prune_objects(row.namespace, files, previous)
@@ -433,8 +434,8 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         if target is not None and not _managed(target):
             deliverer.close()
             return _not_managed(repo, jobs, row, job)
-        uid = None
-        if row.smoke:
+        smoke, uid = is_smoke_name(row.namespace), None
+        if smoke:
             # cluster-onboard's smoke delete (#765) removes the namespace its own create made and nothing else: by the UID that
             # create recorded, sent as the delete's precondition. No record, another object under the name, or a pod or PVC in
             # it (the namespace's delete would take them) is refused; with no namespace there, nothing is sent.
@@ -455,9 +456,9 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
                     deliverer.close()
                     return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
                                                               "the smoke test does not make; nothing deleted")
-        if target is not None or not row.smoke:
+        if target is not None or not smoke:
             jobs.fence()
-            deliverer.delete("Namespace", None, row.namespace, **({"uid": uid} if row.smoke else {}))
+            deliverer.delete("Namespace", None, row.namespace, **({"uid": uid} if smoke else {}))
             repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
         try:
             live = reader.get_object("Namespace", None, row.namespace)

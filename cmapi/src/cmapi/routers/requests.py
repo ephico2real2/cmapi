@@ -18,6 +18,7 @@ from cmapi.core.identity.claims import Identity, automation_roles_of, is_automat
 from cmapi.core.lifecycle import Event as E, State as S, transition
 from cmapi.core.listquery import ListQuery
 from cmapi.core.models import ApprovalStatus, ChangeRequest, DecisionBody, RequestEvents, RequestPage
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import APPROVAL_WAIT
 from cmapi.core.reports import window_days
 from cmapi.core.views import request_view
@@ -338,7 +339,7 @@ def revert(request_id: RequestId, who: Identity = Depends(require("requests:retr
             raise Problem.conflict("invalid-transition", f"{request_id} is an adoption: it is never reverted, because a revert "
                                                          "would prune objects that existed before cmapi; :retry it once the "
                                                          "cause is removed", state=row.status)
-        if row.smoke:
+        if is_smoke_name(row.namespace):
             # #765, D14: a revert is an ordinary request on a namespace that only cluster-onboard's smoke test may change (D13),
             # and it would undo what the smoke test checked: a create's revert deletes by name what the create refused to touch.
             raise Problem.conflict("invalid-transition", f"{request_id} is cluster-onboard's smoke test's: it is never reverted, "
