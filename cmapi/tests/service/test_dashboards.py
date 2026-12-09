@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import importlib.util
 import json
 import os
 import pkgutil
@@ -343,6 +344,51 @@ def test_the_plain_yaml_is_the_conversion_of_the_grafana_sources():
         converted = panels_in_order(config)
         assert [p["title"] for p in grafana_panels(source)] == [p["spec"]["display"]["name"] for p in converted]
         assert [[t["expr"] for t in p.get("targets", [])] for p in grafana_panels(source)] == [queries(p) for p in converted]
+
+
+def converter():
+    spec = importlib.util.spec_from_file_location("dashboards_convert", ROOT / "dashboards/convert.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class FakeEngine:
+    """podman as convert.py calls it: what each verb does is set per case, and every call is recorded."""
+
+    def __init__(self, run=None, rm=0):
+        self.calls, self.on_run, self.rm_code = [], run, rm
+
+    def __call__(self, cmd, **_):
+        self.calls.append(cmd[1])
+        if cmd[1] == "run" and self.on_run:
+            raise self.on_run
+        code = self.rm_code if cmd[1] == "rm" else 0
+        return subprocess.CompletedProcess(cmd, code, stdout="", stderr="no such engine state" if code else "")
+
+
+@pytest.mark.parametrize("rm", [0, 125], ids=["removed", "the removal fails too"])
+def test_the_converter_removes_a_container_whose_start_was_cut_short(monkeypatch, rm):
+    """`run -d` can create the container and then be interrupted: the removal must follow it, as it follows a failed wait, and
+    a removal that fails then must not hide the interruption."""
+    convert = converter()
+    engine = FakeEngine(run=KeyboardInterrupt(), rm=rm)
+    monkeypatch.setattr(convert.subprocess, "run", engine)
+    with pytest.raises(KeyboardInterrupt):
+        with convert.Perses("podman"):
+            pass
+    assert engine.calls == ["pull", "run", "rm"]
+
+
+def test_the_converter_fails_when_it_cannot_remove_its_container(monkeypatch):
+    """A container left behind is a failure of the run, not a success with a leftover."""
+    convert = converter()
+    engine = FakeEngine(rm=125)
+    monkeypatch.setattr(convert.subprocess, "run", engine)
+    with pytest.raises(convert.ConversionError, match="rm -f"):
+        with convert.Perses("podman"):
+            pass
+    assert engine.calls == ["pull", "run", "exec", "rm"]
 
 
 def test_the_chart_renders_the_same_dashboards():

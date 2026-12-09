@@ -27,6 +27,7 @@ import json
 import os
 import pathlib
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -69,20 +70,33 @@ class Perses:
 
     def __init__(self, engine: str) -> None:
         self.engine = engine
-        self.name = f"cmapi-dashboards-convert-{os.getpid()}"
+        # The random part keeps the name this run's own, so the removal never meets another run's container of the same pid.
+        self.name = f"cmapi-dashboards-convert-{os.getpid()}-{secrets.token_hex(4)}"
 
     def __enter__(self) -> "Perses":
         self._pull()
-        self._run(self.engine, "run", "-d", "--name", self.name, IMAGE)
         try:
+            # Inside the try: an interrupted `run -d` can have created the container already.
+            self._run(self.engine, "run", "-d", "--name", self.name, IMAGE)
             self._wait_ready()
         except BaseException:
-            self.__exit__()
+            self._remove(failing=True)
             raise
         return self
 
-    def __exit__(self, *_: Any) -> None:
-        subprocess.run([self.engine, "rm", "-f", self.name], capture_output=True, text=True)
+    def __exit__(self, exc_type: type[BaseException] | None, *_: Any) -> None:
+        self._remove(failing=exc_type is not None)
+
+    def _remove(self, failing: bool) -> None:
+        """A container that cannot be removed fails the run. While another error is on its way out, it is reported beside that
+        error, which it must not hide."""
+        done = subprocess.run([self.engine, "rm", "-f", self.name], capture_output=True, text=True)
+        if done.returncode == 0:
+            return
+        message = f"{self.engine} rm -f {self.name}: {(done.stderr or done.stdout).strip()}; remove it by hand"
+        if not failing:
+            raise ConversionError(message)
+        print(f"ERROR: {message}", file=sys.stderr)
 
     def percli(self, *args: str, stdin: str) -> str:
         done = subprocess.run([self.engine, "exec", "-i", self.name, "/bin/percli", *args], input=stdin,
