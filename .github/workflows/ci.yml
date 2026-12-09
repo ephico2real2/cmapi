@@ -461,7 +461,8 @@ jobs:
   manifests:
     # The plain manifests (deploy/manifests), the render, the scripts and the secrets cases: what deploys cmapi
     # (docs/reviews/2026-11-05-deployment-design.md). kubeconform checks every object against the Kubernetes 1.35 schemas
-    # and the CRDs catalog for CloudNativePG; the secrets cases and the NetworkPolicy's reach run on a kind cluster.
+    # and the CRDs catalog for CloudNativePG; the secrets cases and the NetworkPolicy's reach run on a kind cluster. The catalog
+    # has no perses.dev schema (#1062), so kubeconform skips the dashboards; test_dashboards.py checks them against the CRD.
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -526,11 +527,15 @@ jobs:
         run: python deploy/tests/oidc-login-test.py
       - name: The realm on a real Keycloak and LDAP stand-in, beside other realms
         run: python deploy/tests/realm-test.py deploy/manifests/environments/crc/realm/10-realm-import.yaml
+      - name: The dashboards are what percli migrate writes from dashboards/ (#16)
+        # A Perses server in a container converts each Grafana JSON source and lints the result against its plugins; a panel, query
+        # or variable that does not convert, or a written file that is not current, fails the job (docs/17, "The dashboards").
+        run: python dashboards/convert.py --check --engine docker
       - name: kubeconform on the manifests
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
           CRDS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
-        run: kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" deploy/manifests/components deploy/manifests/environments
+        run: kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" deploy/manifests/components deploy/manifests/environments
       - name: render.sh fills the placeholders and refuses a tag
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json
@@ -539,13 +544,13 @@ jobs:
           deploy/render.sh kind "ghcr.io/ephico2real2/cmapi@sha256:$(printf 'a%.0s' {1..64})" --portal-image "ghcr.io/ephico2real2/cmapi-portal@sha256:$(printf 'b%.0s' {1..64})" /tmp/rendered
           # An if, not "! grep": bash -e does not stop on a negated command, so that form could never fail the step.
           if grep -rn 'sha256:DIGEST' /tmp/rendered; then echo "a placeholder was left in the render"; exit 1; fi
-          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered
+          kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered
           if deploy/render.sh kind localhost/cmapi:dev --portal-image localhost/cmapi-portal:dev /tmp/rendered-tag; then echo "a tag was accepted without --allow-tag"; exit 1; fi
           deploy/render.sh kind localhost/cmapi:dev --portal-image localhost/cmapi-portal:dev /tmp/rendered-tag --allow-tag
           # Everything the render must do and must not do, on a throwaway copy: exactly the placeholder, nothing else changed.
           deploy/render-test.sh
           deploy/render.sh crc "image-registry.openshift-image-registry.svc:5000/cmapi/cmapi@sha256:$(printf 'a%.0s' {1..64})" --portal-image "image-registry.openshift-image-registry.svc:5000/cmapi/cmapi-portal@sha256:$(printf 'b%.0s' {1..64})" /tmp/rendered-crc
-          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered-crc
+          kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" /tmp/rendered-crc
       - name: kind for the secrets cases
         run: |
           curl -fsSL --retry 5 -o kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
@@ -655,7 +660,7 @@ jobs:
           CRDS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
         run: |
           helm/tests/render-all.sh "$RUNNER_TEMP/charts"
-          kubeconform -strict -summary -skip Route -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" "$RUNNER_TEMP/charts"
+          kubeconform -strict -summary -skip Route,PersesDashboard,PersesDatasource -kubernetes-version 1.35.0 -schema-location "$SCHEMAS" -schema-location "$CRDS" "$RUNNER_TEMP/charts"
       - name: Download the PR images
         if: github.event_name == 'pull_request'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
