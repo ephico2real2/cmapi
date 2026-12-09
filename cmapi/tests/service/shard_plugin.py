@@ -100,10 +100,16 @@ class Shard:
 
     # Each test's outcome in pytest's own words, the category its summary line counts ("passed", "skipped", "xfailed",
     # "failed", "error", ...). A setup or teardown that passed has none; a subtest's "subtests passed" is the parent's pass.
+    # pytest's subtests give a skipped or xfailed subtest no category either when their verbosity is 0 (`quiet` in
+    # _pytest/subtests.py), so a report with none is read from its own outcome: only a pass that is no xpass is let go.
     # The first outcome that is not a pass stands, with its reason.
     def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
         category = self.config.hook.pytest_report_teststatus(report=report, config=self.config)[0]
-        if category in ("", "subtests passed"):
+        if not category:
+            if report.passed and not hasattr(report, "wasxfail"):
+                return
+            category = "xfailed" if hasattr(report, "wasxfail") else report.outcome
+        if category == "subtests passed":
             return
         if self.outcomes.get(report.nodeid, "passed") == "passed":
             self.outcomes[report.nodeid] = category

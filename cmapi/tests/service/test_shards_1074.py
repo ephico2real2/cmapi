@@ -382,3 +382,20 @@ def test_seconds_that_are_not_seconds_are_a_usage_error(suite):
 def test_without_a_shard_the_plugin_keeps_the_whole_suite(suite):
     p = run_shard(suite)
     assert p.returncode == 0 and "11 passed" in p.stdout and "deselected" not in p.stdout, p.stdout
+
+
+SUBTEST = ("import os\n\nimport pytest\n\n\ndef test_sub(subtests):\n    with subtests.test(msg='one'):\n"
+           "        if os.environ.get('SHARD_TEST_MODE') == 'subtest-skip':\n            pytest.skip('no tool for this subtest')\n")
+
+
+@pytest.mark.parametrize("verbosity", [["-o", "verbosity_subtests=0"], []], ids=["subtests-verbosity-0", "ci-q"])
+def test_the_check_fails_when_a_subtest_is_skipped_at_any_verbosity(suite, verbosity):
+    """pytest's subtests give a skipped subtest no category when their verbosity is 0 (`addopts = -v` beside CI's -q, or
+    verbosity_subtests = 0), and its summary then counts no skip: the record must not depend on how the summary is shown."""
+    (suite / "test_f.py").write_text(SUBTEST)
+    for i in (1, 2, 3):
+        p = run_shard(suite, "--shard", f"{i}/3", "--shard-record", str(suite / "records" / f"shard-{i}.json"),
+                      "--shard-durations", str(suite / "seconds.json"), *verbosity, mode="subtest-skip")
+        assert p.returncode == 0, p.stdout + p.stderr
+    assert shards.check(recorded(suite), "success") == [
+        "1 tests did not pass, and the suite passes every test: test_f.py::test_sub skipped (Skipped: no tool for this subtest)"]
