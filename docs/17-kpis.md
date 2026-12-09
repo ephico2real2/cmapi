@@ -166,7 +166,7 @@ The eight dashboards of `docs/01` ("Dashboards") are Perses dashboards in the Op
 | The test | `cmapi/tests/service/test_dashboards.py` |
 | The decisions and their sources | [`docs/reviews/2026-12-09-dashboards/README.md`](reviews/2026-12-09-dashboards/README.md) |
 
-Each dashboard keeps these rules, and `test_dashboards.py` holds them:
+Each dashboard keeps these rules. `test_dashboards.py` holds the first three, and `helm/tests/compare-plain.py` holds the chart's part of the second. No test holds the last two:
 
 - Each query reads a metric that cmapi exports, or that the platform exports and the hub's Thanos Querier serves: Prometheus's `up`, kube-state-metrics, and the kubelet's volume figures.
 - Each selector names namespace `cmapi`. The chart changes it to the release's namespace, as it does in the alerts, so two instances on one hub do not mix.
