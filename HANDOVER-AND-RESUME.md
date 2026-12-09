@@ -1,10 +1,32 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, written on 2026-12-08 (evening) by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
+**Resume here.** The top section is the current state, written on 2026-12-09 (evening) by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-08 (evening)
+## State on 2026-12-09 (evening)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies and the owner's decisions file; the coordinator checks it. Details, the issue table and the page links are in the build tracker's section "Current: 2026-12-09 (evening)". The sections below are history; this section wins where they differ.
+
+- **`main`** is `87d390b6` (PR #1079, 2026-12-09T18:07:29Z). Eight PRs merged on 2026-12-09, in order: #1054 (`9c56b4c7`), #1038 (`27664abc`), #1073 (`f166beb3`), #1047 (`505ba802`), #1066 (`e28b646d`), #1092 (`c3c5544c`), #1078 (`8d69d851`), #1079 (`87d390b6`). The last four push runs on main are `success`.
+- **What they delivered:** all-or-nothing apply and the YAML reader (#1048); the token issuer import (#895); the CmapiWorkerBacklog alert (#1065); the cluster-onboard smoke test, shipped switched off, with its merge deadlock fixed (#765); the eight Perses dashboards (#16); docs/01, 02 and 21 as built (#1091); the CI service job in 6 shards, about 11 minutes against a median of 47 (#1074); Argo CD Core 3.5.9 on kind with the narrowed controller role (Part of #64, #65).
+- **#64 was closed by mistake** by #1079's description ("does not close #64" was read as a closing keyword). It is reopened; its criteria are on CRC. #65 and #84 are open.
+- **Stories: 13 of 17 closed.** Open: #24 and #26 (CRC run 50: a token issuance, the smoke test enabled); #16 (dashboards deployed on CRC, an alert fired on CRC, load test #92); #28 (Argo CD on CRC, load test #92, v1 freeze, final walk).
+- **Owner decisions 40 and 41** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`): 40 authorizes Argo CD's cluster-wide objects on CRC, exactly those listed there, installed by `deploy/argocd-bootstrap.py install --environment crc`; 41 says the owner adds a read-only deploy key, loaded with `repo-credential --key-file`.
+- **Rendered pages** (register: `workbench/cmapi/pages/REGISTRY.md`; built from main `c3c5544c`, light only). Technical Design v2: https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb. Design and Architecture: https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq. Usage from Thanos: https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd. Links go in records only, never in a docs file.
+- **Issues filed 2026-12-09:** #1061 to #1064, #1067 to #1072, #1074 to #1077, #1080 to #1083, #1086 to #1091 (24). Closed: #1074, #1076, #1087, #1091. Open mediums: #1069 and #1075. The rest are low or Backlog.
+
+**Open owner actions.** (1) The read-only deploy key on `cmapi-cluster-configs`. (2) The Argo CD CRC proof namespace `abc-argoproof-dev`, and whether Argo CD adopts the existing `cmap-live-*` and `cmapi-live-*` folders. (3) Whether to cancel a PR's older CI runs on a new push (#1086). (4) Sharing the live Claude Docs of docs/01 and docs/02 with this account. (5) The re-run of the rollback's kind e2e without `rm -rf`. Items 2 to 5 are from the coordinator's brief, not verified against `gh` or `git`.
+
+**What a new session does first.**
+
+1. Read `CLAUDE.md`, this section and the tracker's "Current: 2026-12-09 (evening)".
+2. `git fetch origin`; check `git log origin/main -1` against `87d390b6`; `gh pr list --state open`; `gh run list --branch main --limit 3`.
+3. Follow `feature-push/RULES.md` as in the section below. Validate every Codex-written line with a non-author Opus 5.5 at `xhigh` before it lands (decision 38).
+
+**Next, in order.** (1) Fix #1069 and #1075 (medium). (2) CRC run 50. (3) Redraw the stale figures (architecture, capacity-data-flow, observability-flow, thanos-usage) with /visual, light only. (4) The load test #92.
+
+## State on 2026-12-08 (evening) (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies, the owner's decisions file and `workbench/cmapi/ob1-run49/resume.md`; the coordinator checks it. Details and sources are in the build tracker's section "Current: 2026-12-08 (evening)". Anything the drafter could not read is marked "not verified". The sections below are history; this section wins where they differ.
 

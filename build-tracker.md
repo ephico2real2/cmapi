@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-08 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-09 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,92 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-08 (evening)
+## Current: 2026-12-09 (evening)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/pages/REGISTRY.md`; the coordinator checks it. It adds to the 2026-12-08 section below, which is history. Times are `mergedAt` from `gh`, UTC.
+
+`main` is `87d390b6` (PR #1079, merged 2026-12-09T18:07:29Z); the last four push runs on main (`87d390b6`, `8d69d851`, `c3c5544c`, `e28b646d`) are `success`. **Eight PRs merged on 2026-12-09, in order.**
+
+| PR | Issues | Merge commit, time |
+|---|---|---|
+| #1054: an apply builds every body before its first write, and sends dates as kubectl does | Closes #1048 | `9c56b4c7`, 09:55Z |
+| #1038: the CRC and kind baselines write the token issuer's import | Closes #895; Part of #24 | `27664abc`, 11:05Z |
+| #1073: CmapiWorkerBacklog reads the highest pod's total, not the sum over worker pods | Closes #1065; Part of #16 | `f166beb3`, 12:14Z |
+| #1047: cluster-onboard's smoke test and the engine's `onExit` cleanup; it also carries the fix of the merge deadlock (decision 37: ships switched off) | Closes #765; Part of #26 | `505ba802`, 13:11Z |
+| #1066: the eight Perses dashboards, converted from one Grafana JSON source | Closes #1076; Part of #1075, #16, #28 | `e28b646d`, 14:40Z |
+| #1092: docs/01, 02 and 21 as built | Closes #1091; Part of #28 | `c3c5544c`, 16:42Z |
+| #1078: the service tests in six CI shards; the required service check fails when a test is lost (about 11 minutes a run, against a median of 47) | Closes #1074; Part of #28 | `8d69d851`, 17:24Z |
+| #1079: Argo CD Core 3.5.9 on kind, with the narrowed controller role, containment, a per-namespace ApplicationSet and a proof | Part of #64, #65, #28; closes #1087 | `87d390b6`, 18:07Z |
+
+**#64 was closed by mistake and is reopened.** The description of #1079 said it "does not close #64"; GitHub read that as a closing keyword. #64 is open again (`gh issue view 64`: OPEN, with the coordinator's comment of 18:08Z). Its criteria run on CRC, so #1079 proves Argo CD on kind only. #65 and #84 are open.
+
+**Stories: 13 of 17 closed** (#13 to #29; `gh issue view`: #16, #24, #26 and #28 are open). What each open story waits on:
+
+| Story | Waits on |
+|---|---|
+| #24 and #26 | CRC run 50: a token issuance on CRC (#24), the operations with the smoke test enabled (#26) |
+| #16 | The dashboards deployed on CRC, an alert fired on CRC, and the load test #92 |
+| #28 | Argo CD on CRC (#64, #65, #84), the load test #92, the v1 freeze and the final walk |
+
+**Owner decisions 40 and 41** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 40 | 2026-12-09 | Argo CD's cluster-wide objects on CRC are authorized, exactly: the three argoproj.io CRDs, Namespace `cmapi-argocd`, ClusterRole and ClusterRoleBinding `cmapi-argocd-application-controller`, ValidatingAdmissionPolicy and binding `cmapi-argocd-managed-only`, installed by `deploy/argocd-bootstrap.py install --environment crc` (PR #1079). Nothing else outside the cmapi namespaces. Cost measured on kind: +256 Mi of requests |
+| 41 | 2026-12-09 | The owner adds a read-only deploy key on `cmapi-cluster-configs` and gives the private key file's path; it is loaded with `repo-credential --key-file`, never on a command line. The bot's read-write key is not reused |
+
+**Rendered pages** (workbench, `workbench/cmapi/pages/REGISTRY.md`), rebuilt from main `c3c5544c` with diagram-kit's doc-page, light theme only (the owner's rule). Links live in records only; a docs file must not hold them.
+
+| Page | Link |
+|---|---|
+| cmapi Technical Design v2 | https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb |
+| cmapi Design and Architecture | https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq |
+| cmapi Usage from Thanos | https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd |
+
+**Issues filed 2026-12-09** (`gh issue view`; severity from the `sev:` label, "none" where it has none).
+
+| Issue | State | Severity | What |
+|---|---|---|---|
+| #1061 | open | none (Backlog) | Dashboards: the figures docs/01 designs and no code exports yet |
+| #1062 | open | none (Backlog, owner-action) | kubeconform has no schema for PersesDashboard and PersesDatasource: the command that makes one was refused |
+| #1063 | open | none (Backlog) | `dashboards.provider` grafana and both: GrafanaDashboard resources are not built |
+| #1064 | open | low | `examples/observability/perses.yaml`: a deprecated v1alpha1 datasource with no TLS settings |
+| #1067 | open | low | Design D1: the ApplicationSet's finalizer keeps no Application under the default sync policy (measured) |
+| #1068 | open | low | CmapiSyncStuck, CmapiPruneStuck and CmapiClusterTokenExpiring raise one alert per pod |
+| #1069 | open | **medium** | CmapiWorkerNotLooping takes the newest heartbeat of all workers, so a stopped loop on one of two workers never alerts |
+| #1070 | open | low | `cmapi_auto_approval_paused` is set only by the process that changed or read the switch |
+| #1071 | open | low | `Worker.gauges` leaves `cmapi_jobs_pending` at its last value for a kind with no handler |
+| #1072 | open | low | A worker pod refreshes its database gauges only between jobs |
+| #1074 | closed (#1078) | none (In-Progress at close) | CI: the service job runs 4,723 tests serially, 38 to 58 minutes |
+| #1075 | open | **medium** | Three gauges hold one process's last observation, so some panels and CmapiAutoApprovalPaused can show a stale or 0 state |
+| #1076 | closed (#1066) | low | Five dashboard panels say "over the last day" while user workload monitoring keeps 24 hours |
+| #1077 | open | low | `cmapi:api_availability:ratio_rate5m` records nothing when every answer is a 5xx |
+| #1080 | open | low | `test_review_h_tools_migrate` leaves the settings cache with its own values when `git_bootstrap.main` raises |
+| #1081 | open | low | Service tests that need helm skip silently in CI: no `CMAPI_REQUIRE_HELM` |
+| #1082 | open | low | `examples/observability/prometheusrule.yaml` keeps the summed worker backlog of #1065 |
+| #1083 | open | low | `cmapi_jobs_pending` counts recurring jobs and retries waiting to run |
+| #1086 | open | none (Backlog, enhancement) | CI after #1074: `manifests` is the next long pole (21 to 30 min); each service pytest takes 21 to 37 s to exit; runs queue at 20 jobs |
+| #1087 | closed (#1079) | medium | Rollback deletes the ApplicationSet with default propagation (#1079 review) |
+| #1088 | open | low | `deliverer-policy-test.sh`'s cleanup deletes by name what it may not have created |
+| #1089 | open | low | Low findings of #1079's reviews not fixed there |
+| #1090 | open | low | CI: a test deselected before the shard plugin's hook is invisible to the service check |
+| #1091 | closed (#1092) | none (documentation) | docs/01, 02 and 21 are behind the code; their pages are a week old |
+
+Of these 24, 4 are closed (#1074, #1076, #1087, #1091) and 20 are open; the open mediums are #1069 and #1075.
+
+**Open owner actions.**
+
+1. The read-only deploy key on `cmapi-cluster-configs` (decision 41).
+2. The Argo CD CRC proof namespace `abc-argoproof-dev`, and whether Argo CD adopts the existing `cmap-live-*` and `cmapi-live-*` folders.
+3. Whether to cancel a PR's older CI runs on a new push (#1086).
+4. Sharing the live Claude Docs of docs/01 and docs/02 with this account.
+5. The re-run of the rollback's kind e2e without `rm -rf`.
+
+Not verified here: items 2 to 5 come from the coordinator's brief; no `gh` or `git` source states them.
+
+**Next.** (1) Fix #1069 and #1075 (both medium). (2) CRC run 50. (3) Redraw the stale figures (architecture, capacity-data-flow, observability-flow, thanos-usage) with /visual, light only. (4) The load test #92.
+
+## Previous: 2026-12-08 (evening) (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/ob1-run49/resume.md`, all on origin/main `854132b8`; the coordinator checks it. Anything it could not read is marked "not verified". It adds to the 2026-12-06 section below. Times are `mergedAt` from `gh`, UTC.
 
