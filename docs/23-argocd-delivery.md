@@ -156,29 +156,36 @@ the ApplicationSet makes it again, and it finds its namespace as Git has it.
 deploy/argocd-bootstrap.py --target crc rollback --yes
 ```
 
-It deletes the namespace `cmapi-argocd`, and with it whatever is in it, so before its first write it checks that nothing it would
-delete is someone else's, and stops, doing nothing, on any of these: an object of the install's files whose live uid is not its
-receipt's; in the namespace, an ApplicationSet, an AppProject or an Argo CD credential (a Secret labelled
-`argocd.argoproj.io/secret-type`) that is not this install's. The rest of the namespace is Argo CD's own running state and what the
-cluster puts in every namespace, which go with it: measured on kind just after an install, 109 objects, among them Secret
-`argocd-redis`, ConfigMap `kube-root-ca.crt`, ServiceAccount `default`, Events, Pods, ReplicaSets, Endpoints and EndpointSlices
-(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/03-namespace-contents.log`). A rule that kept any namespace holding an object
-outside the files would never delete it.
+It deletes this install's objects, each only while its live uid is its receipt's, with that uid and the live resourceVersion as
+preconditions, in reverse order: the policy goes after the controller's role. **It never deletes the namespace `cmapi-argocd` or
+the three CRDs.** Deleting a namespace deletes everything in it, and deleting a CRD deletes every object of it in every namespace;
+the receipts name the install's own objects, never what was put beside them, and no check made before such a delete can hold until
+it lands (an ApplicationSet can make an Application in between). `deploy/crc-rollback.sh` keeps cmapi's namespaces for the same
+reason (#1038). Each kept one is named with the command that checks it and the command that deletes it, exactly as the run reaches
+the cluster (on CRC with the pinned `--context` and `--server`), for a person to run after checking, for example:
 
-It stops while any Application exists: deleting one deletes its namespace once approved. Delete each namespace through a cmapi delete
-request first, or pass `--orphan-applications`. That checks, before its first write, that every ApplicationSet is this install's and
-every Application is owned by one of them (its controller owner reference), and stops on any other; it receipts each Application's
-uid, so a run stopped part-way can be run again; then it deletes each ApplicationSet with its Applications orphaned, and each
-Application with Argo CD's own finalizers removed (another controller's stay), so every namespace and object they delivered stays
-where it is. Then it deletes, in reverse order, each object whose live uid is its receipt's, with that uid and the live
-resourceVersion as preconditions; the policy goes after the controller's role, a CRD stays while any object of it exists anywhere,
-the namespace stays while any object of the files in it was left, and it waits until the namespace and the CRDs are gone. It exits 1
-and names each thing it left whenever anything is left. Measured on kind: every object of the install deleted, and the cluster's
-namespaces back to the seven it had (`09-rollback.log`). Measured again after the review of #1079
-(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/09-H1-orphan-rollback-kind.log`, with the script beside it): with an
-ApplicationSet and AppProject under CRC's names that had no receipt, `--orphan-applications` stopped and changed nothing; with their
-receipts, it deleted the ApplicationSet with its Application orphaned, the Application without Argo CD's finalizer, then the 39
-objects of the install, rc 0, and the cluster was back to its seven namespaces.
+```text
+argocd-bootstrap: kept, never deleted by a rollback; a person checks each and deletes it:
+  Namespace/cmapi-argocd: check oc --context <ctx> --server https://api.crc.testing:6443 get all,configmaps,secrets,serviceaccounts,rolebindings -n cmapi-argocd; then oc --context <ctx> --server https://api.crc.testing:6443 delete namespace cmapi-argocd
+  CustomResourceDefinition.apiextensions.k8s.io/applications.argoproj.io: check oc ... get applications.argoproj.io --all-namespaces; then oc ... delete customresourcedefinition applications.argoproj.io
+```
+
+Before its first write it stops, doing nothing, on an object of the install's files whose live uid is not its receipt's, and on an
+ApplicationSet, an AppProject or an Argo CD credential (a Secret labelled `argocd.argoproj.io/secret-type`) in the namespace that is
+not this install's: someone else uses this Argo CD. It stops while any Application exists: deleting one deletes its namespace once
+approved. Delete each namespace through a cmapi delete request first, or pass `--orphan-applications`. That checks, before its first
+write, that every ApplicationSet is this install's and every Application is owned by one of them (its controller owner reference),
+and stops on any other; it receipts each Application's uid, so a run stopped part-way can be run again; then it deletes each
+ApplicationSet with its Applications orphaned, and each Application with Argo CD's own finalizers removed (another controller's
+stay) and its delete conditional on the uid and resourceVersion that removal left, so a finalizer put back in between makes the
+delete fail and the Application stay; an Application already being deleted gets no delete. Every namespace and object they delivered
+stays where it is. It exits 0 when every object of the install but the kept ones is gone, and 1, naming each, when anything else is
+left, an Argo CD object anywhere included.
+
+Proven on stubs (`deploy/tests/argocd-bootstrap-test.py`: an Application made during the rollback, a ConfigMap someone put in the
+namespace, an object made between a CRD's empty list and its delete; a finalizer put back after the orphan path removed it). Not yet
+run on kind with this rule: the kind runs of the rollback (`09-rollback.log`, `review-r2/09-H1-orphan-rollback-kind.log`) record the
+earlier behaviour, which deleted the namespace and the CRDs.
 
 ## Measured on kind
 
@@ -210,7 +217,9 @@ reserved keys added or changed, and every RoleBinding whose subject or role is o
 the binding's own namespace, a Role of it or an allowlisted ClusterRole, the token issuer's). That policy did not compare a reserved
 key the request removed: the review of #1079 added the rule in its three copies (this one, the chart's and CRC's deliverer), and three
 removal cases. Measured on kind with the test as CI runs it: against the earlier policy the three removals were admitted
-(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/02-H3-containment-before.log`); with the rule, 37 of 37 RBAC and 39 of 39 admission cases, a merge patch that leaves the
+(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/02-H3-containment-before.log`); with the rule, 37 of 37 RBAC and 39 of 39 admission cases (40 after the final pass added the managed namespace's DELETE as
+an admitted case: `review-r2/24-containment-after.log`, 0 failures; against a mutant policy whose removal rule reads a DELETE that
+case fails, `24-containment-delete-mutant.log`), a merge patch that leaves the
 reserved keys admitted (`02-H3-containment-after.log`, the same folder). The same test as CI runs it (it creates and removes the files itself) passed after the rollback (`10-containment-selfcontained.log`); against upstream's `*`-on-`*` role in place of the narrowed one, 36 cases failed, among them "can-i delete validatingadmissionpolicies: yes" and "admitted: the delete of the containment policy" (`11-containment-upstream-role.log`).
 
 **Cost.** Before the install the node's requests were CPU 1,150m and memory 546 Mi, its working set 1,245 Mi

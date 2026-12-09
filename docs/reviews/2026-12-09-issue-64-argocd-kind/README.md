@@ -31,6 +31,10 @@ The implementer's record of Wave 2 on kind (Opus 5.5 at `xhigh`), 2026-12-09. No
   fixed, its test before and after the fix (`NN-<finding>-*-before.log`, `-after.log`), and on kind `cmapi-test`: the uid
   preconditions (`00`), the containment test against the earlier and the fixed policy in CI form (`02`) and as the running
   controller (`05`), the install and its namespace's contents (`03`), the repository credential with a throwaway key (`07`), an
-  install over an install (`08`), and the rollback with `--orphan-applications` (`09`).
+  install over an install (`08`), and the rollback with `--orphan-applications` (`09`). After Codex's final pass (`20` to `25`): the
+  rollback that keeps the namespace and the CRDs, the orphan path's finalizer race, the Secret-write reason, the fixture's three
+  creates, the approvals, each before and after; and on kind the containment test at that head and against a mutant that reads a
+  DELETE (`24`). `09` records the rollback before the final pass, which deleted the namespace and the CRDs; its script cannot fail
+  (#1089), and the rollback that keeps them was not run on kind in that session.
 
 What these runs do not show is in the pull request and in [`docs/23-argocd-delivery.md`](../../23-argocd-delivery.md).

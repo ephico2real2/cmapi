@@ -1,4 +1,7 @@
 ## 2026-12-09T10:22:42Z uid preconditions on kind cmapi-test (v1.35.8), scratch namespace r2-probe made and removed here
+## Note added in the final pass: each rc=0 below is the exit code of the `grep -v` the run piped kubectl through, not kubectl's.
+## The two refusals are the API server's lines above them; the data line "3 y" shows that neither refused write landed
+## (a=3 from the matching apply, the annotation from the matching patch).
 namespace/r2-probe
 configmap/probe
 live uid 054c60d1-4d88-4d73-a71f-876ac0497d26
