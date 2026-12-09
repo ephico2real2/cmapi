@@ -135,11 +135,25 @@ the ApplicationSet makes it again, and it finds its namespace as Git has it.
 deploy/argocd-bootstrap.py --target crc rollback --yes
 ```
 
+It deletes the namespace `cmapi-argocd`, and with it whatever is in it, so before its first write it checks that nothing it would
+delete is someone else's, and stops, doing nothing, on any of these: an object of the install's files whose live uid is not its
+receipt's; in the namespace, an ApplicationSet, an AppProject or an Argo CD credential (a Secret labelled
+`argocd.argoproj.io/secret-type`) that is not this install's. The rest of the namespace is Argo CD's own running state and what the
+cluster puts in every namespace, which go with it: measured on kind just after an install, 109 objects, among them Secret
+`argocd-redis`, ConfigMap `kube-root-ca.crt`, ServiceAccount `default`, Events, Pods, ReplicaSets, Endpoints and EndpointSlices
+(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/03-namespace-contents.log`). A rule that kept any namespace holding an object
+outside the files would never delete it.
+
 It stops while any Application exists: deleting one deletes its namespace once approved. Delete each namespace through a cmapi delete
-request first, or pass `--orphan-applications`, which deletes each ApplicationSet with its Applications orphaned and each Application
-with its finalizer removed, so every namespace and object they delivered stays where it is. Then it deletes, in reverse order, each
-object whose live uid is its receipt's, with that uid and the live resourceVersion as preconditions; the policy goes after the
-controller's role, a CRD stays while any object of it exists anywhere, and it waits until the namespace and the CRDs are gone. Whatever is not this install's is left and named. Measured on kind: every object of the install deleted, and the cluster's namespaces back to the seven it had (`09-rollback.log`).
+request first, or pass `--orphan-applications`. That checks, before its first write, that every ApplicationSet is this install's and
+every Application is owned by one of them (its controller owner reference), and stops on any other; it receipts each Application's
+uid, so a run stopped part-way can be run again; then it deletes each ApplicationSet with its Applications orphaned, and each
+Application with Argo CD's own finalizers removed (another controller's stay), so every namespace and object they delivered stays
+where it is. Then it deletes, in reverse order, each object whose live uid is its receipt's, with that uid and the live
+resourceVersion as preconditions; the policy goes after the controller's role, a CRD stays while any object of it exists anywhere,
+the namespace stays while any object of the files in it was left, and it waits until the namespace and the CRDs are gone. It exits 1
+and names each thing it left whenever anything is left. Measured on kind: every object of the install deleted, and the cluster's
+namespaces back to the seven it had (`09-rollback.log`).
 
 ## Measured on kind
 

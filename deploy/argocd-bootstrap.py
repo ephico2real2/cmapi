@@ -25,10 +25,14 @@ $CMAPI_RECEIPTS (default ~/.local/state/cmapi/receipts)/argocd-<target>/. An obj
 this install's: install stops before its first write, and rollback leaves it and says so. A rollback deletes with the receipt's uid
 and the live resourceVersion as preconditions, so the API server refuses (409) a delete of anything else at that name.
 
-Rollback never deletes a delivered namespace. While an Application exists it stops, since deleting one deletes its namespace once
-approved; --orphan-applications first deletes each ApplicationSet with propagationPolicy Orphan and each Application with its
-finalizer removed, which leaves every namespace and object it delivered where it is. A CRD is kept while any object of it exists in
-any namespace. Prints what it does; exits 0 on success, 1 on a stop, 2 on a usage error."""
+Rollback starts only when nothing it would delete, or the namespace would take with it, is someone else's: an object of the files
+whose live uid is not its receipt's, or in the namespace an ApplicationSet, AppProject or Argo CD credential that is not this
+install's, stops it before its first write. It never deletes a delivered namespace. While an Application exists it stops, since
+deleting one deletes its namespace once approved; --orphan-applications first checks that every ApplicationSet is this install's and
+every Application one of theirs, then deletes each ApplicationSet with propagationPolicy Orphan and each Application with Argo CD's
+own finalizers removed, which leaves every namespace and object it delivered where it is. A CRD is kept while any object of it
+exists in any namespace, and the namespace while any object of the files in it was left. Prints what it does; exits 0 when
+everything is gone, 1 on a stop or when anything is left, 2 on a usage error."""
 from __future__ import annotations
 
 import argparse
@@ -336,27 +340,114 @@ def established(c: Cluster, crd: str, seconds: int = 60) -> None:
         time.sleep(1)
 
 
-def orphan_applications(c: Cluster) -> None:
-    """Deletes every ApplicationSet and Application of the namespace and nothing they delivered: an ApplicationSet with
-    propagationPolicy Orphan, which leaves its Applications; then each Application with its finalizers removed first, so that its
-    resources finalizer never runs ("when the Application is deleted, all of its deployed resources will also be deleted",
-    Argo CD v3.5.9, applicationset/Application-Deletion.md, which this avoids)."""
-    for kind in ("applicationsets.argoproj.io", "applications.argoproj.io"):
-        if c.run("get", "crd", kind, "--ignore-not-found", "-o", "name").stdout.strip() == "":
+# Argo CD's own finalizers on an Application, each also with a "/<policy or stage>" suffix (v3.5.9,
+# pkg/apis/application/v1alpha1/application_defaults.go: ResourcesFinalizerName, PreDeleteFinalizerName, PostDeleteFinalizerName).
+# While one is there, deleting the Application deletes what it delivered or runs its hooks. Any other finalizer is another
+# controller's, and stays.
+ARGO_APP_FINALIZERS = ("resources-finalizer.argocd.argoproj.io", "pre-delete-finalizer.argocd.argoproj.io",
+                       "post-delete-finalizer.argocd.argoproj.io")
+# The label of Argo CD's repository and cluster credentials ("Repository details are stored in secrets", declarative-setup.md).
+SECRET_TYPE = "argocd.argoproj.io/secret-type"
+
+
+def argo_items(c: Cluster, resource: str) -> list[dict]:
+    """The objects of one of Argo CD's kinds in the namespace; none when its CRD or the namespace is not there."""
+    if not c.run("get", "crd", resource, "--ignore-not-found", "-o", "name").stdout.strip():
+        return []
+    if not c.run("get", "namespace", NAMESPACE, "--ignore-not-found", "-o", "name").stdout.strip():
+        return []
+    return c.json("get", resource, "-n", NAMESPACE)["items"]
+
+
+def delete_exactly(c: Cluster, k: tuple[str, str, str, str], uid: str, cache: dict[str, Any], propagation: str | None = None) -> None:
+    """A delete the API server refuses (409) unless the object at that name still has this uid."""
+    body: dict[str, Any] = {"apiVersion": "meta.k8s.io/v1", "kind": "DeleteOptions", "preconditions": {"uid": uid}}
+    if propagation:
+        body["propagationPolicy"] = propagation
+    c.run("delete", "--raw", api_path(c, k, cache), "-f", "-", stdin=json.dumps(body))
+
+
+def rollback_docs() -> list[dict]:
+    """Every object any install of this file could have made: the environment's too, whatever --environment the install had, and
+    the repository credential that repo-credential creates with its own receipt."""
+    docs = plan(None, False)
+    envs = sorted(p for p in (MANIFESTS / "bootstrap").iterdir() if p.is_dir() and not p.name[0].isdigit())
+    docs += [d for e in envs for f in sorted(e.glob("*.yaml")) for d in docs_of(f)]
+    docs.append({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": REPO_SECRET, "namespace": NAMESPACE}})
+    return docs
+
+
+def not_this_installs(c: Cluster, r: Receipts, docs: list[dict]) -> list[str]:
+    """What a rollback would delete, or take with the namespace, that this install did not create: an object of the plan whose live
+    uid is not its receipt's, and, in the namespace, an ApplicationSet, an AppProject or an Argo CD credential (a Secret labelled
+    argocd.argoproj.io/secret-type) that the plan does not name or whose receipt does not hold its uid: another party's use of
+    this Argo CD. Applications are rollback's own rule. Reads only; never a Secret's data."""
+    _, foreign = survey(c, r, docs)
+    planned = {key(d) for d in docs}
+    for resource in ("applicationsets.argoproj.io", "appprojects.argoproj.io"):
+        for obj in argo_items(c, resource):
+            k = key(obj)
+            if k not in planned and r.uid(k) != obj["metadata"]["uid"]:
+                foreign.append(f"{label(k)} (uid {obj['metadata']['uid']}, not in this install's files)")
+    if c.run("get", "namespace", NAMESPACE, "--ignore-not-found", "-o", "name").stdout.strip():
+        rows = c.run("get", "secrets", "-n", NAMESPACE, "-l", SECRET_TYPE,
+                     "-o", 'jsonpath={range .items[*]}{.metadata.name}{" "}{.metadata.uid}{"\\n"}{end}').stdout.split("\n")
+        for name, uid in (row.split() for row in rows if row.strip()):
+            k = ("", "Secret", NAMESPACE, name)
+            if k not in planned and r.uid(k) != uid:
+                foreign.append(f"{label(k)} (uid {uid}, an Argo CD credential this tooling did not create)")
+    return foreign
+
+
+def orphan_applications(c: Cluster, r: Receipts) -> None:
+    """Deletes this install's ApplicationSets and their Applications, and nothing they delivered. Every check comes before the
+    first write: each ApplicationSet must be this install's (its receipt holds its uid), and each Application owned by one of them
+    (its controller owner reference holds that ApplicationSet's uid) or receipted by an earlier run of this that stopped part-way;
+    anything else stops it. Each Application's uid is then receipted, so a run stopped after the ApplicationSets are gone (the
+    garbage collector then drops their children's owner references) can be run again. Then each ApplicationSet is deleted with
+    propagationPolicy Orphan, which leaves its Applications, and each Application with Argo CD's own finalizers removed first, so
+    that its resources finalizer never runs ("when the Application is deleted, all of its deployed resources will also be
+    deleted", Argo CD v3.5.9, applicationset/Application-Deletion.md); another controller's finalizer stays. Each write names the
+    uid it checked: a delete as a precondition, the finalizers' patch as a JSON-patch test with the finalizers it read."""
+    sets = argo_items(c, "applicationsets.argoproj.io")
+    apps = argo_items(c, "applications.argoproj.io")
+    ours = {s["metadata"]["uid"] for s in sets if r.uid(key(s)) == s["metadata"]["uid"]}
+    foreign = [f"{label(key(s))} (uid {s['metadata']['uid']}, receipt {r.uid(key(s)) or 'none'})" for s in sets
+               if s["metadata"]["uid"] not in ours]
+    for app in apps:
+        meta = app["metadata"]
+        owned = any(ref.get("controller") is True and ref.get("kind") == "ApplicationSet" and ref.get("uid") in ours
+                    for ref in meta.get("ownerReferences") or [])
+        if not owned and r.uid(key(app)) != meta["uid"]:
+            foreign.append(f"{label(key(app))} (uid {meta['uid']}, no ApplicationSet of this install owns it)")
+    if foreign:
+        raise Stop("--orphan-applications deletes only this install's ApplicationSets and their Applications, and these are not; "
+                   "nothing done:\n  " + "\n  ".join(foreign))
+    for app in apps:
+        r.record(key(app), app["metadata"]["uid"])
+    cache: dict[str, Any] = {"docs": sets + apps}
+    for s in sets:
+        name = s["metadata"]["name"]
+        delete_exactly(c, key(s), s["metadata"]["uid"], cache, propagation="Orphan")
+        c.run("wait", "--for=delete", f"applicationsets.argoproj.io/{name}", "-n", NAMESPACE, "--timeout=120s")
+        say(f"deleted ApplicationSet {name} with its Applications orphaned")
+    for app in apps:
+        now = live(c, app)
+        if now is None:
             continue
-        for item in c.json("get", kind, "-n", NAMESPACE)["items"]:
-            name = item["metadata"]["name"]
-            if kind.startswith("applicationsets"):
-                c.run("delete", kind, name, "-n", NAMESPACE, "--cascade=orphan", "--wait=false")
-                say(f"deleted ApplicationSet {name} with its Applications orphaned")
-            else:
-                c.run("patch", kind, name, "-n", NAMESPACE, "--type=json", "-p",
-                      '[{"op":"replace","path":"/metadata/finalizers","value":[]}]')
-                c.run("delete", kind, name, "-n", NAMESPACE, "--wait=true", "--timeout=120s")
-                say(f"deleted Application {name} with no finalizer: what it delivered stays")
-    for kind in ("applicationsets.argoproj.io",):
-        if c.run("get", "crd", kind, "--ignore-not-found", "-o", "name").stdout.strip():
-            c.run("wait", "--for=delete", kind, "--all", "-n", NAMESPACE, "--timeout=120s")
+        meta, name = now["metadata"], now["metadata"]["name"]
+        if meta["uid"] != app["metadata"]["uid"]:
+            raise Stop(f"Application {name} was replaced (uid {meta['uid']}, receipt {app['metadata']['uid']}): left as it is")
+        finalizers = meta.get("finalizers") or []
+        keep = [f for f in finalizers if f.split("/", 1)[0] not in ARGO_APP_FINALIZERS]
+        if keep != finalizers:
+            patch = [{"op": "test", "path": "/metadata/uid", "value": meta["uid"]},
+                     {"op": "test", "path": "/metadata/finalizers", "value": finalizers},
+                     {"op": "replace", "path": "/metadata/finalizers", "value": keep}]
+            c.run("patch", "applications.argoproj.io", name, "-n", NAMESPACE, "--type=json", "-p", json.dumps(patch), "-o", "name")
+        delete_exactly(c, key(now), meta["uid"], cache)
+        say(f"deleted Application {name} without Argo CD's finalizers: what it delivered stays"
+            + (f" (kept another controller's: {', '.join(keep)})" if keep else ""))
 
 
 def rollback(c: Cluster, a: argparse.Namespace) -> None:
@@ -364,22 +455,24 @@ def rollback(c: Cluster, a: argparse.Namespace) -> None:
         raise Stop("nothing done: pass --yes")
     c.guard()
     r = Receipts(c.scope)
-    if c.run("get", "crd", "applications.argoproj.io", "--ignore-not-found", "-o", "name").stdout.strip():
-        apps = c.json("get", "applications.argoproj.io", "-n", NAMESPACE)["items"] if \
-            c.run("get", "namespace", NAMESPACE, "--ignore-not-found", "-o", "name").stdout.strip() else []
-        if apps and not a.orphan_applications:
-            names = ", ".join(x["metadata"]["name"] for x in apps)
-            raise Stop(f"{len(apps)} Application(s) still deliver namespaces ({names}); deleting one deletes its namespace once "
-                       "approved. Delete each namespace through a cmapi delete request first, or pass --orphan-applications to "
-                       "leave every namespace and object they delivered as it is. Nothing done")
-        if a.orphan_applications:
-            orphan_applications(c)
-    # Every object any install of this file could have made: the environment's too, read whatever --environment the install had.
-    docs = plan(None, False)
-    envs = sorted(p for p in (MANIFESTS / "bootstrap").iterdir() if p.is_dir() and not p.name[0].isdigit())
-    docs += [d for e in envs for f in sorted(e.glob("*.yaml")) for d in docs_of(f)]
+    docs = rollback_docs()
+    # Before the first write: a rollback deletes the namespace, and with it whatever is in it, so it starts only when nothing it
+    # would delete is someone else's (install's rule, the other way round).
+    foreign = not_this_installs(c, r, docs)
+    if foreign:
+        raise Stop("these are there and this install did not create them; a rollback would delete them, or the namespace would "
+                   "take them with it. Nothing done:\n  " + "\n  ".join(foreign))
+    apps = argo_items(c, "applications.argoproj.io")
+    if apps and not a.orphan_applications:
+        names = ", ".join(x["metadata"]["name"] for x in apps)
+        raise Stop(f"{len(apps)} Application(s) still deliver namespaces ({names}); deleting one deletes its namespace once "
+                   "approved. Delete each namespace through a cmapi delete request first, or pass --orphan-applications to "
+                   "leave every namespace and object they delivered as it is. Nothing done")
+    if a.orphan_applications:
+        orphan_applications(c, r)
     cache: dict[str, Any] = {"docs": docs}
     left: list[str] = []
+    kept_here: list[str] = []                    # objects in the namespace that were not deleted: the namespace then stays
     # Reverse order: the environment's objects, Core, the reader's Role, the controller's role, then the policy, then the CRDs
     # (only with no object of theirs left anywhere), then the namespace.
     ordered = [d for d in reversed(docs) if d["kind"] not in ("CustomResourceDefinition", "Namespace")]
@@ -391,7 +484,8 @@ def rollback(c: Cluster, a: argparse.Namespace) -> None:
             c.run("wait", "--for=delete", "pod", "-l", "app.kubernetes.io/part-of=argocd", "-n", NAMESPACE, "--timeout=180s",
                   check=False)
             workloads_gone = True
-        delete_recorded(c, r, d, cache, left)
+        if not delete_recorded(c, r, d, cache, left) and key(d)[2] == NAMESPACE:
+            kept_here.append(label(key(d)))
     for d in [d for d in docs if d["kind"] == "CustomResourceDefinition"]:
         plural = d["metadata"]["name"]
         if c.run("get", "crd", plural, "--ignore-not-found", "-o", "name").stdout.strip():
@@ -401,36 +495,47 @@ def rollback(c: Cluster, a: argparse.Namespace) -> None:
                 continue
         delete_recorded(c, r, d, cache, left)
     for d in [d for d in docs if d["kind"] == "Namespace"]:
+        if kept_here:
+            # Deleting the namespace would delete what the lines above say is left: it stays until they are dealt with.
+            left.append(f"{label(key(d))}: kept, since {len(kept_here)} object(s) in it were not deleted: {', '.join(kept_here)}")
+            continue
         delete_recorded(c, r, d, cache, left)
     if left:
-        say("left as they are:\n  " + "\n  ".join(left))
+        raise Stop("rollback incomplete; left as they are:\n  " + "\n  ".join(left))
     say("rollback done")
 
 
-def delete_recorded(c: Cluster, r: Receipts, d: dict, cache: dict[str, Any], left: list[str]) -> None:
+def delete_recorded(c: Cluster, r: Receipts, d: dict, cache: dict[str, Any], left: list[str]) -> bool:
+    """Deletes the object when its live uid is its receipt's, with that uid and the live resourceVersion as preconditions. True when
+    it is gone (or was never there); False, with the reason in `left`, when it is left."""
     k = key(d)
     obj = live(c, d)
     if obj is None:
-        return
+        return True
     uid, version = obj["metadata"]["uid"], obj["metadata"]["resourceVersion"]
     if uid != r.uid(k):
         left.append(f"{label(k)}: not this install's (uid {uid}, receipt {r.uid(k) or 'none'}); check it and delete it by hand")
-        return
-    body = json.dumps({"apiVersion": "meta.k8s.io/v1", "kind": "DeleteOptions",
-                       "preconditions": {"uid": uid, "resourceVersion": version}})
+        return False
+    options: dict[str, Any] = {"apiVersion": "meta.k8s.io/v1", "kind": "DeleteOptions",
+                               "preconditions": {"uid": uid, "resourceVersion": version}}
+    if d["kind"] == "ApplicationSet":
+        # Orphan: an Application it generated after the check above stays, and keeps its namespace, instead of going with it.
+        options["propagationPolicy"] = "Orphan"
+    body = json.dumps(options)
     # The answer of a delete is the object, which for a Secret holds its data: never printed.
     out = c.run("delete", "--raw", api_path(c, k, cache), "-f", "-", stdin=body, check=False)
     if out.returncode != 0:
         left.append(f"{label(k)}: changed since it was read, or its delete failed: {out.stderr.strip()[:200]}")
-        return
+        return False
     if d["kind"] in ("Namespace", "CustomResourceDefinition"):
         # Finalizers keep these a while (a namespace's contents, a CRD's stored objects): the rollback ends when they are gone.
         resource = f"{d['kind']}.{k[0]}" if k[0] else d["kind"]
         gone = c.run("wait", "--for=delete", f"{resource}/{k[3]}", "--timeout=300s", check=False)
         if gone.returncode != 0 and "not found" not in gone.stderr:
             left.append(f"{label(k)}: deleted, and still there after 300 s")
-            return
+            return False
     say(f"deleted {label(k)}")
+    return True
 
 
 # --------------------------------------------------------------------------------------------------------------- repository

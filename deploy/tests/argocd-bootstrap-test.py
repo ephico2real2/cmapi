@@ -7,7 +7,10 @@
   - A rollback deletes an object only when the live uid is its receipt's, and sends that uid and the live resourceVersion as
     preconditions; anything else at that name is left and named.
   - A rollback stops while an Application exists, unless --orphan-applications, which deletes each ApplicationSet with its
-    Applications orphaned and each Application with its finalizer removed first.
+    Applications orphaned and each Application with Argo CD's own finalizers removed first.
+  - A rollback writes nothing when anything it would delete, or the namespace would take with it, is not this install's (an object
+    of the files with another uid; another party's ApplicationSet, AppProject, Argo CD credential or Application), keeps the
+    namespace while anything of the files in it was left, and fails when anything is left (#1079's review, H1).
 Prints one line per case; exit 1 on any failure."""
 from __future__ import annotations
 
@@ -152,16 +155,134 @@ def main() -> int:
     except boot.Stop as exc:
         check("still deliver namespaces" in str(exc), "a rollback with an Application left stops")
     check(not any(c[0] in ("delete", "patch") for c in fake.calls), "and deletes nothing")
-    fake = Fake({**answers, ("get", "crd", "applicationsets.argoproj.io"): ("crd", 0),
-                 ("get", "applicationsets.argoproj.io"): (json.dumps({"items": [{"metadata": {"name": "cluster-configs-crc"}}]}), 0)})
-    boot.orphan_applications(fake)
-    ops = [c for c in fake.calls if c[0] in ("delete", "patch")]
-    check(ops[0][:3] == ("delete", "applicationsets.argoproj.io", "cluster-configs-crc") and "--cascade=orphan" in ops[0],
-          f"the ApplicationSet goes with its Applications orphaned ({ops[0] if ops else None})")
-    check(ops[1][0] == "patch" and '"value":[]' in ops[1][-1] and ops[2][0] == "delete",
-          "each Application loses its finalizer before its delete, so what it delivered stays")
+    rollback_ownership()
     print(f"{fails} failure(s)")
     return 1 if fails else 0
+
+
+# ------------------------------------------------------------------------------------------- rollback: whose objects (H1)
+NS_UID, CM_UID, SET_UID, APP_UID = ("11111111-1111-4111-8111-%012d" % n for n in (1, 2, 3, 4))
+OTHER = "99999999-9999-4999-8999-999999999999"
+SET = {"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationSet", "metadata": {"name": "cluster-configs-crc", "namespace": "cmapi-argocd"}}
+NS_KEY = ("", "Namespace", "", "cmapi-argocd")
+CM_KEY = ("", "ConfigMap", "cmapi-argocd", "argocd-cm")
+SET_KEY = ("argoproj.io", "ApplicationSet", "cmapi-argocd", "cluster-configs-crc")
+
+
+def meta(uid: str, **more) -> dict:
+    return {"uid": uid, "resourceVersion": "7", **more}
+
+
+def application(uid: str, owner: str | None, finalizers: list[str]) -> dict:
+    refs = [{"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationSet", "name": "cluster-configs-crc", "uid": owner,
+             "controller": True, "blockOwnerDeletion": True}] if owner else []
+    return {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+            "metadata": {"name": "cluster-configs-crc-abc-rnd", "namespace": "cmapi-argocd",
+                         **meta(uid, ownerReferences=refs, finalizers=finalizers)}}
+
+
+def cluster(namespace_uid: str, apps: list[dict], sets: list[dict], extra: dict | None = None) -> dict:
+    """A cluster's answers: the namespace with this uid, these Applications and ApplicationSets in it, argocd-cm as this install's."""
+    items = lambda objs: (json.dumps({"items": objs}), 0)                                                      # noqa: E731
+    core = json.dumps({"resources": [{"name": "namespaces", "kind": "Namespace", "namespaced": False},
+                                     {"name": "configmaps", "kind": "ConfigMap", "namespaced": True},
+                                     {"name": "secrets", "kind": "Secret", "namespaced": True}]})
+    argo = json.dumps({"resources": [{"name": "applications", "kind": "Application", "namespaced": True},
+                                     {"name": "applicationsets", "kind": "ApplicationSet", "namespaced": True},
+                                     {"name": "appprojects", "kind": "AppProject", "namespaced": True}]})
+    answers = {("get", "crd", "applications.argoproj.io"): ("crd/applications.argoproj.io", 0),
+               ("get", "crd", "applicationsets.argoproj.io"): ("crd/applicationsets.argoproj.io", 0),
+               ("get", "namespace", "cmapi-argocd"): ("namespace/cmapi-argocd", 0),
+               ("get", "Namespace", "cmapi-argocd"): (json.dumps({"metadata": meta(namespace_uid)}), 0),
+               ("get", "ConfigMap", "argocd-cm"): (json.dumps({"metadata": meta(CM_UID)}), 0),
+               ("get", "applications.argoproj.io"): items(apps), ("get", "applicationsets.argoproj.io"): items(sets),
+               ("get", "--raw", "/api/v1"): (core, 0), ("get", "--raw", "/apis/argoproj.io/v1alpha1"): (argo, 0)}
+    if apps:
+        answers[("get", "Application.argoproj.io", apps[0]["metadata"]["name"])] = (json.dumps(apps[0]), 0)
+    if sets:
+        answers[("get", "ApplicationSet.argoproj.io", sets[0]["metadata"]["name"])] = (json.dumps(sets[0]), 0)
+    return {**answers, **(extra or {})}
+
+
+def rollback_case(case: str, answers: dict, receipted: dict, orphan: bool = False) -> tuple[Fake, str]:
+    fake = Fake(answers)
+    fake.scope = f"rb-{case}"
+    r = boot.Receipts(fake.scope)
+    for k, uid in receipted.items():
+        r.record(k, uid)
+
+    class A:
+        yes, orphan_applications = True, orphan
+    try:
+        boot.rollback(fake, A())
+        return fake, ""
+    except boot.Stop as exc:
+        return fake, str(exc)
+
+
+def writes(fake: Fake) -> list[tuple[str, ...]]:
+    return [c for c in fake.calls if c[0] in ("delete", "patch", "apply", "create", "annotate", "label")]
+
+
+def rollback_ownership() -> None:
+    """#1079's review, H1: a rollback deletes only this install's objects, checks all of them before its first write, and never
+    deletes the namespace while it holds anything the rollback left."""
+    set_ours = {**SET, "metadata": {**SET["metadata"], **meta(SET_UID)}}
+    ours = {NS_KEY: NS_UID, CM_KEY: CM_UID, SET_KEY: SET_UID}
+
+    fake, stopped = rollback_case("no-receipts", cluster(OTHER, [application(APP_UID, OTHER, [])],
+                                                          [{**SET, "metadata": {**SET["metadata"], **meta(OTHER)}}]), {}, orphan=True)
+    check(bool(stopped) and not writes(fake), f"--orphan-applications on a namespace with no receipt: stops, writes nothing "
+                                                f"({writes(fake)[:2]}; {stopped[:80]!r})")
+
+    fake, stopped = rollback_case("foreign-app", cluster(NS_UID, [application(APP_UID, None, [])], [set_ours]), ours, orphan=True)
+    check("cluster-configs-crc-abc-rnd" in stopped and not writes(fake),
+          f"an Application no ApplicationSet of this install owns: stops before the first write ({writes(fake)[:2]})")
+
+    argo_finalizers = ["resources-finalizer.argocd.argoproj.io", "post-delete-finalizer.argocd.argoproj.io/cleanup"]
+    app = application(APP_UID, SET_UID, [*argo_finalizers, "example.com/keep"])
+    fake, stopped = rollback_case("orphan", cluster(NS_UID, [app], [set_ours]), ours, orphan=True)
+    ops = [(c, s) for c, s in zip(fake.calls, fake.stdin) if c[0] in ("delete", "patch")]
+    set_delete = next((json.loads(s) for c, s in ops if c[:3] == ("delete", "--raw",
+                       "/apis/argoproj.io/v1alpha1/namespaces/cmapi-argocd/applicationsets/cluster-configs-crc")), {})
+    check(set_delete.get("propagationPolicy") == "Orphan" and set_delete.get("preconditions") == {"uid": SET_UID},
+          f"this install's ApplicationSet goes, its Applications orphaned, by its uid ({set_delete})")
+    patch = next((json.loads(c[c.index("-p") + 1]) for c, _ in ops if c[0] == "patch"), [])
+    check(patch[-1:] == [{"op": "replace", "path": "/metadata/finalizers", "value": ["example.com/keep"]}]
+          and {"op": "test", "path": "/metadata/uid", "value": APP_UID} in patch
+          and {"op": "test", "path": "/metadata/finalizers", "value": [*argo_finalizers, "example.com/keep"]} in patch,
+          f"the Application loses Argo CD's finalizers only, under a test of its uid and finalizers ({patch})")
+    check(boot.Receipts(fake.scope).uid(("argoproj.io", "Application", "cmapi-argocd", "cluster-configs-crc-abc-rnd")) == APP_UID,
+          "its uid is receipted before the first write, so a run stopped part-way can be run again")
+
+    fake, stopped = rollback_case("foreign-cm", cluster(NS_UID, [], [], {("get", "ConfigMap", "argocd-cm"):
+                                                                         (json.dumps({"metadata": meta(OTHER)}), 0)}), ours)
+    check("ConfigMap/argocd-cm" in stopped and not writes(fake),
+          f"an object of the files with another uid: stops before the first write, so the namespace never takes it ({writes(fake)[:2]})")
+
+    project = {"apiVersion": "argoproj.io/v1alpha1", "kind": "AppProject", "metadata": {"name": "team-x", "namespace": "cmapi-argocd",
+                                                                                         **meta(OTHER)}}
+    fake, stopped = rollback_case("foreign-project", cluster(NS_UID, [], [], {
+        ("get", "crd", "appprojects.argoproj.io"): ("crd/appprojects.argoproj.io", 0),
+        ("get", "appprojects.argoproj.io"): (json.dumps({"items": [project]}), 0)}), ours)
+    check("AppProject.argoproj.io/team-x" in stopped and not writes(fake),
+          f"another party's AppProject in the namespace: stops before the first write ({writes(fake)[:2]})")
+
+    fake, stopped = rollback_case("foreign-credential", cluster(NS_UID, [], [], {
+        ("get", "secrets", "-n", "cmapi-argocd", "-l"): (f"team-x-repo {OTHER}\n", 0)}), ours)
+    check("Secret/team-x-repo" in stopped and not writes(fake),
+          f"an Argo CD credential this tooling did not create: stops before the first write ({writes(fake)[:2]})")
+
+    fake, stopped = rollback_case("conflict", cluster(NS_UID, [], [], {
+        ("delete", "--raw", "/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm"): ("Conflict: the object has been modified", 1)}), ours)
+    namespace_deleted = [c for c in fake.calls if c[:3] == ("delete", "--raw", "/api/v1/namespaces/cmapi-argocd")]
+    check("rollback incomplete" in stopped and "ConfigMap/argocd-cm" in stopped and not namespace_deleted,
+          f"a delete in the namespace that failed: the namespace stays and the rollback fails ({stopped[:100]!r})")
+
+    fake, stopped = rollback_case("clean", cluster(NS_UID, [], []), ours)
+    deleted = [c[2] for c in fake.calls if c[:2] == ("delete", "--raw")]
+    check(not stopped and deleted == ["/api/v1/namespaces/cmapi-argocd/configmaps/argocd-cm", "/api/v1/namespaces/cmapi-argocd"],
+          f"this install's own objects: each deleted, the namespace last, and the rollback done ({deleted}; {stopped[:80]!r})")
 
 
 if __name__ == "__main__":
