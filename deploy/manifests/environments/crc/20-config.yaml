@@ -50,6 +50,12 @@ data:
       pollInterval: 10s
     operations:
       engine: builtin
+      # cluster-onboard's smoke namespace (#765): the lab's values of the keys metadata-keys.yaml below requires, as
+      # deploy/crc-proof.sh sends them. It is named abc-cmapi-smoke-<hex>-<environment>.
+      smokeTest:
+        enabled: true
+        labels: {"company.net/mnemonic": "abc", "company.net/lob": "amgsst", "company.net/cl": "1", "cmapi.net/team": "platform"}
+        annotations: {"cmapi.net/team-dl": "platform@ephico2real.com"}
     events:
       publisher: none
     notifier:

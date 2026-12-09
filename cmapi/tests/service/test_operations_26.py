@@ -435,19 +435,34 @@ def test_reconcile_with_nothing_unrecorded_succeeds(world):
     assert get(world, op_id, who=("adam", ADMIN))["phase"] == "Succeeded"
 
 
-def test_cluster_onboard_runs_what_is_built_and_stops_at_the_step_that_is_not(world):
+def test_cluster_onboard_with_the_smoke_test_enabled_and_no_metadata_names_each_key(test_config, fresh_db, keys, monkeypatch,
+                                                                                    tmp_path):
     """CRC is imported and named by clusters.yaml: wait-import and preflight pass, propose-registry and wait-request are
-    skipped, and smoke-test refuses with its issue (#765). The suite's instance reads no usage and delivers by apply, so
-    preflight's retention and root Application checks do not apply, each with its reason (#763)."""
-    client, ctx, git, kube, validator, keys = world
-    op_id = start(world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
-    drive(ctx)
-    view = get(world, op_id)
-    phases = {r["step"]: r["phase"] for r in view["steps"]}
-    assert phases == {"wait-import": "Succeeded", "preflight": "Succeeded", "propose-registry": "Skipped",
-                      "wait-request": "Skipped", "smoke-test": "Failed"}, view["steps"]
-    assert "#765" in rows_of(view, "smoke-test")[0]["lastError"] and view["phase"] == "Failed"
-    assert set(rows_of(view, "preflight")[0]["outputs"]["notApplicable"]) == {"thanosRetention", "rootApplication"}
+    skipped. The smoke test is enabled with no labels or annotations, so its create is refused as a person's create without
+    the instance's required keys would be, each key named, and nothing is opened (#765); cleanup, the exit step, finds
+    nothing to remove. With it off, the default, the step is Skipped (test_cluster_onboard_smoke_765.py). The suite's instance
+    reads no usage and delivers by apply, so preflight's retention and root Application checks do not apply, each with its
+    reason (#763)."""
+    config = tmp_path / "config"
+    shutil.copytree(test_config, config)
+    raw = yaml.safe_load((config / "integrations.yaml").read_text())
+    raw["operations"] = {"engine": "builtin", "smokeTest": {"enabled": True}}
+    (config / "integrations.yaml").write_text(yaml.safe_dump(raw))
+    with build_world(config, keys, monkeypatch) as world:
+        client, ctx, git, kube, validator, keys = world
+        op_id = start(world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
+        drive(ctx)
+        view = get(world, op_id)
+        phases = {r["step"]: r["phase"] for r in view["steps"]}
+        assert phases == {"wait-import": "Succeeded", "preflight": "Succeeded", "propose-registry": "Skipped",
+                          "wait-request": "Skipped", "smoke-test": "Failed", "cleanup": "Skipped"}, view["steps"]
+        smoke = rows_of(view, "smoke-test")[0]["outputs"]
+        assert smoke["outcome"] == "refused" and "422 policy-violation" in smoke["note"], smoke
+        assert "label cmapi.net/team" in smoke["note"] and "annotation cmapi.net/team-dl" in smoke["note"]
+        assert "integrations.yaml operations.smokeTest" in smoke["note"] and view["phase"] == "Failed"
+        assert rows_of(view, "cleanup")[0]["outputs"]["outcome"] == "nothing"
+        assert client.get("/api/v1/requests", headers=auth(keys, "opal", **OPAL)).json()["page"]["total"] == 0
+        assert set(rows_of(view, "preflight")[0]["outputs"]["notApplicable"]) == {"thanosRetention", "rootApplication"}
 
 
 def test_cluster_onboard_waits_for_an_import_that_is_not_there(world):

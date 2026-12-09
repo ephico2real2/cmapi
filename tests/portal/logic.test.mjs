@@ -216,6 +216,10 @@ function eventsTheApiWrites() {
   for (const [file, text] of files) {
     for (const m of text.matchAll(/\.event\(\s*[^,()]+(?:\([^()]*\))?,\s*"([a-z_-]+)"/g)) names.add(m[1]);
     for (const m of text.matchAll(/\.event\(\s*[^,()]+(?:\([^()]*\))?,\s*([A-Z_]+)\s*,/g)) if (constants.has(m[1])) names.add(constants.get(m[1]));
+    // An event row added in a session of its own (the smoke test's birth record, #1047), with a literal or a constant.
+    for (const m of text.matchAll(/RequestEventRow\([^()]*?\bevent=(?:"([a-z_-]+)"|([A-Z_]+)\b)/g)) {
+      if (m[1]) names.add(m[1]); else if (constants.has(m[2])) names.add(constants.get(m[2]));
+    }
     // A lifecycle event is written by RequestRepo.insert or .move wherever code outside the table names it.
     if (!file.endsWith("lifecycle.py")) for (const m of text.matchAll(/\b(?:E|Event)\.([A-Z_]+)\b/g)) if (members.has(m[1])) names.add(members.get(m[1]));
   }
