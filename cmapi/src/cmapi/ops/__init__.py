@@ -219,8 +219,6 @@ def verify_namespace(sc: StepContext) -> StepResult:
 def pause_auto_approval(sc: StepContext) -> StepResult:
     """docs/01, "Database recovery": "After a restore the auto-approval kill switch starts paused". An admin resumes it
     (POST /api/v1/admin/auto-approval:resume) once the report is read."""
-    from cmapi.core.observability import AUTO_PAUSED
-
     switches = SwitchRepo(sc.session)
     current = switches.value("auto-approval") or {}
     if current.get("paused"):
@@ -229,7 +227,6 @@ def pause_auto_approval(sc: StepContext) -> StepResult:
     switches.set("auto-approval", {"paused": True, "reason": reason}, sc.starter.username)
     AuditRepo(sc.session).record(sc.starter, "auto-approval.pause", "instance",
                                  {"reason": reason, "operationId": sc.operation.operation_id})
-    AUTO_PAUSED.set(1)
     return StepResult.done(paused=True, reason=reason)
 
 

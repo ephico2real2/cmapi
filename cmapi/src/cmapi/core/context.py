@@ -25,7 +25,7 @@ from cmapi.core.git import HostGitProvider, make_provider
 from cmapi.core.identity.directory import CachedDirectory, DirectoryUnavailable
 from cmapi.core.identity.keycloak_admin import KeycloakAdminDirectory, split_issuer
 from cmapi.core.listquery import Lister, Sorts, severity
-from cmapi.core.observability import AUTO_PAUSED, POLICY_MODE, VALIDATOR_WAIT
+from cmapi.core.observability import POLICY_MODE, VALIDATOR_WAIT
 from cmapi.core.operations import Operations
 from cmapi.core.pipeline import Pipeline
 from cmapi.core.placement import PlacementSettings
@@ -93,9 +93,7 @@ class AppContext:
                 v = SwitchRepo(s).value("auto-approval")
         else:
             v = SwitchRepo(session).value("auto-approval")
-        paused = bool(v and v.get("paused"))
-        AUTO_PAUSED.set(1 if paused else 0)
-        return paused
+        return bool(v and v.get("paused"))
 
     def shutdown(self) -> None:
         self.registry.stop()

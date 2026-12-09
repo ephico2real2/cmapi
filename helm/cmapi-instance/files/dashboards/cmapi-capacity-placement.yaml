@@ -73,7 +73,7 @@ panels:
     spec:
       display:
         name: Backtest breaches (30 days)
-        description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches). One process''s view, not the stored report (#1075): each worker pod reports the backtest it last ran, and this shows the highest, so it can show an older backtest''s count, or 0 before a restarted worker has run one. GET /api/v1/capacity/reports holds the stored report.'
+        description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest stored daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches). Each worker pod reads the newest report every 15 s, between jobs, and this shows the highest; NaN until a backtest is stored. A placement with no snapshot since it was made is not counted: GET /api/v1/capacity/reports lists it as unknown.'
       plugin:
         kind: StatChart
         spec:
@@ -96,7 +96,7 @@ panels:
             spec:
               datasource:
                 kind: PrometheusDatasource
-              query: max(cmapi_placement_backtest_breaches{namespace="cmapi"})
+              query: max(cmapi_placement_backtest_breaches{namespace="cmapi", job="cmapi-worker"})
               seriesNameFormat: breaches
   '1_0':
     kind: Panel

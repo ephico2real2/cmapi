@@ -160,7 +160,10 @@ spec:
           labels: {severity: warning}
           annotations: {summary: "More than 100 jobs pending for 15 minutes"}
         - alert: CmapiAutoApprovalPaused
-          expr: cmapi_auto_approval_paused{namespace="{{ .Release.Namespace }}"} == 1
+          # Every worker pod reads the stored switch every 15 s (worker.py, Worker.gauges), and only the worker exports it (#1075):
+          # an API pod's own last observation, of an older release, is not read. The highest worker value, so the alert fires once and
+          # a rollout of the workers does not start its 24 hours again; NaN, a pod that has not read the switch yet, is not 1.
+          expr: max(cmapi_auto_approval_paused{namespace="{{ .Release.Namespace }}", job="{{ $name }}-worker"}) == 1
           for: 24h
           labels: {severity: info}
           annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}

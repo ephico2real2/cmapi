@@ -72,7 +72,7 @@ panels:
     spec:
       display:
         name: Kill switch
-        description: '1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused). One process''s view, not the stored switch (#1075): each cmapi pod reports the switch as it last read it, and this shows the highest, so it can lag a pause or a resume. GET /api/v1/admin/auto-approval reads the stored switch.'
+        description: 1 while auto-approval is paused, 0 while it runs (cmapi_auto_approval_paused). CmapiAutoApprovalPaused fires after 24 h. Each worker pod reads the stored switch every 15 s, between jobs, and this shows the highest; NaN until a worker has read it. GET /api/v1/admin/auto-approval reads the stored switch at once.
       plugin:
         kind: StatChart
         spec:
@@ -95,7 +95,7 @@ panels:
             spec:
               datasource:
                 kind: PrometheusDatasource
-              query: max(cmapi_auto_approval_paused{namespace="cmapi"})
+              query: max(cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker"})
               seriesNameFormat: paused
   '1_1':
     kind: Panel

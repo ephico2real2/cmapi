@@ -64,7 +64,6 @@ GIT_WORKDIR_BYTES = Gauge("cmapi_git_workdir_bytes", "Size of this pod's Git wor
 GIT_WORKTREES = Gauge("cmapi_git_worktrees", "Request worktrees in this pod's Git workdir")
 SWEEPER_RUNS = Counter("cmapi_git_sweeper_runs_total", "Passes of the Git workdir sweeper", ["result"])
 GIT_ORPHANS = Counter("cmapi_git_orphans_total", "Branches and PRs that git_reconcile or a job found and acted on", ["kind", "action"])
-REQUESTS_STALLED = Gauge("cmapi_requests_stalled", "pr_open requests with no PR and no job, older than syncTimeout")
 JOBS_PENDING = Gauge("cmapi_jobs_pending", "Jobs waiting to run", ["kind"])
 JOB_FAILURES = Counter("cmapi_job_failures_total", "Jobs that raised", ["kind"])
 # docs/01, Observability: cmapi_operation_runs_total{template, engine, result}, one for each run that ends (#26).
@@ -78,7 +77,6 @@ APPROVAL_WAIT = Histogram("cmapi_approval_wait_seconds", "pending_approval to ap
                           buckets=(60, 300, 900, 3600, 14400, 28800, 86400, 172800))
 AUTO_APPROVALS = Counter("cmapi_auto_approvals_total", "Auto-approved requests", ["policy", "environment"])
 AUTO_FALLBACKS = Counter("cmapi_auto_approval_fallbacks_total", "Matching policies stopped by a guard", ["guard"])
-AUTO_PAUSED = Gauge("cmapi_auto_approval_paused", "1 when the kill switch is on")
 POLICY_MODE = Gauge("cmapi_policy_mode", "1 for the policy mode of each served environment (instance.yaml policy, #213)",
                     ["environment", "mode"])
 CLUSTER_STATUS = Gauge("cmapi_cluster_status", "1 for the cluster's current import status", ["cluster_id", "status"])
@@ -93,6 +91,7 @@ OPEN_REQUEST_AGE = Gauge("cmapi_open_change_requests_oldest_age_seconds", "Age o
 CONFIG_INFO = Gauge("cmapi_config_info", "Hash of the loaded configuration", ["hash"])
 CONFIG_RELOAD_FAILED = Gauge("cmapi_config_reload_failed", "1 while the files on disk differ from the running configuration and "
                              "cannot be reloaded: not valid, or a file that needs a restart changed", ["file"])
+# cmapi_auto_approval_paused, cmapi_requests_stalled and cmapi_placement_backtest_breaches are the worker's (worker.py, #1075).
 # cmapi_namespaces is a collector over the watch caches (core/kpi.py). cmapi_sync_drift_total is not declared: no code sees an
 # OutOfSync state with no open request yet, and a counter with no sample reads as "no drift" (#172, docs/17 "Drift events").
 

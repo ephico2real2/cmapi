@@ -18,7 +18,6 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.kpi import kpi_report
 from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.models import Api, ChangeRequest, Policy, PruneConfirm, RequestBody
-from cmapi.core.observability import AUTO_PAUSED
 from cmapi.core.plugins import BUILT_IN
 from cmapi.core.views import request_view
 from cmapi.routers import ctx, require
@@ -253,7 +252,6 @@ def pause(body: SwitchBody, who: Identity = Depends(require("approvals:pause")),
     with c.db.session() as s:
         SwitchRepo(s).set("auto-approval", {"paused": True, "reason": body.reason}, who.username)
         AuditRepo(s).record(who, "auto-approval.pause", "instance", {"reason": body.reason})
-    AUTO_PAUSED.set(1)
     return _switch(c)
 
 
@@ -266,7 +264,6 @@ def resume(body: SwitchBody, who: Identity = Depends(require("approvals:pause"))
     with c.db.session() as s:
         SwitchRepo(s).set("auto-approval", {"paused": False, "reason": body.reason}, who.username)
         AuditRepo(s).record(who, "auto-approval.resume", "instance", {"reason": body.reason})
-    AUTO_PAUSED.set(0)
     return _switch(c)
 
 

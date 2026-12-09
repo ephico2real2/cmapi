@@ -331,7 +331,7 @@ spec:
         spec:
           display:
             name: Requests in the states the alerts watch
-            description: 'Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). The stalled line is one process''s view (#1075): each worker pod reports the reconcile it last ran, and this shows the highest, so it can show an older count, or 0 before a worker has run one.'
+            description: Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). Each worker pod reads both from the database every 15 s, between jobs, and this shows the highest. The stalled line is the count of the newest git_reconcile that ended, which runs every 15 minutes; NaN until one has.
           plugin:
             kind: TimeSeriesChart
             spec:
@@ -359,7 +359,7 @@ spec:
                 spec:
                   datasource:
                     kind: PrometheusDatasource
-                  query: max(cmapi_requests_stalled{namespace="cmapi"})
+                  query: max(cmapi_requests_stalled{namespace="cmapi", job="cmapi-worker"})
                   seriesNameFormat: stalled
       '3_0':
         kind: Panel
@@ -971,7 +971,7 @@ spec:
         spec:
           display:
             name: Kill switch
-            description: '1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused). One process''s view, not the stored switch (#1075): each cmapi pod reports the switch as it last read it, and this shows the highest, so it can lag a pause or a resume. GET /api/v1/admin/auto-approval reads the stored switch.'
+            description: 1 while auto-approval is paused, 0 while it runs (cmapi_auto_approval_paused). CmapiAutoApprovalPaused fires after 24 h. Each worker pod reads the stored switch every 15 s, between jobs, and this shows the highest; NaN until a worker has read it. GET /api/v1/admin/auto-approval reads the stored switch at once.
           plugin:
             kind: StatChart
             spec:
@@ -994,7 +994,7 @@ spec:
                 spec:
                   datasource:
                     kind: PrometheusDatasource
-                  query: max(cmapi_auto_approval_paused{namespace="cmapi"})
+                  query: max(cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker"})
                   seriesNameFormat: paused
       '1_1':
         kind: Panel
@@ -1266,7 +1266,7 @@ spec:
         spec:
           display:
             name: Backtest breaches (30 days)
-            description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches). One process''s view, not the stored report (#1075): each worker pod reports the backtest it last ran, and this shows the highest, so it can show an older backtest''s count, or 0 before a restarted worker has run one. GET /api/v1/capacity/reports holds the stored report.'
+            description: 'Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest stored daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches). Each worker pod reads the newest report every 15 s, between jobs, and this shows the highest; NaN until a backtest is stored. A placement with no snapshot since it was made is not counted: GET /api/v1/capacity/reports lists it as unknown.'
           plugin:
             kind: StatChart
             spec:
@@ -1289,7 +1289,7 @@ spec:
                 spec:
                   datasource:
                     kind: PrometheusDatasource
-                  query: max(cmapi_placement_backtest_breaches{namespace="cmapi"})
+                  query: max(cmapi_placement_backtest_breaches{namespace="cmapi", job="cmapi-worker"})
                   seriesNameFormat: breaches
       '1_0':
         kind: Panel

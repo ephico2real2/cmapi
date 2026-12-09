@@ -13,11 +13,15 @@ runs them, and re-enqueues the recurring ones.
   jobs, the config files are read again and the rules reloaded when they changed (core/reload.py).
 - cmapi_worker_last_loop_timestamp_seconds is the heartbeat the CmapiWorkerNotLooping alert
   watches: a Running pod with a dead loop would otherwise look healthy.
+- Every 15 s, also between jobs, Worker.gauges reads the instance's figures from the database: the job and request counts,
+  and the kill switch, the newest backtest's breaches and the newest reconcile's stalled requests (#1075). Every worker pod
+  reads the same rows, so the dashboards and the alerts take the highest pod's value.
 - SIGTERM: the loop finishes the current job and exits.
 - A heartbeat renews the lease while a job runs, so only a dead worker's job is claimed again.
 """
 from __future__ import annotations
 
+import math
 import os
 import signal
 import socket
@@ -30,6 +34,7 @@ from typing import Any, Callable
 from prometheus_client import Gauge
 from sqlalchemy import func, select, update
 
+from cmapi.capacity.reports import ReportRepo
 from cmapi.core.context import AppContext, build_context
 from cmapi.core.db.models import JobRow
 from cmapi.core.db.models import OPEN_STATES, ChangeRequestRow
@@ -47,6 +52,18 @@ from cmapi.jobs.delivery import APPLY_STARTED, merge_started
 from cmapi.settings import Settings, settings
 
 LAST_LOOP = Gauge("cmapi_worker_last_loop_timestamp_seconds", "When the worker loop last ran")
+# Three figures that the database holds, declared here so that only the worker exports them (#1075). Each process used to export
+# its own last observation, and the API 0 from import, so no reader could tell the instance's state. NaN until this pod has read
+# the figure, and while the database holds none: a figure nobody measured is not 0.
+AUTO_PAUSED = Gauge("cmapi_auto_approval_paused", "1 when the stored kill switch is on; read from the database every 15 s")
+REQUESTS_STALLED = Gauge("cmapi_requests_stalled",
+                         "pr_open requests with no PR and no job, older than syncTimeout, in the newest git_reconcile; "
+                         "read from the database every 15 s")
+BREACHES = Gauge("cmapi_placement_backtest_breaches",
+                 "Placements of the last 30 days whose cluster's committed quota passed its overcommit limit afterwards, "
+                 "in the newest backtest; read from the database every 15 s")
+for _stored in (AUTO_PAUSED, REQUESTS_STALLED, BREACHES):
+    _stored.set(math.nan)
 BACKOFF = (5, 15, 45, 135, 405)
 MAX_ATTEMPTS = 5
 # A merge sent before any apply whose outcome no read could confirm in MAX_ATTEMPTS (#858): the next read of the PR comes after
@@ -62,6 +79,11 @@ LEASE_SECONDS = 300
 MAX_JOB_SECONDS = 1800   # past every timeout a job can add up: a handler still running is wedged, so stop renewing its lease
 GIT_SWEEP_SECONDS = 300  # Fable's git.sweepInterval
 WATCHED_STATES = ("applied", "merge_failed", "sync_failed")
+
+
+def _or_nan(figure: float | None) -> float:
+    """A figure the database does not hold is NaN, never 0 (#1075)."""
+    return math.nan if figure is None else figure
 
 
 class Worker:
@@ -82,7 +104,8 @@ class Worker:
 
     def gauges(self) -> None:
         with self.ctx.db.session() as s:
-            counts = JobRepo(s).pending_counts()
+            jobs = JobRepo(s)
+            counts = jobs.pending_counts()
             OPEN_REQUEST_AGE.clear()      # a state with no open request must leave the gauge, or its alert never clears
             for kind in set(HANDLERS) | set(counts):
                 JOBS_PENDING.labels(kind).set(counts.get(kind, 0))
@@ -92,6 +115,13 @@ class Worker:
                                     .group_by(ChangeRequestRow.status)).all())
             for state in WATCHED_STATES:
                 REQUESTS_IN_STATE.labels(state).set(counts.get(state, 0))
+            # Each read by an index: the switch by name, the newest report by its primary key, and the one pending git_reconcile,
+            # which carries the count of the run before it (jobs/git_reconcile.py), by uq_jobs_pending.
+            AUTO_PAUSED.set(1 if self.ctx.auto_paused(s) else 0)
+            newest = next(iter(ReportRepo(s).latest("placement-backtest")), None)
+            BREACHES.set(_or_nan(newest.summary.get("breaches") if newest is not None else None))
+            reconcile = jobs.pending("git_reconcile")
+            REQUESTS_STALLED.set(_or_nan((reconcile.payload or {}).get("stalled") if reconcile is not None else None))
 
     def sweep(self) -> None:
         """The Git layer's sweeper for this pod, between jobs (#286; the arbitration, row 6). It keeps the worktree of every open

@@ -318,7 +318,7 @@ panels:
     spec:
       display:
         name: Requests in the states the alerts watch
-        description: 'Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). The stalled line is one process''s view (#1075): each worker pod reports the reconcile it last ran, and this shows the highest, so it can show an older count, or 0 before a worker has run one.'
+        description: Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). Each worker pod reads both from the database every 15 s, between jobs, and this shows the highest. The stalled line is the count of the newest git_reconcile that ended, which runs every 15 minutes; NaN until one has.
       plugin:
         kind: TimeSeriesChart
         spec:
@@ -346,7 +346,7 @@ panels:
             spec:
               datasource:
                 kind: PrometheusDatasource
-              query: max(cmapi_requests_stalled{namespace="cmapi"})
+              query: max(cmapi_requests_stalled{namespace="cmapi", job="cmapi-worker"})
               seriesNameFormat: stalled
   '3_0':
     kind: Panel
