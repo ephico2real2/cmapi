@@ -31,7 +31,7 @@ HUB (cmapi api and worker)                                  ONE MANAGED OPENSHIF
    dedup=true, 10 s timeout
 ⑤  a vector -> figures; an error, a warning or another  <-   Thanos Querier
    shape -> unavailable, never zero
-NOT YET PROVEN LIVE: CRC run 45 (since #726 and #734 merged, nothing has run on CRC)
+PROVEN LIVE ON CRC: runs 45 and 47 (the grants, one clean query, no finding). NOT YET: a verdict from real figures
 ```
 
 ## Where it connects
@@ -230,8 +230,9 @@ they are kept. While any finding stands, `ThanosQuerier.query` refuses before it
 an inconclusive review, a cluster with no monitoring and a `thanosUrl`; the probe's recheck; a finding hiding a warm cache;
 a new client kept private until its grants are checked; and the create and quota-change walk above.
 
-**Not yet proven live.** Since #726 and #734 merged, nothing has run on CRC. Run 45, the next CRC deploy, is the live proof.
-The reader's checks in `deploy/crc-proof.sh` are:
+**Proven live on CRC.** OB1 run 45 (2026-11-27, `main` at `96b1621`, record `workbench/cmapi/ob1-run45/resume.md`) passed the reader's checks below, and run 47 (record `workbench/cmapi/ob1-run47/resume.md`) passed them again. Before step 7 of `docs/13` applied the grants, each of the three reviews answered `false` for the reader. After it, each was allowed by its own RoleBinding. `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` stayed refused. One query through the Route that the reader discovered, `count(kube_resourcequota)`, answered `108`. `GET /api/v1/clusters` showed CRC `connected` with no finding that starts `usage: `. A quota-change dry run on `cmap-live-g-dev` answered `insufficient-data` and not `unavailable`, so Thanos answered: in run 46, with one pod that had run for about ten minutes, the reason was "Pods were seen in 0.05% of the 14-day window's 4,032 five-minute steps; 80% are needed." (`workbench/cmapi/ob1-run46/resume.md`).
+
+**Not yet proven live.** A verdict from real figures: it needs a namespace whose pods were seen in 80% of the 14-day window, and no managed namespace on CRC runs a workload (run 45) and the probe pod of run 46 is gone (run 47). So the usage sweep has not stored a figure: its verdicts on CRC are `insufficient-data` (run 45 record, 7 namespaces by CPU and memory). The reader's checks in `deploy/crc-proof.sh` are:
 
 1. Each of the three grants is allowed for the reader, with its groups and without `system:authenticated`, and by its own
    RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:230-233`).
@@ -240,8 +241,7 @@ The reader's checks in `deploy/crc-proof.sh` are:
    positive `count(kube_resourcequota)` (`:237-265`).
 4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:266-271`).
 
-The earlier measurement of #726 is the only live evidence of a query with these grants (CRC 4.22.14); the owner has no 4.18
-cluster, so for 4.18 the sources below are the evidence.
+The measurement of #726 was on CRC 4.22.14. The owner has no 4.18 cluster, so for 4.18 the sources below are the evidence.
 
 ## Known limits
 
