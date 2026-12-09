@@ -558,10 +558,12 @@ def _open_smoke_create(sc: StepContext, repo: RequestRepo, cluster_id: str, name
                                   justification=f"Operation {sc.operation.operation_id}: cluster-onboard's smoke test of "
                                                 f"{cluster_id}")
     except Problem as exc:
-        if _retried(exc) and exc.code not in ("namespace-exists", "namespace-exists-unmanaged"):
+        held = exc.code in ("namespace-exists", "namespace-exists-unmanaged")     # the same answer at each try
+        if _retried(exc) and not held:
             raise
-        return StepResult.failed(f"the smoke namespace's create was refused: {_refusal(exc)}. Its labels, annotations and "
-                                 "tier are integrations.yaml operations.smokeTest", namespace=name, outcome="refused")
+        hint = "" if held else ". Its labels, annotations and tier are integrations.yaml operations.smokeTest"
+        return StepResult.failed(f"the smoke namespace's create was refused: {_refusal(exc)}{hint}", namespace=name,
+                                 outcome="refused")
     return StepResult.wait(f"the smoke create {row.request_id} is {row.status}", namespace=name,
                            createRequestId=row.request_id, requests={"create": row.request_id}, outcome=row.status)
 

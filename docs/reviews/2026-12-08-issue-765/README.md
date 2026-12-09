@@ -311,3 +311,22 @@ refused, each missing key named, nothing is opened, and cleanup is Skipped.
   ok; `tests/api/portal-admin.test.mjs`: 21 ok.
 - Not tested: a real cluster, and the UID precondition on a real API server (the fake cluster answers 409 as the API
   reference says it does).
+
+### Measured for the second #1047 review (2026-12-08 and 09, PostgreSQL 16, no cluster)
+
+- Before, on f9e31ea1 with the second review's tests and fake cluster copied in: the smoke file, 22 failed and 14 passed. The
+  failures are each finding's reproduction (the table of "The second #1047 review") and the tests whose expectation the
+  redesign changes (a smoke name refused to a person, no `:revert` offered, the create opened and failed at its POST rather
+  than refused by the step).
+- H3, a scratch test on the redesign, not committed: a pod admitted after the prune's Pod list returned empty is deleted with
+  the namespace (D16's window).
+- After: the smoke file (36) and `test_operations_26.py` (22): 58 passed. With 38 more service files (adoption, apply, prune,
+  delete, delivery states, recovery, the hub deliverer and its grants, the contract, the API samples, the doc citations, the
+  models against the migrations, ServiceAccounts, revert, reconcile): 756 passed. 18 mutants of the redesign, each run
+  against the test that should catch it: 18 killed. `scripts/doc-citations.py`: the moved citations relocated, five read and
+  recorded by hand, 0 problems. The portal's `api-types --check`: ok; `event-labels` and `extract-model` `--check`: ok, with
+  `namespace_created` labelled in the mockup's EVENT_LABELS, and #840's check of the labels against the events cmapi writes
+  replayed: none missing, none extra; `tests/api/portal-admin.test.mjs`: 21 ok.
+- Not tested: a real cluster. The create-only POST's 409, the UID precondition and D16's window are proven on the fake
+  cluster, which answers as the API conventions and the API reference say the API server does.
+

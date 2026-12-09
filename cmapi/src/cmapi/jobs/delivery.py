@@ -24,7 +24,7 @@ from cmapi.core import kube_yaml
 from cmapi.core.adoption import ADOPT_LABEL, AdoptionSettings, Staleness, cleaned, snapshot_hash, stale
 from cmapi.core.clients.kube import KubeError
 from cmapi.core.context import AppContext
-from cmapi.core.db.models import ChangeRequestRow, JobRow, RequestEventRow
+from cmapi.core.db.models import ChangeRequestRow, JobRow
 from cmapi.core.db.repo import JobRepo, RequestRepo
 from cmapi.core.git.base import BranchRequest, GitUnavailable
 from cmapi.core.git.oplog import git_context
@@ -151,12 +151,12 @@ def make_smoke_namespace(ctx: AppContext, repo: RequestRepo, client: Any, row: A
                            "and found one there, another's or its own whose answer was lost; nothing applied, an operator "
                            "checks it", made=False) from exc
     uid = (made.get("metadata") or {}).get("uid")
-    # Its own transaction, as mark_apply_started's, so a crash after it still finds the record. The event alone: an insert
-    # that takes no lock the job's own transaction may hold on the request's row.
+    # Its own transaction, as mark_apply_started's, so a crash after it still finds the record. The job's own session holds
+    # no lock on the request's row before its first write, so the two cannot deadlock.
     with ctx.db.session() as s:
-        status = s.get(ChangeRequestRow, row.request_id).status
-        s.add(RequestEventRow(request_id=row.request_id, event=NAMESPACE_CREATED, status=status, by="cmapi-deliverer",
-                              note=f"made {row.namespace} with a create-only write (UID {uid})", detail={"uid": uid}))
+        records = RequestRepo(s)
+        records.event(records.get(row.request_id), NAMESPACE_CREATED, "cmapi-deliverer",
+                      f"made {row.namespace} with a create-only write (UID {uid})", {"uid": uid})
 
 
 def pr_of(row: Any) -> PrRef:
