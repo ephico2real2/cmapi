@@ -163,11 +163,16 @@ On `cmapi-test` (kind v0.33.0, node v1.35.8, one node of 4 CPUs and 4,905 Mi in 
 refused; GitHub's three published keys found in `argocd-ssh-known-hosts-cm`; with the Secret loaded, Argo CD's answer for the private
 repository was "ssh: handshake failed: ssh: unable to authenticate, attempted methods [none publickey]": the host was verified and the
 key was offered, and only GitHub's refusal of an unknown key stopped it.
-**Containment** (`03-containment-installed.log`, as the running controller's identity): 37 of 37 RBAC cases and 32 of 32 admission
+**Containment** (`03-containment-installed.log`, as the running controller's identity): 37 of 37 RBAC cases and 35 of 35 admission
 cases as they must be: it may not delete or change its policy or binding, any webhook, ClusterRole or ClusterRoleBinding, escalate,
 impersonate, exec, read a Secret elsewhere, or write a workload, a Role, a ConfigMap or a Secret; the policy refuses an unlabelled
 namespace, a reserved name, another project's namespace (also by labelling it first), `pod-security.kubernetes.io/enforce` and other
-reserved keys, and every RoleBinding cmapi does not render. The same test as CI runs it (it applies and removes the files itself) passed after the rollback (`10-containment-selfcontained.log`); against upstream's `*`-on-`*` role in place of the narrowed one, 36 cases failed, among them "can-i delete validatingadmissionpolicies: yes" and "admitted: the delete of the containment policy" (`11-containment-upstream-role.log`).
+reserved keys added or changed, and every RoleBinding whose subject or role is outside the shapes cmapi renders (a ServiceAccount of
+the binding's own namespace, a Role of it or an allowlisted ClusterRole, the token issuer's). That policy did not compare a reserved
+key the request removed: the review of #1079 added the rule in its three copies (this one, the chart's and CRC's deliverer), and three
+removal cases. Measured on kind with the test as CI runs it: against the earlier policy the three removals were admitted
+(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/02-H3-containment-before.log`); with the rule, 37 of 37 RBAC and 39 of 39 admission cases, a merge patch that leaves the
+reserved keys admitted (`02-H3-containment-after.log`, the same folder). The same test as CI runs it (it creates and removes the files itself) passed after the rollback (`10-containment-selfcontained.log`); against upstream's `*`-on-`*` role in place of the narrowed one, 36 cases failed, among them "can-i delete validatingadmissionpolicies: yes" and "admitted: the delete of the containment policy" (`11-containment-upstream-role.log`).
 
 **Cost.** Before the install the node's requests were CPU 1,150m and memory 546 Mi, its working set 1,245 Mi
 (`01-install.log`). The install added 256 Mi and 80m of requests (802 Mi after; the CPU requests have since been set from the

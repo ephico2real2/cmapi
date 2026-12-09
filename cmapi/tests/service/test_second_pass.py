@@ -578,6 +578,11 @@ def test_each_rule_of_the_policy_is_really_a_rule():
     assert 'object.roleRef.name == "cmapi-issuer"' in joined and 's.name == "cmapi-issuer"' in joined  # the issuer alone (#24)
     assert 'object.roleRef.name == "cmapi-token-issuer"' in joined and 's.namespace == "cmapi-system"' in joined
     assert "variables.newLabels.all(k" in joined and "!k.matches(variables.reservedKey)" in joined
+    # A reserved key already on the namespace may not be removed either (#1079's review, H3): the rules above read only the keys the
+    # request leaves, so a removal was never compared. test_crc_deliverer_is_the_charts and test_the_controller_policy_is_the_charts
+    # carry this to the two plain copies; deploy/tests/argocd-containment-test.sh measures it on kind.
+    assert "variables.oldLabels.all(k" in joined and "|| k in variables.newLabels)" in joined
+    assert "variables.oldAnnotations.all(k" in joined and "|| k in variables.newAnnotations)" in joined
 
 
 def test_the_policy_matches_the_writer_and_denies():

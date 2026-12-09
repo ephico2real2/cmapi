@@ -1,0 +1,14 @@
+a refusal before the first write writes nothing and deletes nothing:
+  FAIL --installed with no policy: exit 2, writes [['delete', 'ns', 'acn-managed', 'acn-unmanaged', '--ignore-not-found', '--wait=false']]
+  FAIL a namespace acn-managed there, not terminating: exit 1, writes [['delete', 'ns', 'acn-managed', 'acn-unmanaged', '--ignore-not-found', '--wait=false']]
+  FAIL CI form, a ClusterRoleBinding of the files already there: exit 1, writes [['apply', '-f', 'deploy/manifests/bootstrap/00-namespace.yaml'], ['apply', '-f', 'deploy/manifests/bootstrap/30-containment/10-managed-only-policy.yaml'], ['apply', '-f', 'deploy/manifests/bootstrap/30-containment/20-controller-rbac.yaml'], ['apply', '-f', 'deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml'], ['create', '-f', '-'], ['delete', 'ns', 'acn-managed', 'acn-unmanaged', '--ignore-not-found', '--wait=false'], ['delete', '-f', 'deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml', '--ignore-not-found'], ['delete', '-f', 'deploy/manifests/bootstrap/30-containment/20-controller-rbac.yaml', '--ignore-not-found'], ['delete', '-f', 'deploy/manifests/bootstrap/30-containment/10-managed-only-policy.yaml', '--ignore-not-found'], ['delete', '-f', 'deploy/manifests/bootstrap/00-namespace.yaml', '--ignore-not-found']]
+a failed create cleans up only what this run created:
+  FAIL the policy's file failed: only the namespace this run created is deleted ([], exit 1)
+  FAIL by its uid as a precondition ({})
+  FAIL and nothing is deleted by name alone
+a can-i probe that failed is not a denial:
+  FAIL an empty answer with exit 1: 'ok   can-i impersonate users: no'
+  ok   a real 'no' with exit 1 is still a denial: 'ok   can-i impersonate groups: no'
+  FAIL --installed: the cleanup deletes its three fixtures, in reverse, and nothing installed ([])
+8 failure(s)
+rc=1

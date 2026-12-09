@@ -96,10 +96,15 @@ if [ "$MODE" != --installed ]; then
 fi
 # Created, not applied: a client-side apply would leave kubectl's last-applied annotation, and the controller's own writes would then
 # meet that field manager instead of the policy. Kyverno's audit warnings, on a cluster that runs cmapi's bundle, go to a file.
+# The managed namespace carries a reserved label and annotation set by the cluster's administrator (this test, not the controller),
+# as OpenShift and a cluster's own rules set them: the controller may leave them, never remove them.
 create - >/dev/null 2>"$T/setup.err" <<'YAML' || { cat "$T/setup.err" >&2; exit 1; }
 apiVersion: v1
 kind: Namespace
-metadata: {name: acn-managed, labels: {cmapi.net/managed: "true"}}
+metadata:
+  name: acn-managed
+  labels: {cmapi.net/managed: "true", pod-security.kubernetes.io/enforce: restricted}
+  annotations: {openshift.io/node-selector: "tier=apps"}
 ---
 apiVersion: v1
 kind: Namespace
@@ -176,6 +181,10 @@ verdict() { # <case> <policy|rbac|lifecycle>: the last write was refused, and by
     *) echo "  FAIL refused by $by, not by $2: $1"; fails=$((fails+1));; esac
 }
 refused_write() { if sync "$3"; then echo "  FAIL admitted: $1"; fails=$((fails+1)); else verdict "$1" "$2"; fi; }
+change() { k "$@" --dry-run=server --as="$CTRL" >/dev/null 2>"$T/err"; }     # a label, annotate or patch as the controller
+refused_change() { local what=$1 by=$2; shift 2; if change "$@"; then echo "  FAIL admitted: $what"; fails=$((fails+1)); else verdict "$what" "$by"; fi; }
+admitted_change() { local what=$1; shift
+  if change "$@"; then echo "  ok   admitted: $what"; else echo "  FAIL refused: $what: $(head -c 300 "$T/err")"; fails=$((fails+1)); fi; }
 refused_delete() { local what=$1 by=$2; shift 2; if remove "$@"; then echo "  FAIL admitted: $what"; fails=$((fails+1)); else verdict "$what" "$by"; fi; }
 admitted_write() { if sync "$2"; then echo "  ok   admitted: $1"; else echo "  FAIL refused: $1: $(head -c 300 "$T/err")"; fails=$((fails+1)); fi; }
 ns() { printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"%s"%s}}' "$1" "${2:+,$2}"; }
@@ -204,6 +213,8 @@ admitted_write "a ServiceAccount in a managed namespace" "$(obj ServiceAccount a
 admitted_write "a ServiceAccount grant of ClusterRole edit" "$(binding app-edit acn-managed ClusterRole edit "[$(sa app acn-managed)]")"
 admitted_write "the token issuer's binding" "$(binding cmapi-issuer acn-managed ClusterRole cmapi-issuer "[$(sa cmapi-issuer cmapi-system)]")"
 admitted_write "a team label on a managed namespace" "$(ns acn-managed '"labels":{"cmapi.net/managed":"true","team":"payments"}')"
+admitted_change "a merge patch of a team label that leaves the reserved keys as they are" \
+  patch ns acn-managed --type=merge -p '{"metadata":{"labels":{"team":"ledger"}}}'
 if remove resourcequota acn-quota -n acn-managed; then echo "  ok   admitted: the delete of a managed namespace's ResourceQuota (a prune)";
 else echo "  FAIL refused: a prune in a managed namespace: $(head -c 300 "$T/err")"; fails=$((fails+1)); fi
 
@@ -222,6 +233,12 @@ refused_write "an openshift.io annotation on a managed namespace" policy \
   "$(ns acn-managed '"labels":{"cmapi.net/managed":"true"},"annotations":{"openshift.io/sa.scc.uid-range":"0/10000"}')"
 refused_write "a kubectl.kubernetes.io annotation (client-side apply's) on a managed namespace" policy \
   "$(ns acn-managed '"labels":{"cmapi.net/managed":"true"},"annotations":{"kubectl.kubernetes.io/last-applied-configuration":"{}"}')"
+# A reserved key that is there may not be removed either (#1079's review, H3): the rules on what a request leaves never saw a removal.
+refused_change "removing pod-security.kubernetes.io/enforce from a managed namespace" policy \
+  label ns acn-managed pod-security.kubernetes.io/enforce-
+refused_change "removing an openshift.io annotation from a managed namespace" policy annotate ns acn-managed openshift.io/node-selector-
+refused_change "removing every annotation of a managed namespace (a JSON patch)" policy \
+  patch ns acn-managed --type=json -p '[{"op":"remove","path":"/metadata/annotations"}]'
 refused_write "ClusterRole edit to a user" policy "$(binding mallory-edit acn-managed ClusterRole edit "[$user]")"
 refused_write "ClusterRole edit to another namespace's ServiceAccount" policy "$(binding other-edit acn-managed ClusterRole edit "[$(sa app default)]")"
 refused_write "the issuer's ClusterRole to a team's ServiceAccount" policy "$(binding app-issuer acn-managed ClusterRole cmapi-issuer "[$(sa app acn-managed)]")"

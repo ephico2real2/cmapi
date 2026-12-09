@@ -5,8 +5,12 @@
 # RBAC cannot scope create to names that do not exist yet, so the narrowed ClusterRole (20-controller-rbac.yaml) still lets the
 # controller create any namespace and write the five kinds in any namespace. This policy is what keeps it to the namespaces
 # labelled cmapi.net/managed=true (read from oldObject on an update, so another project's namespace cannot be labelled first), never
-# a reserved name, no kubernetes.io, k8s.io or openshift.io key it adds or changes, and only the RoleBindings cmapi renders. An
-# AppProject is enforced by Argo CD's own code; this is enforced by the API server, so it holds whatever the controller is told.
+# a reserved name, no kubernetes.io, k8s.io or openshift.io key it adds, changes or removes, and only RoleBindings of the shapes
+# cmapi renders: the token issuer's, and a grant to ServiceAccounts of the binding's own namespace of a Role of it or an allowlisted
+# ClusterRole. That is a boundary on what a binding can grant, not the planner's whole check: it admits several such ServiceAccounts
+# in one binding, any Role of the namespace by name, and the delete of any RoleBinding in a managed namespace, cmapi's or not; none
+# of those reaches a subject or a ClusterRole outside it. An AppProject is enforced by Argo CD's own code; this
+# is enforced by the API server, so it holds whatever the controller is told.
 #
 # Its own name, not cmapi-deliverer-managed-only: on CRC the worker's policy of that name contains apply delivery until #84
 # removes it, and one apply of this file under that name would replace the worker's identity with the controller's, leaving the
@@ -42,7 +46,8 @@ spec:
         ? (request.operation == "CREATE" ? object.metadata.labels : (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}))
         : (has(namespaceObject.metadata.labels) ? namespaceObject.metadata.labels : {})
     # What the request leaves on a Namespace, and what was there. OpenShift's controllers write reserved keys on
-    # every namespace (pod-security sync, sa.scc ranges), so only a key this request adds or changes is refused.
+    # every namespace (pod-security sync, sa.scc ranges), so a key this request adds, changes or removes is refused, and one it
+    # leaves as it is passes.
     - name: newLabels
       expression: 'variables.isNamespace && request.operation != "DELETE" && has(object.metadata.labels) ? object.metadata.labels : {}'
     - name: oldLabels
@@ -81,6 +86,15 @@ spec:
         variables.newAnnotations.all(k, !k.matches(variables.reservedKey)
         || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k]))
       message: cmapi-deliverer may not set a kubernetes.io, k8s.io or openshift.io annotation
+    # Nor remove one that is there (a change is refused above): the cluster's administrators and OpenShift's controllers set them
+    # (pod-security levels, the sa.scc ranges, a project's node selector), and dropping one weakens what it enforces. A delivery
+    # never drops one: adoption keeps in Git every reserved key a sync would otherwise remove (core/adoption.py, skipped_keys).
+    # oldLabels and oldAnnotations hold something only on a Namespace UPDATE, so a create or a delete is not affected.
+    - expression: >-
+        variables.oldLabels.all(k, k == "kubernetes.io/metadata.name" || !k.matches(variables.reservedKey) || k in variables.newLabels)
+      message: cmapi-deliverer may not remove a kubernetes.io, k8s.io or openshift.io label
+    - expression: 'variables.oldAnnotations.all(k, !k.matches(variables.reservedKey) || k in variables.newAnnotations)'
+      message: cmapi-deliverer may not remove a kubernetes.io, k8s.io or openshift.io annotation
     # The bindings cmapi writes: the token issuer's (TOKEN_ISSUER in core/render/manifests.py), the issuer to itself alone (#24),
     # and the reserved, empty cmapi-token-issuer to the reader, still admitted for a request planned before #24; and a
     # ServiceAccount grant (#898).

@@ -1,0 +1,42 @@
+# 2026-12-09T10:35:10Z kind cmapi-test: CRC's deliverer copy with the removal rules, its existing test
+Warning: Policy cmapi-metadata-rnd-label-company-net-cl-enum failed: the label company.net/cl is missing; it must be: required; one of 0, 1, 2, 3, 4, 5, 6
+Warning: Policy cmapi-metadata-rnd-label-company-net-app-environment-derived failed: the label company.net/app-environment is missing; cmapi sets it to the environment rnd
+Warning: Policy cmapi-metadata-rnd-label-company-net-mnemonic-pattern failed: the label company.net/mnemonic is missing; it must be: required; must match ^[a-z]{3,4}$; the namespace name starts with this value and '-'
+Warning: Policy cmapi-metadata-rnd-label-cmapi-net-env-derived failed: the label cmapi.net/env is missing; it must be rnd, the environment of this policy
+Warning: Policy cmapi-metadata-rnd-label-company-net-lob-required failed: the label company.net/lob is missing; it must be: required
+Warning: Policy cmapi-metadata-rnd-label-cmapi-net-cluster-id-required failed: the label cmapi.net/cluster-id is missing: cmapi writes it on each namespace it manages
+Warning: Policy cmapi-metadata-rnd-label-company-net-app-environment-n-fffdf26c failed: the namespace name must end with '-' and the value of the label company.net/app-environment, joined to the prefix directly or with a desired name between them that starts and ends with a letter or digit
+Warning: Policy cmapi-metadata-rnd-annotation-company-net-app-environm-36425af7 failed: the annotation company.net/app-environment is missing; cmapi sets it to the environment rnd
+Warning: Policy cmapi-metadata-rnd-annotation-cmapi-net-team-dl-format failed: the annotation cmapi.net/team-dl is missing; it must be: required; an address in ephico2real.com
+Warning: Policy cmapi-metadata-rnd-label-cmapi-net-team-pattern failed: the label cmapi.net/team is missing; it must be: required; must match ^[a-z0-9-]{2,40}$
+Warning: Policy cmapi-metadata-rnd-label-name-derived failed: the label name is missing; cmapi sets it to the namespace name
+the worker, with the deliverer's own RBAC (deploy/manifests/environments/crc/deliverer/00-cmapi-deliverer.yaml):
+  ok   admitted: ClusterRole view to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole edit to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole admin to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole system:openshift:scc:nonroot-v2 to a ServiceAccount of the namespace
+  ok   admitted: ClusterRole system:openshift:scc:anyuid to a ServiceAccount of the namespace
+  ok   admitted: a Role of the namespace
+  ok   admitted: a subject with no namespace, which is the binding's
+  ok   admitted: two ServiceAccounts of the namespace
+  ok   admitted: the token issuer's binding
+  ok   admitted: the issuer's binding, to the issuer alone (#24)
+  ok   refused by policy: the issuer's ClusterRole to a ServiceAccount of the namespace
+  ok   refused by rbac: cluster-admin
+  ok   refused by rbac: an SCC that is not allowlisted (privileged)
+  ok   refused by policy: a ServiceAccount of another namespace
+  ok   refused by policy: a user
+  ok   refused by policy: a Role of the namespace to a user
+  ok   refused by policy: a group
+  ok   refused by policy: a ServiceAccount of the namespace and a user
+  ok   refused by policy: no subject
+  ok   refused by policy: an allowlisted ClusterRole in a namespace that is not managed
+  ok   refused by policy: a Role in a namespace that is not managed
+  ok   refused by policy: an update that adds a user to a grant that stands
+  ok   refused by rbac: a ClusterRoleBinding
+the worker given bind on every ClusterRole: the policy alone
+  ok   refused by policy: cluster-admin
+  ok   refused by policy: an SCC that is not allowlisted (privileged)
+  ok   refused by policy: a ClusterRole that is not allowlisted (system:aggregate-to-edit)
+deliverer policy: every case as it must be
+rc=0
