@@ -1,0 +1,221 @@
+{
+  "uid": "cmapi-capacity-placement",
+  "title": "cmapi: Capacity and placement",
+  "description": "Placement answers, exclusions and the backtest. docs/01, dashboard 4.",
+  "tags": [
+    "cmapi"
+  ],
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "label": "Data source",
+        "query": "prometheus",
+        "hide": 2,
+        "current": {},
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "panels": [
+    {
+      "type": "row",
+      "id": 1,
+      "title": "Placement",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Placement answers by result",
+      "description": "POST /capacity:place answers in each hour: placed, no-placement, dry-run, rate-limited (cmapi_placement_requests_total).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (result) (increase(cmapi_placement_requests_total{namespace=\"cmapi\"}[1h]))",
+          "legendFormat": "{{result}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 3,
+      "title": "Clusters excluded by reason",
+      "description": "Clusters that placement left out, in each hour, by reason (cmapi_placement_excluded_total).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (reason) (increase(cmapi_placement_excluded_total{namespace=\"cmapi\"}[1h]))",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "stat",
+      "id": 4,
+      "title": "Backtest breaches (30 days)",
+      "description": "Placements of the last 30 days whose cluster then passed its overcommit limit, in the newest daily backtest. docs/17: placement-accuracy (cmapi_placement_backtest_breaches).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max(cmapi_placement_backtest_breaches{namespace=\"cmapi\"})",
+          "legendFormat": "breaches"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "type": "row",
+      "id": 5,
+      "title": "Not built yet",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      }
+    },
+    {
+      "type": "text",
+      "id": 6,
+      "title": "Not built yet",
+      "description": "The designed panels of this dashboard that wait for a metric (#1061).",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 10
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "These figures of docs/01 have no metric today (#1061); nothing here is drawn as zero.\n\n- CPU and memory commitment and headroom by environment, region and zone: `cmapi_cluster_commitment_ratio`, `cmapi_cluster_quota_headroom`, `cmapi_capacity_target_ratio`.\n- Largest placement: no metric designed.\n- Snapshot age: `cmapi_capacity_snapshot_age_seconds`, `cmapi_capacity_snapshot_runs_total`. `GET /api/v1/admin/kpi` computes capacity-freshness from the database.\n- Reservations: `cmapi_reservations_active`."
+      }
+    }
+  ]
+}

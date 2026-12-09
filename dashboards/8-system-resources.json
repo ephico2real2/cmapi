@@ -1,0 +1,498 @@
+{
+  "uid": "cmapi-system-resources",
+  "title": "cmapi: System resources",
+  "description": "Memory and CPU against limits, throttling, restarts and OOM kills, replicas, the database volume. docs/01, dashboard 8.",
+  "tags": [
+    "cmapi"
+  ],
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "label": "Data source",
+        "query": "prometheus",
+        "hide": 2,
+        "current": {},
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "panels": [
+    {
+      "type": "row",
+      "id": 1,
+      "title": "Memory and CPU",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Memory against limit",
+      "description": "Each process's cgroup memory.current divided by memory.max. CmapiMemoryNearLimit fires above 80% for 15 minutes (cmapi_process_memory_bytes, cmapi_process_memory_limit_bytes; absent with no limit).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "cmapi_process_memory_bytes{namespace=\"cmapi\"} / cmapi_process_memory_limit_bytes{namespace=\"cmapi\"}",
+          "legendFormat": "{{component}} {{pod}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 3,
+      "title": "Memory used",
+      "description": "Each process's cgroup memory.current (cmapi_process_memory_bytes).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "cmapi_process_memory_bytes{namespace=\"cmapi\"}",
+          "legendFormat": "{{component}} {{pod}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 4,
+      "title": "CPU against limit",
+      "description": "CPU seconds a second divided by the cgroup's cpu.max (cmapi_process_cpu_usage_seconds_total, cmapi_process_cpu_limit_cores; absent with no limit).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "rate(cmapi_process_cpu_usage_seconds_total{namespace=\"cmapi\"}[5m]) / cmapi_process_cpu_limit_cores{namespace=\"cmapi\"}",
+          "legendFormat": "{{component}} {{pod}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 5,
+      "title": "CPU throttled periods",
+      "description": "Throttled CPU periods divided by periods. CmapiCpuThrottled fires above 1% for 30 minutes. docs/17: cpu-saturation (cmapi_process_cpu_throttled_periods_total, cmapi_process_cpu_periods_total).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.01
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "rate(cmapi_process_cpu_throttled_periods_total{namespace=\"cmapi\"}[5m]) / rate(cmapi_process_cpu_periods_total{namespace=\"cmapi\"}[5m])",
+          "legendFormat": "{{component}} {{pod}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 6,
+      "title": "Pods",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 17
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 7,
+      "title": "Container restarts (15 min)",
+      "description": "Restarts of each container in the last 15 minutes. CmapiPodRestarting fires on any. From kube-state-metrics (kube_pod_container_status_restarts_total).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (pod, container) (increase(kube_pod_container_status_restarts_total{namespace=\"cmapi\"}[15m]))",
+          "legendFormat": "{{pod}} {{container}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 8,
+      "title": "Last termination: OOMKilled",
+      "description": "1 for a container whose last termination was an OOM kill. From kube-state-metrics (kube_pod_container_status_last_terminated_reason).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (pod, container) (kube_pod_container_status_last_terminated_reason{namespace=\"cmapi\", reason=\"OOMKilled\"})",
+          "legendFormat": "{{pod}} {{container}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 9,
+      "title": "Replicas ready",
+      "description": "Ready replicas of each Deployment against the replicas it asks for. From kube-state-metrics (kube_deployment_status_replicas_ready, kube_deployment_spec_replicas).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 18
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (deployment) (kube_deployment_status_replicas_ready{namespace=\"cmapi\"})",
+          "legendFormat": "{{deployment}} ready"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "B",
+          "expr": "max by (deployment) (kube_deployment_spec_replicas{namespace=\"cmapi\"})",
+          "legendFormat": "{{deployment}} wanted"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 10,
+      "title": "Database",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 26
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 11,
+      "title": "Database volume fill",
+      "description": "Used bytes divided by capacity of each CloudNativePG volume of cmapi-db. CmapiDbVolumeFilling is designed at 80%. From the kubelet (kubelet_volume_stats_used_bytes, kubelet_volume_stats_capacity_bytes); empty with an existing PostgreSQL (docs/12).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 27
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.8
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace=\"cmapi\", persistentvolumeclaim=~\"cmapi-db-[0-9]+\"}) / max by (persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes{namespace=\"cmapi\", persistentvolumeclaim=~\"cmapi-db-[0-9]+\"})",
+          "legendFormat": "{{persistentvolumeclaim}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 12,
+      "title": "Not built yet",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      }
+    },
+    {
+      "type": "text",
+      "id": 13,
+      "title": "Not built yet",
+      "description": "The designed panels of this dashboard that wait for a metric (#1061).",
+      "gridPos": {
+        "h": 7,
+        "w": 24,
+        "x": 0,
+        "y": 36
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "These figures of docs/01 have no metric today (#1061); nothing here is drawn as zero.\n\n- Event-loop lag: `cmapi_event_loop_lag_seconds`.\n- Database pool and connections: `cmapi_db_pool_connections`, `cmapi_db_pool_size`, `cmapi_db_connections`, `cmapi_db_connections_max`. `GET /api/v1/admin/kpi` serves the figures (database).\n- Database size by schema and WAL: `cmapi_db_size_bytes`, `cmapi_db_wal_bytes`.\n- Oldest open transaction: `cmapi_db_oldest_transaction_seconds`.\n- Backup age: `cmapi_db_backup_last_success_timestamp_seconds`."
+      }
+    }
+  ]
+}
