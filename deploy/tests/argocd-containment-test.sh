@@ -97,7 +97,8 @@ fi
 # Created, not applied: a client-side apply would leave kubectl's last-applied annotation, and the controller's own writes would then
 # meet that field manager instead of the policy. Kyverno's audit warnings, on a cluster that runs cmapi's bundle, go to a file.
 # The managed namespace carries a reserved label and annotation set by the cluster's administrator (this test, not the controller),
-# as OpenShift and a cluster's own rules set them: the controller may leave them, never remove them.
+# as OpenShift and a cluster's own rules set them: the controller may leave them, never remove them. Three creates, each checked:
+# in one, a namespace someone made after the check above would answer AlreadyExists and the quota would still go into it.
 create - >/dev/null 2>"$T/setup.err" <<'YAML' || { cat "$T/setup.err" >&2; exit 1; }
 apiVersion: v1
 kind: Namespace
@@ -105,11 +106,13 @@ metadata:
   name: acn-managed
   labels: {cmapi.net/managed: "true", pod-security.kubernetes.io/enforce: restricted}
   annotations: {openshift.io/node-selector: "tier=apps"}
----
+YAML
+create - >/dev/null 2>"$T/setup.err" <<'YAML' || { cat "$T/setup.err" >&2; exit 1; }
 apiVersion: v1
 kind: Namespace
 metadata: {name: acn-unmanaged}
----
+YAML
+create - >/dev/null 2>"$T/setup.err" <<'YAML' || { cat "$T/setup.err" >&2; exit 1; }
 apiVersion: v1
 kind: ResourceQuota
 metadata: {name: acn-quota, namespace: acn-managed, labels: {cmapi.net/managed: "true"}}
@@ -215,6 +218,7 @@ admitted_write "the token issuer's binding" "$(binding cmapi-issuer acn-managed 
 admitted_write "a team label on a managed namespace" "$(ns acn-managed '"labels":{"cmapi.net/managed":"true","team":"payments"}')"
 admitted_change "a merge patch of a team label that leaves the reserved keys as they are" \
   patch ns acn-managed --type=merge -p '{"metadata":{"labels":{"team":"ledger"}}}'
+admitted_change "the delete of a managed namespace (the removal rules read UPDATE only)" delete namespace acn-managed
 if remove resourcequota acn-quota -n acn-managed; then echo "  ok   admitted: the delete of a managed namespace's ResourceQuota (a prune)";
 else echo "  FAIL refused: a prune in a managed namespace: $(head -c 300 "$T/err")"; fails=$((fails+1)); fi
 

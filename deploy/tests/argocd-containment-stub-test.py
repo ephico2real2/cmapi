@@ -136,6 +136,14 @@ def main() -> int:
         check(not [c for c in calls if c["args"][0] == "delete" and c["args"][1] != "--raw"],
               "and nothing is deleted by name alone")
 
+        print("a fixture namespace someone made after the check:")
+        p, calls = run(tmp, {**installed, "already_exists": ["acn-managed"]}, "--installed")
+        quota = [c for c in calls if c["args"][0] == "create" and "ResourceQuota" in c["stdin"]]
+        deletes = [c["args"] for c in calls if c["args"][0] == "delete" and "--dry-run=server" not in c["args"]]
+        check(p.returncode != 0 and not quota and not deletes,
+              f"acn-managed answers AlreadyExists: no quota is sent into it and nothing is deleted (exit {p.returncode}, "
+              f"quota creates {len(quota)}, deletes {deletes})")
+
         print("a can-i probe that failed is not a denial:")
         p, calls = run(tmp, {**installed, "can_i_error": "impersonate users"}, "--installed")
         line = next((x for x in p.stdout.splitlines() if "can-i impersonate users" in x), "")
