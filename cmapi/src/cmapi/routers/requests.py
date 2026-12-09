@@ -299,6 +299,12 @@ def retry(request_id: RequestId, who: Identity = Depends(require("requests:retry
         row = repo.get(request_id)
         c.cfg.roles.require(who, "requests:retry", row.env)
         before = row.status
+        if before == S.FAILED.value and is_smoke_name(row.namespace):
+            # #765: a failed smoke request ended its step and the run's cleanup with it; sent again, it would make or remove a
+            # namespace that no run waits on. A new run of cluster-onboard tries again.
+            raise Problem.conflict("invalid-transition", f"{request_id} is cluster-onboard's smoke test's and failed, which ended "
+                                                         "its run: it is not retried; start cluster-onboard again",
+                                   state=row.status)
         after = repo.move(row, E.RETRY, who.username, "retry requested")
         if after is S.APPROVED:
             c.pipeline.capacity.confirm(s, row.request_id, row.cluster_id, row.env)   # the hold it took again still fits (#62)

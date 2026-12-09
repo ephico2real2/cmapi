@@ -203,7 +203,7 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
             check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
             jobs.fence()
             if is_smoke_name(row.namespace):
-                make_smoke_namespace(ctx, repo, d.client, row, files)   # its first write, create-only (#765)
+                writes = make_smoke_namespace(ctx, repo, d.client, row, writes)   # its first write, create-only (#765)
             n = d.apply_folder(writes, row.namespace)
             d.prune_objects(row.namespace, files, previous)
             repo.event(row, "applied", "cmapi-deliverer", f"server-side applied {n} objects from Git {row.merge_sha[:8] if row.merge_sha else 'main'}")
@@ -394,6 +394,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     if row.action != "delete":
         return _prune_change(ctx, repo, jobs, row, job)
     mode = _mode(ctx, row.cluster_id)
+    smoke = mode == "apply" and is_smoke_name(row.namespace)
     if retrying:
         # A delete is done when its folder has left Git and its namespace the cluster. A sync_failed delete may have failed on
         # the first (_merged found a path left at the merge, #616), so the retry reads main before the cluster. A Git error is
@@ -434,19 +435,21 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         if target is not None and not _managed(target):
             deliverer.close()
             return _not_managed(repo, jobs, row, job)
-        smoke, uid = is_smoke_name(row.namespace), None
+        uid = None
         if smoke:
             # cluster-onboard's smoke delete (#765) removes the namespace its own create made and nothing else: by the UID that
-            # create recorded, sent as the delete's precondition. No record, another object under the name, or a pod or PVC in
-            # it (the namespace's delete would take them) is refused; with no namespace there, nothing is sent.
-            uid = smoke_birth(repo, row.cluster_id, row.namespace)
-            if uid is None or (target is not None and (target.get("metadata") or {}).get("uid") != uid):
+            # create recorded (the create the delete names), sent as the delete's precondition. No record, another object
+            # under the name for the deliverer or for the reader, or a pod or PVC in it (the namespace's delete would take
+            # them), counted by that same reader, is refused; with no namespace there, nothing is sent.
+            uid = smoke_birth(repo, (row.plan.get("facts") or {}).get("smokeCreate"), row.cluster_id, row.namespace)
+            seen = {((o or {}).get("metadata") or {}).get("uid") for o in (live, target) if o is not None}
+            if uid is None or seen - {uid}:
                 deliverer.close()
                 return _not_managed(repo, jobs, row, job, f"{row.namespace} on the cluster is not the namespace its smoke "
                                                           f"create made (UID {uid}); nothing deleted")
             if target is not None:
                 try:
-                    pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace)
+                    pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
                 except Problem as exc:
                     deliverer.close()
                     _cannot_read(ctx, repo, jobs, row, job, exc.detail, clock=WORKLOADS_CLOCK)
@@ -465,6 +468,20 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         except ClusterUnreachable as exc:
             _cannot_read(ctx, repo, jobs, row, job, f"after the delete, {type(exc).__name__}: {exc}")
             return
+    if live is None and smoke:
+        # A smoke delete is done when the namespace is gone from the cluster it deletes on, which the deliverer reads (#765).
+        try:
+            deliverer = _deliverer(ctx, row.cluster_id)
+        except ClusterUnreachable as exc:
+            _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
+            return
+        try:
+            live = deliverer.get_object("Namespace", None, row.namespace)
+        except ClusterUnreachable as exc:
+            _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
+            return
+        finally:
+            deliverer.close()
     if live is not None:
         # Terminating is not gone: a finalizer can hold it for ever; CmapiPruneStuck says when it has waited too long.
         _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({live.get('status', {}).get('phase', 'Unknown')})")

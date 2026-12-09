@@ -42,11 +42,11 @@ SMOKE = {"labels": {"cmapi.net/team": "platform"}, "annotations": {"cmapi.net/te
 
 @pytest.fixture
 def smoke_world(test_config, fresh_db, keys, monkeypatch, tmp_path):
-    """The suite's instance, with integrations.yaml operations.smokeTest set: the path a deployment takes."""
+    """The suite's instance, with integrations.yaml operations.smokeTest set and enabled: the path a deployment takes."""
     config = tmp_path / "config"
     shutil.copytree(test_config, config)
     raw = yaml.safe_load((config / "integrations.yaml").read_text())
-    raw["operations"] = {"engine": "builtin", "smokeTest": SMOKE}
+    raw["operations"] = {"engine": "builtin", "smokeTest": {**SMOKE, "enabled": True}}
     (config / "integrations.yaml").write_text(yaml.safe_dump(raw))
     with build_world(config, keys, monkeypatch) as w:
         yield w
@@ -750,6 +750,163 @@ def test_kube_client_create_is_a_post_and_delete_sends_the_uid_precondition():
     assert sent[3].content == b""
 
 
+# --------------------------------------------------------------------------- the third #1047 review (owner decision 37)
+
+
+def test_the_smoke_namespace_is_written_once_by_its_create_only_post(smoke_world):
+    """High 1: after the POST, the folder's server-side apply sent the Namespace again by its name, which a replacement made
+    since would take. The Namespace is written once, by the POST; the apply writes the other objects only."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, name, create_id = synced_create(smoke_world)
+    assert kube.applied.count(f"Namespace//{name}") == 1, kube.applied
+    assert any(a.startswith(f"ResourceQuota/{name}/") for a in kube.applied)
+
+
+def test_a_second_smoke_run_under_the_same_name_needs_its_own_birth(smoke_world, monkeypatch):
+    """High 2: the name keeps only the operation ID's last eight hex, so two runs can share it. The second run's create reads
+    its own record, never the first's: after the first run's namespace is gone, it makes a namespace of its own (a new UID)."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    first, smoke = to_the_prune(smoke_world)
+    name = smoke_name(first)
+    uid_a = kube.objects[("Namespace", "", name)]["metadata"]["uid"]
+    confirm_prune(smoke_world, name)
+    drive(ctx)
+    assert get(smoke_world, first)["phase"] == "Succeeded"
+    monkeypatch.setattr(ops, "smoke_name", lambda *args: name)
+    second = start(smoke_world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
+    drive(ctx)
+    create_b = rows_of(get(smoke_world, second), "smoke-test")[0]["outputs"]["createRequestId"]
+    assert create_b != smoke["outputs"]["createRequestId"] and request(smoke_world, create_b)["status"] == "synced", \
+        notes(ctx, create_b)
+    uid_b = kube.objects[("Namespace", "", name)]["metadata"]["uid"]
+    assert uid_b != uid_a and f"(UID {uid_b})" in notes(ctx, create_b)
+
+
+def test_a_create_of_a_smoke_name_that_is_not_the_smoke_tests_is_never_delivered(smoke_world):
+    """High 2: a create of a now-reserved name that an older build planned and approved, before D13, reaches the delivery
+    without a planner. It is not the smoke step's (its reason and its sending client are cmapi's to set), so nothing is made
+    and no record of a birth is written."""
+    from cmapi.core.db.repo import RequestRepo
+
+    client, ctx, git, kube, validator, keys = smoke_world
+    person = engine.starter_identity({"sub": "sub-opal", "username": "opal", "employeeId": "123", "roles": OPAL["roles"]})
+    name = "cmapi-smoke-0badc0de"
+    with ctx.db.session() as s:                      # planned as an older build planned it, before the name was reserved
+        plan = ctx.pipeline.plan_namespace(person, "CRC", {"namespace": name, "tier": "small", **SMOKE}, action="create",
+                                           smoke=True)
+        rid = ctx.pipeline.submit(person, plan, RequestRepo(s), JobRepo(s), idempotency_key=None, body_fingerprint="x",
+                                  justification="approved before the upgrade").request_id
+    run_jobs(ctx, limit=50)
+    events = client.get(f"/api/v1/requests/{rid}/events", headers=auth(keys, "opal", **OPAL)).json()["events"]
+    assert kube.get_object("Namespace", None, name) is None and "namespace_created" not in [e["event"] for e in events]
+    assert request(smoke_world, rid)["status"] == "failed" and "is not cluster-onboard's smoke test's" in notes(ctx, rid)
+
+
+def test_an_answer_without_a_uid_stops_the_smoke_create(smoke_world, monkeypatch):
+    """High 2: the POST's answer must name the namespace's UID. Without one, what was made is not known: no record is
+    written and nothing more is applied, and an operator checks it."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    real = kube.create
+
+    def no_uid(doc):
+        made = copy.deepcopy(real(doc))
+        made["metadata"].pop("uid", None)
+        return made
+    monkeypatch.setattr(kube, "create", no_uid)
+    op_id, name, create_id = opened_create(smoke_world)
+    drive(ctx)
+    assert not any(k[0] == "ResourceQuota" and k[1] == name for k in kube.objects), kube.objects.keys()
+    assert "(UID " not in notes(ctx, create_id) and "names no UID" in notes(ctx, create_id)
+    assert request(smoke_world, create_id)["status"] == "sync_failed"
+
+
+@pytest.mark.parametrize("kind", ["Pod", "PersistentVolumeClaim", "reader-absent"])
+def test_the_prune_counts_and_confirms_on_the_cluster_it_deletes_on(smoke_world, kind):
+    """High 3: the workload lists and the absence came from the registry's reader, the delete from the deliverer. A reader
+    that reads another cluster (an import re-pointed) saw an empty namespace, or none, while the deliverer's namespace held
+    a workload. The reader must see the same object (the recorded UID) and count on it; absence is the deliverer's."""
+    from conftest import FakeKube
+
+    client, ctx, git, reader, validator, keys = smoke_world
+    op_id, smoke = to_the_prune(smoke_world)
+    name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
+    target = FakeKube()
+    target.objects = copy.deepcopy(reader.objects)
+    workload = ("Pod" if kind == "reader-absent" else kind, name, "already-here")
+    target.objects[workload] = {"kind": workload[0], "metadata": {"namespace": name, "name": "already-here"}}
+    if kind == "reader-absent":
+        reader.objects.pop(("Namespace", "", name))
+    else:
+        reader.objects[("Namespace", "", name)] = theirs(name)
+    deliverer = RecordingDeliverer(target)
+    ctx.deliverer_factory = lambda cid: deliverer
+    confirm_prune(smoke_world, name)
+    drive(ctx)
+    assert deliverer.deletes == [] and workload in target.objects
+    assert request(smoke_world, delete_id)["status"] != "synced"
+
+
+@pytest.mark.parametrize("when", ["before-the-delete", "before-the-merge"])
+def test_a_delivery_mode_changed_during_the_run_stops_the_smoke_test(smoke_world, monkeypatch, when):
+    """Medium 1: apply mode was checked only when the create was opened. A mode changed later would open the delete, or merge
+    the create, for another deliverer that reads neither the create-only write nor the recorded UID."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    if when == "before-the-delete":
+        op_id, name, create_id = synced_create(smoke_world)
+    else:
+        op_id, name, create_id = opened_create(smoke_world)
+    before = dict(git.branches["main"])
+    monkeypatch.setattr(ctx, "delivery", replace(ctx.delivery, mode="gitops"))
+    drive(ctx)
+    assert [r.request_id for r in requests_for(ctx, name)] == [create_id]
+    assert git.branches["main"] == before and request(smoke_world, create_id)["status"] in ("synced", "failed")
+    smoke = rows_of(get(smoke_world, op_id), "smoke-test")[0]
+    assert smoke["phase"] == "Failed", smoke
+
+
+def test_a_nested_file_after_a_clean_plan_supersedes_the_smoke_create(smoke_world):
+    """Medium 2: the plan found the folder empty, and a nested file landed before the branch was pushed. push_branch read
+    only the manifests directly in the folder, so the create went on into an occupied folder. It is superseded, with
+    nothing written to the cluster and the file left as it was."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, name, create_id = opened_create(smoke_world)
+    path = f"clusters/CRC/namespaces/{name}/notes/owner.txt"
+    git.tamper("main", path, "retain me")
+    drive(ctx)
+    assert request(smoke_world, create_id)["status"] == "superseded"
+    assert kube.get_object("Namespace", None, name) is None and git.branches["main"][path] == "retain me"
+
+
+def test_a_failed_smoke_create_is_not_retried_after_its_run_ended(smoke_world):
+    """Medium 3: a smoke create that failed ended its step and the run's cleanup with it. A :retry once the cause is gone
+    would make a namespace that no run waits to delete; it is refused, and a new run of cluster-onboard tries again."""
+    client, ctx, git, kube, validator, keys = smoke_world
+    op_id, name, create_id = opened_create(smoke_world)
+    kube.objects[("Namespace", "", name)] = theirs(name)
+    drive(ctx)
+    assert request(smoke_world, create_id)["status"] == "failed" and get(smoke_world, op_id)["phase"] == "Failed"
+    kube.objects.pop(("Namespace", "", name))
+    r = client.post(f"/api/v1/requests/{create_id}:retry", headers=auth(keys, "opal", **OPAL))
+    assert (r.status_code, r.json().get("code")) == (409, "invalid-transition"), r.text
+    drive(ctx)
+    assert kube.get_object("Namespace", None, name) is None
+    assert [x.status for x in requests_for(ctx, name)] == ["failed"]
+
+
+def test_the_smoke_test_is_off_unless_enabled(world):
+    """Owner decision 37: integrations.yaml operations.smokeTest.enabled is false unless set (the suite's instance sets
+    none). The step is Skipped with the reason, opens nothing, and the run still succeeds: Skipped is not a pass."""
+    client, ctx, git, kube, validator, keys = world
+    assert OperationsSettings.from_integrations({}).smoke_test.enabled is False
+    op_id = start(world, "cluster-onboard", {"cluster-id": "CRC"}).json()["operationId"]
+    drive(ctx)
+    view = get(world, op_id)
+    smoke = rows_of(view, "smoke-test")[0]
+    assert smoke["phase"] == "Skipped" and smoke["outputs"]["outcome"] == "not-enabled", smoke
+    assert "operations.smokeTest.enabled is false" in smoke["outputs"]["note"] and view["phase"] == "Succeeded"
+    assert client.get("/api/v1/requests", headers=auth(keys, "opal", **OPAL)).json()["page"]["total"] == 0
+
+
 # --------------------------------------------------------------------------- the delete, delegated (D5)
 
 
@@ -858,12 +1015,13 @@ def test_on_exit_names_a_function_under_a_name_no_step_has():
 
 
 def test_operations_smoke_test_is_read_and_checked():
-    read = OperationsSettings.from_integrations({"operations": {"smokeTest": {**SMOKE, "tier": "small"}}}).smoke_test
-    assert read == SmokeTest(labels=SMOKE["labels"], annotations=SMOKE["annotations"], tier="small")
-    assert OperationsSettings.from_integrations({}).smoke_test == SmokeTest()
+    raw = {**SMOKE, "tier": "small", "enabled": True}
+    read = OperationsSettings.from_integrations({"operations": {"smokeTest": raw}}).smoke_test
+    assert read == SmokeTest(enabled=True, labels=SMOKE["labels"], annotations=SMOKE["annotations"], tier="small")
+    assert OperationsSettings.from_integrations({}).smoke_test == SmokeTest() and SmokeTest().enabled is False
     for bad, words in (({"labels": ["a"]}, "labels is a mapping"), ({"annotations": {"a": 1}}, "annotations is a mapping"),
-                       ({"tier": ""}, "tier is a tier's name"), ({"name": "x"}, "takes labels, annotations and tier"),
-                       ("x", "must be a mapping")):
+                       ({"tier": ""}, "tier is a tier's name"), ({"name": "x"}, "takes enabled, labels, annotations and tier"),
+                       ({"enabled": "yes"}, "enabled is true or false"), ("x", "must be a mapping")):
         with pytest.raises(ValueError, match=words):
             OperationsSettings.from_integrations({"operations": {"smokeTest": bad}})
 

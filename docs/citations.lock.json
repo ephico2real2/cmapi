@@ -623,10 +623,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1088-1088": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1089-1089": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1215-1215": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1216-1216": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|205-212": [
@@ -639,19 +639,19 @@
   "            raise directory_unavailable(exc) from exc",
   "        return self.with_client_owners(requester, warn=bool(on_behalf_of))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|401-401": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|402-402": [
   "            self.cfg.roles.require(who, permission or (\"namespaces:create\" if action == \"create\" else \"namespaces:write\"), env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|407-407": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|408-408": [
   "        direct = system if system is not None else self.requester_for(who, body.get(\"onBehalfOf\"))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|421-421": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|422-422": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|796-796": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|797-797": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|924-924": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|925-925": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|156-156": [
@@ -825,7 +825,7 @@
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|33-33": [
   "    envs = c.cfg.roles.environments(who, \"requests:read\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|334-334": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|340-340": [
   "        c.cfg.roles.require(who, \"requests:retry\", row.env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/requests.py|87-95": [
@@ -1837,16 +1837,17 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/context.py|211-211": [
   "                               usage_grants=usage_source_name(capacity_cfg) == \"thanos\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|337-343": [
-  "    def workload_counts(self, cluster_id: str, ns: str) -> tuple[int, int]:",
-  "        \"\"\"Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0.\"\"\"",
-  "        client = self.registry.cache(cluster_id).client",
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|337-344": [
+  "    def workload_counts(self, cluster_id: str, ns: str, client: Any = None) -> tuple[int, int]:",
+  "        \"\"\"Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0. `client`: the reader",
+  "        that the caller has already checked is reading the cluster it means (a smoke prune, #765); else the registry's now.\"\"\"",
+  "        client = client or self.registry.cache(cluster_id).client",
   "        try:",
   "            # `items` without a default: KubeClient.list refuses an answer without it (#421), so none counts as 0 workloads.",
   "            return (len(client.list(\"Pod\", namespace=ns)[\"items\"]),",
   "                    len(client.list(\"PersistentVolumeClaim\", namespace=ns)[\"items\"]))"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|610-617": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|611-618": [
   "        # A quota change on an existing namespace reads its live 14-day usage (docs/01, \"Quota changes on existing namespaces\");",
   "        # nothing else does: \"Never queried while creating a namespace or setting its first quota\" (docs/01, Thanos on onboarding).",
   "        usage_view, usage_facts = None, {}",
@@ -1856,7 +1857,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|885-895": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|886-896": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

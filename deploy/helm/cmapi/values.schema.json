@@ -176,6 +176,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
+            "enabled": {"type": "boolean", "description": "Whether cluster-onboard runs its smoke test (owner decision 37): off unless true"},
             "labels": {"type": "object", "additionalProperties": {"type": "string"}},
             "annotations": {"type": "object", "additionalProperties": {"type": "string"}},
             "tier": {"type": "string", "minLength": 1}

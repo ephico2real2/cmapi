@@ -158,6 +158,15 @@ _everything_ under the namespace" (kubernetes.io, Namespaces, "Deleting a namesp
 just before the delete and refuses if it finds any; a pod made between that read and the delete goes with the namespace. With
 D13 no request of cmapi's puts one there, so one is a person's misuse of a namespace named for the smoke test.
 
+**D17. Off unless enabled (owner decision 37, 2026-12-08).** "Fix these six once more, then land with operations.smokeTest
+disabled by default; an operator enables it per cluster; CRC proves #26 with it enabled; edge cases found after this round
+become follow-up issues, not blockers." `integrations.yaml operations.smokeTest.enabled` is false in the code, the chart's
+values and docs/18; the kind and CRC lab manifests set it true. Off, `smoke-test` is Skipped with outcome `not-enabled` and
+the reason, opens nothing, and the run can succeed: docs/02 lists the smoke test as onboarding's last step, and #26's criterion
+3 asks that built-in operations report progress and survive retries, which a Skipped step does with its reason in the report.
+Skipped is not a pass (D12): the report names it. A run whose create was opened while it was on goes on to its delete if it is
+turned off. The switch is per instance, as integrations.yaml is: a per-cluster choice would be a follow-up issue.
+
 ## The #1047 review
 
 The first review's fixes below were replaced by the second review's redesign (D13 to D16, the next section); the table is kept
@@ -229,6 +238,26 @@ check at the prune (`jobs/watch_sync.py:431-436`); `plan_namespace(extra_facts=)
 notes (`ops/__init__.py:487-497`). What stays at the delete's opening is the recorded UID and the exact files, which
 nothing else checks.
 
+## The third #1047 review
+
+Codex reviewed the redesign at 974eedbb (`review-1047c/export/codex-report.md`: three High, three Medium). Under decision 37
+(D17) each was reproduced by a test that fails on 974eedbb and fixed with the smallest change, with no further redesign:
+
+| Finding | Reproduced by | Fix |
+|---|---|---|
+| High 1: after the POST, the folder's apply sent the Namespace again by name | `test_the_smoke_namespace_is_written_once_by_its_create_only_post` (two Namespace writes) | `make_smoke_namespace` returns the folder without namespace.yaml: the POST is the Namespace's one write |
+| High 2: the birth was looked up by name, so another create's record served; an ordinary create of a reserved name approved before D13 was delivered as a smoke create; an answer with no UID was recorded | `test_a_second_smoke_run_under_the_same_name_needs_its_own_birth`, `test_a_create_of_a_smoke_name_that_is_not_the_smoke_tests_is_never_delivered`, `test_an_answer_without_a_uid_stops_the_smoke_create` | `smoke_birth(repo, create_id, cluster, name)`: one create's own record; the delete names its create (`smokeCreate`), which the prune reads; delivery refuses a create whose reason and sending client are not the smoke step's (`is_smoke_create`); an answer must name the namespace and a UID |
+| High 3: the workload lists and the absence came from the registry's reader, the delete from the deliverer | `test_the_prune_counts_and_confirms_on_the_cluster_it_deletes_on` (Pod, PVC, reader absent) | The reader must see the recorded UID too, and the lists use that same reader; a smoke delete's absence is the deliverer's read |
+| Medium 1: apply mode was checked only when the create opened | `test_a_delivery_mode_changed_during_the_run_stops_the_smoke_test` (before the delete, before the merge) | The delete's opening and `pr_checks` refuse a smoke request outside apply mode |
+| Medium 2: a nested file after a clean plan survived push_branch's read | `test_a_nested_file_after_a_clean_plan_supersedes_the_smoke_create` | push_branch reads a smoke create's folder at any depth: anything there supersedes it |
+| Medium 3: a failed smoke create could be retried after its run ended | `test_a_failed_smoke_create_is_not_retried_after_its_run_ended` | `:retry` refuses a failed smoke request; cleanup's note no longer says nothing reached the cluster |
+
+Left for follow-up issues (D17), from the same report: a namespace replaced between the POST and its child writes, which only
+a cluster-side admission rule could close; a hand-merged tree holding an extra path, and the adapter's fetch of a branch base
+after push_branch's read; a delivery mode switched while a smoke folder is published; a pre-D13 ordinary delete of a reserved
+name; the owning run's state checked on a `sync_failed` retry; and the Low: a UID precondition's 409 reaching the job's generic
+failure path.
+
 ## Where it is built
 
 - `core/operations.py`: `onExit` in the template (one step name, a function of the library); the exit row made in
@@ -275,9 +304,10 @@ the worker's jobs):
 | `test_an_exit_step_that_fails_fails_a_run_that_succeeded`, `test_the_exit_step_runs_after_a_step_failed_and_the_run_keeps_its_phase`, `test_a_cancel_does_not_stop_the_exit_step`, `test_on_exit_names_a_function_under_a_name_no_step_has` | D9 in the engine |
 | `test_operations_smoke_test_is_read_and_checked`, `test_the_smoke_name_takes_the_instances_name_ends` | D4 and D3, the latter on CRC's own metadata-keys.yaml and smokeTest block |
 
-`cmapi/tests/service/test_operations_26.py::test_cluster_onboard_with_no_smoke_metadata_stops_at_the_smoke_create_and_names_each_key`
-replaces the test that pinned the run's Failed end at smoke-test's `notBuilt`: with no `operations.smokeTest`, the create is
-refused, each missing key named, nothing is opened, and cleanup is Skipped.
+`cmapi/tests/service/test_operations_26.py::test_cluster_onboard_with_the_smoke_test_enabled_and_no_metadata_names_each_key`
+replaces the test that pinned the run's Failed end at smoke-test's `notBuilt`: with the smoke test enabled and no labels or
+annotations, the create is refused, each missing key named, nothing is opened, and cleanup is Skipped. With it off, the
+default (decision 37), the step is Skipped: `test_the_smoke_test_is_off_unless_enabled`.
 
 ### Measured (2026-12-08, the service suite on PostgreSQL 16, no cluster)
 

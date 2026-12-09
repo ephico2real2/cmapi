@@ -223,11 +223,12 @@ notifier:
   smtp: {}                         # host, port, from, tls (starttls or implicit; always verified); empty: the email channel is off
 
 operations:
-  # integrations.yaml operations.smokeTest (#765): the labels, annotations and tier of the namespace that cluster-onboard's
-  # smoke test creates and deletes on each cluster it onboards. They meet metadata-keys.yaml as any create's do, so give each
-  # key it requires; left empty, the smoke test's create is refused with each missing key named. Example:
-  #   smokeTest: {labels: {cmapi.net/team: platform}, annotations: {cmapi.net/team-dl: platform@ephico2real.com}}
-  smokeTest: {}
+  # integrations.yaml operations.smokeTest (#765): whether cluster-onboard's smoke test runs (`enabled`, off unless true: owner
+  # decision 37), and the labels, annotations and tier of the namespace that it creates and deletes on each cluster it
+  # onboards. They meet metadata-keys.yaml as any create's do, so give each key it requires; left empty, the smoke test's
+  # create is refused with each missing key named. It runs only where a cluster is delivered in apply mode. Example:
+  #   smokeTest: {enabled: true, labels: {cmapi.net/team: platform}, annotations: {cmapi.net/team-dl: platform@ephico2real.com}}
+  smokeTest: {enabled: false}
 
 # -------------------------------------------------------------------------- database
 database:

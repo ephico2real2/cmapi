@@ -139,7 +139,7 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
         jobs.fence()
         with Op("apply", head_sha=head) as op:
             if is_smoke_name(row.namespace):
-                make_smoke_namespace(ctx, repo, d.client, row, files)       # its first write, create-only (#765)
+                writes = make_smoke_namespace(ctx, repo, d.client, row, writes)   # its first write, create-only (#765)
             n = d.apply_folder(writes, row.namespace)
             pruned = d.prune_objects(row.namespace, files, previous)
             cache = _reader_cache(ctx, row.cluster_id)

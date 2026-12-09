@@ -87,9 +87,11 @@ def seconds(value: Any, where: str) -> int:
 
 @dataclass(frozen=True)
 class SmokeTest:
-    """integrations.yaml `operations.smokeTest` (#765): what cluster-onboard's smoke namespace carries. Its required keys are the
+    """integrations.yaml `operations.smokeTest` (#765): whether cluster-onboard runs its smoke test, and what its namespace
+    carries. Off unless `enabled` is true (owner decision 37): the step is then Skipped and says so. Its required keys are the
     instance's own (metadata-keys.yaml), so they are configured once, by the platform team, and checked by the create's plan as
     a person's create is. Empty, the smoke test's create is refused with each missing key named."""
+    enabled: bool = False
     labels: Mapping[str, str] = field(default_factory=dict)
     annotations: Mapping[str, str] = field(default_factory=dict)
     tier: str | None = None                    # None: the create's own default
@@ -100,10 +102,13 @@ class SmokeTest:
         if raw is None:
             return cls()
         if not isinstance(raw, Mapping):
-            raise ValueError(f"{where} must be a mapping of labels, annotations and tier")
-        unknown = sorted(set(raw) - {"labels", "annotations", "tier"})
+            raise ValueError(f"{where} must be a mapping of enabled, labels, annotations and tier")
+        unknown = sorted(set(raw) - {"enabled", "labels", "annotations", "tier"})
         if unknown:
-            raise ValueError(f"{where} takes labels, annotations and tier, not {unknown}")
+            raise ValueError(f"{where} takes enabled, labels, annotations and tier, not {unknown}")
+        enabled = raw.get("enabled", False)
+        if not isinstance(enabled, bool):
+            raise ValueError(f"{where}.enabled is true or false")
         maps = {}
         for name in ("labels", "annotations"):
             value = raw.get(name) or {}
@@ -113,7 +118,7 @@ class SmokeTest:
         tier = raw.get("tier")
         if tier is not None and not (isinstance(tier, str) and tier.strip()):
             raise ValueError(f"{where}.tier is a tier's name")
-        return cls(labels=maps["labels"], annotations=maps["annotations"], tier=tier)
+        return cls(enabled=enabled, labels=maps["labels"], annotations=maps["annotations"], tier=tier)
 
 
 @dataclass(frozen=True)

@@ -334,9 +334,10 @@ class Pipeline:
                                    "Remove it in Git, then delete the namespace", paths=submodules)
         return listed
 
-    def workload_counts(self, cluster_id: str, ns: str) -> tuple[int, int]:
-        """Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0."""
-        client = self.registry.cache(cluster_id).client
+    def workload_counts(self, cluster_id: str, ns: str, client: Any = None) -> tuple[int, int]:
+        """Pods and PVCs in a namespace, for the delete thresholds. A live read: unknown is 503, never 0. `client`: the reader
+        that the caller has already checked is reading the cluster it means (a smoke prune, #765); else the registry's now."""
+        client = client or self.registry.cache(cluster_id).client
         try:
             # `items` without a default: KubeClient.list refuses an answer without it (#421), so none counts as 0 workloads.
             return (len(client.list("Pod", namespace=ns)["items"]),

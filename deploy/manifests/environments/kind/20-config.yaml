@@ -43,6 +43,7 @@ data:
       engine: builtin
       # cluster-onboard's smoke namespace (#765): the values of the keys metadata-keys.yaml below requires.
       smokeTest:
+        enabled: true
         labels: {"cmapi.net/team": "platform"}
         annotations: {"cmapi.net/team-dl": "platform@ephico2real.com"}
     events:

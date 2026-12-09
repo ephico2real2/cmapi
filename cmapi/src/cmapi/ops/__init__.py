@@ -520,6 +520,10 @@ def smoke_test(sc: StepContext) -> StepResult:
     name = sc.previous.get("namespace") or smoke_name(sc.ctx, sc.operation.operation_id, cid)
     create = _held_request(repo, sc.previous.get("createRequestId"), sc.key_for("create"))
     if create is None:
+        if not sc.ctx.operations.settings.smoke_test.enabled:
+            # Owner decision 37: off unless the instance enables it. Skipped is not a pass: the report says it did not run.
+            return StepResult.skipped("the smoke test is not enabled on this instance: integrations.yaml "
+                                      "operations.smokeTest.enabled is false (docs/18)", outcome="not-enabled")
         return _open_smoke_create(sc, repo, cid, name)
     known = {"namespace": name, "createRequestId": create.request_id, "requests": {"create": create.request_id}}
     if create.status != "synced":
@@ -575,13 +579,17 @@ def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, 
     delete's own plan removes exactly the files the create wrote (_not_as_made). Otherwise it is left as it is, and the
     report names it. No other request can hold or change the namespace (D13), and the prune deletes that UID only (D8)."""
     from cmapi.core.pipeline import folder_etag, namespace_doc
-    from cmapi.jobs.delivery import smoke_birth
+    from cmapi.jobs.delivery import mode_of, smoke_birth
 
     ctx, cid = sc.ctx, create.cluster_id
     key = sc.key_for("delete")
     delete = _held_request(repo, delete_id, key)
     if delete is None:
-        birth = smoke_birth(repo, cid, name)
+        mode = mode_of(ctx, cid)
+        if mode != "apply":
+            return StepResult.failed(f"{cid} is delivered in {mode} mode now: the smoke test deletes its namespace only where "
+                                     f"cmapi delivers (D15), so {name} is left for an operator", **known, outcome="mode-changed")
+        birth = smoke_birth(repo, create.request_id, cid, name)
         live = ctx.registry.cache(cid).client.get_object("Namespace", None, name)
         uid = ((live or {}).get("metadata") or {}).get("uid")
         if birth is None or uid != birth:
@@ -594,8 +602,9 @@ def _remove_smoke(sc: StepContext, repo: RequestRepo, create: ChangeRequestRow, 
             return StepResult.skipped(gone, **known, outcome="gone") if cleanup else \
                 StepResult.failed(gone, **known, outcome="gone")
         try:
+            # The delete names its create, whose recorded UID alone its prune may delete (jobs/watch_sync.prune).
             plan = ctx.pipeline.plan_delete(sc.starter, cid, name, if_match=f'"{folder_etag(files)}"', reason=SMOKE_REASON,
-                                            submitted_by=sc.actor, smoke=True)
+                                            submitted_by=sc.actor, smoke=True, extra_facts={"smokeCreate": create.request_id})
             if (why := _not_as_made(create, plan)) is not None:
                 return StepResult.failed(f"{why}: the smoke test deletes only the namespace it made, as it made it, so it "
                                          "leaves it as it is", **known, outcome="changed")
@@ -643,8 +652,9 @@ def cleanup(sc: StepContext) -> StepResult:
     create, name = repo.get(rid), made["namespace"]
     known = {"namespace": name, "createRequestId": rid, "requests": {"create": rid}}
     if create.status in SMOKE_NOTHING_MADE:
-        return StepResult.skipped(f"the smoke create {rid} ended {create.status}: nothing of it reached the cluster", **known,
-                                  outcome="nothing")
+        # A create-only write whose answer was lost made a namespace with no record: cleanup removes only a recorded one.
+        return StepResult.skipped(f"the smoke create {rid} ended {create.status}: it recorded no namespace that it made, so "
+                                  "there is nothing for cleanup to remove; its events say why", **known, outcome="nothing")
     if create.status == "reverted":
         return StepResult.skipped(f"the smoke create {rid} was reverted: the request its revert opened removes {name}",
                                   **known, outcome="reverted")
