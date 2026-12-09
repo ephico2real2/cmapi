@@ -139,16 +139,17 @@ def dump_all(docs: Iterable[Any], **kwargs: Any) -> str:
     return yaml.dump_all(docs, Dumper=KubeSafeDumper, **kwargs)
 
 
-# PyYAML 6.0.2's problems quote the file in a Python repr: a name ("found undefined alias %r", composer.py; "could not
-# determine a constructor for the tag %r", constructor.py; "found undefined tag handle %r", parser.py), and a plain scalar
-# that starts with * or ! is read as one (YAML 1.2.2, 5.3), so the name can be a value: `token: *hunter2`. Or one character
-# ("found character %r that cannot start any token", "..., but found %r", scanner.py). The other quoted words of its problems
-# name a token ('<block end>', ':', the tokens' `id`) or are the template's own (expected ' '), and stay. Any other quoted
-# text goes, with the ", but found" before it, which leaves go-yaml's own words ("found character that cannot start any
-# token"). core/configfile.py cuts the three names the same way for the instance's configuration files.
-_KEPT = frozenset({token.id for token in vars(yaml.tokens).values()
-                   if isinstance(token, type) and isinstance(getattr(token, "id", None), str)} | {" ", ".", "!", ">"})
-_QUOTED = re.compile(r"""(?:,? but (?:found|got))? ?('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
+# PyYAML 6.0.2's problems quote the file in a Python repr. A name: "found undefined alias %r" (composer.py), "could not
+# determine a constructor for the tag %r" (constructor.py), "found undefined tag handle %r" and "duplicate tag handle %r"
+# (parser.py); a plain scalar that starts with * or ! is read as one (YAML 1.2.2, 5.3), so the name can be a value:
+# `token: *hunter2`. Only the words before the name are shown, as core/configfile.py shows them. And the scanner's: every %r
+# of scanner.py is a character of the file ("found character %r that cannot start any token", "found unknown escape character
+# %r", "..., but found %r"), and a tag's escape that is not UTF-8 quotes the byte (str() of the UnicodeDecodeError,
+# scan_uri_escapes). The parser's other %r are the names of tokens ('<block end>', ':'), which stay.
+_NAMES = ("found undefined alias", "could not determine a constructor for the tag", "found undefined tag handle",
+          "duplicate tag handle")
+_REPR = r"""(?:'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
+_SCANNED = re.compile(rf"(?:, but found {_REPR}$|(?<=found character) {_REPR}|(?<=found unknown escape character) {_REPR})")
 # A UTF-16 surrogate: no Unicode character, so no UTF-8 text holds one.
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _NO_CHARACTER = "found invalid Unicode character escape code"          # go-yaml's words (scannerc.go)
@@ -157,9 +158,16 @@ _GO_TAGS = frozenset({_BOOL, _INT, _FLOAT, _NULL, _TIMESTAMP})
 _OFFSET_MINUTES = re.compile(r"[-+][0-9]{2}:([0-9]{2})$")
 
 
-def _unquoted(problem: str) -> str:
-    """A PyYAML problem without the file's words (_QUOTED)."""
-    return _QUOTED.sub(lambda m: m[0] if m[1][1:-1] in _KEPT else "", problem)
+def _public(exc: yaml.YAMLError) -> str:
+    """What a YAMLError says is wrong, without the file's words (_NAMES, _SCANNED). A reader's error names the reason, which
+    for a text is PyYAML's own words ("special characters are not allowed", reader.py)."""
+    problem = getattr(exc, "problem", None) or getattr(exc, "reason", None) or type(exc).__name__
+    name = next((words for words in _NAMES if problem.startswith(words)), None)
+    if name is not None:
+        return name
+    if isinstance(exc, yaml.scanner.ScannerError):
+        return "a tag escape that is not UTF-8" if "codec can't decode" in problem else _SCANNED.sub("", problem)
+    return problem
 
 
 def _go_reads(tag: str, text: str) -> bool:
@@ -172,7 +180,25 @@ def _go_reads(tag: str, text: str) -> bool:
     if tag == _TIMESTAMP:
         offset = _OFFSET_MINUTES.search(text)
         return found == _TIMESTAMP and (offset is None or int(offset[1]) <= 60)
-    return found == tag or (tag == _FLOAT and found == _INT)
+    if tag == _FLOAT and found == _INT:
+        # go-yaml reads the integer first and converts an int or an int64 only (resolve.go, "case yaml_FLOAT_TAG: if rtag ==
+        # yaml_INT_TAG"); PyYAML reads the text as a decimal float. They agree on a decimal integer within int64, or one past
+        # uint64, which go-yaml reads as a float. A leading 0 is octal to go-yaml (012 is 10, PyYAML 12.0), and a uint64 is
+        # no int to convert: refused.
+        digits = text.replace("_", "")
+        unsigned = digits.lstrip("+-")
+        return (unsigned.isdigit() and (unsigned == "0" or not unsigned.startswith("0"))
+                and not (1 << 63) <= int(digits) < 1 << 64)
+    return found == tag
+
+
+def _resolved_otherwise(node: yaml.ScalarNode) -> bool:
+    """Whether go-yaml resolves this plain scalar to another type than PyYAML does: `0o17` (go-yaml the integer 15, PyYAML
+    text), `y` (go-yaml true), `1:30` (PyYAML 90, go-yaml text). A timestamp is its text to both (decode.go, interface{}), and
+    `=` text to both (flatten_mapping makes it !!str)."""
+    text = {_TIMESTAMP: _STR, "tag:yaml.org,2002:value": _STR}
+    go = foreign_tag(node.value) or _STR
+    return text.get(go, go) != text.get(node.tag, node.tag)
 
 
 def _json_name(key: Any, node: yaml.Node) -> str:
@@ -204,21 +230,33 @@ def _children(node: yaml.Node) -> list[tuple[yaml.Node, int]]:
 
 
 def _allowed_alias_ratio(decoded: int) -> float:
-    """go-yaml v2's allowedAliasRatio (decode.go): 0.99 up to 400,000 nodes decoded, 0.10 from 4,000,000, linear between."""
+    """go-yaml v2's allowedAliasRatio, line for line: "return 0.99 - 0.89*(float64(decodeCount-alias_ratio_range_low)/
+    alias_ratio_range)" between 400,000 and 4,000,000 decodes (https://github.com/yaml/go-yaml/blob/v2.4.2/decode.go, lines
+    334-347). The division comes first, as in Go: at 1,120,000 decodes the other order gives 0.812, Go 0.8119999999999999."""
     if decoded <= 400_000:
         return 0.99
     if decoded >= 4_000_000:
         return 0.10
-    return 0.99 - 0.89 * (decoded - 400_000) / 3_600_000
+    return 0.99 - 0.89 * ((decoded - 400_000) / 3_600_000)
 
 
-def _excessive_aliasing(document: yaml.Node) -> bool:
-    """Whether go-yaml v2 refuses the document with "document contains excessive aliasing" (decode.go, unmarshal). PyYAML
-    shares an alias's node, so reading is cheap, but a body is built with each alias expanded: a 429-byte file of six levels
-    of ten aliases made a 58 MB body in 2.1 s, ten times more for each level (measured, #1048's review). go-yaml counts each
-    node it decodes (decodeCount: each alias node, and its anchor's node again with everything under it) and those inside an
-    alias's expansion (aliasCount), and fails once the second passes 100, the first 1,000, and their ratio
-    _allowed_alias_ratio. Counted here in its order, the document's, with an alias's expansion at once: within one, the ratio
+# What aliases may add to a file, in the bytes of the scalars they repeat: one write request's body, the API server's limit
+# ("The limit on the request size that would be accepted and decoded in a write request", MaxRequestBodyBytes: int64(3 * 1024
+# * 1024), k8s.io/apiserver v0.35.1, pkg/server/config.go). go-yaml's ratio counts nodes, not bytes: each alias of a scalar is
+# one node outside the alias and one inside, so a scalar of 1 MB written once and repeated by 2,000 aliases is a ratio of 0.5,
+# which it reads, and a body of 2 GB. cmapi's own limit; a file without aliases adds nothing.
+_ALIAS_BYTES = 3 * 1024 * 1024
+
+
+def _aliasing(document: yaml.Node) -> tuple[bool, int]:
+    """Whether go-yaml v2 refuses the document with "document contains excessive aliasing" (decode.go, unmarshal), and the
+    bytes its aliases add (_ALIAS_BYTES). PyYAML shares an alias's node, so reading is cheap, but a body is built with each
+    alias expanded: a 429-byte file of six levels of ten aliases made a 58 MB body in 2.1 s (measured, #1048's review).
+
+    go-yaml counts each node it decodes (decodeCount: each alias node, and its anchor's node again with everything under it)
+    and those inside an alias's expansion (aliasCount), and fails once the second passes 100, the first 1,000, and their ratio
+    _allowed_alias_ratio. Counted here in its order: the document's, but a merge's sequence of sources last first ("Step
+    backwards as earlier nodes take precedence", decode.go, merge), with an alias's expansion at once: within one, the ratio
     only rises and the allowed ratio only falls, so its end is where go-yaml would fail first."""
     # In document order a node's first place is its anchor's, and each later one an alias (compose_node refused an alias
     # inside its own anchor's node, so the nodes are a DAG).
@@ -234,8 +272,11 @@ def _excessive_aliasing(document: yaml.Node) -> bool:
             continue
         seen.add(id(node))
         order.append((False, node, counted))
-        walk.extend((child, id(node), i, c) for i, (child, c) in reversed(list(enumerate(_children(node)))))
+        children = list(enumerate(_children(node)))
+        merged_last_first = isinstance(node, yaml.SequenceNode) and counted == 0
+        walk.extend((child, id(node), i, c) for i, (child, c) in (children if merged_last_first else reversed(children)))
     size: dict[int, int] = {}                     # the decodes of a node's expansion: itself, its aliases, all under them
+    nbytes: dict[int, int] = {}                   # and the bytes of its scalars
     stack: list[tuple[yaml.Node, bool]] = [(document, False)]
     while stack:
         node, done = stack.pop()
@@ -245,32 +286,40 @@ def _excessive_aliasing(document: yaml.Node) -> bool:
         if done:
             size[id(node)] = 1 + sum(size[id(child)] - 1 + counted + ((id(node), i) in aliases)
                                      for i, (child, counted) in enumerate(children))
+            nbytes[id(node)] = (len(node.value.encode()) if isinstance(node, yaml.ScalarNode)
+                                else sum(nbytes[id(child)] for child, _ in children))
         else:
             stack.append((node, True))
             stack.extend((child, False) for child, _ in children if id(child) not in size)
-    decoded, aliased = 1, 0                       # 1: the document node
+    decoded, aliased, added = 1, 0, 0             # 1: the document node
     for alias, node, counted in order:
         decoded += 1 + size[id(node)] if alias else counted
         aliased += size[id(node)] if alias else 0
+        added += nbytes[id(node)] if alias else 0
         if aliased > 100 and decoded > 1000 and aliased / decoded > _allowed_alias_ratio(decoded):
-            return True
-    return False
+            return True, added
+    return False, added
 
 
 class Refused(yaml.MarkedYAMLError):
     """A folder file that the reader refuses (load_stream): what is wrong and where, and never the file's text. PyYAML's own
     error prints the file's line at its mark (error.py, Mark.get_snippet), so str() of it put a value next to the mistake into
-    the worker's log and a request's note; and some of its problems quote the file (_QUOTED). This one holds the problem
+    the worker's log and a request's note; and some of its problems quote the file (_public). This one holds the problem
     without the file's words and a mark without the file (no buffer, so no snippet), and str() is problem_at."""
 
     def __str__(self) -> str:
         return problem_at(self)
 
 
-def _refused(exc: yaml.YAMLError) -> Refused:
+def _refused(exc: yaml.YAMLError, text: str) -> Refused:
+    """The refusal of a YAMLError: its public words (_public) and its place, copied without the file. A reader's error names
+    an index in the text, not a mark."""
     mark = getattr(exc, "problem_mark", None)
+    if mark is None and isinstance(getattr(exc, "position", None), int):
+        at = exc.position
+        mark = yaml.Mark("<unicode string>", at, text.count("\n", 0, at), at - (text.rfind("\n", 0, at) + 1), None, None)
     where = None if mark is None else yaml.Mark(mark.name, mark.index, mark.line, mark.column, None, None)
-    return Refused(problem=_unquoted(getattr(exc, "problem", None) or type(exc).__name__), problem_mark=where)
+    return Refused(problem=_public(exc), problem_mark=where)
 
 
 class _KubeSafeLoader(yaml.SafeLoader):
@@ -289,6 +338,7 @@ class _KubeSafeLoader(yaml.SafeLoader):
     def __init__(self, stream: str) -> None:
         super().__init__(stream)
         self._open: set[str] = set()                # the anchors whose node is being composed
+        self._tagged: set[int] = set()              # the scalars whose tag is written (compose_scalar_node)
 
     def scan_flow_scalar(self, style: str) -> yaml.ScalarToken:
         """A quoted scalar, refused when an escape names no character: a surrogate (\\ud800, also two that JSON would pair)
@@ -311,7 +361,15 @@ class _KubeSafeLoader(yaml.SafeLoader):
         if isinstance(event, yaml.AliasEvent) and event.anchor in self._open:
             raise yaml.composer.ComposerError(None, None, "an alias inside the node of its own anchor, which JSON cannot carry",
                                               event.start_mark)
-        if isinstance(event, yaml.AliasEvent) or event.anchor is None:
+        if isinstance(event, yaml.AliasEvent):
+            node = super().compose_node(parent, index)
+            if isinstance(index, yaml.Node) and index.tag == _MERGE and not isinstance(node, yaml.MappingNode):
+                # go-yaml: "map merge requires map or sequence of maps as the value" for an alias of anything but a mapping
+                # (decode.go, merge); PyYAML merges an alias of a sequence of mappings.
+                raise yaml.composer.ComposerError(None, None, "a merge of an alias of a value that is not a mapping",
+                                                  event.start_mark)
+            return node
+        if event.anchor is None:
             return super().compose_node(parent, index)
         self._open.add(event.anchor)
         try:
@@ -324,9 +382,12 @@ class _KubeSafeLoader(yaml.SafeLoader):
         (_go_reads). The node keeps no sign of whether its tag was written, so it is asked here, from the parser's event."""
         explicit = self.peek_event().tag not in (None, "!")
         node = super().compose_scalar_node(anchor)
-        if explicit and node.tag in _GO_TAGS and not _go_reads(node.tag, node.value):
-            raise yaml.constructor.ConstructorError(None, None, f"a value that is not a valid {node.tag.rsplit(':', 1)[-1]}",
-                                                    node.start_mark)
+        if explicit:
+            self._tagged.add(id(node))
+            if node.tag in _GO_TAGS and not _go_reads(node.tag, node.value):
+                raise yaml.constructor.ConstructorError(None, None,
+                                                        f"a value that is not a valid {node.tag.rsplit(':', 1)[-1]}",
+                                                        node.start_mark)
         return node
 
     def construct_object(self, node: yaml.Node, deep: bool = False) -> Any:
@@ -356,16 +417,46 @@ class _KubeSafeLoader(yaml.SafeLoader):
                                                 node.start_mark)
 
     def flatten_mapping(self, node: yaml.MappingNode) -> None:
-        """PyYAML merges the pairs of a merge's source without building the source (`<<: !!set {a: b}`), so its tag went
-        unread: a !!set, an !!omap or an unknown tag was merged as a mapping. A source that is not a mapping or a sequence of
-        them with no other tag is built here, as any value is, so that its constructor refuses it in its own words."""
+        """PyYAML's merge, after two checks it does not make (#1048's review).
+
+        A merge's source must be a mapping, or a sequence of mappings, with no other tag. PyYAML merges the pairs of a source
+        without building it, so a !!set, an !!omap or an unknown tag on it, or !!map on a sequence, went unread; a source that
+        is not a plain mapping is built here as any value is, so that its constructor refuses it in its own words, and a scalar
+        is refused. (An alias of a sequence is refused where it is composed, compose_node.)
+
+        A key that the mapping writes before a merge that sets it too is refused. go-yaml writes each key and each merge in
+        turn into one map, so the merge's value wins (decode.go, mapping), while PyYAML keeps the mapping's own, as YAML's
+        merge says; kubectl and the apply would send two values. A key written after the merge wins in both."""
+        before: dict[str, yaml.Node] = {}
         for key_node, value_node in node.value:
-            if key_node.tag == _MERGE:
-                items = value_node.value if isinstance(value_node, yaml.SequenceNode) and value_node.tag == _SEQ else []
-                for source in (value_node, *items):
-                    if source.tag not in (_MAP, _SEQ):
-                        self.construct_object(source)
+            if key_node.tag == "tag:yaml.org,2002:value":
+                key_node.tag = _STR                 # PyYAML's flatten makes the key `=` text, as go-yaml reads it
+            if key_node.tag != _MERGE:
+                before[self._name(key_node)] = key_node
+                continue
+            plain = isinstance(value_node, yaml.SequenceNode) and value_node.tag == _SEQ
+            for source in (value_node.value if plain else [value_node]):
+                if not (isinstance(source, yaml.MappingNode) and source.tag == _MAP):
+                    self.construct_object(source)
+                    raise yaml.constructor.ConstructorError(None, None, "a merge of a value that is not a mapping",
+                                                            source.start_mark)
+                self.flatten_mapping(source)
+                clash = next((before[name] for name in map(self._name, (k for k, _ in source.value)) if name in before), None)
+                if clash is not None:
+                    raise yaml.constructor.ConstructorError(None, None, "a key that a later merge sets again, which Kubernetes "
+                                                            "tooling reads as the merged value", clash.start_mark)
         super().flatten_mapping(node)
+
+    def _name(self, key_node: yaml.Node) -> str:
+        """The JSON name of a mapping's key (_json_name), refused when it is a plain scalar that go-yaml resolves to another
+        type than PyYAML (_resolved_otherwise): sigs.k8s.io/yaml would name another field, `0o17` as "15" and `y` as "true".
+        The values of the record's list of plain scalars read otherwise are not refused here; a key is, as it names the
+        field."""
+        if (isinstance(key_node, yaml.ScalarNode) and key_node.style is None and id(key_node) not in self._tagged
+                and _resolved_otherwise(key_node)):
+            raise yaml.constructor.ConstructorError(None, None, "a key that Kubernetes tooling reads as another type",
+                                                    key_node.start_mark)
+        return _json_name(self.construct_object(key_node), key_node)
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[str, Any]:
         """A mapping whose keys are the names JSON gives them (_json_name), named before each is inserted: Python's True == 1,
@@ -381,7 +472,7 @@ class _KubeSafeLoader(yaml.SafeLoader):
         keys: dict[str, tuple[type, Any]] = {}
         for key_node, value_node in node.value:
             key = self.construct_object(key_node, deep=deep)
-            name = _json_name(key, key_node)
+            name = self._name(key_node)
             if keys.setdefault(name, (type(key), key)) != (type(key), key):
                 raise yaml.constructor.ConstructorError(None, None, "a key that JSON names as another key of the mapping",
                                                         key_node.start_mark)
@@ -397,11 +488,11 @@ for _tag in ("binary", "set", "omap", "pairs"):
 
 def problem_at(exc: yaml.YAMLError) -> str:
     """What a YAMLError says is wrong and where: "<problem> at line L, column C", 1-based, without the file's words
-    (_unquoted). For a refusal that a person reads, never PyYAML's own str(exc): a MarkedYAMLError's text quotes the file's
+    (_public). For a refusal that a person reads, never PyYAML's own str(exc): a MarkedYAMLError's text quotes the file's
     line at the mark (Mark.get_snippet), and a file's values stay out of answers and notes (#680)."""
     mark = getattr(exc, "problem_mark", None)
     where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark is not None else ""
-    return f"{_unquoted(getattr(exc, 'problem', None) or type(exc).__name__)}{where}"
+    return f"{_public(exc)}{where}"
 
 
 def load_all(text: str | None) -> list[dict[str, Any]]:
@@ -419,24 +510,34 @@ def load_stream(text: str | None) -> list[Any]:
     document that is no object is still a difference. An empty document (a `---` with nothing after it) is left out: PyYAML
     builds None for it as for a written `null`, so it is told apart by its node, which the parser gives no width
     (parser.py process_empty_scalar: "ScalarEvent(None, None, (True, False), '', mark, mark)", PyYAML 6.0.2). The loop is
-    PyYAML's own load_all, node by node. Raises Refused as load_all does, `from None`: a traceback prints each chained error,
-    and PyYAML's prints the file's line."""
-    loader = _KubeSafeLoader(text or "")
+    PyYAML's own load_all, node by node. Raises Refused as load_all does, with no __context__: PyYAML's error keeps the file
+    in its mark's buffer, and a traceback prints each chained error."""
+    text = text or ""
+    loader: _KubeSafeLoader | None = None
     try:
-        docs = []
+        loader = _KubeSafeLoader(text)              # its reader checks every character of the text
+        docs, added = [], 0
         while loader.check_node():
             node = loader.get_node()
-            if _excessive_aliasing(node):
+            excessive, size = _aliasing(node)
+            added += size
+            if excessive:
                 raise yaml.composer.ComposerError(None, None, "aliases that expand past what Kubernetes tooling reads (go-yaml: "
                                                   "excessive aliasing)", node.start_mark)
+            if added > _ALIAS_BYTES:
+                raise yaml.composer.ComposerError(None, None, f"aliases that add more than {_ALIAS_BYTES} bytes to the file, "
+                                                  "cmapi's limit", node.start_mark)
             if not (isinstance(node, yaml.ScalarNode) and node.start_mark.index == node.end_mark.index):
                 docs.append(loader.construct_document(node))
         return docs
     except yaml.YAMLError as exc:
-        raise _refused(exc) from None
+        refused = _refused(exc, text)
     except RecursionError:
         # PyYAML's parser and composer recurse once for each level of nesting, so a file some hundreds of levels deep
         # (measured with PyYAML 6.0.2 on Python 3.12: 500) exhausts the stack. It is the file's state, as a parse error is.
-        raise Refused(problem="a document nested deeper than the reader can read") from None
+        refused = Refused(problem="a document nested deeper than the reader can read")
     finally:
-        loader.dispose()
+        if loader is not None:
+            loader.dispose()
+    # Raised past the handler, so that it has no __context__: PyYAML's error keeps the file in its mark's buffer.
+    raise refused

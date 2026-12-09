@@ -18,6 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
+from conftest import FakeWrites
 from test_flow import AMY, NS, OLA, OPAL, auth
 from test_live_reads_15 import _config, put, two_clusters
 from test_review_d_delivery import run_until_merged
@@ -205,7 +206,7 @@ def test_the_real_client_says_whether_it_verifies_its_server():
 # --------------------------------------------------------------------------- the write path end to end
 
 
-class WorkerClient:
+class WorkerClient(FakeWrites):
     """The client the worker builds with its own ServiceAccount: the hub's API server, which is CRC's FakeKube, the cluster
     CRC's reader reads too. Closing it is recorded."""
 

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Callable, Literal, Mapping
 
 import yaml
 
@@ -115,6 +115,13 @@ class ApplyRefused(ValueError):
 KIND_NOT_WRITTEN = "kind-not-written"
 
 
+def _shown(value: Any) -> Any:
+    """A document's identity field (a kind, a name, a namespace, an apiVersion) as a refusal shows it: a scalar as it is, a
+    mapping or a sequence only by its type. The field is Git's, so it can be a misindented block, and a Secret's data in it
+    was printed whole into the refusal, the request's note and the job's log (#1048's review)."""
+    return value if value is None or isinstance(value, (str, int, float, bool)) else f"a {type(value).__name__}"
+
+
 def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None:
     """Why the request for `namespace` may not write or delete this object, or None when it may.
 
@@ -126,13 +133,13 @@ def _outside(namespace: str, kind: Any, ns: str | None, name: Any) -> str | None
     # Role and ClusterRole are in RESOURCES for the live read of a grant's role (story #23) only: never written or pruned, and
     # refused in the words they were refused in before the table held them.
     if not isinstance(kind, str) or kind not in RESOURCES or kind in ("Role", "ClusterRole"):
-        return f"{kind}/{name}: cmapi has no API path for {kind}"
+        return f"{_shown(kind)}/{_shown(name)}: cmapi has no API path for {_shown(kind)}"
     if ns != namespace:
-        return f"{kind}/{name} names namespace {ns}, not the request's {namespace}"
+        return f"{kind}/{_shown(name)} names namespace {_shown(ns)}, not the request's {namespace}"
     if not RESOURCES[kind][1]:
-        return f"{kind}/{name}: {kind} is not a namespaced kind"
+        return f"{kind}/{_shown(name)}: {kind} is not a namespaced kind"
     if not isinstance(name, str) or name in ("", ".", "..") or "/" in name or "%" in name:
-        return f"{kind} name {name!r} is not one URL path segment"
+        return f"{kind} name {_shown(name)!r} is not one URL path segment"
     return None
 
 
@@ -154,7 +161,7 @@ def _not_written(kind: Any, name: Any) -> str | None:
         return None
     # The kind and the name are Git's, of any length, and the PR path keeps 240 characters of the note (jobs/apply.py _stop):
     # cut here, so that the note always holds the code.
-    what = f"{kind}/{name}"
+    what = f"{_shown(kind)}/{_shown(name)}"
     what = what if len(what) <= 120 else what[:117] + "..."
     return f"{what}: {KIND_NOT_WRITTEN}: cmapi writes only {', '.join(sorted(WRITTEN_KINDS))}"
 
@@ -197,7 +204,8 @@ def document_name(doc: Mapping[str, Any]) -> str:
     value that is no apiVersion: so a ServiceAccount of another group is never named as the one that cmapi writes."""
     group = _api_group(doc.get("apiVersion"))
     meta = doc.get("metadata")
-    return f"{doc.get('kind')}{'.' + group if group else ''}/{meta.get('name') if isinstance(meta, dict) else None}"
+    name = meta.get("name") if isinstance(meta, dict) else None
+    return f"{_shown(doc.get('kind'))}{'.' + group if group else ''}/{_shown(name)}"
 
 
 def _other_group(doc: Mapping[str, Any]) -> str:
@@ -218,7 +226,8 @@ def _other_version(doc: Mapping[str, Any], kind: str, name: Any) -> str | None:
     expected = _api_version(kind)
     if doc.get("apiVersion") == expected:
         return None
-    return f"{kind}/{name}: apiVersion {doc.get('apiVersion')!r} is not {expected}, the version the API server applies {kind} at"
+    return (f"{kind}/{_shown(name)}: apiVersion {_shown(doc.get('apiVersion'))!r} is not {expected}, the version the API server "
+            f"applies {kind} at")
 
 
 def scoped_removals(namespace: str, files: Mapping[str, str | None],
@@ -373,10 +382,10 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
     for d in docs:
         kind, meta = d.get("kind"), d.get("metadata")
         if not isinstance(meta, dict):
-            raise ApplyRefused(f"nothing applied: {kind} metadata must be an object")
+            raise ApplyRefused(f"nothing applied: {_shown(kind)} metadata must be an object")
         if kind == "Namespace":
             why = (_other_version(d, kind, namespace) if meta.get("name") == namespace
-                   else f"Namespace/{meta.get('name')} is not the request's {namespace}")
+                   else f"Namespace/{_shown(meta.get('name'))} is not the request's {namespace}")
         else:
             ns = meta.get("namespace")          # unset only when missing, null or "", as the API server reads it (checkName)
             name = meta.get("name")
@@ -388,8 +397,15 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
         try:
             out.append(json.loads(apply_body(scoped)))
         except (TypeError, ValueError) as exc:
-            raise ApplyRefused(f"nothing applied: {kind}/{meta.get('name')}: a value that JSON cannot carry: {exc}") from exc
+            raise ApplyRefused(f"nothing applied: {kind}/{meta.get('name')}: a value that JSON cannot carry: {exc}") from None
     return out
+
+
+@dataclass(frozen=True)
+class Prepared:
+    """Every request of one apply, built and not sent (ApplyDelivery.prepare): each a call that sends it."""
+    writes: tuple[Callable[[], Any], ...]
+    deletes: tuple[Callable[[], Any], ...]
 
 
 class ApplyDelivery:
@@ -398,28 +414,64 @@ class ApplyDelivery:
     def __init__(self, client: KubeClient):
         self.client = client
 
+    def prepare(self, namespace: str, writes: Mapping[str, str], files: Mapping[str, str | None],
+                previous: Mapping[str, str | None]) -> Prepared:
+        """check_plan, then every PATCH and every DELETE of the apply built whole by the client (the URL with the cluster's
+        address, the query, the body), none sent: ApplyRefused for one that cannot be built. So nothing in the plan can stop
+        the apply after its first write; deliver sends what was built. Before #1048's review the client built each request at
+        its own write, and a name that httpx's URL parser refuses failed after the writes before it."""
+        check_plan(namespace, writes, files, previous)
+        removed, _ = scoped_removals(namespace, files, previous)
+        return Prepared(tuple(self._write(d) for d in scoped_documents(writes, namespace)),
+                        tuple(self._delete(kind, namespace, name, ApplyRefused, "nothing applied or pruned")
+                              for kind, _, name in removed))
+
+    def deliver(self, prepared: Prepared) -> tuple[int, int]:
+        """Send each prepared write, then each delete, and the count of each: no request is built here. One request per
+        object: a write that the API server refuses (KubeError), or a connection lost (ClusterUnreachable), stops the loop
+        with the objects before it written (check_plan)."""
+        for send in prepared.writes + prepared.deletes:
+            send()
+        return len(prepared.writes), len(prepared.deletes)
+
+    def _write(self, doc: Mapping[str, Any]) -> Callable[[], Any]:
+        try:
+            return self.client.prepare_apply(doc)
+        except (TypeError, ValueError):
+            raise ApplyRefused(f"nothing applied: {_named(doc['kind'], doc['metadata'].get('name'))}: a request that cannot "
+                               "be built") from None
+
+    def _delete(self, kind: str, namespace: str, name: str, refusal: type[ValueError], nothing: str) -> Callable[[], Any]:
+        try:
+            return self.client.prepare_delete(kind, namespace, name)
+        except (TypeError, ValueError):
+            raise refusal(f"{nothing}: {_named(kind, name)}: a request that cannot be built") from None
+
     def apply_folder(self, files: Mapping[str, str], namespace: str) -> int:
-        """Apply each document of the folder in the request's namespace (scoped_documents): one that is not, or whose body
-        cannot be built, refuses the whole apply before the first write (ApplyRefused, #756, #1048). One request per object:
-        a write that the API server refuses (KubeError), or a connection lost (ClusterUnreachable), stops the loop with the
-        objects before it written (check_plan)."""
-        docs = scoped_documents(files, namespace)
-        for d in docs:
-            self.client.apply(d)
-        return len(docs)
+        """Apply each document of the folder in the request's namespace (scoped_documents), every request built before the
+        first is sent: one that is not in it, or whose body or request cannot be built, refuses the whole apply before the
+        first write (ApplyRefused, #756, #1048)."""
+        writes = [self._write(d) for d in scoped_documents(files, namespace)]
+        return self.deliver(Prepared(tuple(writes), ()))[0]
 
     def prune_objects(self, namespace: str, files: Mapping[str, str | None], previous: Mapping[str, str | None]) -> int:
         """Delete each object the previous folder holds and the plan does not (removed_objects): per object, so one dropped
         from a file that stays goes too, and one that moved to another file stays (#754). A delete of an object already
-        gone is a 404, which the client takes as done, so a :retry prunes again safely. Every removal is checked before the
-        first delete (PruneRefused): each is an object in the request's own namespace (_outside) of a kind that cmapi writes
-        (_not_written, #924), and each delete uses the request's namespace, never the document's."""
+        gone is a 404, which the client takes as done, so a :retry prunes again safely. Every removal is checked, and its
+        request built, before the first delete (PruneRefused): each is an object in the request's own namespace (_outside)
+        of a kind that cmapi writes (_not_written, #924), and each delete uses the request's namespace, never the
+        document's."""
         removed, why = scoped_removals(namespace, files, previous)
         if why:
             raise PruneRefused(f"nothing pruned: {why}")
-        for kind, _, name in removed:
-            self.client.delete(kind, namespace, name)
-        return len(removed)
+        deletes = [self._delete(kind, namespace, name, PruneRefused, "nothing pruned") for kind, _, name in removed]
+        return self.deliver(Prepared((), tuple(deletes)))[1]
+
+
+def _named(kind: Any, name: Any) -> str:
+    """kind/name for a refusal, cut as _not_written cuts it: a name that cannot be built into a URL can be very long."""
+    what = f"{_shown(kind)}/{_shown(name)}"
+    return what if len(what) <= 120 else what[:117] + "..."
 
 
 def application_name(template: str, cluster_id: str, namespace: str) -> str:

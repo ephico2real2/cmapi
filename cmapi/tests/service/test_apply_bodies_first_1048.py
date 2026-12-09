@@ -37,8 +37,10 @@ from sqlalchemy import text as sql
 from cmapi import worker as worker_module
 from cmapi.core.clients.kube import KubeClient, KubeError, apply_body
 from cmapi.core.db.repo import RequestRepo
+from cmapi.core import kube_yaml
 from cmapi.core.sync import ApplyDelivery, ApplyRefused, check_plan
 from cmapi.worker import Worker
+from conftest import FakeWrites
 from kube_readers import binary
 from test_apply_kind_scope_924 import FOLDER, NS_DOC, a_change_after, notes
 from test_apply_retry_949 import retry
@@ -176,8 +178,6 @@ def test_every_body_is_built_before_the_first_write_whatever_the_reader_gives(cl
     handed over as a datetime.date, as PyYAML's own loader does) refuses the apply before its first write."""
     from datetime import date
 
-    from cmapi.core import kube_yaml
-
     client, sent = cluster
     account = {"apiVersion": "v1", "kind": "ServiceAccount",
                "metadata": {"name": "builder", "annotations": {"reviewed": date(2026, 1, 2)}}}
@@ -190,7 +190,7 @@ def test_every_body_is_built_before_the_first_write_whatever_the_reader_gives(cl
     assert sent == [], "nothing is written"
 
 
-class _Deliverer:
+class _Deliverer(FakeWrites):
     """A deliverer that keeps the body each apply sends, serialised as KubeClient.apply serialises it (apply_body)."""
 
     def __init__(self) -> None:
@@ -325,8 +325,6 @@ def test_a_lone_surrogate_refuses_the_whole_apply_before_the_first_write(cluster
     """No UTF-8 text holds a surrogate, and the API server's reader refuses its escape. The reader refuses one at its place
     (tests/core/test_kube_yaml_values_1048.py); a body that holds one anyway is refused before the first write. On c410d798
     the Namespace was written and the ServiceAccount answered 400."""
-    from cmapi.core import kube_yaml
-
     client, sent = cluster
     account = {"apiVersion": "v1", "kind": "ServiceAccount",
                "metadata": {"name": "builder", "annotations": {"note": "\ud800"}}}
@@ -448,3 +446,125 @@ def test_a_stored_plan_the_reader_now_refuses_is_refused_by_its_path_and_never_e
         errors = " ".join(e or "" for e in s.execute(sql("SELECT last_error FROM jobs")).scalars())
     shown = json.dumps(v) + errors + repr(capture.entries)
     assert "EXAMPLE_MARKER" not in shown, shown
+
+
+# ------------------------------------------------------------------------------------------ the second review (2166acb7)
+
+def test_every_write_request_is_built_before_the_first_is_sent(cluster):
+    """Codex's A. The client built each request at its own write, and httpx refuses a URL past 65,536 characters ("URL too
+    long"): on 2166acb7 the Namespace was written, then httpx.InvalidURL at the ServiceAccount. Now ApplyDelivery has the
+    client build every request first."""
+    client, sent = cluster
+    files = folder("reviewed: 2026-01-02")
+    files[SA_FILE] = files[SA_FILE].replace("name: builder", "name: " + "a" * 65537)
+    with pytest.raises(ApplyRefused, match=r"^nothing applied: ServiceAccount/a+\.\.\.: a request that cannot be built$"):
+        ApplyDelivery(client).apply_folder(files, NAMESPACE)
+    assert sent == [], "nothing is written"
+
+
+def test_a_removal_whose_request_cannot_be_built_refuses_the_apply_before_its_first_write(cluster):
+    """Codex's A, the jobs' whole apply: every PATCH and every DELETE built by prepare before the first is sent. On 2166acb7
+    the jobs called apply_folder, then prune_objects: both PATCHes were sent, then httpx.InvalidURL at the DELETE
+    (r2-1054/probe-a-before.txt)."""
+    client, sent = cluster
+    files = folder("reviewed: 2026-01-02")
+    gone = {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": "a" * 65537, "namespace": NAMESPACE}}
+    previous = {**files, FOLDER + "gone.yaml": yaml.safe_dump(gone)}
+    with pytest.raises(ApplyRefused, match=r"^nothing applied or pruned: ServiceAccount/a+\.\.\.: a request that cannot be built$"):
+        ApplyDelivery(client).prepare(NAMESPACE, files, files, previous)
+    assert sent == [], "nothing is written"
+
+
+def test_the_write_loop_builds_no_request(cluster, monkeypatch):
+    """deliver sends what prepare built: with httpx's builder made to fail after prepare, every write still goes."""
+    client, sent = cluster
+    delivery = ApplyDelivery(client)
+    prepared = delivery.prepare(NAMESPACE, folder("reviewed: 2026-01-02"), folder("reviewed: 2026-01-02"), {})
+
+    def built(*args, **kwargs):
+        raise AssertionError("a request built in the write loop")
+
+    monkeypatch.setattr(client._client, "build_request", built)
+    assert delivery.deliver(prepared) == (2, 0)
+    assert [b["kind"] for b in sent] == ["Namespace", "ServiceAccount"]
+
+
+SENTINEL = "SENTINEL-7f3c-NOT-TO-BE-SHOWN"
+# A Secret in the namespace's folder, holding the sentinel: as a value, as a name that is a mapping (a misindented block),
+# and next to a mistake that the reader refuses (an alias, a tag, an escape and a character that the scanner quotes).
+SECRETS = {
+    "value": f"stringData:\n  password: {SENTINEL}\n",
+    "name-mapping": "",
+    "alias": f"stringData:\n  password: *{SENTINEL}\n",
+    "tag": f"stringData:\n  password: !{SENTINEL} x\n",
+    "escape": f'stringData:\n  password: "\\q{SENTINEL}"\n',
+    "character": f"stringData:\n  password: {SENTINEL}\n  token: @{SENTINEL}\n",
+}
+
+
+def secret(case: str) -> str:
+    name = f"{{placeholder: {SENTINEL}}}" if case == "name-mapping" else "db"
+    return f"apiVersion: v1\nkind: Secret\nmetadata:\n  name: {name}\n  namespace: payments-dev\n" + SECRETS[case]
+
+
+def shown(exc: BaseException) -> str:
+    """Everything an exception holds that a log or a note could print: each one it chains, its text, its repr, its fields and
+    the buffers of its marks."""
+    out, seen = [], []
+    while exc is not None and exc not in seen:
+        seen.append(exc)
+        out += [str(exc), repr(exc), repr(vars(exc))]
+        out += [repr(vars(m)) for m in vars(exc).values() if isinstance(m, yaml.Mark)]
+        exc = exc.__cause__ or exc.__context__
+    return "\n".join(out)
+
+
+@pytest.mark.parametrize("case", list(SECRETS))
+def test_refusing_a_folder_that_holds_a_secret_never_shows_its_value(world, capsys, case):
+    """The coordinator's proof for Codex's C. A Secret in the folder, its value a sentinel. Every refusal it causes, on every
+    path, is searched: the API's answers (the read, the dry run, the change), the request's events and the jobs' errors as the
+    database holds them, every line the API and the worker log, and each exception of the reader and of the apply's checks
+    with everything it chains. On 2166acb7 the name-mapping case printed the mapping into the refusal ("Secret/{'placeholder':
+    ...}"), and the reader's refusal kept PyYAML's error, the file in its mark, as its __context__."""
+    client, ctx, git, kube, validator, keys = world
+    h = auth(keys, "ola", **OLA)
+    assert client.post("/api/v1/clusters/CRC/namespaces", json=NS, headers=h).status_code == 202
+    run_jobs(ctx)
+    etag = client.get(URL, headers=h).json()["etag"]
+    git.tamper("main", FOLDER + "secret.yaml", secret(case))
+    read = client.get(URL, headers=h)
+    tag = read.json()["etag"] if read.status_code == 200 else etag
+    answers = [read, client.patch(URL + "?dryRun=true", json={"tier": "medium"}, headers={**h, "If-Match": tag}),
+               client.patch(URL, json={"tier": "medium"}, headers={**auth(keys, "ola", **OLA), "If-Match": tag})]
+    # A name that is a mapping reads (200), and then the renderer answers 500 to the plan ("unhashable type: 'dict'",
+    # render/manifests.py): a follow-up of this review. Its refusal by the apply's checks is searched below.
+    codes = {"value": [200, 200, 202], "name-mapping": [200, 500, 500]}.get(case, [409, 409, 409])
+    assert [r.status_code for r in answers] == codes, [r.text for r in answers]
+    if case == "value":
+        rid = answers[-1].json()["requestId"]
+        for _ in range(30):                                   # every job, through the worker's handler of every error
+            if not Worker(ctx, "w").run_one():
+                break
+        v = status(client, keys, rid)
+        assert v["status"] == "failed" and any("kind-not-written" in (e["note"] or "") for e in v["events"]), notes(v)
+        answers.append(client.get(f"/api/v1/requests/{rid}", headers=h))
+    with ctx.db.session() as s:
+        stored = [repr(row) for row in s.execute(sql("SELECT * FROM request_events")).all()]
+        stored += [repr(row) for row in s.execute(sql("SELECT kind, last_error, payload FROM jobs")).all()]
+    raised = []
+    files = {**git.branches["main"]}
+    files = {p: t for p, t in files.items() if p.startswith(FOLDER)}
+    for call in (lambda: kube_yaml.load_all(files[FOLDER + "secret.yaml"]),
+                 lambda: check_plan(NAMESPACE, files, files, files),
+                 lambda: ApplyDelivery(kube).prepare(NAMESPACE, files, files, files),
+                 lambda: ApplyDelivery(kube).prepare(NAMESPACE, {k: v for k, v in files.items() if not k.endswith("secret.yaml")},
+                                                     {k: v for k, v in files.items() if not k.endswith("secret.yaml")}, files)):
+        try:
+            call()
+        except Exception as exc:                              # noqa: BLE001 - each is searched below
+            raised.append(shown(exc))
+    assert raised, "the Secret is refused somewhere"
+    logged = capsys.readouterr()
+    for where, text in [("answers", "\n".join(r.text for r in answers)), ("stored", "\n".join(stored)),
+                        ("exceptions", "\n".join(raised)), ("logs", logged.out + logged.err)]:
+        assert SENTINEL not in text, f"the Secret's value is in the {where}"

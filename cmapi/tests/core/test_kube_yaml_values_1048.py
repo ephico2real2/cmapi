@@ -208,6 +208,7 @@ EXPLICIT_REFUSED = [
     ("v: !!int 1:30\n", "int"),                                          # sexagesimal: PyYAML 90
     ("v: !!float 1:30.5\n", "float"),
     ("!!timestamp 2001-12-14 21:59:43.10 -5: a key\n", "timestamp"),
+    ("v: !!float 9223372036854775808\n", "float"),                       # a uint64 to go-yaml, which no float converts
 ]
 # Each of these both read, as the same text or number.
 EXPLICIT_ACCEPTED = [
@@ -222,6 +223,9 @@ EXPLICIT_ACCEPTED = [
     "v: !!bool yes\n",
     "v: !!null ~\n",
     "v: !!str 2026-01-02\n",
+    "v: !!float 12\n",
+    "v: !!float -9223372036854775809\n",                                 # below int64: a float to both
+    "v: !!float 99999999999999999999\n",                                 # past uint64: a float to both
 ]
 
 
@@ -243,10 +247,10 @@ def test_an_explicit_tag_go_yaml_reads_is_read_as_go_yaml_reads_it(text):
     value = doc["v"]
     if isinstance(value, str):
         assert doc == want
-    else:                                    # yamlread spells each other value with its Go type (main.go, markJSON)
-        spelt = ("<<nil> <nil>>" if value is None else f"<bool {str(value).lower()}>" if isinstance(value, bool)
-                 else f"<float64 {value:g}>")
-        assert want["v"] == spelt
+    elif value is None or isinstance(value, bool):   # yamlread spells each other value with its Go type (main.go, markJSON)
+        assert want["v"] == ("<<nil> <nil>>" if value is None else f"<bool {str(value).lower()}>")
+    else:
+        assert want["v"].startswith("<float64 ") and float(want["v"][9:-1]) == value
 
 
 # Values that no JSON can hold, and merge sources of a refused type (review finding 5): each refused at its place.
@@ -377,3 +381,153 @@ def test_aliases_that_expand_past_what_go_yaml_reads_are_refused(text, refused):
     else:
         assert go is not None
         assert kube_yaml.load_all(text)
+
+
+# ------------------------------------------------------------------------------------------ the second review (2166acb7)
+
+def test_the_alias_ratio_is_go_yamls_in_go_yamls_order_of_operations():
+    """Codex's B. go-yaml divides before it multiplies ("0.99 - 0.89*(float64(decodeCount-alias_ratio_range_low)/
+    alias_ratio_range)", decode.go): at these counts its limit is 0.8119999999999999 and it refuses; 2166acb7 multiplied first,
+    got 0.812, and read the document."""
+    decoded, aliased = 1_120_000, 909_440
+    assert aliased / decoded > kube_yaml._allowed_alias_ratio(decoded)
+
+
+def merge_of(width: int, aliases: int, plain: int, aliases_first: bool) -> str:
+    """A merge of two sources: one of `aliases` aliases of a list of `width` strings, one of `plain` strings."""
+    aliased = "{" + ", ".join(f"a{i}: *l" for i in range(aliases)) + "}"
+    ordinary = "{" + ", ".join(f"o{i}: y" for i in range(plain)) + "}"
+    first, second = (aliased, ordinary) if aliases_first else (ordinary, aliased)
+    return f"l: &l [{', '.join(['x'] * width)}]\nv:\n  <<: [{first}, {second}]\n"
+
+
+@pytest.mark.parametrize("aliases_first", [True, False])
+def test_a_merges_sources_are_counted_last_first_as_go_yaml_decodes_them(aliases_first):
+    """Codex's B. go-yaml decodes a merge's sources last first ("Step backwards as earlier nodes take precedence", decode.go,
+    merge), and checks its ratio as it goes: with the aliases written first it meets the ordinary source first, and reads
+    the document; written second, it meets the aliases first and refuses. 2166acb7 counted in the file's order: the opposite
+    answer for both."""
+    text = merge_of(1000, 200, 400, aliases_first)
+    assert (go11(text) is None) is not aliases_first
+    if aliases_first:
+        assert kube_yaml.load_all(text)
+        return
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_all(text)
+    assert kube_yaml.problem_at(caught.value).startswith("aliases that expand past what Kubernetes tooling reads")
+
+
+@pytest.mark.parametrize(("copies", "refused"), [(30, False), (100, True)])
+def test_aliases_may_add_one_request_body_to_a_file(copies, refused):
+    """Codex's B. go-yaml's ratio counts nodes: each alias of a scalar is one node outside the alias and one in it, so it
+    reads 100 aliases of a 100 kB string (measured), a body of 10 MB. Aliases may add at most the API server's limit on a
+    write request, 3 MiB (apiserver MaxRequestBodyBytes), to a file."""
+    text = f"big: &b {'x' * 100_000}\n" + "".join(f"c{i}: *b\n" for i in range(copies))
+    assert go11(text) is not None
+    if not refused:
+        assert kube_yaml.load_all(text)
+        return
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_all(text)
+    assert kube_yaml.problem_at(caught.value) == ("aliases that add more than 3145728 bytes to the file, cmapi's limit at "
+                                                   "line 1, column 1")
+
+
+def test_the_alias_byte_limit_counts_the_whole_file(monkeypatch):
+    """Two documents each under the limit, together over it: refused at the second, before anything is built."""
+    monkeypatch.setattr(kube_yaml, "_ALIAS_BYTES", 1000)
+    one = "a: &a " + "x" * 100 + "\nb: [*a, *a, *a, *a, *a, *a]\n"                   # aliases add 600 bytes
+    assert kube_yaml.load_all(one)
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_stream(one + "---\n" + one)
+    assert kube_yaml.problem_at(caught.value) == "aliases that add more than 1000 bytes to the file, cmapi's limit at line 4, column 1"
+
+
+def chain(exc: BaseException) -> list[BaseException]:
+    """The exception and every one it chains, by __cause__ and __context__."""
+    seen: list[BaseException] = []
+    while exc is not None and exc not in seen:
+        seen.append(exc)
+        exc = exc.__cause__ or exc.__context__
+    return seen
+
+
+# Refusals whose PyYAML error held the file (review 2, Codex's C): an alias named with a character the first review kept, a
+# tag's escape that is not UTF-8 (its byte), a control character (raised before the first review's handler), and a value
+# next to the mistake (in PyYAML's error, left as the refusal's __context__).
+HELD = [
+    ("v: *-\n", "found undefined alias at line 1, column 4"),
+    ("v: !<tag:%FF> SENTINEL_C\n", "a tag escape that is not UTF-8 at line 1, column 10"),
+    ("v: \x01SENTINEL_C\n", "special characters are not allowed at line 1, column 4"),
+    ("stringData: {placeholder: *SENTINEL_C}\n", "found undefined alias at line 1, column 27"),
+    ("stringData:\n  password: SENTINEL_C\n  token: @x\n", "found character that cannot start any token at line 3, column 10"),
+]
+
+
+@pytest.mark.parametrize(("text", "problem"), HELD)
+def test_a_refusal_holds_nothing_of_the_file(text, problem):
+    """The refusal is the only exception: no __context__ (raised past the handler) and no __cause__, a mark with no buffer,
+    and no text of the file in any of its parts."""
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_all(text)
+    assert kube_yaml.problem_at(caught.value) == problem
+    assert chain(caught.value) == [caught.value]
+    assert caught.value.problem_mark.buffer is None and caught.value.context_mark is None
+    shown = str(caught.value) + repr(caught.value) + repr(vars(caught.value)) + repr(vars(caught.value.problem_mark))
+    assert "SENTINEL_C" not in shown and "'-'" not in shown and "0xff" not in shown, shown
+
+
+# Merges that go-yaml reads otherwise (Codex's D): a !!set under a sequence tagged !!map, an alias of a sequence as a merge's
+# source (go-yaml: "map merge requires map or sequence of maps as the value"), and a key written before a merge that sets it
+# too, which go-yaml overwrites with the merge's value (decode.go, mapping) and PyYAML keeps.
+MERGE_REFUSED = [
+    ("v: {<<: !!map [!!set {x}]}\n", "a merge of a value that is not a mapping at line 1, column 9"),
+    ("l: &l [{a: one}]\nv: {<<: *l}\n", "a merge of an alias of a value that is not a mapping at line 2, column 9"),
+    ("v: {a: explicit, <<: {a: merged}}\n",
+     "a key that a later merge sets again, which Kubernetes tooling reads as the merged value at line 1, column 5"),
+    ("v: {<<: {a: one}, a: two, <<: {a: three}}\n",
+     "a key that a later merge sets again, which Kubernetes tooling reads as the merged value at line 1, column 19"),
+]
+
+
+@pytest.mark.parametrize(("text", "problem"), MERGE_REFUSED)
+def test_a_merge_go_yaml_reads_otherwise_is_refused(text, problem):
+    """On 2166acb7 the first was {'x': None}, the second {'a': 'one'}, the last two kept the mapping's own value; go-yaml
+    refuses the second and gives the merged value for the last two."""
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_all(text)
+    assert kube_yaml.problem_at(caught.value) == problem
+
+
+@pytest.mark.parametrize("text", [
+    "v: {<<: {a: merged}, a: explicit}\n",                       # the mapping's own key after the merge: both keep it
+    "v: {<<: [{a: one}, {a: two}]}\n",                           # the first source wins in both
+    "b: &b {a: one}\nv: {<<: [*b, {c: two}]}\n",
+    "v: {<<: {a: one}, <<: {a: two}}\n",                         # the later merge wins in both
+])
+def test_a_merge_both_read_alike_is_read_as_go_yaml_reads_it(text):
+    assert json.loads(json.dumps(kube_yaml.load_all(text)[0])) == go11(text)
+
+
+# Plain keys that go-yaml resolves to another type than PyYAML (Codex's E): sigs.k8s.io/yaml names them otherwise, and two of
+# them can be one key to go-yaml ({0o17: first, 15: second} is {"15": "second"}).
+@pytest.mark.parametrize(("text", "column"), [("v: {0o17: first, 15: second}\n", 5), ("v: {15: second, 0o17: first}\n", 17),
+                                              ("v: {y: x}\n", 5), ("v: {1:30: x}\n", 5), ("v: {08: x}\n", 5)])
+def test_a_plain_key_go_yaml_resolves_otherwise_is_refused(text, column):
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_all(text)
+    assert kube_yaml.problem_at(caught.value) == f"a key that Kubernetes tooling reads as another type at line 1, column {column}"
+
+
+@pytest.mark.parametrize("text", ["v: {'y': x}\n", "v: {!!str y: x}\n", "v: {2026-1-2: x}\n", "v: {'0o17': first, 15: second}\n",
+                                  "v: {yes: x, 0x1F: hex, 017: octal}\n", "v: {=: x}\n"])
+def test_a_key_both_resolve_alike_is_named_as_go_yaml_names_it(text):
+    assert json.loads(json.dumps(kube_yaml.load_all(text)[0])) == go11(text)
+
+
+def test_an_explicit_float_of_an_octal_integer_is_refused():
+    """go-yaml reads `!!float 012` as the integer 012, octal, and converts it: 10.0; PyYAML reads the text as 12.0."""
+    assert go11("v: !!float 012\n") == {"v": "<float64 10>"}
+    with pytest.raises(kube_yaml.Refused) as caught:
+        kube_yaml.load_all("v: !!float 012\n")
+    assert kube_yaml.problem_at(caught.value) == "a value that is not a valid float at line 1, column 4"

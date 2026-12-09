@@ -161,3 +161,29 @@ in `workbench/cmapi/r2-1054/`.
 The lock pins cryptography 50.0.2, which has no wheel for macOS x86_64, so that venv has the lock's other 34 packages by hash
 and cryptography 48.0.1; CI installs the lock on Linux. The new core tests import only `kube_yaml`, `plan_read`,
 `kube_readers` and the #355 test module, which that job already collects, and run the Go reader that it builds.
+
+## The second review (2166acb7)
+
+Codex's final pass (`workbench/cmapi/review-1054b/export/codex-report.md`) reported five findings; the coordinator ruled it
+the last round, edge cases after it to follow-up issues. Each was reproduced on 2166acb7 first (an export, with the new tests
+copied in: core 21 failed, 211 passed; service 8 failed, 64 passed), then fixed with the smallest change that closes it.
+
+| | Finding | On 2166acb7 (measured) | Change |
+|---|---|---|---|
+| A | The client built each request inside the write loop | A removal named with 65,537 letters: both PATCHes sent, then `httpx.InvalidURL: URL too long` at the DELETE (httpx 0.28.1 refuses a URL past 65,536 characters; `r2-1054/probe-a-before.txt`) | `KubeClient.prepare_apply` and `prepare_delete` build a request whole (URL with the cluster's address, query, body) and return the call that sends it; `ApplyDelivery.prepare` runs `check_plan` and builds every PATCH and DELETE of the apply, `deliver` sends them and builds nothing (a test makes httpx's builder fail after `prepare`: every write still goes). Both jobs call `prepare` where they called `check_plan`. The test fakes take the same two methods (`FakeWrites`, `deliverer_mock`) |
+| B | The alias guard disagreed with go-yaml and bounded no bytes | `0.99 - 0.89 * (d - 400000) / 3600000` is 0.812 at 1,120,000 decodes, Go's `0.99 - 0.89*(float64(...)/alias_ratio_range)` 0.8119999999999999 ([decode.go, v2.4.2](https://github.com/yaml/go-yaml/blob/v2.4.2/decode.go)); a merge's sources counted first to last, where go-yaml steps backwards ("Step backwards as earlier nodes take precedence"): both orders of one merge decided opposite to go-yaml; 101 copies of a 100 kB string (10 MB) read by go-yaml and by cmapi | Go's order of operations; a merge's sequence counted last first (190 earlier trees still agree); aliases may add at most 3 MiB to a file, the API server's `MaxRequestBodyBytes` (`int64(3 * 1024 * 1024)`, "The limit on the request size that would be accepted and decoded in a write request", apiserver v0.35.1 `pkg/server/config.go`), cmapi's own limit since go-yaml counts nodes: the 10 MB file is refused in 0.11 s (`r2-1054/alias-bytes.txt`) |
+| C | The file's text in exceptions, logs and events | The refusal kept PyYAML's error, the file in its mark's buffer, as its `__context__`; an alias named `-` and a tag's non-UTF-8 escape (its byte) were quoted; a control character raised PyYAML's own error before the handler; a Secret whose name is a mapping printed it into the refusal | The refusal is raised past the handler (no `__context__`) with a mark with no buffer; the loader is built inside the handler; a name in PyYAML's problem (alias, tag, tag handle) is cut, and every character the scanner quotes; an object's identity is shown only when it is a scalar (`_shown`). The proof: a folder holding a Secret whose value is a sentinel, as a value, a name that is a mapping, and next to five mistakes; the API's answers, the request's events and the jobs' errors in the database, every log line, and every exception of the reader and the apply's checks with all it chains: the sentinel is in none |
+| D | Merges accepted a prohibited tag and changed a retained field | `{<<: !!map [!!set {x}]}` was `{'x': None}`; an alias of a sequence as a merge's source was read (go-yaml: "map merge requires map or sequence of maps as the value"); `{a: explicit, <<: {a: merged}}` kept `explicit`, go-yaml gives `merged` | A merge's source must be a plain mapping or a sequence of them, an alias of a sequence is refused where it is composed, and a key written before a merge that sets it too is refused (go-yaml overwrites it, YAML's merge keeps it) |
+| E | Key names right only when both readers resolve the key alike | `{0o17: first, 15: second}` was two keys, go-yaml one (`"15": second`); `!!float 012` was 12.0, go-yaml 10.0; `!!float 9223372036854775808` read, go-yaml refuses | A plain key that go-yaml resolves to another type than PyYAML is refused (a quoted or `!!str` one is read); an explicit `!!float` of an integer text must be a decimal without a leading zero, outside the uint64-only range |
+
+Results on the fixed branch (`workbench/cmapi/r2-1054/after3-*.txt`, `after4-service.txt`): the 1048 tests, core 233 and
+service 72, all pass; 45 service files (the 41 above with `test_conc_apply_fence`, `test_live_reads_15`, `test_git_layer`,
+`test_crc_environment`) 780 passed and 7 failed, four tests that asserted the old write path or the old refusal text, fixed
+to the new ones and rerun with the 1048 file: 126 passed; `tests/core` 1,439 passed, 117 skipped; the reference-code job's
+command 1,439 passed, 117 skipped; portal actions 8 passed; doc-citations 0 problems.
+
+Follow-ups, found in this round and not fixed here: a folder file whose object's name is a mapping makes the plan answer 500
+(`render/manifests.py`, "unhashable type: 'dict'"; no file text in the log); the API server's answer body (a webhook's message)
+and the confirming read's differences (annotation values) reach request notes and logs; plain scalar values that go-yaml
+resolves otherwise (`y`, `0o17`, `1:30`) are read as PyYAML reads them, as listed above; an explicit `!!int` past 64 bits is
+read; a duplicate anchor is refused where go-yaml rebinds it.

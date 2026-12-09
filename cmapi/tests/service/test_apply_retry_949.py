@@ -21,6 +21,7 @@ import pytest
 import yaml
 
 from cmapi.core.render.manifests import WRITTEN_KINDS
+from conftest import deliverer_mock
 from test_apply_kind_scope_924 import FOLDER, NS_DOC, POD, a_change_after, notes
 from test_apply_kind_scope_947_review import change, take_out
 from test_flow import OPAL, auth, run_jobs
@@ -405,12 +406,10 @@ def test_a_removed_document_of_another_api_group_never_deletes_the_object_cmapi_
 ], ids=["other-group", "not-an-apiversion", "none", "core"])
 def test_a_removal_is_deleted_only_in_the_api_group_cmapi_writes_its_kind_in(api_version, deleted):
     """Finding 4, the prune alone: refused before any DELETE unless the removed document names the kind's own group."""
-    from unittest.mock import Mock
-
     from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan
 
     previous = {"old.yaml": yaml.safe_dump({**SA, "apiVersion": api_version})}
-    client = Mock()
+    client = deliverer_mock()
     if deleted:
         check_plan("payments-dev", {}, {}, previous)
         assert ApplyDelivery(client).prune_objects("payments-dev", {}, previous) == 1
@@ -426,13 +425,11 @@ def test_a_removal_is_deleted_only_in_the_api_group_cmapi_writes_its_kind_in(api
 def test_a_removal_of_an_older_version_of_the_same_group_is_still_deleted():
     """The group decides, not the version: "all the different versions are actually representations of the same persisted
     data" (Kubernetes, "The Kubernetes API")."""
-    from unittest.mock import Mock
-
     from cmapi.core.sync import ApplyDelivery
 
     binding = {"apiVersion": "rbac.authorization.k8s.io/v1beta1", "kind": "RoleBinding",
                "metadata": {"name": "ci-view", "namespace": "payments-dev"}}
-    client = Mock()
+    client = deliverer_mock()
     assert ApplyDelivery(client).prune_objects("payments-dev", {}, {"old.yaml": yaml.safe_dump(binding)}) == 1
     client.delete.assert_called_once_with("RoleBinding", "payments-dev", "ci-view")
 
@@ -521,8 +518,6 @@ def test_a_core_object_of_the_same_name_does_not_hide_a_removal_of_another_group
     """Medium 2: removed_objects names an object by kind, namespace and name, so a core ServiceAccount that the plan keeps hid the
     removal of the ServiceAccount of another group with that name, which was then neither refused nor set aside by a person's
     :retry. Each removal is now matched with its group: refused before the first write, and a retry sets it aside."""
-    from unittest.mock import Mock
-
     from cmapi.core.sync import ApplyDelivery, ApplyRefused, check_plan, unwritten_set_aside
 
     core = {"sa.yaml": yaml.safe_dump(SA)}
@@ -532,7 +527,7 @@ def test_a_core_object_of_the_same_name_does_not_hide_a_removal_of_another_group
         check_plan("payments-dev", core, core, previous)
     projected = unwritten_set_aside(previous)
     check_plan("payments-dev", core, core, projected)
-    client = Mock()
+    client = deliverer_mock()
     assert ApplyDelivery(client).prune_objects("payments-dev", core, projected) == 0
     client.delete.assert_not_called()
 

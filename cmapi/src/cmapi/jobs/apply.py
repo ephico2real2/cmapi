@@ -39,7 +39,7 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.ports import PrStatus
 from cmapi.core.render.manifests import folder
-from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, check_readable, confirmed_by_read
+from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_readable, confirmed_by_read
 from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, adoption_stored, adoption_writes, apply_started,
                                  end_adoption, end_merged_elsewhere, end_pr, mark_apply_started, merged_elsewhere, mode_of,
                                  planned, pr_of, request_context, retargeted)
@@ -118,7 +118,8 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
                              started)
         # A document outside the request's namespace (#756), or a write or a removal of a kind cmapi does not write (#924), is
         # refused before apply_started, so the PR ends with nothing applied.
-        check_plan(row.namespace, writes, files, previous)
+        # check_plan, then every request of the apply built, none sent (#1048's review): nothing in the plan can stop it midway.
+        prepared = d.prepare(row.namespace, writes, files, previous)
         if not started:
             # The PR, read once before the first write (#818): a PR a person moved onto another base would be merged there
             # after this apply, so it ends here with nothing applied. So does one merged into another base, which the checks
@@ -140,8 +141,7 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             started = True
         jobs.fence()
         with Op("apply", head_sha=head) as op:
-            n = d.apply_folder(writes, row.namespace)
-            pruned = d.prune_objects(row.namespace, files, previous)
+            n, pruned = d.deliver(prepared)
             cache = _reader_cache(ctx, row.cluster_id)
             ok, why = confirmed_by_read(_live(cache.client), row.namespace, files, previous, **_rules(ctx))
             op.set(objects=n, pruned=pruned, confirmed=ok, reason=why)

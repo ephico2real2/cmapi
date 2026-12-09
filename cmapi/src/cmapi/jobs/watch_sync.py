@@ -20,7 +20,7 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (KIND_NOT_WRITTEN, ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable,
-                             application_name, check_plan, check_readable, confirmed_by_read, deliverer_signal, not_synced,
+                             application_name, check_readable, confirmed_by_read, deliverer_signal, not_synced,
                              read_plan, set_aside_names, unwritten_set_aside, written_documents_match)
 from cmapi.jobs.delivery import ADOPTION_STALE, adoption_stored, adoption_writes
 
@@ -276,10 +276,10 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
                 if live is not None and not _managed(live):
                     # The plan-time check is hours old by now. Server-side apply with force would take it over.
                     return _refuse(repo, jobs, row, job, f"{row.namespace} exists on the cluster and cmapi does not manage it; nothing applied")
-            check_plan(row.namespace, writes, files, previous)      # every write and removal, before the first (#924)
+            # check_plan (#924), then every request of the apply built, none sent (#1048's review).
+            prepared = d.prepare(row.namespace, writes, files, previous)
             jobs.fence()
-            n = d.apply_folder(writes, row.namespace)
-            d.prune_objects(row.namespace, files, previous)
+            n, _ = d.deliver(prepared)
             repo.event(row, "applied", "cmapi-deliverer",
                        f"server-side applied {n} objects from Git {scope.revision[:8] if scope.revision else 'main'}"
                        f"{_left_note(scope.left)}")

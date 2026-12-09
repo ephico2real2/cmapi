@@ -86,9 +86,10 @@ ACTIONS: dict[str, str] = {
                        "the request again. `detail` says where the parser stopped in the first one. A file may hold several "
                        "documents separated by `---`. A value that Kubernetes tooling cannot read as cmapi does stops it too: a "
                        "`!!binary`, `!!set`, `!!omap` or `!!pairs` value, `.nan` or `.inf`, a key that is `~`, a decimal number "
-                       "or an integer past 64 bits, two keys that JSON names alike (`true` and `'true'`), a recursive alias, an "
-                       "explicit tag that go-yaml refuses, or an escape such as `\\ud800` that names no character. Write the "
-                       "value as a string, in quotes.",
+                       "or an integer past 64 bits, two keys that JSON names alike (`true` and `'true'`), a plain key such as "
+                       "`y` or `0o17` that go-yaml reads as another type, a recursive alias or too many, a merge of an alias of "
+                       "a sequence, a key written before a merge that sets it too, an explicit tag that go-yaml refuses, or an "
+                       "escape such as `\\ud800` that names no character. Write the value or the key as a string, in quotes.",
     "several-resource-quotas": "Send the change of labels, annotations or the expiry without `quota`, `tier` or `limitRange`, "
                                "and cmapi keeps each ResourceQuota that `resourceQuotas` lists as Git holds it. To change the "
                                "quota, the tier or the limits, leave one ResourceQuota in the namespace's folder in Git, then "

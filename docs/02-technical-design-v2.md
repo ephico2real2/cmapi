@@ -2569,11 +2569,13 @@ Argo CD's AppProject `namespaceResourceWhitelist` is: "Deny all namespaced-scope
 ..." ([project.yaml](https://argo-cd.readthedocs.io/en/stable/operator-manual/project.yaml), fetched 2026-12-04). The
 gitops and argocd modes are unchanged: their deliverer applies the folder with its own grants.
 
-**Every body before the first write, each value as Kubernetes reads it (#1048).** `check_plan` reads every file of the plan
-and of its previous folder, and builds the body of every document the plan writes (`scoped_documents`, with `apply_body` of
-`core/clients/kube.py`, the bytes that `KubeClient.apply` sends); `apply_folder` hands the client those bodies. So no value
-of the plan can stop an apply after its first write: a file or a value that cmapi refuses is refused before it, naming the
-file, the line and the column. Before, the body was built at each write, and a plain date in a kept document
+**Every request before the first write, each value as Kubernetes reads it (#1048).** `ApplyDelivery.prepare` runs
+`check_plan`, which reads every file of the plan and of its previous folder and builds the body of every document the plan
+writes (`scoped_documents`, with `apply_body` of `core/clients/kube.py`), and then has the client build every PATCH and every
+DELETE of the apply whole, the URL with the cluster's address, the query and the body (`KubeClient.prepare_apply`,
+`prepare_delete`), none sent; `deliver` sends what was built and builds nothing. So no value of the plan can stop an apply
+after its first write: a file, a value or an object that cmapi refuses is refused before it, naming the file with the line
+and the column where the reader stopped, or the object. Before, the body was built at each write, and a plain date in a kept document
 (`reviewed: 2026-01-02`, which PyYAML builds as a `datetime.date`) raised `TypeError` after the documents before it were
 written. What no check before the first write can know is the API server's answer to each write, and Kubernetes has no
 transaction across objects: "These verbs with single resource support have no support for submitting multiple resources
@@ -2581,10 +2583,12 @@ together in an ordered or unordered list or transaction", and "When clients (inc
 the client makes a series of single-resource API requests" ([Kubernetes API Concepts, Single resource
 API](https://kubernetes.io/docs/reference/using-api/api-concepts/#single-resource-api), fetched 2026-12-08). So a write that
 the server refuses (an adoption's changed resourceVersion, an admission webhook) or a connection lost after the first write
-leaves the objects written before it, as it would for kubectl. The request then ends as an apply that did not finish: on the
-PR path `sync_failed` at once for a refusal, its note saying the cluster may hold part of the head, or after a wait to
-`syncTimeout` for a cluster that does not answer; on the merged path a wait at `pollInterval`, then `sync_failed` at
-`syncTimeout`. `:retry` applies the plan again.
+leaves the objects written before it, as it would for kubectl, and after a lost answer the last write's outcome is unknown.
+The request then goes on as an apply that did not finish: on the PR path a refusal (400, 403, 409, 422) ends it
+`sync_failed` at once, its note saying the cluster may hold part of the head, and any other failure is tried again at
+`pollInterval` until `syncTimeout`; on the merged path a refusal or a lost connection is tried again until `syncTimeout`,
+then `sync_failed`.
+A later attempt may finish the request, and `:retry` applies the plan again.
 
 The folder's one reader (`core/kube_yaml.py`) gives a YAML timestamp's text, as kubectl and Argo CD do: their reader,
 sigs.k8s.io/yaml, takes it from go-yaml v2, which "for backward compatibility reasons ... set[s] it as a string"
@@ -2596,12 +2600,18 @@ the grammar below (such as Infinity and NaN) are not permitted", and "A name is 
 [RFC 8259](https://www.rfc-editor.org/rfc/rfc8259), sections 6 and 4), that is `!!binary`, `!!set`, `!!omap` and `!!pairs`,
 also as a merge's source, `.nan` and `.inf`, and a key that is null or a float; an integer key past 64 bits; a key of another
 type with the same JSON name as an earlier one (`{true: a, "true": b}`, whose winner in sigs.k8s.io/yaml is Go's map order);
-an explicit tag that go-yaml would not read with that tag (`!!timestamp 2001-12-14 21:59:43.10 -5`, which is not one of its
-time layouts, `!!int 1:30`); an alias inside the node of its own anchor; and an escape that names no character (`"\ud800"`,
-which go-yaml's scanner refuses). kubectl refuses `.nan`, `.inf` and a null key too ("json: unsupported value: NaN"), writes
+an explicit tag that go-yaml would not read with that tag or value (`!!timestamp 2001-12-14 21:59:43.10 -5`, which is not one
+of its time layouts, `!!int 1:30`, `!!float 012`, which go-yaml reads as octal 10); a plain key that go-yaml resolves to
+another type (`0o17`, `y`), whose field it names otherwise; a merge that go-yaml reads otherwise (an alias of a sequence as
+its source, or a key the mapping writes before a merge that sets it too, which go-yaml overwrites with the merged value); an
+alias inside the node of its own anchor, aliases that pass go-yaml's limit ("document contains excessive aliasing", its
+ratio of nodes decoded inside an alias) or add more than 3 MiB to a file (cmapi's own limit: the API server's
+`MaxRequestBodyBytes`, as go-yaml's ratio counts nodes, not bytes); and an escape that names no character (`"\ud800"`, which
+go-yaml's scanner refuses). kubectl refuses `.nan`, `.inf` and a null key too ("json: unsupported value: NaN"), writes
 a float key in Go's float32 spelling (`1.0` as `"1"`), and sends the tagged ones without the type their tag declares. A
 refusal names the problem, the line and the column, never the file's text: PyYAML's own message quoted an alias or a tag of
-the file (`token: *abc` gave "found undefined alias 'abc'") and printed the file's line. The body writes a character past
+the file (`token: *abc` gave "found undefined alias 'abc'") and printed the file's line, and the refusal keeps nothing of
+PyYAML's error. A refusal of an object shows its kind, name, namespace and apiVersion only when each is a scalar. The body writes a character past
 U+FFFF as its UTF-8, since JSON's escape for it is a surrogate pair (RFC 8259, section 7) and go-yaml refuses each surrogate
 escape; every other character keeps `json.dumps`'s escape, so the bytes of every other body are unchanged. The plan's gate
 reads the folder with that reader, so the dry run refuses such a file with 409 `folder-not-yaml`, at the line and column

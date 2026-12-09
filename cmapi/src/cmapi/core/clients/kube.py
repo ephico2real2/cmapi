@@ -19,6 +19,7 @@ import threading
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Callable, Iterator, Mapping
 from urllib.parse import quote
 
@@ -285,9 +286,12 @@ class KubeClient:
         return KubeError(status, path, self.redact(body))
 
     def _request(self, method: str, path: str, *, sensitive: bool = False, **kw: Any) -> httpx.Response:
+        return self._send(self._client.build_request(method, path, **kw), sensitive=sensitive)
+
+    def _send(self, request: httpx.Request, *, sensitive: bool = False) -> httpx.Response:
         try:
             with cluster_http_call():
-                r = self._client.request(method, path, **kw)
+                r = self._client.send(request)
         except httpx.HTTPError as exc:
             CLUSTER_CALLS.labels(self.cluster_id, "error").inc()
             if not sensitive:
@@ -488,23 +492,51 @@ class KubeClient:
         except httpx.HTTPError as exc:
             raise ClusterUnreachable(self.redact(f"{self.cluster_id}: watch {kind}: {exc}")) from exc
 
-    # ---- the one write path, used only by the delivery job with the deliverer identity
-    def apply(self, doc: Mapping[str, Any], field_manager: str = APPLY_FIELD_MANAGER) -> dict[str, Any]:
+    # ---- the one write path, used only by the delivery job with the deliverer identity. Each write is built whole first
+    # (prepare_apply, prepare_delete: the URL with the cluster's address, the query, the body) and sent later, so that an
+    # apply builds every request before its first write and its loop builds nothing (core/sync.py, ApplyDelivery; #1048).
+    def _built(self, method: str, url: str, **kw: Any) -> httpx.Request:
+        """A request built and not sent. ValueError when httpx cannot build it: its parser refuses a URL longer than 65,536
+        characters (httpx 0.28.1, _urlparse.py: "URL too long"), so a name of 65,537 letters failed after the writes before it
+        (#1048's review)."""
+        try:
+            return self._client.build_request(method, url, **kw)
+        except httpx.InvalidURL:
+            raise ValueError("a request whose URL httpx cannot build") from None
+
+    def prepare_apply(self, doc: Mapping[str, Any], field_manager: str = APPLY_FIELD_MANAGER) -> Callable[[], dict[str, Any]]:
+        """The server-side apply of `doc`, built and not sent: the call it returns sends it. ValueError or TypeError for a
+        document whose request cannot be built (apply_body, _built), before anything is sent."""
         kind, meta = doc["kind"], doc["metadata"]
         path = resource_path(kind, meta.get("namespace"))
         # Quoted as in delete: httpx would read a "#" or "?" in the name as a fragment or a query, and write another object.
-        r = self._request("PATCH", f"{path}/{quote(meta['name'], safe='')}", params={"fieldManager": field_manager, "force": "true"},
-                          content=apply_body(doc), headers={"Content-Type": "application/apply-patch+yaml"})
+        request = self._built("PATCH", f"{path}/{quote(meta['name'], safe='')}",
+                              params={"fieldManager": field_manager, "force": "true"}, content=apply_body(doc),
+                              headers={"Content-Type": "application/apply-patch+yaml"})
+        return partial(self._applied, request, path)
+
+    def _applied(self, request: httpx.Request, path: str) -> dict[str, Any]:
+        r = self._send(request)
         if r.status_code >= 400:
             raise self._error(r.status_code, path, r.text)
         return self._object(r, path)
 
-    def delete(self, kind: str, namespace: str | None, name: str) -> None:
+    def apply(self, doc: Mapping[str, Any], field_manager: str = APPLY_FIELD_MANAGER) -> dict[str, Any]:
+        return self.prepare_apply(doc, field_manager)()
+
+    def prepare_delete(self, kind: str, namespace: str | None, name: str) -> Callable[[], None]:
+        """The delete of one object, built and not sent, as prepare_apply."""
         path = resource_path(kind, namespace)
         # Quoted: httpx reads "#" and "?" in a name as the start of a fragment or a query, and would delete another object.
-        r = self._request("DELETE", f"{path}/{quote(name, safe='')}")
+        return partial(self._deleted, self._built("DELETE", f"{path}/{quote(name, safe='')}"), path)
+
+    def _deleted(self, request: httpx.Request, path: str) -> None:
+        r = self._send(request)
         if r.status_code not in (200, 202, 404):
             raise self._error(r.status_code, path, r.text)
+
+    def delete(self, kind: str, namespace: str | None, name: str) -> None:
+        self.prepare_delete(kind, namespace, name)()
 
 
 class KubeError(RuntimeError):
