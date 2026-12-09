@@ -174,7 +174,11 @@ where it is. Then it deletes, in reverse order, each object whose live uid is it
 resourceVersion as preconditions; the policy goes after the controller's role, a CRD stays while any object of it exists anywhere,
 the namespace stays while any object of the files in it was left, and it waits until the namespace and the CRDs are gone. It exits 1
 and names each thing it left whenever anything is left. Measured on kind: every object of the install deleted, and the cluster's
-namespaces back to the seven it had (`09-rollback.log`).
+namespaces back to the seven it had (`09-rollback.log`). Measured again after the review of #1079
+(`reviews/2026-12-09-issue-64-argocd-kind/review-r2/09-H1-orphan-rollback-kind.log`, with the script beside it): with an
+ApplicationSet and AppProject under CRC's names that had no receipt, `--orphan-applications` stopped and changed nothing; with their
+receipts, it deleted the ApplicationSet with its Application orphaned, the Application without Argo CD's finalizer, then the 39
+objects of the install, rc 0, and the cluster was back to its seven namespaces.
 
 ## Measured on kind
 

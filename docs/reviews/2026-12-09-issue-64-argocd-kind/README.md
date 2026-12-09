@@ -27,5 +27,10 @@ The implementer's record of Wave 2 on kind (Opus 5.5 at `xhigh`), 2026-12-09. No
     as CI runs it, and the same test against upstream's `*`-on-`*` role, which fails 36 cases.
   - `*-vm*.txt`: the Podman machine's memory before, during and after.
 - The mutants of the static and stub tests: [`mutants.md`](mutants.md).
+- [`review-r2/`](review-r2/): reviewer 2's evidence for the review of #1079 (Opus 5.5 at `xhigh`, after Codex): for each finding
+  fixed, its test before and after the fix (`NN-<finding>-*-before.log`, `-after.log`), and on kind `cmapi-test`: the uid
+  preconditions (`00`), the containment test against the earlier and the fixed policy in CI form (`02`) and as the running
+  controller (`05`), the install and its namespace's contents (`03`), the repository credential with a throwaway key (`07`), an
+  install over an install (`08`), and the rollback with `--orphan-applications` (`09`).
 
 What these runs do not show is in the pull request and in [`docs/23-argocd-delivery.md`](../../23-argocd-delivery.md).
