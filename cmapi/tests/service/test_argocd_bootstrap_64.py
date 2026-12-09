@@ -7,6 +7,7 @@ what the controller may write: both fail here. The policy is the chart's reviewe
 no database; deploy/tests/argocd-containment-test.sh measures the same files on a kind cluster."""
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import shutil
@@ -168,7 +169,19 @@ def test_the_controller_policy_is_the_charts(tmp_path):
     assert plain["ValidatingAdmissionPolicy"]["metadata"]["name"] == "cmapi-argocd-managed-only" != "cmapi-deliverer-managed-only"
 
 
-def test_the_policy_comes_before_the_role_it_contains():
-    """deploy/argocd-bootstrap.py creates in this order, so the controller never holds the write without its containment."""
-    source = (ROOT / "deploy/argocd-bootstrap.py").read_text()
-    assert source.index("10-managed-only-policy.yaml") < source.index("20-controller-rbac.yaml") < source.index("20-argocd/argocd-core.yaml")
+def test_the_policy_comes_before_the_role_it_contains(monkeypatch):
+    """deploy/argocd-bootstrap.py creates in the order plan() returns: the policy and its binding, then the controller's role and
+    binding, then Argo CD, so the controller never holds the write without its containment. Read from plan() itself, not from where
+    the file names appear in its text (#1079's review); the CRDs, downloaded by plan(), are left out here."""
+    spec = importlib.util.spec_from_file_location("argocd_bootstrap", ROOT / "deploy/argocd-bootstrap.py")
+    boot = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(boot)
+    monkeypatch.setattr(boot, "crds", lambda: [])
+    for target in ("crc", "kind"):
+        order = [(d["kind"], d["metadata"]["name"]) for d in boot.plan("crc", False, target)]
+        first = {kind: next(i for i, (k, _) in enumerate(order) if k == kind) for kind in ("StatefulSet", "Deployment")}
+        policy = order.index(("ValidatingAdmissionPolicyBinding", "cmapi-argocd-managed-only"))
+        assert order.index(("ValidatingAdmissionPolicy", "cmapi-argocd-managed-only")) < policy
+        role = order.index(("ClusterRoleBinding", "cmapi-argocd-application-controller"))
+        assert policy < order.index(("ClusterRole", "cmapi-argocd-application-controller")) < role
+        assert role < min(first.values()), f"{target}: a workload before the controller's role: {order}"

@@ -31,6 +31,11 @@ not the moving `stable` site. Each file was fetched from raw.githubusercontent.c
   https://token.actions.githubusercontent.com` passed, claims `{"repo":"argoproj/argo-cd","sha":"70204ad7...","workflow":"Publish ArgoCD
   Release"}` (`cosign-argocd-v3.5.9.json`). Redis is upstream's pin, `public.ecr.aws/docker/library/redis:8.2.3-alpine`, index digest
   `sha256:08ad0b1d280850169a790dba1393ff7a90aef951fc19632cf4d3ce4f78e679ba`.
+- What "verified" covers (reviewer 2 of #1079, after Codex's review): one keyless `cosign verify` of the Argo CD index digest, run
+  once by the implementer and recorded here. The identity regexp matches the release workflow at any `v*` tag, not only `v3.5.9`; the
+  saved JSON holds the claims (the digest, the tag's full commit, the repository and the workflow), not a bundle that replays the
+  verification. Neither the installer nor CI runs cosign; both pin the digest. Redis is pinned by digest and was not
+  signature-verified.
 
 ## 2. Argo CD Core
 

@@ -1,0 +1,10 @@
+# mutant: plan() moves the policy and its binding to the end (after Argo CD's workloads)
+## the earlier test (where the file names appear in the source):
+passes
+## the new test:
+=========================== short test summary info ============================
+FAILED tests/service/test_argocd_bootstrap_64.py::test_the_policy_comes_before_the_role_it_contains
+1 failed, 9 deselected in 0.65s
+## the new test on the real file:
+.                                                                        [100%]
+1 passed, 9 deselected in 0.69s

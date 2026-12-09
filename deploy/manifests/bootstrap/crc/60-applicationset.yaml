@@ -5,10 +5,15 @@
 #
 # What holds a delete, and where it is enforced:
 # - Delete=confirm for every object of the Application, set here and not in Git, so no commit to the configuration repository can
-#   take it away: "It is also possible to set this option as a default option on the application level" (Argo CD v3.5.9,
-#   user-guide/sync-options.md). A removed folder deletes the Application; its resources finalizer then deletes nothing until an
-#   operator sets argocd.argoproj.io/deletion-approved on it, later than the deletion (controller/appcontroller.go,
-#   finalizeApplicationDeletion: "Resource %v requires manual confirmation to delete").
+#   remove it from the Application: "It is also possible to set this option as a default option on the application level" (Argo CD
+#   v3.5.9, user-guide/sync-options.md). A removed folder deletes the Application; its resources finalizer then deletes nothing until
+#   an operator sets argocd.argoproj.io/deletion-approved on it, later than the deletion (controller/appcontroller.go,
+#   finalizeApplicationDeletion: "Resource %v requires manual confirmation to delete"). One object's own
+#   argocd.argoproj.io/sync-options annotation can override it for that object ("setting a Delete sync option on the resource will
+#   always override a Delete sync policy defined in the Application", the same page; controller/state.go,
+#   isObjRequiresDeletionConfirmation, reads the object's Delete, then the Application's): cmapi's renderer writes that annotation on
+#   the Namespace alone, with no Delete option and with Prune=confirm, which holds it too. So only a commit that edits an object's
+#   sync-options annotation can lift the hold, and only for that object.
 # - Prune=confirm on the Namespace, from cmapi's renderer (render/manifests.py, SYNC_OPTIONS): a commit that removes namespace.yaml
 #   alone leaves the Namespace until the same confirmation. Not at the application level: a ServiceAccount or RoleBinding a change
 #   revokes is pruned at once, as the design measured and kept (D1).
