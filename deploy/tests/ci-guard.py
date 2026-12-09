@@ -16,7 +16,7 @@ GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
 module = open(os.path.join(ROOT, GO_MOD)).read()
 go_line = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.M)
 check(go_line is not None and not re.search(r"^(toolchain|replace)\s", module, re.M), "issuerpolicy Go: an exact go line, no toolchain or replace")
-for jid in ("reference-code", "service"):
+for jid in ("reference-code", "service-shard"):    # service-shard: the service tests in shards (#1074)
     js = ci["jobs"][jid]["steps"]
     setup = [s for s in js if s.get("uses", "").startswith("actions/setup-go@")]
     test = next((s for s in js if s.get("name") == "Test"), None)
@@ -184,13 +184,13 @@ for f in wf_files:
     loose = [line for j in (wf[f].get("jobs") or {}).values() for line in pip_lines(j.get("steps") or []) if not pip_form_ok(line)]
     check(not loose, f"{f}: every pip command installs a hashed lock, or a local package with no dependencies and no index (#961): {loose}")
 # The jobs that install cmapi's sets, exactly, in order, as whole lines: a commented or echoed lock line, "|| true", one more
-# install or a missing pip check fails here. service and front-door install cmapi as the image does (cmapi/Containerfile);
-# service adds the test tools from the reference code's lock, which is the image's at every shared version (below).
+# install or a missing pip check fails here. service-shard and front-door install cmapi as the image does (cmapi/Containerfile);
+# service-shard adds the test tools from the reference code's lock, which is the image's at every shared version (below).
 lock = "python -m pip install --require-hashes --no-deps --only-binary :all: -r "
 editable = "python -m pip install --no-deps --no-build-isolation --no-index -e cmapi"
 expected = {
     ("ci.yml", "reference-code"): [lock + "examples/local/requirements.txt", "python -m pip check"],
-    ("ci.yml", "service"): [lock + "cmapi/requirements.txt", lock + "examples/local/requirements.txt", editable, "python -m pip check",
+    ("ci.yml", "service-shard"): [lock + "cmapi/requirements.txt", lock + "examples/local/requirements.txt", editable, "python -m pip check",
                             '"$RUNNER_TEMP/sdk-generator/bin/python" -m pip install --require-hashes --no-deps --only-binary :all: -r cmapi-sdk/requirements.txt',
                             '"$RUNNER_TEMP/sdk-generator/bin/python" -m pip check'],
     ("ci.yml", "front-door"): [lock + "cmapi/requirements.txt", editable, "python -m pip check"],
@@ -415,4 +415,48 @@ unverified = [out for out in cdownloads if not re.search(r'echo "[0-9a-f]{64}  '
 check("helm.tar.gz" in cdownloads and not unverified, f"charts: helm and each other download is verified by SHA-256: {cdownloads}, not {unverified}")
 unhashed = [line.strip() for line in cruns.splitlines() if "pip install" in line and "--require-hashes" not in line]
 check(not unhashed, f"charts: pip installs by hash only: {unhashed}")
+# #1074: the service tests in shards. Every shard runs the suite's one command, with only its own --shard of the matrix's
+# total and its record added; fail-fast is off, so one shard's failure cancels no other. The required check `service` (branch
+# protection names it) runs always(): a skipped job reports "Success" to branch protection. It fails unless the shards' result
+# is success and their records, from this run alone, show each collected test kept and run by exactly one shard.
+sjob, gate = ci["jobs"].get("service-shard") or {}, ci["jobs"].get("service") or {}
+ssteps, gsteps = sjob.get("steps") or [], gate.get("steps") or []
+strategy = sjob.get("strategy") or {}
+shard_list = (strategy.get("matrix") or {}).get("shard") or []
+check(strategy.get("fail-fast") is False and set(strategy.get("matrix") or {}) == {"shard"}
+      and len(shard_list) >= 2 and shard_list == list(range(1, len(shard_list) + 1)),
+      f"service-shard: the shards are 1 to N in one matrix variable, and fail-fast is off: {strategy}")
+check(not {"if", "continue-on-error", "permissions", "needs"} & set(sjob) and all(not {"if", "continue-on-error"} & set(s) for s in ssteps),
+      "service-shard: every shard runs on every event, and each step's failure is the shard's")
+SHARD_RUN = ("python -m pytest tests/service -q -W ignore::DeprecationWarning -W ignore::pydantic.warnings.UnsupportedFieldAttributeWarning "
+             '-p shard_plugin --shard "$SHARD" --shard-record "$RECORD"')
+SHARD_ENV = {"PYTHONPATH": "src:tests/service", "CMAPI_TEST_DATABASE_URL": "postgresql://cmapi:cmapi@127.0.0.1:55432/cmapi",
+             "CMAPI_TEST_REQUIRE_SSHD": "1", "CMAPI_REQUIRE_GO": "1", "CMAPI_REQUIRE_OASDIFF": "1", "CMAPI_REQUIRE_PROMTOOL": "1",
+             "CMAPI_REQUIRE_SDK": "1",
+             "CMAPI_SDK_PYTHON": "${{ runner.temp }}/sdk-generator/bin/python", "SHARD": "${{ matrix.shard }}/${{ strategy.job-total }}",
+             "RECORD": "${{ runner.temp }}/service-shard-${{ matrix.shard }}.json"}
+tests = [s for s in ssteps if re.search(r"\bpytest\b", s.get("run", ""))]
+check(len(tests) == 1 and tests[0]["run"].strip() == SHARD_RUN and tests[0].get("env") == SHARD_ENV and tests[0].get("working-directory") == "cmapi",
+      "service-shard: each shard runs the suite's one command with its own --shard of the matrix's total, and records what it ran")
+supload = [s for s in ssteps if s.get("uses", "").startswith("actions/upload-artifact@")]
+check(len(supload) == 1 and bool(tests) and ssteps.index(tests[0]) < ssteps.index(supload[0])
+      and supload[0]["with"] == {"name": "service-shard-${{ matrix.shard }}", "path": "${{ runner.temp }}/service-shard-${{ matrix.shard }}.json",
+                                 "if-no-files-found": "error", "retention-days": 14, "overwrite": True},
+      "service-shard: each shard uploads its record after its tests, and the upload fails without it")
+check(gate.get("needs") in ("service-shard", ["service-shard"]) and gate.get("if") == "always()" and gate.get("runs-on") == "ubuntu-24.04"
+      and not {"continue-on-error", "permissions", "strategy", "services"} & set(gate),
+      "service: the required check runs after the shards whatever their result, and its failure is the run's")
+gdown = [s for s in gsteps if s.get("uses", "").startswith("actions/download-artifact@")]
+gcheck = [s for s in gsteps if "shards.py check" in s.get("run", "")]
+check(len(gdown) == 1 and gdown[0].get("with") == {"pattern": "service-shard-*", "merge-multiple": True, "path": "${{ runner.temp }}/service-shards"}
+      and "if" not in gdown[0], "service: the records are this run's, downloaded by the shards' artifact name")
+check(len(gcheck) == 1 and bool(gdown) and gsteps.index(gdown[0]) < gsteps.index(gcheck[0])
+      and gcheck[0]["run"].strip() == 'python3 cmapi/tests/service/shards.py check "$RUNNER_TEMP/service-shards" --result "$RESULT" '
+                                       '--durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"'
+      and gcheck[0].get("env") == {"RESULT": "${{ needs.service-shard.result }}"} and gcheck[0].get("if") == "always()"
+      and "continue-on-error" not in gcheck[0],
+      "service: it fails unless the shards' result is success and their records show each test kept, run and passed once")
+check(all(re.search(r"@[0-9a-f]{40}$", s["uses"]) for s in ssteps + gsteps if "uses" in s), "service-shard and service: actions by full SHA")
+gco = next((s for s in gsteps if s.get("uses", "").startswith("actions/checkout@")), {})
+check((gco.get("with") or {}).get("persist-credentials") is False, "service: persist-credentials: false")
 print("ci cases failed:", len(fails)); sys.exit(1 if fails else 0)

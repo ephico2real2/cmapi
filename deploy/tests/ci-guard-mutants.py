@@ -40,13 +40,13 @@ MUTANTS = [
      'python -m pip install -e "cmapi[test]"\n      # tests/service',
      "ci.yml: every pip command"),
     ("service without the test tools' lock", CI,
-     LOCK + "examples/local/requirements.txt\n          " + EDITABLE, EDITABLE, "ci.yml service:"),
+     LOCK + "examples/local/requirements.txt\n          " + EDITABLE, EDITABLE, "ci.yml service-shard:"),
     ("service installs cmapi before the lock", CI,
      "          " + LOCK + "cmapi/requirements.txt\n          " + LOCK + "examples/local/requirements.txt\n          " + EDITABLE,
      "          " + EDITABLE + "\n          " + LOCK + "cmapi/requirements.txt\n          " + LOCK + "examples/local/requirements.txt",
-     "ci.yml service:"),
+     "ci.yml service-shard:"),
     ("service without pip check", CI,
-     EDITABLE + "\n          python -m pip check\n      # tests/service", EDITABLE + "\n      # tests/service", "ci.yml service:"),
+     EDITABLE + "\n          python -m pip check\n      # tests/service", EDITABLE + "\n      # tests/service", "ci.yml service-shard:"),
     ("front-door's pip install -e cmapi, which resolves (#958)", CI,
      EDITABLE + "\n          python -m pip check\n          cd cmapi-portal-ui",
      "python -m pip install -e cmapi\n          python -m pip check\n          cd cmapi-portal-ui", "ci.yml: every pip command"),
@@ -173,6 +173,45 @@ MUTANTS = [
      "        env:\n          CMAPI_KIND_NAME: cmapi-restore\n",
      "        if: github.event_name == 'push'\n        env:\n          CMAPI_KIND_NAME: cmapi-restore\n",
      "both event paths run deploy/tests/restore-test.sh"),
+    # #1074: the service tests in shards. Each mutant is a way a test of the suite can go unrun, or a shard's failure can leave
+    # the required check `service` green.
+    ("fail-fast left on, so one shard's failure cancels the others' tests", CI,
+     "      fail-fast: false\n      matrix:\n        shard: [1, 2, 3, 4, 5, 6]", "      matrix:\n        shard: [1, 2, 3, 4, 5, 6]",
+     "service-shard: the shards are 1 to N"),
+    ("a shard number missing from the matrix", CI,
+     "        shard: [1, 2, 3, 4, 5, 6]", "        shard: [1, 2, 3, 4, 6]", "service-shard: the shards are 1 to N"),
+    ("six shards of seven: a seventh of the suite runs nowhere", CI,
+     "SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}", "SHARD: ${{ matrix.shard }}/7", "service-shard: each shard runs the suite's one command"),
+    ("a shard deselects a file", CI,
+     '--shard "$SHARD" --shard-record "$RECORD"', '--shard "$SHARD" --shard-record "$RECORD" --deselect tests/service/test_flow.py',
+     "service-shard: each shard runs the suite's one command"),
+    ("a shard that may fail", CI,
+     "    runs-on: ubuntu-latest\n    strategy:\n      fail-fast: false\n",
+     "    runs-on: ubuntu-latest\n    continue-on-error: true\n    strategy:\n      fail-fast: false\n",
+     "service-shard: every shard runs on every event"),
+    ("a shard's record is optional", CI,
+     "          path: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json\n          if-no-files-found: error",
+     "          path: ${{ runner.temp }}/service-shard-${{ matrix.shard }}.json\n          if-no-files-found: warn",
+     "service-shard: each shard uploads its record"),
+    ("the required check is skipped, so green, when a shard fails", CI,
+     "    needs: service-shard\n    if: always()\n", "    needs: service-shard\n", "service: the required check runs after the shards"),
+    ("the required check does not wait for the shards", CI,
+     "    needs: service-shard\n    if: always()\n", "    if: always()\n", "service: the required check runs after the shards"),
+    ("the required check ignores the shards' result", CI,
+     "RESULT: ${{ needs.service-shard.result }}", "RESULT: success", "service: it fails unless the shards' result is success"),
+    ("the required check reads another run's records", CI,
+     "          pattern: service-shard-*\n", "          pattern: service-shard-*\n          run-id: 1\n          github-token: ${{ github.token }}\n",
+     "service: the records are this run's"),
+    ("the required check has no verifier step", CI,
+     "      # Also when the download failed: the check then names each shard whose record is missing.\n"
+     "      - name: Every shard passed, and between them they ran and passed each test once\n        if: always()\n"
+     "        env:\n          RESULT: ${{ needs.service-shard.result }}\n"
+     '        run: python3 cmapi/tests/service/shards.py check "$RUNNER_TEMP/service-shards" --result "$RESULT" '
+     '--durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"\n', "",
+     "service: it fails unless the shards' result is success"),
+    ("the required check passes whatever it finds", CI,
+     '--summary "$GITHUB_STEP_SUMMARY"\n', '--summary "$GITHUB_STEP_SUMMARY" || true\n',
+     "service: it fails unless the shards' result is success"),
     ("images-pr pushes the portal", CI,
      "outputs: type=docker,dest=${{ runner.temp }}/cmapi-portal.tar\n          push: false",
      "outputs: type=docker,dest=${{ runner.temp }}/cmapi-portal.tar\n          push: true",
@@ -190,7 +229,7 @@ MUTANTS = [
 # issuerpolicy's Go (#895): each job's setup-go, told apart by the step after it.
 GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
 GO_STEP = "      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0\n        with:\n          go-version: 1.25.0\n"
-for jid, after in (("reference-code", "      - name: The Kyverno CLI"), ("service", "      # The tests run on what the image ships")):
+for jid, after in (("reference-code", "      - name: The Kyverno CLI"), ("service-shard", "      # The tests run on what the image ships")):
     tail = "          cache-dependency-path: |\n            cmapi/tests/core/yamlread/go.sum\n            cmapi/tests/core/issuerpolicy/go.sum\n" + after
     MUTANTS += [
         (f"{jid}: setup-go by a moving tag", CI, GO_STEP + tail, GO_STEP.replace("b7ad1dad31e06c5925ef5d2fc7ad053ef454303e", "v7") + tail,
