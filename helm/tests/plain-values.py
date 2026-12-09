@@ -72,6 +72,9 @@ def values(site: str) -> dict:
         out["routes"] = {"enabled": True, "apiTimeout": timeout}
     if [o for o in objs if o["kind"] in ("ServiceMonitor", "PrometheusRule")]:
         out["monitoring"] = {"enabled": True}
+    # The chart's default is perses (docs/01), so a site says which it takes: none where its plain YAML has no Perses object.
+    has_perses = any(o["kind"] in ("PersesDatasource", "PersesDashboard") for o in objs)
+    out["dashboards"] = {"provider": "perses" if has_perses else "none"}
     return out
 
 

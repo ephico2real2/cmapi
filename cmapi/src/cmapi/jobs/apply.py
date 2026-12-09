@@ -36,13 +36,14 @@ from cmapi.core.db.repo import JobRepo, RequestRepo, utcnow
 from cmapi.core.errors import Problem
 from cmapi.core.git.oplog import Op
 from cmapi.core.lifecycle import Event as E, State as S
+from cmapi.core.naming import is_smoke_name
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.ports import PrStatus
 from cmapi.core.render.manifests import folder
-from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, confirmed_by_read
-from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, adoption_stored, adoption_writes, apply_started,
-                                 end_adoption, end_merged_elsewhere, end_pr, mark_apply_started, merged_elsewhere, mode_of,
-                                 planned, pr_of, request_context, retargeted)
+from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, check_readable, confirmed_by_read
+from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, SmokeRefused, adoption_stored, adoption_writes,
+                                 apply_started, end_adoption, end_merged_elsewhere, end_pr, make_smoke_namespace,
+                                 mark_apply_started, merged_elsewhere, mode_of, planned, pr_of, request_context, retargeted)
 
 
 def apply(ctx: AppContext, s: Session, job: JobRow) -> None:
@@ -95,6 +96,9 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
                                                              "conflict_paths": list(check.conflicts)})
         return _stop(ctx, repo, jobs, row, job, why, started, E.BASE_CHANGED)
     try:
+        # Each stored file first, so that one the reader refuses (a plan stored before #1048) is a refusal that names it, before
+        # adoption_writes reads them.
+        check_readable(files, previous)
         client = _deliverer(ctx, row.cluster_id)
         d = ApplyDelivery(client)
         writes = files
@@ -115,7 +119,13 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
                              started)
         # A document outside the request's namespace (#756), or a write or a removal of a kind cmapi does not write (#924), is
         # refused before apply_started, so the PR ends with nothing applied.
-        check_plan(row.namespace, writes, files, previous)
+        # check_plan, then every request of the apply built, none sent (#1048's review): nothing in the plan can stop it midway.
+        delivery_writes = writes
+        if is_smoke_name(row.namespace):
+            check_plan(row.namespace, writes, files, previous)
+            # The Namespace is created once by POST; build only its children's PATCHes before that write.
+            delivery_writes = {p: t for p, t in writes.items() if not p.endswith("/namespace.yaml")}
+        prepared = d.prepare(row.namespace, delivery_writes, files, previous)
         if not started:
             # The PR, read once before the first write (#818): a PR a person moved onto another base would be merged there
             # after this apply, so it ends here with nothing applied. So does one merged into another base, which the checks
@@ -137,8 +147,9 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             started = True
         jobs.fence()
         with Op("apply", head_sha=head) as op:
-            n = d.apply_folder(writes, row.namespace)
-            pruned = d.prune_objects(row.namespace, files, previous)
+            if is_smoke_name(row.namespace):
+                make_smoke_namespace(ctx, repo, d.client, row, writes)   # its first write, create-only (#765)
+            n, pruned = d.deliver(prepared)
             cache = _reader_cache(ctx, row.cluster_id)
             ok, why = confirmed_by_read(_live(cache.client), row.namespace, files, previous, **_rules(ctx))
             op.set(objects=n, pruned=pruned, confirmed=ok, reason=why)
@@ -146,6 +157,8 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
             raise _NotYet(why)
     except (ApplyRefused, PruneRefused) as exc:          # nothing written (check_plan): waiting cannot fix it
         return _stop(ctx, repo, jobs, row, job, str(exc), started)
+    except SmokeRefused as exc:                          # nothing written over a namespace the smoke create did not make
+        return _stop(ctx, repo, jobs, row, job, str(exc), exc.made)
     except KubeError as exc:
         if exc.status == 409 and adoption_stored(row) is not None:   # a precondition of adoption_writes
             return _stop(ctx, repo, jobs, row, job, f"{ADOPTION_STALE}: {str(exc)[:160]}", started)

@@ -16,13 +16,12 @@ changed by the coordinator's ruling: written into the request's namespace, not r
 from __future__ import annotations
 
 import re
-from unittest.mock import Mock
 
 import pytest
 import yaml
 
-from cmapi.core.clients.kube import KubeClient
 from cmapi.core.sync import ApplyDelivery
+from conftest import deliverer_mock, sent_paths
 from test_flow import NS, OLA, auth, run_jobs
 from test_review_d_delivery import run_until_merged, status
 
@@ -106,7 +105,7 @@ def test_a_kept_object_with_an_empty_name_refuses_the_apply_before_the_first_wri
 
 
 def test_a_document_that_names_no_namespace_is_written_with_the_request_namespace():
-    client = Mock()
+    client = deliverer_mock()
     files = {"namespace.yaml": yaml.safe_dump({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "payments-dev"}}),
              "limits.yaml": yaml.safe_dump_all([limits("ours", "payments-dev"), limits("nowhere")])}
     assert ApplyDelivery(client).apply_folder(files, "payments-dev") == 3
@@ -119,7 +118,7 @@ def test_a_document_that_names_no_namespace_is_written_with_the_request_namespac
                                       {"name": "nowhere", "namespace": None}])
 def test_each_unset_namespace_is_written_in_the_request_namespace(metadata):
     """Unset as the API server reads it (checkName: len(objNamespace) > 0), and null; any other value is compared."""
-    client = Mock()
+    client = deliverer_mock()
     ApplyDelivery(client).apply_folder({"limits.yaml": yaml.safe_dump({**limits("x"), "metadata": metadata})}, "payments-dev")
     assert client.apply.call_args.args[0]["metadata"] == {"name": "nowhere", "namespace": "payments-dev"}
 
@@ -140,12 +139,12 @@ def test_each_unset_namespace_is_written_in_the_request_namespace(metadata):
     ({"apiVersion": "v1", "kind": "LimitRange", "metadata": {"generateName": "team-limits-"}}, "name None is not one URL"),
     ({"apiVersion": "v1", "kind": "LimitRange", "metadata": {"name": "", "generateName": "team-limits-"}},
      "name '' is not one URL path segment"),
-    *(({**limits("x"), "metadata": {"name": "theirs", "namespace": value}}, re.escape(f"names namespace {value}, not"))
-      for value in (False, 0, [], {})),
+    *(({**limits("x"), "metadata": {"name": "theirs", "namespace": value}}, re.escape(f"names namespace {shown}, not"))
+      for value, shown in ((False, False), (0, 0), ([], "a list"), ({}, "a dict"))),      # a block by its type (#1048)
     ({**limits("x"), "metadata": ["theirs"]}, "LimitRange metadata must be an object"),
 ])
 def test_an_unsafe_document_refuses_the_whole_apply_before_the_first_write(candidate, reason):
-    client = Mock()
+    client = deliverer_mock()
     files = {"namespace.yaml": yaml.safe_dump({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "payments-dev"}}),
              "limits.yaml": yaml.safe_dump_all([limits("ours", "payments-dev"), candidate])}
     with pytest.raises(ValueError, match=reason):
@@ -155,15 +154,13 @@ def test_an_unsafe_document_refuses_the_whole_apply_before_the_first_write(candi
 
 def test_a_removal_of_a_kind_with_no_api_path_is_refused_by_name():
     """A file the renderer drops can hold any kind; RESOURCES[kind] raised KeyError, a job failure retried to its limit."""
-    client = Mock()
+    client = deliverer_mock()
     previous = {"settings.yaml": yaml.safe_dump({"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "settings"}})}
     with pytest.raises(ValueError, match="nothing pruned: ConfigMap/settings: kind-not-written"):
         ApplyDelivery(client).prune_objects("payments-dev", {}, previous)
     client.delete.assert_not_called()
 
 
-def test_an_apply_sends_the_whole_name_as_one_path_segment():
-    client = Mock()
-    client._request.return_value.status_code = 200
-    KubeClient.apply(client, limits("review#1", "payments-dev"))
-    assert client._request.call_args.args == ("PATCH", "/api/v1/namespaces/payments-dev/limitranges/review%231")
+def test_an_apply_sends_the_whole_name_as_one_path_segment(monkeypatch):
+    assert sent_paths(monkeypatch, lambda client: client.apply(limits("review#1", "payments-dev"))) == [
+        "/api/v1/namespaces/payments-dev/limitranges/review%231"]

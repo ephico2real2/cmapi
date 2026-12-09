@@ -1,0 +1,37 @@
+# The datasource of cmapi's dashboards (56-perses-dashboards.yaml), for the Cluster Observability Operator's Perses (docs/01,
+# "Perses first, Grafana optional"). Perses looks for a dashboard's datasource in the dashboard's own namespace before any global
+# one, and each query of the eight leaves its datasource unnamed, so they all read this one: default true.
+#
+# The hub's Thanos Querier, on the port that serves platform and user workload metrics together. The operator writes the TLS
+# settings of `client` into a Perses secret named <name>-secret, which the proxy names (perses-operator v0.4.0, the version COO
+# 1.5.3 runs: config/samples/openshift/thanos-querier-datasource.yaml, "must be `${name}-secret`"). /ca/service-ca.crt is the
+# service CA that the operator mounts into its Perses pod. No token is stored: Perses v0.54.0's proxy sets Authorization only from
+# the datasource's secret (internal/api/impl/proxy/proxy.go, setupAuthentication), which holds only TLS settings here, and Go's
+# httputil.ReverseProxy that it forwards through removes only the hop-by-hop headers, not Authorization (reverseproxy.go,
+# hopHeaders). So the viewer's own token reaches the Thanos Querier, and a viewer sees data only where the Thanos Querier lets
+# them: get on prometheuses/api k8s in openshift-monitoring (Role cluster-monitoring-metrics-api; docs/13).
+apiVersion: perses.dev/v1alpha2
+kind: PersesDatasource
+metadata:
+  name: cmapi-thanos
+  namespace: cmapi
+  labels: {app.kubernetes.io/part-of: cmapi}
+spec:
+  client:
+    tls:
+      enable: true
+      caCert:
+        type: file
+        certPath: /ca/service-ca.crt
+  config:
+    display:
+      name: Hub Thanos Querier
+    default: true
+    plugin:
+      kind: PrometheusDatasource
+      spec:
+        proxy:
+          kind: HTTPProxy
+          spec:
+            url: https://thanos-querier.openshift-monitoring.svc.cluster.local:9091
+            secret: cmapi-thanos-secret

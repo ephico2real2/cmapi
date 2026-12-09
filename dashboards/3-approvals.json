@@ -1,0 +1,388 @@
+{
+  "uid": "cmapi-approvals",
+  "title": "cmapi: Approvals",
+  "description": "Pending approvals, auto-approvals and their guards, the kill switch, expiry actions. docs/01, dashboard 3.",
+  "tags": [
+    "cmapi"
+  ],
+  "editable": false,
+  "graphTooltip": 1,
+  "schemaVersion": 39,
+  "version": 1,
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "refresh": "30s",
+  "templating": {
+    "list": [
+      {
+        "name": "datasource",
+        "type": "datasource",
+        "label": "Data source",
+        "query": "prometheus",
+        "hide": 2,
+        "current": {},
+        "options": [],
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "panels": [
+    {
+      "type": "row",
+      "id": 1,
+      "title": "Waiting for people",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 2,
+      "title": "Oldest pending approval by environment",
+      "description": "Age of the oldest request in pending_approval, for each environment (cmapi_open_change_requests_oldest_age_seconds).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (environment) (cmapi_open_change_requests_oldest_age_seconds{namespace=\"cmapi\", status=\"pending_approval\"})",
+          "legendFormat": "{{environment}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 3,
+      "title": "Approval wait p90 by rule",
+      "description": "Created to approved by people, 90th percentile over the last day, by approval rule (cmapi_approval_wait_seconds). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "histogram_quantile(0.9, sum by (le, rule) (increase(cmapi_approval_wait_seconds_bucket{namespace=\"cmapi\"}[1d])))",
+          "legendFormat": "{{rule}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 4,
+      "title": "Auto-approval",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 9
+      }
+    },
+    {
+      "type": "stat",
+      "id": 5,
+      "title": "Kill switch",
+      "description": "1 while auto-approval is paused. CmapiAutoApprovalPaused fires after 24 h (cmapi_auto_approval_paused). One process's view, not the stored switch (#1075): each cmapi pod reports the switch as it last read it, and this shows the highest, so it can lag a pause or a resume. GET /api/v1/admin/auto-approval reads the stored switch.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 0,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max(cmapi_auto_approval_paused{namespace=\"cmapi\"})",
+          "legendFormat": "paused"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "type": "table",
+      "id": 6,
+      "title": "Policy mode by environment",
+      "description": "The policy mode of each environment this instance serves (cmapi_policy_mode).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 6,
+        "x": 6,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "max by (environment, mode) (cmapi_policy_mode{namespace=\"cmapi\"}) == 1",
+          "format": "table",
+          "instant": true
+        }
+      ]
+    },
+    {
+      "type": "timeseries",
+      "id": 7,
+      "title": "Auto-approvals by policy",
+      "description": "Requests that a policy approved, in each hour, by policy and environment (cmapi_auto_approvals_total).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 6,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (policy, environment) (increase(cmapi_auto_approvals_total{namespace=\"cmapi\"}[1h]))",
+          "legendFormat": "{{policy}} {{environment}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 8,
+      "title": "Fallbacks by guard",
+      "description": "Requests that matched a policy and went to people because a guard stopped it, in each hour (cmapi_auto_approval_fallbacks_total).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (guard) (increase(cmapi_auto_approval_fallbacks_total{namespace=\"cmapi\"}[1h]))",
+          "legendFormat": "{{guard}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "timeseries",
+      "id": 9,
+      "title": "Namespace expiry actions",
+      "description": "What expire_check did each day, by action and environment: notice, grace, delete_opened, delete_held (cmapi_expiry_actions_total). Each point covers the day before it; user workload monitoring keeps 24 hours by default, so the older points of the range cover less (#1076).",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 16
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "refId": "A",
+          "expr": "sum by (action, environment) (increase(cmapi_expiry_actions_total{namespace=\"cmapi\"}[1d]))",
+          "legendFormat": "{{action}} {{environment}}"
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "calcs": []
+        }
+      }
+    },
+    {
+      "type": "row",
+      "id": 10,
+      "title": "Not built yet",
+      "collapsed": false,
+      "panels": [],
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 24
+      }
+    },
+    {
+      "type": "text",
+      "id": 11,
+      "title": "Not built yet",
+      "description": "The designed panels of this dashboard that wait for a metric (#1061).",
+      "gridPos": {
+        "h": 6,
+        "w": 24,
+        "x": 0,
+        "y": 25
+      },
+      "options": {
+        "mode": "markdown",
+        "content": "These figures of docs/01 have no metric today (#1061); nothing here is drawn as zero.\n\n- Pending approvals by rule and channel: no metric has the rule or the channel of a waiting request.\n- Approval window: `cmapi_approval_timeout_seconds`.\n- Namespaces by expiry state: no metric counts namespaces by state; the panel above counts expire_check's actions.\n- Policy failures by policy: no metric names the policy; Change flow counts refusals by problem code."
+      }
+    }
+  ]
+}

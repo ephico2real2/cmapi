@@ -23,3 +23,10 @@ monitoring:
   enabled: false
   # The namespace whose pods scrape port 9090: the NetworkPolicy admits it.
   namespace: openshift-user-workload-monitoring
+
+dashboards:
+  # The eight dashboards of docs/01: perses, the default (PersesDatasource cmapi-thanos and eight PersesDashboards, for the
+  # OpenShift console through the Cluster Observability Operator 1.5 or later), or none. perses needs the perses.dev CRDs, so a
+  # site without them sets none, as helm/values/kind.yaml does. grafana and both (GrafanaDashboard resources) are designed and
+  # not built (#1063).
+  provider: perses
