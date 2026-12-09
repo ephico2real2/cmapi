@@ -39,7 +39,7 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import MERGE_CONFLICTS
 from cmapi.core.ports import PrStatus
 from cmapi.core.render.manifests import folder
-from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, confirmed_by_read
+from cmapi.core.sync import ApplyDelivery, ApplyRefused, PruneRefused, check_plan, check_readable, confirmed_by_read
 from cmapi.jobs.delivery import (ADOPTION_STALE, APPLY_STARTED, PR_RETARGETED, adoption_stored, adoption_writes, apply_started,
                                  end_adoption, end_merged_elsewhere, end_pr, mark_apply_started, merged_elsewhere, mode_of,
                                  planned, pr_of, request_context, retargeted)
@@ -95,6 +95,9 @@ def _apply(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow) 
                                                              "conflict_paths": list(check.conflicts)})
         return _stop(ctx, repo, jobs, row, job, why, started, E.BASE_CHANGED)
     try:
+        # Each stored file first, so that one the reader refuses (a plan stored before #1048) is a refusal that names it, before
+        # adoption_writes reads them.
+        check_readable(files, previous)
         client = _deliverer(ctx, row.cluster_id)
         d = ApplyDelivery(client)
         writes = files

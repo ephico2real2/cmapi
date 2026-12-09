@@ -20,8 +20,8 @@ from cmapi.core.lifecycle import Event as E, State as S
 from cmapi.core.observability import LEAD_TIME, log
 from cmapi.core.render.manifests import folder
 from cmapi.core.sync import (KIND_NOT_WRITTEN, ApplyDelivery, ApplyRefused, ArgoCdSignal, PlanRead, PruneRefused, Unreadable,
-                             application_name, check_plan, confirmed_by_read, deliverer_signal, not_synced, read_plan,
-                             set_aside_names, unwritten_set_aside, written_documents_match)
+                             application_name, check_plan, check_readable, confirmed_by_read, deliverer_signal, not_synced,
+                             read_plan, set_aside_names, unwritten_set_aside, written_documents_match)
 from cmapi.jobs.delivery import ADOPTION_STALE, adoption_stored, adoption_writes
 
 
@@ -254,6 +254,8 @@ def watch_sync(ctx: AppContext, s: Session, job: JobRow) -> None:
         return
     try:
         if mode == "apply":
+            # Each stored file first, so that one the reader refuses (a plan stored before #1048) is a refusal that names it.
+            check_readable(files, previous)
             scope = _apply_scope(ctx, row, files, previous, _retry_asked(repo, row))
             if scope is None:
                 return _refuse(repo, jobs, row, job, "Git main's folder differs from the approved plan; nothing applied")

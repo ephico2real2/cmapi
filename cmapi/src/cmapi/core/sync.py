@@ -241,17 +241,34 @@ def scoped_removals(namespace: str, files: Mapping[str, str | None],
     return removed, (_other_group(other) if other is not None else None)
 
 
+def check_readable(*folders: Mapping[str, str | None]) -> None:
+    """ApplyRefused naming the first file of these folders that the reader refuses, and where (kube_yaml.problem_at). A plan
+    stored before the reader refused a value (#1048) can hold one, in its files or in its previous folder. Apply mode's jobs
+    ask this before any other read of the plan (a :retry's scope, adoption_writes, check_plan), so that such a file ends the
+    attempt as a refusal that names it, not as a job error (#1048's review)."""
+    for files in folders:
+        for path in sorted(files):
+            try:
+                kube_yaml.load_stream(files[path])
+            except yaml.YAMLError as exc:
+                raise ApplyRefused(f"nothing applied: {path}: {kube_yaml.problem_at(exc)}") from exc
+
+
 def check_plan(namespace: str, writes: Mapping[str, str], files: Mapping[str, str | None],
                previous: Mapping[str, str | None]) -> None:
-    """Every write, with the body it sends (scoped_documents), and every removal of a plan, checked before the first write:
-    ApplyRefused, so that a plan that apply mode cannot finish is not applied in part (#924, #1048). `writes` is what
-    apply_folder writes, `files` and `previous` what prune_objects compares; each still checks its own on its own."""
+    """Every file, every write with the body it sends (scoped_documents) and every removal of a plan, checked before the first
+    write: ApplyRefused, so that no plan that apply mode refuses is applied in part (#924, #1048). `writes` is what
+    apply_folder writes, `files` and `previous` what prune_objects compares; each still checks its own on its own.
+
+    What no check here can know is the API server's answer to each write. Kubernetes writes one object per request: "These
+    verbs with single resource support have no support for submitting multiple resources together in an ordered or unordered
+    list or transaction" (Kubernetes, "Kubernetes API Concepts", Single resource API,
+    https://kubernetes.io/docs/reference/using-api/api-concepts/, fetched 2026-12-08). So a write the server refuses, or a
+    connection lost, after the first write leaves the objects written before it; the jobs then end the request in its
+    documented failure state (docs/02, #1048)."""
+    check_readable(writes, files, previous)
     scoped_documents(writes, namespace)
-    try:
-        _, why = scoped_removals(namespace, files, previous)
-    except yaml.YAMLError as exc:
-        # A plan stored before the reader refused a value that JSON cannot carry (#1048) may hold one in its previous folder.
-        raise ApplyRefused(f"nothing applied or pruned: {kube_yaml.problem_at(exc)}") from exc
+    _, why = scoped_removals(namespace, files, previous)
     if why:
         raise ApplyRefused(f"nothing applied or pruned: {why}")
 
@@ -342,8 +359,10 @@ def scoped_documents(files: Mapping[str, str], namespace: str) -> list[dict[str,
     written with metadata.namespace set, so the URL and the body name the same namespace.
 
     Every body is built here, before the first write, and apply_folder hands the client these: KubeClient.apply's json.dumps
-    raised at a document holding a date after the documents before it were written (#1048). The reader refuses such a value
-    (kube_yaml), so a plan has none since; a file of a plan stored before that is refused here, by its path, as a whole."""
+    raised at a document holding a date after the documents before it were written (#1048). Each is the JSON that the body
+    reads back as, so its only types are JSON's own, and the client builds the same bytes from it again, which cannot fail.
+    The reader refuses a value JSON cannot carry (kube_yaml), so a plan has none since; a file of a plan stored before that is
+    refused here, by its path, as a whole."""
     docs: list[dict[str, Any]] = []
     for path, text in sorted(files.items(), key=lambda kv: not kv[0].endswith("namespace.yaml")):
         try:
@@ -381,7 +400,9 @@ class ApplyDelivery:
 
     def apply_folder(self, files: Mapping[str, str], namespace: str) -> int:
         """Apply each document of the folder in the request's namespace (scoped_documents): one that is not, or whose body
-        cannot be built, refuses the whole apply before the first write (ApplyRefused, #756, #1048)."""
+        cannot be built, refuses the whole apply before the first write (ApplyRefused, #756, #1048). One request per object:
+        a write that the API server refuses (KubeError), or a connection lost (ClusterUnreachable), stops the loop with the
+        objects before it written (check_plan)."""
         docs = scoped_documents(files, namespace)
         for d in docs:
             self.client.apply(d)

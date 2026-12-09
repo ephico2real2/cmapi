@@ -13,6 +13,7 @@ reached keeps its rows, marked stale with the time of the last good read.
 from __future__ import annotations
 
 import json
+import re
 import ssl
 import threading
 import time
@@ -88,14 +89,35 @@ def _collection(entry: tuple[str, bool], namespace: str | None) -> str:
     return path
 
 
-def apply_body(doc: Mapping[str, Any]) -> str:
+# Each character of a body's JSON that apply_body writes as a \u escape: every one outside printable ASCII, as json.dumps
+# writes it by default (ensure_ascii), but for a character past U+FFFF, which is sent as its UTF-8.
+_ESCAPED = re.compile("[^\x20-\x7e\U00010000-\U0010ffff]")
+
+
+def _escape(m: re.Match[str]) -> str:
+    code = ord(m[0])
+    if 0xD800 <= code <= 0xDFFF:
+        raise ValueError("a lone UTF-16 surrogate, which no UTF-8 text holds")
+    return f"\\u{code:04x}"
+
+
+def apply_body(doc: Mapping[str, Any]) -> bytes:
     """The body of a server-side apply: the document as JSON, which "All JSON messages are valid YAML" makes an
-    application/apply-patch+yaml body (Kubernetes, "Server-Side Apply"). TypeError or ValueError for a value that JSON cannot
-    carry, before anything is sent: core/sync.py builds every document's body with this before an apply's first write
-    (#1048). allow_nan=False, as RFC 8259 permits no NaN or Infinity: json.dumps would otherwise write the token NaN, and the
-    API server reads such a body with apimachinery's util/yaml.Unmarshal (apiserver, endpoints/handlers/patch.go), that is
-    sigs.k8s.io/yaml, which takes NaN as the string "NaN" (measured, sigs.k8s.io/yaml v1.6.0)."""
-    return json.dumps(doc, allow_nan=False)
+    application/apply-patch+yaml body (Kubernetes, "Server-Side Apply"), in UTF-8. TypeError or ValueError for a value that
+    JSON cannot carry, before anything is sent: core/sync.py builds every document's body with this before an apply's first
+    write (#1048).
+
+    The API server reads the body as YAML: apimachinery's util/yaml.Unmarshal (apiserver, endpoints/handlers/patch.go), that
+    is sigs.k8s.io/yaml over go-yaml v2. So the JSON is written as that reader takes it back. allow_nan=False, as RFC 8259
+    permits no NaN or Infinity: json.dumps would otherwise write the token NaN, which sigs.k8s.io/yaml takes as the string
+    "NaN" (measured, v1.6.0). A character past U+FFFF is written as itself: JSON escapes it by "encoding the UTF-16
+    surrogate pair" (RFC 8259, section 7), and go-yaml's scanner refuses each surrogate escape ("found invalid Unicode
+    character escape code", scannerc.go), so an annotation holding an emoji made the server answer 400 after the documents
+    before it were written (#1048's review). Every other character keeps json.dumps's escape, so a body of such characters
+    alone is the bytes it was: a literal U+0085, U+2028 or U+2029 is a line break to YAML 1.1, which would fold it, and
+    go-yaml's reader refuses U+007F to U+009F but U+0085 ("control characters are not allowed", readerc.go). A lone
+    surrogate is refused."""
+    return _ESCAPED.sub(_escape, json.dumps(doc, ensure_ascii=False, allow_nan=False)).encode()
 
 
 _JSON_TYPES = {list: "array", str: "string", int: "number", float: "number", bool: "boolean", type(None): "null"}

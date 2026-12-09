@@ -1,4 +1,4 @@
-# #1048: an apply writes all of the plan or none; a date is sent as its text
+# #1048: an apply builds every body before its first write; a date is sent as its text
 
 Parent: #949 (PR #1040). Found by reviewer 2 of #1040; predates #949.
 
@@ -74,6 +74,13 @@ Measured with kubectl 1.37.1, `kubectl create --dry-run=client -o json` (the run
 4. **Every body is built before the first write** (`scoped_documents`: `json.loads(apply_body(doc))` for each document;
    `apply_body` is what `KubeClient.apply` sends, with `allow_nan=False`). `apply_folder` hands the client those bodies. A
    file of a plan stored before this change that the reader now refuses is refused by its path, before the first write.
+   So no value of the plan can stop an apply after its first write. That is the whole guarantee: the API server's answer to
+   each write is known only when it is made, and Kubernetes has no transaction across objects ("These verbs with single
+   resource support have no support for submitting multiple resources together in an ordered or unordered list or
+   transaction", [Kubernetes API Concepts, Single resource
+   API](https://kubernetes.io/docs/reference/using-api/api-concepts/#single-resource-api), fetched 2026-12-08). A write it
+   refuses, or a connection lost, after the first write leaves the writes before it, and the request ends as an apply that
+   did not finish (docs/02).
 
 A date that does not exist (`2026-02-30`) is still refused as #680 decided: the timestamp is built by PyYAML first.
 
@@ -98,7 +105,7 @@ string (#355); a person's text in a kept file is read differently.
 - `tests/core/test_kube_yaml_values_1048.py`: each timestamp form's JSON equals sigs.k8s.io/yaml's (the real Go reader of
   `kube_readers.py`); each value of decision 2 refused at its line and column; every YAML 1.1 implicit form of #355, as a
   value and as a key, is refused or has a JSON body; `read_plan` confirms a date's text; `2026-02-30` still refused.
-- `tests/service/test_apply_all_or_nothing_1048.py`: the half-write through the real `KubeClient` (an `httpx` mock
+- `tests/service/test_apply_bodies_first_1048.py` (named `test_apply_all_or_nothing_1048.py` before the review): the half-write through the real `KubeClient` (an `httpx` mock
   transport); each timestamp sent as kubectl sends it; each value of decision 2 refused by `check_plan` and by
   `apply_folder` with the same words, nothing sent; a body that cannot be built refused before the first write whatever
   the reader gives; the dry run and the apply agree on one folder for every case; both apply paths end to end, synced; a
@@ -106,3 +113,51 @@ string (#355); a person's text in a kept file is read differently.
 
 Before (an export of 854132b8 with these two files, `workbench/cmapi/notes-1048/before-final.txt`): core 30 failed, 98 passed; service 29
 failed of 29.
+
+The review added, in the same two files: each key against sigs.k8s.io/yaml and through `read_plan`; each explicit tag,
+refused or read as go-yaml does; recursive values, merge sources and aliasing against go-yaml; malformed scalars and escapes;
+the place without the file's text, in the refusal, `str()` and the traceback; the bodies read by the API server's own reader
+(the `cluster` fixture runs the Go reader on each body); the bytes of every body without a character past U+FFFF unchanged;
+a write the server refuses midway, at the client and through both apply paths; and a stored plan the reader now refuses,
+through the worker. Before and after: see "Review results" below.
+
+## The review of PR #1054
+
+Reviewer 1 (Codex gpt-6.2-astra, xhigh) reported seven findings with their fixes described and regression assertions, and no
+code; reviewer 2 (a separate Opus 5.5, xhigh) reproduced each on c410d798, wrote the fixes and the tests, and found one more.
+Each source below was read on 2026-12-08: go-yaml v2.4.2 (and v2.4.3, v2.4.4, which the API server and apimachinery pin, with
+the same checks), sigs.k8s.io/yaml v1.6.0, apiserver v0.35.1 and apimachinery v0.37.0 from the Go module cache, Go 1.27.4's
+`encoding/json` and `time`, RFC 8259 and the Kubernetes API Concepts page. Every reader result was measured with the Go
+reader of `tests/core/kube_readers.py`; the probes and their output are in `workbench/cmapi/r2-1054/`.
+
+| # | Finding | On c410d798 (measured) | Decision |
+|---|---|---|---|
+| 1 | A character past U+FFFF half-writes an apply | `apply_body` wrote the emoji as `"\ud83d\udc08"` (Python's `ensure_ascii`, RFC 8259 section 7: "encoding the UTF-16 surrogate pair"); the API server reads an apply body with go-yaml v2 (apiserver `patch.go`: `newApplyPatcher(p, scope.FieldManager, yaml.Unmarshal, ...)`), whose scanner refuses each surrogate escape: "if (value >= 0xD800 && value <= 0xDFFF) \|\| value > 0x10FFFF" ... "found invalid Unicode character escape code" (`scannerc.go`). The Namespace was written, the ServiceAccount answered 400. The reader also took `"\ud800"`, and `"\U00110000"` raised ValueError | The body writes such a character as its UTF-8 and every other one with `json.dumps`'s escape, so every other body keeps its bytes (a test holds them equal); U+0085, U+2028, U+2029 stay escaped (YAML line breaks) and U+007F to U+009F too (go-yaml's reader: "control characters are not allowed"). Go's encoder sends UTF-8 too ("String values encode as JSON strings coerced to valid UTF-8", `encoding/json`). The reader refuses an escape that names no character, as go-yaml does; `apply_body` refuses a lone surrogate |
+| 2 | "All or nothing" claimed more than Kubernetes offers | The record's title, docs/02 and the glossary said an apply writes every document or none | Kubernetes has no transaction across objects: "These verbs with single resource support have no support for submitting multiple resources together in an ordered or unordered list or transaction" ([API Concepts, Single resource API](https://kubernetes.io/docs/reference/using-api/api-concepts/#single-resource-api)). Every claim now says what holds: no value of the plan can stop an apply after its first write; a write the server refuses, or a connection lost, after the first leaves the writes before it, and the request ends as an apply that did not finish (PR path `sync_failed` with "the cluster may hold part of", merged path a wait to `syncTimeout`). Two tests pin it. The test file is renamed `test_apply_bodies_first_1048.py` |
+| 3 | Keys lost data and prevented confirmation | `{true: first, 1: second}` was `{True: 'second'}` (Python's `True == 1`); go-yaml keeps both and sigs.k8s.io/yaml names them `"true"` and `"1"` (`strconv.Itoa`, a bool `"true"`). `read_plan` sorted and matched typed keys; a dropped numeric key was never seen live. `9223372036854775808` (a uint64 to go-yaml: "unsupported map key of type") was taken | Each key is named as sigs.k8s.io/yaml names it before it is inserted. A key of another type with an earlier key's name (`{true: a, 'true': b}`) is refused: which one sigs.k8s.io/yaml keeps depends on Go's map order (measured: the second in 28 of 30 runs). The same key twice is the last, as in both; an integer key past 64 bits is refused |
+| 4 | Explicit tags passed cmapi and failed Kubernetes tooling | `!!timestamp 2001-12-14 21:59:43.10 -5`, `!!timestamp 2001-12-15T02:59:43.1`, `!!int 1:30`, `!!null not-null` were read; go-yaml: "cannot decode %s `%s` as a %s" (`resolve.go`), and its layouts leave out "2001-12-14 21:59:43.10 -5" (`allowedTimestampFormats`) | An explicit `!!bool`, `!!int`, `!!float`, `!!null` or `!!timestamp` must be one go-yaml reads with that tag (`foreign_tag`, the writer's model of its resolver; a timestamp's offset at most 60 minutes, Go's `time` "if mm > 60"), else it is refused at its place. PyYAML must still build it, so a few that go-yaml takes are refused (`!!timestamp 2026-1-2T1:2:3Z`, `!!bool y`) |
+| 5 | Recursive data and tagged merge sources passed the gate | `v: &a [*a]` was a list that holds itself (json.dumps: "Circular reference detected"; go-yaml: "anchor 'a' value contains itself"); `<<: !!set {...}` was merged as a mapping, its tag unread | An alias inside its own anchor's node is refused while composing; a merge source tagged other than `!!map` (or a `!!seq` of them) is built, so its constructor refuses it in its own words |
+| 6 | Malformed scalars escaped the refusal type | `!!int ''` and `!!float _` raised IndexError, `"\U00110000"` ValueError | IndexError and ArithmeticError join the constructor's refusals; the scanner's ValueError is "found invalid Unicode character escape code" at the scalar |
+| 7 | The file's text reached refusals and job errors | `token: *EXAMPLE_MARKER` gave "found undefined alias 'EXAMPLE_MARKER'" in the 409; a stored plan's previous file that the reader now refuses raised past the refusals of a `:retry` (`_apply_scope`) and of an adoption (`adoption_writes`), and the worker logged and stored `str()` of it: the file's line | The reader raises `Refused`: the problem without the file's words (a Python repr of a name or a character is dropped; token names stay), a mark with no buffer, `str()` that names only the place, raised `from None`. Apply mode's jobs read every stored file first (`check_readable`), so such a file is a refusal that names it |
+| — | Missed by reviewer 1: aliases that expand past what go-yaml reads | A 429-byte file of six levels of ten aliases: read in 0.004 s, a 58 MB body in 2.1 s, ten times more for each level; go-yaml refuses it ("document contains excessive aliasing", `decode.go`). The bodies are built before the first write, so a few hundred bytes more exhaust the worker | go-yaml's rule is ported (`_excessive_aliasing`: its counts, its `allowedAliasRatio`), and agrees with go-yaml on 190 trees of lists, mappings and merges |
+
+Not changed here: an explicit `!!int` past 64 bits is still read (go-yaml takes a float64 and refuses the tag); in gitops and
+argocd modes a stored plan that the reader now refuses ends the watch as a job error, which now names only the place.
+
+## Review results
+
+Measured on this machine (macOS, Python 3.12.16, PyYAML 6.0.2, Go 1.27.4, PostgreSQL 16 at 127.0.0.1:55432); the outputs are
+in `workbench/cmapi/r2-1054/`.
+
+| Run | On c410d798 (an export, with the review's two test files) | With the review's fixes |
+|---|---|---|
+| `tests/core/test_kube_yaml_values_1048.py` | 49 failed, 149 passed | 198 passed |
+| `tests/service/test_apply_bodies_first_1048.py` | 25 failed, 38 passed | 63 passed |
+| 41 service files: this PR's, `test_apply_retry_949.py`, the delivery files of #1040's review, `test_yaml_quoting_355_api.py` | | 636 passed |
+| `tests/core` | | 1,402 passed, 1 failed, 117 skipped: an alias case written without measuring, replaced by two measured with go-yaml; then the file again, 198 passed |
+| The reference-code job's command, `cd examples && PYTHONPATH=src python -m pytest tests -q`, in a venv of `examples/local/requirements.txt` (no structlog) | | 1,404 passed, 117 skipped |
+| Portal `tests/api/actions.test.mjs`; `scripts/doc-citations.py --check` | | 8 checks passed; 0 problems |
+
+The lock pins cryptography 50.0.2, which has no wheel for macOS x86_64, so that venv has the lock's other 34 packages by hash
+and cryptography 48.0.1; CI installs the lock on Linux. The new core tests import only `kube_yaml`, `plan_read`,
+`kube_readers` and the #355 test module, which that job already collects, and run the Go reader that it builds.
