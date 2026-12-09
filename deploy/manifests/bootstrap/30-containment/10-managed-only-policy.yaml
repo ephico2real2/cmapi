@@ -1,0 +1,106 @@
+# The containment of Argo CD's application controller (#65): the same admission policy as the worker's in apply mode
+# (environments/crc/deliverer/, the chart's reviewed one: deploy/helm/cmapi/templates/rbac.yaml with delivery.mode=argocd), keyed to
+# the controller's full identity. cmapi/tests/service/test_argocd_bootstrap_64.py holds it equal to the chart's render.
+#
+# RBAC cannot scope create to names that do not exist yet, so the narrowed ClusterRole (20-controller-rbac.yaml) still lets the
+# controller create any namespace and write the five kinds in any namespace. This policy is what keeps it to the namespaces
+# labelled cmapi.net/managed=true (read from oldObject on an update, so another project's namespace cannot be labelled first), never
+# a reserved name, no kubernetes.io, k8s.io or openshift.io key it adds or changes, and only the RoleBindings cmapi renders. An
+# AppProject is enforced by Argo CD's own code; this is enforced by the API server, so it holds whatever the controller is told.
+#
+# Its own name, not cmapi-deliverer-managed-only: on CRC the worker's policy of that name contains apply delivery until #84
+# removes it, and one apply of this file under that name would replace the worker's identity with the controller's, leaving the
+# worker uncontained. failurePolicy Fail: an error in the policy refuses the write, it never lets it through.
+# Applied before 20-controller-rbac.yaml (deploy/argocd-bootstrap.py keeps the order): the policy is in force before the
+# controller holds the write.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: cmapi-argocd-managed-only
+  labels: {app.kubernetes.io/part-of: cmapi}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [namespaces, resourcequotas, limitranges, serviceaccounts]
+      - apiGroups: [rbac.authorization.k8s.io]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: [rolebindings]
+  matchConditions:
+    - name: only-the-deliverer
+      expression: request.userInfo.username == "system:serviceaccount:cmapi-argocd:argocd-application-controller"
+  variables:
+    - name: isNamespace
+      expression: request.kind.kind == "Namespace"
+    - name: labels
+      expression: >-
+        variables.isNamespace
+        ? (request.operation == "CREATE" ? object.metadata.labels : (has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}))
+        : (has(namespaceObject.metadata.labels) ? namespaceObject.metadata.labels : {})
+    # What the request leaves on a Namespace, and what was there. OpenShift's controllers write reserved keys on
+    # every namespace (pod-security sync, sa.scc ranges), so only a key this request adds or changes is refused.
+    - name: newLabels
+      expression: 'variables.isNamespace && request.operation != "DELETE" && has(object.metadata.labels) ? object.metadata.labels : {}'
+    - name: oldLabels
+      expression: 'variables.isNamespace && request.operation == "UPDATE" && has(oldObject.metadata.labels) ? oldObject.metadata.labels : {}'
+    - name: newAnnotations
+      expression: 'variables.isNamespace && request.operation != "DELETE" && has(object.metadata.annotations) ? object.metadata.annotations : {}'
+    - name: oldAnnotations
+      expression: 'variables.isNamespace && request.operation == "UPDATE" && has(oldObject.metadata.annotations) ? oldObject.metadata.annotations : {}'
+    - name: reservedKey
+      expression: '"^([a-z0-9.-]+[.])?(kubernetes[.]io|k8s[.]io|openshift[.]io)/"'
+    # A ServiceAccount grant (story #23, #898; core/access.py writes them): every subject a ServiceAccount of the binding's own
+    # namespace (a subject with no namespace is one of the binding's, as the authorizer reads it), and the role a Role of that
+    # namespace, or a ClusterRole that access.yaml allowlists or the ClusterRole of an allowlisted SCC. So no user, no group and
+    # no other namespace's ServiceAccount, and no other ClusterRole, cluster-admin included.
+    - name: grantableClusterRoles
+      expression: '["admin","edit","view","system:openshift:scc:anyuid","system:openshift:scc:nonroot-v2"]'
+    - name: serviceAccountGrant
+      expression: >-
+        has(object.subjects) && size(object.subjects) > 0
+        && object.subjects.all(s, s.kind == "ServiceAccount" && (!has(s.namespace) || s.namespace == namespaceObject.metadata.name))
+        && (object.roleRef.kind == "Role"
+            || (object.roleRef.kind == "ClusterRole" && object.roleRef.name in variables.grantableClusterRoles))
+  validations:
+    # Can it label another project's namespace first? No: on UPDATE the label is read from oldObject.
+    - expression: '"cmapi.net/managed" in variables.labels && variables.labels["cmapi.net/managed"] == "true"'
+      message: cmapi-deliverer may only touch namespaces labelled cmapi.net/managed=true
+    - expression: >-
+        !(variables.isNamespace && request.operation == "CREATE")
+        || !object.metadata.name.matches("^(default|openshift|openshift-.*|kube-.*|cmapi|cmapi-system|cmapi-imports|ocp-.*|kubernetes-.*)$")
+      message: cmapi-deliverer may not create a namespace under a reserved name
+    - expression: >-
+        variables.newLabels.all(k, k == "kubernetes.io/metadata.name" || !k.matches(variables.reservedKey)
+        || (k in variables.oldLabels && variables.oldLabels[k] == variables.newLabels[k]))
+      message: cmapi-deliverer may not set a kubernetes.io, k8s.io or openshift.io label
+    - expression: >-
+        variables.newAnnotations.all(k, !k.matches(variables.reservedKey)
+        || (k in variables.oldAnnotations && variables.oldAnnotations[k] == variables.newAnnotations[k]))
+      message: cmapi-deliverer may not set a kubernetes.io, k8s.io or openshift.io annotation
+    # The bindings cmapi writes: the token issuer's (TOKEN_ISSUER in core/render/manifests.py), the issuer to itself alone (#24),
+    # and the reserved, empty cmapi-token-issuer to the reader, still admitted for a request planned before #24; and a
+    # ServiceAccount grant (#898).
+    - expression: >-
+        request.kind.kind != "RoleBinding" || request.operation == "DELETE"
+        || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-issuer"
+            && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-issuer" && s.namespace == "cmapi-system"))
+        || (object.roleRef.kind == "ClusterRole" && object.roleRef.name == "cmapi-token-issuer"
+            && object.subjects.all(s, s.kind == "ServiceAccount" && s.name == "cmapi-reader" && s.namespace == "cmapi-system"))
+        || variables.serviceAccountGrant
+      message: >-
+        cmapi-deliverer may only bind cmapi-issuer to cmapi-system/cmapi-issuer, the reserved cmapi-token-issuer to
+        cmapi-system/cmapi-reader, or grant ServiceAccounts of the binding's own namespace a Role of it or an allowlisted
+        ClusterRole (access.yaml)
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: cmapi-argocd-managed-only
+  labels: {app.kubernetes.io/part-of: cmapi}
+spec:
+  policyName: cmapi-argocd-managed-only
+  validationActions: [Deny]

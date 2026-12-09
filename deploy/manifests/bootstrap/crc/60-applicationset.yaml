@@ -1,0 +1,58 @@
+# One Application per namespace folder of CRC (#64; the deployment design, D1, decided over docs/01's single root Application):
+# a removed folder deletes only its own Application, one pending delete never holds a neighbour's delivery, and one approval
+# releases one namespace. Each Application is cluster-configs-crc-<namespace>, the name cmapi's worker reads with
+# delivery.argocd.rootApplication "cluster-configs-{clusterId}-{namespace}" (core/sync.py, application_name).
+#
+# What holds a delete, and where it is enforced:
+# - Delete=confirm for every object of the Application, set here and not in Git, so no commit to the configuration repository can
+#   take it away: "It is also possible to set this option as a default option on the application level" (Argo CD v3.5.9,
+#   user-guide/sync-options.md). A removed folder deletes the Application; its resources finalizer then deletes nothing until an
+#   operator sets argocd.argoproj.io/deletion-approved on it, later than the deletion (controller/appcontroller.go,
+#   finalizeApplicationDeletion: "Resource %v requires manual confirmation to delete").
+# - Prune=confirm on the Namespace, from cmapi's renderer (render/manifests.py, SYNC_OPTIONS): a commit that removes namespace.yaml
+#   alone leaves the Namespace until the same confirmation. Not at the application level: a ServiceAccount or RoleBinding a change
+#   revokes is pruned at once, as the design measured and kept (D1).
+# - No finalizer on this ApplicationSet. The design (D1) proposed resources-finalizer.argocd.argoproj.io to keep the Applications
+#   when the ApplicationSet is deleted by mistake; under the default applicationsSync policy the controller removes that finalizer at
+#   once and garbage collection deletes every child (applicationset_controller.go, Reconcile: the owner references are removed
+#   only when the policy forbids deletes). Measured on kind (#64): deleted with the finalizer, the ApplicationSet was gone in under a
+#   second and its Application deleting 30 s later. What keeps the namespaces then is Delete=confirm (docs/23, the recovery).
+# ServerSideApply for every object, as cmapi's apply mode writes: a client-side apply would add kubectl.kubernetes.io/
+# last-applied-configuration to the Namespace, a kubernetes.io annotation the containment policy refuses.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: cluster-configs-crc
+  namespace: cmapi-argocd
+  labels: {app.kubernetes.io/part-of: cmapi, cmapi.net/cluster-id: CRC}
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - git:
+        repoURL: git@github.com:ephico2real2/cmapi-cluster-configs.git
+        revision: main
+        directories:
+          - path: clusters/CRC/namespaces/*
+  template:
+    metadata:
+      name: "cluster-configs-crc-{{.path.basename}}"
+      labels: {app.kubernetes.io/part-of: cmapi, cmapi.net/cluster-id: CRC}
+    spec:
+      project: cmapi-namespaces
+      source:
+        repoURL: git@github.com:ephico2real2/cmapi-cluster-configs.git
+        targetRevision: main
+        path: "{{.path.path}}"
+        directory:
+          include: "*.yaml"
+      # No destination namespace: every file names its own (the renderer writes metadata.namespace on each namespaced object).
+      destination:
+        server: https://kubernetes.default.svc
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - Delete=confirm
+          - ServerSideApply=true

@@ -1,0 +1,53 @@
+# What cmapi's Argo CD may deliver on CRC (#64): the namespaces' folders of one repository, onto this cluster only, and only the kinds
+# cmapi renders into a folder (core/render/manifests.py, WRITTEN_KINDS). An AppProject is enforced by Argo CD's own code, so it is
+# the second guard, not the containment: the API server enforces bootstrap/30-containment/ whatever Argo CD is told.
+# Core has no "default" project (measured in the deployment design, D2), so an Application in any other project is refused.
+# cmapi/tests/service/test_argocd_bootstrap_64.py holds the kinds, the reserved names and the repository equal to their sources.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: cmapi-namespaces
+  namespace: cmapi-argocd
+  labels: {app.kubernetes.io/part-of: cmapi}
+spec:
+  description: The namespaces cmapi delivers on this cluster, one Application per namespace folder
+  # The configuration repository cmapi's worker writes (environments/crc/20-config.yaml, instance.git.url).
+  sourceRepos:
+    - git@github.com:ephico2real2/cmapi-cluster-configs.git
+  # Only this cluster, and never a reserved namespace: the instance's reservedPatterns and the names the policy reserves.
+  # "A destination is considered valid if ... Any allow destination rule ... permits the destination AND no deny destination
+  # ... rejects the destination" (Argo CD v3.5.9, user-guide/projects.md).
+  destinations:
+    - {server: https://kubernetes.default.svc, namespace: "*"}
+    - {server: https://kubernetes.default.svc, namespace: "!default"}
+    - {server: https://kubernetes.default.svc, namespace: "!openshift"}
+    - {server: https://kubernetes.default.svc, namespace: "!openshift-*"}
+    - {server: https://kubernetes.default.svc, namespace: "!kube-*"}
+    - {server: https://kubernetes.default.svc, namespace: "!cmapi"}
+    - {server: https://kubernetes.default.svc, namespace: "!cmapi-system"}
+    - {server: https://kubernetes.default.svc, namespace: "!cmapi-imports"}
+    - {server: https://kubernetes.default.svc, namespace: "!cmapi-argocd"}
+    - {server: https://kubernetes.default.svc, namespace: "!ocp-*"}
+    - {server: https://kubernetes.default.svc, namespace: "!kubernetes-*"}
+  # Both are allow lists: "Deny all cluster-scoped resources from being created, except for Namespace" and "Deny all
+  # namespaced-scoped resources from being created, except for ..." (Argo CD v3.5.9, operator-manual/project.yaml). The
+  # blacklist then takes the reserved names out of the Namespaces allowed: "If specified, only resources with a matching name
+  # will be denied" (the same file).
+  clusterResourceWhitelist:
+    - {group: "", kind: Namespace}
+  clusterResourceBlacklist:
+    - {group: "", kind: Namespace, name: default}
+    - {group: "", kind: Namespace, name: openshift}
+    - {group: "", kind: Namespace, name: "openshift-*"}
+    - {group: "", kind: Namespace, name: "kube-*"}
+    - {group: "", kind: Namespace, name: cmapi}
+    - {group: "", kind: Namespace, name: cmapi-system}
+    - {group: "", kind: Namespace, name: cmapi-imports}
+    - {group: "", kind: Namespace, name: cmapi-argocd}
+    - {group: "", kind: Namespace, name: "ocp-*"}
+    - {group: "", kind: Namespace, name: "kubernetes-*"}
+  namespaceResourceWhitelist:
+    - {group: "", kind: ResourceQuota}
+    - {group: "", kind: LimitRange}
+    - {group: "", kind: ServiceAccount}
+    - {group: rbac.authorization.k8s.io, kind: RoleBinding}

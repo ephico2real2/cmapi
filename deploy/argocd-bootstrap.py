@@ -1,0 +1,566 @@
+#!/usr/bin/env python3
+"""deploy/argocd-bootstrap.py: cmapi's Argo CD Core (#64, #65): install it, measure it, and take it away again, deleting only what it
+created. Needs PyYAML (the cmapi venv) and kubectl (kind) or oc (CRC).
+
+  --target kind [--context kind-cmapi-test] [--kubeconfig FILE]   a kind cluster: the context's nodes must all be kind's
+  --target crc                                                     CRC: `oc` must talk to https://api.crc.testing:6443, nothing else
+
+  preflight                  the target guard, and that nothing of this install is there without its receipt
+  install [--environment crc] [--without-netpol]
+                             the objects below, in this order, each created with a receipt or, when its receipt is current, updated
+  top                        the node's CPU and memory, and each Argo CD pod's, with where the numbers came from
+  rollback --yes [--orphan-applications]
+                             every object this install created, in reverse order, each only while its receipt's uid is the live one
+
+The order (deploy/manifests/README.md, "Argo CD"): namespace cmapi-argocd; the three CRDs of core-install.yaml at the pinned commit,
+checked by SHA-256; the containment policy, then the controller's narrowed ClusterRole (so the controller never holds the write
+without the policy); the reader's Role on Applications; Argo CD Core; with --environment, that environment's AppProject and
+ApplicationSet (deploy/manifests/bootstrap/<env>/). --without-netpol leaves out Core's four NetworkPolicies, and deletes this
+install's own from an earlier run, for Podman's kind only, where they drop the pods' DNS replies (measured in the deployment
+design, D8, and again in #64: "lookup argocd-repo-server on 10.96.0.10:53: dial udp 10.96.0.10:53: i/o timeout" from the
+ApplicationSet controller); CRC keeps them.
+
+Receipts (the method of #1038): a create's answer gives the object's uid, which is written to a file of its own under
+$CMAPI_RECEIPTS (default ~/.local/state/cmapi/receipts)/argocd-<target>/. An object found without a receipt that holds its uid is not
+this install's: install stops before its first write, and rollback leaves it and says so. A rollback deletes with the receipt's uid
+and the live resourceVersion as preconditions, so the API server refuses (409) a delete of anything else at that name.
+
+Rollback never deletes a delivered namespace. While an Application exists it stops, since deleting one deletes its namespace once
+approved; --orphan-applications first deletes each ApplicationSet with propagationPolicy Orphan and each Application with its
+finalizer removed, which leaves every namespace and object it delivered where it is. A CRD is kept while any object of it exists in
+any namespace. Prints what it does; exits 0 on success, 1 on a stop, 2 on a usage error."""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+from typing import Any, Iterable
+
+try:
+    import yaml
+except ImportError:                                              # the Mac's /usr/local/bin/python3 has no PyYAML
+    sys.exit("argocd-bootstrap.py needs PyYAML: run it with the cmapi venv's python (docs/13, \"Argo CD\")")
+
+HERE = Path(__file__).resolve().parent
+MANIFESTS = HERE / "manifests"
+NAMESPACE = "cmapi-argocd"
+CRC_SERVER = "https://api.crc.testing:6443"
+FIELD_MANAGER = "cmapi-argocd-bootstrap"
+# The release cmapi runs (deploy/tests/argocd-vendor-test.py holds the same three values and checks the core file against them).
+CORE_URL = ("https://raw.githubusercontent.com/argoproj/argo-cd/70204ad7508c42758f196a6fdbf81e6e798ad51a/"
+            "manifests/core-install.yaml")
+CORE_SHA256 = "6eb366a0a0719a82ea084e382ce09ac67be53da3c3190c2ede8f82e4102e87d6"
+CONTROLLER = f"system:serviceaccount:{NAMESPACE}:argocd-application-controller"
+WORKLOADS = (("statefulset", "argocd-application-controller"), ("deployment", "argocd-repo-server"),
+             ("deployment", "argocd-redis"), ("deployment", "argocd-applicationset-controller"))
+STOP_LINE_MI = 2048                                              # build-tracker, "Memory on CRC": stop under 2 GiB of headroom
+# On kind, each Argo CD pod runs as this UID in group 0, as OpenShift runs one: "By default, {product-title} runs containers using
+# an arbitrarily assigned user ID", and files it writes "must be owned by the root group" (openshift-docs enterprise-4.18,
+# modules/images-create-guide-openshift.adoc, "Support arbitrary user ids"). CRC assigns its own UID from the namespace's range, so
+# the shipped file sets none; on kind, redis's image would then run as root, which runAsNonRoot refuses (measured: "container has
+# runAsNonRoot and image will run as root"). Not a UID of OpenShift's ranges (1000660000 and up): Podman's kind cannot map one
+# ("cannot setuid to unmapped uid 1000660000 in user namespace", measured), so the design's arbitrary 54321 (D2, logs/arb-uid.log).
+KIND_UID = 54321
+
+
+class Stop(Exception):
+    """A guard refused: nothing after it runs."""
+
+
+def say(line: str) -> None:
+    print(f"argocd-bootstrap: {line}", flush=True)
+
+
+# --------------------------------------------------------------------------------------------------------------- the cluster
+
+class Cluster:
+    """kubectl or oc with every call pinned to the target, never the shell's current context."""
+
+    def __init__(self, a: argparse.Namespace):
+        self.target = a.target
+        if a.target == "crc":
+            self.base = shlex.split(os.environ.get("CMAPI_OC", "oc"))
+            self.scope = "argocd-crc"
+        else:
+            kubeconfig = a.kubeconfig or os.environ.get("KUBECONFIG")
+            if not kubeconfig:
+                raise Stop("--target kind needs --kubeconfig (or KUBECONFIG): never the shell's default file")
+            self.base = ["kubectl", "--kubeconfig", kubeconfig, "--context", a.context]
+            self.scope = f"argocd-{a.context}"
+
+    def run(self, *args: str, stdin: str | None = None, check: bool = True) -> subprocess.CompletedProcess:
+        p = subprocess.run([*self.base, *args], input=stdin, capture_output=True, text=True, timeout=300)
+        if check and p.returncode != 0:
+            raise Stop(f"{' '.join(args[:4])}: {p.stderr.strip()[:400]}")
+        return p
+
+    def json(self, *args: str) -> Any:
+        return json.loads(self.run(*args, "-o", "json").stdout)
+
+    def raw(self, path: str) -> Any:
+        return json.loads(self.run("get", "--raw", path).stdout)
+
+    def guard(self) -> None:
+        """The target is the cluster it names, before any read that matters and before every write."""
+        if self.target == "crc":
+            server = self.run("whoami", "--show-server").stdout.strip()
+            if server != CRC_SERVER:
+                raise Stop(f"oc talks to {server!r}, not CRC ({CRC_SERVER}): nothing done")
+            say(f"target CRC: {server}")
+            return
+        nodes = self.json("get", "nodes")["items"]
+        ids = [n.get("spec", {}).get("providerID", "") for n in nodes]
+        if not nodes or not all(i.startswith("kind://") for i in ids):
+            raise Stop(f"the context's nodes are not all kind's (providerIDs {ids}): nothing done")
+        say(f"target kind: {', '.join(i.split('/')[-1] for i in ids)}")
+
+
+# --------------------------------------------------------------------------------------------------------------- the objects
+
+def docs_of(path: Path) -> list[dict]:
+    return [d for d in yaml.safe_load_all(path.read_text()) if d]
+
+
+def crds() -> list[dict]:
+    """The three CRDs of the pinned core-install.yaml, after its SHA-256 matches. Tried again on a transient failure (#609)."""
+    for n in range(1, 6):
+        try:
+            with urllib.request.urlopen(CORE_URL, timeout=60) as r:
+                raw = r.read()
+            break
+        except OSError as exc:
+            if n == 5:
+                raise Stop(f"cannot download {CORE_URL}: {exc}") from exc
+            time.sleep(2 * n)
+    got = hashlib.sha256(raw).hexdigest()
+    if got != CORE_SHA256:
+        raise Stop(f"core-install.yaml has SHA-256 {got}, not {CORE_SHA256}: nothing applied")
+    return [d for d in yaml.safe_load_all(raw) if d and d.get("kind") == "CustomResourceDefinition"]
+
+
+def plan(environment: str | None, without_netpol: bool, target: str = "crc") -> list[dict]:
+    """Every object of the install, in the order it is created. The policy comes before the controller's role, and both before
+    Argo CD itself, so the controller never runs without the role or holds the role without its containment. On kind each
+    workload gets OpenShift's kind of identity (KIND_UID), which CRC gives it by admission."""
+    b = MANIFESTS / "bootstrap"
+    out = docs_of(b / "00-namespace.yaml") + crds()
+    out += docs_of(b / "30-containment/10-managed-only-policy.yaml")
+    out += docs_of(b / "30-containment/20-controller-rbac.yaml")
+    out += docs_of(b / "30-containment/30-reader-applications.yaml")
+    out += [d for d in docs_of(b / "20-argocd/argocd-core.yaml") if not (without_netpol and d["kind"] == "NetworkPolicy")]
+    if target == "kind":
+        for d in out:
+            if d["kind"] in ("Deployment", "StatefulSet"):
+                d["spec"]["template"]["spec"].setdefault("securityContext", {}).update(runAsUser=KIND_UID, runAsGroup=0)
+    if environment:
+        folder = b / environment
+        if not folder.is_dir():
+            raise Stop(f"no {folder.relative_to(HERE.parent)}")
+        out += [d for f in sorted(folder.glob("*.yaml")) for d in docs_of(f)]
+    return out
+
+
+def key(doc: dict) -> tuple[str, str, str, str]:
+    """(group, kind, namespace or "", name)."""
+    group = doc["apiVersion"].rpartition("/")[0]
+    meta = doc["metadata"]
+    return group, doc["kind"], meta.get("namespace", ""), meta["name"]
+
+
+def label(k: tuple[str, str, str, str]) -> str:
+    group, kind, ns, name = k
+    return f"{kind}{'.' + group if group else ''}/{name}{' in ' + ns if ns else ''}"
+
+
+class Receipts:
+    """One file per object this install created, holding the uid the API server gave it."""
+
+    def __init__(self, scope: str):
+        root = os.environ.get("CMAPI_RECEIPTS") or os.path.join(
+            os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "cmapi", "receipts")
+        self.dir = Path(root) / scope
+
+    def path(self, k: tuple[str, str, str, str]) -> Path:
+        group, kind, ns, name = k
+        return self.dir / f"{group or 'core'}.{kind}.{ns or '-'}.{name}"
+
+    def uid(self, k: tuple[str, str, str, str]) -> str | None:
+        p = self.path(k)
+        return p.read_text().strip() if p.exists() else None
+
+    def record(self, k: tuple[str, str, str, str], uid: str) -> None:
+        if not re.fullmatch(r"[0-9a-f-]{36}", uid):
+            raise Stop(f"no uid in the answer to the create of {label(k)}")
+        self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        tmp = self.path(k).with_suffix(f".new.{os.getpid()}")
+        tmp.write_text(uid + "\n")
+        tmp.replace(self.path(k))                     # rename(2): a receipt is never seen half written
+
+
+def api_path(c: Cluster, k: tuple[str, str, str, str], cache: dict[str, Any]) -> str:
+    """The object's URL, from the API server's discovery: what a delete with preconditions goes to."""
+    group, kind, ns, name = k
+    gv = next((d["apiVersion"] for d in cache.get("docs", []) if key(d)[:2] == (group, kind)), None)
+    if gv is None:
+        raise Stop(f"no apiVersion known for {label(k)}")
+    base = f"/api/{gv}" if not group else f"/apis/{gv}"
+    if base not in cache:
+        cache[base] = c.raw(base)
+    res = next((r for r in cache[base]["resources"] if r["kind"] == kind and "/" not in r["name"]), None)
+    if res is None:
+        raise Stop(f"{base} serves no {kind}")
+    return f"{base}/namespaces/{ns}/{res['name']}/{name}" if res["namespaced"] else f"{base}/{res['name']}/{name}"
+
+
+def live(c: Cluster, doc: dict) -> dict | None:
+    """The object as the API server holds it, or None. Read with the kind's full name, so another group's kind of that name is
+    never the one read."""
+    group, kind, ns, name = key(doc)
+    args = ["get", f"{kind}.{group}" if group else kind, name, "--ignore-not-found", "-o", "json"] + (["-n", ns] if ns else [])
+    out = c.run(*args, check=False)
+    if out.returncode != 0:
+        if "the server doesn't have a resource type" in out.stderr:
+            return None                                 # a CR whose CRD is not there yet: not there either
+        raise Stop(f"cannot read {label(key(doc))}: {out.stderr.strip()[:300]}")
+    return json.loads(out.stdout) if out.stdout.strip() else None
+
+
+# --------------------------------------------------------------------------------------------------------------- commands
+
+def survey(c: Cluster, r: Receipts, docs: list[dict]) -> tuple[list[tuple[dict, dict | None]], list[str]]:
+    """Each object with its live state, and every one that is there without this install's receipt."""
+    found, foreign = [], []
+    for d in docs:
+        obj = live(c, d)
+        if obj is not None and obj["metadata"]["uid"] != r.uid(key(d)):
+            foreign.append(f"{label(key(d))} (uid {obj['metadata']['uid']}, receipt {r.uid(key(d)) or 'none'})")
+        found.append((d, obj))
+    return found, foreign
+
+
+def preflight(c: Cluster, a: argparse.Namespace) -> list[tuple[dict, dict | None]]:
+    c.guard()
+    r = Receipts(c.scope)
+    found, foreign = survey(c, r, plan(getattr(a, "environment", None), getattr(a, "without_netpol", False), c.target))
+    if foreign:
+        raise Stop("these are there and this install did not create them; nothing done:\n  " + "\n  ".join(foreign))
+    say(f"{sum(o is None for _, o in found)} object(s) to create, {sum(o is not None for _, o in found)} of this install's to update; "
+        f"receipts in {r.dir}")
+    return found
+
+
+def requests_mi(docs: Iterable[dict]) -> int:
+    """The memory requests of the workloads to be created, in Mi (each container's; the init containers run before, not beside)."""
+    total = 0
+    for d in docs:
+        if d["kind"] in ("Deployment", "StatefulSet"):
+            for ctr in d["spec"]["template"]["spec"]["containers"]:
+                mem = ctr.get("resources", {}).get("requests", {}).get("memory", "0Mi")
+                total += int(mem.removesuffix("Mi")) if mem.endswith("Mi") else int(mem.removesuffix("Gi")) * 1024
+    return total
+
+
+def install(c: Cluster, a: argparse.Namespace) -> None:
+    found = preflight(c, a)
+    if c.target == "crc":
+        need = requests_mi(d for d, o in found if o is None)
+        guard = subprocess.run([sys.executable, str(HERE / "crc-guard.py"), "headroom", "--needs", str(need)])
+        if guard.returncode != 0:
+            raise Stop(f"crc-guard.py headroom refused {need} Mi of new requests (the stop line is {STOP_LINE_MI} Mi): nothing done")
+    top(c, "before the install")
+    r = Receipts(c.scope)
+    for d, obj in found:
+        k = key(d)
+        if obj is None:
+            created = c.run("create", "-f", "-", "-o", "json", stdin=json.dumps(d))
+            r.record(k, json.loads(created.stdout)["metadata"]["uid"])
+            say(f"created {label(k)}")
+            if d["kind"] == "CustomResourceDefinition":
+                established(c, d["metadata"]["name"])
+        else:
+            # Ours (its receipt holds the live uid), so taking over every field of the file is right: --force-conflicts.
+            c.run("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "--force-conflicts", "-f", "-", stdin=json.dumps(d))
+            say(f"updated {label(k)}")
+    if a.without_netpol:
+        # This install's own NetworkPolicies from an earlier run with them go too: on Podman's kind they stop the pods' DNS.
+        cache: dict[str, Any] = {"docs": [d for d, _ in found]}
+        left: list[str] = []
+        for d in docs_of(MANIFESTS / "bootstrap/20-argocd/argocd-core.yaml"):
+            if d["kind"] == "NetworkPolicy":
+                cache["docs"].append(d)
+                delete_recorded(c, r, d, cache, left)
+        if left:
+            raise Stop("NetworkPolicies of Core that are not this install's are there: " + "; ".join(left))
+    for kind, name in WORKLOADS:
+        c.run("rollout", "status", f"{kind}/{name}", "-n", NAMESPACE, "--timeout=300s")
+    say("Argo CD Core is rolled out: " + ", ".join(n for _, n in WORKLOADS))
+    top(c, "after the install")
+
+
+def established(c: Cluster, crd: str, seconds: int = 60) -> None:
+    """Waits for a new CRD to be served. Not `kubectl wait --for=condition=Established` alone: on a CRD the API server has not
+    given conditions yet, it fails at once (kubectl 1.37.1, measured: ".status.conditions accessor error: <nil> is of the type
+    <nil>") instead of waiting."""
+    deadline = time.monotonic() + seconds
+    while True:
+        conditions = c.json("get", "crd", crd).get("status", {}).get("conditions") or []
+        if any(x.get("type") == "Established" and x.get("status") == "True" for x in conditions):
+            return
+        if time.monotonic() > deadline:
+            raise Stop(f"CRD {crd} is not Established after {seconds} s")
+        time.sleep(1)
+
+
+def orphan_applications(c: Cluster) -> None:
+    """Deletes every ApplicationSet and Application of the namespace and nothing they delivered: an ApplicationSet with
+    propagationPolicy Orphan, which leaves its Applications; then each Application with its finalizers removed first, so that its
+    resources finalizer never runs ("when the Application is deleted, all of its deployed resources will also be deleted",
+    Argo CD v3.5.9, applicationset/Application-Deletion.md, which this avoids)."""
+    for kind in ("applicationsets.argoproj.io", "applications.argoproj.io"):
+        if c.run("get", "crd", kind, "--ignore-not-found", "-o", "name").stdout.strip() == "":
+            continue
+        for item in c.json("get", kind, "-n", NAMESPACE)["items"]:
+            name = item["metadata"]["name"]
+            if kind.startswith("applicationsets"):
+                c.run("delete", kind, name, "-n", NAMESPACE, "--cascade=orphan", "--wait=false")
+                say(f"deleted ApplicationSet {name} with its Applications orphaned")
+            else:
+                c.run("patch", kind, name, "-n", NAMESPACE, "--type=json", "-p",
+                      '[{"op":"replace","path":"/metadata/finalizers","value":[]}]')
+                c.run("delete", kind, name, "-n", NAMESPACE, "--wait=true", "--timeout=120s")
+                say(f"deleted Application {name} with no finalizer: what it delivered stays")
+    for kind in ("applicationsets.argoproj.io",):
+        if c.run("get", "crd", kind, "--ignore-not-found", "-o", "name").stdout.strip():
+            c.run("wait", "--for=delete", kind, "--all", "-n", NAMESPACE, "--timeout=120s")
+
+
+def rollback(c: Cluster, a: argparse.Namespace) -> None:
+    if not a.yes:
+        raise Stop("nothing done: pass --yes")
+    c.guard()
+    r = Receipts(c.scope)
+    if c.run("get", "crd", "applications.argoproj.io", "--ignore-not-found", "-o", "name").stdout.strip():
+        apps = c.json("get", "applications.argoproj.io", "-n", NAMESPACE)["items"] if \
+            c.run("get", "namespace", NAMESPACE, "--ignore-not-found", "-o", "name").stdout.strip() else []
+        if apps and not a.orphan_applications:
+            names = ", ".join(x["metadata"]["name"] for x in apps)
+            raise Stop(f"{len(apps)} Application(s) still deliver namespaces ({names}); deleting one deletes its namespace once "
+                       "approved. Delete each namespace through a cmapi delete request first, or pass --orphan-applications to "
+                       "leave every namespace and object they delivered as it is. Nothing done")
+        if a.orphan_applications:
+            orphan_applications(c)
+    # Every object any install of this file could have made: the environment's too, read whatever --environment the install had.
+    docs = plan(None, False)
+    envs = sorted(p for p in (MANIFESTS / "bootstrap").iterdir() if p.is_dir() and not p.name[0].isdigit())
+    docs += [d for e in envs for f in sorted(e.glob("*.yaml")) for d in docs_of(f)]
+    cache: dict[str, Any] = {"docs": docs}
+    left: list[str] = []
+    # Reverse order: the environment's objects, Core, the reader's Role, the controller's role, then the policy, then the CRDs
+    # (only with no object of theirs left anywhere), then the namespace.
+    ordered = [d for d in reversed(docs) if d["kind"] not in ("CustomResourceDefinition", "Namespace")]
+    workloads_gone = False
+    for d in ordered:
+        if d["kind"] in ("ClusterRoleBinding", "ClusterRole") and not workloads_gone:
+            # Core is deleted by now: its pods go before the controller's role and the policy, so the controller never runs
+            # without its containment (the policy is deleted last of the three).
+            c.run("wait", "--for=delete", "pod", "-l", "app.kubernetes.io/part-of=argocd", "-n", NAMESPACE, "--timeout=180s",
+                  check=False)
+            workloads_gone = True
+        delete_recorded(c, r, d, cache, left)
+    for d in [d for d in docs if d["kind"] == "CustomResourceDefinition"]:
+        plural = d["metadata"]["name"]
+        if c.run("get", "crd", plural, "--ignore-not-found", "-o", "name").stdout.strip():
+            remaining = c.json("get", plural, "--all-namespaces")["items"]
+            if remaining:
+                left.append(f"CRD {plural}: {len(remaining)} object(s) of it remain, so it stays")
+                continue
+        delete_recorded(c, r, d, cache, left)
+    for d in [d for d in docs if d["kind"] == "Namespace"]:
+        delete_recorded(c, r, d, cache, left)
+    if left:
+        say("left as they are:\n  " + "\n  ".join(left))
+    say("rollback done")
+
+
+def delete_recorded(c: Cluster, r: Receipts, d: dict, cache: dict[str, Any], left: list[str]) -> None:
+    k = key(d)
+    obj = live(c, d)
+    if obj is None:
+        return
+    uid, version = obj["metadata"]["uid"], obj["metadata"]["resourceVersion"]
+    if uid != r.uid(k):
+        left.append(f"{label(k)}: not this install's (uid {uid}, receipt {r.uid(k) or 'none'}); check it and delete it by hand")
+        return
+    body = json.dumps({"apiVersion": "meta.k8s.io/v1", "kind": "DeleteOptions",
+                       "preconditions": {"uid": uid, "resourceVersion": version}})
+    # The answer of a delete is the object, which for a Secret holds its data: never printed.
+    out = c.run("delete", "--raw", api_path(c, k, cache), "-f", "-", stdin=body, check=False)
+    if out.returncode != 0:
+        left.append(f"{label(k)}: changed since it was read, or its delete failed: {out.stderr.strip()[:200]}")
+        return
+    say(f"deleted {label(k)}")
+
+
+# --------------------------------------------------------------------------------------------------------------- repository
+
+REPO_SECRET = "cmapi-cluster-configs-repo"
+
+
+def repo_credential(c: Cluster, a: argparse.Namespace) -> None:
+    """Argo CD's read of the configuration repository: Secret cmapi-cluster-configs-repo, labelled
+    argocd.argoproj.io/secret-type=repository ("Repository details are stored in secrets", Argo CD v3.5.9,
+    operator-manual/declarative-setup.md, "Repositories"), holding a read-only deploy key. The key is read from a file the operator
+    names and goes to the API server inside the request body on stdin: never an argument, an environment variable or a line of
+    output. Refused: a key with a passphrase (Argo CD has no way to give one), a key that is not ed25519, a repository URL other
+    than the ApplicationSet's, and a host whose published keys are not all in argocd-ssh-known-hosts-cm ("In order for Argo CD to
+    connect via SSH the public key(s) for each repository server must be pre-configured", the same page)."""
+    c.guard()
+    appset = next(d for d in docs_of(MANIFESTS / "bootstrap/crc/60-applicationset.yaml") if d["kind"] == "ApplicationSet")
+    url = a.url or appset["spec"]["generators"][0]["git"]["repoURL"]
+    if c.target == "crc" and url != appset["spec"]["generators"][0]["git"]["repoURL"]:
+        raise Stop(f"{url} is not the repository CRC's ApplicationSet reads: nothing done")
+    m = re.fullmatch(r"git@([A-Za-z0-9.-]+):[A-Za-z0-9._/-]+\.git", url)
+    if not m:
+        raise Stop(f"{url} is not an SSH repository URL of the form git@host:owner/repo.git")
+    host = m.group(1)
+    key_file = Path(a.key_file).expanduser()
+    public = subprocess.run(["ssh-keygen", "-y", "-P", "", "-f", str(key_file)], capture_output=True, text=True)
+    if public.returncode != 0:
+        raise Stop(f"{key_file} is not a private key without a passphrase: {public.stderr.strip()[:200]}")
+    if not public.stdout.startswith("ssh-ed25519 "):
+        raise Stop(f"{key_file} is a {public.stdout.split()[0]} key, not ed25519 (docs/19's rule for cmapi's keys)")
+    fingerprint = subprocess.run(["ssh-keygen", "-lf", "-"], input=public.stdout, capture_output=True, text=True).stdout.split()[1]
+    if host == "github.com":
+        with urllib.request.urlopen("https://api.github.com/meta", timeout=30) as r:          # TLS verified by default
+            published = {line.split()[1] for line in json.load(r)["ssh_keys"]}
+        known = c.json("get", "configmap", "argocd-ssh-known-hosts-cm", "-n", NAMESPACE)["data"]["ssh_known_hosts"]
+        pinned = {parts[2] for parts in (line.split() for line in known.splitlines()) if len(parts) >= 3 and parts[0] == host}
+        if published - pinned:
+            raise Stop(f"argocd-ssh-known-hosts-cm lacks {len(published - pinned)} of the keys GitHub publishes for {host} "
+                       "(api.github.com/meta): compare them with GitHub's published fingerprints before you add any")
+        say(f"{host}: the {len(published)} keys GitHub publishes are all in argocd-ssh-known-hosts-cm")
+    secret = {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+              "metadata": {"name": REPO_SECRET, "namespace": NAMESPACE,
+                           "labels": {"argocd.argoproj.io/secret-type": "repository", "app.kubernetes.io/part-of": "cmapi"}},
+              "data": {"type": base64.b64encode(b"git").decode(), "url": base64.b64encode(url.encode()).decode(),
+                       "sshPrivateKey": base64.b64encode(key_file.read_bytes()).decode()}}
+    r = Receipts(c.scope)
+    k = key(secret)
+    obj = live(c, secret)
+    if obj is None:
+        created = c.run("create", "-f", "-", "-o", "jsonpath={.metadata.uid}", stdin=json.dumps(secret))
+        r.record(k, created.stdout.strip())
+        say(f"created Secret {REPO_SECRET} in {NAMESPACE} for {url}, deploy key {fingerprint}")
+    elif obj["metadata"]["uid"] == r.uid(k):
+        c.run("apply", "--server-side", f"--field-manager={FIELD_MANAGER}", "--force-conflicts", "-f", "-", "-o", "name",
+              stdin=json.dumps(secret))
+        say(f"replaced the key of Secret {REPO_SECRET} for {url}: deploy key {fingerprint}")
+    else:
+        raise Stop(f"Secret {REPO_SECRET} in {NAMESPACE} is there and this tooling did not create it: nothing done")
+
+
+# --------------------------------------------------------------------------------------------------------------- top
+
+def _metrics(text: str, name: str) -> dict[tuple[str, ...], float]:
+    """Prometheus text format: the samples of one metric, keyed by their (namespace, pod) labels, or () for a node's."""
+    out: dict[tuple[str, ...], float] = {}
+    for line in text.splitlines():
+        if not line.startswith(name):
+            continue
+        m = re.match(r'^(\w+)(?:\{([^}]*)\})? (\S+)', line)
+        if not m or m.group(1) != name:
+            continue
+        labels = dict(re.findall(r'(\w+)="([^"]*)"', m.group(2) or ""))
+        k = (labels["namespace"], labels["pod"]) if "pod" in labels else ()
+        out[k] = out.get(k, 0.0) + float(m.group(3))
+    return out
+
+
+def top(c: Cluster, when: str) -> None:
+    """kubectl top / oc adm top when the cluster serves the Metrics API; otherwise the kubelet's own resource metrics through the
+    API server, which is what metrics-server reads ("Metrics Server collects resource metrics from Kubelets",
+    kubernetes-sigs/metrics-server README), with CPU as the rate between two samples 15 s apart."""
+    has_api = c.run("get", "--raw", "/apis/metrics.k8s.io/v1beta1/nodes", check=False).returncode == 0
+    if has_api:
+        cmd = ("adm", "top") if c.target == "crc" else ("top",)
+        say(f"top ({when}, Metrics API):\n" + c.run(*cmd, "node").stdout.rstrip())
+        pods = c.run(*cmd, "pod", "-n", NAMESPACE, check=False)
+        if pods.returncode == 0:
+            say(f"top pods in {NAMESPACE} ({when}):\n" + pods.stdout.rstrip())
+        return
+    for node in c.json("get", "nodes")["items"]:
+        name = node["metadata"]["name"]
+        path = f"/api/v1/nodes/{name}/proxy/metrics/resource"
+        t1, s1 = time.time(), c.run("get", "--raw", path).stdout
+        time.sleep(15)
+        t2, s2 = time.time(), c.run("get", "--raw", path).stdout
+        cpu1, cpu2 = _metrics(s1, "node_cpu_usage_seconds_total"), _metrics(s2, "node_cpu_usage_seconds_total")
+        mem = _metrics(s2, "node_memory_working_set_bytes")
+        alloc = node["status"]["allocatable"]
+        say(f"top ({when}, kubelet /metrics/resource, no Metrics API on this cluster): node {name} "
+            f"cpu {round((cpu2[()] - cpu1[()]) / (t2 - t1) * 1000)}m of {alloc['cpu']}, "
+            f"memory working set {round(mem[()] / 2**20)}Mi of {round(int(alloc['memory'].removesuffix('Ki')) / 1024)}Mi")
+        pc1, pc2 = _metrics(s1, "container_cpu_usage_seconds_total"), _metrics(s2, "container_cpu_usage_seconds_total")
+        pm = _metrics(s2, "container_memory_working_set_bytes")
+        for (ns, pod), b in sorted(pm.items()):
+            if ns == NAMESPACE:
+                rate = (pc2.get((ns, pod), 0) - pc1.get((ns, pod), 0)) / (t2 - t1) * 1000
+                say(f"  pod {pod}: cpu {round(rate)}m, memory working set {round(b / 2**20, 1)}Mi")
+    described = c.run("describe", "node").stdout
+    alloc = re.search(r"Allocated resources:.*?\n\s+cpu\s+(\S+ \S+).*?\n\s+memory\s+(\S+ \S+)", described, re.S)
+    if alloc:
+        say(f"requests on the node ({when}): cpu {alloc.group(1)}, memory {alloc.group(2)}")
+
+
+# --------------------------------------------------------------------------------------------------------------- main
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--target", choices=("kind", "crc"), required=True)
+    p.add_argument("--context", default="kind-cmapi-test", help="kind only (default kind-cmapi-test)")
+    p.add_argument("--kubeconfig", help="kind only")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("preflight")
+    i = sub.add_parser("install")
+    i.add_argument("--environment", choices=("crc",))
+    i.add_argument("--without-netpol", action="store_true")
+    sub.add_parser("top")
+    rc = sub.add_parser("repo-credential")
+    rc.add_argument("--key-file", required=True, help="the read-only deploy key's private half (ed25519, no passphrase)")
+    rc.add_argument("--url", help="kind only: another SSH repository URL than CRC's ApplicationSet reads")
+    rb = sub.add_parser("rollback")
+    rb.add_argument("--yes", action="store_true")
+    rb.add_argument("--orphan-applications", action="store_true")
+    a = p.parse_args(argv)
+    if a.target == "crc" and getattr(a, "without_netpol", False):
+        p.error("--without-netpol is for Podman's kind only: CRC keeps Core's NetworkPolicies")
+    try:
+        c = Cluster(a)
+        if a.cmd == "preflight":
+            preflight(c, a)
+        elif a.cmd == "install":
+            install(c, a)
+        elif a.cmd == "top":
+            c.guard()
+            top(c, "now")
+        elif a.cmd == "repo-credential":
+            repo_credential(c, a)
+        else:
+            rollback(c, a)
+    except Stop as exc:
+        print(f"argocd-bootstrap: STOP: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

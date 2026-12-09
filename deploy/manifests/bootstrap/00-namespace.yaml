@@ -1,0 +1,7 @@
+# The namespace of cmapi's Argo CD Core (#64; the deployment design, D2: "Core v3.5.6 in cmapi-argocd"). Created by
+# deploy/argocd-bootstrap.py with a receipt, and deleted by its rollback only while the receipt's uid is the live one.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cmapi-argocd
+  labels: {app.kubernetes.io/part-of: cmapi}
