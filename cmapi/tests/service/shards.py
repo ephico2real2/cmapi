@@ -15,7 +15,10 @@ cannot lose a test.
 
 usage: shards.py check <records dir> --result <needs.service-shard.result> [--durations <out.json>] [--summary <file>]
            Exit 1 when a shard failed, or a test was not kept or not run by exactly one shard. --durations writes the
-           measured seconds of each test file: from a run on main, that file is the next shard-durations.json.
+           measured seconds of each test file: the `service` job uploads it as the artifact service-durations.
+       shards.py average <service-durations.json>...
+           Each file's mean seconds over the runs given. To refresh the split, average two or more runs on main:
+           `shards.py average a.json b.json > shard-durations.json`.
 Standard library only: the `service` job runs it with no install."""
 from __future__ import annotations
 
@@ -163,6 +166,14 @@ def durations(records: list[dict[str, Any]]) -> dict[str, float]:
     return {f: round(seconds[f], 1) for f in sorted(seconds)}
 
 
+def average(runs: list[Mapping[str, float]]) -> dict[str, float]:
+    """Each test file's mean seconds over the runs that measured it. One run's seconds vary by file: on a split from run
+    48275399121 alone, the fullest shard of run 48278123291 ran 10.9% over the six shards' mean; on a split from the mean of
+    the two runs it would have run 3.5% over (#1074, measured in-sample)."""
+    files = sorted({f for run in runs for f in run})
+    return {f: round(sum(run[f] for run in runs if f in run) / sum(1 for run in runs if f in run), 1) for f in files}
+
+
 def summary(records: list[dict[str, Any]], problems: list[str]) -> str:
     """A Markdown table of the shards, for the job's summary page."""
     lines = ["### The service shards (#1074)", "",
@@ -185,7 +196,12 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--result", required=True, help="needs.service-shard.result")
     run.add_argument("--durations", help="write the measured seconds of each test file here (JSON)")
     run.add_argument("--summary", help="append a Markdown table of the shards here ($GITHUB_STEP_SUMMARY)")
+    mean = sub.add_parser("average", help="each test file's mean seconds over several service-durations files, as JSON")
+    mean.add_argument("runs", nargs="+", help="service-durations files (shard-durations.json of a run)")
     args = parser.parse_args(argv)
+    if args.command == "average":
+        print(json.dumps(average([load_durations(path) for path in args.runs]), indent=1))
+        return 0
     records, problems = load_records(args.records)
     problems += check(records, args.result)
     for r in sorted(records, key=lambda r: r["index"]):

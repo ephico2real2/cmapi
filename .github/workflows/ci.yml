@@ -168,7 +168,8 @@ jobs:
         env:
           RESULT: ${{ needs.service-shard.result }}
         run: python3 cmapi/tests/service/shards.py check "$RUNNER_TEMP/service-shards" --result "$RESULT" --durations "$RUNNER_TEMP/shard-durations.json" --summary "$GITHUB_STEP_SUMMARY"
-      # The measured seconds of each test file. From a run on main, this is the next tests/service/shard-durations.json.
+      # The measured seconds of each test file. Averaged over two or more runs on main (`shards.py average`), they refresh
+      # tests/service/shard-durations.json.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: service-durations

@@ -132,18 +132,21 @@ Why each part:
 - **By file, not by test.** A file's tests keep their order and module fixtures, as in a whole run. pytest-split splits the list
   of tests and names no option that keeps a file together; it is also one more package for the hashed locks. The split here is
   about thirty lines.
-- **Recorded seconds, not a hash of the file name.** The files' seconds range from under a second to 144 s (estimated from
-  run 48196080993); a hash gives balance only on average. Stale seconds unbalance the shards and cannot lose a test.
+- **Recorded seconds, not a hash of the file name.** In run 48275399121 the files took from under 0.1 s to 99.7 s, and 65 of
+  the 278 under a second; a hash gives balance only on average. Stale seconds unbalance the shards and cannot lose a test.
+  One run's seconds vary by file, so `shard-durations.json` is the mean of two runs (`shards.py average`).
 - **Six shards.** The longest measured `service` job, 57 min, makes about 9.5 min of tests a shard, plus about a minute of setup
   and half a minute of collection. Five would be about 13 min on that run and leave little room for the suite's growth. Any
-  count above one makes a run start more jobs than before (15 for a pull request instead of 10), so two runs starting together
-  exceed the Free plan's 20 concurrent jobs and some short jobs queue for a minute or two.
+  count above one makes a run start more jobs than before (15 for a pull request instead of 10). This account runs at most 20
+  jobs at once, the Free plan's limit for standard runners: measured over every run created from 08:30 to 10:40 on
+  2026-12-09, the account held 20 from 09:56 to 10:32, and jobs queued behind them (run 48278123291 below).
 - **`fail-fast: false`.** The default would cancel the other shards on the first failure, and a run would report fewer
   failures than the single job did.
 - **The required check.** Branch protection on `main` requires `service` (below), and a skipped job counts as passed, so
   `service` runs `always()` and fails on anything but every shard passing. It does not rest on how GitHub combines a matrix's
-  result: a shard that fails uploads no record, and a record with a non-zero exit status fails the check, so a failed shard
-  turns `service` red two ways. `always()` rather than `!cancelled()`, because a job skipped on cancel would report "Success";
+  result, which the docs do not state (measured since as `failure` for one failed entry of six, run 48285514297 below): a
+  shard that fails uploads no record, and a record with a non-zero exit status fails the check, so a failed shard turns
+  `service` red two ways. `always()` rather than `!cancelled()`, because a job skipped on cancel would report "Success";
   the docs' warning about `always()` is a hang on a critical failure, and this job's steps are a checkout, a download and a
   standard-library script.
 - **No new package or action.** The two artifact actions are the ones the workflow already pins by full SHA.
@@ -165,13 +168,13 @@ are both `[]`. The aggregating job keeps the name `service`, so protection needs
   number missing, `--shard` of a larger total (a seventh of the suite runs nowhere), a `--deselect`, a shard with
   `continue-on-error`, an optional record, `service` without `always()`, `service` without `needs`, a constant `RESULT`, a
   download from another run, and `|| true` after the check.
-- `cmapi/tests/service/test_shards_1074.py` (52 tests, no database) proves the split on this suite for 1 to 8 shards (each
+- `cmapi/tests/service/test_shards_1074.py` (53 tests, no database) proves the split on this suite for 1 to 8 shards (each
   file once, collection order kept, the same under three hash seeds, within list scheduling's bound), the check against fifteen
   mutants of a whole run's records (a test lost from kept, from ran, kept twice, run but not collected, another collection, a
   record missing, twice or out of range, totals that disagree, a non-zero exit, no records, a torn file, and the results
   `failure`, `cancelled`, `skipped`), and the plugin end to end on a suite of its own: three shards that pass the check with a
   module fixture run once per file, a skip and an xfail; and the check failing when a shard never ran, when one shard splits on
-  other seconds (a file lost), and when a shard fails.
+  other seconds (a file lost), and when a shard fails; and `shards.py average`.
 
 ## Measured
 
@@ -196,7 +199,69 @@ All from GitHub Actions on pull request #1078, read from the jobs API and the jo
   each of the 4,775 collected node IDs kept and run by exactly one shard.
 - **Warnings:** 214 against `main`'s 209. The five more are one `StarletteDeprecationWarning`, raised once per process when
   `conftest.py` imports `fastapi.testclient`: once in the single job, once in each shard.
-- **Balance:** the estimated seconds left the shards between 321 s (shard 5) and 577 s (shard 4) of tests. The shards' own
-  measurement, 2,545 s of tests in all, is now `shard-durations.json`; on it the split gives each shard 424 s.
+- **Balance:** the estimated seconds left the shards between 321 s (shard 5) and 577 s (shard 4) of tests. The next commit
+  split on the shards' own measurement, 2,545 s of tests in all.
 - **Each shard's fixed cost:** 39 to 55 s of setup before pytest, about 10 s of collection, and 21 to 37 s between pytest's
   summary line and the end of the step. That last cost is in the single job too (its step took 3,368 s for pytest's 3,316 s).
+
+**Run 48278123291** (`4fb0579e` merged into `main` at `9c56b4c7`, the split on run 48275399121's measured seconds). The account
+was at its 20 concurrent jobs, so the shards queued 506 to 929 s before they started:
+
+| Job | Queued | Job time | pytest's summary |
+|---|---|---|---|
+| `service-shard (1)` | 929 s | 10.9 min | `853 passed, 3994 deselected, 208 warnings in 553.57s` |
+| `service-shard (2)` | 591 s | 10.4 min | `761 passed, 4086 deselected, 1 warning in 524.19s` |
+| `service-shard (3)` | 506 s | 8.3 min | `1123 passed, 3724 deselected, 2 warnings in 390.55s` |
+| `service-shard (4)` | 897 s | 10.7 min | `844 passed, 4003 deselected, 1 warning, 37 subtests passed in 540.33s` |
+| `service-shard (5)` | 772 s | 11.4 min | `673 passed, 4174 deselected, 1 warning in 581.09s` |
+| `service-shard (6)` | 895 s | 11.2 min | `593 passed, 4254 deselected, 1 warning in 555.50s` |
+| `service` | 2 s | 13 s | `service shards: 6 records, problems: 0` |
+
+- **Against the single job on the same commit, in the same hour.** `main`'s push run 48275806927 at `9c56b4c7`, created
+  09:55:43: its `service` job queued 9.7 min, ran 35.9 min and ended `4795 passed, 209 warnings, 37 subtests passed in
+  2045.66s`, 45.6 min after the run was created. This pull request's run 48278123291, created 10:09:02 on `main` at
+  `9c56b4c7` plus this branch, ended `service` at 10:35:39: **26.6 min** after it was created, of which up to 15.5 min was
+  queueing, and **11.4 min** for the longest shard.
+- **Counts:** 4,847 passed and 37 subtests passed across the six shards, no failure: `main`'s 4,795 at `9c56b4c7` plus the 52
+  of `test_shards_1074.py` at that commit.
+- **Runner speed varies between runs.** The same suite's single job ran pytest for 3,316 s on `854132b8` and 2,046 s on
+  `9c56b4c7`, and the shards' tests took 2,545 s in all in run 48275399121 and 3,143 s in run 48278123291.
+- **Balance:** on run 48275399121's seconds the shards of run 48278123291 ran 390 to 581 s, shard 3 light. A file's seconds vary
+  from run to run (`test_git_layer.py` took 71.9 s, then 48.5 s in a run whose files took 21% longer in all), so
+  `shard-durations.json` is now the mean of the two runs' seconds, `shards.py average`. Split on that mean, each run's
+  fullest shard would have been 3.5% (run 48278123291) and 6.2% (run 48275399121) over its shards' mean, against 10.9% and 5.3%
+  on one run's seconds (measured in-sample).
+
+**The loss check, by a mutant in CI.** Draft pull request #1084, closed once it reported, was this branch at `4fb0579e` with one
+line changed: `SHARD: ${{ matrix.shard }}/7`, so six shards each ran their seventh of the suite and the seventh part ran
+nowhere. Run 48283683026: the six `service-shard` jobs passed, each pytest summary showing only passed and deselected tests,
+and `service` failed:
+
+```
+  FAIL no record from shard 7/7
+  FAIL no shard kept 534 of the collected tests: tests/service/test_add_missing_key_732.py::test_a_request_adds_the_missing_mnemonic_with_the_start_of_the_name_and_the_finding_goes, ...
+  FAIL no shard ran 534 of the collected tests: ...
+service shards: 6 records, problems: 3
+```
+
+`manifests` failed on the same line statically, in `deploy/tests/ci-guard.py`: `service-shard: each shard runs the suite's one
+command with its own --shard of the matrix's total, and records what it ran`.
+
+Locally, by collection only (no database, behind the load gate): the six shards' kept sets partitioned the 4,775 collected node
+IDs. Collected again on other seconds (`--shard-durations` an empty object), shard 6 left 559 tests that no shard kept and kept
+721 that another shard also kept; the check named both.
+
+**A failing shard, by a mutant in CI.** Draft pull request #1085, closed once it reported, was `4fb0579e` plus one test that fails
+(`test_mutant_fails_1074.py`). Run 48285514297: `service-shard (1)` ended `1 failed, 1091 passed, 3756 deselected` and its
+upload step was skipped; the other five passed. `service` ran, read `RESULT: failure`, and failed:
+
+```
+  FAIL the service-shard jobs' result is 'failure', not 'success': a shard failed, was cancelled or did not run
+  FAIL no record from shard 1/6
+  FAIL no shard kept 1092 of the collected tests: ...
+  FAIL no shard ran 1092 of the collected tests: ...
+service shards: 5 records, problems: 4
+```
+
+So, measured: with one matrix entry failed and five passed, `needs.service-shard.result` is `failure`, which the docs do not
+state; and the missing record fails the check on its own.

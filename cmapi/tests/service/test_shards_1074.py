@@ -64,6 +64,14 @@ def test_the_recorded_seconds_name_test_files():
     assert seconds and all(f.startswith("tests/service/test_") and f.endswith(".py") for f in seconds)
 
 
+def test_the_average_weighs_each_file_over_the_runs_that_measured_it(tmp_path):
+    (tmp_path / "a.json").write_text(json.dumps({"x.py": 10, "y.py": 4}))
+    (tmp_path / "b.json").write_text(json.dumps({"x.py": 20, "z.py": 1}))
+    p = subprocess.run([sys.executable, str(HERE / "shards.py"), "average", str(tmp_path / "a.json"), str(tmp_path / "b.json")],
+                       capture_output=True, text=True, check=True)
+    assert json.loads(p.stdout) == {"x.py": 15.0, "y.py": 4.0, "z.py": 1.0}
+
+
 @pytest.mark.parametrize("spec", ["0/3", "4/3", "3", "1/0", "-1/3", "1/3/", " 1/3"])
 def test_a_shard_is_i_of_n(spec):
     with pytest.raises(ValueError, match="I/N"):
