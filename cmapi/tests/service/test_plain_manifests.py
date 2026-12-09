@@ -815,6 +815,13 @@ def test_crc_routes_are_the_charts(chart):
         assert plain["spec"] == ours["spec"] and plain["metadata"]["annotations"] == ours["metadata"]["annotations"], name
 
 
+def test_crc_alert_rules_are_the_charts(chart):
+    """#1065: the alert rules are written three times. helm/tests/compare-plain.py holds helm/cmapi-instance's equal to this
+    PrometheusRule, and deploy/tests/alert-rules-test.py runs promtool's cases on those two; this holds the old chart's equal,
+    so a rule fixed in two files and not in deploy/helm/cmapi fails here."""
+    assert crc("PrometheusRule", "cmapi")["spec"] == charts(chart, "PrometheusRule", "cmapi")["spec"]
+
+
 def test_crc_gives_the_front_door_the_charts_values(chart):
     """Every value of the front door's environment, and the portal's config.json, are what the chart gives on CRC."""
     data = crc("ConfigMap", "cmapi-portal-config")["data"]
