@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-06 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-09 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,181 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-06 (after 15:20Z)
+## Current: 2026-12-09 (evening)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/pages/REGISTRY.md`; the coordinator checks it. It adds to the 2026-12-08 section below, which is history. Times are `mergedAt` from `gh`, UTC.
+
+`main` is `87d390b6` (PR #1079, merged 2026-12-09T18:07:29Z); the last four push runs on main (`87d390b6`, `8d69d851`, `c3c5544c`, `e28b646d`) are `success`. **Eight PRs merged on 2026-12-09, in order.**
+
+| PR | Issues | Merge commit, time |
+|---|---|---|
+| #1054: an apply builds every body before its first write, and sends dates as kubectl does | Closes #1048 | `9c56b4c7`, 09:55Z |
+| #1038: the CRC and kind baselines write the token issuer's import | Closes #895; Part of #24 | `27664abc`, 11:05Z |
+| #1073: CmapiWorkerBacklog reads the highest pod's total, not the sum over worker pods | Closes #1065; Part of #16 | `f166beb3`, 12:14Z |
+| #1047: cluster-onboard's smoke test and the engine's `onExit` cleanup; it also carries the fix of the merge deadlock (decision 37: ships switched off) | Closes #765; Part of #26 | `505ba802`, 13:11Z |
+| #1066: the eight Perses dashboards, converted from one Grafana JSON source | Closes #1076; Part of #1075, #16, #28 | `e28b646d`, 14:40Z |
+| #1092: docs/01, 02 and 21 as built | Closes #1091; Part of #28 | `c3c5544c`, 16:42Z |
+| #1078: the service tests in six CI shards; the required service check fails when a test is lost (about 11 minutes a run, against a median of 47) | Closes #1074; Part of #28 | `8d69d851`, 17:24Z |
+| #1079: Argo CD Core 3.5.9 on kind, with the narrowed controller role, containment, a per-namespace ApplicationSet and a proof | Part of #64, #65, #28; #1087 closed by its commit `b3775fd7` | `87d390b6`, 18:07Z |
+
+**#64 was closed by mistake and is reopened.** The description of #1079 said it "does not close #64"; GitHub read that as a closing keyword. #64 is open again (`gh issue view 64`: OPEN, with the coordinator's comment of 18:08Z). Its criteria run on CRC, so #1079 proves Argo CD on kind only. #65 and #84 are open.
+
+**Stories: 13 of 17 closed** (#13 to #29; `gh issue view`: #16, #24, #26 and #28 are open). What each open story waits on:
+
+| Story | Waits on |
+|---|---|
+| #24 and #26 | CRC run 50: a token issuance on CRC (#24), the operations with the smoke test enabled (#26) |
+| #16 | The dashboards deployed on CRC, an alert fired on CRC, and the load test #92 |
+| #28 | Argo CD on CRC (#64, #65, #84), the load test #92, the v1 freeze and the final walk |
+
+**Owner decisions 40 and 41** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 40 | 2026-12-09 | Argo CD's cluster-wide objects on CRC are authorized, exactly: the three argoproj.io CRDs, Namespace `cmapi-argocd`, ClusterRole and ClusterRoleBinding `cmapi-argocd-application-controller`, ValidatingAdmissionPolicy and binding `cmapi-argocd-managed-only`, installed by `deploy/argocd-bootstrap.py install --environment crc` (PR #1079). Nothing else outside the cmapi namespaces. Cost measured on kind: +256 Mi of requests |
+| 41 | 2026-12-09 | The owner adds a read-only deploy key on `cmapi-cluster-configs` and gives the private key file's path; it is loaded with `repo-credential --key-file`, never on a command line. The bot's read-write key is not reused |
+
+**Rendered pages** (workbench, `workbench/cmapi/pages/REGISTRY.md`), rebuilt from main `c3c5544c` with diagram-kit's doc-page, light theme only (the owner's rule). Links live in records only; a docs file must not hold them.
+
+| Page | Link |
+|---|---|
+| cmapi Technical Design v2 | https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb |
+| cmapi Design and Architecture | https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq |
+| cmapi Usage from Thanos | https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd |
+
+**Issues filed 2026-12-09** (`gh issue view`; severity from the `sev:` label, "none" where it has none).
+
+| Issue | State | Severity | What |
+|---|---|---|---|
+| #1061 | open | none (Backlog) | Dashboards: the figures docs/01 designs and no code exports yet |
+| #1062 | open | none (Backlog, owner-action) | kubeconform has no schema for PersesDashboard and PersesDatasource: the command that makes one was refused |
+| #1063 | open | none (Backlog) | `dashboards.provider` grafana and both: GrafanaDashboard resources are not built |
+| #1064 | open | low | `examples/observability/perses.yaml`: a deprecated v1alpha1 datasource with no TLS settings |
+| #1067 | open | low | Design D1: the ApplicationSet's finalizer keeps no Application under the default sync policy (measured) |
+| #1068 | open | low | CmapiSyncStuck, CmapiPruneStuck and CmapiClusterTokenExpiring raise one alert per pod |
+| #1069 | open | **medium** | CmapiWorkerNotLooping takes the newest heartbeat of all workers, so a stopped loop on one of two workers never alerts |
+| #1070 | open | low | `cmapi_auto_approval_paused` is set only by the process that changed or read the switch |
+| #1071 | open | low | `Worker.gauges` leaves `cmapi_jobs_pending` at its last value for a kind with no handler |
+| #1072 | open | low | A worker pod refreshes its database gauges only between jobs |
+| #1074 | closed (#1078) | none (In-Progress at close) | CI: the service job runs 4,723 tests serially, 38 to 58 minutes |
+| #1075 | open | **medium** | Three gauges hold one process's last observation, so some panels and CmapiAutoApprovalPaused can show a stale or 0 state |
+| #1076 | closed (#1066) | low | Five dashboard panels say "over the last day" while user workload monitoring keeps 24 hours |
+| #1077 | open | low | `cmapi:api_availability:ratio_rate5m` records nothing when every answer is a 5xx |
+| #1080 | open | low | `test_review_h_tools_migrate` leaves the settings cache with its own values when `git_bootstrap.main` raises |
+| #1081 | open | low | Service tests that need helm skip silently in CI: no `CMAPI_REQUIRE_HELM` |
+| #1082 | open | low | `examples/observability/prometheusrule.yaml` keeps the summed worker backlog of #1065 |
+| #1083 | open | low | `cmapi_jobs_pending` counts recurring jobs and retries waiting to run |
+| #1086 | open | none (Backlog, enhancement) | CI after #1074: `manifests` is the next long pole (21 to 30 min); each service pytest takes 21 to 37 s to exit; runs queue at 20 jobs |
+| #1087 | closed (#1079) | medium | Rollback deletes the ApplicationSet with default propagation (#1079 review) |
+| #1088 | open | low | `deliverer-policy-test.sh`'s cleanup deletes by name what it may not have created |
+| #1089 | open | low | Low findings of #1079's reviews not fixed there |
+| #1090 | open | low | CI: a test deselected before the shard plugin's hook is invisible to the service check |
+| #1091 | closed (#1092) | none (documentation) | docs/01, 02 and 21 are behind the code; their pages are a week old |
+
+Of these 24, 4 are closed (#1074, #1076, #1087, #1091) and 20 are open; the open mediums are #1069 and #1075.
+
+**Open owner actions.**
+
+1. The read-only deploy key on `cmapi-cluster-configs` (decision 41).
+2. The Argo CD CRC proof namespace `abc-argoproof-dev`, and whether Argo CD adopts the existing `cmap-live-*` and `cmapi-live-*` folders.
+3. Whether to cancel a PR's older CI runs on a new push (#1086).
+4. Sharing the live Claude Docs of docs/01 and docs/02 with this account.
+5. The re-run of the rollback's kind e2e without `rm -rf`.
+
+Not verified here: items 2 to 5 come from the coordinator's brief; no `gh` or `git` source states them.
+
+**Next.** (1) Fix #1069 and #1075 (both medium). (2) CRC run 50. (3) Redraw the stale figures (architecture, capacity-data-flow, observability-flow, thanos-usage) with /visual, light only. (4) The load test #92.
+
+## Previous: 2026-12-08 (evening) (superseded by the section above)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/ob1-run49/resume.md`, all on origin/main `854132b8`; the coordinator checks it. Anything it could not read is marked "not verified". It adds to the 2026-12-06 section below. Times are `mergedAt` from `gh`, UTC.
+
+`main` is `854132b8` (PR #1040, merged 2026-12-09T00:26:45Z, which is 18:26 on 12-08 at UTC-6). **Seventeen PRs merged since `baa43b73`** (`git log --first-parent baa43b73..origin/main`): #1004 and #1003 on 12-06, and fifteen from 12-07 to 12-08. `REQUIRED_REVISION` is now `"0020"` (`cmapi/src/cmapi/core/db/__init__.py:87`; 0019 in #1031, 0020 in #1045; migrations 0013 to 0018 ran on CRC in run 49 below). The contract has **112 operations** (unchanged). **Stories: 8 of 17 closed at the start of this write** (`gh issue view` of #13 to #29: #13, #14, #17 to #22 closed; #15, #16, #23 to #29 open). The coordinator is closing some stories now.
+
+**Stories: 13 of 17 closed.** On 2026-12-08 the coordinator closed #15, #23, #25, #27 and #29 at the owner's instruction (decision 39), each with a proof comment per criterion checked against main `854132b8` and main CI run 48196080993. #15 has live proof on CRC and kind (run 49b); #23, #25, #27 and #29 are proven on stand-in tests, with their real-cluster or real-time checks after launch (decision 35). Still open: #24 (its criteria are proven; it waits for PR #1038, #895, so a token can be issued on CRC), #26 (criterion 3 waits for PR #1047, #765, and a CRC run of the operations with the smoke test on, decision 37), #16 (Perses dashboards not built; an alert not yet fired on CRC) and #28 (dashboards, KPIs, load test #92, Argo CD #64/#65/#84, v1 freeze, the final walk).
+
+**Main's CI** (`gh run list --branch main`, the last 14 push runs): 11 `success`, 3 `failure`. `f36de8c8` (PR #1011): job `front-door` failed; this is #1021, fixed by #1025. `7397db94` (PR #1005) and `2d662b50` (PR #1032): job `portal-ui` failed in each. At `7397db94` it was check CL-C, the clock defect #1020, fixed by #1029. At `2d662b50` it was check 23-V: axe found low color contrast on the sa-menu tooltip at 390 px in the dark theme (`portal.test.mjs:5797`); the next three runs on main passed it, so it is intermittent, filed as #1059 (sev:low). The last three runs on main (`2b1c3e33`, `ef574cb6`, `854132b8`) are `success`.
+
+**CRC run 49 passed on 2026-12-08, at main `4ff330a3`** (`workbench/cmapi/ob1-run49/resume.md`, run 49b; owner decision 36). The first attempt (main `b4b776ae`) stopped at step 1; the owner's go ("Resume, with (a)-(d)") cleared it. CRC was stopped and started 15:21Z to 15:27Z under the owner's authorization. What the file records, from cluster CRC unless it says kind:
+
+- **Policy bundle:** PR #35 in `cmapi-cluster-configs` (Part of cmapi#24), merge commit `c55475d8`, merged 17:11:25Z. Applied to CRC: 40 policies, all [Audit, Warn]; `GET /api/v1/policies/results?clusterId=CRC` answers state ok, hashState current, bundle 40/40/40/40.
+- **Deploy:** Route answered 200 at 17:15:16Z with commit `4ff330a3d1`. Migrator: `from_revision 0012 -> 0018` (migrations 0013 to 0018, one transaction of 0.164 s).
+- **Realm sync (step 20):** the Job completed with rc 0 in 9 s; it created the bot role `cmapi-automation` (#841); LDAP full sync: added 0, updated 13, removed 0, failed 0.
+- **Reader grants:** list and watch on roles, rolebindings, clusterroles, clusterrolebindings, SCCs, users and groups read back **true**, all false before the deploy.
+- **#15:** every read answered 200 on CRC and every `clusterId` was CRC (`check49.py`); on `KIND_CMAPI_TEST` (kind) the same, with 404 for a namespace cmapi does not manage and 503 `read-unavailable` for users and groups on a cluster that is not OpenShift. The control `cmapi.noaccess` got 403. UI check: 26 passed, 0 failed, with 12 screenshots (Clusters tab and the five Access lists, both clusters, installed Chrome). The run found that `NamespaceList` had no top-level `clusterId` (filed as #1037, fixed by #1042).
+- **#16:** Prometheus scraped both targets (`up` cmapi-api=1, cmapi-worker=1); 16 alerts, all 16 inactive; `GET /api/v1/admin/kpi` answered 200 for `cmapi.operator` with 21 KPIs, 10 of them not measured, and 403 for `cmapi.viewer`. The platform's `PodDisruptionBudgetAtLimit` fired for the one-instance `cmapi-db` (filed as #1035).
+- **End checks:** watch 0 BREACH; keycloak-0 restarts 13 before and after the run (started 15:26:34Z by the crc start); no pod outside `cmapi` gone or new; database counts 28/275/5/43 and md5 unchanged; objects 2197 before and after, 3 changed, all allowed; secret scan clean; no command refused.
+- **Not run:** firing an alert (the brief); `crc-proof.sh` in full; Argo CD, adoption and operations (outside the scope).
+
+**Merged since `baa43b73` (17 PRs), in merge order.**
+
+| Area | Issues | PR (merge commit, time) |
+|---|---|---|
+| Portal check C-A waits for the verdict chips' counts and rows, not the footer | Closes #1002 (sev:medium); Part of #27 | #1004 (`d72c5900`, 12-06 16:57Z) |
+| Records for 2026-12-06: tracker, handover, register | none | #1003 (`4164ea04`, 12-06 18:09Z) |
+| Opt-in automatic rnd and qa quota decreases (owner decision 30); the portal check R1-S waits for its data | Closes #996, #1006 (sev:medium); Part of #29 | #1000 (`0deceb49`, 12-07 20:40Z) |
+| Proves an email approval link grants nothing (decision 33); `:approve`'s 409 carries `state` | Closes #997, #998, #236; Part of #27 | #1001 (`428e6f3f`, 12-07 23:06Z) |
+| The stored-row check looks for an employee ID no generated value can hold (the flake had a 0.03% chance a run, by the PR's count) | Closes #850; Part of #19 | #1005 (`7397db94`, 12-08 00:21Z) |
+| The focus checks wait for the focus to be in the dialog | Closes #1010 (sev:medium); Part of #150 | #1011 (`f36de8c8`, 12-08 01:35Z) |
+| A planned write says the namespace is being read again, with its confirm off, until the plan on the new etag is back | Closes #1007, #1008 (both sev:medium); Part of #990 | #1009 (`b4b776ae`, 12-08 02:39Z) |
+| `node_modules` is ignored as a link too, and the tree is checked for stray links | Closes #1018 (sev:medium) | #1019 (`507515c2`, 12-08 05:32Z) |
+| A Check made offline waits for a connection; the earlier plan is no pass (`useNsWritePlan`) | Closes #1013 (sev:medium); Part of #990 | #1017 (`d73a699a`, 12-08 07:48Z) |
+| The #926 image-pairing checks of `ci-guard.py` get 13 mutants (found by the Opus 5.5 xhigh validation of the Codex-built #929) | Closes #1023 (sev:low) | #1026 (`594d55d0`, 12-08 09:15Z) |
+| CL-C fixes the page's and the stand-in's clocks, at 13:40 and 00:40 UTC | Closes #1020 (sev:medium) | #1029 (`78bce099`, 12-08 10:56Z) |
+| The front-door browser test starts nginx last, waits for its own `/healthz`, and retries a taken port | Closes #1021 (sev:medium) | #1025 (`4ff330a3`, 12-08 12:24Z) |
+| A cluster ID is checked where it enters: `clusters.yaml`, the import label, the registry's lookup; migration 0019 | Closes #891; Part of #15 | #1031 (`6a2b7fa7`, 12-08 19:14Z) |
+| One reading and one set of options for the seven dry-run hooks, so a check held offline or in flight is no pass | Closes #1016 (sev:medium); Part of #990 | #1032 (`2d662b50`, 12-08 20:28Z) |
+| A cluster ID ends with a letter or digit, as a label value must; migration 0020 | Closes #1030 (sev:medium) | #1045 (`2b1c3e33`, 12-08 22:21Z) |
+| Every list of one cluster's objects carries `clusterId`, so an empty page names its cluster (found by run 49) | Closes #1037 (sev:high); Part of #15 | #1042 (`ef574cb6`, 12-08 23:31Z) |
+| A `:retry` on the apply-mode merged path applies main's folder with unwritten kinds set aside | Closes #949 | #1040 (`854132b8`, 12-09 00:26Z) |
+
+Proof and reviewers per PR: the records of each PR's review comments were not re-read for this section; the PR bodies of #1000 and #1017 name Opus 5.5 at `xhigh` as author; the other bodies were read only for cause, fix and tests. Not verified: the author and the reviewers of each head.
+
+**Open PRs (read from `gh` at the time of writing).**
+
+| PR | Closes | State |
+|---|---|---|
+| #1038 | #895; Part of #24: the CRC and kind baselines write the token issuer's import (`import-secret.py --issuer`, `deploy/crc-issuer-import.sh`); the token goes through pipes and shell memory only | Head `dd02f8d9`; `BLOCKED`; rollup 6 success, 5 in progress, 1 skipped. Landing. Reviewer 2 (Opus 5.5 xhigh) found #1044 in it |
+| #1047 | #765; Part of #26 (criterion 3): cluster-onboard's `smoke-test` step and the engine's `onExit` cleanup | Head `31d0fccb`; `DIRTY` (it conflicts with main). **Ships with `operations.smokeTest.enabled: false`** (owner decision 37); the kind and CRC lab manifests set it true. Per the coordinator, the Opus validation of the merge found a deadlock that exists only in the merge, between #1040's row lock and #1047's birth record; the coordinator fixed it in the merge, with the regression test `test_smoke_birth_lock_1047.py` (not on origin; not verified here) |
+| #1054 | #1048 (sev:medium): an apply builds every body before its first write and sends dates as kubectl does | Head `adb210fc`; `BLOCKED`; rollup 5 success, 1 failure, 5 in progress, 1 skipped. Follow-ups filed: #1056, #1057 |
+
+**Owner decisions 34 to 39** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 34 | 2026-12-08 | The MCP stories #438 to #442 (epic #436, spike #437) are not part of v1. v1 is stories #13 to #29 |
+| 35 | 2026-12-08 | #27 (one real month of KPI export) and #29 criterion 2 (a real rightsizing PR and a 30-day zero-breach backtest) close at launch on the tested mechanism; the real windows start on CRC now and the checks are after launch |
+| 36 | 2026-12-08 | The coordinator may run the remaining real-cluster proofs on CRC: deploy main (run 49), the reader grants, Argo CD for cmapi's own delivery, then the proofs of #15, #16, #25, #26, #27 and #28 with the final walk; one run at a time behind the gate; cmapi namespaces only; no restart of the VM or shared services |
+| 37 | 2026-12-08 | #765's smoke test ships switched off (`operations.smokeTest` disabled by default); an operator enables it per cluster; CRC proves #26 criterion 3 with it on; further edge cases are follow-up issues, not blockers |
+| 38 | 2026-12-08 | Every line Codex writes (a PR, a review's fix snippet, a `land.sh` conflict resolution) is validated by an Opus 5.5 xhigh agent that did not write it, before it lands; a coordinator read does not replace it. Owner: "Can you review things with opus 5.5 xhigh for validating works built by codex" |
+| 39 | 2026-12-08 | Close the stories that are done: every acceptance criterion proven as written (its named test on main, main's CI green), with a proof comment per criterion that says what ran live, on which cluster, and what did not |
+
+**First catch under decision 38.** The Opus validation of the #1047 merge accepted Codex's text and found a High defect made by the merge alone: #1040's FOR UPDATE row lock in `watch_sync` blocked the smoke birth record's own transaction, so the worker hung with the Namespace made. Fixed in the merge commit `0164913a` (FOR NO KEY UPDATE, PostgreSQL 16 §13.3.2); `test_smoke_birth_lock_1047.py` fails without it with `LockNotAvailable` and passes with it (recorded on PR #1047).
+
+**Issues filed 2026-12-07 and 2026-12-08** (`gh issue list --state all --search "created:>=2026-12-07"`): 38 issues, 12 closed and 26 open. By severity label: closed 1 high, 10 medium, 1 low; open 4 medium, 22 low.
+
+| Issues | State | What |
+|---|---|---|
+| #1006, #1010, #1013, #1016, #1018, #1020, #1021, #1030 (medium) | closed | Portal flakes and offline dry-run defects, the `node_modules` link, the CL-C and front-door CI flakes, the cluster ID pattern; fixed by #1000, #1011, #1017, #1032, #1019, #1029, #1025, #1045 |
+| #1007, #1008 (medium) | closed by #1009 | A planned write after a 412 |
+| #1037 (high) | closed by #1042 | A list of one cluster's objects has no top-level `clusterId` |
+| #1023 (low) | closed by #1026 | The #926 image-pairing checks had no mutants |
+| #1044 (medium, security) | open | Verbose `oc` leaks Secret bodies in five more scripts; the rollback still deletes other objects by name (found in #1038) |
+| #1048 (medium) | open, PR #1054 | A plain date in a kept folder document fails an apply half-written |
+| #1051 (medium, security) | open | Every namespace delete's prune deletes by name, so a namespace replaced before the prune confirm is deleted |
+| #1055 (medium) | open | Smoke test follow-ups (decision 37): six edge cases and a per-cluster switch |
+| #1012, #1034 (low) | open | Portal check 749 timed out once on the Adopt tooltip; new-namespace status after an unplaced Check, with two checks failing under load |
+| #1014, #1015, #1028, #1033 (low) | open | Portal: a status line that is not a live region; a failed companion read loses an open round; Clusters tab "today" fixed at mount; pages disagree on a changed-and-reverted field |
+| #1022, #1024, #1035, #1036, #1058 (low) | open | `crc-trust.sh` timeout wording; test harnesses release a free port and take any listener; `PodDisruptionBudgetAtLimit` in `cmapi`; `crc-guard.py` refuses the `crc-admin` context; realm-test's 5 s default timeout |
+| #1027, #1039, #1041, #1043, #1046, #1049, #1050, #1052, #1053, #1056, #1057 (low) | open | Follow-ups to #904, #949, #1048, #1051 and #765; PlanView has no `clusterId`; the stand-in answers 404 for `/grants` and `/scc`; `propose-registry` text and CRC Helm values lacking `operations.smokeTest`; YAML reader differences from kubectl |
+
+Open sev:high issues (`gh issue list --label sev:high`): #770, #764, #157, #60, #35 (#1037 closed).
+
+**Tooling.** The coordinator's landing scripts are in the workbench, not the repository; see the handover for the changes made 2026-12-08.
+
+**Next.** (1) CRC run 50: fire an alert for #16, run a refused import for #15, the token issuer for #24 (after #1038), and the smoke test enabled for #26 (after #1047). (2) The implementers for #1044 and #1051 (security). (3) Then the #16 and #28 dashboards, Argo CD (#64, #65, #84), the load test #92, the v1 freeze and the final walk. The order the coordinator chooses: not verified.
+
+## Previous: 2026-12-06 (after 15:20Z) (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git log origin/main`, the PR bodies and review-record comments, the issue states, the main CI runs, `workbench/cmapi/decisions/2026-12-01-owner-answers.md`, `workbench/cmapi/feature-push/RULES.md`, `cmapi/contract/openapi.json` and the files named below, all on origin/main `baa43b73`; the coordinator checks it. Anything it could not read is marked "not verified". It adds to the 2026-12-04 afternoon section below. Each "CI" below is the PR's check rollup read from `gh` (11 successes and one skipped job on the head), not a run log.
 
