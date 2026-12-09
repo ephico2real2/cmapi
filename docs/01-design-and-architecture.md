@@ -59,7 +59,7 @@ The only path from cmapi to a cluster's desired state is a merged PR that the cl
 | Component | Where | Role | Talks to |
 | --- | --- | --- | --- |
 | cmapi-api | Hub, namespace cmapi | Gateway for every caller. Verifies the token, authorizes, plans, applies approval rules, records approvals, places namespaces, serves reads | Keycloak (JWKS, and the read-only admin API for directory lookups), Git host, PostgreSQL (cmapi schema), cmapi-capacity, each cluster's API (read) |
-| cmapi-worker | Hub, namespace cmapi | Jobs from the jobs table: open\_pr, sync\_pr\_state, watch\_sync, notify, expire\_check, built-in operation steps | Git host, Argo CD Applications on each cluster (read), PostgreSQL |
+| cmapi-worker | Hub, namespace cmapi | Jobs from the jobs table: push\_branch, open\_pr, pr\_checks, apply, merge, watch\_sync, channel\_notify, expire\_check, built-in operation steps | Git host, Argo CD Applications on each cluster (read), PostgreSQL |
 | cmapi-capacity | Hub, namespace cmapi, ClusterIP only | All Thanos work: snapshots, live namespace usage, daily sweep, retention | Each cluster's Thanos Querier and API (read), PostgreSQL (capacity schema) |
 | PostgreSQL | Hub | Two schemas: cmapi (requests, approvals, reservations, jobs, audit) and capacity (snapshots, verdicts, recommendations) | — |
 | Keycloak | Hub, namespace cmapi-sso | Realm ephico2real; LDAP federation, read-only | LDAP or AD |
@@ -503,7 +503,7 @@ All Thanos work runs in cmapi-capacity, a long-lived internal microservice with 
 | GET /api/v1/clusters/{clusterId}/namespaces/{ns}/analysis | Latest verdicts and recommendation |
 | GET /api/v1/clusters/{clusterId}/analysis/namespaces | Namespaces by verdict, within the caller's patterns |
 | POST /api/v1/clusters/{clusterId}/capacity/snapshots:run and /analysis/sweeps:run | Run now (operations:run) |
-| GET /api/v1/capacity and /api/v1/analysis/summary | Fleet aggregates over the caller's clusters |
+| GET /api/v1/capacity and /api/v1/analysis/summary | Fleet aggregates over the caller's clusters. `GET /api/v1/capacity` is built; `/api/v1/analysis/summary` is not (`docs/08-code-status.md`, section 4; it is not in `cmapi/contract/openapi.json`) |
 
 Placement, the capacity check inside every plan, and applying or dismissing recommendations stay in the API, because they write requests or reservations.
 
@@ -615,6 +615,8 @@ Every instance measures itself the same way: each component exposes /metrics, Se
 
 *observability flow: per instance.*
 
+**As built (2026-12-09).** The API and the worker each ship a ServiceMonitor (`helm/cmapi-api/templates/api.yaml:224`, `helm/cmapi-worker/templates/worker.yaml:229`) and the chart ships the PrometheusRule. Not built: every dashboard (the repository holds no PersesDashboard or GrafanaDashboard resource and no `dashboards.provider` value; `build-tracker.md`, the row of #16), and cmapi-capacity as a service of its own, so it has no ServiceMonitor. These metrics of the lists below are not in the code: `cmapi_adoptions_total`, `cmapi_analysis_runs_total`, `cmapi_analysis_slack_cores`, `cmapi_approval_timeout_seconds`, `cmapi_capacity_snapshot_age_seconds`, `cmapi_capacity_snapshot_runs_total`, `cmapi_capacity_target_ratio`, `cmapi_cluster_commitment_ratio`, `cmapi_component_replicas`, `cmapi_db_backup_last_success_timestamp_seconds`, `cmapi_db_backup_size_bytes`, `cmapi_db_connections`, `cmapi_db_connections_max`, `cmapi_db_oldest_transaction_seconds`, `cmapi_db_pool_connections`, `cmapi_db_pool_size`, `cmapi_db_size_bytes`, `cmapi_db_wal_bytes`, `cmapi_event_loop_lag_seconds`, `cmapi_leader`, `cmapi_outbox_pending`, `cmapi_policy_bundle_info`, `cmapi_policy_results`, `cmapi_recommendations`, `cmapi_reservations_active` and `cmapi_thanos_query_duration_seconds`. The self-reported system metrics that exist are `cmapi_process_memory_bytes`, `cmapi_process_memory_limit_bytes`, `cmapi_process_cpu_usage_seconds`, `cmapi_process_cpu_limit_cores`, `cmapi_process_cpu_periods`, `cmapi_process_cpu_throttled_periods` and `cmapi_process_cpu_throttled_seconds` (`core/observability.py`, `core/component_samples.py`).
+
 **Metrics.** Prefix cmapi\_. Labels stay low-cardinality: cluster\_id, environment, plugin, kind, action, status, reason. Never namespace, user or request ID; per-namespace figures are served by the API. cmapi\_build\_info{instance, version} on every component says which instance and release a series came from.
 
 | Component | Key metrics |
@@ -672,7 +674,7 @@ Keycloak's own metrics reach the same Prometheus through a ServiceMonitor in cma
 
 Two figures come from the platform rather than from cmapi, and are read by the rules and dashboards through the hub's Thanos Querier: container restarts and OOM kills (kube-state-metrics) and the database volume's fill (kubelet\_volume\_stats). prometheus\_client's own process\_\* and python\_gc\_\* series stay on as a cross-check.
 
-**Alerts (PrometheusRule, shipped in the chart).**
+**Alerts (PrometheusRule).** The chart ships 16 (`helm/cmapi-instance/files/prometheus-rules.yaml`): CmapiHighErrorRate, CmapiIdpUnavailable, CmapiGitUnavailable, CmapiClusterTokenExpiring, CmapiWorkerNotLooping, CmapiClusterUnreachable, CmapiMergeFailed, CmapiAppliedNotMerged, CmapiGitForeignBranch, CmapiSyncStuck, CmapiPruneStuck, CmapiWorkerBacklog, CmapiAutoApprovalPaused, CmapiMemoryNearLimit, CmapiCpuThrottled and CmapiPodRestarting. Of the table's rows, CmapiApprovalBacklog, CmapiCapacityServiceDown, CmapiCapacitySnapshotStale, CmapiCapacityTargetBreached, CmapiDbBackupStale, CmapiDbConnectionsHigh, CmapiDbLongTransaction, CmapiDbVolumeFilling, CmapiDriftDetected, CmapiEventLoopBlocked, CmapiPolicyBundleDrift and CmapiPruneAwaiting are designed, not built. CmapiWorkerNotLooping, CmapiMergeFailed, CmapiAppliedNotMerged, CmapiGitForeignBranch and CmapiPruneStuck are built and not in the table.
 
 | Alert | Fires when | Severity |
 | --- | --- | --- |
@@ -730,7 +732,7 @@ Which format ships is a chart value, so dashboards are pluggable like everything
 
 **Cross-instance view.** Each zone's Prometheus sees only its own instance, and instances never call each other. A fleet-wide KPI view would come from each instance's monthly KPI export, the same open question as the cross-instance report.
 
-**Logs and traces.** structlog JSON to stdout with request\_id, cluster\_id, plugin, caller and trace\_id; tokens and secret-bearing manifests are never logged. OpenTelemetry instruments FastAPI, httpx and SQLAlchemy and exports OTLP when a collector exists; it is off by default.
+**Logs and traces.** structlog JSON to stdout with request\_id, cluster\_id, plugin, caller and trace\_id; tokens and secret-bearing manifests are never logged. OpenTelemetry instruments FastAPI, httpx and SQLAlchemy and exports OTLP when a collector exists; it is off by default. Not built: OpenTelemetry (no code uses it, `docs/08-code-status.md`, section 4) and the `trace_id` log field; the log fields are request\_id, caller, cluster\_id and plugin (`cmapi/src/cmapi/core/observability.py:3`).
 
 ## API documentation: Swagger UI and ReDoc
 
@@ -848,7 +850,7 @@ One PostgreSQL, two schemas, each owned by one service: cmapi (API and worker) o
 | cmapi | change\_requests | One row per write: plugin, plan, idempotency key, base Git commit, status, Keycloak sub | API, worker |
 | cmapi | request\_events | Every state change of a request | API, worker |
 | cmapi | approvals | Required rule and each approval, including auto:\<policy> | API, worker |
-| cmapi | jobs | Work queue (open\_pr, sync\_pr\_state, watch\_sync, notify, expire\_check, operation\_step) | API, worker |
+| cmapi | jobs | Work queue (push\_branch, open\_pr, pr\_checks, apply, merge, watch\_sync, channel\_notify, expire\_check, operation\_step) | API, worker |
 | cmapi | capacity\_reservations | Placement holds per cluster and zone, with release reason | API |
 | cmapi | operations, operation\_steps | Operation runs and step state for the built-in engine | API, worker |
 | capacity | capacity\_snapshots | Cluster, zone and role rows every snapshot interval; 13 months in monthly partitions | cmapi-capacity |
@@ -876,6 +878,8 @@ Five phases to launch and one after it. Each phase ends in something a team can 
 4. **Service account access.** serviceaccounts, sa-grants and scc-grants with allowlists; sa-tokens. *Exit:* a team SA with a namespace edit grant and the anyuid SCC created through the API, audited end to end.
 5. **Lifecycle and launch.** Adoption; optional expiration (never in prod) with extend, set, make permanent, notices, grace and expired-namespace deletes, and the Expiration tab; deletes with extra approvals, Prune=confirm and operator confirmation; the Policies tab from Kyverno policy reports; daily usage sweep and verdicts with a 30-day shadow period, and the Namespace efficiency dashboard; reports, notifier, operations engine (built-in by default) with cluster-onboard and rebuild-verify; portal integration, generated CLI, runbooks, alerts, database backups with a tested restore; the staging and prod instances stood up from the same chart. *Exit:* every KPI in the KPI table reported from its dashboard and the monthly export for one month; v1 contract frozen.
 6. **After launch, first quarter.** Recommendations and the rightsizing loop for opted-in rnd and qa namespaces; weekly rebalance report; placement and recommendation backtests. *Exit:* first rightsizing PRs merged, and the placement backtest shows zero overcommit breaches over 30 days.
+
+**As built (2026-12-09).** `docs/08-code-status.md`, section 4, and `build-tracker.md` say what is built, phase by phase. From these phases, not built: cmapi-capacity as a service of its own with its remote mode and gateway (phase 3; the capacity plugin runs the embedded mode), `GET /api/v1/analysis/summary` (phase 3), and every dashboard (phase 5). Built in phase 4: serviceaccounts, grants, SCC grants and sa-tokens (stories #23 and #24).
 
 **Backlog.** Change sets and promote (promote now crosses instances, so it becomes an export from one instance submitted to the next), temporary quota bursts, capacity forecasting, showback, ownership attestation, outbound events, tamper-evident audit. SA token guardrails stay deferred.
 
