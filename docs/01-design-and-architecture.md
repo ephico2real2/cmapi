@@ -356,7 +356,7 @@ Keycloak is the only identity provider cmapi trusts. Roles in the token decide w
 | cmapi | None (resource server, audience); one per instance: cmapi-nonprod, cmapi-staging, cmapi-prod | Owns the six client roles |
 | cmapi-portal | Authorization Code + PKCE | Namespace portal |
 | cmapi-docs | Authorization Code + PKCE | Swagger UI |
-| cmapi-cli | Device Authorization Grant + offline\_access | cmapi login |
+| cmapi-cli | Device Authorization Grant + offline\_access | cmapi login (not built, #892; `cmapi-sdk/README.md`) |
 | svc-{team}-{purpose} | Client Credentials | One per pipeline or automation |
 
 **Roles.** cmapi-viewer, cmapi-onboarding, cmapi-requester, cmapi-approver, cmapi-operator, cmapi-admin and cmapi-auditor, plus cmapi-approval-relay for channel integrations such as ServiceNow (approvals:relay only; the named person must be eligible), and cmapi-automation, the bot role, for the service accounts of automation clients only. core/authz.py maps each to permissions such as namespaces:create (ask for a new namespace), namespaces:write (change or delete one), capacity:read or operations:run (operator and admin). A caller may do what the union of its roles grants: a lesser role held beside a greater one takes nothing away. Approver does not include requester, and self-approval is excluded by the caller's sub unless the environment allows it (rnd, dev).
