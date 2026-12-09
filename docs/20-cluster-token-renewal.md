@@ -49,7 +49,7 @@ HUB (cmapi's worker, cmapi-imports)                       MANAGED CLUSTER (its A
 7 the API and the worker relist (<= 300 s) and use it
 Any step fails -> cluster_token_renew_failed (a fixed reason), renewals_total{outcome="failure"} + 1,
 retry in 5, 10, 20, 40, then 60 s; CmapiClusterTokenExpiring fires at <= 10 % of the lifetime left;
-manual fallback: deploy/crc-reader-import.sh (CRC) or deploy/kind-import/up.sh (kind).
+manual fallback: deploy/crc-reader-import.sh and deploy/crc-issuer-import.sh (CRC) or deploy/kind-import/up.sh (kind).
 ```
 
 The steps, with the code that does each one:
@@ -162,9 +162,10 @@ cmapi's 20.
   (`deploy/manifests/environments/crc/50-monitoring.yaml`). **On CRC today it cannot fire:** the owner scaled
   `openshift-monitoring` to 0 on 2026-11-20 because of memory pressure on the MacBook. Until monitoring is back, the
   log event and the clusters view (`tokenExpiresAt`) are the signals.
-- **Manual fallback:** `deploy/crc-reader-import.sh` (CRC's own import) or `deploy/kind-import/up.sh` (kind). Both
-  take `CMAPI_TOKEN_DURATION`, `CMAPI_TOKEN_RENEW_BEFORE` or `CMAPI_TOKEN_RENEW_BEFORE_PERCENTAGE`. They print the expiry
-  and the same renewal time that the worker computes (`docs/13-crc-deployment.md`, "Renewal").
+- **Manual fallback:** `deploy/crc-reader-import.sh` (CRC's reader import), `deploy/crc-issuer-import.sh` (CRC's token-issuer
+  import, #895) or `deploy/kind-import/up.sh` (both of kind's). Each takes `CMAPI_TOKEN_DURATION`, `CMAPI_TOKEN_RENEW_BEFORE`
+  or `CMAPI_TOKEN_RENEW_BEFORE_PERCENTAGE`. Each prints the expiry and the same renewal time that the worker computes
+  (`docs/13-crc-deployment.md`, "Renewal").
 
 ## Proof
 

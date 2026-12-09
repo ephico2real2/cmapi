@@ -1,22 +1,28 @@
 # Source: docs/02-technical-design-v2.md, "The token issuer" (sa-tokens, #24)
 # Applied to every cluster by the cluster-baseline process, not by cmapi, beside cmapi-reader-rbac.yaml.
 # The issuer is an identity of its own: the reader's token, which every read uses, never mints a workload's token.
+# Each object is labelled app.kubernetes.io/part-of: cmapi, as cmapi's namespaces are: deploy/crc-rollback.sh deletes one only with it.
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: cmapi-issuer, namespace: cmapi-system}
+metadata: {name: cmapi-issuer, namespace: cmapi-system, labels: {app.kubernetes.io/part-of: cmapi}}
 ---
 # What the issuer may mint, whoever holds its token (#24, review finding A). RBAC below can only say "every ServiceAccount of a
 # bound namespace"; this policy narrows the issuer to the ServiceAccounts that the namespace's folder in Git declares, which
-# cmapi renders, sorted and comma-separated, into the Namespace's annotation cmapi.net/token-serviceaccounts, and to tokens of
-# at most one day (cmapi's own ceiling, core/cluster_tokens.py MAX_WORKLOAD_TOKEN_SECONDS). It matches the issuer alone: the
-# kubelet's and every other caller's TokenRequests are not evaluated. Its own renewal in cmapi-system is left to the Role
-# cmapi-issuer-renew and the clusterTokens policy (docs/18).
-# In this order on purpose: oc apply creates the objects as listed, so the policy is there before the grant it narrows.
+# cmapi renders, sorted and comma-separated, into the Namespace's annotation cmapi.net/token-serviceaccounts, and to unbound
+# tokens of at most one day (cmapi's own ceiling, core/cluster_tokens.py MAX_WORKLOAD_TOKEN_SECONDS). Unbound, because the API
+# server extends a Pod-bound token asked for 3607 seconds up to a year, while the answer's expirationTimestamp still says the
+# seconds asked for (token.go, "Only perform the extension when token is pod-bound";
+# kube-apiserver --service-account-extend-token-expiration, default true); cmapi asks for unbound tokens only
+# (core/clients/kube.py request_token). It matches the issuer alone: the kubelet's and every other caller's TokenRequests are
+# not evaluated. Its own renewal in cmapi-system is left to the Role cmapi-issuer-renew and the clusterTokens policy (docs/18).
+# In this order on purpose: the baselines apply this file one document at a time and stop at the first refusal
+# (deploy/kind-import/apply-in-order.sh), so the ClusterRole is created only once its policy and binding were. A plain
+# "oc apply -f" of the whole file would go on past a refused policy and create the ClusterRole all the same.
 # A TokenRequest passes validating admission (kubernetes release-1.31, pkg/registry/core/serviceaccount/storage/token.go,
 # "call static validation, then validating admission"), with request.name the ServiceAccount's name.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
-metadata: {name: cmapi-issuer-declared-only}
+metadata: {name: cmapi-issuer-declared-only, labels: {app.kubernetes.io/part-of: cmapi}}
 spec:
   failurePolicy: Fail
   matchConstraints:
@@ -41,13 +47,19 @@ spec:
     - expression: variables.ownRenewal || variables.declared
       reason: Forbidden
       message: cmapi-issuer may only issue a token for a ServiceAccount that the namespace's annotation cmapi.net/token-serviceaccounts lists
-    - expression: variables.ownRenewal || (has(object.spec.expirationSeconds) && object.spec.expirationSeconds <= 86400)
+    # A TokenRequest reaches CEL as a map with every key of its spec, an unset boundObjectRef as null ("boundObjectRef" has no
+    # omitempty, and the converter writes a nil pointer as a null key), and in CEL "has(e.f) indicates whether the string f is a
+    # key in the map" while "null does not connote absence" (cel-spec langdef): so has() alone is true for cmapi's unbound
+    # request, and the test is for null. cmapi/tests/core/issuerpolicy runs them in the API server's own CEL code.
+    - expression: >-
+        variables.ownRenewal || ((!has(object.spec.boundObjectRef) || object.spec.boundObjectRef == null)
+        && has(object.spec.expirationSeconds) && object.spec.expirationSeconds <= 86400)
       reason: Forbidden
-      message: cmapi-issuer may only issue a workload token of at most 86400 seconds
+      message: cmapi-issuer may only issue an unbound workload token of at most 86400 seconds
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
-metadata: {name: cmapi-issuer-declared-only}
+metadata: {name: cmapi-issuer-declared-only, labels: {app.kubernetes.io/part-of: cmapi}}
 spec:
   policyName: cmapi-issuer-declared-only
   validationActions: [Deny]
@@ -57,7 +69,7 @@ spec:
 # a system one included.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
-metadata: {name: cmapi-issuer}
+metadata: {name: cmapi-issuer, labels: {app.kubernetes.io/part-of: cmapi}}
 rules:
   - apiGroups: [""]
     resources: [serviceaccounts/token]
@@ -66,7 +78,7 @@ rules:
 # The issuer renews its own hub import (the worker's token_renew), as the reader does with cmapi-reader-renew.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
-metadata: {name: cmapi-issuer-renew, namespace: cmapi-system}
+metadata: {name: cmapi-issuer-renew, namespace: cmapi-system, labels: {app.kubernetes.io/part-of: cmapi}}
 rules:
   - apiGroups: [""]
     resources: [serviceaccounts/token]
@@ -75,7 +87,7 @@ rules:
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
-metadata: {name: cmapi-issuer-renew, namespace: cmapi-system}
+metadata: {name: cmapi-issuer-renew, namespace: cmapi-system, labels: {app.kubernetes.io/part-of: cmapi}}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cmapi-issuer-renew}
 subjects:
   - {kind: ServiceAccount, name: cmapi-issuer, namespace: cmapi-system}

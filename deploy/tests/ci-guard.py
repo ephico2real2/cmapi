@@ -10,6 +10,24 @@ steps = job["steps"]; fails = []
 def check(ok, label):
     print(("  ok   " if ok else "  FAIL ") + label)
     if not ok: fails.append(label)
+# The two jobs that run the core tests build issuerpolicy/main.go, the API server's admission CEL (#895): each sets up the exact Go
+# of its go.mod by a pinned action before its Test step, which requires Go rather than skip, and the module's sums lock each module.
+GO_MOD = "cmapi/tests/core/issuerpolicy/go.mod"
+module = open(os.path.join(ROOT, GO_MOD)).read()
+go_line = re.search(r"^go (\d+\.\d+\.\d+)$", module, re.M)
+check(go_line is not None and not re.search(r"^(toolchain|replace)\s", module, re.M), "issuerpolicy Go: an exact go line, no toolchain or replace")
+for jid in ("reference-code", "service"):
+    js = ci["jobs"][jid]["steps"]
+    setup = [s for s in js if s.get("uses", "").startswith("actions/setup-go@")]
+    test = next((s for s in js if s.get("name") == "Test"), None)
+    check(len(setup) == 1 and re.fullmatch(r"actions/setup-go@[0-9a-f]{40}", setup[0]["uses"]) is not None
+          and go_line is not None and str((setup[0].get("with") or {}).get("go-version")) == go_line.group(1)
+          and "issuerpolicy/go.sum" in str((setup[0].get("with") or {}).get("cache-dependency-path"))
+          and test is not None and js.index(setup[0]) < js.index(test) and (test.get("env") or {}).get("CMAPI_REQUIRE_GO") == "1",
+          f"{jid}: issuerpolicy's Go set up, pinned and required")
+sums = {tuple(l.split()[:2]) for l in open(os.path.join(ROOT, GO_MOD[:-3] + "sum")).read().splitlines() if re.fullmatch(r"\S+ \S+ h1:\S+=", l)}
+deps = re.findall(r"^\s*(?:require\s+)?(\S+) (v\S+)(?: // indirect)?$", module, re.M)
+check(bool(deps) and all((n, v + x) in sums for n, v in deps for x in ("", "/go.mod")), "issuerpolicy go.sum: every module and its go.mod hashed")
 check(job["runs-on"] == "ubuntu-24.04", "the runner is a named release, not ubuntu-latest")
 envs = [v for s in steps for v in (s.get("env") or {}).values() if "raw.githubusercontent" in v]
 check(envs and not [e for e in envs if re.search(r"/(master|main)/", e)], "the schema URLs are pinned by commit, not master or main")

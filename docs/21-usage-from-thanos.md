@@ -98,7 +98,7 @@ may have, does not count: the import check leaves `system:authenticated` out by 
   evidence is CRC 4.22.14.
 - **The old binding is retired.** The cluster-wide `cmapi-reader-monitoring` binding of `cluster-monitoring-view` is gone from
   the baseline, and an upgrade deletes it by name: `oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found`
-  (`examples/baseline/cmapi-reader-rbac.yaml:3-4`, `deploy/baseline-crc.sh:13`).
+  (`examples/baseline/cmapi-reader-rbac.yaml:3-4`, `deploy/baseline-crc.sh:16`).
 - **What the platform Role gives is more than cmapi uses.** The Role grants `create` and `update` as well as `get`, and the
   RoleBinding gives the reader all three on `prometheuses/api` `k8s`. cmapi only sends `GET`
   (`cmapi/src/cmapi/capacity/thanos.py:84`). A narrower Role of cmapi's own would be a second object to keep in step with the
@@ -167,7 +167,7 @@ calls, and is not the baseline:
   of the live reads lists and watches (story #15). The baseline's rules 1, 3, 4 and 5 grant `get`, `list` and `watch`.
   It leaves out `identities` of rule 5, rules 6 to 8, 9 (Argo CD Applications), the other four Kyverno policy kinds of rule 11
   and rule 12. Nodes are in a rule of their own, with the same verbs. Its rules are
-  `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml:29-64`.
+  `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml:31-66`.
 - It adds labels (`app.kubernetes.io/part-of: cmapi`) and has no `cmapi-token-issuer`.
 - Its objects in `openshift-monitoring` give the same grants as the baseline's, which a test holds equal (only labels differ)
   (`cmapi/tests/service/test_reader_thanos_grants_724.py:99-107`). Its `cmapi-reader-renew` is the baseline's.

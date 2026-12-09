@@ -2075,7 +2075,7 @@
   "    assert monitoring_grants(load(block)) == baseline",
   "    assert \"cluster-monitoring-view\" not in block"
  ],
- "docs/21-usage-from-thanos.md|deploy/baseline-crc.sh|13-13": [
+ "docs/21-usage-from-thanos.md|deploy/baseline-crc.sh|16-16": [
   "oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"
  ],
  "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|230-233": [
@@ -2127,7 +2127,7 @@
   "[ \"$usage_check\" = \"connected \" ] || fail \"cmapi's import check of CRC is not connected without usage findings: $usage_check\"",
   "say \"cmapi's import check finds the reader's own usage grants on CRC: no usage finding\""
  ],
- "docs/21-usage-from-thanos.md|deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml|29-64": [
+ "docs/21-usage-from-thanos.md|deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml|31-66": [
   "rules:",
   "  - apiGroups: [\"\"]",
   "    resources: [namespaces, resourcequotas, limitranges]",
