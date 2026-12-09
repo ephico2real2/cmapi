@@ -370,7 +370,7 @@
       "type": "stat",
       "id": 10,
       "title": "Seconds since the worker loop ran",
-      "description": "Age of the newest worker loop. CmapiWorkerNotLooping fires above 120 s (cmapi_worker_last_loop_timestamp_seconds).",
+      "description": "Age of the oldest worker loop: each worker pod sets its own heartbeat, and this shows the pod whose loop last ran longest ago. CmapiWorkerNotLooping fires for a pod above 120 s for 2 minutes (cmapi_worker_last_loop_timestamp_seconds, #1069).",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -408,7 +408,7 @@
             "uid": "${datasource}"
           },
           "refId": "A",
-          "expr": "time() - max(cmapi_worker_last_loop_timestamp_seconds{namespace=\"cmapi\"})",
+          "expr": "time() - min(cmapi_worker_last_loop_timestamp_seconds{namespace=\"cmapi\"})",
           "legendFormat": "age"
         }
       ],
