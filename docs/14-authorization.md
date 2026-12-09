@@ -193,8 +193,8 @@ A role can have a list of environments. The route checks the permission again wh
 | Read one namespace's quota, limits, metadata or expiry | The cluster's environment, by the same rule | `cmapi/src/cmapi/plugins/namespaces/reads.py:52-58` |
 | Change one namespace's quota or limits (`quotas:write`), or its metadata (`namespaces:write`) | The cluster's environment, for the route's own permission: the plan checks it there (`Pipeline.plan_namespace`, `permission`), so a role that grants `quotas:write` only in rnd cannot size a dev namespace | `cmapi/src/cmapi/core/pipeline.py:401` |
 | List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`), or scan the cluster (`adoption:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:59-65`, `cmapi/src/cmapi/core/pipeline.py:924` |
-| Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:147`, `:160`, `:174` |
-| Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:200`, `:240`, `:267`, `:299`, `:333` |
+| Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:148`, `:161`, `:175` |
+| Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:200`, `:240`, `:267`, `:300`, `:334` |
 | Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:205` |
 | Issue a ServiceAccount token (#24) | The cluster's environment | `cmapi/src/cmapi/plugins/sa_tokens/router.py`, `issue_token` |
 | List requests | Only the environments where the caller has `requests:read` | `requests.py:33` |
