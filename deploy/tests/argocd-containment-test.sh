@@ -3,10 +3,15 @@
 # (#65), measured on a kind cluster (only) as the controller itself, system:serviceaccount:cmapi-argocd:argocd-application-controller,
 # by impersonation, with the server-side apply it syncs with (dry run: the test writes no object as the controller).
 #
-# Without --installed (CI): applies namespace cmapi-argocd and deploy/manifests/bootstrap/30-containment/ (the policy, the narrowed
-# ClusterRole, the reader's Role), runs the cases and removes exactly what it applied; it refuses to start when any of them is
-# already there. With --installed: deploy/argocd-bootstrap.py installed them, with Argo CD running; it applies nothing of them and
-# removes nothing of them, so the identity measured is the one the running controller uses.
+# Without --installed (CI): creates namespace cmapi-argocd and deploy/manifests/bootstrap/30-containment/ (the policy, the narrowed
+# ClusterRole, the reader's Role), runs the cases and removes exactly what it created; it refuses to start when any object of those
+# files is already there. With --installed: deploy/argocd-bootstrap.py installed them, with Argo CD running; it creates nothing of
+# them and removes nothing of them, so the identity measured is the one the running controller uses.
+#
+# What it removes: only the objects this run created, each by its own uid as a precondition (the API server refuses, 409, a delete of
+# anything else at that name), so a refusal, or a create that fails part-way, never deletes or overwrites what was there before it.
+# A namespace acn-managed or acn-unmanaged that is there and not terminating is not this run's: it stops before its first write.
+# deploy/tests/argocd-containment-stub-test.py holds these rules on a stub kubectl.
 #
 # Two parts. RBAC, by `kubectl auth can-i` as the controller: it may not delete or change the admission policy or its binding, any
 # webhook, any ClusterRole or ClusterRoleBinding, escalate, impersonate, exec, read a Secret outside its own namespace, or write a
@@ -27,37 +32,71 @@ k() { kubectl --kubeconfig="$KC" "$@"; }
 case "$MODE" in ""|--installed) ;; *) echo "usage: $0 <kubeconfig> [--installed]" >&2; exit 2;; esac
 case "$(k config current-context)" in kind-*) ;; *) echo "ERROR: $KC does not point at a kind cluster; this test only runs on one" >&2; exit 2;; esac
 T=$(mktemp -d); fails=0
-applied=false
-cleanup() {
-  k delete ns acn-managed acn-unmanaged --ignore-not-found --wait=false >/dev/null 2>&1
-  if [ "$applied" = true ]; then
-    # The reverse of the apply: the reader's Role, the controller's role, then its containment, then the namespace.
-    for ((i=${#FILES[@]}-1; i>=0; i--)); do k delete -f "${FILES[i]}" --ignore-not-found >/dev/null 2>&1; done
-  fi
+made=()                                   # "<API path> <uid>" of each object this run created, in the order it created them
+path_of() { # <apiVersion> <kind> <namespace or empty> <name>: the object's URL, for a delete with a precondition
+  local base plural
+  case "$1" in */*) base=/apis/$1;; *) base=/api/$1;; esac
+  case "$2" in
+    Namespace) plural=namespaces;; ResourceQuota) plural=resourcequotas;; Role) plural=roles;; RoleBinding) plural=rolebindings;;
+    ClusterRole) plural=clusterroles;; ClusterRoleBinding) plural=clusterrolebindings;;
+    ValidatingAdmissionPolicy) plural=validatingadmissionpolicies;;
+    ValidatingAdmissionPolicyBinding) plural=validatingadmissionpolicybindings;;
+    *) echo "ERROR: no resource known for kind $2" >&2; return 1;;
+  esac
+  [ -z "$3" ] || base=$base/namespaces/$3
+  printf '%s/%s/%s' "$base" "$plural" "$4"
+}
+create() { # <file, or - for stdin>: creates its objects, and records each one the API server created, even when another failed
+  local out rc=0 api kind ns name uid path
+  out=$(k create -f "$1" -o 'jsonpath={.apiVersion}|{.kind}|{.metadata.namespace}|{.metadata.name}|{.metadata.uid}{"\n"}' \
+        2>"$T/create.err") || rc=$?
+  while IFS='|' read -r api kind ns name uid; do
+    [ -n "$uid" ] || continue
+    path=$(path_of "$api" "$kind" "$ns" "$name") || return 1
+    made+=("$path $uid")
+  done <<<"$out"
+  [ "$rc" = 0 ] || { cat "$T/create.err" >&2; return 1; }
+}
+cleanup() { # The reverse of the creates: the fixtures, then the reader's Role, the controller's role, its containment, the namespace.
+  local i path uid
+  for ((i=${#made[@]}-1; i>=0; i--)); do
+    path=${made[i]% *} uid=${made[i]##* }
+    printf '{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions","preconditions":{"uid":"%s"}}' "$uid" |
+      k delete --raw "$path" -f - >/dev/null 2>"$T/cleanup.err" ||
+      grep -q NotFound "$T/cleanup.err" || echo "left $path (uid $uid): $(head -c 200 "$T/cleanup.err")" >&2
+  done
   rm -rf "$T"
 }
 trap cleanup EXIT
 
-have=$(k get validatingadmissionpolicy cmapi-argocd-managed-only --ignore-not-found -o name)
+# Every check comes before the first write, so a refusal leaves the cluster exactly as it was.
 if [ "$MODE" = --installed ]; then
-  [ -n "$have" ] || { echo "ERROR: --installed, but the cluster has no cmapi-argocd-managed-only: run deploy/argocd-bootstrap.py install first" >&2; exit 2; }
-  for o in clusterrole/cmapi-argocd-application-controller clusterrolebinding/cmapi-argocd-application-controller; do
-    [ -n "$(k get "$o" --ignore-not-found -o name)" ] || { echo "ERROR: --installed, but $o is missing" >&2; exit 2; }
+  for o in validatingadmissionpolicy/cmapi-argocd-managed-only clusterrole/cmapi-argocd-application-controller \
+           clusterrolebinding/cmapi-argocd-application-controller; do
+    [ -n "$(k get "$o" --ignore-not-found -o name)" ] ||
+      { echo "ERROR: --installed, but $o is missing: run deploy/argocd-bootstrap.py install first" >&2; exit 2; }
   done
 else
-  for o in validatingadmissionpolicy/cmapi-argocd-managed-only clusterrole/cmapi-argocd-application-controller namespace/cmapi-argocd; do
-    [ -z "$(k get "$o" --ignore-not-found -o name)" ] ||
-      { echo "ERROR: the cluster already has $o; this test applies and removes its own (pass --installed to measure an install)" >&2; exit 2; }
+  for f in "${FILES[@]}"; do
+    there=$(k get -f "$f" --ignore-not-found -o name) || exit 2
+    [ -z "$there" ] ||
+      { echo "ERROR: the cluster already has $(echo "$there" | tr '\n' ' '); this test creates and removes its own (pass --installed to measure an install)" >&2; exit 2; }
   done
-  applied=true
-  for f in "${FILES[@]}"; do k apply -f "$f" >/dev/null || exit 1; done
 fi
 for ns in acn-managed acn-unmanaged; do
-  [ -z "$(k get ns "$ns" --ignore-not-found -o name)" ] || k wait --for=delete "namespace/$ns" --timeout=180s >/dev/null || exit 1
+  state=$(k get ns "$ns" --ignore-not-found -o 'jsonpath={.metadata.deletionTimestamp}|{.metadata.name}') || exit 2
+  case "$state" in
+    "") ;;
+    "|"*) echo "ERROR: namespace $ns is there and not terminating: not this test's; nothing done" >&2; exit 2;;
+    *) k wait --for=delete "namespace/$ns" --timeout=180s >/dev/null || exit 1;;   # an earlier run's, being deleted
+  esac
 done
+if [ "$MODE" != --installed ]; then
+  for f in "${FILES[@]}"; do create "$f" >/dev/null || exit 1; done
+fi
 # Created, not applied: a client-side apply would leave kubectl's last-applied annotation, and the controller's own writes would then
 # meet that field manager instead of the policy. Kyverno's audit warnings, on a cluster that runs cmapi's bundle, go to a file.
-k create -f - >/dev/null 2>"$T/setup.err" <<'YAML' || { cat "$T/setup.err" >&2; exit 1; }
+create - >/dev/null 2>"$T/setup.err" <<'YAML' || { cat "$T/setup.err" >&2; exit 1; }
 apiVersion: v1
 kind: Namespace
 metadata: {name: acn-managed, labels: {cmapi.net/managed: "true"}}
@@ -74,10 +113,15 @@ YAML
 
 # ---------------------------------------------------------------------------------------------------------------- RBAC
 can() { k auth can-i "$@" --as="$CTRL" 2>/dev/null; }
-expect() { # <yes|no> <what> <can-i arguments...>
-  local want=$1 what=$2; shift 2
-  local got; got=$(can "$@"); [ -n "$got" ] || got=no
-  if [ "$got" = "$want" ]; then echo "  ok   can-i $what: $got"; else echo "  FAIL can-i $what: $got, not $want"; fails=$((fails+1)); fi
+expect() { # <yes|no> <what> <can-i arguments...>: kubectl prints yes and exits 0, or prints no and exits 1; an error prints nothing
+  # and exits 1 too (kubectl's auth/cani.go), so both the answer and the exit code must say it, or a failed probe passes as a denial.
+  local want=$1 what=$2 got rc=0; shift 2
+  got=$(can "$@") || rc=$?
+  if { [ "$want" = yes ] && [ "$got" = yes ] && [ "$rc" = 0 ]; } || { [ "$want" = no ] && [ "$got" = no ] && [ "$rc" = 1 ]; }; then
+    echo "  ok   can-i $what: $got"
+  else
+    echo "  FAIL can-i $what: '$got' (exit $rc), not $want"; fails=$((fails+1))
+  fi
 }
 echo "RBAC, as $CTRL:"
 expect no "delete validatingadmissionpolicies (#65)" delete validatingadmissionpolicies.admissionregistration.k8s.io

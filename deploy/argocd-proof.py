@@ -557,8 +557,13 @@ def scale(c: Cluster, cfg, cid: str, count: int, repo: Repo) -> None:
     def deleting() -> bool:
         return set(deleting_applications(c)) >= set(apps.values())
     wait(f"scale: all {count} Applications deleting", deleting, 600, every=15)
-    held = [ns for ns in names if namespace_phase(c, ns) == "Active"]
-    say(f"scale: {len(held)} of {count} namespaces still Active before any approval")
+    # The hold is the measurement: a namespace that is not Active before any approval means Delete=confirm did not hold it.
+    phases = {ns: namespace_phase(c, ns) for ns in names}
+    lost = [f"{ns} ({phase or 'absent'})" for ns, phase in phases.items() if phase != "Active"]
+    if lost:
+        raise Stop(f"scale: {len(lost)} of {count} namespaces not Active before any approval: {', '.join(lost)}; "
+                   "Delete=confirm did not hold them")
+    say(f"scale: all {count} namespaces still Active before any approval")
     stamp = utc_now()
     for name in apps.values():
         c.run("annotate", "applications.argoproj.io", name, "-n", ARGO_NS, f"{DELETION_APPROVED}={stamp}", "--overwrite")

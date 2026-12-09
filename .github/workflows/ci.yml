@@ -532,6 +532,8 @@ jobs:
         run: python deploy/tests/argocd-bootstrap-test.py
       - name: The Argo CD proof's approve-delete guards and request driver, on stubs (#64)
         run: python deploy/tests/argocd-proof-test.py
+      - name: The containment test removes only what it created, and reads a failed can-i as a failure, on a stub kubectl (#65)
+        run: python deploy/tests/argocd-containment-stub-test.py
       - name: kubeconform on the manifests
         env:
           SCHEMAS: https://raw.githubusercontent.com/yannh/kubernetes-json-schema/102361970337d65537d40141dc29b991b8e95786/{{.NormalizedKubernetesVersion}}-standalone-strict/{{.ResourceKind}}{{.KindSuffix}}.json

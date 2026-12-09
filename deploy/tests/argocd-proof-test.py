@@ -12,6 +12,7 @@ import importlib.util
 import json
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -62,6 +63,53 @@ def refused(case: str, fake: Fake, request_check=None, why: str = "") -> None:
         check(why in str(exc) and not annotated, f"refused, and nothing annotated: {case} ({str(exc)[:90]})")
 
 
+def scale_lost_namespace() -> None:
+    """scale() measures that Delete=confirm holds every namespace of one removal merge: one namespace Terminating before any approval
+    stops the stage, and nothing is approved (#1079's review, M5). Stubs: cmapi's application_name, the renderer, top and the repo."""
+    sync = types.ModuleType("cmapi.core.sync")
+    sync.application_name = lambda template, cid, ns: template.format(clusterId=cid.lower(), namespace=ns)   # type: ignore[attr-defined]
+    sys.modules["cmapi.core.sync"] = sync
+    proof.render = lambda cfg, cid, ns: {f"clusters/{cid}/namespaces/{ns}/namespace.yaml": "kind: Namespace\n"}
+    proof.boot.top = lambda c, when: None
+    names = [f"abc-scale{i:02d}-rnd" for i in (1, 2, 3)]
+
+    class Cluster:
+        def __init__(self):
+            self.removed, self.calls = False, []
+
+        def run(self, *args: str, stdin: str | None = None, check: bool = True):
+            self.calls.append(args)
+            out = ""
+            if args[:2] == ("get", "namespace"):
+                approved = any(c[0] == "annotate" for c in self.calls)
+                out = "" if approved else ("Terminating" if args[2] == names[1] else "Active")
+            return subprocess.CompletedProcess(args, 0, out, "")
+
+        def json(self, *args: str):
+            if any(c[0] == "annotate" for c in self.calls):
+                return {"items": []}                               # approved: the Applications go
+            status = {"sync": {"status": "Synced", "revision": "abc"}, "health": {"status": "Healthy"}}
+            deleting = {"deletionTimestamp": "2026-12-09T08:00:00Z"} if self.removed else {}
+            return {"items": [{"metadata": {"name": f"cluster-configs-kind-{ns}", **deleting}, "status": status} for ns in names]}
+
+    class Repo:
+        def __init__(self, c: Cluster):
+            self.c = c
+
+        def merge(self, message: str, files: dict) -> str:
+            self.c.removed = all(v is None for v in files.values())
+            return "abc"
+    c = Cluster()
+    try:
+        proof.scale(c, None, "KIND", len(names), Repo(c))
+        stopped = ""
+    except proof.Stop as exc:
+        stopped = str(exc)
+    approvals = [x for x in c.calls if x[0] == "annotate"]
+    check(names[1] in stopped and "not Active before any approval" in stopped, f"a namespace not held stops the stage ({stopped[:120]!r})")
+    check(not approvals, f"and approves nothing ({len(approvals)} annotation(s))")
+
+
 def main() -> int:
     print("approve-delete:")
     deleting = "2026-12-09T08:00:00Z"
@@ -106,6 +154,9 @@ def main() -> int:
         check(False, "a sync_failed request stops the proof")
     except proof.Stop as exc:
         check("sync_failed" in str(exc), "a sync_failed request stops the proof")
+
+    print("the scale stage (kind):")
+    scale_lost_namespace()
     print(f"{fails} failure(s)")
     return 1 if fails else 0
 
