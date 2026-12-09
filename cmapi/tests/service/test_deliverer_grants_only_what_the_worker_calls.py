@@ -18,6 +18,7 @@ from pathlib import Path
 
 import yaml
 
+from conftest import FakeWrites
 from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -26,7 +27,7 @@ RESOURCE = {"Namespace": "namespaces", "ResourceQuota": "resourcequotas", "Limit
             "ServiceAccount": "serviceaccounts", "RoleBinding": "rolebindings"}
 
 
-class RecordingDeliverer:
+class RecordingDeliverer(FakeWrites):
     """The deliverer's KubeClient surface over the world's cluster, recording (verb, resource) as RBAC authorizes each call."""
 
     def __init__(self, kube):
