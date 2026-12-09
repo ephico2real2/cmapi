@@ -1,4 +1,5 @@
-"""The YAML of the Kubernetes manifests cmapi writes and reads: one writer (dump, dump_all) and one reader (load_all).
+"""The YAML of the Kubernetes manifests cmapi writes and reads: one writer (dump, dump_all) and one reader (load_all,
+and load_stream for every document of a file).
 
 The reader (#250). A file of a namespace's folder is a YAML stream, and a stream may hold several documents separated by
 `---`. PyYAML's safe_load "Parse[s] the first YAML document in a stream" and raises ComposerError "expected a single
@@ -129,9 +130,27 @@ def load_all(text: str | None) -> list[dict[str, Any]]:
     several. An empty document (a leading or trailing `---`, a comment alone) and a document that is not a mapping are no
     object, so no reader is handed one. Safe loading: only YAML's standard tags. A stream that is not YAML, or that holds a
     value its tag cannot construct, or that is nested deeper than Python's stack allows, raises yaml.YAMLError."""
+    return [d for d in load_stream(text) if isinstance(d, dict)]
+
+
+def load_stream(text: str | None) -> list[Any]:
+    """Every document of a YAML stream that holds something, in order, the ones that are no object kept too: a scalar, a
+    sequence, or an explicit `null` (None). For a comparison of a whole file (core/sync.py, written_documents_match), where a
+    document that is no object is still a difference. An empty document (a `---` with nothing after it) is left out: PyYAML
+    builds None for it as for a written `null`, so it is told apart by its node, which the parser gives no width
+    (parser.py process_empty_scalar: "ScalarEvent(None, None, (True, False), '', mark, mark)", PyYAML 6.0.2). The loop is
+    PyYAML's own load_all, node by node. Raises yaml.YAMLError as load_all does."""
+    loader = _KubeSafeLoader(text or "")
     try:
-        return [d for d in yaml.load_all(text or "", Loader=_KubeSafeLoader) if isinstance(d, dict)]
+        docs = []
+        while loader.check_node():
+            node = loader.get_node()
+            if not (isinstance(node, yaml.ScalarNode) and node.start_mark.index == node.end_mark.index):
+                docs.append(loader.construct_document(node))
+        return docs
     except RecursionError as exc:
         # PyYAML's parser and composer recurse once for each level of nesting, so a file some hundreds of levels deep
         # (measured with PyYAML 6.0.2 on Python 3.12: 500) exhausts the stack. It is the file's state, as a parse error is.
         raise yaml.MarkedYAMLError(problem="a document nested deeper than the reader can read") from exc
+    finally:
+        loader.dispose()

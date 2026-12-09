@@ -94,6 +94,12 @@ class RequestRepo:
         return list(self.s.scalars(select(RequestEventRow).where(RequestEventRow.request_id == request_id)
                                    .order_by(RequestEventRow.id)))
 
+    def last_event(self, request_id: str, events: Iterable[str]) -> str | None:
+        """Which of these events the request recorded last, or None when it recorded none of them."""
+        return self.s.scalar(select(RequestEventRow.event).where(RequestEventRow.request_id == request_id,
+                                                                 RequestEventRow.event.in_(list(events)))
+                             .order_by(RequestEventRow.id.desc()).limit(1))
+
     def delivery_mark(self, request_id: str, event: str) -> RequestEventRow | None:
         """The request's last `event`, when it was written for the PR that is open now: after the last pr_opened. A :retry from
         failed opens a new PR for the same request, and a mark of the earlier PR (merge_started, #858) says nothing of it."""
