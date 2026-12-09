@@ -122,23 +122,24 @@ def scale_lost_namespace() -> None:
     names = [f"abc-scale{i:02d}-rnd" for i in (1, 2, 3)]
 
     class Cluster:
-        def __init__(self):
-            self.removed, self.calls = False, []
+        def __init__(self, lost: str | None):
+            self.removed, self.calls, self.lost = False, [], lost
 
         def run(self, *args: str, stdin: str | None = None, check: bool = True):
             self.calls.append(args)
             out = ""
             if args[:2] == ("get", "namespace"):
-                approved = any(c[0] == "annotate" for c in self.calls)
-                out = "" if approved else ("Terminating" if args[2] == names[1] else "Active")
+                approved = any(c[0] in ("annotate", "patch") for c in self.calls)
+                out = "" if approved else ("Terminating" if args[2] == self.lost else "Active")
             return subprocess.CompletedProcess(args, 0, out, "")
 
         def json(self, *args: str):
-            if any(c[0] == "annotate" for c in self.calls):
+            if any(c[0] in ("annotate", "patch") for c in self.calls):
                 return {"items": []}                               # approved: the Applications go
             status = {"sync": {"status": "Synced", "revision": "abc"}, "health": {"status": "Healthy"}}
             deleting = {"deletionTimestamp": "2026-12-09T08:00:00Z"} if self.removed else {}
-            return {"items": [{"metadata": {"name": f"cluster-configs-kind-{ns}", **deleting}, "status": status} for ns in names]}
+            return {"items": [{"metadata": {"name": f"cluster-configs-kind-{ns}", "uid": f"uid-{ns}", **deleting}, "status": status}
+                              for ns in names]}
 
     class Repo:
         def __init__(self, c: Cluster):
@@ -147,15 +148,20 @@ def scale_lost_namespace() -> None:
         def merge(self, message: str, files: dict) -> str:
             self.c.removed = all(v is None for v in files.values())
             return "abc"
-    c = Cluster()
+    c = Cluster(lost=names[1])
     try:
         proof.scale(c, None, "KIND", len(names), Repo(c))
         stopped = ""
     except proof.Stop as exc:
         stopped = str(exc)
-    approvals = [x for x in c.calls if x[0] == "annotate"]
+    approvals = [x for x in c.calls if x[0] in ("annotate", "patch")]
     check(names[1] in stopped and "not Active before any approval" in stopped, f"a namespace not held stops the stage ({stopped[:120]!r})")
-    check(not approvals, f"and approves nothing ({len(approvals)} annotation(s))")
+    check(not approvals, f"and approves nothing ({len(approvals)} approval(s))")
+    c = Cluster(lost=None)
+    proof.scale(c, None, "KIND", len(names), Repo(c))
+    uids = [json.loads(x[x.index("-p") + 1])["metadata"]["uid"] if x[0] == "patch" else None
+            for x in c.calls if x[0] in ("annotate", "patch")]
+    check(uids == [f"uid-{ns}" for ns in names], f"every namespace held: each approved by the uid listed, as approve-delete does ({uids})")
 
 
 def crc_run_guards() -> None:
@@ -267,6 +273,13 @@ def main() -> int:
           f"approved: one write, on {APP} alone, by the uid it inspected ({notes})")
     stamp = body.get("metadata", {}).get("annotations", {}).get(proof.DELETION_APPROVED, "")
     check(stamp >= deleting, f"the approval ({stamp}) is not earlier than the deletion ({deleting})")
+    ahead = "2099-01-01T00:00:00Z"                                 # the API server's clock far ahead of this machine's
+    fake = Fake(True, [app(APP, ahead)])
+    proof.approve_delete(fake, "cluster-configs-crc", APP, lambda: None)
+    notes = approvals(fake)
+    sent = json.loads(notes[0][notes[0].index("-p") + 1]) if notes and "-p" in notes[0] else {}
+    stamp = sent.get("metadata", {}).get("annotations", {}).get(proof.DELETION_APPROVED, "")
+    check(stamp >= ahead, f"a deletion stamped later than this machine's clock: the approval is not earlier than it ({stamp})")
 
     print("the CRC request check (approve-delete --request):")
     request = {"requestId": "req-1", "clusterId": "CRC", "namespace": "abc-argoproof-dev", "action": "delete", "status": "awaiting_prune"}

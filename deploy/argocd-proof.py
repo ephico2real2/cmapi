@@ -127,6 +127,19 @@ def deleting_applications(c: Cluster) -> list[str]:
     return sorted(a["metadata"]["name"] for a in items if a["metadata"].get("deletionTimestamp"))
 
 
+def approve(c: Cluster, app: dict) -> str:
+    """Writes argocd.argoproj.io/deletion-approved on this Application, by its uid (a merge patch carrying metadata.uid fails,
+    "field is immutable", on any other object at that name), and returns the time written. Not earlier than the deletion: the
+    controller confirms only an approval at or after it ("parsedVal.After(since) || parsedVal.Equal(since)", IsDeletionConfirmed,
+    v3.5.9 types.go), so the time is the later of this machine's clock and the deletion's own time, and a clock behind the API
+    server's can never write an approval the controller ignores (both RFC 3339 in UTC to the second, so they compare as text)."""
+    meta = app["metadata"]
+    stamp = max(utc_now(), meta["deletionTimestamp"])
+    patch = {"metadata": {"uid": meta["uid"], "annotations": {DELETION_APPROVED: stamp}}}
+    c.run("patch", "applications.argoproj.io", meta["name"], "-n", ARGO_NS, "--type=merge", "-p", json.dumps(patch), "-o", "name")
+    return stamp
+
+
 def approve_delete(c: Cluster, appset: str, app_name: str, request_check: Callable[[], str | None] | None = None) -> None:
     """The guards of the coordinator's ruling 1 (deployment design), then the annotation. request_check names why the cmapi request
     does not allow it, or None when it does (CRC, crc_delete_reason); kind has no cmapi request, and the proof's own record stands
@@ -148,14 +161,8 @@ def approve_delete(c: Cluster, appset: str, app_name: str, request_check: Callab
         why = request_check()
         if why:
             raise Stop(why)
-    # Later than the deletion: the controller compares the annotation with the deletion's time (IsDeletionConfirmed), and an
-    # approval set before it is lost (measured in the design, logs/e2-stale.log).
-    stamp = utc_now()
-    if stamp <= app["metadata"]["deletionTimestamp"]:
-        time.sleep(1)
-        stamp = utc_now()
-    patch = {"metadata": {"uid": app["metadata"]["uid"], "annotations": {DELETION_APPROVED: stamp}}}
-    c.run("patch", "applications.argoproj.io", app_name, "-n", ARGO_NS, "--type=merge", "-p", json.dumps(patch), "-o", "name")
+    # An approval set before the deletion is lost (measured in the design, logs/e2-stale.log): approve() writes one at or after it.
+    stamp = approve(c, app)
     say(f"deletion of {app_name} approved at {stamp} (it began {app['metadata']['deletionTimestamp']})")
 
 
@@ -578,9 +585,9 @@ def scale(c: Cluster, cfg, cid: str, count: int, repo: Repo) -> None:
         raise Stop(f"scale: {len(lost)} of {count} namespaces not Active before any approval: {', '.join(lost)}; "
                    "Delete=confirm did not hold them")
     say(f"scale: all {count} namespaces still Active before any approval")
-    stamp = utc_now()
+    listed = {a["metadata"]["name"]: a for a in c.json("get", "applications.argoproj.io", "-n", ARGO_NS)["items"]}
     for name in apps.values():
-        c.run("annotate", "applications.argoproj.io", name, "-n", ARGO_NS, f"{DELETION_APPROVED}={stamp}", "--overwrite")
+        approve(c, listed[name])                   # each by the uid listed, as approve-delete does
     wait(f"scale: all {count} namespaces gone", lambda: not [ns for ns in names if namespace_phase(c, ns)], 900, every=15)
     wait(f"scale: all {count} Applications gone", lambda: not (set(apps.values()) & {
         a["metadata"]["name"] for a in c.json("get", "applications.argoproj.io", "-n", ARGO_NS)["items"]}), 300, every=10)
