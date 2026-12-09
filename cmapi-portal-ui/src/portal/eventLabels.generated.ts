@@ -35,6 +35,7 @@ export const EVENT_LABELS: readonly EventLabel[] = [
   {"name":"base_changed","label":"Superseded by Git","note":"The namespace's files changed in Git after the plan.","kind":"state change"},
   {"name":"merge_check","label":"Main compared with the plan","note":"Before a merge or an apply, cmapi compared main with the plan's base.","kind":"note"},
   {"name":"apply_started","label":"Apply started","note":"Apply delivery: cmapi began applying the PR's head before the merge.","kind":"note"},
+  {"name":"namespace_created","label":"Namespace made","note":"The smoke test's create made its namespace with a create-only write; its delete removes that UID and no other (#765).","kind":"note"},
   {"name":"merge_started","label":"Merge sent","note":"The merge was sent to the Git host, so main may hold the change; the request can no longer be cancelled (#858).","kind":"note"},
   {"name":"merge_unconfirmed","label":"Merge not confirmed yet","note":"The merge attempts ran out with no read of the PR; the request stays pr_open and the PR is read again (#858).","kind":"note"},
   {"name":"applied","label":"Applied to the cluster","note":"Apply delivery: the plan was applied and confirmed by a read.","kind":"state change"},

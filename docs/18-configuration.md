@@ -1088,7 +1088,7 @@ Nine plugins have writes (`WRITERS`): `namespaces`, `adoption` (#26), `capacity`
 
 ## `integrations.yaml`
 
-Optional. The code that reads it is `cmapi/src/cmapi/core/sync.py` (`DeliveryConfig.from_integrations`), `cmapi/src/cmapi/core/channels.py`, `cmapi/src/cmapi/core/operations.py` (`OperationsSettings.from_integrations`, #26) and `cmapi/src/cmapi/routers/admin.py`. The chart writes it from the values `delivery.*`, `argocd.*` and `notifier.*` (`deploy/helm/cmapi/templates/config.yaml`).
+Optional. The code that reads it is `cmapi/src/cmapi/core/sync.py` (`DeliveryConfig.from_integrations`), `cmapi/src/cmapi/core/channels.py`, `cmapi/src/cmapi/core/operations.py` (`OperationsSettings.from_integrations`, #26) and `cmapi/src/cmapi/routers/admin.py`. The chart writes it from the values `delivery.*`, `argocd.*`, `notifier.*` and `operations.smokeTest` (`deploy/helm/cmapi/templates/config.yaml`).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -1103,6 +1103,8 @@ Optional. The code that reads it is `cmapi/src/cmapi/core/sync.py` (`DeliveryCon
 | `operations.engine` | `builtin`, `argo-workflows` or `tekton` | `builtin` | The engine that runs operations (#26). `builtin` runs the steps in the cmapi worker, with their state in PostgreSQL. This build has no adapter for `argo-workflows` or `tekton`: an instance that names one starts and stays ready, and every `POST /api/v1/operations` answers 503 `operations-engine-unavailable`; the reads still answer, and a run the built-in engine started goes on. Another value stops the start (`OperationsSettings`, `core/operations.py`). Also reported by `GET /api/v1/admin/integrations` |
 | `operations.builtin.maxConcurrentSteps` | integer, 1 to 64 | `4` | The steps of every run that may be `Running` at once (queued or running now). A step that waits for a request, an import or a retry's backoff is `Waiting` and does not count. docs/02: "separate from request jobs, so operations never starve them". Another value stops the start |
 | `operations.argoWorkflows`, `operations.tekton` | mapping | None | Not read: the adapters are not built |
+| `operations.smokeTest.enabled` | true or false | false | Whether cluster-onboard runs its smoke test (#765, owner decision 37). Off, the step is Skipped with the reason, and the run can still succeed. On, it runs only on a cluster delivered in apply mode, and its namespace name (`cmapi-smoke-*`) is reserved for it. The kind and CRC lab manifests set it true |
+| `operations.smokeTest.labels`, `operations.smokeTest.annotations`, `operations.smokeTest.tier` | mappings of text, and a tier's name | None, and the create's default tier | What cluster-onboard's smoke namespace carries (#765). It is created and deleted through ordinary requests, so they meet `metadata-keys.yaml` as a person's create does: give each key it requires. The namespacePrefix key's value starts the smoke namespace's name. Left out, the smoke test's create is refused with each missing key named. A key other than these three, a value that is not text, or an empty tier stops the start (`SmokeTest`, `core/operations.py`). The chart writes it from the value `operations.smokeTest` |
 | `events.*` | mapping | `publisher: none` | Reported by the same route. No built code publishes events |
 | `notifier.smtp.host` | text | None | The SMTP host. Without it, only the portal channel is active, and expiry notices are recorded for the Expiration tab without an email |
 | `notifier.smtp.port` | integer | `25`, or `465` with `tls: implicit` | The SMTP port |
