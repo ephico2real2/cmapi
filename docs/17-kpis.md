@@ -153,6 +153,116 @@ Each figure of `database` is read where its limit is (`database_figures`, `cmapi
 - **The age is taken at `clock_timestamp()`, not `now()`**: `now()` is the "start of current transaction" ([functions-datetime](https://www.postgresql.org/docs/16/functions-datetime.html)), and "information about the current queries of all sessions is collected when any such information is first requested within a transaction" (monitoring-stats, 28.2.2), which is later. A transaction begun between the two has an `xact_start` after `now()`, and without the read's own row to keep the minimum down, its age would be negative. That collected information "will be displayed throughout the transaction" (28.2.2) while `clock_timestamp()` runs on, so the query is the first statement of the read: run after `pg_database_size`, the age would also count the time that figure took (measured 2026-12-04: a transaction ended 2 s before read 2.39 s).
 - **What cmapi's role sees**: "Ordinary users can only see all the information about their own sessions (sessions belonging to a role that they are a member of). In rows about other sessions, many columns will be null", and roles with `pg_read_all_stats` "can see all the information about all sessions" (monitoring-stats, 28.2.2). `state` and `xact_start` are among the null columns ([pgstatfuncs.c](https://github.com/postgres/postgres/blob/8cb14c11610ee5a5e23b2ae7ba712a61e612e5c3/src/backend/utils/adt/pgstatfuncs.c#L621-L628)). docs/12 gives cmapi's role no such grant (`pg_monitor` has it), so a transaction of another role in cmapi's database, a DBA's for example, is not seen.
 
+## The dashboards
+
+The eight dashboards of `docs/01` ("Dashboards") are Perses dashboards in the OpenShift console, under **Observe**, **Dashboards (Perses)**, in the instance's namespace. The Cluster Observability Operator shows them (1.5 or later, with its `monitoring` UIPlugin set to `perses.enabled: true`). They show the KPIs that have a metric, and the signals around them. The KPIs that the API computes from the database (the `live` rows above) are on the portal's KPIs tab.
+
+| What | Where |
+|---|---|
+| The source: one Grafana JSON for each dashboard | `dashboards/1-service-health.json` to `dashboards/8-system-resources.json` |
+| The conversion | `python dashboards/convert.py --write`, with podman or docker: `percli migrate --online` against Perses v0.54.0 in a container, the version that the operator runs on the hub, then `percli lint --online`. CI runs `--check` (job `manifests`). It fails when a panel, a query or a variable does not convert, or when a written file is not what the script writes |
+| The plain YAML | `deploy/manifests/environments/crc/55-perses-datasource.yaml` (PersesDatasource `cmapi-thanos`) and `56-perses-dashboards.yaml` (the eight PersesDashboards), `perses.dev/v1alpha2` |
+| The chart | `cmapi-instance`, `dashboards.provider: perses`. The default is `none`, because kind has no `perses.dev` CRDs; `helm/values/crc.yaml` sets `perses`. `grafana` and `both` are not built (#1063) |
+| The test | `cmapi/tests/service/test_dashboards.py` |
+| The decisions and their sources | [`docs/reviews/2026-12-09-dashboards/README.md`](reviews/2026-12-09-dashboards/README.md) |
+
+Each dashboard keeps these rules, and `test_dashboards.py` holds them:
+
+- Each query reads a metric that cmapi exports, or that the platform exports and the hub's Thanos Querier serves: Prometheus's `up`, kube-state-metrics, and the kubelet's volume figures.
+- Each selector names namespace `cmapi`. The chart changes it to the release's namespace, as it does in the alerts, so two instances on one hub do not mix.
+- A figure that no code exports is not drawn. Each dashboard has one text panel, "Not built yet", that names the figure, its designed metric and #1061. A text panel never reads as 0.
+- A gauge that each worker pod reads from the database (`cmapi_jobs_pending`, `cmapi_open_change_requests_oldest_age_seconds`, `cmapi_requests_in_state`) is read with `max`. Each worker pod reports the same count, so `sum` would multiply it by the number of worker pods.
+- The datasource forwards the viewer's own token to the Thanos Querier. So a person sees data only where the Thanos Querier lets that person read: `get` on `prometheuses/api` `k8s` in `openshift-monitoring`, which the platform's Role `cluster-monitoring-metrics-api` grants. The design gives the platform team the Perses dashboard editor role in the namespace and everyone else the viewer role (`persesdashboard-editor-role`, `persesdashboard-viewer-role`). Those bindings name the site's groups, so a person makes them; no file here does.
+
+"built": cmapi exports each metric. "platform": the platform exports each metric. "not built": no code exports it yet (#1061). 58 panels draw a query: 53 read cmapi's metrics and 5 read the platform's. 25 figures of the design are not built.
+
+| Dashboard | Panel | Metrics | Status |
+|---|---|---|---|
+| Service health | Request rate by status | `cmapi_http_requests_total` | built |
+| Service health | Server errors (share of requests) | `cmapi_http_requests_total` | built |
+| Service health | Latency p50, p90 and p99 | `cmapi_http_request_duration_seconds_bucket` | built |
+| Service health | Slowest routes (p90) | `cmapi_http_request_duration_seconds_bucket` | built |
+| Service health | Plans refused 503 validator-busy | `cmapi_validator_busy_total` | built |
+| Service health | Scrape targets up | `up` | platform |
+| Service health | Running releases | `cmapi_build_info` | built |
+| Service health | Seconds since the worker loop ran | `cmapi_worker_last_loop_timestamp_seconds` | built |
+| Service health | Jobs pending by kind | `cmapi_jobs_pending` | built |
+| Service health | Job failures by kind | `cmapi_job_failures_total` | built |
+| Service health | Oldest open request by state | `cmapi_open_change_requests_oldest_age_seconds` | built |
+| Service health | Requests in the states the alerts watch | `cmapi_requests_in_state`, `cmapi_requests_stalled` | built |
+| Service health | cmapi-capacity's requests, errors and latency | no metric | not built (#1061) |
+| Service health | Outbox | `cmapi_outbox_pending` | not built (#1061) |
+| Change flow | Requests by plugin | `cmapi_change_requests_total` | built |
+| Change flow | Requests by environment | `cmapi_change_requests_total` | built |
+| Change flow | Requests by status at submission | `cmapi_change_requests_total` | built |
+| Change flow | Lead time p90 by approval | `cmapi_change_lead_time_seconds_bucket` | built |
+| Change flow | Lead time p50 by approval | `cmapi_change_lead_time_seconds_bucket` | built |
+| Change flow | Approval wait p50 and p90 | `cmapi_approval_wait_seconds_bucket` | built |
+| Change flow | Validation refusals by source | `cmapi_validation_failures_total` | built |
+| Change flow | Plans refused before Git by code | `cmapi_plan_refusals_total` | built |
+| Change flow | Requests for an environment this instance does not serve | `cmapi_environment_not_served_total` | built |
+| Change flow | Operation runs by result | `cmapi_operation_runs_total` | built |
+| Change flow | Change failure rate | no metric | not built (#1061) |
+| Change flow | Self-service rate | no metric | not built (#1061) |
+| Change flow | Drift | `cmapi_sync_drift_total` | not built (#1061) |
+| Approvals | Oldest pending approval by environment | `cmapi_open_change_requests_oldest_age_seconds` | built |
+| Approvals | Approval wait p90 by rule | `cmapi_approval_wait_seconds_bucket` | built |
+| Approvals | Kill switch | `cmapi_auto_approval_paused` | built |
+| Approvals | Policy mode by environment | `cmapi_policy_mode` | built |
+| Approvals | Auto-approvals by policy | `cmapi_auto_approvals_total` | built |
+| Approvals | Fallbacks by guard | `cmapi_auto_approval_fallbacks_total` | built |
+| Approvals | Namespace expiry actions | `cmapi_expiry_actions_total` | built |
+| Approvals | Pending approvals by rule and channel | no metric | not built (#1061) |
+| Approvals | Approval window | `cmapi_approval_timeout_seconds` | not built (#1061) |
+| Approvals | Namespaces by expiry state | no metric | not built (#1061) |
+| Approvals | Policy failures by policy | no metric | not built (#1061) |
+| Capacity and placement | Placement answers by result | `cmapi_placement_requests_total` | built |
+| Capacity and placement | Clusters excluded by reason | `cmapi_placement_excluded_total` | built |
+| Capacity and placement | Backtest breaches (30 days) | `cmapi_placement_backtest_breaches` | built |
+| Capacity and placement | CPU and memory commitment and headroom by environment, region and zone | `cmapi_cluster_commitment_ratio`, `cmapi_cluster_quota_headroom`, `cmapi_capacity_target_ratio` | not built (#1061) |
+| Capacity and placement | Largest placement | no metric | not built (#1061) |
+| Capacity and placement | Snapshot age | `cmapi_capacity_snapshot_age_seconds`, `cmapi_capacity_snapshot_runs_total` | not built (#1061) |
+| Capacity and placement | Reservations | `cmapi_reservations_active` | not built (#1061) |
+| Namespace efficiency | Namespaces by state | `cmapi_namespaces` | built |
+| Namespace efficiency | Managed coverage by cluster | `cmapi_namespaces` | built |
+| Namespace efficiency | Slack cores by environment and region | `cmapi_analysis_slack_cores`, `cmapi_analysis_runs_total` | not built (#1061) |
+| Namespace efficiency | Verdict counts | no metric | not built (#1061) |
+| Namespace efficiency | Recommendations by state | `cmapi_recommendations` | not built (#1061) |
+| Namespace efficiency | Capacity recovered | `cmapi_recommendations` | not built (#1061) |
+| Fleet dependencies | Cluster status | `cmapi_cluster_status` | built |
+| Fleet dependencies | Import token life left | `cmapi_cluster_token_expiry_seconds` | built |
+| Fleet dependencies | Token renewals by outcome | `cmapi_cluster_token_renewals_total` | built |
+| Fleet dependencies | Cluster API calls by result | `cmapi_cluster_api_calls_total` | built |
+| Fleet dependencies | Clusters read without TLS verification | `cmapi_cluster_tls_insecure` | built |
+| Fleet dependencies | Git operations by result | `cmapi_git_operations_total` | built |
+| Fleet dependencies | Git operation latency p90 | `cmapi_git_operation_seconds_bucket` | built |
+| Fleet dependencies | Git host API calls by code | `cmapi_git_platform_requests_total` | built |
+| Fleet dependencies | Git host webhook deliveries | `cmapi_git_webhook_deliveries_total` | built |
+| Fleet dependencies | Sync signal: Argo CD notifications | `cmapi_argocd_webhook_deliveries_total` | built |
+| Fleet dependencies | Git workdir by worker pod | `cmapi_git_workdir_bytes` | built |
+| Fleet dependencies | Cluster API latency | `cmapi_cluster_api_calls_duration_seconds` | not built (#1061) |
+| Fleet dependencies | Thanos latency | `cmapi_thanos_query_duration_seconds` | not built (#1061) |
+| Access | Refused tokens by reason | `cmapi_auth_failures_total` | built |
+| Access | Top denied permissions | `cmapi_authz_denied_total` | built |
+| Access | Signing key (JWKS) refreshes by result | `cmapi_jwks_refresh_total`, `cmapi_jwks_keys_skipped_total` | built |
+| Access | Calls refused: identity provider unavailable | `cmapi_idp_unavailable_total` | built |
+| Access | Calls refused 429 by a rate limit | `cmapi_rate_limited_total` | built |
+| Access | Keycloak health | no metric | not built (#1061) |
+| System resources | Memory against limit | `cmapi_process_memory_bytes`, `cmapi_process_memory_limit_bytes` | built |
+| System resources | Memory used | `cmapi_process_memory_bytes` | built |
+| System resources | CPU against limit | `cmapi_process_cpu_usage_seconds_total`, `cmapi_process_cpu_limit_cores` | built |
+| System resources | CPU throttled periods | `cmapi_process_cpu_throttled_periods_total`, `cmapi_process_cpu_periods_total` | built |
+| System resources | Container restarts (15 min) | `kube_pod_container_status_restarts_total` | platform |
+| System resources | Last termination: OOMKilled | `kube_pod_container_status_last_terminated_reason` | platform |
+| System resources | Replicas ready | `kube_deployment_status_replicas_ready`, `kube_deployment_spec_replicas` | platform |
+| System resources | Database volume fill | `kubelet_volume_stats_used_bytes`, `kubelet_volume_stats_capacity_bytes` | platform |
+| System resources | Event-loop lag | `cmapi_event_loop_lag_seconds` | not built (#1061) |
+| System resources | Database pool and connections | `cmapi_db_pool_connections`, `cmapi_db_pool_size`, `cmapi_db_connections`, `cmapi_db_connections_max` | not built (#1061) |
+| System resources | Database size by schema and WAL | `cmapi_db_size_bytes`, `cmapi_db_wal_bytes` | not built (#1061) |
+| System resources | Oldest open transaction | `cmapi_db_oldest_transaction_seconds` | not built (#1061) |
+| System resources | Backup age | `cmapi_db_backup_last_success_timestamp_seconds` | not built (#1061) |
+
+
 ## Proof
 
 | What | Where it ran | Result |
@@ -162,7 +272,10 @@ Each figure of `database` is read where its limit is (`database_figures`, `cmapi
 | `cmapi_namespaces`: a managed, an unmanaged and two reserved namespaces give 1, 1 and 2; a cluster that is not listed has no sample; no drift counter is declared | The same suite, `tests/service/test_namespaces_metric.py` | 3 passed. On the code before #172 the metric had no sample |
 | The oldest open transaction (#974): one open in the server's `postgres` database reads 0.0; one open and idle in cmapi's database reads its age; one begun after the read's own transaction has no negative age | The service suite on macOS, PostgreSQL 16.15 on `127.0.0.1:55432`, 2026-12-04: `tests/service/test_kpis.py` | 14 passed. On `main` the first read 1.09 s and the third had no query to run. Four mutants, one for each clause of the query (`now()`, no `pid`, no `datname`, only `active`), each failed a test |
 | The recorded sample with a transaction open in `postgres` all through the run | The same suite, `tests/service/test_api_samples.py` with `CMAPI_WRITE_SAMPLES=1`, into a scratch copy | `oldestTransactionSeconds` 14.27 on `main`, 0.0 with the fix |
-| Any KPI value on a cluster, Prometheus scraping, a dashboard, an alert that fires | CRC | Not run. The CRC work is stopped (#157) |
+| The eight dashboards (#16): each query on a metric that cmapi or the platform exports, in namespace `cmapi`; each object valid against the operator's CRD; one "Not built yet" panel each; this document's table equal to them; the chart's files equal to the plain YAML | The service suite on macOS, 2026-12-09: `tests/service/test_dashboards.py` | 25 passed. On `main` (`854132b8`) 20 of the 25 failed; the 5 that passed test the metric check itself. A query on `cmapi_db_connections` and a "built" row for the event-loop lag each failed a test |
+| The conversion: `percli migrate --online` and `percli lint --online` of the eight sources against Perses v0.54.0 | `python dashboards/convert.py --check`, podman on macOS, 2026-12-09 | The written files are current. A source with a heatmap panel, which percli cannot convert, fails: "placeholder at .panels.0_0" |
+| The nine objects against CRC's API server | `oc apply --dry-run=server --validate=strict -n cmapi`, and the server-side form of step 6; CRC, COO 1.5.3, 2026-12-09 | 9 accepted, nothing persisted. A dashboard with no `layouts` and one with an unknown field were each refused |
+| Any KPI value on a cluster, Prometheus scraping, a dashboard that shows data, an alert that fires | CRC | Not run. The CRC work is stopped (#157) |
 
 ## Diagram sources
 
