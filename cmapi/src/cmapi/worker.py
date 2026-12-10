@@ -141,11 +141,18 @@ class Worker:
         with self.ctx.db.session() as s:
             jobs = JobRepo(s)
             counts = jobs.pending_counts()
-            OPEN_REQUEST_AGE.clear()      # a state with no open request must leave the gauge, or its alert never clears
             for kind in set(HANDLERS) | set(counts):
                 JOBS_PENDING.labels(kind).set(counts.get(kind, 0))
-            for status, env, age in oldest_open_ages(s):
+            # Each age is set in place, and a state with no open request left is removed after the query, never cleared before
+            # it: a scrape during the query would find no series, and CmapiSyncStuck's or CmapiPruneStuck's `for` start again (#1112).
+            ages = oldest_open_ages(s)
+            previous = {(sample.labels["status"], sample.labels["environment"])
+                        for family in OPEN_REQUEST_AGE.collect() for sample in family.samples}
+            for status, env, age in ages:
                 OPEN_REQUEST_AGE.labels(status, env).set(age)
+                previous.discard((status, env))
+            for status, env in previous:
+                OPEN_REQUEST_AGE.remove(status, env)
             counts = dict(s.execute(select(ChangeRequestRow.status, func.count()).where(ChangeRequestRow.status.in_(WATCHED_STATES))
                                     .group_by(ChangeRequestRow.status)).all())
             for state in WATCHED_STATES:

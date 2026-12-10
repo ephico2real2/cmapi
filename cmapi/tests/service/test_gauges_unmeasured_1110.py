@@ -132,3 +132,29 @@ def test_the_loop_logs_the_failed_read_and_goes_on(world, monkeypatch):
     assert passes == [True], "the pass went on to its job after the failed read"
     assert [e["log_level"] for e in capture.entries if e["event"] == "gauges_failed"] == ["warning"], capture.entries
     assert series("cmapi_requests_in_state") == {} and math.isnan(series("cmapi_auto_approval_paused")[()])
+
+
+def test_age_series_survive_a_successful_refresh(world, monkeypatch):
+    """#1112: a scrape during the age query sees the measurement before it, not an empty family, and a label set that the
+    completed query no longer returns is removed."""
+    import cmapi.worker as worker_mod
+
+    _, ctx, *_ = world
+    measured_world(ctx)
+    worker = Worker(ctx, "worker-1112")
+    worker.gauges()
+
+    name = "cmapi_open_change_requests_oldest_age_seconds"
+    before = series(name)
+    continuing = (("environment", "dev"), ("status", "sync_failed"))
+    assert continuing in before
+    assert len(before) == 3
+
+    def read_ages(session):
+        assert series(name) == before
+        return [("sync_failed", "dev", 120.0)]
+
+    monkeypatch.setattr(worker_mod, "oldest_open_ages", read_ages)
+    worker.gauges()
+
+    assert series(name) == {continuing: 120.0}
