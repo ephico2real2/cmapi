@@ -325,13 +325,13 @@ These caches are in the memory of each process, and are not shared: the signing 
 Story #23. A namespace's ServiceAccounts and the grants cmapi writes for them are objects of the namespace's folder in Git,
 `clusters/<cluster>/namespaces/<ns>/`; like the namespace itself, they are not rows of the database (docs/01, principle 3:
 "PostgreSQL holds history, not state"). Two files hold them, written only by the access plugins
-(`cmapi/src/cmapi/core/access.py:342`, `render`); a change of the namespace keeps both as Git holds them
+(`cmapi/src/cmapi/core/access.py:343`, `render`); a change of the namespace keeps both as Git holds them
 (`cmapi/src/cmapi/core/render/manifests.py`, `ACCESS_FILES`).
 
 | Object | File | Fields cmapi writes | Written by |
 |---|---|---|---|
-| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:197` (create), `change_metadata` (PATCH, PUT) |
-| RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:272`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:326`, `binding_doc` |
+| ServiceAccount | `serviceaccounts.yaml` | `metadata.name` (a DNS-1123 subdomain; never `default`, `builder` or `deployer`), `metadata.namespace`, `labels` (the request's, by the key classes of `metadata-keys.yaml`, plus `cmapi.net/cluster-id` and `cmapi.net/managed: "true"`, which say cmapi manages it), `annotations` (the request's, plus `cmapi.net/instance` and `cmapi.net/request-id`) | `cmapi/src/cmapi/core/access_plan.py:204` (create), `change_metadata` (PATCH, PUT) |
+| RoleBinding of a role grant | `rolebindings.yaml` | `metadata.name` `<sa>-<clusterrole>` or `<sa>-role-<role>` (`cmapi/src/cmapi/core/access.py:272`), in the ServiceAccount's namespace; `roleRef` kind `ClusterRole` or `Role` and its name; `subjects`: the one ServiceAccount, of the same namespace; the same labels and annotations | `cmapi/src/cmapi/core/access.py:327`, `binding_doc` |
 | RoleBinding of an SCC grant | `rolebindings.yaml` | `metadata.name` `<sa>-scc-<scc>` (`cmapi/src/cmapi/core/access.py:278`); `roleRef` the ClusterRole `system:openshift:scc:<scc>` (`cmapi/src/cmapi/core/access.py:40`); the one ServiceAccount subject | `binding_doc` |
 
 Never written: a ClusterRoleBinding (a ClusterRole grant is a RoleBinding in the ServiceAccount's namespace; the owner,
