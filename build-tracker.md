@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-09 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-10 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,87 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-09 (evening)
+## Current: 2026-12-10
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue bodies, `workbench/cmapi/ob1-run50/resume.md`, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/pages/REGISTRY.md`; the coordinator checks it. The CRC figures come from the run's own record, not from a new read of the cluster.
+
+`main` is `2cfbff58` (PR #1108, merged 2026-12-10T13:12:04Z). **Five PRs merged, in order** (merge commit and `mergedAt` from `gh pr view`; the first merged at 23:53Z on 2026-12-09 UTC, 17:53 in the Mac's zone on 2026-12-09 and not 2026-12-10).
+
+| PR | Issues | Merge commit, time (UTC) |
+|---|---|---|
+| #1096: CmapiWorkerNotLooping reads each worker pod (`Worker.alive_at`); a job within MAX_JOB_SECONDS keeps its heartbeat | Closes #1069 | `50a53ac8`, 2026-12-09 23:53Z |
+| #1097: the kill switch, backtest breaches and stalled requests (the three instance gauges) follow the stored state, from the worker only | Closes #1075, #1070 | `7ad75761`, 2026-12-10 01:03Z |
+| #1100: `apply-in-order.sh --record` hands the create's Update entry to the Apply entry, so every later run applies | Closes #1099 | `69f1696f`, 2026-12-10 08:13Z |
+| #1105: every change of a folder writes the token issuer's RoleBinding | Closes #1103 | `33e0bef1`, 2026-12-10 12:17Z |
+| #1108: the docs as built after #1078, #1079, #1096, #1097, #1100 and #1105. Codex gpt-6.2-astra drafted it; an Opus non-author validated it (decision 38) | Closes #1093 | `2cfbff58`, 2026-12-10 13:12Z |
+
+**Stories: 15 of 17 closed** (#13 to #29; `gh issue view`: only #16 and #28 are open).
+
+| Story | State |
+|---|---|
+| #26 | Closed 2026-12-10T09:35:44Z, with the proof of each criterion; criterion 3 (the four built-in operations, cluster-onboard with the smoke test) from CRC run 50c |
+| #24 | Closed 2026-12-09T21:16:47Z; its live token record is a comment of 2026-12-10T09:35:57Z (CRC run 50c, main `69f1696f`: `POST .../serviceaccounts/r50-token/tokens` answered 200 at 09:12:22Z) |
+| #16 | Open: the fleet-dependencies picture (Chrome on CRC overloads it), one alert fired on CRC, and the load test #92 |
+| #28 | Open: Argo CD on CRC (the owner's deploy key and two answers), #92, the v1 freeze and the final walk |
+
+**CRC run 50** (`workbench/cmapi/ob1-run50/resume.md`; every result is from cluster CRC unless said otherwise).
+
+| Part | What happened |
+|---|---|
+| 50a (2026-12-09) | Deployed `87d390b6`. The guard's watch wrote the stop file at 22:05:04Z: one poll of realm inkcast-staging had no answer within 3 s while CRC was under load (the Perses pictures in Chrome); keycloak-0 stayed at 13 restarts |
+| 50b (2026-12-10, after decision 43) | Cleared the stop and redeployed main `7ad75761`. **Stopped at step 7 (#1099):** `apply-in-order.sh` created the issuer's ValidatingAdmissionPolicy with `oc create`, so manager `cmapi-wave1` held its `matchConstraints` by Update and the server-side apply conflicted. Fixed by PR #1100 |
+| 50c (2026-12-10, after decision 45) | Cleared the stop at 08:58:26Z and deployed `69f1696f` (steps 6, 7, 21 and 22 rc 0; six "Update entry handed to its Apply entry" lines at step 7, no 409). cluster-onboard with the smoke test: **op-20261210-500c9bf2 Succeeded 6/6** at 09:07Z, with no 403 at the CI wait, because the owner added Actions read to the fine-grained token `cmapi-crc` (decision 42). That proved #26 criterion 3. **One live #24 token:** 200 at 09:12:22Z, audit row 60, expires after 10 minutes, the value never printed or kept; it first answered 422 (#1103) until the namespace's next change wrote the new binding (PR #1105 fixes that). The `r50-token` ServiceAccount was removed afterwards |
+| Stop of 50c | **At 09:29:48Z** the guard's watch wrote the stop file during the Chrome picture of fleet-dependencies: realm inkcast-prod did not answer for 10 s (node CPU 80%, the Mac's load about 10). fleet-dependencies was not shown. **The stop file stays** (`wt50-deploy/deploy/rendered/wave1-run/stop`) until a CRC step needs it |
+
+Not run in 50c: the fleet-dependencies picture and one fired alert (both #16).
+
+**Owner decisions 42 to 46** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 42 | 2026-12-09 | The owner adds Actions: Read and Commit statuses: Read and write to the fine-grained token `cmapi-crc` of cmapi-git-bot ("I'll add both (Recommended)") |
+| 43 | 2026-12-09 | Resume CRC run 50 after the guard's stop, with fewer reads at once and no Chrome screenshots while a request delivers ("Yes, resume (Recommended)") |
+| 44 | 2026-12-09 | The bot's permissions are the owner's; cmapi checks none. #1094 is parked in the Backlog (sev:low), its unreviewed draft on branch `fix/1094-bot-token-probe` |
+| 45 | 2026-12-10 | Resume CRC run 50 after step 7's stop ("go ahead"): redeploy main, run the smoke test, the live token, kind and the last dashboard picture |
+| 46 | 2026-12-10 | "go ahead" on the remaining work (#16 and #28); the coordinator reads it as a go for work that needs no owner input, starting with #92's design step on kind with seeded data. CRC's stop stays until a CRC step needs it |
+
+**Rendered pages** (workbench, `workbench/cmapi/pages/REGISTRY.md`), rebuilt from main `2cfbff58` (v4, 2026-12-10), light theme only. Links live in records only; a docs file must not hold them.
+
+| Page | Link |
+|---|---|
+| cmapi Technical Design v2 | https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb |
+| cmapi Design and Architecture | https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq |
+| cmapi Usage from Thanos | https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd |
+
+**Issues filed 2026-12-10** (`gh issue view`; severity from the `sev:` label).
+
+| Issue | State | Severity | What |
+|---|---|---|---|
+| #1093 | closed (#1108) | low (Backlog label kept) | docs/13 l.785 still said #24's policy-bundle PR is still to open |
+| #1094 | open | low (Backlog, parked by the owner, decision 44) | CRC: every request fails at pr_checks with 403 because the bot token lacks Actions read; the deploy does not check it |
+| #1098 | open | low (Backlog) | CI: the manifests job takes 24 to 32 minutes and is the slowest gate |
+| #1099 | closed (#1100) | **high** | docs/13 step 7 fails on every CRC deploy after the first (create, then server-side apply conflicts on the issuer policy) |
+| #1101 | open | low (Backlog) | `deploy/baseline-crc.sh` uses the field manager name `kubectl` |
+| #1102 | open | low (Backlog) | A Succeeded operation step keeps the note of its last Waiting poll |
+| #1103 | closed (#1105) | **medium** | A ServiceAccount request in a namespace delivered before #24 leaves the old issuer binding, so token issuance answers 422 |
+| #1104 | open | low (Backlog) | The renderer raises KeyError on an unchanged object that Git holds without `cmapi.net/request-id` |
+| #1106 | open | low (Backlog) | Objects added by hand to a cmapi-written file are dropped and pruned on the next change of the folder |
+| #1107 | open | low (Backlog) | `GET /admin/kpi` says the placement backtest and rightsizing recommendations are not built; both are |
+
+Of these 10, 3 are closed (#1093, #1099, #1103) and 7 are open. Also closed today by merged PRs: #1069 and #1075 (the open mediums of 12-09) and #1070. #1071 and #1072 remain open.
+
+**What is open.**
+
+1. **#16:** the fleet-dependencies picture (Chrome on CRC overloads it), one fired alert, and the load test #92.
+2. **#28:** Argo CD on CRC, which needs the owner's deploy key and two answers (the proof namespace `abc-argoproof-dev`; whether Argo CD adopts the `cmap-live-*` folders), plus #92, the v1 freeze and the final walk.
+3. **#92:** its design step started on 2026-12-10, two independent designs, one by Opus and one by Codex, run on kind with seeded data.
+4. **The owner's open question** on moving host CI reporting into the config repository's CI file, so that cmapi reads plain commit statuses.
+
+Not verified here: items 3 and 4 come from the coordinator's brief; no `gh` or `git` source states them. The 12-09 owner actions 3 to 5 (cancel older CI runs; sharing the live docs; the rollback e2e re-run) were not re-checked.
+
+**Next.** (1) The #92 design arbitration and its kind run. (2) The owner's deploy key and the two answers for #28. (3) The #16 picture and alert, once CRC's stop is cleared and the load allows. (4) Redraw the stale figures with /visual, light only.
+
+## Previous: 2026-12-09 (evening) (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/pages/REGISTRY.md`; the coordinator checks it. It adds to the 2026-12-08 section below, which is history. Times are `mergedAt` from `gh`, UTC.
 

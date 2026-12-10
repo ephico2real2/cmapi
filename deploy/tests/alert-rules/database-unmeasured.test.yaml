@@ -1,0 +1,134 @@
+# promtool test rules cases for the alerts on the worker's database gauges while the worker cannot read the database (#1110).
+# deploy/tests/alert-rules-test.py puts each rule source beside this file as rules.yaml and runs promtool on it; the format is
+# Prometheus's "Unit Testing for Rules" (https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
+#
+# Each worker pod reads six figures from the database every 15 s (cmapi/src/cmapi/worker.py, Worker.gauges). When a read fails,
+# none keeps the value of the read before it (Worker.gauges, _unmeasured): a gauge with labels has no series, so Prometheus writes
+# a staleness marker at the next scrape ('stale' here), and a gauge with no labels is NaN. Before #1110 each kept its last value
+# for the whole outage, and these alerts stayed firing on it. The series carry the labels a ServiceMonitor gives each pod.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: CmapiMergeFailed stops firing when the worker can no longer count the merge_failed requests
+    interval: 1m
+    input_series:
+      - series: 'cmapi_requests_in_state{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", state="merge_failed"}'
+        values: '1x30 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CmapiMergeFailed
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "A request is applied on its cluster and its PR did not merge: :retry merges it"}
+      - eval_time: 32m
+        alertname: CmapiMergeFailed
+        exp_alerts: []
+
+  # Each pod reads the same database on its own connections. A pod that cannot read it hides nothing that another pod still reads.
+  - name: one worker that cannot read the database does not resolve what another worker still counts
+    interval: 1m
+    input_series:
+      - series: 'cmapi_requests_in_state{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", state="merge_failed"}'
+        values: '1x30 stale'
+      - series: 'cmapi_requests_in_state{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090", state="merge_failed"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 40m
+        alertname: CmapiMergeFailed
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "A request is applied on its cluster and its PR did not merge: :retry merges it"}
+
+  - name: CmapiAppliedNotMerged stops firing when the worker can no longer count the applied requests
+    interval: 1m
+    input_series:
+      - series: 'cmapi_requests_in_state{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", state="applied"}'
+        values: '1x30 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CmapiAppliedNotMerged
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "A request has been applied and not merged for 15 minutes"}
+      - eval_time: 32m
+        alertname: CmapiAppliedNotMerged
+        exp_alerts: []
+
+  - name: CmapiSyncStuck stops firing when the worker can no longer read the oldest sync_failed request
+    interval: 1m
+    input_series:
+      - series: 'cmapi_open_change_requests_oldest_age_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", status="sync_failed", environment="dev"}'
+        values: '600+60x30 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CmapiSyncStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: cmapi, job: cmapi-worker, pod: cmapi-worker-a, instance: "10.0.0.1:9090",
+                         status: sync_failed, environment: dev}
+            exp_annotations: {summary: "A request is in sync_failed"}
+      - eval_time: 32m
+        alertname: CmapiSyncStuck
+        exp_alerts: []
+
+  - name: CmapiPruneStuck stops firing when the worker can no longer read the oldest awaiting_prune request
+    interval: 1m
+    input_series:
+      - series: 'cmapi_open_change_requests_oldest_age_seconds{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", status="awaiting_prune", environment="dev"}'
+        values: '90000+60x30 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CmapiPruneStuck
+        exp_alerts:
+          - exp_labels: {severity: warning, namespace: cmapi, job: cmapi-worker, pod: cmapi-worker-a, instance: "10.0.0.1:9090",
+                         status: awaiting_prune, environment: dev}
+            exp_annotations: {summary: "A delete has waited in awaiting_prune for over a day: no confirmation, or a namespace stuck Terminating"}
+      - eval_time: 32m
+        alertname: CmapiPruneStuck
+        exp_alerts: []
+
+  # Every kind's series leaves together: the read is one transaction, and the worker clears the gauge when it fails.
+  - name: CmapiWorkerBacklog stops firing when the worker can no longer count the jobs
+    interval: 1m
+    input_series:
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="merge"}'
+        values: '80x30 stale'
+      - series: 'cmapi_jobs_pending{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090", kind="watch_sync"}'
+        values: '40x30 stale'
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: CmapiWorkerBacklog
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: "More than 100 jobs pending for 15 minutes"}
+      - eval_time: 32m
+        alertname: CmapiWorkerBacklog
+        exp_alerts: []
+
+  # cmapi_auto_approval_paused has no labels of its own, so it is NaN while the switch cannot be read, as before a pod's first read
+  # (#1075). NaN is not == 1. When the read comes back with the switch still on, the alert starts its 24 hours again: during the
+  # outage nobody knew the switch was on.
+  - name: CmapiAutoApprovalPaused stops firing while the switch cannot be read, and counts its 24 hours again after
+    interval: 1m
+    input_series:
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '1x1500 NaN NaN NaN NaN NaN 1x1500'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}
+      - eval_time: 25h3m
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts: []
+      - eval_time: 49h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts: []
+      - eval_time: 49h10m
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}
