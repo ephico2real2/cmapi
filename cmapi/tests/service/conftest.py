@@ -539,8 +539,10 @@ class FakeValidator:
 
 
 class OneSecret(ImportSource):
-    def __init__(self, cluster_id="CRC"):
-        self.cluster_id = cluster_id
+    """The import of the fake cluster, and `more`: other imports a test adds, listed after it (#92: a stand-in's)."""
+
+    def __init__(self, cluster_id="CRC", more: tuple[dict[str, Any], ...] = ()):
+        self.cluster_id, self.more = cluster_id, more
         self.issuers: list[dict[str, Any]] = []     # the token-issuer imports (#24): none unless a test adds one
 
     def issuer_imports(self, cluster_id=None):
@@ -548,7 +550,8 @@ class OneSecret(ImportSource):
 
     def list(self):
         return [{"name": "cmapi-cluster-crc", "labels": {"cmapi.net/secret-type": "cluster", "cmapi.net/cluster-id": self.cluster_id},
-                 "annotations": {}, "data": {"apiUrl": "https://fake.cluster:6443", "token": "fake-token-1234567890"}}]
+                 "annotations": {}, "data": {"apiUrl": "https://fake.cluster:6443", "token": "fake-token-1234567890"}},
+                *self.more]
 
 
 # --------------------------------------------------------------------------- the app
@@ -606,8 +609,12 @@ UNLIMITED = {kind: Limit(1e9, 10**9) for kind in RATE_LIMIT_CLASSES}
 
 
 @contextmanager
-def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limits: bool = False):
-    """The app on one configuration folder, with fakes wired in: yields (client, ctx, git, kube, validator, keys)."""
+def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limits: bool = False,
+                more_imports: tuple[dict[str, Any], ...] = (), real_clients: frozenset[str] = frozenset()):
+    """The app on one configuration folder, with fakes wired in: yields (client, ctx, git, kube, validator, keys).
+
+    `more_imports` are imports listed beside the fake cluster's, and each cluster of `real_clients` is read with cmapi's own
+    KubeClient instead of the fake: a test's server stands in for its API (#92)."""
     git, kube, validator = FakeGit(), FakeKube(), FakeValidator()
     monkeypatch.setenv("CMAPI_DATABASE_URL", DB_URL)
     s = Settings(config_dir=config_dir, database_url=DB_URL, git_provider="gitea", git_url="https://git.test/api/v1",
@@ -616,8 +623,8 @@ def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limi
     import cmapi.core.context as context_mod
     monkeypatch.setattr(context_mod, "make_provider", lambda *a, **k: git)
     monkeypatch.setattr(context_mod, "CliValidator", lambda *a, **k: validator)
-    ctx = build_context(s, start_registry=False, import_source=OneSecret())
-    ctx.registry.client_factory = lambda *a, **k: kube
+    ctx = build_context(s, start_registry=False, import_source=OneSecret(more=more_imports))
+    ctx.registry.client_factory = lambda cid, *a, **k: KubeClient(cid, *a, **k) if cid in real_clients else kube
     ctx.registry.start_caches = True
     ctx.registry.refresh()
     assert ctx.registry.clusters["CRC"].status == "connected", ctx.registry.clusters["CRC"].findings
