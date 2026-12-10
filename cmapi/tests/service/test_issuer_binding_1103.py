@@ -127,11 +127,34 @@ def test_a_folder_already_current_keeps_the_binding_as_git_holds_it(granted):
     assert {kind: ISSUER_FILE in plan["changes"] for kind, plan in plans.items()} == {kind: False for kind in plans}
 
 
+def test_a_current_binding_with_a_comment_keeps_gits_text(granted):
+    """No churn either where Git holds the current binding with a comment: no access write changes the file, whose text stays
+    as Git holds it, as each other file that the write does not change."""
+    client, ctx, git, kube, validator, keys = granted
+    git.branches["main"][ISSUER_FILE] = "# The token issuer's binding.\n" + git.branches["main"][ISSUER_FILE]
+    git._sha("main")
+    plans = dry_runs(client, keys)
+    assert {kind: ISSUER_FILE in plan["changes"] for kind, plan in plans.items()} == {kind: False for kind in plans}
+
+
 def test_a_metadata_write_that_changes_nothing_is_still_no_change_in_a_folder_of_before_24(granted):
     """The binding rides with a change of the folder and never makes one: a merge patch that changes no key of the
     ServiceAccount is 422 no-change, as before #1103, also where the binding would be replaced."""
     client, ctx, git, kube, validator, keys = granted
     old_folder(git, kube, ctx.cfg.name, state="before-24")
+    r = client.patch(f"{SA_PATH}/metadata?dryRun=true", json={"labels": {"cmapi.net/team": "payments"}},
+                     headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)})
+    assert r.status_code == 422 and r.json()["code"] == "no-change", r.text
+
+
+@pytest.mark.parametrize("state", ["before-24", "no-binding"])
+def test_a_metadata_write_that_changes_nothing_is_no_change_where_the_namespace_lists_no_account(granted, state):
+    """The Namespace's list for the issuer rides with a change of the ServiceAccounts too, and never makes one: where Git's
+    namespace.yaml lists no account, the same merge patch is 422 no-change, as a write of a namespace's .../metadata that
+    changes no key is (Pipeline._plan_namespace). Before, it was a request of the metadata plugin, auto-approved by
+    team-metadata (environments '*' in the shipped rules), that changed namespace.yaml and the binding alone."""
+    client, ctx, git, kube, validator, keys = granted
+    old_folder(git, kube, ctx.cfg.name, state=state, listed=False)
     r = client.patch(f"{SA_PATH}/metadata?dryRun=true", json={"labels": {"cmapi.net/team": "payments"}},
                      headers={**auth(keys, "ola", **OLA), "If-Match": etag(client, keys)})
     assert r.status_code == 422 and r.json()["code"] == "no-change", r.text

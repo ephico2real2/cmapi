@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Mapping
 
 from cmapi.core import kube_yaml
-from cmapi.core.access import (ADMIN_ROLE, BINDINGS_FILE, PLATFORM_SERVICE_ACCOUNTS, SCC_ROLE_PREFIX, AccessFolder,
+from cmapi.core.access import (ACCESS_FILES, ADMIN_ROLE, BINDINGS_FILE, PLATFORM_SERVICE_ACCOUNTS, SCC_ROLE_PREFIX, AccessFolder,
                                binding_doc, declared_service_accounts, grant_name, is_managed, is_rbac_name, is_scc_binding, is_subdomain, names_subject,
                                render, scc_grant_name, scc_role_problem, unsafe_rules)
 from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
@@ -28,7 +28,7 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.pipeline import (Pipeline, Plan, check_if_match, count_refusal, folder_etag, metadata_of, namespace_doc,
                                  refuse_errors)
 from cmapi.core.ports import CapacityResult, Finding
-from cmapi.core.render.manifests import TOKEN_ISSUER_FILE, diff_files, folder, token_issuer_file
+from cmapi.core.render.manifests import diff_files, folder, token_issuer_file
 
 # The plugins of docs/02's module table, each its own name in plugins.yaml and in the approval rules' `plugin` fact.
 SERVICEACCOUNTS, SA_GRANTS, SCC_GRANTS, METADATA = "serviceaccounts", "sa-grants", "scc-grants", "metadata"
@@ -122,9 +122,10 @@ def _plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Cal
 
     files = rerender("(planned)")
     changes = {path: state for path, state in diff_files(prev, files).items() if state != "unchanged"}
-    # The issuer's binding goes with a change of the folder and never makes one: a write that changes nothing else is refused
-    # as it was before every write rendered it (#1103).
-    if changes.keys() <= {base + TOKEN_ISSUER_FILE}:
+    # A write changes the ServiceAccounts or their grants. The issuer's list and binding go with that change and never make
+    # one (#1103), as a write of a namespace's .../metadata that changes no key is refused though its renderer would bring the
+    # folder up to date (Pipeline._plan_namespace, #710).
+    if not changes.keys() & {base + name for name in ACCESS_FILES}:
         raise Problem.unprocessable("no-change", "The request changes nothing")
     findings = [*p.validator.validate(files, cluster_id, env, previous=prev), *result.findings]
     refuse_errors(findings)

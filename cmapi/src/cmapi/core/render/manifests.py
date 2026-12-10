@@ -24,7 +24,8 @@ hash all cover exactly what Argo CD applies. Rules:
 - Expiry keys are never written for prod (422 expiration-not-allowed).
 - serviceaccounts.yaml and rolebindings.yaml are the access plugins' (core/access.py): kept here as Git holds them.
 - token-issuer-rolebinding.yaml is written by every change of the folder, a namespace's here and an access plugin's
-  (token_issuer_file, #1103).
+  (token_issuer_file, #1103). It is cmapi's, as namespace.yaml and the tier's files are: written whole, so a document added
+  to it by hand goes, and Git's text is kept when it holds the issuer's binding alone.
 """
 from __future__ import annotations
 
@@ -198,14 +199,17 @@ def token_issuer_file(cluster_id: str, namespace: str, instance: str, request_id
                       previous: Mapping[str, str] | None, order: Callable[[Mapping[str, str]], dict[str, str]]
                       ) -> dict[str, str]:
     """token-issuer-rolebinding.yaml, which every change of a namespace's folder writes: the namespace renderer's and each
-    access plugin's (core/access_plan.py, #1103). It holds one object, the RoleBinding of TOKEN_ISSUER. A folder delivered
-    before #24 holds cmapi-token-issuer there, which bound the reader, and an adopted folder holds no binding: the change
-    replaces or adds it, and the object that Git no longer holds is pruned (#754). A new name, because "If you do want to
-    change the roleRef for a binding, you need to remove the binding object and create a replacement" (Kubernetes, RBAC,
-    https://kubernetes.io/docs/reference/access-authn-authz/rbac/, fetched 2026-12-10).
+    access plugin's (core/access_plan.py, #1103). The file is cmapi's and holds one object, the RoleBinding of TOKEN_ISSUER: it
+    is written whole, as the renderer writes namespace.yaml and the access plugins their files, so a document added to it by
+    hand goes with the change and its object is pruned. A folder delivered before #24 holds cmapi-token-issuer there, which
+    bound the reader, and an adopted folder holds no binding: the change replaces or adds it, and the object that Git no longer
+    holds is pruned (#754). A new name, because "If you do want to change the roleRef for a binding, you need to remove the
+    binding object and create a replacement" (Kubernetes, RBAC, https://kubernetes.io/docs/reference/access-authn-authz/rbac/,
+    fetched 2026-12-10).
 
     The binding keeps the request ID that the folder holds for it when nothing else of it changed, as the renderer keeps every
-    object's, so a folder that holds it already gets back the text that Git holds. `order`: MetadataKeys.ordered."""
+    object's. A file that holds that binding alone keeps Git's text, a comment or another layout too, as the renderer keeps an
+    object alone in its own file: no access write rewrites it for nothing. `order`: MetadataKeys.ordered."""
     doc = {"apiVersion": "rbac.authorization.k8s.io/v1", "kind": "RoleBinding",
            "metadata": {"name": TOKEN_ISSUER["role"], "namespace": namespace,
                         "labels": order({"cmapi.net/cluster-id": cluster_id, "cmapi.net/managed": "true"}),
@@ -218,7 +222,10 @@ def token_issuer_file(cluster_id: str, namespace: str, instance: str, request_id
     kept = ((held[-1].get("metadata") or {}).get("annotations") or {}).get("cmapi.net/request-id") if held else None
     if isinstance(kept, str) and _without_request_id(held[-1]) == _without_request_id(doc):
         doc["metadata"]["annotations"]["cmapi.net/request-id"] = kept
-    return {folder(cluster_id, namespace) + TOKEN_ISSUER_FILE: _dump([doc])}
+    path = folder(cluster_id, namespace) + TOKEN_ISSUER_FILE
+    text = (previous or {}).get(path)
+    # Every document of the file, objects or not (load_stream), so that the text kept holds nothing but the binding.
+    return {path: text if text is not None and kube_yaml.load_stream(text) == [doc] else _dump([doc])}
 
 
 class ManifestRenderer:
