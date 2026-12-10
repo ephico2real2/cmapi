@@ -45,6 +45,7 @@ check("deploy/render-test.sh" in runs, "render.sh's result is checked, not only 
 for script in ("deploy/tests/ldap-identities-test.sh", "deploy/secrets-test.sh", "deploy/tests/ci-guard.py", "deploy/tests/ci-guard-mutants.py", "deploy/tests/download-retry-test.py", "deploy/tests/doc12-test.py", "deploy/tests/kind-test-stubbed.sh", "deploy/tests/db-probe-test.py", "deploy/tests/mutate-secrets.py", "deploy/tests/np-reach-test.sh", "deploy/tests/deliverer-policy-test.sh", "deploy/tests/crc-guard-test.py", "deploy/tests/crc-scripts-test.sh", "deploy/tests/crc-backup-test.sh", "deploy/tests/doc13-test.py", "deploy/tests/realm-test.py", "deploy/tests/oidc-login-test.py", "deploy/tests/tree-hygiene.py",
                "deploy/tests/argocd-vendor-test.py", "deploy/tests/argocd-bootstrap-test.py", "deploy/tests/argocd-proof-test.py", "deploy/tests/argocd-containment-test.sh",
                "deploy/tests/argocd-containment-stub-test.py",
+               "deploy/tests/handover-test.py", "deploy/tests/apply-in-order-test.sh",
                "deploy/tests/alert-rules-test.py", "dashboards/convert.py --check"):
     check(script in runs, f"the job runs {script}")
 # #90, twice now: GNU's stat -f writes the file system's details on stdout before it fails, so "stat -f ... || stat -c ..." on Linux gives both. -c goes first, wherever a script reads a mode.
