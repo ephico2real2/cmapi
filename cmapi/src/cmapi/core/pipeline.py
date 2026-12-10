@@ -777,10 +777,9 @@ class Pipeline:
         # reaches this with an environment from a stored request, which a later configuration may no longer serve.
         if facts["environment"] not in self.cfg.allowed_environments:
             raise environment_not_served(self.cfg, facts["environment"])
-        req = self.cfg.approvals.decide(facts, paused=bool(self.auto_paused(session)), team_auto_today=team_auto_today)
-        if req.auto_fallback:
-            AUTO_FALLBACKS.labels(req.auto_fallback).inc()
-        return req
+        # Nothing is counted here: a plan, a dry run's too, records nothing, and submit may decide again. Submit counts the
+        # decision it stores (#1111).
+        return self.cfg.approvals.decide(facts, paused=bool(self.auto_paused(session)), team_auto_today=team_auto_today)
 
     # ---- plan a delete
     def plan_delete(self, who: Identity, cluster_id: str, ns: str, *, if_match: str | None, reason: str | None = None,
@@ -1099,6 +1098,10 @@ class Pipeline:
             self.capacity.reserve(repo.s, rid, plan.cluster_id, plan.hold, hold_term(row.requirement),
                                   placement_id=plan.placement_id)
         CHANGE_REQUESTS.labels(plan.plugin, plan.action, plan.env, row.status).inc()
+        # The two parts of auto-approval-rate, once for each request and from the decision stored in its `requirement`, which
+        # GET /admin/kpi counts (core/kpi.py): a policy's approval below, and the guard that stopped a matching policy (#1111).
+        if req.auto_fallback:
+            AUTO_FALLBACKS.labels(req.auto_fallback).inc()
         if auto:
             if req.auto and req.auto.startswith("auto:"):
                 AUTO_APPROVALS.labels(req.auto.removeprefix("auto:"), plan.env).inc()
