@@ -1253,10 +1253,10 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|278-278": [
   "def scc_grant_name(sa: str, scc: str) -> str:"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|326-326": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|327-327": [
   "def binding_doc(namespace: str, name: str, sa: str, kind: str, role: str, labels: Mapping[str, str],"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|342-342": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|343-343": [
   "def render(folder_path: str, before: AccessFolder, after: AccessFolder, previous: Mapping[str, str], *, request_id: str,"
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|40-40": [
@@ -1268,7 +1268,7 @@
  "docs/16-data-model.md|cmapi/src/cmapi/core/access.py|49-49": [
   "DEFAULT_SCCS = (\"nonroot-v2\", \"anyuid\")"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|197-197": [
+ "docs/16-data-model.md|cmapi/src/cmapi/core/access_plan.py|204-204": [
   "        doc = {\"apiVersion\": \"v1\", \"kind\": \"ServiceAccount\","
  ],
  "docs/16-data-model.md|cmapi/src/cmapi/core/auth.py|40-40": [

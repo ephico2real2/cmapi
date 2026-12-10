@@ -282,8 +282,9 @@ def scc_grant_name(sa: str, scc: str) -> str:
 @dataclass
 class AccessFolder:
     """The ServiceAccounts and RoleBindings of a namespace's folder, as Git holds them, each document in file order.
-    The ServiceAccounts of serviceaccounts.yaml and the RoleBindings of rolebindings.yaml; the token issuer's binding has
-    its own file and is the namespace renderer's."""
+    The ServiceAccounts of serviceaccounts.yaml and the RoleBindings of rolebindings.yaml. The token issuer's binding is in
+    its own file, token-issuer-rolebinding.yaml, which every change of the folder writes (manifests.token_issuer_file, #1103);
+    that file is not read here, so the binding is never a grant."""
 
     namespace: str
     service_accounts: list[dict[str, Any]]
