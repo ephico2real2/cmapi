@@ -223,7 +223,7 @@ spec:
         spec:
           display:
             name: Seconds since the worker loop ran
-            description: Age of the newest worker loop. CmapiWorkerNotLooping fires above 120 s (cmapi_worker_last_loop_timestamp_seconds).
+            description: 'Age of the oldest worker loop: each worker pod sets its own heartbeat, and this shows the pod whose loop last ran longest ago. CmapiWorkerNotLooping fires for a pod above 120 s for 2 minutes (cmapi_worker_last_loop_timestamp_seconds, #1069).'
           plugin:
             kind: StatChart
             spec:
@@ -246,7 +246,7 @@ spec:
                 spec:
                   datasource:
                     kind: PrometheusDatasource
-                  query: time() - max(cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"})
+                  query: time() - min(cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"})
                   seriesNameFormat: age
       '2_0':
         kind: Panel

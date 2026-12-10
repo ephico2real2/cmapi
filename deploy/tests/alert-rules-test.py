@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The alert rules under promtool (#1065), and the CmapiWorkerBacklog cases against the expressions that are wrong.
+"""The alert rules under promtool (#1065), and the cases of CmapiWorkerBacklog and CmapiWorkerNotLooping (#1069) against the
+expressions that are wrong.
 
 The rules are kept in two files of this tree that must stay equal: the PrometheusRule of
 deploy/manifests/environments/crc/50-monitoring.yaml, and helm/cmapi-instance/files/prometheus-rules.yaml (helm/tests/compare-plain.py
@@ -8,8 +9,9 @@ equal to the first. Each of the two is written as rules.yaml beside every case f
 its own, then read by `promtool check rules` and run by `promtool test rules` (Prometheus, "Unit Testing for Rules":
 https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
 
-Then each expression in MUTANTS replaces CmapiWorkerBacklog's in both copies, and the cases must fail on that alert. So the cases
-can fail, and they fail for each way of reading the gauge that is wrong, the expression before #1065 first.
+Then each expression in MUTANTS replaces CmapiWorkerBacklog's in both copies, and each in LOOP_MUTANTS replaces
+CmapiWorkerNotLooping's, and the cases must fail on that alert. So the cases can fail, and they fail for each way of reading the
+gauge that is wrong, the expression before the fix (#1065, #1069) first.
 
 usage: alert-rules-test.py [<promtool>] (default: promtool on PATH). Needs PyYAML. Exit 1 on any failure."""
 import pathlib
@@ -35,6 +37,17 @@ MUTANTS = {
     "the lowest pod total, not the highest": f"min(sum without (kind) ({GAUGE})) > 100",
     "the average pod total, not the highest": f"avg(sum without (kind) ({GAUGE})) > 100",
 }
+LOOP_ALERT = "CmapiWorkerNotLooping"
+LOOP = 'cmapi_worker_last_loop_timestamp_seconds{namespace="cmapi"}'
+LOOP_MUTANTS = {
+    "the expression before #1069: the newest heartbeat of all worker pods": f"absent({LOOP}) or (time() - max({LOOP})) > 120",
+    "the oldest heartbeat of all worker pods, with no pod named": f"absent({LOOP}) or (time() - min({LOOP})) > 120",
+    "no absent(): a worker that is gone or never started": f"(time() - {LOOP}) > 120",
+    "120 s is not more than 120 s": f"absent({LOOP}) or (time() - {LOOP}) >= 120",
+    "a pod that is gone keeps its last heartbeat for 15 minutes":
+        f"absent({LOOP}) or (time() - last_over_time({LOOP}[15m])) > 120",
+}
+ALERTS = {ALERT: MUTANTS, LOOP_ALERT: LOOP_MUTANTS}
 promtool = sys.argv[1] if len(sys.argv) > 1 else "promtool"
 fails: list[str] = []
 
@@ -56,14 +69,14 @@ def sources() -> dict[str, dict]:
     return {str(PLAIN.relative_to(ROOT)): rules[0]["spec"], str(CHART.relative_to(ROOT)): yaml.safe_load(CHART.read_text())}
 
 
-def backlog_rules(groups: dict) -> list[dict]:
-    return [r for g in groups["groups"] for r in g["rules"] if r.get("alert") == ALERT]
+def alert_rules(groups: dict, alert: str) -> list[dict]:
+    return [r for g in groups["groups"] for r in g["rules"] if r.get("alert") == alert]
 
 
-def with_expr(groups: dict, expr: str) -> dict:
-    """A copy of the rules whose CmapiWorkerBacklog has `expr`."""
+def with_expr(groups: dict, alert: str, expr: str) -> dict:
+    """A copy of the rules whose `alert` has `expr`."""
     copy = yaml.safe_load(yaml.safe_dump(groups))
-    for rule in backlog_rules(copy):
+    for rule in alert_rules(copy, alert):
         rule["expr"] = expr
     return copy
 
@@ -95,13 +108,15 @@ def main() -> int:
                 if r.returncode != 0:
                     print(r.stdout + r.stderr)
             check(all(r.returncode == 0 for r in results), f"{name}: promtool check rules and every case pass")
-            check(len(backlog_rules(groups)) == 1, f"{name}: one {ALERT} rule, which the mutants replace")
-            for m, (why, expr) in enumerate(MUTANTS.items()):
-                checked, *tests = run_cases(with_expr(groups, expr), pathlib.Path(tmp) / f"source-{n}-mutant-{m}")
-                failed = [r for r in tests if r.returncode != 0]
-                # The mutant must be valid PromQL that the cases refuse on this alert, not a file promtool cannot read.
-                check(checked.returncode == 0 and bool(failed) and all(f"alertname: {ALERT}" in r.stdout + r.stderr for r in failed),
-                      f"{name}: the cases refuse {expr} ({why})")
+            for a, (alert, mutants) in enumerate(ALERTS.items()):
+                check(len(alert_rules(groups, alert)) == 1, f"{name}: one {alert} rule, which the mutants replace")
+                for m, (why, expr) in enumerate(mutants.items()):
+                    work = pathlib.Path(tmp) / f"source-{n}-alert-{a}-mutant-{m}"
+                    checked, *tests = run_cases(with_expr(groups, alert, expr), work)
+                    failed = [r for r in tests if r.returncode != 0]
+                    # The mutant must be valid PromQL that the cases refuse on this alert, not a file promtool cannot read.
+                    refused = bool(failed) and all(f"alertname: {alert}" in r.stdout + r.stderr for r in failed)
+                    check(checked.returncode == 0 and refused, f"{name}: the cases refuse {expr} ({why})")
     print("alert rule cases failed:", len(fails))
     return 1 if fails else 0
 
