@@ -20,13 +20,14 @@ from datetime import date
 from pathlib import Path
 
 from prometheus_client import REGISTRY
-from sqlalchemy import text
+from sqlalchemy import event, func, select, text
 
 from cmapi.capacity import backtest
 from cmapi.capacity.reports import ReportRepo
-from cmapi.core.db.models import ChangeRequestRow
+from cmapi.core.db.models import ChangeRequestRow, JobRow
 from cmapi.core.db.repo import JobRepo, SwitchRepo
 from cmapi.core.lifecycle import State as S
+from cmapi.jobs import HANDLERS
 from cmapi.jobs.git_reconcile import GIT_RECONCILE_EVERY, git_reconcile
 from cmapi.worker import Worker
 
@@ -140,6 +141,60 @@ def test_git_reconcile_stores_its_count_with_the_next_run(world):
         assert JobRepo(s).pending("git_reconcile").payload == {"every": GIT_RECONCILE_EVERY, "stalled": 0}
     Worker(ctx, "worker-1075").gauges()
     assert exported(STALLED) == 0
+
+
+def test_the_backtest_read_leaves_the_report_body_in_the_database(world):
+    """PR #1097's review: each worker pod reads the newest backtest every 15 s, for its breach count alone. The body holds a row
+    for each placement of 30 days; measured with 10,000 of them, the whole row took 118 ms (median of 50) and the summary 3.4 ms."""
+    _, ctx, *_ = world
+    with ctx.db.session() as s:
+        ReportRepo(s).put("placement-backtest", date(2026, 11, 9), date(2026, 12, 9), backtest_report(4))
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(ctx.db.engine, "before_cursor_execute", record)
+    try:
+        Worker(ctx, "worker-1075").gauges()
+    finally:
+        event.remove(ctx.db.engine, "before_cursor_execute", record)
+    assert exported(BREACHES) == 4
+    reads = [q for q in statements if "capacity_reports" in q]
+    assert reads and not any("body" in q for q in reads), reads
+
+
+# --------------------------------------------------------------------------- a new worker pod
+
+
+def test_a_new_worker_pod_reads_the_stored_figures_before_its_first_job(world, monkeypatch):
+    """PR #1097's review: a new pod exports NaN until Worker.gauges has run. The loop ran a job first, so a pod that started with
+    a job due exported NaN for that whole job. With one worker, once the old pod's series were stale, NaN alone is not 1, and
+    CmapiAutoApprovalPaused started its 24 hours again at each rollout."""
+    from cmapi.worker import AUTO_PAUSED, BREACHES as BREACHES_GAUGE, REQUESTS_STALLED
+
+    _, ctx, *_ = world
+    with ctx.db.session() as s:
+        SwitchRepo(s).set("auto-approval", {"paused": True, "reason": "#1097"}, "ola")
+        ReportRepo(s).put("placement-backtest", date(2026, 11, 9), date(2026, 12, 9), backtest_report(4))
+        JobRepo(s).enqueue("git_reconcile", delay=GIT_RECONCILE_EVERY, payload={"every": GIT_RECONCILE_EVERY, "stalled": 2})
+        JobRepo(s).enqueue("first_job_probe")                                       # due now: the new pod's first job
+    for gauge in (AUTO_PAUSED, REQUESTS_STALLED, BREACHES_GAUGE):
+        gauge.set(math.nan)                                                         # a new pod, as cmapi.worker starts
+    worker = Worker(ctx, "worker-1097", poll_seconds=0.01)
+    seen: dict[str, float | None] = {}
+
+    def first_job(c, s, job):
+        """What a scrape reads while the new pod runs its first job."""
+        seen["done before"] = s.scalar(select(func.count()).select_from(JobRow).where(JobRow.done_at.is_not(None)))
+        seen.update({name: exported(name) for name in (PAUSED, STALLED, BREACHES)})
+        JobRepo(s).done(job)
+        worker.stop()
+
+    monkeypatch.setitem(HANDLERS, "first_job_probe", first_job)
+    worker.loop()
+    assert seen.pop("done before") == 0, "the probe was the pod's first job"
+    assert seen == {PAUSED: 1, STALLED: 2, BREACHES: 4}, "NaN here restarts CmapiAutoApprovalPaused's 24 hours"
 
 
 # --------------------------------------------------------------------------- which process exports them

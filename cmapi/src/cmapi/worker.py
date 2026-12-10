@@ -115,11 +115,11 @@ class Worker:
                                     .group_by(ChangeRequestRow.status)).all())
             for state in WATCHED_STATES:
                 REQUESTS_IN_STATE.labels(state).set(counts.get(state, 0))
-            # Each read by an index: the switch by name, the newest report by its primary key, and the one pending git_reconcile,
-            # which carries the count of the run before it (jobs/git_reconcile.py), by uq_jobs_pending.
+            # Each read by an index: the switch by name, the newest report's summary by its primary key, and the one pending
+            # git_reconcile, which carries the count of the run before it (jobs/git_reconcile.py), by uq_jobs_pending.
             AUTO_PAUSED.set(1 if self.ctx.auto_paused(s) else 0)
-            newest = next(iter(ReportRepo(s).latest("placement-backtest")), None)
-            BREACHES.set(_or_nan(newest.summary.get("breaches") if newest is not None else None))
+            summary = ReportRepo(s).latest_summary("placement-backtest")
+            BREACHES.set(_or_nan(summary.get("breaches") if summary is not None else None))
             reconcile = jobs.pending("git_reconcile")
             REQUESTS_STALLED.set(_or_nan((reconcile.payload or {}).get("stalled") if reconcile is not None else None))
 
@@ -253,6 +253,15 @@ class Worker:
         recurring_ready = False
         while not self._stop.is_set():
             LAST_LOOP.set_to_current_time()
+            # Before the job, not after it: a new pod exports NaN for the stored figures until its first read, and its first job
+            # can run for minutes. Once the old pod's series are stale, NaN alone is not 1, and CmapiAutoApprovalPaused would
+            # start its 24 hours again at each rollout (#1075).
+            if time.time() - last_gauges > 15:
+                try:
+                    self.gauges()
+                except Exception as exc:                              # noqa: BLE001
+                    log.warning("gauges_failed", error=str(exc)[:200])
+                last_gauges = time.time()
             try:
                 # In the loop, not before it: this replica's own migrate initContainer may be behind another's
                 # commit, and a database restart must not end the process.
@@ -276,12 +285,6 @@ class Worker:
                 except Exception as exc:                              # noqa: BLE001 - the watch is logged, the loop goes on
                     log.error("config_watch_failed", error=f"{type(exc).__name__}: {exc}"[:300])
                 last_config = time.time()
-            if time.time() - last_gauges > 15:
-                try:
-                    self.gauges()
-                except Exception as exc:                              # noqa: BLE001
-                    log.warning("gauges_failed", error=str(exc)[:200])
-                last_gauges = time.time()
             if not ran:
                 self._stop.wait(self.poll)
         log.info("worker_stopped", worker=self.worker_id)
