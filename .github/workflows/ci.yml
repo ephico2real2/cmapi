@@ -596,6 +596,8 @@ jobs:
         run: deploy/tests/crc-scripts-test.sh
       - name: The kind import scripts, on stubs of kind, kubectl and oc
         run: deploy/tests/kind-import-test.sh
+      - name: apply-in-order.sh's handover of its own create to its apply, on the managedFields CRC holds (#1099)
+        run: python deploy/tests/handover-test.py
       - name: docs/13's run
         run: python deploy/tests/doc13-test.py docs/13-crc-deployment.md
       - name: The backup on a real PostgreSQL of postgres-0's image family
@@ -652,6 +654,8 @@ jobs:
         run: deploy/tests/deliverer-policy-test.sh "$PWD/.ci.kubeconfig"
       - name: Argo CD's controller cannot leave its containment, as the controller (#65)
         run: deploy/tests/argocd-containment-test.sh "$PWD/.ci.kubeconfig"
+      - name: apply-in-order.sh --record runs twice, over CRC's state, and never forces, on the API server (#1099)
+        run: deploy/tests/apply-in-order-test.sh "$PWD/.ci.kubeconfig"
       - name: Delete the kind cluster
         if: ${{ !cancelled() }}
         run: kind delete cluster --name cmapi-ci --kubeconfig "$PWD/.ci.kubeconfig"
