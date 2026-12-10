@@ -267,9 +267,11 @@ def test_git_outage_during_open_revert_loses_nothing(world):
 
 
 def test_worker_survives_a_database_not_ready_at_startup(world, monkeypatch):
-    """helm's post-install migrate runs after --wait: the worker can start before the tables exist."""
+    """helm's post-install migrate runs after --wait: the worker can start before the tables exist. Worker.gauges also reads
+    JobRepo.pending (#1075), so it is stubbed: the failure must reach ensure_recurring, and only the retry may count."""
     client, ctx, git, kube, validator, keys = world
     w = Worker(ctx, "w", poll_seconds=0.01)
+    monkeypatch.setattr(Worker, "gauges", lambda self: None)
     real = JobRepo.pending
     n = {"v": 0}
 

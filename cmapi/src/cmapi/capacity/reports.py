@@ -32,6 +32,12 @@ class ReportRepo:
         return list(self.s.scalars(select(CapacityReportRow).where(CapacityReportRow.kind == kind)
                                    .order_by(CapacityReportRow.period_end.desc()).limit(limit)))
 
+    def latest_summary(self, kind: str) -> dict[str, Any] | None:
+        """The newest report's summary, without its body: a backtest's body holds a row for each placement of 30 days, and the
+        worker reads the summary every 15 s (worker.py, Worker.gauges; PR #1097's review)."""
+        return self.s.scalar(select(CapacityReportRow.summary).where(CapacityReportRow.kind == kind)
+                             .order_by(CapacityReportRow.period_end.desc()).limit(1))
+
     def prune(self, today: date) -> int:
         return self.s.execute(delete(CapacityReportRow).where(
             CapacityReportRow.period_end < today - timedelta(days=RETENTION_DAYS))).rowcount or 0

@@ -195,7 +195,7 @@ A role can have a list of environments. The route checks the permission again wh
 | List the adoption candidates or the skipped namespaces, or adopt a namespace (#739: `namespaces:write`), or scan the cluster (`adoption:write`) | The cluster's environment | `cmapi/src/cmapi/plugins/adoption/router.py:59-65`, `cmapi/src/cmapi/core/pipeline.py:925` |
 | Read one request, its events or its approval status | The request's environment | `cmapi/src/cmapi/routers/requests.py:148`, `:161`, `:175` |
 | Approve, reject, cancel, retry or revert a request | The request's environment | `requests.py:200`, `:240`, `:267`, `:300`, `:340` |
-| Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:205` |
+| Confirm a prune | The request's environment | `cmapi/src/cmapi/routers/admin.py:204` |
 | Issue a ServiceAccount token (#24) | The cluster's environment | `cmapi/src/cmapi/plugins/sa_tokens/router.py`, `issue_token` |
 | List requests | Only the environments where the caller has `requests:read` | `requests.py:33` |
 | List quotas | Only the environments where the caller has `objects:read` | `cmapi/src/cmapi/plugins/quotas/__init__.py:70-71` |

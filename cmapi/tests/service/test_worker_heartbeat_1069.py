@@ -100,23 +100,24 @@ def test_a_job_past_max_job_seconds_stops_the_heartbeat_where_its_time_ran_out(w
 
 def test_a_loop_stuck_after_a_job_stops_the_heartbeat_at_the_end_of_that_job(world, monkeypatch):
     """The end of a job is the loop's last sign of life, not the start of the pass before the job. And a loop stuck between jobs,
-    here in its database gauges, does not move the heartbeat."""
+    here in its Git sweep, does not move the heartbeat. Not in its database gauges: a pass reads them before its job (#1075), and
+    the next read is 15 s later."""
     probe = Probe()
     w = probe_worker(world, monkeypatch, probe)
     stuck, unstick = threading.Event(), threading.Event()
 
-    def gauges() -> None:
+    def sweep() -> None:
         stuck.set()
-        assert unstick.wait(30), "the test never released the gauges"
+        assert unstick.wait(30), "the test never released the sweep"
 
-    monkeypatch.setattr(w, "gauges", gauges)
+    monkeypatch.setattr(w, "sweep", sweep)
 
     def check() -> None:
         try:
             time.sleep(1.5)
             ended = time.time()
             probe.release.set()
-            assert stuck.wait(10), "the loop did not reach its gauges after the job"
+            assert stuck.wait(10), "the loop did not reach its sweep after the job"
             time.sleep(1.5)
             beat = scrape()
             assert beat >= ended

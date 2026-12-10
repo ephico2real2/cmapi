@@ -1,0 +1,87 @@
+# promtool test rules cases for CmapiAutoApprovalPaused (#1075). deploy/tests/alert-rules-test.py puts each rule source beside this
+# file as rules.yaml and runs promtool on it; the format is Prometheus's "Unit Testing for Rules"
+# (https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
+#
+# Every worker pod reads the stored kill switch every 15 s and exports it (cmapi/src/cmapi/worker.py, Worker.gauges): 1 paused,
+# 0 running, NaN before the pod's first read. The API exports nothing for it; an API pod of a release before #1075 exported the
+# switch as it last observed it, 0 from start. The series carry the labels a ServiceMonitor gives each pod.
+rule_files:
+  - rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: the stored switch is paused for 25 hours and both workers read it; it fires after 24 hours, once and with no pod's labels
+    interval: 1m
+    input_series:
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '1x1500'
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090"}'
+        values: '1x1500'
+    alert_rule_test:
+      - eval_time: 23h50m
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts: []
+      - eval_time: 25h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}
+
+  # Paused through API pod a, resumed through API pod b: pod a of an older release keeps the 1 it observed, and the workers read
+  # the stored switch, 0. The switch is off, so nothing fires.
+  - name: an API pod's stale 1 and the workers' 0 from the stored switch; nothing fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-api", pod="cmapi-api-a", instance="10.0.1.1:9090"}'
+        values: '1x1500'
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-api", pod="cmapi-api-b", instance="10.0.1.2:9090"}'
+        values: '0x1500'
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '0x1500'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts: []
+
+  - name: resumed after 23 hours; nothing fires
+    interval: 1m
+    input_series:
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '1x1380 0x120'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts: []
+
+  # A rollout replaces the worker during the pause: c starts at 11h59m and a stops at 12h. Some worker reports the paused switch
+  # at every evaluation, so the alert counts from 0m. An alert held per pod would start its 24 hours again with the new pod.
+  - name: a rollout of the worker during the pause does not restart the alert's 24 hours
+    interval: 1m
+    input_series:
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '1x720 stale'
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-c", instance="10.0.0.3:9090"}'
+        values: '_x719 1x780'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}
+
+  # A new worker pod exports NaN until its first read (promtool 3.16.0: max over NaN and 1 is 1; NaN alone is not 1). The other
+  # worker's 1 is still read.
+  - name: a worker that has not read the switch yet does not hide another worker's paused switch
+    interval: 1m
+    input_series:
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-a", instance="10.0.0.1:9090"}'
+        values: '1x1500'
+      - series: 'cmapi_auto_approval_paused{namespace="cmapi", job="cmapi-worker", pod="cmapi-worker-b", instance="10.0.0.2:9090"}'
+        values: 'NaN NaN NaN 1x1497'
+    alert_rule_test:
+      - eval_time: 25h
+        alertname: CmapiAutoApprovalPaused
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations: {summary: "The auto-approval kill switch has been on for 24 hours"}

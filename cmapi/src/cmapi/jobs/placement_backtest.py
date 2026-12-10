@@ -1,11 +1,11 @@
 """placement_backtest: daily. Replays the last 30 days of placements against the stored snapshots (#29;
 capacity/backtest.py; docs/02, "Measuring that it is right": "The target is zero overcommit breaches"), stores the day's
-`placement-backtest` report (GET /api/v1/capacity/reports), and sets cmapi_placement_backtest_breaches (docs/02, "Metrics")."""
+`placement-backtest` report (GET /api/v1/capacity/reports). cmapi_placement_backtest_breaches (docs/02, "Metrics") is read
+from the newest stored report by every worker pod (worker.py, Worker.gauges; #1075)."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from prometheus_client import Gauge
 from sqlalchemy.orm import Session
 
 from cmapi.capacity import backtest
@@ -16,8 +16,6 @@ from cmapi.core.db.repo import JobRepo
 from cmapi.core.observability import log
 
 PLACEMENT_BACKTEST_EVERY = 86_400
-BREACHES = Gauge("cmapi_placement_backtest_breaches", "Placements of the last 30 days whose cluster's committed quota passed "
-                                                      "its overcommit limit afterwards, in the newest backtest")
 
 
 def placement_backtest(ctx: AppContext, s: Session, job: JobRow) -> None:
@@ -27,7 +25,6 @@ def placement_backtest(ctx: AppContext, s: Session, job: JobRow) -> None:
         found = backtest.replay(rs, states, ctx.capacity, ctx.placement, now)
         start, end = backtest.period(now)
         ReportRepo(rs).put("placement-backtest", start, end, found)
-    BREACHES.set(found["summary"]["breaches"])
     log.info("placement_backtest", **found["summary"])
     jobs = JobRepo(s)
     jobs.done(job)

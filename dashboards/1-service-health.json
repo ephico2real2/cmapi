@@ -564,7 +564,7 @@
       "type": "timeseries",
       "id": 15,
       "title": "Requests in the states the alerts watch",
-      "description": "Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). The stalled line is one process's view (#1075): each worker pod reports the reconcile it last ran, and this shows the highest, so it can show an older count, or 0 before a worker has run one.",
+      "description": "Requests applied and not merged, merge_failed or sync_failed (cmapi_requests_in_state), and pr_open requests with no PR and no job (cmapi_requests_stalled). Each worker pod reads both from the database every 15 s, between jobs, and this shows the highest. The stalled line is the count of the newest git_reconcile that ended, which runs every 15 minutes; NaN until one has.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -598,7 +598,7 @@
             "uid": "${datasource}"
           },
           "refId": "B",
-          "expr": "max(cmapi_requests_stalled{namespace=\"cmapi\"})",
+          "expr": "max(cmapi_requests_stalled{namespace=\"cmapi\", job=\"cmapi-worker\"})",
           "legendFormat": "stalled"
         }
       ],

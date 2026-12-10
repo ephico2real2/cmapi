@@ -15,9 +15,13 @@ its head's commit time, is left alone: a job may be writing it.
     a branch, no PR, approved, no job pending  queue open_pr (it adopts, replaces or refuses)   stalled
     applied, merge_failed, sync_failed,        nothing, ever: the merge job reopens a closed PR
     awaiting_prune
-    pr_open, no PR and no job, past syncTimeout  counted in cmapi_requests_stalled for the alert
+    pr_open, no PR and no job, past syncTimeout  counted, and the count kept for cmapi_requests_stalled
 
-Every action is fenced, logged as a cleanup event with its reason, and counted in cmapi_git_orphans_total{kind,action}."""
+Every action is fenced, logged as a cleanup event with its reason, and counted in cmapi_git_orphans_total{kind,action}.
+
+The stalled count goes with the next run's job, in its payload: the one pending git_reconcile, which every worker pod reads by
+key every 15 s for cmapi_requests_stalled (worker.py, Worker.gauges; #1075). A run that fails queues the next without a count,
+so the gauge says not known until a run ends."""
 from __future__ import annotations
 
 import time
@@ -31,7 +35,7 @@ from cmapi.core.db.repo import JobRepo
 from cmapi.core.git.oplog import Op
 from cmapi.core.git.workspace import BRANCH_PREFIX
 from cmapi.core.lifecycle import TERMINAL, State as S
-from cmapi.core.observability import GIT_ORPHANS, REQUESTS_STALLED
+from cmapi.core.observability import GIT_ORPHANS
 
 GIT_RECONCILE_EVERY = 900
 GRACE_SECONDS = 900
@@ -138,6 +142,5 @@ def git_reconcile(ctx: AppContext, s: Session, job: JobRow) -> None:
                         and (now - row.updated_at.timestamp()) > ctx.delivery.sync_timeout_seconds:
                     stalled += 1
             op.set(reason="reconcile", removed=actions)
-    REQUESTS_STALLED.set(stalled)
     jobs.done(job)
-    jobs.enqueue("git_reconcile", delay=GIT_RECONCILE_EVERY, payload={"every": GIT_RECONCILE_EVERY})
+    jobs.enqueue("git_reconcile", delay=GIT_RECONCILE_EVERY, payload={"every": GIT_RECONCILE_EVERY, "stalled": stalled})
