@@ -76,8 +76,10 @@ Reviewer 1 (Codex) proposed `set_function` on the three gauges in the worker, re
 their own timers"); cmapi instruments its own code, and the same worker already reads `cmapi_jobs_pending`,
 `cmapi_open_change_requests_oldest_age_seconds` and `cmapi_requests_in_state` from the database every 15 s (docs/17, "The
 dashboards"). B puts the database in the scrape thread: a slow or unreachable database slows or fails the scrape, and a
-failed scrape drops every series of the worker, its heartbeat `cmapi_worker_last_loop_timestamp_seconds` included, whose
-`absent()` fires `CmapiWorkerNotLooping`. A database outage would then page as a dead worker loop, and bounding it needs a
+failed scrape drops every series of the worker, its heartbeat `cmapi_worker_last_loop_timestamp_seconds` included. A database
+outage fails every worker pod's scrape, so no heartbeat series is left, and after 2 min the `absent()` of
+`CmapiWorkerNotLooping` fires (`deploy/manifests/environments/crc/50-monitoring.yaml:71-75`). The outage would then page as a
+dead worker loop, and bounding it needs a
 statement timeout, a pool checkout timeout and the guide's `_up` gauge: more code than the defect needs. The guide accepts a
 cached value whose `HELP` says so; each of the three `HELP` strings says "read from the database every 15 s". C gives "no
 sample" instead of NaN for the same freshness, at the cost of a collector class, a `describe` (the default registry calls

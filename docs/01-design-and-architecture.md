@@ -389,7 +389,7 @@ cmapi never logs in to a cluster. The cluster-baseline process creates the cmapi
 
 **Why a separate namespace.** The baseline writer needs create and update on Secrets there. In cmapi's own namespace that grant would expose cmapi's Git and database credentials. cmapi itself has only get, list and watch on cmapi-imports.
 
-**Read-only by design.** The imported token can read namespaces, nodes, quotas, RBAC, SCCs, users, groups, GroupSyncs, Argo CD Applications and Thanos. It changes nothing on the cluster, with one exception below. Writes reach a cluster only through a merged PR and that cluster's Argo CD, and validation runs offline with the Kyverno CLI and kubeconform. The exception is create on serviceaccounts/token for the sa-tokens plugin, held by a separate identity, the token issuer `cmapi-system/cmapi-issuer`, through a `cmapi-issuer` RoleBinding that Git renders only into namespaces cmapi manages; its token reaches the hub as a second import Secret per cluster (docs/02, "The token issuer", #24). The reserved `cmapi-token-issuer` ClusterRole, which older folders bind to the reader, stays empty.
+**Read-only by design.** The imported token can read namespaces, nodes, quotas, RBAC, SCCs, users, groups, GroupSyncs, Argo CD Applications and Thanos. It changes nothing on the cluster, with one exception below. Argo CD applies namespace manifests in `argocd` mode. In `apply` mode, which CRC uses, the worker applies them with a separate deliverer identity (Sync, step 9). Validation runs offline with the Kyverno CLI and kubeconform. The exception is create on serviceaccounts/token for the sa-tokens plugin, held by a separate identity, the token issuer `cmapi-system/cmapi-issuer`, through a `cmapi-issuer` RoleBinding that Git renders only into namespaces cmapi manages; its token reaches the hub as a second import Secret per cluster (docs/02, "The token issuer", #24). The reserved `cmapi-token-issuer` ClusterRole, which older folders bind to the reader, stays empty.
 
 **Tokens.** TokenRequest tokens live 7 days and are rewritten at 80% of their life by the one writer. cmapi re-reads the token on every client build and alerts at 90% without a replacement.
 
@@ -689,7 +689,7 @@ Two figures come from the platform rather than from cmapi, and are read by the r
 | CmapiSyncStuck | A request in sync\_failed (merged, not synced within 30 min) | warning |
 | CmapiDriftDetected | OutOfSync with no open request | warning |
 | CmapiWorkerBacklog | More than 100 jobs pending for 15 min | warning |
-| CmapiAutoApprovalPaused | The kill switch has been on for 24 h | info |
+| CmapiAutoApprovalPaused | The stored kill switch on for 24 h: the highest value a worker reports stays 1 (#1075) | info |
 | CmapiApprovalBacklog | A request waiting in pending\_approval for more than half of its environment's approval window | info |
 | CmapiMemoryNearLimit | A component above 80% of its memory limit for 15 min | warning |
 | CmapiCpuThrottled | A component throttled in more than 1% of CPU periods for 30 min | warning |

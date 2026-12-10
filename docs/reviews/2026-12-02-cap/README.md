@@ -187,7 +187,9 @@ zero overcommit breaches."
   usage headroom and team affinity, and the report names them in `notReplayed`. Today's weights and overcommit are used.
   A placement with no snapshot to compare since it was made is `breached: null`, and the target is then not known (`met`
   null), never met by default. A cluster that ranks first only by the tie-break of names is not "better scored".
-- The daily job stores the report and sets `cmapi_placement_backtest_breaches` (docs/02, "Metrics").
+- The daily job stores the report (`cmapi/src/cmapi/jobs/placement_backtest.py:27`). It set `cmapi_placement_backtest_breaches`
+  (docs/02, "Metrics") until #1075. Since #1075 each worker pod reads the breach count of the newest stored report into it
+  (`cmapi/src/cmapi/worker.py:135-136`).
 
 ## D10. Storage
 
