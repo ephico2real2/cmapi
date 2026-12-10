@@ -83,6 +83,12 @@ def list_requests(
             raise Problem.unprocessable("validation-failed", "approver=me lists pending requests and decidedSince decided ones: "
                                                              "send one of them")
         since = datetime.now(timezone.utc) - timedelta(days=window_days(decided_since, "decidedSince"))
+    query = ListQuery(sort="newest", limit=limit, cursor=cursor,
+                      context={"status": status or "", "state": state or "", "approver": approver or "", "q": q,
+                               "clusterId": cluster_id or "", "requestedBy": requested_by or "",
+                               **({"decidedSince": decided_since} if decided_since else {})})
+    query.validate_limit()
+    opened_cursor = c.lister.open_cursor(cursor, query) if cursor else None
     with c.db.session() as s:
         repo = RequestRepo(s)
         envs, wanted, ledgers = _visible_envs(c, who), status, None
@@ -104,11 +110,7 @@ def list_requests(
             ledgers = repo.ledgers(candidates)
             eligible = [rid for rid, ledger in ledgers.items() if ledger.can_approve(who, permitted=True, automated=automated)]
             matches = matches.where(ChangeRequestRow.request_id == any_request_id(eligible))
-        query = ListQuery(sort="newest", limit=limit, cursor=cursor,
-                          context={"status": status or "", "state": state or "", "approver": approver or "", "q": q,
-                                   "clusterId": cluster_id or "", "requestedBy": requested_by or "",
-                                   **({"decidedSince": decided_since} if decided_since else {})})
-        return request_page(repo, matches, since, c.lister, query, ledgers)
+        return request_page(repo, matches, since, c.lister, query, ledgers, opened_cursor)
 
 
 def _automated(c: AppContext, who: Identity) -> bool:

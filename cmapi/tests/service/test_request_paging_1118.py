@@ -155,3 +155,32 @@ def test_0021_installs_and_removes_both_paging_indexes(empty_schema):  # noqa: F
             indexes = conn.execute("SELECT indexname FROM pg_indexes WHERE schemaname = 'mig' "
                                    "AND indexname IN ('idx_cr_page', 'idx_decision_page')")
             assert {name for name, in indexes} == expected
+
+
+@pytest.mark.parametrize("bad", ["limit", "cursor"])
+def test_invalid_approver_page_does_not_read_candidates(world, bad):
+    client, ctx, _, _, _, keys = world
+    seed(world, 2, pending_queue=True)
+    headers = auth(keys, "amy", **AMY)
+    params = {"approver": "me"}
+    if bad == "limit":
+        params["limit"] = 0
+        expected = "invalid-limit"
+    else:
+        page = get_page(client, headers, limit=1)
+        params["cursor"] = page["page"]["nextCursor"]
+        assert params["cursor"]
+        expected = "invalid-cursor"
+    reads = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany):
+        if "change_requests" in statement.lower():
+            reads.append(statement)
+
+    event.listen(ctx.db.engine, "before_cursor_execute", capture)
+    try:
+        response = client.get(URL, params=params, headers=headers)
+    finally:
+        event.remove(ctx.db.engine, "before_cursor_execute", capture)
+    assert (response.status_code, response.json()["code"]) == (400, expected)
+    assert reads == []

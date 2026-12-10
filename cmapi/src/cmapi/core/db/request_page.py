@@ -63,9 +63,7 @@ def child_history(model, fields, *criteria):
 
 
 def request_page(repo: RequestRepo, matches, since: datetime | None, lister: Lister, query: ListQuery,
-                 ledgers: dict[str, ApprovalLedger] | None) -> dict:
-    query.validate_limit()
-    cursor = lister.open_cursor(query.cursor, query) if query.cursor else None
+                 ledgers: dict[str, ApprovalLedger] | None, cursor: dict | None) -> dict:
     backwards = cursor is not None and cursor["d"] == "prev"
     if since is None:
         at, rid = Request.created_at, Request.request_id.collate("C")
