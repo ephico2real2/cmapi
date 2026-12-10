@@ -1,8 +1,9 @@
 # cmapi — design and architecture
 
 cmapi is one API and portal for asking for, changing and inspecting namespaces across every
-OpenShift cluster. Every write becomes a pull request to a cluster-configs repository and each
-cluster's Argo CD applies it; cmapi never writes to a cluster directly. It runs as one
+OpenShift cluster. Namespace changes go through a pull request to a cluster-configs repository.
+Argo CD applies the manifests in `argocd` mode. On CRC the worker applies them in `apply` mode
+(`deploy/manifests/environments/crc/20-config.yaml:45`). cmapi runs as one
 instance per network zone.
 
 **Start with [docs/01-design-and-architecture.md](docs/01-design-and-architecture.md).** It is
@@ -59,7 +60,7 @@ the final design and the source of truth: where another document disagrees, it w
 | Lists | One paging, search, filter, sort and export contract in cmapi-core and one PagedTable in cmapi-portal-ui, reused by Quotas, Requests and Approvals. |
 | Portal | `cmapi-portal-ui` is React with TypeScript, built with Vite, using PatternFly as the component library; not Preact. The standalone HTML version of the portal mockup is separate and stays framework-free. |
 | Approvals | cmapi is the record of approval. Per-environment rules; auto-approval (baseline-rnd-namespace for rnd and dev, expired-namespace) with master, per-policy and kill switches plus fixed guards. Approval channels are pluggable: portal, email link, Argo Events, ServiceNow, chat; all end in the same `:approve`. |
-| Expiration | Optional, never in prod (refused by cmapi at plan time; a Kyverno policy reports a hand edit, and refuses it where prod enforces). Extend in 30-day steps up to 180 days; notices at 14, 7 and 1 days; 7-day grace; then an auto-approved delete request. Every namespace delete waits for an operator to confirm the prune in Argo CD. |
+| Expiration | Optional, never in prod (refused by cmapi at plan time; a Kyverno policy reports a hand edit, and refuses it where prod enforces). Extend in 30-day steps up to 180 days; notices at 14, 7 and 1 days; 7-day grace; then an auto-approved delete request. A namespace delete waits for an operator to confirm the prune: in Argo CD in `argocd` mode, and with `POST /api/v1/admin/prune:confirm` in `apply` mode, which CRC uses. |
 | Policies | The portal's Policies tab reads Kyverno policy reports per cluster (bundle tag vs pinned, results by policy, failing resources) beside cmapi's own plan-time and CI refusals. |
 | Modularity | Plugins, adapters, services, instances; 12 extension points (DirectoryProvider added); shared `cmapi-core`, `cmapi-ops`, `cmapi-sdk`, `cmapi-portal-ui`, Kyverno bundle and Helm chart. |
 | API docs | Swagger UI at `/docs`, ReDoc at `/redoc`, `/openapi.json` and `.yaml` with an ETag, and `/docs/changelog`. The bundles come from the image, never a CDN. An undocumented route, model or parameter stops startup, and CI refuses a breaking change of the contract (`cmapi/contract/README.md`). |

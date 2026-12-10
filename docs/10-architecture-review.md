@@ -39,7 +39,7 @@ incubating projects only).
 | Kyverno CLI + kubeconform | 1.20.0 + 0.6.7, baked into the image (`cmapi/Containerfile`, `KYVERNO_VERSION` and `KUBECONFORM_VERSION`; the Kyverno pin moved from 1.16.2 in #213) | Apache-2.0 both | yes | Kyverno: graduated | conftest (Validator extension point) |
 | Prometheus (user workload monitoring on CRC) | OpenShift 4.22.14 stack | Apache-2.0 | yes | graduated | any OpenMetrics scraper |
 | Perses (Cluster Observability Operator 1.5.3 on CRC) | COO 1.5.3 | Apache-2.0 | yes | not on the CNCF page read; status not verified here | Grafana (chart value `dashboards.provider`) |
-| Argo CD | not installed on CRC; the OpenShift GitOps operator in the catalog (default channel `latest`, CSV `openshift-gitops-operator.v1.22.3`, `AllNamespaces` install mode only, measured 2026-11-05) | Apache-2.0 | yes | graduated | `apply` delivery, a deviation a site must acknowledge (see §5); CRC runs `argocd` (#63) |
+| Argo CD | not installed on CRC; the OpenShift GitOps operator in the catalog (default channel `latest`, CSV `openshift-gitops-operator.v1.22.3`, `AllNamespaces` install mode only, measured 2026-11-05) | Apache-2.0 | yes | graduated | `apply` delivery, a deviation a site must acknowledge (see §5); CRC uses `apply` |
 | Helm | 4.x client on the Mac (`helm version`) | Apache-2.0 | yes | graduated | plain manifests from `helm template` |
 | OpenTelemetry | planned (§3) | Apache-2.0 | yes | graduated | — |
 | KEDA | not installed on CRC (`oc get crd scaledobjects.keda.sh`: none) | Apache-2.0 | yes | graduated | plain HPA (§7) |
@@ -83,7 +83,7 @@ What exists, by name (every one defined in `core/observability.py` or `worker.py
 | Authorization and environments | `cmapi_authz_denied_total`, `cmapi_environment_not_served_total` | same |
 | Change requests | `cmapi_change_requests_total`, `cmapi_change_lead_time_seconds`, `cmapi_approval_wait_seconds`, `cmapi_open_change_requests_oldest_age_seconds`, `cmapi_auto_approvals_total`, `cmapi_auto_approval_fallbacks_total`, `cmapi_auto_approval_paused` | same |
 | Git host and clusters | `cmapi_git_operations_total{op,result}`, `cmapi_git_operation_seconds`, `cmapi_git_platform_requests_total`, `cmapi_git_merge_conflicts_total`, `cmapi_cluster_api_calls_total`, `cmapi_cluster_status`, `cmapi_namespaces`, `cmapi_validation_failures_total` | same |
-| Worker | `cmapi_jobs_pending`, `cmapi_job_failures_total`, `cmapi_worker_last_loop_timestamp_seconds` (the "healthy but dead loop" lesson from group-sync-dashboard's `GroupSyncDashboardNotPolling`; alert `CmapiWorkerNotLooping` uses `absent()` so a gone worker fires too) | `test_review_g_chart.py`, `test_review_i_crosscheck.py` |
+| Worker | `cmapi_jobs_pending`, `cmapi_job_failures_total`, `cmapi_worker_last_loop_timestamp_seconds` (the "healthy but dead loop" lesson from group-sync-dashboard's `GroupSyncDashboardNotPolling`). `CmapiWorkerNotLooping` fires when one reported heartbeat stays more than 120 s old for 2 min. It also fires when all heartbeat series in namespace `cmapi` are absent for 2 min. One missing pod leaves the alert clear if the other pods report fresh heartbeats (`deploy/manifests/environments/crc/50-monitoring.yaml:71-75`). | `test_review_g_chart.py`, `test_review_i_crosscheck.py` |
 | Build | `cmapi_build_info`, `cmapi_config_info` | — |
 
 Logs: structlog JSON on stdout with `request_id`, `route`, `status`, `caller_sub` and `client`; never a
@@ -113,9 +113,11 @@ behind one pipeline, adapters behind `core/ports.py`. No further split is recomm
 the one separately deployable service the design names (isolation of Thanos work), and it runs
 embedded (`capacity.mode: embedded`) on CRC to save memory.
 
-**Delivery on CRC: Argo CD, the design (#63, decided by the coordinator on 2026-11-05).** `docs/01` has
-every write applied by each cluster's Argo CD, and that is what CRC runs: `deploy/environments/crc.yaml`
-selects `delivery.mode: argocd` and acknowledges nothing. The build's `delivery` setting in
+**Delivery on CRC.** CRC delivers with `apply`: the plain manifests it runs select it
+(`deploy/manifests/environments/crc/20-config.yaml:45`), and so do the Helm values made from them (`helm/values/crc.yaml:43`). The
+coordinator chose `argocd` for CRC on 2026-11-05 (#63); the owner's decision of 2026-11-15 (#157) moved CRC to `apply`, since
+CRC has no Argo CD (#267, `docs/reviews/2026-11-15-issue-267/`). The older chart's `deploy/environments/crc.yaml` still selects
+`argocd`. The build's `delivery` setting in
 `config/integrations.yaml` offers `argocd` (the worker only reads Applications and the cluster) or `apply`
 (the worker applies the merged folder from Git `main` with a deliverer credential, confirmed by a read, and
 holds deletes for an operator as `Prune=confirm` does). `apply` stays in the chart as a deviation a site must
@@ -126,18 +128,13 @@ every managed namespace and ignore `prune:confirm`, which only Argo CD's own con
 and `docs/02` are not amended. The recommendation that went the other way, and the counter-argument that won,
 are in `docs/reviews/2026-11-05-pr40.md` (C6 and the second pass).
 
-What the `argocd` mode does, in code and tests only: a request confirms when Git `main`'s folder still equals
+In `argocd` mode, a request confirms when Git `main`'s folder still equals
 the approved plan, a revision Argo CD compared (`status.sync.revision`, or every entry of
 `status.sync.revisions` for a multi-source Application) contains the merge commit (`contains()` on the Git
 adapter, measured on a real Gitea), this folder's own objects are `Synced` in `status.resources`, and a
 direct read of the cluster finds them; a delete waits in `awaiting_prune` for Argo CD's own confirmation and
 ends when a read finds the namespace gone. The Application name comes from `argocd.rootApplication`, which
-may use `{clusterId}` and `{namespace}`; `{clusterId}` is lower-cased with `_` as `-` (`cluster-configs-crc`): cmapi's cluster ids may be upper case (`CRC`, `clusters.yaml`), a Kubernetes object name may not (RFC 1123; the API server refuses `cluster-configs-CRC`, measured by a server dry run on CRC). `crc.yaml` names the controller identity the install must use, `system:serviceaccount:cmapi-argocd:argocd-application-controller`, so the chart binds `cmapi-deliverer-managed-only` to it from the first install; the chart refuses an empty or short identity in `argocd` mode unless `argocd.acknowledgeUncontainedController` says so. The policy alone does not contain the controller while its ClusterRole is `*` on `*` (#65). **Nothing has run on a real Argo CD**: the Argo CD install in
-namespace `cmapi-argocd`, the Application (or ApplicationSet) per cluster, the AppProject and the repository
-credential do not exist on CRC; they are the thin slice's design step under #63 (with Opus's candidate
-ApplicationSet, which would turn `Prune=confirm` into `Delete=confirm`, to prove on the kind cluster first). Until
-they exist a request on CRC waits at `merged` for `syncTimeout` (10 minutes), then goes to `sync_failed` with its lock
-held: `CmapiSyncStuck` fires and `:revert` or `:retry` is the way out, and the end-to-end walk is incomplete.
+may use `{clusterId}` and `{namespace}`; `{clusterId}` is lower-cased with `_` as `-` (`cluster-configs-crc`): cmapi's cluster ids may be upper case (`CRC`, `clusters.yaml`), a Kubernetes object name may not (RFC 1123; the API server refuses `cluster-configs-CRC`, measured by a server dry run on CRC). `crc.yaml` names the controller identity the install must use, `system:serviceaccount:cmapi-argocd:argocd-application-controller`, so the chart binds `cmapi-deliverer-managed-only` to it from the first install; the chart refuses an empty or short identity in `argocd` mode unless `argocd.acknowledgeUncontainedController` says so. The kind proof ran Argo CD Core 3.5.9 on 2026-12-09. The ApplicationSet created one Application per namespace folder. The worker's read confirmed sync and deletion (`deploy/argocd-proof.py:16-22`). See docs/23 for the containment checks and the measured results. No real Argo CD has run on CRC. In `argocd` mode with no Argo CD to sync the folder, a request waits at `merged` for `syncTimeout` (30 minutes by default, `core/sync.py`), then goes to `sync_failed` with its lock held: `CmapiSyncStuck` fires, and `:revert` or `:retry` is the way out.
 
 Measured for that choice (read-only, 2026-11-05): the OpenShift GitOps operator in CRC's catalog (default
 channel `latest`, CSV `openshift-gitops-operator.v1.22.3`) supports only the `AllNamespaces` install mode, so
