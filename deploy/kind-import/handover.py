@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """deploy/kind-import/handover.py <field manager>: reads an object's metadata on stdin, as JSON (`kubectl get --show-managed-fields
--o jsonpath={.metadata}`), and prints the JSON Patch that hands the field manager's Update entries to its Apply entry, or nothing
-when the manager has no Update entry. Python standard library only. Exits non-zero on input it cannot read.
+-o jsonpath={.metadata}`), and prints the JSON Patch that makes the field manager's Update entry its Apply entry, or nothing when
+the manager has no Update entry. Python standard library only. Exits non-zero on input it cannot read.
 
 Why (#1099). apply-in-order.sh --record creates an absent object with a POST, so that a name taken meanwhile fails the create and
 the uid it records is of an object it made; the POST records its field manager with operation Update. It applies the object
@@ -11,43 +11,21 @@ that another manager also claims to manage" (kubernetes.io, Server-Side Apply, "
 ValidatingAdmissionPolicy cmapi-issuer-declared-only: its spec.matchConstraints is atomic, the Update entry owns it whole with
 the server's defaults in it, and the file's value has none of them.
 
-The patch is client-go's own for this (k8s.io/client-go util/csaupgrade, UpgradeManagedFieldsPatch, release-1.35), the one
-kubectl apply --server-side sends to move client-side apply's Update entries into its Apply entry, here with one name for both:
-  - the manager's first Apply entry, or when it has none its first Update entry made into one, takes the union of its fields
-    and those of the manager's first other Update entry of the same apiVersion;
-  - every Update entry of the manager is removed;
+The patch, after client-go's for a move from client-side to server-side apply (util/csaupgrade, release-1.35):
+  - when the manager has no Apply entry, its first Update entry becomes one: the operation renamed, fields and time kept. That
+    is every object the script creates, and the ones the script before #1099 created;
+  - when it has an Apply entry already (an object of the script before #1099 that a later run applied without a conflict), that
+    entry holds what the file sets, and the Update entry is only removed. Its fields are not joined to the Apply entry, as
+    csaupgrade joins them, so the apply after it removes nothing: a field of the create that the file no longer sets keeps its
+    value, as it did before #1099, now owned by no one. The script cannot make that state again;
+  - every other Update entry of the manager is removed. An entry is never removed without one of the manager's left, because a
+    patch that leaves managedFields empty strips them, and the next apply then gives every field to "before-first-apply";
   - managedFields is replaced whole and resourceVersion set to the version read, so the API server refuses the patch (409)
     when the object changed since it was read.
 Entries of a subresource are left as they are, as csaupgrade leaves them by default.
 """
 import json
 import sys
-
-
-def _member(node):
-    """Whether a FieldsV1 node is itself in the set: "If a key maps to an empty Fields value, the field that key represents is
-    part of the set", and a node with children says so with its key "." (apimachinery, meta/v1 types.go, FieldsV1)."""
-    return node == {} or "." in node
-
-
-def _union_children(a, b):
-    merged = {key: node for key, node in a.items() if key != "."}
-    for key, node in b.items():
-        if key != ".":
-            merged[key] = _union_node(merged[key], node) if key in merged else node
-    return merged
-
-
-def _union_node(a, b):
-    children = _union_children(a, b)
-    if children and (_member(a) or _member(b)):
-        return {".": {}, **children}
-    return children
-
-
-def union(a, b):
-    """The union of two FieldsV1 sets. The root is no field: its children are unioned, and it is never marked a member."""
-    return _union_children(a, b)
 
 
 def handover_patch(metadata, manager):
@@ -61,14 +39,9 @@ def handover_patch(metadata, manager):
     if not updates:
         return None
     handed = [dict(entry) for entry in entries]
-    target = next((i for i, entry in enumerate(handed) if ours(entry, "Apply")), None)
-    if target is None:
-        target = updates[0]
-        handed[target]["operation"] = "Apply"
-    same = next((i for i in updates if i != target and handed[i].get("apiVersion") == handed[target].get("apiVersion")), None)
-    if same is not None:
-        handed[target]["fieldsV1"] = union(handed[target].get("fieldsV1") or {}, handed[same].get("fieldsV1") or {})
-    handed = [entry for i, entry in enumerate(handed) if i == target or i not in updates]
+    if not any(ours(entry, "Apply") for entry in entries):
+        handed[updates.pop(0)]["operation"] = "Apply"
+    handed = [entry for i, entry in enumerate(handed) if i not in updates]
     return [{"op": "replace", "path": "/metadata/managedFields", "value": handed},
             {"op": "replace", "path": "/metadata/resourceVersion", "value": metadata["resourceVersion"]}]
 

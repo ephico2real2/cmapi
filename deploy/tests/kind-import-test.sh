@@ -536,6 +536,49 @@ if CMAPI_RECEIPTS=$W/receipts-denied "$D/apply-in-order.sh" --record crc "$W/rep
   bad "apply-in-order.sh went on after a refused read"
 elif grep -qE '^denied-client (create|apply)' "$ARGV_LOG"; then bad "apply-in-order.sh wrote after a refused read: $(grep -E '^denied-client (create|apply)' "$ARGV_LOG" | head -1)"
 else ok "apply-in-order.sh stops at a refused read, with nothing created"; fi
+# The handover's loop (#1099, the #1100 review): the object is there with m's Update entry. A 409 is read and patched again; five
+# patches are the most; any other refusal stops it at once; and a patch the API server answers as taken but did not take (it keeps
+# the live managedFields when it cannot use the ones sent) is caught by the read after it. Nothing is applied unless the entry went.
+# STUB_PATCH: a number refuses that many patches with 409 and takes the next; forbidden refuses with 403; ignored takes none.
+stub handover-client <<'S'
+#!/usr/bin/env bash
+printf 'handover-client %s\n' "$*" >>"$ARGV_LOG"
+cat >/dev/null
+case "$*" in
+  "get -f - --ignore-not-found -o name") echo clusterrole/x;;
+  "get -f - --show-managed-fields -o jsonpath={.items[0].metadata}")
+    operation=Update; [ -e "$STUB_HANDED" ] && operation=Apply
+    printf '{"resourceVersion":"7","managedFields":[{"manager":"m","operation":"%s","apiVersion":"rbac.authorization.k8s.io/v1","fieldsType":"FieldsV1","fieldsV1":{"f:rules":{}}}]}' "$operation";;
+  "patch -f - --type=json -p "*" -o name")
+    case "$STUB_PATCH" in
+      forbidden) echo 'Error from server (Forbidden): clusterroles.rbac.authorization.k8s.io "x" is forbidden' >&2; exit 1;;
+      ignored) echo clusterrole/x;;
+      *) if [ "$(grep -c '^handover-client patch ' "$ARGV_LOG")" -le "$STUB_PATCH" ]; then
+           echo 'Error from server (Conflict): Operation cannot be fulfilled on clusterroles.rbac.authorization.k8s.io "x": the object has been modified; please apply your changes to the latest version and try again' >&2; exit 1
+         fi
+         : >"$STUB_HANDED"; echo clusterrole/x;;
+    esac;;
+  "apply --server-side --field-manager=m -f -") echo "clusterrole/x serverside-applied";;
+  *) echo "handover-client: unexpected call: $*" >&2; exit 9;;
+esac
+S
+printf 'apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: x}\nrules: []\n' >"$W/one.yaml"
+# handover_case <label> <STUB_PATCH> <exit code> <patches> <applies>
+handover_case() {
+  local label=$1 rc
+  : >"$ARGV_LOG"
+  CMAPI_RECEIPTS=$W/receipts-handover STUB_PATCH=$2 STUB_HANDED=$W/handed.$2 "$D/apply-in-order.sh" --record crc "$W/one.yaml" m handover-client >"$W/out" 2>&1; rc=$?
+  if [ "$rc" = "$3" ] && [ "$(grep -c '^handover-client patch ' "$ARGV_LOG")" = "$4" ] && [ "$(grep -c '^handover-client apply ' "$ARGV_LOG")" = "$5" ] && ! grep -q unexpected "$W/out"; then
+    ok "the handover, $label: exit $3, $4 patches, $5 applies"
+  else bad "the handover, $label: rc $rc, $(grep -c '^handover-client patch ' "$ARGV_LOG") patches, $(grep -c '^handover-client apply ' "$ARGV_LOG") applies ($(tail -2 "$W/out" | tr '\n' ' '))"; fi
+}
+handover_case "taken at once" 0 0 1 1
+handover_case "two 409s, then taken" 2 0 3 1
+handover_case "a 409 every time" 99 1 5 0
+grep -qF "still has m's Update entry after 5 patches" "$W/out" && ok "and it says the entry is still there after 5 patches" || bad "the cap's message: $(tail -2 "$W/out" | tr '\n' ' ')"
+handover_case "another refusal (403)" forbidden 1 1 0
+grep -qF "(Forbidden)" "$W/out" && ok "and the refusal is printed" || bad "the refusal is not printed: $(tail -2 "$W/out" | tr '\n' ' ')"
+handover_case "a patch answered as taken that the server did not take" ignored 1 5 0
 # The issuer proof keeps nothing of kubectl's output: a verbose client logs the answer, a token in it, on stderr. Its own issue()
 # and refused(), run on a k that succeeds verbosely and then one that the policy refuses.
 sed -n '/^issue() {/,/^refused() {/p' "$SRC/kind-test.sh" | sed '$d' >"$W/proof.sh"

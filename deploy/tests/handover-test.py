@@ -3,10 +3,11 @@
 
 The cases are the managedFields a POST by apply-in-order.sh --record leaves, alone (a create of this run, or run 50a's issuer policy
 on CRC, beside its status controller's entry) and beside a later Apply entry of the same manager (an object of an older run that a
-later apply did not conflict on). Each must come out as client-go's csaupgrade makes it: one Apply entry of the manager with the
-union of both entries' fields, no Update entry of the manager, every other entry as it was, and the version read as the patch's
-precondition. A manager with no Update entry gets no patch, so a run on a handed-over object writes nothing. The union is checked
-on FieldsV1 itself: a field in one set whose children are in the other keeps both ("." marks the node, apimachinery FieldsV1).
+later apply did not conflict on). Each must come out with one Apply entry of the manager, no Update entry of the manager, every
+other entry as it was, and the version read as the patch's precondition: the Update entry renamed when the manager has no Apply
+entry, and removed when it has one, whose fields stay as they are. The manager is never left without an entry: a patch that
+empties managedFields strips them, and the next apply gives every field to "before-first-apply" (measured on kind, the #1100
+review). A manager with no Update entry gets no patch, so a run on a handed-over object writes nothing.
 Python standard library only. usage: handover-test.py. Exit 1 on any failure.
 """
 import copy
@@ -75,9 +76,9 @@ rc, patch, err = run(older)
 check(rc == 0 and patch is not None, f"a patch, exit 0 (rc {rc}, {err.strip()})")
 if patch:
     after = patched(older, patch)
-    check(after["managedFields"] == [entry("cmapi-wave1", "Apply", {"f:metadata": {"f:labels": {".": {}, "f:app.kubernetes.io/part-of": {}, "f:dropped-since": {}}}, "f:secrets": {}},
-                                           time="2026-12-10T05:06:00Z", api_version="v1"), other],
-          "the Apply entry holds the union, so a field the file has dropped since is the manager's to remove; another manager's Update entry stays")
+    check(after["managedFields"] == [entry("cmapi-wave1", "Apply", sa_apply, time="2026-12-10T05:06:00Z", api_version="v1"), other],
+          "the Apply entry is as it was, the Update entry is gone, and another manager's Update entry stays")
+    check(after["resourceVersion"] == "900", "the patch carries the version read")
 
 print("what is never handed over")
 for label, metadata in (
@@ -88,27 +89,21 @@ for label, metadata in (
     rc, patch, err = run(metadata)
     check(rc == 0 and patch is None, f"{label}: no patch (rc {rc}, patch {patch}, {err.strip()})")
 
-print("Update entries of other apiVersions: removed, as csaupgrade removes them; the same apiVersion's fields joined")
+print("several Update entries of the manager: the first becomes its Apply entry, the others are removed")
 mixed = {"resourceVersion": "5", "managedFields": [entry("m", "Update", {"f:a": {}}, api_version="g/v1"),
                                                     entry("m", "Update", {"f:b": {}}, api_version="g/v1beta1"),
                                                     entry("m", "Update", {"f:c": {}}, api_version="g/v1", time="2026-12-09T21:36:00Z")]}
 rc, patch, err = run(mixed, "m")
 got = patch and patched(mixed, patch)["managedFields"]
-check(rc == 0 and got == [entry("m", "Apply", {"f:a": {}, "f:c": {}}, api_version="g/v1")],
-      "one Apply entry of the first one's apiVersion and time, with both of its apiVersion's fields" + ("" if rc == 0 and got else f" ({patch}, {err.strip()})"))
+check(rc == 0 and got == [entry("m", "Apply", {"f:a": {}}, api_version="g/v1")],
+      "one Apply entry: the first one's apiVersion, time and fields" + ("" if rc == 0 and got else f" ({patch}, {err.strip()})"))
 
-print("the union of FieldsV1 sets")
-sys.path.insert(0, os.path.dirname(HANDOVER))
-from handover import union  # noqa: E402  (the module under test, beside apply-in-order.sh)
-for label, a, b, want in (
-        ("a field and its children", {"f:spec": {"f:x": {}}}, {"f:spec": {"f:x": {"f:y": {}}}}, {"f:spec": {"f:x": {".": {}, "f:y": {}}}}),
-        ("children and the field", {"f:spec": {"f:x": {"f:y": {}}}}, {"f:spec": {"f:x": {}}}, {"f:spec": {"f:x": {".": {}, "f:y": {}}}}),
-        ("two fields", {"f:a": {}}, {"f:b": {}}, {"f:a": {}, "f:b": {}}),
-        ("a node marked in one", {"f:l": {".": {}, "f:a": {}}}, {"f:l": {"f:b": {}}}, {"f:l": {".": {}, "f:a": {}, "f:b": {}}}),
-        ("the same set", POLICY_FIELDS, POLICY_FIELDS, POLICY_FIELDS),
-        ("an empty set", {}, {"f:a": {}}, {"f:a": {}})):
-    got = union(a, b)
-    check(got == want, label if got == want else f"{label}: {json.dumps(got, sort_keys=True)}, not {json.dumps(want, sort_keys=True)}")
+print("the manager is never left without an entry")
+for label, metadata in (("its Update entry alone", {"resourceVersion": "3", "managedFields": [entry("m", "Update", {"f:a": {}})]}),
+                        ("its Update entry beside another manager's", crc_policy)):
+    rc, patch, err = run(metadata, metadata["managedFields"][-1]["manager"])
+    kept = [e for e in (patch or [{"value": []}])[0]["value"] if e["manager"] == metadata["managedFields"][-1]["manager"]]
+    check(rc == 0 and [e["operation"] for e in kept] == ["Apply"], f"{label}: one entry of the manager after the patch, Apply (rc {rc}, {len(kept)} kept)")
 
 print("what it cannot read stops it")
 rc, patch, err = run("not json")

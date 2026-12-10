@@ -6,9 +6,12 @@
 #   1. run twice on a cluster without them: both exit 0, and every object keeps its uid and generation (the policy's is 1), holds
 #      one entry of cmapi-wave1, Apply, and none of operation Update. Before #1099 the second run stopped on the policy: "Apply failed
 #      with 1 conflict: conflict with "cmapi-wave1" using admissionregistration.k8s.io/v1: .spec.matchConstraints" (CRC run 50b).
+#      In the first run another manager writes the Namespace between the handover's read and its patch, as OpenShift's controllers
+#      write every new Namespace and ServiceAccount: the API server answers that patch 409, and it is read and sent again.
 #   2. CRC as run 50a left it: each object created by a POST with cmapi-wave1 (the script before #1099), the ServiceAccount and the
 #      Namespace applied by it afterwards too. A server-side dry run of the file conflicts there, as run 50b did; the script then
-#      exits 0, with every uid kept, no Update entry of cmapi-wave1 left, and no new receipt.
+#      exits 0, with every uid kept, no Update entry of cmapi-wave1 left, and no new receipt. The handover takes no field's value
+#      away: an annotation written under cmapi-wave1's name by a request that is not an apply (kubectl annotate) is still there.
 #   3. a later edit of the file then applies: a rule changed and a label dropped from the ClusterRole, both as the file says.
 #   4. and the script still never forces: a field another manager has taken stops it, and that manager's value stays.
 # Each case starts from none of these objects and ends with them deleted through their receipts (receipts.sh), by uid, so it
@@ -49,8 +52,24 @@ uids() { each '{.metadata.uid} {.metadata.generation}'; }
 ours() { each "{range .metadata.managedFields[?(@.manager==\"$M\")]}{.operation} {end}"; }
 present() { each '{.metadata.name}' | grep -cv ' -$'; }
 receipts_of() { local o kind ns name; for o in "${OBJECTS[@]}"; do IFS=/ read -r kind ns name <<<"$o"; printf '%s %s\n' "$kind/$name" "$(cat "$(receipt t "$kind" "$ns" "$name")" 2>/dev/null)"; done; }
-run_aio() { "$D/apply-in-order.sh" --record t "$T/ns.yaml" "$M" kubectl --kubeconfig="$KC" >"$T/out" 2>&1 &&
-  "$D/apply-in-order.sh" --record t "${1:-$FILE}" "$M" kubectl --kubeconfig="$KC" >>"$T/out" 2>&1; }
+client=(kubectl --kubeconfig="$KC")
+run_aio() { "$D/apply-in-order.sh" --record t "$T/ns.yaml" "$M" "${client[@]}" >"$T/out" 2>&1 &&
+  "$D/apply-in-order.sh" --record t "${1:-$FILE}" "$M" "${client[@]}" >>"$T/out" 2>&1; }
+# racer: kubectl, logging each verb, except that before the first JSON patch another manager labels the object, so the API server
+# answers that patch 409 Conflict. On CRC the cluster-policy-controller, the pod-security label sync and the image-registry
+# pull-secret controller write every new Namespace and ServiceAccount in the second of its create (their entries, read 2026-12-10).
+{ printf '#!/usr/bin/env bash\nk=(kubectl --kubeconfig=%q); log=%q; raced=%q\n' "$KC" "$T/racer.log" "$T/raced"
+  cat <<'R'
+printf '%s\n' "$1" >>"$log"
+if [ "$1" = patch ] && [ ! -e "$raced" ]; then
+  : >"$raced"; document=$(cat)
+  printf '%s' "$document" | "${k[@]}" label -f - --field-manager=racer example.test/raced=1 >/dev/null
+  printf '%s' "$document" | exec "${k[@]}" "$@"
+fi
+exec "${k[@]}" "$@"
+R
+} >"$T/racer"
+chmod +x "$T/racer"
 teardown() {
   local i targets=()
   for ((i = ${#OBJECTS[@]} - 1; i >= 0; i--)); do targets+=("${OBJECTS[i]}"); done
@@ -62,7 +81,14 @@ trap 'teardown "on exit" >/dev/null 2>&1; rm -rf "$T"' EXIT
 [ "$(present)" = 0 ] || { echo "ERROR: the cluster already holds some of: ${OBJECTS[*]}; this test creates and deletes its own" >&2; exit 2; }
 
 echo "1. twice on a cluster without them (docs/13 step 7, and every run after the first)"
+client=("$T/racer")
 if run_aio; then ok "the first run exits 0"; else bad "the first run: $(tail -3 "$T/out" | tr '\n' ' ')"; fi
+client=(kubectl --kubeconfig="$KC")
+[ "$(grep -cx patch "$T/racer.log")" = 8 ] && grep -q "document 1 changed since it was read (409 Conflict); reading it again" "$T/out" \
+  && ok "the handover's patch the API server refused 409 was read and sent again, and the run says so: 8 patches for 7 objects" \
+  || bad "the 409: $(grep -cx patch "$T/racer.log") patches for 7 objects; $(grep -m1 -E 'Conflict|ERROR' "$T/out")"
+[ "$(k get namespace cmapi-system -o 'jsonpath={.metadata.labels.example\.test/raced}')" = 1 ] && ok "and the other manager's write stays" \
+  || bad "the Namespace's labels: $(k get namespace cmapi-system -o 'jsonpath={.metadata.labels}')"
 first=$(uids); first_receipts=$(receipts_of)
 if run_aio; then ok "the second run exits 0"; else bad "the second run: $(grep -m1 -E 'conflict|ERROR' "$T/out")"; fi
 [ "$(uids)" = "$first" ] && ok "every object keeps its uid and generation" || bad "uids or generations changed: $(diff <(echo "$first") <(uids) | tr '\n' ' ')"
@@ -80,6 +106,7 @@ done
 while IFS='|' read -r kind ns name uid; do record_created t "$kind" "$ns" "$name" "$uid" || bad "the fixture's receipt of $kind $name"; done <"$T/created"
 k apply --server-side --field-manager="$M" -f "$T/ns.yaml" >/dev/null && sed -n '/^kind: ServiceAccount/,/^---/p' "$FILE" |
   sed '/^---/d' | { printf 'apiVersion: v1\n'; cat; } | k apply --server-side --field-manager="$M" -f - >/dev/null || bad "the fixture's later applies"
+k annotate serviceaccount cmapi-issuer -n cmapi-system --field-manager="$M" example.test/note=kept >/dev/null || bad "the fixture's annotation"
 before=$(uids); before_receipts=$(receipts_of)
 [ "$(ours | grep -c 'Update')" = 7 ] && grep -qE '^ServiceAccount/cmapi-issuer (Apply Update|Update Apply) $' <<<"$(ours)" \
   && ok "the fixture: an Update entry of $M on all 7, and the ServiceAccount's Apply entry beside it" || bad "the fixture: $(ours | tr '\n' ' ')"
@@ -89,6 +116,8 @@ if run_aio; then ok "the script exits 0 on it"; else bad "the script on CRC's st
 [ "$(uids)" = "$before" ] && ok "every object keeps its uid and generation" || bad "uids or generations changed: $(diff <(echo "$before") <(uids) | tr '\n' ' ')"
 [ "$(ours | awk '{print $2, $3}' | sort -u)" = "Apply " ] && ok "no Update entry of $M is left; one Apply entry each" || bad "$M's entries: $(ours | tr '\n' ' ')"
 [ "$(receipts_of)" = "$before_receipts" ] && ok "the receipts are the creates', none added" || bad "receipts changed: $(receipts_of | tr '\n' ' ')"
+[ "$(k get serviceaccount cmapi-issuer -n cmapi-system -o 'jsonpath={.metadata.annotations.example\.test/note}')" = kept ] \
+  && ok "no field's value was taken away: the annotation written under $M's name is still there" || bad "the ServiceAccount's annotations: $(k get serviceaccount cmapi-issuer -n cmapi-system -o 'jsonpath={.metadata.annotations}')"
 [ "$(grep -c "$M's Update entry handed to its Apply entry" "$T/out")" = 7 ] && ok "the run says what it handed over, once per object" || bad "the run's log: $(grep -c handed "$T/out") handovers"
 
 echo "3. a later edit of the file applies over CRC's handed-over objects"

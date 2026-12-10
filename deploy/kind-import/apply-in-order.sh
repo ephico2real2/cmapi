@@ -12,9 +12,12 @@
 # apiserver handlers/patch.go, release-1.35).
 # A POST records <field manager> with operation Update, and the API server tells managers apart by operation too, so the apply
 # after it conflicted with this script's own create on a field the file sets without the server's defaults (#1099: the atomic
-# spec.matchConstraints of the issuer's policy). So with --record every document then has <field manager>'s Update entries handed
-# to its Apply entry (handover.py: client-go's csaupgrade, the managed-fields move kubectl apply --server-side itself makes), and
-# is applied server-side: one manager, Apply, on every object, whether this run, an older one, or the script before #1099 made it.
+# spec.matchConstraints of the issuer's policy). So with --record every document then has <field manager>'s Update entry made
+# its Apply entry (handover.py: the entry renamed, after client-go's csaupgrade without its union of fields), and is applied
+# server-side: one manager, Apply, on every object, whether this run, an older one, or the script before #1099 made it. kubectl
+# apply --server-side runs csaupgrade itself only on the Update entries that own the last-applied-configuration annotation, which
+# a POST without --save-config does not write, and only after its own apply, which is the request that conflicts (apply.go,
+# migrateToSSAIfNecessary, release-1.35).
 # <client> is oc or kubectl with its options.
 # A document is the lines between two "---" lines; one of comments and blank lines alone is skipped. Used by deploy/baseline-crc.sh,
 # docs/13 steps 6 and 7, and up.sh. Exits non-zero on the first failure.
@@ -36,9 +39,11 @@ applied=0
 # hand_over: the document's object, read with its managedFields, then handover.py's patch, until handover.py finds no Update entry
 # of <field manager>: so the read after a patch is the proof that the API server took it (it keeps the live managedFields, silently,
 # when it cannot decode the ones sent: decodeLiveOrNew, apimachinery release-1.35). The patch carries the version read, so a write
-# in between (a status controller's, right after a create) fails it with 409 Conflict, and it is read and built again, five times
-# at most, as kubectl retries its own (maxPatchRetry, kubectl apply.go, release-1.35). Any other refusal stops it. get -f - answers
-# a List (a stream is never taken for one item), hence items[0]; a key it lacks prints nothing, which handover.py refuses.
+# in between fails it with 409 Conflict, and it is read and built again, five times at most, as kubectl retries its own
+# (maxPatchRetry, kubectl apply.go, release-1.35). Such writes come right after a create: a policy's status controller, and on
+# OpenShift the controllers that write every new Namespace and ServiceAccount (on CRC their entries are stamped in the second of
+# the create). Any other refusal stops it. get -f - answers a List (a stream is never taken for one item), hence items[0]; a key
+# it lacks prints nothing, which handover.py refuses.
 hand_over() {
   local patch out patches=0
   while patch=$(printf '%s' "$document" | "${client[@]}" get -f - --show-managed-fields -o 'jsonpath={.items[0].metadata}' |
@@ -48,7 +53,9 @@ hand_over() {
     patches=$((patches + 1))
     if out=$(printf '%s' "$document" | "${client[@]}" patch -f - --type=json -p "$patch" -o name 2>&1); then
       echo "$out: $manager's Update entry handed to its Apply entry"
-    elif [[ $out != *"(Conflict)"* ]]; then
+    elif [[ $out == *"(Conflict)"* ]]; then
+      echo "$manifest: document $applied changed since it was read (409 Conflict); reading it again" >&2
+    else
       printf '%s\n' "$out" >&2
       return 1
     fi
