@@ -444,8 +444,18 @@ case "$(basename "$0")" in
       # its kind kept in order, and the answer carries what the receipt records.
       "get -f - --ignore-not-found -o name") cat >/dev/null ;;
       "create --field-manager=kubectl -f - -o jsonpath="*) d=$(cat); k=$(printf '%s\n' "$d" | sed -n 's/^kind: //p')
-        printf '%s\n' "$k" >> "$STATE/issuer-baseline"
-        printf '%s|%s|%s|uid-%s' "$k" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {.*namespace: \([a-z-]*\).*/\1/p')" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')" "$k" ;;
+        n=$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')
+        printf '%s\n' "$k" >> "$STATE/issuer-baseline"; : > "$STATE/update.$k.$n"
+        printf '%s|%s|%s|uid-%s' "$k" "$(printf '%s\n' "$d" | sed -n 's/^metadata: {.*namespace: \([a-z-]*\).*/\1/p')" "$n" "$k" ;;
+      # Then the handover (#1099): a created object's metadata holds the create's Update entry of the manager until the patch.
+      "get -f - --show-managed-fields -o jsonpath={.items[0].metadata}") d=$(cat)
+        o=$(printf '%s\n' "$d" | sed -n 's/^kind: //p').$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')
+        if [ -e "$STATE/update.$o" ]; then printf '{"resourceVersion":"7","managedFields":[{"manager":"kubectl","operation":"Update","apiVersion":"v1","fieldsType":"FieldsV1","fieldsV1":{"f:metadata":{}}}]}'
+        else printf '{"resourceVersion":"8","managedFields":[{"manager":"kubectl","operation":"Apply","apiVersion":"v1","fieldsType":"FieldsV1","fieldsV1":{"f:metadata":{}}}]}'; fi ;;
+      "patch -f - --type=json -p "*" -o name") d=$(cat)
+        o=$(printf '%s\n' "$d" | sed -n 's/^kind: //p').$(printf '%s\n' "$d" | sed -n 's/^metadata: {name: \([a-z-]*\).*/\1/p')
+        case "$*" in *'"operation":"Apply"'*'"value":"7"'*) rm "$STATE/update.$o"; printf '%s\n' "$o" >> "$STATE/handed"; echo "$o" ;; *) exit 1 ;; esac ;;
+      "apply --server-side --field-manager=kubectl -f -") cat >/dev/null ;;
       "apply "*" -f -") cat > "$STATE/import.json" ;;
       "create --field-manager=crc-reader-import.sh -f - -o jsonpath={.metadata.uid}") cat > "$STATE/import.json"; printf uid-reader ;;
       apply*) f="${@: -1}"; cp "$f" "$STATE/applied.$(basename "$f")" ;;
@@ -511,6 +521,9 @@ def test_the_baseline_an_owner_needs_is_a_command(tmp_path, args):
     assert (state / "issuer-baseline").read_text().split() == [d["kind"] for d in docs + issuer_docs]
     assert [d["kind"] for d in issuer_docs] == ["ServiceAccount", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding",
                                                 "ClusterRole", "Role", "RoleBinding"]
+    # #1099: each created object's Update entry handed to its Apply entry, then every document applied server-side, in order.
+    assert (state / "handed").read_text().split() == [f"{d['kind']}.{d['metadata']['name']}" for d in docs + issuer_docs]
+    assert calls.count("oc apply --server-side --field-manager=kubectl -f -") == len(docs + issuer_docs)
     # #724: the binding the earlier baseline shipped goes after its replacement is applied, and nothing else is deleted.
     deletes = [line for line in calls.splitlines() if line.startswith("oc delete")]
     assert deletes == ["oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"]

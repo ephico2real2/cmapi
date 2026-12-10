@@ -4,9 +4,18 @@
 # goes on after a refused object and reports the errors at the end ("errs = append(errs, err)", ApplyOptions.Run, kubectl
 # release-1.35), so a refused admission policy would leave the grant listed after it in place all the same. The token issuer's
 # baseline (examples/baseline/cmapi-issuer-rbac.yaml) lists its policy and the policy's binding before the ClusterRole they narrow.
-# With --record, an object that is not there yet is created instead and its uid recorded under <scope> (receipts.sh), which is
-# what a teardown deletes it by; one that is there is applied and gets no receipt. (One deleted by someone else between that read and
-# the apply is created by the apply without a receipt, so no teardown deletes it: it is left for a hand to retire.) <client> is oc or kubectl with its options.
+# With --record, an object that is not there yet is created first and its uid recorded under <scope> (receipts.sh), which is
+# what a teardown deletes it by; one that is there gets no receipt. (One deleted by someone else after that read stops the run at
+# the handover's read, or, deleted after that one, is created by the apply without a receipt, so no teardown deletes it: it is left
+# for a hand to retire.) The create is a POST, which fails when the name is taken meanwhile, so a receipt is only ever of an object
+# this script made; there is no create-only server-side apply (the uid of an apply body is a precondition that the object exists,
+# apiserver handlers/patch.go, release-1.35).
+# A POST records <field manager> with operation Update, and the API server tells managers apart by operation too, so the apply
+# after it conflicted with this script's own create on a field the file sets without the server's defaults (#1099: the atomic
+# spec.matchConstraints of the issuer's policy). So with --record every document then has <field manager>'s Update entries handed
+# to its Apply entry (handover.py: client-go's csaupgrade, the managed-fields move kubectl apply --server-side itself makes), and
+# is applied server-side: one manager, Apply, on every object, whether this run, an older one, or the script before #1099 made it.
+# <client> is oc or kubectl with its options.
 # A document is the lines between two "---" lines; one of comments and blank lines alone is skipped. Used by deploy/baseline-crc.sh,
 # docs/13 steps 6 and 7, and up.sh. Exits non-zero on the first failure.
 set -euo pipefail
@@ -18,10 +27,34 @@ manifest=$1
 manager=$2
 shift 2
 client=("$@")
+here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=SCRIPTDIR/receipts.sh
-source "$(cd "$(dirname "$0")" && pwd)/receipts.sh"
+source "$here/receipts.sh"
 document=
 applied=0
+
+# hand_over: the document's object, read with its managedFields, then handover.py's patch, until handover.py finds no Update entry
+# of <field manager>: so the read after a patch is the proof that the API server took it (it keeps the live managedFields, silently,
+# when it cannot decode the ones sent: decodeLiveOrNew, apimachinery release-1.35). The patch carries the version read, so a write
+# in between (a status controller's, right after a create) fails it with 409 Conflict, and it is read and built again, five times
+# at most, as kubectl retries its own (maxPatchRetry, kubectl apply.go, release-1.35). Any other refusal stops it. get -f - answers
+# a List (a stream is never taken for one item), hence items[0]; a key it lacks prints nothing, which handover.py refuses.
+hand_over() {
+  local patch out patches=0
+  while patch=$(printf '%s' "$document" | "${client[@]}" get -f - --show-managed-fields -o 'jsonpath={.items[0].metadata}' |
+    python3 "$here/handover.py" "$manager"); do
+    [ -n "$patch" ] || return 0
+    [ "$patches" -lt 5 ] || { echo "ERROR: $manifest: document $applied still has $manager's Update entry after $patches patches" >&2; return 1; }
+    patches=$((patches + 1))
+    if out=$(printf '%s' "$document" | "${client[@]}" patch -f - --type=json -p "$patch" -o name 2>&1); then
+      echo "$out: $manager's Update entry handed to its Apply entry"
+    elif [[ $out != *"(Conflict)"* ]]; then
+      printf '%s\n' "$out" >&2
+      return 1
+    fi
+  done
+  return 1
+}
 
 apply_document() {
   local created kind namespace name uid found=
@@ -39,10 +72,12 @@ apply_document() {
       { echo "ERROR: $manifest: document $applied was refused; none after it was applied" >&2; exit 1; }
     IFS='|' read -r kind namespace name uid <<<"$created"
     record_created "$scope" "$kind" "$namespace" "$name" "$uid" || exit 1
-  else
-    printf '%s' "$document" | "${client[@]}" apply --server-side --field-manager="$manager" -f - ||
-      { echo "ERROR: $manifest: document $applied was refused; none after it was applied" >&2; exit 1; }
   fi
+  if [ -n "$scope" ]; then
+    hand_over || { echo "ERROR: $manifest: document $applied: $manager's Update entry was not handed to its Apply entry; none after it was applied" >&2; exit 1; }
+  fi
+  printf '%s' "$document" | "${client[@]}" apply --server-side --field-manager="$manager" -f - ||
+    { echo "ERROR: $manifest: document $applied was refused; none after it was applied" >&2; exit 1; }
   document=
 }
 
