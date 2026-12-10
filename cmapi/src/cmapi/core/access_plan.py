@@ -4,8 +4,10 @@ take the grant back, and change its labels and annotations.
 Each write is a change of the namespace's folder in Git, planned as a namespace change is (docs/01, Request lifecycle):
 the permission in the cluster's environment, the plugin offered there, the requester's identity, the folder read from Git
 and checked, the namespace's lock, the validator on the files, the approval rules on the plan's facts, and the request
-delivered by a bot PR. Only serviceaccounts.yaml and rolebindings.yaml change (core/access.py); every other file of the
-folder stays as Git holds it, so a ServiceAccount write never carries a tier or a quota change.
+delivered by a bot PR. serviceaccounts.yaml and rolebindings.yaml change (core/access.py), with what follows from them and
+what every change of a folder writes: the Namespace's list for the token issuer (token_accounts) and the issuer's RoleBinding
+(manifests.token_issuer_file, #1103). Every other file of the folder stays as Git holds it, so a ServiceAccount write never
+carries a tier or a quota change.
 
 The facts every one of these requests gives the approval rules: serviceAccount, and clusterRoles, always a list (#257: a
 policy that limits roles never matches a request without one), with roleKind on a grant and scc on an SCC grant.
@@ -26,7 +28,7 @@ from cmapi.core.identity.claims import Identity
 from cmapi.core.pipeline import (Pipeline, Plan, check_if_match, count_refusal, folder_etag, metadata_of, namespace_doc,
                                  refuse_errors)
 from cmapi.core.ports import CapacityResult, Finding
-from cmapi.core.render.manifests import diff_files, folder
+from cmapi.core.render.manifests import TOKEN_ISSUER_FILE, diff_files, folder, token_issuer_file
 
 # The plugins of docs/02's module table, each its own name in plugins.yaml and in the approval rules' `plugin` fact.
 SERVICEACCOUNTS, SA_GRANTS, SCC_GRANTS, METADATA = "serviceaccounts", "sa-grants", "scc-grants", "metadata"
@@ -113,12 +115,16 @@ def _plan_access(p: Pipeline, who: Identity, cluster_id: str, ns: str, edit: Cal
     base = folder(cluster_id, ns)
 
     def rerender(request_id: str) -> dict[str, str | None]:
-        out = {**prev, **render(base, target.before, result.after, prev, request_id=request_id, order=p.cfg.metadata.ordered)}
-        return {**out, **token_accounts(base, prev, out, ns, request_id, p.cfg.metadata.ordered)}
+        order = p.cfg.metadata.ordered
+        out = {**prev, **render(base, target.before, result.after, prev, request_id=request_id, order=order)}
+        return {**out, **token_accounts(base, prev, out, ns, request_id, order),
+                **token_issuer_file(cluster_id, ns, target.instance, request_id, prev, order)}
 
     files = rerender("(planned)")
     changes = {path: state for path, state in diff_files(prev, files).items() if state != "unchanged"}
-    if not changes:
+    # The issuer's binding goes with a change of the folder and never makes one: a write that changes nothing else is refused
+    # as it was before every write rendered it (#1103).
+    if changes.keys() <= {base + TOKEN_ISSUER_FILE}:
         raise Problem.unprocessable("no-change", "The request changes nothing")
     findings = [*p.validator.validate(files, cluster_id, env, previous=prev), *result.findings]
     refuse_errors(findings)
