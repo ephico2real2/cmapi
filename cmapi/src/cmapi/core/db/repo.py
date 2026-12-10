@@ -14,9 +14,9 @@ from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
-from sqlalchemy import Numeric, and_, cast, func, or_, select, text, update
+from sqlalchemy import ARRAY, Numeric, String, and_, any_, cast, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, defer
+from sqlalchemy.orm import Session
 
 from cmapi.core.approvals import ApprovalLedger, Requirement, Slot
 from cmapi.core.authz import LEGACY_GROUP_PATH
@@ -68,8 +68,21 @@ REBUILT_REQUESTER = ChangeRequestRow.plan[("rebuilt", "requester")].astext
 
 # What next_id writes: req-YYYYMMDD-NNNN, the number growing past four digits, up to the 40 characters request_id holds.
 REQUEST_ID = re.compile(r"req-([0-9]{8})-([0-9]{4,27})")
-# The events that decide a request's approval (core/lifecycle.py): people's, a policy's at the submit, and a rejection.
-DECISION_EVENTS = (E.APPROVED.value, E.PLAN_AUTO_APPROVED.value, E.REJECTED.value)
+
+
+def any_request_id(ids: Iterable[str]):
+    # A single array parameter even when an approver has more candidates than the protocol's bind limit.
+    return any_(cast(list(ids), ARRAY(String)))
+
+
+def request_ledger(row: ChangeRequestRow, named: str | None) -> ApprovalLedger | None:
+    return ApprovalLedger.for_request(requirement_from_json(row.requirement), row.requester_sub, row.requester,
+                                      named_requester=named)
+
+
+def approval_entry(a: Mapping[str, Any]) -> dict[str, Any]:
+    return {"sub": a["approver_sub"], "username": a["username"], "groups": frozenset(a["groups"]),
+            "comment": a["comment"], "relayedBy": a["relayed_by"], "at": a["at"]}
 
 
 class RequestRepo:
@@ -116,36 +129,6 @@ class RequestRepo:
         return list(self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id == request_id,
                                                              ApprovalRow.decision == "approve")
                                    .order_by(ApprovalRow.id)))
-
-    def _filtered(self, *, status: str | None = None, cluster_id: str | None = None, namespace: str | None = None,
-                  requested_by: str | None = None, envs: Iterable[str] | None = None, open_: bool | None = None):
-        """The requests that the filters keep, without the plan: it holds every rendered file, loaded only for a page's rows."""
-        q = select(ChangeRequestRow).options(defer(ChangeRequestRow.plan))
-        if open_ is not None:           # open: a state that still holds the namespace's lock (OPEN_STATES); closed: every other state
-            q = q.where(ChangeRequestRow.status.in_(OPEN_STATES) if open_ else ChangeRequestRow.status.not_in(OPEN_STATES))
-        if status:
-            q = q.where(ChangeRequestRow.status == status)
-        if cluster_id:
-            q = q.where(ChangeRequestRow.cluster_id == cluster_id)
-        if namespace:
-            q = q.where(ChangeRequestRow.namespace == namespace)
-        if requested_by:
-            q = q.where(ChangeRequestRow.requester_username == requested_by)
-        if envs is not None:
-            q = q.where(ChangeRequestRow.env.in_(list(envs)))
-        return q
-
-    def list(self, *, limit: int = 5000, **filters: Any) -> list[ChangeRequestRow]:
-        return list(self.s.scalars(self._filtered(**filters).order_by(ChangeRequestRow.created_at.desc()).limit(limit)))
-
-    def decisions_since(self, since: datetime, *, limit: int = 5000, **filters: Any) -> list[tuple[ChangeRequestRow, datetime]]:
-        """The requests of the filters whose approval was decided at or after `since`, each with that time, the newest decision
-        first: people's approval (the `approved` event), a policy's at the submit (`plan_auto_approved`) or a rejection; a
-        :retry writes `retry`, not a decision (#304). The filters and the order come before `limit`, in one statement."""
-        at = func.min(RequestEventRow.at)
-        q = (self._filtered(**filters).add_columns(at).join(RequestEventRow, RequestEventRow.request_id == ChangeRequestRow.request_id)
-             .where(RequestEventRow.event.in_(DECISION_EVENTS), RequestEventRow.at >= since).group_by(ChangeRequestRow.request_id))
-        return [(row, decided) for row, decided in self.s.execute(q.order_by(at.desc(), ChangeRequestRow.request_id).limit(limit))]
 
     def open_for(self, cluster_id: str, namespace: str) -> ChangeRequestRow | None:
         return self.s.scalars(select(ChangeRequestRow).where(ChangeRequestRow.cluster_id == cluster_id,
@@ -313,28 +296,26 @@ class RequestRepo:
         return self.ledgers([row]).get(row.request_id)
 
     def ledgers(self, rows: Iterable[ChangeRequestRow]) -> dict[str, ApprovalLedger]:
-        """The ledger of each request whose requirement has a slot, by request ID: every ledger the service builds, one or
-        many, is built here (#851). Two statements whatever the number of rows, one for the names that rebuilt requests'
+        """The ledger of each request whose requirement has a slot, by request ID (#851).
+        Two statements whatever the number of rows, one for the names that rebuilt requests'
         commits give (REBUILT_REQUESTER) and one for the approvals, so `approver=me` reads its candidates at once instead of
         one request at a time. Neither loads `plan`, which holds every rendered file."""
         by_id = {row.request_id: row for row in rows}
         if not by_id:
             return {}
         names = {rid: name for rid, name in self.s.execute(select(ChangeRequestRow.request_id, REBUILT_REQUESTER)
-                                                           .where(ChangeRequestRow.request_id.in_(list(by_id))))}
+                                                           .where(ChangeRequestRow.request_id == any_request_id(by_id)))}
         ledgers = {}
         for rid, row in by_id.items():
-            ledger = ApprovalLedger.for_request(requirement_from_json(row.requirement), row.requester_sub, row.requester,
-                                                named_requester=names.get(rid))
+            ledger = request_ledger(row, names.get(rid))
             if ledger is not None:
                 ledgers[rid] = ledger
         if ledgers:
             # A rejection's row fills no slot (#780); oldest first, as RequestRepo.approvals reads them.
-            for a in self.s.scalars(select(ApprovalRow).where(ApprovalRow.request_id.in_(list(ledgers)),
-                                                              ApprovalRow.decision == "approve").order_by(ApprovalRow.id)):
-                ledgers[a.request_id].entries.append({"sub": a.approver_sub, "username": a.username,
-                                                      "groups": frozenset(a.groups), "comment": a.comment,
-                                                      "relayedBy": a.relayed_by, "at": a.at})
+            approvals = select(ApprovalRow.__table__).where(ApprovalRow.request_id == any_request_id(ledgers),
+                                                            ApprovalRow.decision == "approve").order_by(ApprovalRow.id)
+            for a in self.s.execute(approvals).mappings():
+                ledgers[a["request_id"]].entries.append(approval_entry(a))
         return ledgers
 
     def record_approval(self, row: ChangeRequestRow, who: Identity, comment: str, relayed_by: str | None,

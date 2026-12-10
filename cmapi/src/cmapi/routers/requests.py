@@ -5,12 +5,16 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, Query
+from sqlalchemy import text
+from sqlalchemy.orm import load_only
 from starlette.convertors import StringConvertor, register_url_convertor
 
 from cmapi import __version__
 from cmapi.core.approvals import decider_refusal
 from cmapi.core.context import AppContext
-from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, utcnow
+from cmapi.core.db.models import ChangeRequestRow
+from cmapi.core.db.repo import AuditRepo, JobRepo, RequestRepo, any_request_id, utcnow
+from cmapi.core.db.request_page import matching_requests, request_page
 from cmapi.core.docs import DocumentedRouter
 from cmapi.core.errors import Problem
 from cmapi.core.identity.checks import revert_payload
@@ -73,7 +77,7 @@ def list_requests(
     decided, and how, is the request's `approved`, `plan_auto_approved` or `rejected` event, with `approval`."""
     if state not in (None, "open", "closed"):
         raise Problem.unprocessable("validation-failed", f"state is open or closed, not {state}")
-    decided: dict[str, datetime] | None = None
+    since = None
     if decided_since is not None:
         if approver == "me":
             raise Problem.unprocessable("validation-failed", "approver=me lists pending requests and decidedSince decided ones: "
@@ -82,41 +86,29 @@ def list_requests(
     with c.db.session() as s:
         repo = RequestRepo(s)
         envs, wanted, ledgers = _visible_envs(c, who), status, None
-        filters = dict(cluster_id=cluster_id, requested_by=requested_by, open_=None if state is None else state == "open")
-        found = None if decided_since is None else repo.decisions_since(since, status=status, envs=envs, **filters)   # newest decision first
+        # The count, eligible ledgers and page describe the same snapshot even during a concurrent decision.
+        s.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
         if approver == "me":
-            # :approve's checks of the caller alone (decider_refusal) decide whole environments before anything is read, and
-            # the query keeps only the pending requests there, so the 5000-row window holds candidates only (#851).
             automated = _automated(c, who)
             permitted = {env: c.cfg.roles.allowed(who, "requests:approve", env) for env in envs}
             envs = {env for env, ok in permitted.items() if decider_refusal(who, "approve", ok, automated) is None}
             if status and status != S.PENDING_APPROVAL.value:
                 envs = set()                # only a pending request can be approved, so another status lists none
             wanted = S.PENDING_APPROVAL.value
-        rows = repo.list(status=wanted, envs=envs, **filters) if found is None else [r for r, _ in found]
-        decided = None if found is None else {r.request_id: at for r, at in found}
-        if q:
-            t = q.lower()
-            rows = [r for r in rows if t in r.request_id.lower() or t in r.namespace.lower() or t in r.cluster_id.lower()]
+        matches = matching_requests(envs=envs, status=wanted, state=state, cluster_id=cluster_id,
+                                    requested_by=requested_by, q=q)
         if approver == "me":
-            # Then the ledger's checks, :approve's own rule, on every candidate's ledger, read in two statements (#840, #851).
-            ledgers = repo.ledgers(rows)
-            rows = [r for r in rows if r.request_id in ledgers
-                    and ledgers[r.request_id].can_approve(who, permitted=permitted[r.env], automated=automated)]
-        # Page over the bare rows, then view the page only: its ledgers at once, then each row's plan and events.
-        # The sort "newest" orders by `_created`: the submit, or the decision with decidedSince.
-        paging = [{"name": r.request_id, "clusterId": r.cluster_id, "_row": r,
-                   "_created": (decided[r.request_id] if decided is not None else r.created_at).timestamp()} for r in rows]
-        page = c.lister.page(paging, ListQuery(q="", sort="newest", limit=limit, cursor=cursor,
-                                               context={"status": status or "", "state": state or "", "approver": approver or "", "q": q,
-                                                        "clusterId": cluster_id or "", "requestedBy": requested_by or "",
-                                                        # only when sent, so a cursor of the other lists stays valid
-                                                        **({"decidedSince": decided_since} if decided_since else {})}))
-        shown = [it["_row"] for it in page["items"]]
-        if ledgers is None:
-            ledgers = repo.ledgers(shown)
-        page["items"] = [request_view(repo, r, with_events=True, ledgers=ledgers) for r in shown]
-    return page
+            candidates = s.scalars(matches.options(load_only(ChangeRequestRow.requester_sub, ChangeRequestRow.requester,
+                                                              ChangeRequestRow.requirement)))
+            # Only permitted environments reached this query. Apply the same remaining checks as :approve.
+            ledgers = repo.ledgers(candidates)
+            eligible = [rid for rid, ledger in ledgers.items() if ledger.can_approve(who, permitted=True, automated=automated)]
+            matches = matches.where(ChangeRequestRow.request_id == any_request_id(eligible))
+        query = ListQuery(sort="newest", limit=limit, cursor=cursor,
+                          context={"status": status or "", "state": state or "", "approver": approver or "", "q": q,
+                                   "clusterId": cluster_id or "", "requestedBy": requested_by or "",
+                                   **({"decidedSince": decided_since} if decided_since else {})})
+        return request_page(repo, matches, since, c.lister, query, ledgers)
 
 
 def _automated(c: AppContext, who: Identity) -> bool:

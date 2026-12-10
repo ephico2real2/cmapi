@@ -238,6 +238,10 @@ server certificate's name is the one the pods will connect to (`verify-full` che
   The rolling update and an atomic Helm rollback behave as they do for 0019. **Back to 0019:**
   `cmapi-migrate 0019 --downgrade` puts 0019's check back, which every row of 0020's form satisfies.
 
+- **`0021` (#1116, #1118)** adds the request creation and decision-event paging indexes in one transaction.
+  Reads can continue during the builds. Writes to the indexed tables wait until commit. An image rollback can use the
+  indexed schema. `cmapi-migrate 0020 --downgrade` drops both indexes and preserves request and event history.
+
 - **Limits to watch.** `max_connections` on the server against the pods' pools (10 each), and the `lock_timeout`: a
   migration queued behind a long transaction gives up after 30 s and the pod restarts, which is the right behaviour.
 

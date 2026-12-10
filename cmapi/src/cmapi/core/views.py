@@ -13,9 +13,14 @@ from cmapi.core.render.manifests import diff_files
 
 def request_view(repo: RequestRepo, row: ChangeRequestRow, *, with_events: bool = True,
                  ledgers: Mapping[str, ApprovalLedger] | None = None) -> dict[str, Any]:
-    """`ledgers`: RequestRepo.ledgers of the rows being viewed, read once for a page (#851); None reads this row's."""
-    req = requirement_from_json(row.requirement)
     ledger = repo.ledger(row) if ledgers is None else ledgers.get(row.request_id)
+    events = [{"at": e.at, "event": e.event, "status": e.status, "by": e.by, "note": e.note}
+              for e in repo.events(row.request_id)] if with_events else []
+    return request_body(row, ledger, events)
+
+
+def request_body(row: ChangeRequestRow, ledger: ApprovalLedger | None, events: list[dict]) -> dict[str, Any]:
+    req = requirement_from_json(row.requirement)
     plan = row.plan or {}
     pr = row.pr or None
     base = f"/api/v1/requests/{row.request_id}"
@@ -33,7 +38,6 @@ def request_view(repo: RequestRepo, row: ChangeRequestRow, *, with_events: bool 
         "mergeSha": row.merge_sha and row.merge_sha[:8],
         "files": diff_files(plan.get("prev", {}), plan.get("files", {})),
         "beyondTier": plan.get("beyondTier"),
-        "events": [{"at": e.at, "event": e.event, "status": e.status, "by": e.by, "note": e.note}
-                   for e in repo.events(row.request_id)] if with_events else [],
+        "events": events,
         "createdAt": row.created_at, "updatedAt": row.updated_at, "links": links,
     }

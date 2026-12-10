@@ -26,6 +26,7 @@ from pydantic import TypeAdapter, ValidationError
 from cmapi.core.auth import Authenticator, Jwks
 from cmapi.core.config import ConfigError
 from cmapi.core.context import build_context
+from cmapi.core.db import REQUIRED_REVISION
 from cmapi.core.errors import Problem
 from cmapi.core.models import CLUSTER_ID_PATTERN, ClusterId, is_cluster_id
 from cmapi.core.ratelimit import RateLimiter
@@ -221,7 +222,7 @@ def test_0020_refuses_while_a_stored_request_ends_in_underscore_and_then_holds_e
 
         c.execute("UPDATE change_requests SET cluster_id = rtrim(cluster_id, '_') WHERE cluster_id LIKE '%\\_'")
         run_ok("head")
-        assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0020",)
+        assert c.execute("SELECT version_num FROM alembic_version").fetchone() == (REQUIRED_REVISION,)
         after = check_of(c)
         assert "{0,61}[A-Z0-9]$" in after, after
         with pytest.raises(psycopg.errors.CheckViolation):
@@ -291,4 +292,4 @@ def test_a_run_from_0018_that_0020_refuses_stays_at_0018_and_the_guide_says_so(e
         out, code = run("head")
         assert code == 0, out[-1500:]
         version, check = state(c)
-        assert version == "0020" and "{0,61}[A-Z0-9]$" in check, check
+        assert version == REQUIRED_REVISION and "{0,61}[A-Z0-9]$" in check, check
