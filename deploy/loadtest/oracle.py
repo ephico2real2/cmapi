@@ -72,10 +72,6 @@ def percentile(values: Sequence[float], fraction: float) -> float | None:
     return ordered[low] + (position - low) * (ordered[high] - ordered[low])
 
 
-def _seconds(delta: timedelta) -> float:
-    return delta.total_seconds()
-
-
 def _ratio(numerator: int, denominator: int) -> Expected:
     return Expected(numerator / denominator if denominator else None, denominator)
 
@@ -91,13 +87,13 @@ def delivery(requests: Iterable[Request], platform_group: str, since: datetime, 
     requests = list(requests)
     synced = [r for r in requests if r.status == "synced" and inside(r.finished)]
     # "synced requests that a policy approved"; "The same, for synced requests that people approved".
-    auto = [_seconds(r.finished - r.created) for r in synced if r.finished and r.approval == "auto"]
-    people = [_seconds(r.finished - r.created) for r in synced if r.finished and r.approval != "auto"]
+    auto = [(r.finished - r.created).total_seconds() for r in synced if r.finished and r.approval == "auto"]
+    people = [(r.finished - r.created).total_seconds() for r in synced if r.finished and r.approval in ("people", "fallback")]
     # "the time from created_at to the request's approved event, for requests that people approved".
-    waits = [_seconds(r.approved - r.created) for r in requests if r.approved is not None and inside(r.approved)]
+    waits = [(r.approved - r.created).total_seconds() for r in requests if r.approved is not None and inside(r.approved)]
     # "Requests that a policy approved, divided by requests that matched a policy (approved, or stopped by a guard)".
     submitted = [r for r in requests if inside(r.created)]
-    matched = [r for r in submitted if r.approval in ("auto", "fallback")]
+    matched = [r for r in submitted if r.approval in ("auto", "fallback") or r.auto_fallback is not None]
     # "synced requests with no approval that counted for the platform group, divided by synced requests. A request with an
     # approval from before migration 0004 is in neither part".
     known = [r for r in synced if None not in r.counted_for]
@@ -143,9 +139,16 @@ def capacity_freshness(snapshots: Mapping[str, datetime | None], now: datetime, 
     return _ratio(fresh, len(snapshots))
 
 
-def snapshot_times(plan: Plan, anchor: datetime) -> dict[str, datetime]:
-    """The time of each cluster's seeded snapshot: `snapshot_ages` before the anchor."""
-    return {cluster: anchor - timedelta(seconds=age) for cluster, age in plan.snapshot_ages.items()}
+def snapshot_times(plan: Plan, anchor: datetime, interval_seconds: int = 1800) -> dict[str, datetime]:
+    """Expected snapshot buckets, on the worker's epoch-aligned grid."""
+    if interval_seconds <= 0:
+        raise ValueError("snapshot interval must be positive")
+    times = {}
+    for cluster, age in plan.snapshot_ages_by_cluster.items():
+        at = anchor - timedelta(seconds=age)
+        boundary = int(at.timestamp()) // interval_seconds * interval_seconds
+        times[cluster] = datetime.fromtimestamp(boundary, tz=at.tzinfo)
+    return times
 
 
 def availability(statuses: Iterable[int]) -> Expected:

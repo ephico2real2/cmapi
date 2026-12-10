@@ -105,6 +105,8 @@ class StandIn(ThreadingHTTPServer):
 
     def __init__(self, address: tuple[str, int], plan: Plan, token: str, tls: ssl.SSLContext, *,
                  bookmark_seconds: float = BOOKMARK_SECONDS):
+        if not token or any(ch.isspace() for ch in token):
+            raise ValueError("the token file must contain one nonempty bearer token")
         self.store, self.token, self.tls, self.bookmark_seconds = Store(plan), token, tls, bookmark_seconds
         self.lists: Counter[str] = Counter()
         self.unexpected: list[str] = []
@@ -126,6 +128,7 @@ class StandIn(ThreadingHTTPServer):
             self.lists[collection] += 1
 
     def record_unexpected(self, call: str) -> None:
+        call = call.replace(self.token, "[redacted]")
         with self._lock:
             self.unexpected.append(call)
         log.warning(json.dumps({"event": "unexpected_call", "call": call}))
@@ -148,6 +151,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:   # noqa: A002 - BaseHTTPRequestHandler's own signature
         pass                                                    # each list is logged on its own line; a watch is not
+
+    def __getattr__(self, name: str):
+        if name.startswith("do_") and name[3:] == self.command:
+            return self._unsupported_method
+        raise AttributeError(name)
+
+    def _unsupported_method(self) -> None:
+        self.close_connection = True  # The body, if any, has not been consumed.
+        if self._authorized():
+            self._refuse(self.command, urlsplit(self.path).path)
 
     def do_GET(self) -> None:
         if not self._authorized():
@@ -263,7 +276,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
 
 def serve(plan: Plan, token: str, cert: Path, key: Path, *, host: str = "0.0.0.0", port: int = 6443,

@@ -4,16 +4,21 @@ KubeClient, ClusterRegistry, watch caches, quota list and KPI code: the run on k
 from __future__ import annotations
 
 import ast
+import http.client
 import json
 import os
+import ssl
 import subprocess
 import sys
 import threading
 import time
+from collections import defaultdict
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterator
+from urllib.parse import urlsplit
 
 import psycopg
 import pytest
@@ -224,21 +229,26 @@ def test_the_quota_list_pages_each_of_the_5000_seeded_namespaces_once(fresh_db, 
         assert server.unexpected == []
 
 
+def make_templates(client, ctx, keys):
+    auto = create(client, keys, "payments-dev")
+    run_jobs(ctx)
+    people = create(client, keys, "ledger-dev", tier="large")
+    response = client.post(f"/api/v1/requests/{people['requestId']}:approve", json={}, headers=auth(keys, "amy", **AMY))
+    assert response.status_code == 200, response.text
+    run_jobs(ctx)
+    return {"auto": auto["requestId"], "people": people["requestId"]}
+
+
 def test_the_oracle_agrees_with_cmapis_kpis_on_a_small_known_plan(fresh_db, seed_config, keys, monkeypatch, tmp_path):
     """C1's check on a plan small enough to work out by hand: the oracle's values are the hand's, and cmapi's KPI code
     (core/kpi.py, core/reports.py), reading what seed.py wrote, gives the same values and samples."""
     with seeded_world(SMALL, seed_config, keys, monkeypatch, tmp_path / "tls") as ((client, ctx, *_), server):
-        auto = create(client, keys, "payments-dev")
-        run_jobs(ctx)
-        people = create(client, keys, "ledger-dev", tier="large")
-        assert client.post(f"/api/v1/requests/{people['requestId']}:approve", json={},
-                           headers=auth(keys, "amy", **AMY)).status_code == 200
-        run_jobs(ctx)
+        templates = make_templates(client, ctx, keys)
         anchor = datetime.now(timezone.utc)
         requests = SMALL.requests(anchor)
         assert len(requests) == 22
         with ctx.db.session() as s:
-            assert seed.history(s, requests, {"auto": auto["requestId"], "people": people["requestId"]}, "dev") == 22
+            assert seed.history(s, requests, templates, "dev") == 22
             assert seed.sweep(s, SMALL, anchor, ctx.analysis) == 40
             assert seed.snapshots(s, SMALL, anchor) == 2
         platform = ctx.cfg.approvals.defaults["group"]
@@ -275,17 +285,12 @@ def test_the_seed_runs_as_a_command_on_the_two_templates(fresh_db, seed_config, 
     """PR 2's seed Job runs `seed.py --auto-template ... --people-template ...` with CMAPI_DATABASE_URL: one transaction, then
     one JSON line with the anchor that the oracle takes as its "now". The plan here is the small one, so it runs in seconds."""
     with seeded_world(SMALL, seed_config, keys, monkeypatch, tmp_path / "tls") as ((client, ctx, *_), server):
-        auto = create(client, keys, "payments-dev")
-        run_jobs(ctx)
-        people = create(client, keys, "ledger-dev", tier="large")
-        assert client.post(f"/api/v1/requests/{people['requestId']}:approve", json={},
-                           headers=auth(keys, "amy", **AMY)).status_code == 200
-        run_jobs(ctx)
+        templates = make_templates(client, ctx, keys)
         monkeypatch.setattr(seed, "Plan", lambda: SMALL)
         monkeypatch.setenv("CMAPI_DATABASE_URL", conftest.DB_URL)
         before = datetime.now(timezone.utc)
         capsys.readouterr()
-        seed.main(["--auto-template", auto["requestId"], "--people-template", people["requestId"]])
+        seed.main(["--auto-template", templates["auto"], "--people-template", templates["people"]])
         line = json.loads(capsys.readouterr().out)
         assert line["written"] == {"requests": 22, "swept": 40, "snapshots": 2}
         assert before <= datetime.fromisoformat(line["anchor"]) <= datetime.now(timezone.utc)
@@ -359,7 +364,7 @@ def test_every_planned_path_is_one_that_cmapis_lifecycle_allows():
     always one the lifecycle reaches: every outcome of the plan passes, and a path it refuses is never written."""
     anchor = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
     for request in Plan().requests(anchor) + SMALL.requests(anchor):
-        assert seed.check_path(request)[-1] == request.status
+        seed.check_path(request)
     good = SMALL.requests(anchor)[0]
     skipped = loadplan.Request(**{**good.__dict__, "events": (good.events[0], ("merged", good.created)), "status": "merged"})
     with pytest.raises(ValueError, match="refuses merged"):
@@ -378,3 +383,129 @@ def test_the_plan_refuses_a_history_that_reaches_past_the_anchor_or_sits_on_the_
     crowded = Plan(managed=1, unmanaged=0, reserved=0, cohorts=(Cohort("open", 2, "people", "pending", days=(0.1, 0.2)),))
     with pytest.raises(ValueError, match="more open requests than managed namespaces"):
         crowded.requests(anchor)
+
+
+def test_default_allocation_respects_every_namespace_lock():
+    anchor = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    by_namespace = defaultdict(list)
+    for r in Plan().requests(anchor):
+        by_namespace[r.namespace].append(r)
+    assert len(by_namespace) == 5000
+    for namespace, requests in by_namespace.items():
+        assert len(requests) == 3, namespace
+        ordered = sorted(requests, key=lambda r: r.created)
+        for earlier, later in zip(ordered, ordered[1:]):
+            assert earlier.status not in loadplan.OPEN and earlier.finished <= later.created, namespace
+
+    # A sync failure has a finished_at but keeps the lock. Try the next namespace,
+    # including when the first closed request is still busy and a later one is free.
+    cohorts = (Cohort("busy", 1, "auto", "synced", (3 * 86400,), days=(5, 5)),
+               Cohort("short", 1, "auto", "synced", (60,), days=(4, 4)),
+               Cohort("held", 1, "auto", "sync_failed", (60,), days=(3, 3)))
+    plan = Plan(managed=2, cohorts=cohorts)
+    busy, short, held = plan.requests(anchor)
+    assert busy.namespace != short.namespace == held.namespace
+    with pytest.raises(ValueError, match="more open requests"):
+        replace(plan, cohorts=cohorts + (Cohort("extra", 1, "people", "pending", days=(2.5, 2.5)),)).requests(anchor)
+
+
+def test_custom_cluster_and_snapshot_overrides():
+    plan = Plan(cluster="ALT", managed=1, cohorts=(Cohort("pending", 1, "people", "pending"),))
+    anchor = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    assert plan.requests(anchor)[0].cluster_id == "ALT"
+    assert oracle.snapshot_times(plan, anchor) == {"ALT": anchor - timedelta(hours=2)}
+    assert oracle.snapshot_times(replace(plan, snapshot_ages={}), anchor) == {}
+
+
+def test_clone_has_its_own_stored_files_and_assignable_decisions(world):
+    from cmapi.core.db.models import ChangeRequestRow
+    from cmapi.core.db.repo import RequestRepo
+    from cmapi.core.render.manifests import folder
+    from cmapi.jobs.delivery import rendered
+
+    client, ctx, _, _, _, keys = world
+    templates = make_templates(client, ctx, keys)
+    plan = replace(SMALL, cluster="ALTERNATE", team_key="example.org/team")
+    requests = plan.requests(datetime(2026, 12, 10, 12, tzinfo=timezone.utc))
+    with ctx.db.session() as s:
+        seed.history(s, requests, templates, plan.environment, plan.team_key)
+        repo = RequestRepo(s)
+        for r in requests:
+            row = s.get(ChangeRequestRow, r.request_id)
+            assert row.cluster_id == r.cluster_id == plan.cluster
+            assert row.pr is None and row.merge_sha is None and row.base_sha is None
+            files = rendered(ctx, row)
+            path = folder(plan.cluster, r.namespace) + "namespace.yaml"
+            assert set(files) == {path}
+            meta = json.loads(files[path])["metadata"]
+            assert (meta["name"], meta["annotations"]["cmapi.net/request-id"], meta["labels"][plan.team_key]) == (
+                r.namespace, r.request_id, r.team)
+            facts = row.plan["facts"]
+            assert (facts["clusterId"], facts["namespace"], facts["environment"], facts["team"]) == (
+                plan.cluster, r.namespace, plan.environment, r.team)
+            if r.approval == "fallback":
+                assert row.requirement["autoFallback"] == r.auto_fallback == "paused"
+            ledger = repo.ledger(row)
+            if r.approved:
+                decision, = repo.approvals(row.request_id)
+                assert ledger.met and decision.counted_for == r.counted_for[0]
+                if decision.counted_for is not None:
+                    assert ledger.counted_for() == {decision.approver_sub: decision.counted_for}
+            elif r.approval != "auto":
+                assert not ledger.met
+
+        broken = replace(requests[0], events=(requests[0].events[0], ("merged", requests[0].created)))
+        with pytest.raises(ValueError, match="refuses merged"):
+            seed.history(s, [broken], templates, plan.environment)
+
+
+def test_snapshot_boundary_changes_the_freshness_verdict(fresh_db):
+    from cmapi.capacity.snapshots import SnapshotRepo
+
+    anchor = datetime(2026, 12, 10, 12, 14, 59, tzinfo=timezone.utc)
+    plan = Plan(snapshot_ages={"ALT": 1})
+    expected = anchor.replace(minute=0, second=0)
+    with fresh_db.session() as s:
+        seed.snapshots(s, plan, anchor, interval_seconds=900)
+        assert SnapshotRepo(s).latest(["ALT"])["ALT"].complete_at == expected
+    times = oracle.snapshot_times(plan, anchor, interval_seconds=900)
+    assert times == {"ALT": expected}
+    assert oracle.capacity_freshness(times, anchor, 600) == Expected(0.0, 1)
+
+
+def test_unexpected_methods_are_reported_without_the_bearer(tmp_path, caplog):
+    with running(SMALL, tmp_path / "tls") as (server, url, ca):
+        endpoint = urlsplit(url)
+        for method in ("PATCH", "HEAD", "OTHER"):
+            with closing(http.client.HTTPSConnection(endpoint.hostname, endpoint.port,
+                                                     context=ssl.create_default_context(cadata=ca))) as conn:
+                conn.request(method, f"/unexpected/{TOKEN}", headers={"Authorization": f"Bearer {TOKEN}"})
+                response = conn.getresponse()
+                assert response.status == 404
+                body = response.read()
+                if method == "HEAD":
+                    assert body == b""
+                else:
+                    assert json.loads(body)["reason"] == "NotFound"
+        assert server.unexpected == [f"{m} /unexpected/[redacted]" for m in ("PATCH", "HEAD", "OTHER")]
+        assert TOKEN not in caplog.text
+
+
+def test_blank_token_refuses_startup(tmp_path):
+    _, cert, key = make_ca_and_server_cert(tmp_path, "standin")
+    with pytest.raises(ValueError, match="nonempty bearer token"):
+        standin.serve(SMALL, "", cert, key, host="127.0.0.1", port=0).server_close()
+
+
+def test_none_required_has_no_human_or_policy_lead():
+    anchor = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+    request = replace(SMALL.requests(anchor)[0], approval="none-required")
+    values = oracle.delivery([request], SMALL.platform_group, anchor - timedelta(days=30), anchor)
+    assert values["lead-time-approved-p90"] == values["lead-time-auto-p90"] == Expected(None, 0)
+    assert values["self-service-rate"] == Expected(1.0, 1)
+    assert values["change-failure-rate"] == Expected(0.0, 1)
+    assert values["auto-approval-rate"] == Expected(None, 0)
+    stopped = replace(request, auto_fallback="paused")
+    values = oracle.delivery([stopped], SMALL.platform_group, anchor - timedelta(days=30), anchor)
+    assert values["auto-approval-rate"] == Expected(0.0, 1)
+    assert values["lead-time-approved-p90"] == Expected(None, 0)

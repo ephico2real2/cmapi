@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import random
 import string
-from collections import Counter
-from dataclasses import dataclass, field
+from collections import Counter, deque
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cached_property
 from typing import Any, Mapping
@@ -49,7 +49,7 @@ FINISHING = frozenset({"synced", "rejected", "cancelled", "timeout", "failed", "
 OPEN = frozenset({"pending_approval", "approved", "pr_open", "applied", "merge_failed", "merged", "awaiting_prune",
                   "sync_failed"})
 APPROVALS = ("auto", "people", "fallback")       # a policy approved it; people did; a guard stopped a policy, then people
-FALLBACK_GUARD = "team-allowance"                # the guard of maxPerTeamPerDay (cmapi/core/approvals.py, `_auto`)
+FALLBACK_GUARD = "paused"                        # a historical policy pause, as in design A workload W5
 
 
 @dataclass(frozen=True)
@@ -119,6 +119,7 @@ class Request:
     counted_for: tuple[str | None, ...]
     events: tuple[tuple[str, datetime], ...]
     cluster_id: str = CLUSTER
+    auto_fallback: str | None = None             # a stopped policy can also leave a live request with no seats
 
 
 @dataclass(frozen=True)
@@ -136,8 +137,12 @@ class Plan:
     no_usage_every: int = 10                     # every n-th managed namespace has no usage figure; 0: none
     cohorts: tuple[Cohort, ...] = DEFAULT_COHORTS
     # The age of each cluster's one capacity snapshot, seconds before the anchor (seed.py writes them).
-    snapshot_ages: Mapping[str, float] = field(default_factory=lambda: {CLUSTER: 7200.0})
+    snapshot_ages: Mapping[str, float] | None = None
     cluster: str = CLUSTER
+
+    @property
+    def snapshot_ages_by_cluster(self) -> Mapping[str, float]:
+        return {self.cluster: 7200.0} if self.snapshot_ages is None else self.snapshot_ages
 
     @cached_property
     def namespaces(self) -> tuple[Namespace, ...]:
@@ -211,9 +216,7 @@ class Plan:
         happen: an event after the anchor or near the KPI window's start, a lead not after the decision, an auto request
         that people decide, or more open requests than managed namespaces."""
         managed = [n for n in self.namespaces if n.state == "managed"]
-        per_day: Counter[str] = Counter()
-        out: list[Request] = []
-        opened = closed = 0
+        schedule = []
         for cohort in self.cohorts:
             after, status = OUTCOMES[cohort.outcome]
             if cohort.approval not in APPROVALS:
@@ -222,18 +225,30 @@ class Plan:
                 raise ValueError(f"cohort {cohort.name}: a policy's approval is never rejected or pending")
             low, high = cohort.days
             for j in range(cohort.count):
-                if status in OPEN:
-                    if opened == len(managed):
-                        raise ValueError(f"cohort {cohort.name}: more open requests than managed namespaces")
-                    ns, opened = managed[opened], opened + 1
-                else:
-                    ns, closed = managed[closed % len(managed)], closed + 1
                 created = anchor - timedelta(days=low + (high - low) * (j + 0.5) / cohort.count)
-                day = created.strftime("%Y%m%d")
-                per_day[day] += 1
-                # From 900001: next_id gives the traffic of the same day the number after the highest, so never one of these.
-                request_id = f"req-{day}-{900000 + per_day[day]}"
-                out.append(self._request(cohort, j, request_id, ns, created, after, status))
+                schedule.append((created, len(schedule), cohort, j, after, status))
+
+        # Offer namespaces round-robin in submit order. A closed request can lend its namespace
+        # again at its finish. A final-open one never returns to the queue (even sync_failed).
+        pool = deque((ns, None) for ns in managed)
+        per_day: Counter[str] = Counter()
+        assigned = {}
+        for created, order, cohort, j, after, status in sorted(schedule):
+            for _ in range(len(pool)):
+                ns, release = pool.popleft()
+                if release is None or release <= created:
+                    break
+                pool.append((ns, release))
+            else:
+                raise ValueError(f"cohort {cohort.name}: more open requests than managed namespaces")
+            day = created.strftime("%Y%m%d")
+            per_day[day] += 1
+            rid = f"req-{day}-{900000 + per_day[day]}"
+            request = self._request(cohort, j, rid, ns, created, after, status)
+            assigned[order] = request
+            if request.status not in OPEN:
+                pool.append((ns, request.finished))
+        out = [assigned[i] for i in range(len(schedule))]
         self._check_times(out, anchor)
         return out
 
@@ -249,6 +264,8 @@ class Plan:
         else:
             decided = created + wait
             events = [("plan_needs_approval", created)]
+            if wait < timedelta(0):
+                raise ValueError(f"cohort {cohort.name}: decision before submission")
             if status != "pending_approval":
                 group = {"platform": self.platform_group, "team": f"approver-{ns.team}", "legacy": None}[cohort.approved_for]
                 counted_for = (group,)
@@ -266,7 +283,8 @@ class Plan:
         merged = next((at for event, at in events if event == "merged"), None)
         finished = events[-1][1] if status in FINISHING else None
         return Request(request_id, ns.name, ns.team or "", cohort.approval, status, created, approved, merged, finished,
-                       counted_for, tuple(events))
+                       counted_for, tuple(events), cluster_id=self.cluster,
+                       auto_fallback=FALLBACK_GUARD if cohort.approval == "fallback" else None)
 
     @staticmethod
     def _check_times(requests: list[Request], anchor: datetime) -> None:
