@@ -774,7 +774,7 @@
   "            AUTHZ_DENIED.labels(permission).inc()",
   "            raise"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|205-205": [
+ "docs/14-authorization.md|cmapi/src/cmapi/routers/admin.py|204-204": [
   "        c.cfg.roles.require(who, \"operations:run\", row.env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/routers/me.py|26-37": [
@@ -1834,7 +1834,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/clients/policyreports.py|38-38": [
   "POLICY_KINDS = (\"ValidatingPolicy\",)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/context.py|211-211": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/context.py|209-209": [
   "                               usage_grants=usage_source_name(capacity_cfg) == \"thanos\")"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|337-344": [
@@ -1988,7 +1988,7 @@
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|312-312": [
   "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|352-378": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
   "    as the usage reads are. An instance that reads no usage (capacity.yaml usage.source none) never reaches Thanos, and its",
@@ -2017,7 +2017,7 @@
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|404-404": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|401-401": [
   "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [
