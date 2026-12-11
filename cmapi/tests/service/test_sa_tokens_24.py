@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import httpx
 import pytest
@@ -621,7 +621,11 @@ def test_the_hub_source_lists_issuer_imports_by_their_labels(tmp_path):
     source.client.close()
 
 
-def test_explicit_token_audience_must_match():
+@pytest.mark.parametrize("bad_expiry,reason,detail,fields", [
+    (None, "different token audiences", "different token audiences", {}),
+    ("0001-01-01T00:00:00+01:00", "granted expiry outside the request", "3600 seconds asked for", {"requested_seconds": 3600}),
+])
+def test_explicit_token_audience_must_match(bad_expiry, reason, detail, fields):
     ctx = MagicMock()
     ctx.registry.cache.return_value.namespace.return_value = {
         "metadata": {
@@ -633,12 +637,14 @@ def test_explicit_token_audience_must_match():
         {"serviceaccounts.yaml": "kind: ServiceAccount\nmetadata: {name: ci, namespace: demo}"},
         "sha",
     )
-    expires = (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    expires = bad_expiry or (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
     grant = IssuedToken("placeholder", expires, ["vault", "other"])
 
     with (
         patch.object(sa, "_issuer_token", return_value="test"),
         patch.object(sa, "_request_token", return_value=grant),
+        patch.object(sa, "_credential_id") as credential_id,
+        patch.object(sa, "log") as log,
         pytest.raises(Problem) as refused,
     ):
         sa.issue_token(
@@ -648,4 +654,7 @@ def test_explicit_token_audience_must_match():
 
     assert (refused.value.status, refused.value.code) == (503, "token-issuer-unavailable")
     assert refused.value.extra == {"retryAfter": 30}
+    assert detail in refused.value.detail
+    assert log.mock_calls == [call.warning("sa_token_refused", target="CRC/demo/ci", reason=reason, **fields)]
+    credential_id.assert_not_called()
     ctx.db.session.assert_not_called()

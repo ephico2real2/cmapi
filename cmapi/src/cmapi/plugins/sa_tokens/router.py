@@ -264,10 +264,6 @@ def issue_token(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountName
         log.warning("sa_token_refused", target=f"{cluster_id}/{ns}/{sa}", reason="TokenRequest answer incomplete")
         raise Problem(503, "token-issuer-unavailable", f"{cluster_id} answered the TokenRequest without a valid expiry and "
                                                        "audiences", extra={"retryAfter": 30})
-    if body.audiences is not None and set(issued.audiences) != set(body.audiences):
-        raise Problem(503, "token-issuer-unavailable", f"{cluster_id} returned different token audiences",
-                      extra={"retryAfter": 30})
-    expires = expires.astimezone(timezone.utc)
     # The API server grants the seconds asked for or fewer, from its own clock (registry/core/serviceaccount/storage/token.go:
     # "shortened to", then nowTime plus the seconds). An expiry outside that, with CLOCK_SKEW for a cluster clock ahead of
     # this one, is not a grant of this request: the token is dropped, as one without an audit row is.
@@ -277,6 +273,11 @@ def issue_token(cluster_id: ClusterId, ns: NamespaceName, sa: ServiceAccountName
                     requested_seconds=seconds)
         raise Problem(503, "token-issuer-unavailable", f"{cluster_id} answered the TokenRequest with an expiry outside the "
                                                        f"{seconds} seconds asked for", extra={"retryAfter": 30})
+    expires = expires.astimezone(timezone.utc)
+    if body.audiences is not None and set(issued.audiences) != set(body.audiences):
+        log.warning("sa_token_refused", target=f"{cluster_id}/{ns}/{sa}", reason="different token audiences")
+        raise Problem(503, "token-issuer-unavailable", f"{cluster_id} returned different token audiences",
+                      extra={"retryAfter": 30})
     record = {"clusterId": cluster_id, "namespace": ns, "serviceAccount": sa, "requestedSeconds": seconds,
               "expiresAt": expires.strftime("%Y-%m-%dT%H:%M:%SZ"), "audiences": issued.audiences,
               "credentialId": _credential_id(issued.token)}

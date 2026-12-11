@@ -89,9 +89,12 @@ def _expires(cluster_id: str, name: str, raw: str | None) -> date | None:
 
 
 def _grace_end(expires: date | None, days: int | None) -> date | None:
-    if expires is None or days is None or days > (date.max - expires).days:
+    if expires is None or days is None:
         return None
-    return expires + timedelta(days=days)
+    try:
+        return expires + timedelta(days=days)
+    except OverflowError:
+        return None
 
 
 def _notices(c: AppContext) -> dict[tuple[str, str, str], int]:

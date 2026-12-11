@@ -15,7 +15,7 @@ from fastapi import Response
 
 import cmapi.plugins.expiration.router as expiration_mod
 from cmapi.core.db.models import ExpirationNoticeRow
-from cmapi.plugins.expiration.rules import utc_today
+from cmapi.plugins.expiration.rules import ExpirationRules, utc_today
 from test_flow import AMY, NS, OLA, auth, run_jobs
 
 TODAY = date(2026, 11, 16)
@@ -321,7 +321,12 @@ def test_a_date_kept_where_expiration_is_now_off_is_made_permanent_from_the_list
     assert extended.status_code == 422 and extended.json()["code"] == "expiration-not-allowed"
 
 
-def test_long_expiry_does_not_break_list():
+@pytest.mark.parametrize("expiry,grace_days,expected", [
+    ("9999-12-31", 7, None),
+    ("0001-01-01", -1, None),
+    ("0001-01-02", -1, date.min),
+])
+def test_grace_at_date_boundaries_in_list(expiry, grace_days, expected):
     ctx = MagicMock()
     cluster = Mock(cluster_id="CRC")
     cluster.policy.environment = "dev"
@@ -329,16 +334,17 @@ def test_long_expiry_does_not_break_list():
         "metadata": {
             "name": "demo",
             "labels": {"cmapi.net/managed": "true"},
-            "annotations": {"cmapi.net/expires-at": "9999-12-31"},
+            "annotations": {"cmapi.net/expires-at": expiry},
         }
     }]
     ctx.registry.connected.return_value = [cluster]
-    ctx.cfg.expiration.rules.return_value.grace_days = 7
+    ctx.cfg.expiration = ExpirationRules({"environments": {"dev": {"graceDays": grace_days}}})
 
-    rows, _ = expiration_mod.expiration_rows(ctx, Mock(), date(2026, 12, 1))
+    rows, _ = expiration_mod.expiration_rows(ctx, Mock(), TODAY)
 
-    assert rows[0]["expiresAt"] == "9999-12-31"
-    assert rows[0]["graceEnds"] is None
+    assert rows[0]["expiresAt"] == expiry
+    assert rows[0]["daysLeft"] == (date.fromisoformat(expiry) - TODAY).days
+    assert rows[0]["graceEnds"] == expected
 
 
 def test_long_expiry_does_not_break_detail(monkeypatch):
