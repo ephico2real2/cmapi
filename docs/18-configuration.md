@@ -70,7 +70,7 @@ One environment name has a meaning in code: `prod`. A namespace in `prod` never 
 
 ## `instance.yaml`
 
-The file has one key, `instance`. The chart writes it from the values `instance.*`, `auth.*`, `git.repository` and `git.webUrl` (`deploy/helm/cmapi/templates/config.yaml`). The chart has no value for `instance.git.url`, `username`, `commitEmail`, `hostChecks`, `ciWorkflow` or `postStatus`: set them in the ConfigMap of the plain manifests (`deploy/manifests/environments/crc/20-config.yaml` sets `url`, `username` and `hostChecks`). Examples: `examples/instances/*/instance.yaml`.
+The file has one key, `instance`. The chart writes it from the values `instance.*`, `auth.*`, `git.repository`, `git.webUrl` and the optional `git.hostChecks` (`deploy/helm/cmapi/templates/config.yaml`). The chart has no value for `instance.git.url`, `username`, `commitEmail`, `ciWorkflow` or `postStatus`: set them in the ConfigMap of the plain manifests (`deploy/manifests/environments/crc/20-config.yaml` sets `url`, `username` and `hostChecks`). Examples: `examples/instances/*/instance.yaml`.
 
 How to make the bot account, its token and its SSH key, and how to switch `instance.git.url` to SSH: [`docs/19`](19-setup-connections-to-git.md).
 

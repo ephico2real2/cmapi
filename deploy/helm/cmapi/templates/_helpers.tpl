@@ -37,8 +37,16 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 {{- end }}
 {{- end -}}
 
+{{- define "cmapi.databaseTLS" -}}
+- {name: PGSSLMODE, value: verify-full}
+- {name: PGSSLROOTCERT, value: /etc/cmapi/ca/database-ca.crt}
+{{- end -}}
+
 {{/* Environment shared by the api, the worker and the jobs. */}}
 {{- define "cmapi.commonEnv" -}}
+{{- if .Values.database.cnpg.verifyFull }}
+{{- include "cmapi.databaseTLS" . }}
+{{- end }}
 - name: CMAPI_CONFIG_DIR
   value: /etc/cmapi/config
 - name: CMAPI_POLICIES_DIR
@@ -104,7 +112,7 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 - name: config
   mountPath: /etc/cmapi/config
   readOnly: true
-{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled }}
+{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled .Values.database.cnpg.verifyFull }}
 - name: trust
   mountPath: /etc/cmapi/ca
   readOnly: true
@@ -125,14 +133,21 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 - name: config
   configMap:
     name: {{ include "cmapi.name" . }}-config
-{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled }}
+{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled .Values.database.cnpg.verifyFull }}
 - name: trust
   projected:
     sources:
+      {{- if .Values.database.cnpg.verifyFull }}
+      - secret:
+          name: {{ .Values.database.cnpg.name }}-ca
+          items: [{key: ca.crt, path: database-ca.crt}]
+      {{- end }}
+      {{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled }}
       - configMap:
           # trustedCA.certificates; else the injected bundle, which Keycloak, Git and the database trusted before #434.
           name: {{ include "cmapi.name" . }}-{{ ternary "trust" "trusted-ca" (not (empty .Values.trustedCA.certificates)) }}
           items: [{key: ca-bundle.crt, path: ca-bundle.crt}]
+      {{- end }}
 {{- end }}
 {{- if .Values.trustedCA.injected.enabled }}
 - name: trusted-ca-injected

@@ -1,0 +1,38 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: load-prom, namespace: openshift-user-workload-monitoring}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: load-prom}
+rules:
+  - apiGroups: [""]
+    resources: [nodes/proxy]
+    resourceNames: [cmapi-load-control-plane]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: load-prom}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: load-prom}
+subjects:
+  - {kind: ServiceAccount, name: load-prom, namespace: openshift-user-workload-monitoring}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: prometheus, namespace: openshift-user-workload-monitoring, labels: {app: load-prom}}
+spec:
+  serviceAccountName: load-prom
+  containers:
+    - name: prometheus
+      image: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
+      args: [--config.file=/etc/loadtest/prometheus.yaml, --storage.tsdb.path=/prometheus]
+      volumeMounts: [{name: config, mountPath: /etc/loadtest, readOnly: true}]
+  volumes: [{name: config, configMap: {name: load-prom}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: prometheus, namespace: openshift-user-workload-monitoring}
+spec:
+  selector: {app: load-prom}
+  ports: [{port: 9090}]
