@@ -1,10 +1,30 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, written on 2026-12-10 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
+**Resume here.** The top section is the current state, written on the evening of 2026-12-10 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-10
+## State on 2026-12-10 (evening)
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, the owner's decisions file and `workbench/cmapi/design-92/ARBITRATION.md`; the coordinator checks it. The table and the lessons are in the build tracker's section "Current: 2026-12-10, evening". The sections below are history; this section wins where they differ.
+
+- **`main`** is `fc8d0483` (PR #1122, 2026-12-11T02:00:32Z). Five PRs merged after #1108, in order: #1114 (`bde16440`, closes #1110 and #1112), #1117 (`49540f9e`, closes #1111 and #266), #1120 (`eb7bbcc0`, closes #1115), #1119 (`d139d692`, #92 PR 1: the stand-in, seeding and oracle), #1122 (`fc8d0483`, closes #1118 and #1116, adds migration 0021). Codex wrote #1120 and #1122 and reviewed all five; Opus wrote #1114, #1117 and #1119 (from the coordinator's brief).
+- **Migration 0021 caution:** before it reaches a real instance, measure its write pause on a copy of production size (PR #1122's body): both indexes build in one transaction and a writer to `change_requests` can wait until the commit.
+- **Roles now (decision 52):** Codex gpt-6.2-astra writes all code and does all reviews, at xhigh across layers, security or design and at high in one layer; the coordinator (Opus, high) runs what the sandbox cannot and arbitrates. See `CLAUDE.md`, "Who does what".
+- **#92:** decisions 47 to 50 and the arbitration in `workbench/cmapi/design-92/ARBITRATION.md`; PR 1 merged; **PR 2, the kind stack, is in progress with Codex** (no PR open yet; the job's state was not verified).
+- **Stories: 15 of 17 closed.** Open: #16 (the fleet-dependencies picture, #92) and #28 (Argo CD on CRC, which waits for the owner's deploy key and two answers; #92; the v1 freeze; the final walk).
+- **Defects:** #1104, #1106, #1107, #1113 and #1121 filed today, all `sev:low` and Backlog; #1094 parked by the owner. #1110 (high), #1111 (medium), #1115 and #1118 (high) and #1116 (medium) are closed.
+- **CRC:** unchanged since the section below: run 50c's guard stop file still stands.
+- **Lessons:** a `pgrep -f` queue matches its own command line; a Codex agent that returns before its detached job finishes needs a watcher.
+
+**What a new session does first.** Read `CLAUDE.md` and this section; `git fetch origin`; check `git log origin/main -1` against `fc8d0483`; `gh pr list --state open`. Do not touch CRC while its stop file stands.
+
+**Next, in order.** (1) #92 PR 2, then PRs 3 and 4. (2) The deploy key and two answers for #28. (3) #16's picture and alert. (4) The write-pause measurement for migration 0021.
+
+
+**Roles (decision 52).** Codex gpt-6.2-astra writes all the code and does all the reviews. It runs at xhigh for work across layers, security or design, and at high for work in one layer. Each review is a separate Codex task, never the author's. Decision 38's separate Opus validation is replaced: the coordinator runs every test that needs the database, git, gh or a cluster, checks each verdict against data, and lands. A Codex agent that returns before its detached job ends needs a watcher on the job's state file.
+
+## State on 2026-12-10 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, `workbench/cmapi/ob1-run50/resume.md` and the owner's decisions file; the coordinator checks it. The tables, the issue list and the page links are in the build tracker's section "Current: 2026-12-10". The sections below are history; this section wins where they differ.
 
