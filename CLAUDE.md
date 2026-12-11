@@ -65,33 +65,41 @@ deployment step takes screenshots of the working app through its Route in Chrome
 
 ### Who does what
 
-The owner's decision, on 2026-11-05:
+The owner's decision 52, on 2026-12-10 (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`): "From now on, Codex Astra
+writes all the code and does all the reviews. It runs at extra-high effort for work across layers, security or design, and at
+high effort for work in one layer. I stay at high effort and run what the Codex sandbox cannot". It replaces decisions 23 and 51.
 
 | Role | Who | Does |
 |---|---|---|
-| Implementer | Opus 5.5 at `high` | Writes the code, tests and manifests of a step |
-| Reviewer 1 | Codex, with read and write access to its export | Designs each step independently, reviews the code, and returns the full code of the fix and test for each finding |
-| Reviewer 2 | A separate Opus 5.5 agent at `high` that did not write the step | Checks each of reviewer 1's snippets against the design and the code and updates it, and reports with full code what reviewer 1 missed |
+| Implementer | Codex gpt-6.2-astra | Writes the code, tests and manifests of a step |
+| Reviewer 1 | Codex gpt-6.2-astra, a separate task that did not write the step | Designs each step independently, reviews the code, and returns the full code of the fix and test for each finding |
+| Reviewer 2 | Codex gpt-6.2-astra, a separate task that wrote neither the step nor reviewer 1's findings | Checks each of reviewer 1's snippets against the design and the code and updates it, and reports with full code what reviewer 1 missed |
 | Documentation | Sonnet 5.5, overseen by the coordinator | Reads the as-built code and drafts the docs, the API documentation and the agile issue updates (stories, epics, the proof for each acceptance criterion). Drafts only; never posts or merges |
-| Coordinator | The main session | Writes the briefs, re-checks every verdict, arbitrates, records decisions, merges. Applies reviewer 2's resulting fixes narrowly. Authors no application code. Oversees Sonnet: checks each draft claim against commits, file:line, tests and run records, then posts it |
+| Coordinator | The main session, Opus at `high` | Writes the briefs. Runs what the Codex sandbox cannot: the database, the network, tests, git, `gh`, the clusters and merges. Checks each verdict against data, arbitrates, records decisions and lands the accepted fixes. Authors no application code. Oversees Sonnet: checks each draft claim against commits, file:line, tests and run records, then posts it |
 
-The owner, 2026-11-05: "Let us stop using fable for now", then "Use opus 5.5 high". The owner, 2026-11-30, made Fable
-available again, for complex work and as reviewer 2 on security, write-path and delivery pull requests. Opus 5.5 at `high`
-writes the code. Every pull request says who wrote what (which model wrote which commits or files). The agent that codes a step
-does not review it. Codex is reviewer 1; on a security, write-path or delivery change Fable is reviewer 2, otherwise a separate
-Opus 5.5 agent, which is not independent of the author's model family in the same way, and the pull request says so.
+**Effort.** Codex runs at `xhigh` for work that spans layers or touches security or design. It runs at `high` for work in one layer.
+Every review follows the same rule.
+
+Every pull request says who wrote what (which model wrote which commits or files). Each review is a separate Codex task, never
+the author's. Fable and Opus are no longer reviewers. The pull request says the review had one model family.
+
+The Opus implementers of #92 PR 1, #1110 and #1111 finished their code as decision 52 allows; Codex reviewed it.
+
+**History, replaced by decision 52.** The owner, 2026-11-05: "Let us stop using fable for now", then "Use opus 5.5 high". The owner,
+2026-11-30, made Fable available again, for complex work and as reviewer 2 on security, write-path and delivery pull requests.
+Until decision 52, Opus 5.5 at `high` wrote the code and Codex was reviewer 1.
 
 The owner, 2026-11-05: "each reviwer must produce the full code snippet", and "reviewer 2 will review reviewer 1 code snippet and
 update rooted in the design logic and code so that Coordinator can surgically apply the resultant code fix", and "reviewer 2 also
-reports what codex missed". A finding without its full code does not count. A fix that does not fit when applied goes back to
-reviewer 2; the coordinator does not rewrite it.
+reports what codex missed". These still stand. A finding without its full code does not count. A fix that does not fit when
+applied goes back to reviewer 2; the coordinator does not rewrite it.
 
 A reviewer's fix is a proposal. The coordinator applies it only after accepting it. Where the question is whether a fix or finding
 is right, a test decides: the failing test stands unless it is shown to be wrong. A finding with a failing test is never dismissed
 by opinion, and the coordinator keeps the final call and records it.
 
 Reviewers work on an export, never in a repository. Codex's read and write access covers its export, so it can write and run its
-fixes and tests there.
+fixes and tests there. The coordinator runs whatever the export cannot: the database, the clusters, git and `gh`.
 
 **Watching agents.** The owner, 2026-11-16: "you are not monitoring things well". The coordinator watches every agent it
 starts, cheaply, and catches trouble before the owner does:
