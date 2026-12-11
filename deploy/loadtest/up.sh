@@ -32,8 +32,10 @@ trap cleanup EXIT
 # kind's only write before a context can exist gets a new, private kubeconfig.
 run_label=$(openssl rand -hex 12)
 publish_receipt "$STATE/creation.nonce" "$run_label"
-kind create cluster --config=- --name cmapi-load --kubeconfig "$LOADTEST_KUBECONFIG" --wait 120s \
-  --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0 <<YAML
+create_status=0
+create_start=$(date +%s)
+kind create cluster --retain --config=- --name cmapi-load --kubeconfig "$LOADTEST_KUBECONFIG" --wait 120s \
+  --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0 <<YAML || create_status=$?
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
@@ -44,6 +46,13 @@ nodes:
         readOnly: true
     labels: {cmapi.net/load-run: "$run_label"}
 YAML
+if (( create_status != 0 )); then
+  # Release up's lock before down takes it and verifies the creation receipt.
+  trap 'cleanup; "$HERE/down.sh"' EXIT
+  python3 "$HERE/kind-failure.py" "$STATE/kind-failure" "$node" "$run_label" "$create_start" ||
+    echo "Could not finish kind failure capture" >&2
+  exit "$create_status"
+fi
 kc_sum=$(shasum -a 256 <"$LOADTEST_KUBECONFIG")
 publish_receipt "$STATE/kubeconfig.sha256" "${kc_sum%% *}"
 guard

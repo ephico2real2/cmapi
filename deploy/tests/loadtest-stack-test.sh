@@ -35,7 +35,7 @@ case "$1" in
     config=$(cat)
     sed -n 's/.*containerPath: //p' <<<"$config" >"$W/mount"
     sed -n 's/.*load-run: "\([^"]*\)".*/\1/p' <<<"$config" >"$W/label"
-    [[ ${FAIL_CREATE:-0} == 0 ]] || exit 1
+    [[ ${FAIL_CREATE:-0} == 0 ]] || exit 17
     touch "$W/run/kubeconfig";;
   load) echo "loaded $(cat "$3")" >>"$W/args";;
   *) exit 13 ;;
@@ -133,10 +133,20 @@ set -euo pipefail
 echo "podman $*" >>"$W/args"
 case "$1" in
  machine) echo '{"CPUs":4,"Memory":8192}';;
- exec) cat "$W/ca";;
+ exec)
+   if [[ ${FAIL_CREATE:-0} == 0 ]]; then cat "$W/ca"; exit; fi
+   case "${*:3}" in
+     "crictl ps -a --name "*)
+       printf '%s\n' aabb ccdd;;
+     "cat /etc/kubernetes/manifests/"*.yaml)
+       printf '%s\n' 'kind: Pod' 'spec:' '  containers:' '  - env:' '    - name: API_TOKEN' '      value: fixture-token-marker' '    - name: PEM' '      value: |' '        -----BEGIN PRIVATE KEY-----' '        fixture-pki-marker' '        -----END PRIVATE KEY-----';;
+     "journalctl -u containerd"*) echo partial-journal; exit 23;;
+     *) echo "${*:3}";;
+   esac;;
  ps) cat "$W/node";;
  inspect)
-   if [[ $5 == *Mounts* && $6 == "$(cat "$W/node")" ]]; then cat "$W/mount"
+   if [[ $5 == *'.Id'*Mounts* ]]; then echo "$(cat "$W/node") $(cat "$W/mount")"
+   elif [[ $5 == *Mounts* && $6 == "$(cat "$W/node")" ]]; then cat "$W/mount"
    else cat "$W/node"; fi;;
  image)
    case "$2" in
@@ -207,8 +217,26 @@ echo cmapi-load >"$W/cluster"
 refused "$here/up.sh"
 [[ ! -d $LOADTEST_STATE ]]
 rm "$W/cluster"
-refused env FAIL_CREATE=1 "$here/up.sh"
+create_rc=0
+FAIL_CREATE=1 "$here/up.sh" >"$W/out" 2>&1 || create_rc=$?
+[[ $create_rc == 17 ]]
 [[ -f $W/run/creation.nonce && ! -e $W/run/node.id && ! -e $W/run/kubeconfig ]]
+evidence=$W/run/kind-failure
+for file in crictl-ps.log kubelet.log containerd.log loadavg free df kernel.log \
+  {kube-apiserver,etcd}-{aabb,ccdd}.log manifests/{kube-apiserver,etcd,kube-controller-manager,kube-scheduler}.yaml; do
+  [[ -s $evidence/$file ]] || { echo "missing evidence: $file" >&2; exit 1; }
+done
+grep -Fxq 'crictl logs ccdd' "$evidence/etcd-ccdd.log"
+grep -q 'containerd.log.*23' "$evidence/errors.log"
+grep -q 'kind: Pod' "$evidence/manifests/kube-apiserver.yaml"
+if grep -rE 'fixture-(pki|token)-marker' "$W/run"; then exit 1; fi
+grep -Eq '^kind create .* --retain( |$)' "$W/args"
+grep -Eq '^podman machine ssh sudo journalctl -k --since @[0-9]+' "$W/args"
+[[ $(cat "$W/run/retired-node.id") == "$id" && $(cat "$W/deleted") == "rm --force --volumes $id" ]]
+"$here/down.sh"
+# Model an interrupted up, before retirement, for the ownership mismatch check.
+rm "$W/deleted" "$W/run/retired-node.id"
+rm -r "$evidence"
 mount=$(cat "$W/mount")
 echo /run/different >"$W/mount"
 refused "$here/down.sh"
