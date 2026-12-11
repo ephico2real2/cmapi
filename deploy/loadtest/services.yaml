@@ -7,7 +7,7 @@ spec:
     - name: standin
       image: CMAPI_TAG
       imagePullPolicy: Never
-      command: [python3, /code/standin.py, --cert, /tls/cert, --key, /tls/key, --token-file, /tls/token]
+      command: [python3, /code/standin.py, --run-plan, --cert, /tls/cert, --key, /tls/key, --token-file, /tls/token]
       volumeMounts: [{name: code, mountPath: /code}, {name: tls, mountPath: /tls}]
   volumes:
     - {name: code, configMap: {name: loadtest-code}}

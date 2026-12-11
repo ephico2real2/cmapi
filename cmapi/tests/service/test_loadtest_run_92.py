@@ -1,0 +1,505 @@
+"""Offline #92 verdicts. No kubeconfig, database, runtime or network needed."""
+
+import json
+import math
+import subprocess
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+HERE = Path(__file__).resolve().parents[3] / "deploy/loadtest"
+sys.path.insert(0, str(HERE))
+from checks import (
+    DATABASE,
+    HOW,
+    MUTANTS,
+    UNAVAILABLE,
+    inventory,
+    killed,
+    movement,
+    new_report,
+    p95,
+    pair,
+    raw_budget,
+    timeline_ok,
+    unavailable,
+    write_report,
+)
+from observe import CatalogError, compare_deltas, inspect_api
+from oracle import delivery
+from plan import Cohort, Plan, recovery_requests, run_plan
+from run import checked_thresholds
+from traffic import Traffic
+
+
+def test_report_aborted_and_complete(tmp_path):
+    r = new_report("kpi", None)
+    for verdict in ("aborted", "pass"):
+        r["verdict"] = verdict
+        write_report(tmp_path, r)
+        assert json.loads((tmp_path / "report.json").read_text()) == r
+        assert "#92 asked 24 · catalog 21" in (tmp_path / "report.md").read_text()
+        assert verdict in (tmp_path / "report.md").read_text()
+        assert set(tmp_path.iterdir()) == {tmp_path / "report.md", tmp_path / "report.json"}
+
+
+@pytest.mark.parametrize("change", ["missing", "duplicate", "unknown"])
+def test_inventory(change):
+    rows = [{"id": i} for i in HOW]
+    assert len(rows) == 21 and not inventory(rows)
+    if change == "missing":
+        rows.pop()
+    elif change == "duplicate":
+        rows.append(rows[0])
+    else:
+        rows[-1] = {"id": "mystery"}
+    assert inventory(rows)
+    report = new_report("kpi", None)
+    with pytest.raises(CatalogError):
+        inspect_api(None, report, {"kpis": rows}, "P1")
+    assert report["criteria"]["C6"] == "fail"
+
+
+def test_movement_requires_independent_agreement():
+    a, b = pair("baseline", 0.5, 0.5), pair("traffic", 0.75, 0.75)
+    assert movement([a, b])
+    assert not movement([a, a])
+    assert not movement([a, pair("traffic", 0.75, 0.76)])
+    assert not movement([a, pair("traffic", None, None)])
+    assert not movement([])
+
+
+def test_scrape_pairs_and_counter_deltas():
+    def counts(auto):
+        return {
+            ("cmapi_change_lead_time_seconds_count", "auto", ""): auto,
+            ("cmapi_change_lead_time_seconds_count", "human", ""): 1,
+            ("cmapi_change_lead_time_seconds_bucket", "auto", "10"): 1,
+            ("cmapi_change_lead_time_seconds_bucket", "human", "10"): 1,
+            ("cmapi_auto_approvals_total", "", ""): 1,
+            ("cmapi_approval_wait_seconds_count", "", ""): 1,
+        }
+
+    rows = {"lead-time-auto-p90", "lead-time-approved-p90", "approval-turnaround-p50", "auto-approval-rate"}
+    requests = Plan(
+        cohorts=(Cohort("a", 1, "auto", "synced", (5,)), Cohort("b", 1, "people", "synced", (7,), (2,)))
+    ).requests(datetime.now(timezone.utc))
+    for n, ok in [(1, True), (2, False)]:
+        report = new_report("full", None)
+        compare_deltas(
+            report,
+            {},
+            counts(n),
+            {i: {"samples": 9} for i in rows},
+            {i: {"samples": 10} for i in rows},
+            requests,
+        )
+        assert all(p["ok"] for p in report["pairs"]) == ok
+    assert pair("counter", 3, 2, 4)["ok"] and not pair("counter", 5, 2, 4)["ok"]
+
+
+def test_unavailable_never_zero_or_stale():
+    null = dict(value=None, result="not-measured", unavailableReason="the database did not answer")
+    rows = {i: dict(null) for i in UNAVAILABLE | DATABASE | {"cpu-saturation"}}
+    assert all(unavailable(rows).values()) and all(unavailable(rows, True).values())
+    rows["quota-efficiency"]["value"] = 0
+    assert not unavailable(rows, True)["quota-efficiency"]
+    rows["database-headroom"]["unavailableReason"] = ""
+    assert not unavailable(rows)["database-headroom"]
+    del rows["backup-freshness"]
+    assert not unavailable(rows)["backup-freshness"]
+
+
+def test_p95():
+    assert p95([1000] + [2] * 19) == 2
+    assert p95(list(range(1, 22))) == 20
+    assert p95([]) is None
+    with pytest.raises(ValueError):
+        p95([float("nan")])
+
+
+def point(route, value, metric="http_req_duration", phase="measure"):
+    return json.dumps(
+        dict(
+            type="Point",
+            metric=metric,
+            data=dict(value=value, tags={"status": "200", "route": route, "phase": phase}),
+        )
+    )
+
+
+def test_budget_raw_strict_and_saturation():
+    lines = [point("suggest", 149)] * 12000
+    for route in ("requests", "namespaces", "quotas", "expirations"):
+        lines += [point(route, 299)] * 1500
+    lines.append(point("quotas", 10000, phase="warmup"))
+    dropped = {
+        "type": "Point",
+        "metric": "dropped_iterations",
+        "data": {"value": 1, "tags": {"scenario": "quotas_warmup"}},
+    }
+    lines.append(json.dumps(dropped))
+    assert all(r["verdict"] == "pass" for r in raw_budget(lines, 0, 0.5)["routes"].values())
+    assert raw_budget(lines[1:], 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
+    assert raw_budget([point("suggest", 150)] * 12000, 0, 0.5)["routes"]["suggest"]["verdict"] == "fail"
+    dropped["data"]["tags"]["scenario"] = "quotas_measure"
+    for g, n, extras in [
+        (0.011, 0.3, []),
+
+        (None, 0.5, []),
+
+    ]:
+        assert raw_budget(lines + extras, g, n)["routes"]["pages"]["verdict"] == "inconclusive"
+
+    rows = raw_budget(lines + [json.dumps(dropped)], 0, 1)["routes"]
+    assert rows["quotas"]["dropped"] == 1 and rows["pages"]["verdict"] == "fail"
+    assert rows["suggest"]["verdict"] == "pass"
+    refused = json.loads(lines[0])
+    refused["data"]["tags"]["status"] = "429"
+    row = raw_budget([json.dumps(refused), *lines[1:]], 0, None)["routes"]["suggest"]
+    assert row["errors"] == 1 and row["verdict"] == "fail"
+
+
+@pytest.mark.parametrize("error,finding", [
+    (subprocess.CalledProcessError(137, "kubectl"), "container OOM kill observed"),
+    (subprocess.TimeoutExpired("kubectl", 3000), "host subprocess timeout"),
+    (subprocess.CalledProcessError(-9, "kubectl"), "local subprocess signal 9"),
+])
+def test_k6_failure_before_cleanup(monkeypatch, tmp_path, error, finding):
+    import cluster
+    from run import workload_pool
+
+    states = [{"name": "k6", "state": {"terminated": {"reason": "OOMKilled"}}, "lastState": {}}]
+    events = {"items": [{"reason": "Killing"}]}
+    users = {f"{role}-{i}": "fixture" for role in ("viewer", "requester") for i in range(20)}
+    monkeypatch.setattr(cluster, "cm", lambda *args: json.dumps({"data": users}))
+
+    def kubectl(*args, data=None, timeout=None):
+        if data and json.loads(data)["kind"] == "Pod":
+            spec = json.loads(data)["spec"]
+            assert {"name": "samples", "emptyDir": {"sizeLimit": "1Gi"}} in spec["volumes"]
+            assert {"name": "samples", "mountPath": "/samples"} in spec["containers"][0]["volumeMounts"]
+        if "run" in args:
+            assert "json=/samples/reads.json.gz" in args and timeout == 3000
+            raise error
+        if "get" in args:
+            return json.dumps(events if "events" in args else states)
+        if "cat" in args:
+            return "oom_kill 0"
+        if "delete" in args:
+            assert (tmp_path / "k6-before-cleanup.json").exists()
+            record = json.loads((tmp_path / "k6-load-failure.json").read_text())
+            assert record["finding"] == finding
+            assert record["events"] == events and record["containerStatuses"] == states
+
+    monkeypatch.setattr(cluster, "k", kubectl)
+    monkeypatch.setattr("run.k", kubectl)
+    with pytest.raises(type(error)), cluster.generator(tmp_path), workload_pool(tmp_path) as pool:
+        pool.submit(cluster.load, "reads.js", tmp_path / "reads.json.gz").result()
+
+
+@pytest.mark.parametrize("script,duration", [("reads.js", "2m"), ("reads.js", "ramp"), ("burst.js", "38m")])
+def test_scenarios_have_five_seconds_of_vus(script, duration):
+    # Evaluate the real scenario declarations with only the k6 imports stubbed.
+    source = (HERE / script).read_text()
+    code = "\n".join(line for line in source.splitlines() if not line.startswith("import ")).replace("export ", "")
+    result = subprocess.check_output(["node", "-e", "const Counter = class {}, open = () => 'token';"
+        + f"const __ENV = {{DURATION: '{duration}'}};" + code + "\nconsole.log(JSON.stringify(options.scenarios))"])
+    for scenario in json.loads(result).values():
+        rate = scenario.get("rate", scenario.get("startRate")) / int(scenario["timeUnit"][:-1])
+        assert scenario["maxVUs"] == math.ceil(rate * 5)
+        assert scenario["preAllocatedVUs"] <= scenario["maxVUs"]
+
+
+def test_design_load_per_caller_and_no_429_retry():
+    from cmapi.core.ratelimit import RateLimiter, rate_class
+
+    # Run one minute of actual read iterations with every response refused.
+    # A single http.get per arrival must still be the complete request history.
+    code = (HERE / "reads.js").read_text()
+    code = "\n".join(line for line in code.splitlines() if not line.startswith("import ")).replace("export ", "")
+    harness = """
+const open = name => name, Counter = class { add() {} }, __ENV = {};
+const exec = {scenario: {}}, calls = [];
+const http = {get(url, params) {
+    calls.push([exec.scenario.time, new URL(url).pathname, params.headers.Authorization, params.timeout]);
+    return {status: 429};
+}};
+"""
+    schedule = """
+for (const [name, scenario] of Object.entries(options.scenarios)) {
+    if (!name.endsWith('_measure')) continue;
+    const hz = scenario.rate / parseInt(scenario.timeUnit);
+    for (let n = 0; n < hz * 60; n++) {
+        exec.scenario = {name, iterationInTest: n, time: n / hz};
+        read();
+    }
+}
+console.log(JSON.stringify(calls));
+"""
+    calls = json.loads(subprocess.check_output(["node", "-e", harness + code + schedule]))
+    assert len(calls) == 1800 and len({row[2] for row in calls}) == 20
+    limiter = RateLimiter(clock=lambda: timestamp)
+    for timestamp, path, caller, timeout in sorted(calls):
+        assert timeout == "10s"
+        assert limiter.take(rate_class("GET", path), caller) is None
+
+
+def test_alert_and_threshold_round_trip():
+    assert timeline_ok(["inactive", "pending", "firing", "inactive"])
+    assert timeline_ok(["inactive", "pending", "inactive"], paused=True)
+    assert not timeline_ok(["inactive", "pending", "inactive"])
+    assert not timeline_ok(["inactive", "pending", "firing"])
+    r = new_report("full", None)
+    samples = r["kpis"]["change-failure-rate"]["observations"]
+    samples.extend(dict(observed=x) for x in (0, 0.05, 0))
+    assert checked_thresholds(r)["change-failure-rate"]["ok"]
+    samples.pop()
+    assert not checked_thresholds(r)["change-failure-rate"]["ok"]
+
+
+@pytest.mark.parametrize("mutant", MUTANTS)
+def test_mutants_apply_and_require_specific_failure(tmp_path, mutant):
+    source = HERE.parents[1] / "cmapi/src/cmapi/core/kpi.py"
+    module = tmp_path / "kpi.py"
+    module.write_bytes(source.read_bytes())
+    subprocess.run(
+        ["patch", "-F", "0", "--batch", "--forward", str(module), str(HERE / "mutants" / f"{mutant}.diff")],
+        check=True,
+    )
+    assert module.read_bytes() != source.read_bytes()
+    compile(module.read_bytes(), str(module), "exec")
+    assert killed(mutant, [MUTANTS[mutant]])
+    assert not killed(mutant, [])
+    assert not killed(mutant, [MUTANTS[mutant], "other"])
+
+
+def test_calibrated_delivery_round_trip():
+    anchor = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    plan = run_plan()
+    records = plan.requests(anchor)
+    assert len(records) == 15000 and len({r.request_id for r in records}) == 15000
+
+    def live(count, approval, outcome="synced"):
+        return Plan(
+            cohorts=(
+                Cohort("traffic", count, approval, outcome, (90,), (12,) if approval != "auto" else (0,)),
+            )
+        ).requests(anchor)
+
+    records += live(2, "auto") + live(1, "people")
+    report = new_report("kpi", None)
+
+    def read():
+        for i, r in delivery(records, plan.platform_group, anchor - timedelta(days=30), anchor).items():
+            report["kpis"][i]["observations"].append(dict(observed=r.value))
+
+    read()
+    records += live(20, "auto")
+    read()
+    records += live(20, "people") + live(10, "fallback") + live(10, "auto", "sync_failed")
+    read()
+    records[-10:] = live(10, "auto")
+    records.extend(recovery_requests(anchor))
+    read()
+    crossings = checked_thresholds(report)
+    assert all(
+        crossings[k]["ok"]
+        for k in DATABASE - {"auto-approval-rate", "quota-efficiency", "capacity-freshness"}
+    )
+
+
+def test_c3_requires_both_outages_and_recoveries():
+    from checks import outage_ok
+
+    samples = [
+        dict(phase=p, checks={"figure": True}) for p in ("DB off", "DB restored", "SEED off", "SEED restored")
+    ]
+    assert outage_ok(samples)
+    assert not outage_ok(samples[:-1])
+    samples[-1]["checks"]["figure"] = False
+    assert not outage_ok(samples)
+
+
+def test_nonfinite_comparisons_write_failure_evidence(tmp_path):
+    report = new_report("full", None)
+    record = pair("absent bucket", 5, float("inf"))
+    assert not record["ok"]
+    report["pairs"].append(record)
+    write_report(tmp_path, report)
+    assert json.loads((tmp_path / "report.json").read_text())["pairs"][0]["low"] is None
+
+
+def test_sync_oracle_uses_the_creation_timestamp_inside_the_receipt():
+    anchor = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    request = recovery_requests(anchor)[0]
+    finish = request.finished - timedelta(milliseconds=20)
+
+    class API:
+        def api(self, path):
+            assert path == "/reports/namespaces?clusterId=KIND&createdSince=1d&limit=100"
+            return {
+                "items": [
+                    {
+                        "requestId": "real",
+                        "submittedAt": request.created.isoformat(),
+                        "createdAt": finish.isoformat(),
+                    }
+                ]
+            }
+
+    traffic = Traffic(API(), anchor, [])
+    traffic.live = {"real": request}
+    traffic.receipts = [{"id": "real", "status": "synced"}]
+    traffic.sync_times()
+    assert traffic.live["real"].finished == finish
+    assert traffic.receipts[0]["finishedAt"] == finish.isoformat()
+    finish = request.finished + timedelta(seconds=1)
+    traffic.live["real"] = request
+    del traffic.receipts[0]["finishedAt"]
+    with pytest.raises(ValueError, match="outside"):
+        traffic.sync_times()
+
+
+@pytest.mark.parametrize("mutant", MUTANTS)
+def test_mutant_verdict_uses_only_the_named_c1_failure(mutant):
+    from run import check_run
+
+    report = new_report("kpi", mutant)
+    report["pairs"] = [pair("shared definition", 1, 1)]
+    report["unavailable"] = [{"checks": {"null with reason": True}}]
+    for key, row in report["kpis"].items():
+        if HOW[key] == "not built":
+            row.update(verdict="not built", reason="missing source")
+        else:
+            row["observations"] = [pair("before", 0, 0), pair("after", 1, 1)]
+    samples = report["kpis"][MUTANTS[mutant]]["observations"]
+    samples[-1] = pair("after", 0, 1)
+    check_run(report)
+    assert report["criteria"]["C1"] == "fail"
+    assert report["criteria"]["C7"] == "pass"
+    assert report["mutantFailures"] == [MUTANTS[mutant]]
+    report["kpis"]["self-service-rate"]["observations"].clear()
+    check_run(report)
+    assert report["criteria"]["C7"] == "fail"
+
+
+def test_database_offset_intersection_and_http_receipt(monkeypatch):
+    import traffic as module
+    from types import SimpleNamespace
+
+    anchor = datetime(2026, 12, 11, tzinfo=timezone.utc)
+
+    def at(seconds):
+        return anchor + timedelta(seconds=seconds)
+
+    # The lower and upper endpoints come from different round trips.
+    readings = iter(at(t) for t in [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 11])
+    db = iter(at(t) for t in [1.85, 2.95, 5.4, 7.4, 9.4])
+    monkeypatch.setattr(module, "datetime", SimpleNamespace(now=lambda tz: next(readings), fromisoformat=datetime.fromisoformat))
+    monkeypatch.setattr(module, "database_time", lambda: next(db))
+    report = {}
+    offset = module.measure_clock(report, "P0")
+    assert offset == (timedelta(seconds=0.85), timedelta(seconds=0.95))
+    row = dict(
+        createdAt=at(10.9).isoformat(), namespace="lt-template-0-dev", status="synced",
+        events=[dict(event=e, at=at(t).isoformat()) for e, t in [("approved", 11.4), ("synced", 11.9)]],
+    )
+    traffic = Traffic(SimpleNamespace(api=lambda path: row), anchor, [])
+    for calibrated in [False, True]:
+        traffic.offset = offset if calibrated else (timedelta(), timedelta())
+        traffic.brackets["id"] = (at(10.01), at(10.49), at(10.51), traffic.offset)
+        if calibrated:
+            traffic.record("id", "people", "synced", at(9.99))
+        else:
+            with pytest.raises(ValueError, match="outside its HTTP call"):
+                traffic.record("id", "people", "synced", at(9.99))
+
+
+@pytest.mark.parametrize("disjoint", [False, True])
+def test_unusable_clock_intersection_reports_inconclusive(monkeypatch, tmp_path, disjoint):
+    import run
+    import traffic as module
+    from types import SimpleNamespace
+
+    anchor = datetime(2026, 12, 11, tzinfo=timezone.utc)
+    readings = iter([anchor, anchor + timedelta(seconds=3)] * 5)
+    db = iter([anchor] * 4 + [anchor + timedelta(seconds=4 if disjoint else 0)])
+    monkeypatch.setattr(module, "datetime", SimpleNamespace(now=lambda tz: next(readings), fromisoformat=datetime.fromisoformat))
+    monkeypatch.setattr(module, "database_time", lambda: next(db))
+    monkeypatch.setattr(run, "execute", lambda args, directory, state, report, stack: module.measure_clock(report, "P3"))
+    monkeypatch.setenv("LOADTEST_STATE", str(tmp_path / "state"))
+    out = tmp_path / "report"
+    monkeypatch.setattr(run.os, "umask", lambda mask: None)
+    monkeypatch.setattr(run.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(sys, "argv", ["run.py", "--output", str(out)])
+    assert run.main() == 2
+    report = json.loads((out / "report.json").read_text())
+    assert report["verdict"] == "inconclusive"
+    assert report["clockOffsets"]["P3"]["maxWidthSeconds"] == 2
+    assert "P3" in report["error"]
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_component_scrape_wait(monkeypatch, tmp_path, missing):
+    import observe
+    import run
+    from types import SimpleNamespace
+
+    now = 101.0  # One second after the component took its sample.
+    queries = []
+
+    def sleep(seconds):
+        nonlocal now
+        now += seconds
+
+    def scalar(expr):
+        assert expr == "vector(time())"
+        return now + 0.8
+
+    def query(expr, end):
+        queries.append((expr, end))
+        # Scrapes every five seconds, including one inside the clock
+        # uncertainty interval. It cannot serve as either endpoint.
+        times = [t + 0.8 for t in range(30, int(end) + 1, 5)]
+        return [dict(values=[(t, t) for t in times if t <= end and (not missing or t < 100)])]
+
+    def cm(*args):
+        if "python3" in args:
+            stamp = now + 0.25
+            sleep(0.1)
+            return str(stamp)
+        return "1000\n100 100"
+
+    clock = SimpleNamespace(time=lambda: now, monotonic=lambda: now, sleep=sleep)
+    monkeypatch.setattr(observe, "time", clock)
+    monkeypatch.setattr(observe, "cm", cm)
+    api = dict(components=[
+        dict.fromkeys(observe.FIELDS, 100) | dict(
+            component=role, pod=role, measuredAt=100.2, intervalSeconds=30, memoryRatio=0.1, cpuRatio=1,
+        ) for role in ("api", "worker")
+    ], kpis=[dict(id="cpu-saturation", value=1, result="tracked", samples=2)])
+    client = SimpleNamespace(query=query, scalar=scalar)
+
+    def execute(args, directory, state, report, stack):
+        observe.components(client, report, api, "P1", {})
+
+    monkeypatch.setattr(run, "execute", execute)
+    monkeypatch.setattr(run.os, "umask", lambda mask: None)
+    monkeypatch.setattr(run.signal, "signal", lambda *args: None)
+    monkeypatch.setenv("LOADTEST_STATE", str(tmp_path / "state"))
+    out = tmp_path / "report"
+    monkeypatch.setattr(sys, "argv", ["run.py", "--output", str(out)])
+    assert run.main() == (2 if missing else 0)
+    report = json.loads((out / "report.json").read_text())
+    assert queries[0][1] == pytest.approx(101.9)
+    if missing:
+        assert report["verdict"] == "inconclusive"
+        assert "Timed out waiting for cmapi_process_cpu_usage_seconds_total" in report["error"]
+        assert now == pytest.approx(146.1)
+    else:
+        assert queries[1][1] - queries[0][1] == 5
+        assert report["pairs"][0]["low"] == pytest.approx(95.8)
+        assert report["pairs"][0]["high"] == pytest.approx(105.8)

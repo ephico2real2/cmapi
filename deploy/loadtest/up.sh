@@ -21,7 +21,7 @@ cleanup() {
     wait "$helm_pid" || true
   fi
   for host in issuer gitea standin; do rm -f "$work/$host.key" "$work/$host.cert" "$work/$host.csr"; done
-  for user in viewer-{0..19} requester approver operator admin; do rm -f "$work/users/$user"; done
+  for user in viewer-{0..19} requester-{0..19} requester approver operator admin; do rm -f "$work/users/$user"; done
   rm -f "$work"/{ca.crt,ca.key,jwks.json,token,token.git,git-token,image.tar,api-ca,rules.yaml}
   [[ ! -d $work/users ]] || rmdir "$work/users"
   rmdir "$work" "$STATE.lock"
@@ -109,7 +109,7 @@ python3 "$HERE/issuer.py" mint "$work"
 k -n cmapi create secret generic load-users --from-file="$work/users"
 k -n cmapi create configmap loadtest-code --from-file="$work/jwks.json" --from-file="$work/ca.crt" \
   --from-file="$HERE/standin.py" --from-file="$HERE/plan.py" --from-file="$HERE/issuer.py" \
-  --from-file="$HERE/driver.py" --from-file="$HERE/seed.py"
+  --from-file="$HERE/driver.py" --from-file="$HERE/seed.py" --from-file="$HERE/phase_fixture.py"
 sed "s|CMAPI_TAG|$cmapi_tag|" "$HERE/services.yaml" | k create -f -
 k -n cmapi wait --for=condition=Ready pod/gitea pod/load-driver --timeout=300s
 gitea=(k -n cmapi exec gitea -- su -s /bin/sh -c 'exec gitea --config /data/gitea/conf/app.ini admin user "$@"' -- git gitea-cli)

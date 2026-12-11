@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from plan import Plan
+from plan import Plan, run_plan
 
 log = logging.getLogger("standin")
 
@@ -297,10 +297,11 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=6443)
     parser.add_argument("--bookmark-seconds", type=float, default=BOOKMARK_SECONDS)
+    parser.add_argument("--run-plan", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     began = time.monotonic()
-    plan = Plan()
+    plan = run_plan() if args.run_plan else Plan()
     server = serve(plan, args.token_file.read_text().strip(), args.cert, args.key, host=args.host, port=args.port,
                    bookmark_seconds=args.bookmark_seconds)
     log.info(json.dumps({"event": "serving", "port": server.server_address[1], "counts": plan.counts(),

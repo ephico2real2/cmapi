@@ -1,0 +1,11 @@
+--- kpi.py
++++ kpi.py
+@@ -259,7 +259,7 @@
+     # so is a `sync_failed` of an apply before the merge (core/lifecycle.py, #286). docs/17: "go wrong after approval".
+     failed = f"status IN ('failed', 'sync_failed', 'reverted') AND {within('coalesce(merged_at, finished_at)')}"
+     values = {
+-        "lead-time-auto-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND {AUTO}"),
++        "lead-time-auto-p90": (*percentile(0.5, OPEN_TO_SYNCED, f"{synced} AND {AUTO}"),
+                                "database: submit to synced, requests that a policy approved, synced in the window"),
+         "lead-time-approved-p90": (*percentile(0.9, OPEN_TO_SYNCED, f"{synced} AND requirement->>'auto' IS NULL"),
+                                    "database: submit to synced, requests that people approved, synced in the window"),
