@@ -155,12 +155,12 @@ spec:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 10
             timeoutSeconds: 3
-          # Liveness on a route with no I/O: a slow database or a full thread pool is not cured by a restart.
+          # The metrics listener checks the API loop heartbeat without queueing behind user requests.
           livenessProbe:
-            httpGet: {path: /api/v1/version, port: http}
+            httpGet: {path: /livez, port: metrics}
             periodSeconds: 30
             timeoutSeconds: 5
-            failureThreshold: 3
+            failureThreshold: 4
           startupProbe:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 5
