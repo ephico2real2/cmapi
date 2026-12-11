@@ -37,6 +37,16 @@ The original glossary was read from `main` at `afd1206` on 2026-11-23. The migra
 | Kebab | A menu behind a button of three vertical dots: the Requests tab's row actions, a PatternFly `Dropdown` with a plain `MenuToggle` (#150, D5). | [RequestActions.tsx](../cmapi-portal-ui/src/portal/RequestActions.tsx) |
 | The front door | nginx in the `cmapi-portal` image. It serves the portal's files at `/` and sends the API's paths to the API pods. The portal and the API therefore share one origin, so CORS is off. | [01-design-and-architecture.md](01-design-and-architecture.md), [02-technical-design-v2.md](02-technical-design-v2.md) |
 | `cmapi-reader` | The read-only ServiceAccount (`cmapi-system/cmapi-reader`) that cmapi uses on each managed cluster. Cluster state is read live through it, from a watch cache. | [01-design-and-architecture.md](01-design-and-architecture.md), [20-cluster-token-renewal.md](20-cluster-token-renewal.md) |
+| `OCP_EXAMPLE` | Placeholder cluster ID in the onboarding guide. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `cmapi-reader-renew` | Target Role for the reader to renew its own token. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `cmapi-reader-thanos-route` | Target Role for discovery of the named Querier Route. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `cmapi-reader-metrics-api` | Target RoleBinding to the platform monitoring API Role. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `cmapi-reader-grant-check` | Target Role that permits the reader to check its monitoring grants. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `LocalSubjectAccessReview` | API review of a subject’s permission in a namespace. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `SelfSubjectReview` | API response that identifies the caller on plain Kubernetes. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `cmapi-imports-reader` | Hub Role for reading import Secrets. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `cmapi-imports-renewer` | Hub Role for patching an existing import. | [Cluster onboarding](24-cluster-onboarding.md) |
+| `token-issuer-rolebinding.yaml` | File in each managed namespace folder that binds its workload-token issuer. | [Cluster onboarding](24-cluster-onboarding.md) |
 | `cmapi-imports` | The hub namespace that holds the import Secrets: the reader's import of each cluster, and its token-issuer import (#24). The api, the worker and the capacity service read it. | [01-design-and-architecture.md](01-design-and-architecture.md) |
 | `cmapi-capacity` | The third workload of an instance in the design, a capacity service. The built code has a `capacity` plugin and a simulated check; the separate service is not built. | [01-design-and-architecture.md](01-design-and-architecture.md), [08-code-status.md](08-code-status.md), [18-configuration.md](18-configuration.md) |
 | `cmapi.net/…` | The prefix of the labels and annotations that cmapi writes, for example `cmapi.net/managed`, `cmapi.net/cluster-id`, `cmapi.net/request-id`, `cmapi.net/protected`, `cmapi.net/expires-at`. | [metadata-keys.yaml](../examples/cluster-configs/policies/metadata-keys.yaml) |

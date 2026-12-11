@@ -8,7 +8,7 @@ cert-manager-style parameters, the manual path kept as the fallback). Proven liv
 ## The problem
 
 cmapi reaches each managed cluster with a token for the ServiceAccount `cmapi-system/cmapi-reader`, kept in an import
-Secret in `cmapi-imports` on the hub. Before #398, CRC's import used a token that never expired, and a bounded token had
+Secret in `cmapi-imports` on the hub. For the first import, see [Onboard one managed cluster](24-cluster-onboarding.md). Before #398, CRC's import used a token that never expired, and a bounded token had
 to be renewed by hand. The owner: "I am an enterprise, nobody will have to renew tokens every 7 days." The owner's
 requirements:
 - cmapi renews the token itself;
