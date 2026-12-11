@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-10, evening (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-11 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,21 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-10, evening
+## Current: 2026-12-11
+
+`main` is `df0f83fc`. #1123 recorded decision 52. #1124 merged the kind load stack for #92. #1127 moved API liveness to `/livez` on the metrics port, where a separate listener reads the event-loop heartbeat. The images are `ghcr.io/ephico2real2/cmapi@sha256:30d03320b8a8b0910100f131904b8919c698106115de0b7871c26162fda46365` and `ghcr.io/ephico2real2/cmapi-portal@sha256:fa994a1a2ff73c34d706f05174cab277e7831d38a97c51c1664c0d691b1e2412`. On its Mac, the coordinator verified SLSA v1 provenance for both images from `df0f83fc` on main with `gh attestation verify --repo ephico2real2/cmapi`. Attempts 1 to 5 of CI run 48760263600 failed at attestation with `error creating tlog entry - (500)` during Sigstore’s Rekor incident on 2026-12-11. Attempt 6 published both images.
+
+| Kind run (#92) | Measured | What remains open |
+|---|---|---|
+| kpi4, before #1127 | P0 and P1 matched the oracle. At 10 page reads/s plus 20 suggestions/s, all read routes hit the 10 s timeout at p95 and the only API pod restarted six times | #1126 (latency budgets), #1125 (liveness) |
+| kpi5, with #1127 | In the first minute, 61/61 liveness probes returned 200 while 61/61 readiness probes timed out. Later, 35/35 liveness probes timed out at 5 s. The sampler stopped at 12:23:56 UTC, before the 12:24:10–12:34:10 measured window. The run aborted on HTTP 502 and lost the pod’s restart evidence (#1129). | No node-load or pod-memory capture identifies the cause. The stall was consistent with the environment saturation measured in kpi6 (#1125). |
+| kpi6, same images | Node load reached 59.8 on four CPUs, probe sampling and cluster access failed, and the Podman VM hung. Seven containers had no memory limit on the 5 GiB VM (#1125, #1130) | The environment stopped the test. Neither run proves or refutes #1127. #1125 remains open. |
+
+**Next for #92.** The run harness is draft PR #1128. Repeat the KPI run with node load well below the CPU count throughout the measured window and retain probe and restart evidence. The full profile, three mutant checks and independent reviews remain. Decision 53 pauses `cmapi-test` during runs. Under decision 54 the coordinator manages the dev Mac and restarted and resized the Podman VM to 4 CPUs and 8 GiB. CRC and its shared services retain their restart restrictions. The merged stack check still requires exactly 5120 MiB (`deploy/loadtest/check.sh:6-10`, #1130). The supplied snapshots contain no completed run result for the resized VM.
+
+**v1 stories (#13–#29): 15 of 17 closed.** #16 still needs the fleet-dependencies dashboard picture, one fired alert on CRC and the #92 load proof against the 21-KPI catalog. #28 needs Argo CD on CRC (the owner's read-only deploy key and answers on the proof namespace and adoption), #92, the v1 freeze, the final walk and owner approval (#16, #28, decisions 32 and 46).
+
+## 2026-12-10, evening (superseded)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/design-92/ARBITRATION.md`; the coordinator checks it. It adds to the section below, which is history. Times are `mergedAt` from `gh`, UTC; the last two fall on 2026-12-11 UTC and on the evening of 2026-12-10 in the Mac's zone.
 
