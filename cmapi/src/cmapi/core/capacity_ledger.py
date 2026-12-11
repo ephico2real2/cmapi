@@ -4,7 +4,7 @@ The watch cache of a cluster calls `admit` for each ResourceQuota that enters it
 `dropped` for each one that leaves (a DELETED event, or a relist that no longer holds it). The ledger keeps what each managed
 quota bounds and the running totals, so the capacity check of a plan and GET /api/v1/capacity read the totals in constant time
 instead of parsing every quota of the cluster on each call: `qty()` took 337 ms per 10,000 quotas (design B, M2). `admit`
-returns the quota unchanged, so the Quotas plugin still reads the raw objects.
+keeps the raw fields and adds the maximum usage fraction for the quota list.
 
 The rules (docs/16, "For each resource, the namespace-wide hard value is the smallest quantity among unscoped quotas"):
 - Only quotas labelled `cmapi.net/managed=true` count, as the capacity check always did.
@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from decimal import Context, Decimal
+from decimal import Context, Decimal, DecimalException
 from typing import Any, Iterable, Mapping
 
 from cmapi.core.tiers import REQUEST_KEYS, binding_hard as binding_hard, qty
@@ -33,13 +33,18 @@ MANAGED = "cmapi.net/managed"
 NANO = 9                                    # qty() is exact to 1e-9 of the unit, so nano-units are exact integers
 
 
+def _quantity(value: Any) -> Decimal | None:
+    try:
+        return qty(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def nano_units(value: Any) -> int | None:
     """A quantity in nano-units (nano-cores, nano-bytes), or None for a value that is not one (the API server validates `hard`,
     so only a malformed fake has one). Integers keep every sum exact: a Decimal sum is rounded past 28 digits."""
-    try:
-        return int(qty(value).scaleb(NANO))
-    except (TypeError, ValueError):
-        return None
+    parsed = _quantity(value)
+    return int(parsed.scaleb(NANO)) if parsed is not None else None
 
 
 def amount(nano: int) -> Decimal:
@@ -60,6 +65,7 @@ class QuotaFacts:
     """What the ledger keeps of one managed quota."""
     namespace: str
     scoped: bool
+    list_usage: float | None                  # None if a quantity needed for the list is malformed
     bounds: tuple[Bound | None, Bound | None]     # cpu, memory; None when the quota bounds neither name of the resource
 
 
@@ -69,16 +75,34 @@ def is_scoped(spec: Mapping[str, Any]) -> bool:
     return bool(spec.get("scopes")) or bool((spec.get("scopeSelector") or {}).get("matchExpressions"))
 
 
-def _bound(hard: Mapping[str, Any], used: Mapping[str, Any], resource: str) -> Bound | None:
-    named = [(b, k) for k in REQUEST_KEYS[resource] if k in hard and (b := nano_units(hard[k])) is not None]
+def _bound(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None], resource: str) -> Bound | None:
+    named = [(int(b.scaleb(NANO)), k) for k in REQUEST_KEYS[resource] if (b := hard.get(k)) is not None]
     if not named:
         return None
     value, key = min(named, key=lambda bk: bk[0])
     # The binding name's use; the other name reports the same sum of pod requests, so it stands in while the first is absent.
     for k in (key, *REQUEST_KEYS[resource]):
-        if k in used and (u := nano_units(used[k])) is not None:
-            return Bound(value, u)
+        if (u := used.get(k)) is not None:
+            return Bound(value, int(u.scaleb(NANO)))
     return Bound(value, None)
+
+
+def _list_usage(hard: Mapping[str, Decimal | None], used: Mapping[str, Decimal | None]) -> float | None:
+    """The list uses the three literal keys, even when a CPU or memory alias binds the ledger more tightly."""
+    usage = 0.0
+    for k in ("requests.cpu", "requests.memory", "pods"):
+        limit = hard.get(k, 0)
+        if limit is None:
+            return None
+        if limit:
+            consumed = used.get(k, 0)
+            if consumed is None:
+                return None
+            try:
+                usage = max(usage, float(consumed / limit))
+            except DecimalException:
+                return None  # a bad ratio must not prevent the watch from admitting the object
+    return usage
 
 
 def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
@@ -88,7 +112,11 @@ def quota_facts(obj: Mapping[str, Any]) -> QuotaFacts | None:
         return None
     spec = obj.get("spec") or {}
     hard, used = spec.get("hard") or {}, (obj.get("status") or {}).get("used") or {}
-    return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), tuple(_bound(hard, used, r) for r in RESOURCES))
+    keys = ("requests.cpu", "cpu", "requests.memory", "memory", "pods")
+    parsed_hard = {k: _quantity(hard[k]) for k in keys if k in hard}
+    parsed_used = {k: _quantity(used[k]) for k in keys if k in used}
+    return QuotaFacts(str(meta.get("namespace") or ""), is_scoped(spec), _list_usage(parsed_hard, parsed_used),
+                      tuple(_bound(parsed_hard, parsed_used, r) for r in RESOURCES))
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,7 +217,10 @@ class CapacityLedger:
     # ---- the cache's hooks
     def admit(self, kind: str, key: str, value: Any) -> Any:
         if kind == self.KIND:
-            self._put(key, quota_facts(value))
+            facts = quota_facts(value)
+            self._put(key, facts)
+            if facts is not None:
+                return {**value, "_listUsage": facts.list_usage}
         return value
 
     def dropped(self, kind: str, key: str) -> None:
