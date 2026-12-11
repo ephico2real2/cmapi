@@ -59,7 +59,7 @@ The steps, with the code that does each one:
 | 1 | The worker runs the `token_renew` job every 60 seconds; a failed scan retries after 5, 10, 20, 40, then 60 seconds | `jobs/token_renew.py`: `TOKEN_RENEW_EVERY`, `RETRY_DELAYS`, `token_renew` |
 | 2 | It lists the import Secrets on the hub. It renews only a Secret with `cmapi.net/managed-by: cluster-baseline`. A Secret without `cmapi.net/token-expires-at` is skipped, with `cluster_token_renew_skipped`. Two Secrets with one cluster ID are refused | `renew_imports` |
 | 3 | It reads the current token's claims (`sub` must be the reader, `iat` before `exp`), checks that `exp` equals the annotation, and returns if the renewal time has not come | `ReaderGrant.parse`, `ReaderGrant.renewal_time` in `core/cluster_tokens.py` |
-| 4 | It builds a client from this exact Secret version, with the cluster's trust (CA data and server name, #434), and asks for a new token for `cmapi-reader` with `expirationSeconds` set to the configured duration | `_renew`; `request_reader_token` in `core/clients/kube.py` |
+| 4 | It builds a client from this exact Secret version, with the cluster's trust (CA data and server name, #434), and asks for a new token for `cmapi-reader` with `expirationSeconds` set to the configured duration | `_renew`; `request_token` in `cmapi/src/cmapi/core/clients/kube.py:334` |
 | 5 | It checks the new grant before writing it. The subject is the reader. The lifetime is at most the duration asked for. `iat` is at most 60 s ahead of the worker's clock (`CLOCK_SKEW`). The grant is not already due. `status.expirationTimestamp` equals the token's `exp` | `ReaderGrant.check_new`, `_renew` |
 | 6 | It patches the Secret's `token` and `cmapi.net/token-expires-at` with `metadata.resourceVersion` set to the version it read. If another writer changed the Secret since (the manual fallback, for example), the patch fails and this grant is dropped: the newer import stays | `patch_token` in `core/registry.py` |
 | 7 | The API and the worker read the new token at their next relist of the imports (at most 300 seconds) | `core/registry.py` |
@@ -159,9 +159,7 @@ cmapi's 20.
 - **Metrics:** `cmapi_cluster_token_renewals_total{cluster_id, outcome}`, `cmapi_cluster_token_expiry_seconds` and
   `cmapi_cluster_token_lifetime_seconds` per cluster.
 - **Alert:** `CmapiClusterTokenExpiring` (critical) fires when a token has at most 10 % of its issued lifetime left
-  (`deploy/manifests/environments/crc/50-monitoring.yaml`). **On CRC today it cannot fire:** the owner scaled
-  `openshift-monitoring` to 0 on 2026-11-20 because of memory pressure on the MacBook. Until monitoring is back, the
-  log event and the clusters view (`tokenExpiresAt`) are the signals.
+  (`deploy/manifests/environments/crc/50-monitoring.yaml`). CRC run 49 recorded both scrape targets up (#16, build tracker). The log event and the clusters view (`tokenExpiresAt`) also show the token's state.
 - **Manual fallback:** `deploy/crc-reader-import.sh` (CRC's reader import), `deploy/crc-issuer-import.sh` (CRC's token-issuer
   import, #895) or `deploy/kind-import/up.sh` (both of kind's). Each takes `CMAPI_TOKEN_DURATION`, `CMAPI_TOKEN_RENEW_BEFORE`
   or `CMAPI_TOKEN_RENEW_BEFORE_PERCENTAGE`. Each prints the expiry and the same renewal time that the worker computes
@@ -175,16 +173,14 @@ cmapi's 20.
 | A shared table of 14 timing cases, read by both the worker's tests and the manual script's test | CI on #478 (`deploy/tests/token-renewal-cases.json`) | Passed |
 | The live short-duration test | CRC, cmapi `fb727b5`, 2026-11-20 | At 09:54:21Z the manual script wrote a 20-minute import (expiry 10:14:20Z, due 10:04:20Z). At 10:05:08Z the worker renewed it on its next scan with a 7-day token: `cluster_token_renewed`, `renewals_total{outcome="success"} 1`. By 10:09:12Z the API and the worker held it (`expiry_seconds` 604555 and 604554). No token text in any evidence file. Evidence: `workbench/cmapi/token-test-20261120/`; comment on #398 |
 
-**Not tested live:** a failed renewal and its backoff, the alert (monitoring is off), `renewBefore`, and a per-cluster
-override. CI covers them.
+Live proof is still missing for a failed renewal and its backoff, a firing token-expiry alert, `renewBefore`, and a per-cluster override. CI exercises renewal failures and policy configuration and checks the rendered alert expression.
 
 ## Known limits
 
-- **#501:** `duration` above 2^32 seconds (about 136 years) is accepted by cmapi and refused by the API server. It is
-  fixed in PR #499.
+- **#501:** cmapi refuses a duration above 2^32 seconds before the request (PR #499, `cmapi/src/cmapi/core/cluster_tokens.py:64-65`).
 - **The hub Role's scope:** `cmapi-imports-renewer` reaches every Secret in `cmapi-imports`, not one named Secret.
   Narrowing it would need `resourceNames` for each cluster, kept in step with the imports.
-- **The alert depends on monitoring,** which is off on CRC for now (above).
+- **The alert depends on monitoring,** and on a scrape of the reader’s expiry and lifetime gauges.
 
 ## Sources (read on 2026-11-20)
 
