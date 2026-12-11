@@ -68,7 +68,7 @@ def cost(statements: list[str]) -> dict[str, int]:
 
 def test_the_cost_does_not_grow_with_the_pending_rows(world):
     """10 pending rows, then 300: the same statements for a page of 3, one read of the approvals for the filter, and a
-    plan loaded only for each row of the page. Before the fix amy's count grew by two statements for each pending row."""
+    single read of the page with its plans and events. Before the fix amy's count grew by two statements for each pending row."""
     client, ctx, git, kube, validator, keys = world
     source = pending(client, keys)
     eligible = {source} | copies(ctx, source, 0, 9)
@@ -85,8 +85,8 @@ def test_the_cost_does_not_grow_with_the_pending_rows(world):
     assert len(large["items"]) == PAGE
 
     assert cost(large_sql) == cost(small_sql), (cost(small_sql), cost(large_sql))
-    # The rows, the rebuilt names and the approvals; then each row of the page's plan and its events.
-    assert cost(large_sql) == {"statements": 3 + 2 * PAGE, "approvals": 1, "plans": PAGE}, cost(large_sql)
+    # Snapshot, candidate rows, rebuilt names, approvals, page counts, then the whole page including plans and events.
+    assert cost(large_sql) == {"statements": 6, "approvals": 1, "plans": 0}, cost(large_sql)
 
 
 def test_the_bulk_answer_is_the_answer_of_approve(world):

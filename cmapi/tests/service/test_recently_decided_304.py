@@ -65,11 +65,8 @@ def test_a_retry_is_not_a_decision_and_a_bad_window_is_refused(world):
         assert r.status_code == 422 and r.json()["code"] == "validation-failed", query
 
 
-def test_the_cap_keeps_the_newest_decisions_not_the_newest_submissions(world, monkeypatch):
-    """A request that waited long and was decided now is the newest decision, and the oldest submission. The list's cap (5000
-    rows, here 1) must cut after the decision order, or "Recently decided" loses the newest decisions of a busy instance."""
-    import inspect
-    from cmapi.core.db.repo import RequestRepo
+def test_the_page_keeps_the_newest_decisions_not_the_newest_submissions(world):
+    """A request that waited long and was decided now leads even a page of one."""
     client, ctx, _, _, _, keys = world
     waited = create(client, keys, "payments-dev")
     quick = create(client, keys, "orders-dev")
@@ -78,8 +75,4 @@ def test_the_cap_keeps_the_newest_decisions_not_the_newest_submissions(world, mo
             s.execute(text(f"UPDATE request_events SET at = now() - interval '{ago}' WHERE request_id = :r "
                            "AND event = 'plan_auto_approved'"), {"r": rid})
     assert decided(client, keys) == [waited["requestId"], quick["requestId"]]
-    for name in ("list", "decisions_since"):
-        read = getattr(RequestRepo, name)
-        if "limit" in inspect.signature(read).parameters:
-            monkeypatch.setattr(RequestRepo, name, lambda self, *a, _read=read, **kw: _read(self, *a, **{**kw, "limit": 1}))
-    assert decided(client, keys) == [waited["requestId"]]
+    assert decided(client, keys, "decidedSince=7d&limit=1") == [waited["requestId"]]

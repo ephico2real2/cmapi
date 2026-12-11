@@ -334,11 +334,11 @@ The answer was 202 (`application/json`):
     ]
   },
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:16.052371Z",
+  "createdAt": "2026-12-11T01:19:09.540894Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:16.087404Z",
+      "at": "2026-12-11T01:19:09.565748Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 3)]",
@@ -381,7 +381,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:17:16.004711Z"
+  "updatedAt": "2026-12-11T01:19:09.425999Z"
 }
 ```
 
@@ -802,11 +802,11 @@ The answer was 202 (`application/json`):
   "baseSha": "f824692b40f943c7281def02852d5e4beaea7d6e",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:56.507019Z",
+  "createdAt": "2026-12-11T01:18:52.380108Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:56.599991Z",
+      "at": "2026-12-11T01:18:52.474429Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:team-metadata",
@@ -850,7 +850,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:16:56.516789Z"
+  "updatedAt": "2026-12-11T01:18:52.323981Z"
 }
 ```
 
@@ -988,11 +988,11 @@ The answer was 202 (`application/json`):
   "baseSha": "19d1b5f32db29aac97c630df6e4d48d091ab9ee9",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:57.645942Z",
+  "createdAt": "2026-12-11T01:18:53.540172Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:57.747516Z",
+      "at": "2026-12-11T01:18:53.640532Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:team-metadata",
@@ -1036,7 +1036,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:16:57.664986Z"
+  "updatedAt": "2026-12-11T01:18:53.489062Z"
 }
 ```
 
@@ -1220,11 +1220,11 @@ The answer was 202 (`application/json`):
   "baseSha": "f8aa01967d8fc6a2eea71f540dc4c549f9c2dd55",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:22.305832Z",
+  "createdAt": "2026-12-11T01:19:14.973039Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:22.381915Z",
+      "at": "2026-12-11T01:19:15.039352Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:team-metadata",
@@ -1270,7 +1270,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:22.298944Z"
+  "updatedAt": "2026-12-11T01:19:14.901785Z"
 }
 ```
 
@@ -1399,11 +1399,11 @@ The answer was 202 (`application/json`):
   "baseSha": "a0fe8af45e57cc6c985f5622333189eab6682d33",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:23.471880Z",
+  "createdAt": "2026-12-11T01:19:16.074207Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:23.534863Z",
+      "at": "2026-12-11T01:19:16.135859Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:team-metadata",
@@ -1449,7 +1449,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:23.452675Z"
+  "updatedAt": "2026-12-11T01:19:15.998439Z"
 }
 ```
 
@@ -1667,11 +1667,11 @@ The answer was 202 (`application/json`):
   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:47.017540Z",
+  "createdAt": "2026-12-11T01:18:42.600146Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:47.062969Z",
+      "at": "2026-12-11T01:18:42.665865Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:baseline-rnd-namespace",
@@ -1715,7 +1715,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:16:46.976966Z"
+  "updatedAt": "2026-12-11T01:18:42.509724Z"
 }
 ```
 
@@ -1918,11 +1918,11 @@ The answer was 202 (`application/json`):
   "baseSha": "5cd34037b420a55b4ace695dc8cfe0a34d7b5cf4",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:02.923441Z",
+  "createdAt": "2026-12-11T01:18:58.164621Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:02.944607Z",
+      "at": "2026-12-11T01:18:58.189837Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -1966,7 +1966,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:17:02.862167Z"
+  "updatedAt": "2026-12-11T01:18:58.041471Z"
 }
 ```
 
@@ -2255,11 +2255,11 @@ The answer was 202 (`application/json`):
   "baseSha": "4be6f0836627decbc0645708d2282a73fe75af6b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:48.768940Z",
+  "createdAt": "2026-12-11T01:18:44.298946Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:48.868525Z",
+      "at": "2026-12-11T01:18:44.395585Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -2303,7 +2303,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:16:48.782926Z"
+  "updatedAt": "2026-12-11T01:18:44.242371Z"
 }
 ```
 
@@ -2476,11 +2476,11 @@ The answer was 202 (`application/json`):
   "baseSha": "5fd78b7b270bbed52ac804dcb30c93a02e43dd78",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:00.022159Z",
+  "createdAt": "2026-12-11T01:18:55.335778Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:00.114898Z",
+      "at": "2026-12-11T01:18:55.422797Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -2524,7 +2524,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:00.031570Z"
+  "updatedAt": "2026-12-11T01:18:55.272945Z"
 }
 ```
 
@@ -2652,11 +2652,11 @@ The answer was 202 (`application/json`):
   "baseSha": "a12e28924e4043348b3804927017a4356c08d8c8",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:08.164417Z",
+  "createdAt": "2026-12-11T01:19:03.601017Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:08.273574Z",
+      "at": "2026-12-11T01:19:03.694064Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -2700,7 +2700,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:17:08.188568Z"
+  "updatedAt": "2026-12-11T01:19:03.550429Z"
 }
 ```
 
@@ -2833,11 +2833,11 @@ The answer was 202 (`application/json`):
   "baseSha": "e57aa47c8ec6e3eed6203a17148136614f60dd2c",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:06.948170Z",
+  "createdAt": "2026-12-11T01:19:02.281735Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:07.033835Z",
+      "at": "2026-12-11T01:19:02.366569Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -2881,7 +2881,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:06.951800Z"
+  "updatedAt": "2026-12-11T01:19:02.223222Z"
 }
 ```
 
@@ -2980,7 +2980,7 @@ The answer was 200 (`application/json`):
 {
   "clusters": [
     {
-      "asOf": "2026-12-11T00:17:08.548611Z",
+      "asOf": "2026-12-11T01:19:03.665028Z",
       "bundle": {
         "actionsDiffer": [],
         "actionsDifferTotal": 0,
@@ -3087,7 +3087,7 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "from": "2026-12-04T00:17:08.673717Z",
+  "from": "2026-12-04T01:19:03.790024Z",
   "items": [
     {
       "action": "create",
@@ -3106,9 +3106,9 @@ The answer was 200 (`application/json`):
           "source": "cmapi"
         }
       ],
-      "firstAt": "2026-12-11T00:17:05.274787Z",
+      "firstAt": "2026-12-11T01:19:00.482521Z",
       "id": "rej-2",
-      "lastAt": "2026-12-11T00:17:05.274787Z",
+      "lastAt": "2026-12-11T01:19:00.482521Z",
       "namespace": "kube-tools",
       "outcome": "refused",
       "plugin": "namespaces",
@@ -3155,7 +3155,7 @@ The answer was 200 (`application/json`):
 {
   "clusters": [
     {
-      "asOf": "2026-12-11T00:17:08.548611Z",
+      "asOf": "2026-12-11T01:19:03.665028Z",
       "bundle": {
         "actionsDiffer": [],
         "actionsDifferTotal": 0,
@@ -3288,7 +3288,7 @@ The answer was 200 (`application/json`):
   "gitCommit": "6fec5b789c9eebfd3572f554d0d0efc3b861be68",
   "namespace": "payments-dev",
   "openRequest": null,
-  "readAt": "2026-12-11T00:17:29.779447Z",
+  "readAt": "2026-12-11T01:19:22.324461Z",
   "state": "in-sync"
 }
 ```
@@ -3313,7 +3313,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "detail": "delivery mode apply: the worker applies CRC's folders, and no Argo CD Application does",
   "mode": "apply",
-  "readAt": "2026-12-11T00:17:29.665285Z",
+  "readAt": "2026-12-11T01:19:22.206417Z",
   "state": "not-applicable"
 }
 ```
@@ -3393,8 +3393,8 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892894Z",
-      "cacheAgeSeconds": 0.5,
+      "asOf": "2026-12-11T01:19:21.301528Z",
+      "cacheAgeSeconds": 0.6,
       "detail": null,
       "kind": "Group",
       "state": "ok"
@@ -3446,8 +3446,8 @@ The answer was 200 (`application/json`):
 {
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892894Z",
-      "cacheAgeSeconds": 0.6,
+      "asOf": "2026-12-11T01:19:21.301528Z",
+      "cacheAgeSeconds": 0.7,
       "detail": null,
       "kind": "Group",
       "state": "ok"
@@ -3488,8 +3488,8 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892591Z",
-      "cacheAgeSeconds": 0.7,
+      "asOf": "2026-12-11T01:19:21.301210Z",
+      "cacheAgeSeconds": 0.8,
       "detail": null,
       "kind": "RoleBinding",
       "state": "ok"
@@ -3545,7 +3545,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892854Z",
+      "asOf": "2026-12-11T01:19:21.301488Z",
       "cacheAgeSeconds": 0.4,
       "detail": null,
       "kind": "User",
@@ -3600,7 +3600,7 @@ The answer was 200 (`application/json`):
 {
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892854Z",
+      "asOf": "2026-12-11T01:19:21.301488Z",
       "cacheAgeSeconds": 0.4,
       "detail": null,
       "kind": "User",
@@ -3646,7 +3646,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892591Z",
+      "asOf": "2026-12-11T01:19:21.301210Z",
       "cacheAgeSeconds": 0.5,
       "detail": null,
       "kind": "RoleBinding",
@@ -3705,7 +3705,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892753Z",
+      "asOf": "2026-12-11T01:19:21.301383Z",
       "cacheAgeSeconds": 0.2,
       "detail": null,
       "kind": "ClusterRoleBinding",
@@ -3771,7 +3771,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892711Z",
+      "asOf": "2026-12-11T01:19:21.301338Z",
       "cacheAgeSeconds": 0.2,
       "detail": null,
       "kind": "ClusterRole",
@@ -3837,7 +3837,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892591Z",
+      "asOf": "2026-12-11T01:19:21.301210Z",
       "cacheAgeSeconds": 0.1,
       "detail": null,
       "kind": "RoleBinding",
@@ -3910,7 +3910,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892458Z",
+      "asOf": "2026-12-11T01:19:21.301047Z",
       "cacheAgeSeconds": 0.1,
       "detail": null,
       "kind": "Role",
@@ -3978,7 +3978,7 @@ The answer was 200 (`application/json`):
   "clusterId": "CRC",
   "coverage": [
     {
-      "asOf": "2026-12-11T00:17:28.892813Z",
+      "asOf": "2026-12-11T01:19:21.301446Z",
       "cacheAgeSeconds": 0.3,
       "detail": null,
       "kind": "SecurityContextConstraints",
@@ -4116,11 +4116,11 @@ The answer was 202 (`application/json`):
   "baseSha": "bc3e642d83aa8a775c405140e45bd080f34137b4",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:19.286923Z",
+  "createdAt": "2026-12-11T01:19:12.073369Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:19.341520Z",
+      "at": "2026-12-11T01:19:12.129425Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -4166,7 +4166,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:17:19.259133Z"
+  "updatedAt": "2026-12-11T01:19:11.990246Z"
 }
 ```
 
@@ -4282,11 +4282,11 @@ The answer was 202 (`application/json`):
   "baseSha": "216f9efebf76331aa450a694c9d95135fab827d9",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:25.646506Z",
+  "createdAt": "2026-12-11T01:19:18.190039Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:25.706977Z",
+      "at": "2026-12-11T01:19:18.249060Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -4332,7 +4332,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:25.623827Z"
+  "updatedAt": "2026-12-11T01:19:18.112218Z"
 }
 ```
 
@@ -4423,7 +4423,7 @@ The answer was 200 (`application/json`):
     "https://vault.ephico2real.com"
   ],
   "clusterId": "CRC",
-  "expiresAt": "2026-12-11T01:17:29Z",
+  "expiresAt": "2026-12-11T02:19:22Z",
   "namespace": "audit-dev",
   "serviceAccount": "ci-deployer",
   "token": "fake-sa-token-for-the-recorded-sample"
@@ -4515,11 +4515,11 @@ The answer was 202 (`application/json`):
   "baseSha": "126afa5928b6f29626e4f4ff108de93643c0efa7",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:20.737649Z",
+  "createdAt": "2026-12-11T01:19:13.480104Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:20.803823Z",
+      "at": "2026-12-11T01:19:13.545004Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 2)]",
@@ -4565,7 +4565,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:17:20.720470Z"
+  "updatedAt": "2026-12-11T01:19:13.406148Z"
 }
 ```
 
@@ -4682,11 +4682,11 @@ The answer was 202 (`application/json`):
   "baseSha": "56e97e4359de8f532e9d7e8ac5b5343046d03a9f",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:24.595763Z",
+  "createdAt": "2026-12-11T01:19:17.173920Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:24.655388Z",
+      "at": "2026-12-11T01:19:17.228591Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -4732,7 +4732,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:24.572163Z"
+  "updatedAt": "2026-12-11T01:19:17.091414Z"
 }
 ```
 
@@ -4891,11 +4891,11 @@ The answer was 202 (`application/json`):
   "baseSha": "7553eff8532aa12bdbed14cdd07e8d10880a6949",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:16.899892Z",
+  "createdAt": "2026-12-11T01:19:09.962872Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:16.950032Z",
+      "at": "2026-12-11T01:19:10.011638Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -4940,7 +4940,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:17:16.867481Z"
+  "updatedAt": "2026-12-11T01:19:09.872086Z"
 }
 ```
 
@@ -5075,11 +5075,11 @@ The answer was 202 (`application/json`):
   "baseSha": "dfea456b6f94d041b2df02b7d3a333b7900ad6df",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:26.726844Z",
+  "createdAt": "2026-12-11T01:19:19.200515Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:26.773625Z",
+      "at": "2026-12-11T01:19:19.248598Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -5124,7 +5124,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:26.691477Z"
+  "updatedAt": "2026-12-11T01:19:19.112085Z"
 }
 ```
 
@@ -5253,13 +5253,13 @@ curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/capacity -H "Authorizat
 
 The run sent `GET /api/v1/capacity`.
 
-The answer was 200 (`application/json`, `etag: "a086a3e4478ffffd981a7376fa2f3866"`):
+The answer was 200 (`application/json`, `etag: "412c5b256cf8eddda65b72f103591985"`):
 
 ```json
 {
   "clusters": [
     {
-      "asOf": "2026-12-11T00:17:00Z",
+      "asOf": "2026-12-11T01:19:00Z",
       "basis": "simulated",
       "boundBy": "cpu",
       "clusterId": "CRC",
@@ -5479,7 +5479,7 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "from": "2026-12-04T00:17:12.529211Z",
+  "from": "2026-12-04T01:19:06.490252Z",
   "groupBy": [
     "environment"
   ],
@@ -5529,7 +5529,7 @@ The answer was 200 (`application/json`):
   ],
   "hiddenClusters": 0,
   "resolution": "1d",
-  "to": "2026-12-11T00:17:12.529211Z"
+  "to": "2026-12-11T01:19:06.490252Z"
 }
 ```
 
@@ -5565,15 +5565,15 @@ The answer was 200 (`application/json`):
             "clusterId": "CRC",
             "environment": "dev",
             "observations": 0,
-            "placedAt": "2026-12-11T00:17:09.581835+00:00",
-            "placementId": "pl-20261211-93540aba",
+            "placedAt": "2026-12-11T01:19:04.632218+00:00",
+            "placementId": "pl-20261211-080a4447",
             "replayedFirst": "CRC",
             "team": "billing"
           }
         ],
         "to": "2026-12-11"
       },
-      "createdAt": "2026-12-11T00:17:12.721475Z",
+      "createdAt": "2026-12-11T01:19:06.732876Z",
       "periodEnd": "2026-12-11",
       "periodStart": "2026-11-11",
       "summary": {
@@ -5668,11 +5668,11 @@ The answer was 201 (`application/json`):
 
 ```json
 {
-  "asOf": "2026-12-11T00:17:09Z",
+  "asOf": "2026-12-11T01:19:04Z",
   "clusterId": "CRC",
   "excluded": [],
-  "expiresAt": "2026-12-11T00:32:09.581835Z",
-  "placementId": "pl-20261211-93540aba",
+  "expiresAt": "2026-12-11T01:34:04.632218Z",
+  "placementId": "pl-20261211-080a4447",
   "ranked": [
     {
       "basis": "simulated",
@@ -5701,7 +5701,7 @@ The answer was 201 (`application/json`):
       },
       "reserved": true,
       "score": 30,
-      "snapshotAt": "2026-12-11T00:00:00Z"
+      "snapshotAt": "2026-12-11T01:00:00Z"
     }
   ],
   "request": {
@@ -5737,7 +5737,7 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "asOf": "2026-12-11T00:17:09Z",
+  "asOf": "2026-12-11T01:19:04Z",
   "clusterId": null,
   "excluded": [],
   "expiresAt": null,
@@ -5770,7 +5770,7 @@ The answer was 200 (`application/json`):
       },
       "reserved": false,
       "score": 40,
-      "snapshotAt": "2026-12-11T00:00:00Z"
+      "snapshotAt": "2026-12-11T01:00:00Z"
     }
   ],
   "request": {
@@ -5820,7 +5820,7 @@ The answer was 200 (`application/json`):
       "kind": "waste",
       "name": "payments-dev",
       "reason": "Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%. Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.",
-      "recommendationId": "6df3e958-6348-4c78-9ddb-a9e341b76a5a",
+      "recommendationId": "4e979d14-ccb0-475b-8a73-389d5b587da7",
       "resources": [
         "cpu"
       ],
@@ -5888,7 +5888,7 @@ The answer was 200 (`application/json`):
       "evidence": {
         "coverage": 1.0,
         "environment": "dev",
-        "evaluatedAt": "2026-12-11T00:17:11.245191+00:00",
+        "evaluatedAt": "2026-12-11T01:19:05.476681+00:00",
         "figures": {
           "cpu": {
             "mean": 0.3,
@@ -5928,7 +5928,7 @@ The answer was 200 (`application/json`):
           "quota": 34359738368
         }
       },
-      "id": "6df3e958-6348-4c78-9ddb-a9e341b76a5a",
+      "id": "4e979d14-ccb0-475b-8a73-389d5b587da7",
       "namespace": "payments-dev",
       "notifiedOn": null,
       "optedIn": false,
@@ -5950,7 +5950,7 @@ The answer was 200 (`application/json`):
       },
       "requestId": null,
       "state": "open",
-      "stateAt": "2026-12-11T00:17:11.306482Z",
+      "stateAt": "2026-12-11T01:19:05.496443Z",
       "stateBy": null,
       "workloads": null
     }
@@ -6042,7 +6042,7 @@ The answer was 200 (`application/json`):
     "detail": null,
     "source": "api",
     "state": "ok",
-    "takenAt": "2026-12-11T00:00:00Z"
+    "takenAt": "2026-12-11T01:00:00Z"
   },
   "staleAfterSeconds": 3600
 }
@@ -6066,11 +6066,11 @@ The answer was 200 (`application/json`):
 {
   "clusterId": "CRC",
   "env": "dev",
-  "from": "2026-12-04T00:17:12.459731Z",
+  "from": "2026-12-04T01:19:06.418876Z",
   "intervalSeconds": 1800,
   "points": [
     {
-      "at": "2026-12-11T00:00:00Z",
+      "at": "2026-12-11T01:00:00Z",
       "complete": false,
       "cpu": {
         "allocatable": 7800,
@@ -6112,7 +6112,7 @@ The answer was 200 (`application/json`):
   ],
   "resolution": "1h",
   "scope": "cluster",
-  "to": "2026-12-11T00:17:12.459731Z"
+  "to": "2026-12-11T01:19:06.418876Z"
 }
 ```
 
@@ -6191,7 +6191,7 @@ The answer was 200 (`application/json`):
     "evidence": {
       "coverage": 1.0,
       "environment": "dev",
-      "evaluatedAt": "2026-12-11T00:17:11.245191+00:00",
+      "evaluatedAt": "2026-12-11T01:19:05.476681+00:00",
       "figures": {
         "cpu": {
           "mean": 0.3,
@@ -6231,7 +6231,7 @@ The answer was 200 (`application/json`):
         "quota": 34359738368
       }
     },
-    "id": "6df3e958-6348-4c78-9ddb-a9e341b76a5a",
+    "id": "4e979d14-ccb0-475b-8a73-389d5b587da7",
     "namespace": "payments-dev",
     "notifiedOn": null,
     "optedIn": false,
@@ -6253,7 +6253,7 @@ The answer was 200 (`application/json`):
     },
     "requestId": null,
     "state": "open",
-    "stateAt": "2026-12-11T00:17:11.306482Z",
+    "stateAt": "2026-12-11T01:19:05.496443Z",
     "stateBy": null,
     "workloads": null
   },
@@ -6300,7 +6300,7 @@ Permission: `quotas:write`.
 curl -X POST https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a:apply -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: 0d5f3c1e-7a44-4f0b-9b55-3f1a2c8e6d10' -H 'If-Match: "3f9a1c0b7e2d4a68"' -H 'Content-Type: application/json' -d '{"justification": "Agreed with the team"}'
 ```
 
-The run sent `POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/6df3e958-6348-4c78-9ddb-a9e341b76a5a:apply` with this body:
+The run sent `POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/4e979d14-ccb0-475b-8a73-389d5b587da7:apply` with this body:
 
 ```json
 {
@@ -6329,11 +6329,11 @@ The answer was 202 (`application/json`):
   "baseSha": "503cc388a5bc635e52982020b7aca1c183c3e85b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:30.541056Z",
+  "createdAt": "2026-12-11T01:19:23.370396Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:30.646642Z",
+      "at": "2026-12-11T01:19:23.488919Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -6348,7 +6348,7 @@ The answer was 202 (`application/json`):
     "clusters/CRC/namespaces/payments-dev/token-issuer-rolebinding.yaml": "unchanged"
   },
   "instance": "nonprod",
-  "justification": "Agreed with the team \u2014 Rightsizing recommendation 6df3e958-6348-4c78-9ddb-a9e341b76a5a of 2026-12-11 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
+  "justification": "Agreed with the team \u2014 Rightsizing recommendation 4e979d14-ccb0-475b-8a73-389d5b587da7 of 2026-12-11 (14d window, coverage 1.0): cpu requests-oversized: Pods request 4.00 cores of CPU and use 0.30 cores at p95 over 14 days: 8%, below dev's floor of 20%.; memory requests-oversized: Pods request 6.0 GiB of memory and use 1.0 GiB at p95 over 14 days: 17%, below dev's floor of 20%.. Figures: cpu p95 0.3 peak 0.5, memory p95 1073741824.0 peak 1610612736.0. Headroom factor 1.1, quota buffer 1.1. Guardrails: cpu: the decrease is capped at 50% of 30 cores for this step; memory: the decrease is capped at 50% of 64 GiB for this step.",
   "links": {
     "events": "/api/v1/requests/req-20261211-0032/events",
     "self": "/api/v1/requests/req-20261211-0032"
@@ -6377,11 +6377,11 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:30.563900Z"
+  "updatedAt": "2026-12-11T01:19:23.352650Z"
 }
 ```
 
-The run sent `POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/6df3e958-6348-4c78-9ddb-a9e341b76a5a:apply?dryRun=true`.
+The run sent `POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/4e979d14-ccb0-475b-8a73-389d5b587da7:apply?dryRun=true`.
 
 The answer was 200 (`application/json`):
 
@@ -6456,7 +6456,7 @@ The answer was 200 (`application/json`):
       "peak": 500,
       "quota": 30000
     },
-    "evaluatedAt": "2026-12-11T00:17:12.258559+00:00",
+    "evaluatedAt": "2026-12-11T01:19:06.220228+00:00",
     "memory": {
       "avg7d": 1073741824,
       "newOverPeak": 21.33,
@@ -6487,7 +6487,7 @@ Permission: `quotas:write`.
 curl -X POST https://cmapi-nonprod.ephico2real.com/api/v1/clusters/CRC/namespaces/payments-dev/recommendations/5b0c2f1e-8d1a-4c3e-9a77-1f2e3d4c5b6a:dismiss -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"reason": "Month-end batch needs the headroom", "until": "2027-01-10"}'
 ```
 
-The run sent `POST /api/v1/clusters/CRC/namespaces/audit-dev/recommendations/729f8537-5705-4d65-be5b-c6c5a460fb97:dismiss` with this body:
+The run sent `POST /api/v1/clusters/CRC/namespaces/audit-dev/recommendations/7ec8034e-a06c-4bb1-94e4-98307080db32:dismiss` with this body:
 
 ```json
 {
@@ -6521,7 +6521,7 @@ The answer was 200 (`application/json`):
   "evidence": {
     "coverage": 1.0,
     "environment": "dev",
-    "evaluatedAt": "2026-12-11T00:17:31.738542+00:00",
+    "evaluatedAt": "2026-12-11T01:19:24.247128+00:00",
     "figures": {
       "cpu": {
         "mean": 0.3,
@@ -6561,7 +6561,7 @@ The answer was 200 (`application/json`):
       "quota": 8589934592
     }
   },
-  "id": "729f8537-5705-4d65-be5b-c6c5a460fb97",
+  "id": "7ec8034e-a06c-4bb1-94e4-98307080db32",
   "namespace": "audit-dev",
   "notifiedOn": null,
   "optedIn": false,
@@ -6583,7 +6583,7 @@ The answer was 200 (`application/json`):
   },
   "requestId": null,
   "state": "dismissed",
-  "stateAt": "2026-12-11T00:17:32.260009Z",
+  "stateAt": "2026-12-11T01:19:24.700220Z",
   "stateBy": "ola",
   "workloads": null
 }
@@ -6620,7 +6620,7 @@ The answer was 200 (`application/json`):
     "requested": 4000
   },
   "environment": "dev",
-  "evaluatedAt": "2026-12-11T00:17:11.662679Z",
+  "evaluatedAt": "2026-12-11T01:19:05.660344Z",
   "memory": {
     "limits": 12884901888,
     "mean": 1073741824,
@@ -6800,11 +6800,11 @@ The answer was 202 (`application/json`):
     ]
   },
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:53.343096Z",
+  "createdAt": "2026-12-11T01:18:48.998640Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:53.433585Z",
+      "at": "2026-12-11T01:18:49.103932Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -6848,7 +6848,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:16:53.348193Z"
+  "updatedAt": "2026-12-11T01:18:48.947542Z"
 }
 ```
 
@@ -7035,11 +7035,11 @@ The answer was 202 (`application/json`):
     ]
   },
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:54.734520Z",
+  "createdAt": "2026-12-11T01:18:50.554366Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:54.826306Z",
+      "at": "2026-12-11T01:18:50.643979Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -7083,7 +7083,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "pending_approval",
-  "updatedAt": "2026-12-11T00:16:54.743688Z"
+  "updatedAt": "2026-12-11T01:18:50.493000Z"
 }
 ```
 
@@ -7323,11 +7323,11 @@ The answer was 202 (`application/json`):
   "baseSha": "bf0373e8fb695e8b29fcb10f8f6ce99045223186",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:50.733349Z",
+  "createdAt": "2026-12-11T01:18:46.284100Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:50.823565Z",
+      "at": "2026-12-11T01:18:46.374470Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -7371,7 +7371,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:16:50.740375Z"
+  "updatedAt": "2026-12-11T01:18:46.223550Z"
 }
 ```
 
@@ -7529,11 +7529,11 @@ The answer was 202 (`application/json`):
   "baseSha": "814df1632b583b6b89efdc88eae483aafdfcc526",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:51.842956Z",
+  "createdAt": "2026-12-11T01:18:47.420630Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:51.931387Z",
+      "at": "2026-12-11T01:18:47.509933Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "none-required",
@@ -7577,7 +7577,7 @@ The answer was 202 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:16:51.848866Z"
+  "updatedAt": "2026-12-11T01:18:47.359178Z"
 }
 ```
 
@@ -8066,11 +8066,11 @@ The answer was 200 (`application/json`):
       "baseSha": "4be6f0836627decbc0645708d2282a73fe75af6b",
       "beyondTier": null,
       "clusterId": "CRC",
-      "createdAt": "2026-12-11T00:16:48.768940Z",
+      "createdAt": "2026-12-11T01:18:44.298946Z",
       "env": "dev",
       "events": [
         {
-          "at": "2026-12-11T00:16:48.868525Z",
+          "at": "2026-12-11T01:18:44.395585Z",
           "by": "ola",
           "event": "plan_needs_approval",
           "note": "waiting for [('approver-platform', 1)]",
@@ -8114,7 +8114,7 @@ The answer was 200 (`application/json`):
         "submittedByClient": null
       },
       "status": "pending_approval",
-      "updatedAt": "2026-12-11T00:16:48.782926Z"
+      "updatedAt": "2026-12-11T01:18:44.242371Z"
     }
   ],
   "letters": {
@@ -8158,11 +8158,11 @@ The answer was 200 (`application/json`):
       "baseSha": "e57aa47c8ec6e3eed6203a17148136614f60dd2c",
       "beyondTier": null,
       "clusterId": "CRC",
-      "createdAt": "2026-12-11T00:17:06.948170Z",
+      "createdAt": "2026-12-11T01:19:02.281735Z",
       "env": "dev",
       "events": [
         {
-          "at": "2026-12-11T00:17:07.033835Z",
+          "at": "2026-12-11T01:19:02.366569Z",
           "by": "ola",
           "event": "plan_auto_approved",
           "note": "none-required",
@@ -8212,7 +8212,7 @@ The answer was 200 (`application/json`):
         "submittedByClient": null
       },
       "status": "synced",
-      "updatedAt": "2026-12-11T00:17:07.499779Z"
+      "updatedAt": "2026-12-11T01:19:02.829686Z"
     }
   ],
   "letters": {
@@ -8221,7 +8221,7 @@ The answer was 200 (`application/json`):
   "page": {
     "from": 1,
     "limit": 2,
-    "nextCursor": "eyJrIjpbLTE3OTY5NDgyMjUuNTM5NDMxLCJyZXEtMjAyNjEyMTEtMDAxNyIsIkNSQyJdLCJkIjoibmV4dCIsImgiOiI4MzVmNWRmZTIyYTcxMTA0In2ZLqsvcf2ny9blrCw",
+    "nextCursor": "eyJrIjpbLTE3OTY5NTE5NDAuNzU5Njc5LCJyZXEtMjAyNjEyMTEtMDAxNyIsIkNSQyJdLCJkIjoibmV4dCIsImgiOiI4MzVmNWRmZTIyYTcxMTA0In3cFn_0mpRM2WT4KWI",
     "prevCursor": null,
     "to": 2,
     "total": 16
@@ -8265,11 +8265,11 @@ The answer was 200 (`application/json`):
   "baseSha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:47.017540Z",
+  "createdAt": "2026-12-11T01:18:42.600146Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:47.062969Z",
+      "at": "2026-12-11T01:18:42.665865Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:baseline-rnd-namespace",
@@ -8319,7 +8319,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "synced",
-  "updatedAt": "2026-12-11T00:16:47.469501Z"
+  "updatedAt": "2026-12-11T01:18:43.091048Z"
 }
 ```
 
@@ -8367,7 +8367,7 @@ The answer was 200 (`application/json`):
 {
   "events": [
     {
-      "at": "2026-12-11T00:16:47.062969Z",
+      "at": "2026-12-11T01:18:42.665865Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:baseline-rnd-namespace",
@@ -8407,7 +8407,7 @@ The answer was 200 (`application/json`):
   "approval": {
     "approvals": [
       {
-        "at": "2026-12-11T00:16:49.042920Z",
+        "at": "2026-12-11T01:18:44.585230Z",
         "comment": "sizing reviewed",
         "relayedBy": null,
         "sub": "sub-amy",
@@ -8434,11 +8434,11 @@ The answer was 200 (`application/json`):
   "baseSha": "4be6f0836627decbc0645708d2282a73fe75af6b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:16:48.768940Z",
+  "createdAt": "2026-12-11T01:18:44.298946Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:16:48.868525Z",
+      "at": "2026-12-11T01:18:44.395585Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -8482,7 +8482,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:16:49.002548Z"
+  "updatedAt": "2026-12-11T01:18:44.481005Z"
 }
 ```
 
@@ -8533,11 +8533,11 @@ The answer was 200 (`application/json`):
   "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:00.903682Z",
+  "createdAt": "2026-12-11T01:18:56.125204Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:00.934126Z",
+      "at": "2026-12-11T01:18:56.152997Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -8581,7 +8581,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "cancelled",
-  "updatedAt": "2026-12-11T00:17:01.225351Z"
+  "updatedAt": "2026-12-11T01:18:56.350891Z"
 }
 ```
 
@@ -8637,11 +8637,11 @@ The answer was 200 (`application/json`):
   "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:01.063447Z",
+  "createdAt": "2026-12-11T01:18:56.271866Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:01.095028Z",
+      "at": "2026-12-11T01:18:56.298862Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -8685,7 +8685,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "rejected",
-  "updatedAt": "2026-12-11T00:17:01.128981Z"
+  "updatedAt": "2026-12-11T01:18:56.258343Z"
 }
 ```
 
@@ -8724,11 +8724,11 @@ The answer was 200 (`application/json`):
   "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:01.732216Z",
+  "createdAt": "2026-12-11T01:18:56.936392Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:01.761246Z",
+      "at": "2026-12-11T01:18:56.965507Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:baseline-rnd-namespace",
@@ -8778,7 +8778,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "approved",
-  "updatedAt": "2026-12-11T00:17:02.053440Z"
+  "updatedAt": "2026-12-11T01:18:57.195075Z"
 }
 ```
 
@@ -8818,11 +8818,11 @@ The answer was 200 (`application/json`):
   "baseSha": "99d62fc0d65d5b657ee34835418458c7224dac2b",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:03.738498Z",
+  "createdAt": "2026-12-11T01:18:58.927735Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:03.768565Z",
+      "at": "2026-12-11T01:18:58.965724Z",
       "by": "ola",
       "event": "plan_auto_approved",
       "note": "auto:baseline-rnd-namespace",
@@ -8872,7 +8872,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "sync_failed",
-  "updatedAt": "2026-12-11T00:17:04.219913Z"
+  "updatedAt": "2026-12-11T01:18:59.311536Z"
 }
 ```
 
@@ -8901,7 +8901,7 @@ The answer was 200 (`application/json`):
 {
   "items": [
     {
-      "checkedAt": "2026-12-11T00:16:45.004997Z",
+      "checkedAt": "2026-12-11T01:18:39.963312Z",
       "clusterId": "CRC",
       "delivery": {
         "mode": "apply"
@@ -8913,11 +8913,11 @@ The answer was 200 (`application/json`):
       "labels": {
         "region": "us-central"
       },
-      "lastProbeAt": "2026-12-11T00:16:45.004997Z",
+      "lastProbeAt": "2026-12-11T01:18:39.963312Z",
       "secretName": "cmapi-cluster-crc",
       "serverVersion": "v1.35.6-fake",
       "status": "connected",
-      "statusSince": "2026-12-11T00:16:45.004997Z",
+      "statusSince": "2026-12-11T01:18:39.963312Z",
       "tokenExpiresAt": null,
       "trust": {
         "downgrade": false,
@@ -8946,7 +8946,7 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "checkedAt": "2026-12-11T00:16:46.222981Z",
+  "checkedAt": "2026-12-11T01:18:41.636688Z",
   "clusterId": "CRC",
   "delivery": {
     "mode": "apply"
@@ -8958,11 +8958,11 @@ The answer was 200 (`application/json`):
   "labels": {
     "region": "us-central"
   },
-  "lastProbeAt": "2026-12-11T00:16:46.222981Z",
+  "lastProbeAt": "2026-12-11T01:18:41.636688Z",
   "secretName": "cmapi-cluster-crc",
   "serverVersion": "v1.35.6-fake",
   "status": "connected",
-  "statusSince": "2026-12-11T00:16:45.004997Z",
+  "statusSince": "2026-12-11T01:18:39.963312Z",
   "tokenExpiresAt": null,
   "trust": {
     "downgrade": false,
@@ -8989,12 +8989,12 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "checkedAt": "2026-12-11T00:16:46.222981Z",
+  "checkedAt": "2026-12-11T01:18:41.636688Z",
   "clusterId": "CRC",
   "findings": [],
   "healthy": true,
   "nodes": {
-    "asOf": "2026-12-11T00:17:08.998707Z",
+    "asOf": "2026-12-11T01:19:04.089539Z",
     "cordoned": 0,
     "detail": null,
     "notReady": 0,
@@ -9004,11 +9004,11 @@ The answer was 200 (`application/json`):
   },
   "serverVersion": "v1.35.6-fake",
   "status": "connected",
-  "statusSince": "2026-12-11T00:16:45.004997Z",
+  "statusSince": "2026-12-11T01:18:39.963312Z",
   "watches": [
     {
-      "asOf": "2026-12-11T00:17:14.535303Z",
-      "cacheAgeSeconds": 14.2,
+      "asOf": "2026-12-11T01:19:08.379083Z",
+      "cacheAgeSeconds": 12.8,
       "detail": null,
       "kind": "Namespace",
       "state": "ok"
@@ -9035,7 +9035,7 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "checkedAt": "2026-12-11T00:16:46.222981Z",
+  "checkedAt": "2026-12-11T01:18:41.636688Z",
   "clusterId": "CRC",
   "delivery": {
     "mode": "apply"
@@ -9047,11 +9047,11 @@ The answer was 200 (`application/json`):
   "labels": {
     "region": "us-central"
   },
-  "lastProbeAt": "2026-12-11T00:16:46.222981Z",
+  "lastProbeAt": "2026-12-11T01:18:41.636688Z",
   "secretName": "cmapi-cluster-crc",
   "serverVersion": "v1.35.6-fake",
   "status": "connected",
-  "statusSince": "2026-12-11T00:16:45.004997Z",
+  "statusSince": "2026-12-11T01:18:39.963312Z",
   "tokenExpiresAt": null,
   "trust": {
     "downgrade": false,
@@ -9512,10 +9512,10 @@ The answer was 200 (`application/json`):
       ],
       "finishedAt": null,
       "links": {
-        "cancel": "/api/v1/operations/op-20261211-ed5d0eb1:cancel",
-        "self": "/api/v1/operations/op-20261211-ed5d0eb1"
+        "cancel": "/api/v1/operations/op-20261211-7fb621b2:cancel",
+        "self": "/api/v1/operations/op-20261211-7fb621b2"
       },
-      "operationId": "op-20261211-ed5d0eb1",
+      "operationId": "op-20261211-7fb621b2",
       "parameters": {
         "batchSize": 20,
         "environments": [
@@ -9532,8 +9532,8 @@ The answer was 200 (`application/json`):
         },
         "total": 1
       },
-      "runName": "op-20261211-ed5d0eb1",
-      "startedAt": "2026-12-11T00:17:27.865257Z",
+      "runName": "op-20261211-7fb621b2",
+      "startedAt": "2026-12-11T01:19:20.281913Z",
       "startedBy": "opal",
       "template": "tiers-rerender"
     }
@@ -9588,10 +9588,10 @@ The answer was 202 (`application/json`):
   ],
   "finishedAt": null,
   "links": {
-    "cancel": "/api/v1/operations/op-20261211-ed5d0eb1:cancel",
-    "self": "/api/v1/operations/op-20261211-ed5d0eb1"
+    "cancel": "/api/v1/operations/op-20261211-7fb621b2:cancel",
+    "self": "/api/v1/operations/op-20261211-7fb621b2"
   },
-  "operationId": "op-20261211-ed5d0eb1",
+  "operationId": "op-20261211-7fb621b2",
   "parameters": {
     "batchSize": 20,
     "environments": [
@@ -9609,8 +9609,8 @@ The answer was 202 (`application/json`):
     "total": 1
   },
   "report": null,
-  "runName": "op-20261211-ed5d0eb1",
-  "startedAt": "2026-12-11T00:17:27.865257Z",
+  "runName": "op-20261211-7fb621b2",
+  "startedAt": "2026-12-11T01:19:20.281913Z",
   "startedBy": "opal",
   "steps": [
     {
@@ -9621,7 +9621,7 @@ The answer was 202 (`application/json`):
       "lastError": null,
       "outputs": null,
       "phase": "Running",
-      "startedAt": "2026-12-11T00:17:27.826099Z",
+      "startedAt": "2026-12-11T01:19:20.209170Z",
       "step": "select-outdated"
     }
   ],
@@ -9639,24 +9639,24 @@ Permission: `operations:run`.
 curl -X GET https://cmapi-nonprod.ephico2real.com/api/v1/operations/op-20261201-3f9a1c2e -H "Authorization: Bearer $TOKEN"
 ```
 
-The run sent `GET /api/v1/operations/op-20261211-ed5d0eb1`.
+The run sent `GET /api/v1/operations/op-20261211-7fb621b2`.
 
 The answer was 200 (`application/json`):
 
 ```json
 {
-  "cancelRequestedAt": "2026-12-11T00:17:27.998263Z",
+  "cancelRequestedAt": "2026-12-11T01:19:20.423060Z",
   "cancelRequestedBy": "opal",
   "engine": "builtin",
   "environments": [
     "dev"
   ],
-  "finishedAt": "2026-12-11T00:17:28.129068Z",
+  "finishedAt": "2026-12-11T01:19:20.767242Z",
   "links": {
-    "cancel": "/api/v1/operations/op-20261211-ed5d0eb1:cancel",
-    "self": "/api/v1/operations/op-20261211-ed5d0eb1"
+    "cancel": "/api/v1/operations/op-20261211-7fb621b2:cancel",
+    "self": "/api/v1/operations/op-20261211-7fb621b2"
   },
-  "operationId": "op-20261211-ed5d0eb1",
+  "operationId": "op-20261211-7fb621b2",
   "parameters": {
     "batchSize": 20,
     "environments": [
@@ -9684,21 +9684,21 @@ The answer was 200 (`application/json`):
       }
     ]
   },
-  "runName": "op-20261211-ed5d0eb1",
-  "startedAt": "2026-12-11T00:17:27.865257Z",
+  "runName": "op-20261211-7fb621b2",
+  "startedAt": "2026-12-11T01:19:20.281913Z",
   "startedBy": "opal",
   "steps": [
     {
       "attempts": 0,
       "clusterId": "",
-      "finishedAt": "2026-12-11T00:17:28.102522Z",
+      "finishedAt": "2026-12-11T01:19:20.737219Z",
       "item": "",
       "lastError": null,
       "outputs": {
         "note": "stopped by opal"
       },
       "phase": "Stopped",
-      "startedAt": "2026-12-11T00:17:27.826099Z",
+      "startedAt": "2026-12-11T01:19:20.209170Z",
       "step": "select-outdated"
     }
   ],
@@ -9716,13 +9716,13 @@ Permission: `operations:run`.
 curl -X POST https://cmapi-nonprod.ephico2real.com/api/v1/operations/op-20261201-3f9a1c2e:cancel -H "Authorization: Bearer $TOKEN"
 ```
 
-The run sent `POST /api/v1/operations/op-20261211-ed5d0eb1:cancel`.
+The run sent `POST /api/v1/operations/op-20261211-7fb621b2:cancel`.
 
 The answer was 200 (`application/json`):
 
 ```json
 {
-  "cancelRequestedAt": "2026-12-11T00:17:27.998263Z",
+  "cancelRequestedAt": "2026-12-11T01:19:20.423060Z",
   "cancelRequestedBy": "opal",
   "engine": "builtin",
   "environments": [
@@ -9730,10 +9730,10 @@ The answer was 200 (`application/json`):
   ],
   "finishedAt": null,
   "links": {
-    "cancel": "/api/v1/operations/op-20261211-ed5d0eb1:cancel",
-    "self": "/api/v1/operations/op-20261211-ed5d0eb1"
+    "cancel": "/api/v1/operations/op-20261211-7fb621b2:cancel",
+    "self": "/api/v1/operations/op-20261211-7fb621b2"
   },
-  "operationId": "op-20261211-ed5d0eb1",
+  "operationId": "op-20261211-7fb621b2",
   "parameters": {
     "batchSize": 20,
     "environments": [
@@ -9751,8 +9751,8 @@ The answer was 200 (`application/json`):
     "total": 1
   },
   "report": null,
-  "runName": "op-20261211-ed5d0eb1",
-  "startedAt": "2026-12-11T00:17:27.865257Z",
+  "runName": "op-20261211-7fb621b2",
+  "startedAt": "2026-12-11T01:19:20.281913Z",
   "startedBy": "opal",
   "steps": [
     {
@@ -9763,7 +9763,7 @@ The answer was 200 (`application/json`):
       "lastError": null,
       "outputs": null,
       "phase": "Running",
-      "startedAt": "2026-12-11T00:17:27.826099Z",
+      "startedAt": "2026-12-11T01:19:20.209170Z",
       "step": "select-outdated"
     }
   ],
@@ -9822,7 +9822,7 @@ The answer was 200 (`application/json`):
 {
   "paused": true,
   "reason": "incident 1234",
-  "setAt": "2026-12-11T00:17:01.387208+00:00",
+  "setAt": "2026-12-11T01:18:56.588028+00:00",
   "setBy": "ada"
 }
 ```
@@ -9851,7 +9851,7 @@ The answer was 200 (`application/json`):
 {
   "paused": false,
   "reason": "incident 1234 closed",
-  "setAt": "2026-12-11T00:17:01.396868+00:00",
+  "setAt": "2026-12-11T01:18:56.527896+00:00",
   "setBy": "ada"
 }
 ```
@@ -9959,7 +9959,7 @@ The answer was 200 (`application/json`):
       "cpuThrottledSeconds": null,
       "cpuUsageSeconds": null,
       "intervalSeconds": null,
-      "measuredAt": 1796948208.355438,
+      "measuredAt": 1796951923.858059,
       "memoryBytes": null,
       "memoryLimitBytes": null,
       "memoryRatio": null,
@@ -9972,8 +9972,8 @@ The answer was 200 (`application/json`):
     "oldestTransactionSeconds": 0.0,
     "poolInUse": 0,
     "poolSize": 5,
-    "sizeBytes": 9141271,
-    "walBytes": 117440512
+    "sizeBytes": 9174039,
+    "walBytes": 100663296
   },
   "instance": "nonprod",
   "kpis": [
@@ -9992,7 +9992,7 @@ The answer was 200 (`application/json`):
       },
       "unavailableReason": null,
       "unit": "seconds",
-      "value": 0.445507,
+      "value": 0.483029,
       "window": "30d"
     }
   ],
@@ -10007,8 +10007,8 @@ The answer was 200 (`application/json`):
   "unavailable": "a null value means not measured, never zero",
   "window": {
     "days": 30,
-    "since": "2026-11-11T00:16:48.355438Z",
-    "until": "2026-12-11T00:16:48.355438Z"
+    "since": "2026-11-11T01:18:43.858059Z",
+    "until": "2026-12-11T01:18:43.858059Z"
   }
 }
 ```
@@ -10075,7 +10075,7 @@ The answer was 200 (`application/json`):
   "approval": {
     "approvals": [
       {
-        "at": "2026-12-11T00:17:03.036998Z",
+        "at": "2026-12-11T01:18:58.272615Z",
         "comment": "",
         "relayedBy": null,
         "sub": "sub-amy",
@@ -10102,11 +10102,11 @@ The answer was 200 (`application/json`):
   "baseSha": "5cd34037b420a55b4ace695dc8cfe0a34d7b5cf4",
   "beyondTier": null,
   "clusterId": "CRC",
-  "createdAt": "2026-12-11T00:17:02.923441Z",
+  "createdAt": "2026-12-11T01:18:58.164621Z",
   "env": "dev",
   "events": [
     {
-      "at": "2026-12-11T00:17:02.944607Z",
+      "at": "2026-12-11T01:18:58.189837Z",
       "by": "ola",
       "event": "plan_needs_approval",
       "note": "waiting for [('approver-platform', 1)]",
@@ -10156,7 +10156,7 @@ The answer was 200 (`application/json`):
     "submittedByClient": null
   },
   "status": "awaiting_prune",
-  "updatedAt": "2026-12-11T00:17:03.478182Z"
+  "updatedAt": "2026-12-11T01:18:58.604783Z"
 }
 ```
 
@@ -10222,7 +10222,7 @@ The answer was 200 (`application/json`):
 
 ```json
 {
-  "exportedAt": "2026-12-11T00:17:10.755581Z",
+  "exportedAt": "2026-12-11T01:19:05.273513Z",
   "from": "2026-11-01T00:00:00Z",
   "items": [
     {
@@ -10274,18 +10274,18 @@ The answer was 200 (`application/json`):
     "payments": 4
   },
   "createdSince": "30d",
-  "from": "2026-11-11T00:17:10.346771Z",
+  "from": "2026-11-11T01:19:04.939466Z",
   "items": [
     {
       "approval": "auto:baseline-rnd-namespace",
       "clusterId": "CRC",
-      "createdAt": "2026-12-11T00:17:05.846476Z",
+      "createdAt": "2026-12-11T01:19:01.024870Z",
       "environment": "dev",
-      "leadTimeSeconds": 0.337906,
+      "leadTimeSeconds": 0.299475,
       "namespace": "notes-dev",
       "requestId": "req-20261211-0017",
       "requestedBy": "ola",
-      "submittedAt": "2026-12-11T00:17:05.508570Z",
+      "submittedAt": "2026-12-11T01:19:00.725395Z",
       "team": "payments",
       "tier": "small"
     }
@@ -10293,12 +10293,12 @@ The answer was 200 (`application/json`):
   "page": {
     "from": 1,
     "limit": 2,
-    "nextCursor": "eyJrIjpbLTE3OTY5NDgyMjIuNDQ1MTgsInNlYXJjaC1kZXYiLCJDUkMiXSwiZCI6Im5leHQiLCJoIjoiNTE5MTUwMWQzYTRkNzI3ZiJ9oJ4P81VG5LUqUovE",
+    "nextCursor": "eyJrIjpbLTE3OTY5NTE5MzcuNjExNTg5LCJzZWFyY2gtZGV2IiwiQ1JDIl0sImQiOiJuZXh0IiwiaCI6IjUxOTE1MDFkM2E0ZDcyN2YifZWDxst_bhf7l-9TuQ",
     "prevCursor": null,
     "to": 2,
     "total": 4
   },
-  "to": "2026-12-11T00:17:10.346771Z",
+  "to": "2026-12-11T01:19:04.939466Z",
   "total": 4
 }
 ```
@@ -10682,7 +10682,7 @@ Each refusal is an RFC 9457 problem with the media type `application/problem+jso
 ```json
 {
   "code": "placement-mismatch",
-  "detail": "Placement pl-20261211-93540aba was made for another target: the placement's team is 'billing', the create's 'payments'",
+  "detail": "Placement pl-20261211-080a4447 was made for another target: the placement's team is 'billing', the create's 'payments'",
   "status": 422,
   "title": "placement mismatch",
   "type": "https://cmapi.ephico2real.com/problems/placement-mismatch"
@@ -10779,12 +10779,12 @@ Each refusal is an RFC 9457 problem with the media type `application/problem+jso
 
 ### 409 `recommendation-not-open`
 
-`POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/6df3e958-6348-4c78-9ddb-a9e341b76a5a:apply`:
+`POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/4e979d14-ccb0-475b-8a73-389d5b587da7:apply`:
 
 ```json
 {
   "code": "recommendation-not-open",
-  "detail": "Recommendation 6df3e958-6348-4c78-9ddb-a9e341b76a5a is applied, not open",
+  "detail": "Recommendation 4e979d14-ccb0-475b-8a73-389d5b587da7 is applied, not open",
   "status": 409,
   "title": "recommendation not open",
   "type": "https://cmapi.ephico2real.com/problems/recommendation-not-open"
@@ -10906,7 +10906,7 @@ Each refusal is an RFC 9457 problem with the media type `application/problem+jso
 
 ### 422 `validation-failed`
 
-`POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/6df3e958-6348-4c78-9ddb-a9e341b76a5a:dismiss`, with a body:
+`POST /api/v1/clusters/CRC/namespaces/payments-dev/recommendations/4e979d14-ccb0-475b-8a73-389d5b587da7:dismiss`, with a body:
 
 ```json
 {
@@ -10996,7 +10996,7 @@ Each refusal is an RFC 9457 problem with the media type `application/problem+jso
 {
   "code": "precondition-failed",
   "detail": "If-Match does not list the current ETag of this answer: read it again",
-  "etag": "86c25a66d3d2b5078122e537da29ea0b",
+  "etag": "6009bfe8b9310c363cf19d03a21d683a",
   "status": 412,
   "title": "precondition failed",
   "type": "https://cmapi.ephico2real.com/problems/precondition-failed"
@@ -11240,12 +11240,12 @@ Each refusal is an RFC 9457 problem with the media type `application/problem+jso
 
 ### 409 `invalid-transition` (Cancel an operation)
 
-`POST /api/v1/operations/op-20261211-ed5d0eb1:cancel`:
+`POST /api/v1/operations/op-20261211-7fb621b2:cancel`:
 
 ```json
 {
   "code": "invalid-transition",
-  "detail": "op-20261211-ed5d0eb1 ended Stopped",
+  "detail": "op-20261211-7fb621b2 ended Stopped",
   "state": "Stopped",
   "status": 409,
   "title": "invalid transition",

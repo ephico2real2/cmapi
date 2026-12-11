@@ -40,6 +40,10 @@ class ListQuery:
     starts_with: str | None = None
     context: Mapping[str, str] = field(default_factory=dict)   # scope applied by the caller (status=, approver=me), bound into the cursor
 
+    def validate_limit(self) -> None:
+        if not 0 < self.limit <= MAX_LIMIT:
+            raise Problem.bad_request("invalid-limit", f"limit is one of {LIMITS}, at most {MAX_LIMIT}")
+
     def key(self) -> str:
         """Hash of what the cursor depends on."""
         return hashlib.sha256(json.dumps({"q": self.q.lower(), "f": dict(sorted(self.filters.items())),
@@ -112,7 +116,7 @@ class Lister:
         mac = hmac.new(self.secret, raw, hashlib.sha256).digest()[:12]
         return base64.urlsafe_b64encode(raw + mac).decode().rstrip("=")
 
-    def _open(self, token: str, query: ListQuery) -> dict[str, Any]:
+    def open_cursor(self, token: str, query: ListQuery) -> dict[str, Any]:
         try:
             blob = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
             raw, mac = blob[:-12], blob[-12:]
@@ -124,6 +128,13 @@ class Lister:
         if payload.get("h") != query.key():
             raise Problem.bad_request("invalid-cursor", "Filters or sort changed since this cursor was issued")
         return payload
+
+    def page_info(self, query: ListQuery, total: int, start: int, keys: list) -> dict[str, Any]:
+        end = start + len(keys)
+        h = query.key()
+        return {"limit": query.limit, "total": total, "from": start + 1 if keys else 0, "to": end,
+                "nextCursor": self._sign({"k": keys[-1], "d": "next", "h": h}) if keys and end < total else None,
+                "prevCursor": self._sign({"k": keys[0], "d": "prev", "h": h}) if keys and start else None}
 
     # ---- the list
     def filtered(self, rows: Iterable[Mapping[str, Any]], query: ListQuery) -> list[Mapping[str, Any]]:
@@ -148,14 +159,13 @@ class Lister:
              facets: Mapping[str, Callable[[Mapping[str, Any]], bool]] | None = None) -> dict[str, Any]:
         """facets: name -> predicate, counted over every row matching the filters (the quota view's
         attention counts: quota-tight, near-limit, recommendation, oversized, idle, open-request)."""
-        if query.limit not in LIMITS and not (0 < query.limit <= MAX_LIMIT):
-            raise Problem.bad_request("invalid-limit", f"limit is one of {LIMITS}, at most {MAX_LIMIT}")
+        query.validate_limit()
         keyfn = self.sorts.keyfn(query.sort)
         ordered = self.filtered(rows, query)
         keys = [list(keyfn(r)) for r in ordered]
         total = len(ordered)
         if query.cursor:
-            c = self._open(query.cursor, query)
+            c = self.open_cursor(query.cursor, query)
             k = c["k"]
             if c["d"] == "next":
                 start = next((i for i, kk in enumerate(keys) if kk > k), total)
@@ -170,17 +180,11 @@ class Lister:
         else:
             start, end_i = 0, min(total, query.limit)
         items = ordered[start:end_i]
-        h = query.key()
-        nxt = self._sign({"k": keys[end_i - 1], "d": "next", "h": h}) if items and end_i < total else None
-        prv = self._sign({"k": keys[start], "d": "prev", "h": h}) if items and start > 0 else None
         letters: dict[str, int] = {}
         for r in ordered:
             ch = r["name"][:1].upper()
             letters[ch] = letters.get(ch, 0) + 1
-        out = {"items": list(items),
-               "page": {"limit": query.limit, "total": total, "from": start + 1 if items else 0,
-                        "to": end_i, "nextCursor": nxt, "prevCursor": prv},
-               "letters": letters}
+        out = {"items": list(items), "page": self.page_info(query, total, start, keys[start:end_i]), "letters": letters}
         if facets:
             out["facets"] = {name: sum(1 for r in ordered if pred(r)) for name, pred in facets.items()}
         return out

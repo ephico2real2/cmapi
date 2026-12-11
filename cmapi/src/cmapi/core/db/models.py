@@ -17,9 +17,13 @@ from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Date, DateTime, Fl
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from cmapi.core.lifecycle import Event as E
 from cmapi.core.models import CLUSTER_ID_PATTERN
 
 OPEN_STATES = ("pending_approval", "approved", "pr_open", "applied", "merge_failed", "merged", "awaiting_prune", "sync_failed")
+
+# The events that decide a request's approval (core/lifecycle.py): people's, a policy's at the submit, and a rejection.
+DECISION_EVENTS = (E.APPROVED.value, E.PLAN_AUTO_APPROVED.value, E.REJECTED.value)
 
 
 class Base(DeclarativeBase):
@@ -285,6 +289,12 @@ Index("uq_cr_open_namespace", ChangeRequestRow.cluster_id, ChangeRequestRow.name
       postgresql_where=text("status IN ('" + "', '".join(OPEN_STATES) + "')"))
 Index("uq_cr_idempotency_caller", ChangeRequestRow.idempotency_sub, ChangeRequestRow.idempotency_key, unique=True,
       postgresql_where=text("idempotency_key IS NOT NULL"))
+# PostgreSQL's per-column index collation is absent from SQLAlchemy reflection. Put the column
+# suffix in postgresql_ops so Alembic compares the columns and the pg_indexes test compares the full DDL.
+Index("idx_cr_page", ChangeRequestRow.created_at.desc(), ChangeRequestRow.request_id,
+      postgresql_ops={"request_id": 'COLLATE "C"'})
+Index("idx_decision_page", RequestEventRow.at.desc(), RequestEventRow.request_id,
+      postgresql_ops={"request_id": 'COLLATE "C"'}, postgresql_where=RequestEventRow.event.in_(DECISION_EVENTS))
 Index("idx_cr_namespace", ChangeRequestRow.cluster_id, ChangeRequestRow.namespace, ChangeRequestRow.created_at)
 Index("uq_approvals_person", ApprovalRow.request_id, ApprovalRow.approver_sub, unique=True)
 Index("idx_jobs_due", JobRow.run_after, postgresql_where=text("done_at IS NULL"))
