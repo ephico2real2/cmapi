@@ -173,8 +173,7 @@ cmapi's 20.
 | A shared table of 14 timing cases, read by both the worker's tests and the manual script's test | CI on #478 (`deploy/tests/token-renewal-cases.json`) | Passed |
 | The live short-duration test | CRC, cmapi `fb727b5`, 2026-11-20 | At 09:54:21Z the manual script wrote a 20-minute import (expiry 10:14:20Z, due 10:04:20Z). At 10:05:08Z the worker renewed it on its next scan with a 7-day token: `cluster_token_renewed`, `renewals_total{outcome="success"} 1`. By 10:09:12Z the API and the worker held it (`expiry_seconds` 604555 and 604554). No token text in any evidence file. Evidence: `workbench/cmapi/token-test-20261120/`; comment on #398 |
 
-**Not tested live:** a failed renewal and its backoff, the token-expiry alert, `renewBefore`, and a per-cluster
-override. CI covers them.
+Live proof is still missing for a failed renewal and its backoff, a firing token-expiry alert, `renewBefore`, and a per-cluster override. CI exercises renewal failures and policy configuration and checks the rendered alert expression.
 
 ## Known limits
 

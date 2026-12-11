@@ -4,7 +4,7 @@ This page explains the names, abbreviations, IDs and technical terms that the cm
 
 Keep it current. A change can add a new name, ID, status, header or technology to the code, a document, an issue or a pull request. If it does, the same change adds its row here.
 
-Status: read from `main` at `afd1206` on 2026-11-23. Each row was read from the source in its last column. A line number or a count can move with later commits. Where a document and the code disagree, the row says what the code does.
+The original glossary was read from `main` at `afd1206` on 2026-11-23. The migration and load-test entries were refreshed on 2026-12-11 against `df0f83fc` and the cited issue and draft-PR records. Each row links to its source.
 
 ## The product and its code
 
@@ -288,17 +288,17 @@ Status: read from `main` at `afd1206` on 2026-11-23. Each row was read from the 
 |---|---|---|
 | The owner | The person who decides. The standing mandate: full autonomy on cmapi; research instead of asking; file every bug and fix it in the same session. | [CLAUDE.md](../CLAUDE.md) |
 | Coordinator | The main session. It writes the briefs, re-checks every verdict, arbitrates, records decisions and merges. It authors no application code (with the exceptions the owner records). | [CLAUDE.md](../CLAUDE.md) |
-| Implementer | Opus 5.5 at `high`, which writes the code, tests and manifests of a step. | [CLAUDE.md](../CLAUDE.md) |
-| Reviewer 1 | Codex, which designs each step independently, reviews the code and returns the full fix and test for each finding. | [CLAUDE.md](../CLAUDE.md) |
-| Reviewer 2 | A separate Opus 5.5 agent at `high` that did not write the step. It checks reviewer 1's snippets and reports what reviewer 1 missed. | [CLAUDE.md](../CLAUDE.md) |
-| Codex | The outside model family that reviews (and builds in houston-mayday). | [CLAUDE.md](../CLAUDE.md) |
-| Opus | Opus 5.5 at `high`: writes code and arbitrates. | [CLAUDE.md](../CLAUDE.md) |
+| Implementer | Codex gpt-6.2-astra writes the code, tests and manifests. It uses high effort for one layer and extra-high effort for work across layers, security or design. | [CLAUDE.md](../CLAUDE.md) |
+| Reviewer 1 | A separate Codex gpt-6.2-astra task independently checks the design and implementation and supplies the fix and test for each finding. | [CLAUDE.md](../CLAUDE.md) |
+| Reviewer 2 | A separate Codex gpt-6.2-astra task checks reviewer 1’s proposed fixes against the design and code and reports missed findings. | [CLAUDE.md](../CLAUDE.md) |
+| Codex | The model family used for implementation and independent reviews under owner decision 52. | [CLAUDE.md](../CLAUDE.md) |
+| Opus | The coordinator runs at high effort, checks results, arbitrates and runs the work that the Codex sandbox cannot perform. | [CLAUDE.md](../CLAUDE.md) |
 | Sonnet | Sonnet 5.5: reads as-built code and drafts documentation and agile issue updates. The coordinator verifies and posts. This page is one such draft. | [HANDOVER-AND-RESUME.md](../HANDOVER-AND-RESUME.md) |
 | Fable | A model family. Paused by the owner on 2026-11-05. In houston-mayday, Fable reviews later (label `review:fable`). | [CLAUDE.md](../CLAUDE.md), [implementation_plan.md](reviews/2026-11-20-issue-479/implementation_plan.md) |
 | OB1 | The long build-everything run, first pinned to Fable 5.2 for one run by the owner (2026-11-13). Its prompt is `OB1-PROMPT.md`. A run has a number (for example "OB1 run 23"). | [OB1-PROMPT.md](../OB1-PROMPT.md), [11-existing-identity-services.md](11-existing-identity-services.md) |
 | houston-mayday | The mode in which Codex builds and reviews and Opus rules. Its pull requests carry the label `review:fable`. | [CLAUDE.md](../CLAUDE.md), `gh label list` |
 | `/fix-defect` | The skill for every defect: issue with a research mandate, link to the parent, background agent fix, review, then validation and test by the coordinator. | [.claude/skills/fix-defect/SKILL.md](../.claude/skills/fix-defect/SKILL.md) |
-| `/adversarial-review` | The skill for the review of a change by reviewers from other model families, never the author, each finding with its full fix and a failing test. | [CLAUDE.md](../CLAUDE.md) |
+| `/adversarial-review` | The review workflow uses independent non-author tasks. Reviewer 2, when required, checks reviewer 1’s proposed fixes. | [CLAUDE.md](../CLAUDE.md) |
 | `/decide` | The diagram-kit skill for an owner decision. The stories #483 to #485 were approved through it. | [CLAUDE.md](../CLAUDE.md), [HANDOVER-AND-RESUME.md](../HANDOVER-AND-RESUME.md) |
 | diagram-kit | The owner's repository of skills (`app-architect`, `test-ui`, `adversarial-review`, `decide`, `mockup-to-page-react`) and the diagram renderer. | [CLAUDE.md](../CLAUDE.md) |
 | The delivery loop | The seven steps of every change: one issue, one branch, one pull request; two designs arbitrated; implementation; functional test; adversarial review; docs updated from measured numbers; merge when CI is green and the review passed. | [CLAUDE.md](../CLAUDE.md) |
@@ -322,7 +322,9 @@ Status: read from `main` at `afd1206` on 2026-11-23. Each row was read from the 
 | kpi4 | Kind run at the design load before #1127. The read routes reached the timeout and the only API pod restarted six times. | [#92](https://github.com/ephico2real2/cmapi/issues/92) |
 | kpi5 | First run with #1127’s API image. The sampler stopped before the measurement window. | [#1125](https://github.com/ephico2real2/cmapi/issues/1125) |
 | kpi6 | Rerun with the same images and a sampler that recorded node load. The VM stalled. | [#1125](https://github.com/ephico2real2/cmapi/issues/1125) |
-| Probe sampler | The load harness’s record of liveness and readiness responses. An aborted run also needs the pod’s restart evidence. | [#1129](https://github.com/ephico2real2/cmapi/issues/1129) |
+| Probe sampler | The load-harness process that samples `/livez` and `/readyz` from the kind node. In kpi6 it also recorded the node’s one-minute load. Pod restart state and events are separate evidence collected on abort. | [#1129](https://github.com/ephico2real2/cmapi/issues/1129) |
+| `deploy/loadtest/check.sh` | The merged kind-stack check. At `df0f83fc` it requires Podman to report 4 CPUs and 5120 MiB, then inspects the node and checks the running stack. | [check.sh](../deploy/loadtest/check.sh) |
+| `request_token` | The Kubernetes client method that posts a TokenRequest for a named ServiceAccount with the requested `expirationSeconds` and optional audiences. | [kube.py](../cmapi/src/cmapi/core/clients/kube.py) |
 | P0 and P1 | Baseline phases in the draft #92 harness whose results are checked against the oracle. | [#1128](https://github.com/ephico2real2/cmapi/pull/1128) |
 | Mutant | A deliberate change to the system under test. Each of the harness’s three changes must fail its named KPI. | [#1128](https://github.com/ephico2real2/cmapi/pull/1128) |
 | Sigstore’s Rekor | The transparency log used during image attestation. Its incident delayed publication of the #1127 images. | [#1128](https://github.com/ephico2real2/cmapi/pull/1128) |

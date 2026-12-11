@@ -41,7 +41,7 @@ Measured on a `cmapi-test` kind cluster on Podman (CloudNativePG 1.30.1), 2026-1
 | Before #91 | `connected True TLSv1.3 prefer`: TLS, and nothing verified | `connected False None prefer`: libpq fell back to plaintext without a word |
 | With #91 | `connected True TLSv1.3 verify-full` | `refused ... SSL error: certificate verify failed` |
 
-The four containers are the api, the worker and the migrate container of each. On the fixed manifests `pg_stat_ssl` showed 1 TLS and 0 plaintext connection for the api pod and for the worker pod. `deploy/tests/external-db-test.sh` then ran `docs/12`'s route on the same cluster: 0 of its 13 cases failed. The NetworkPolicy was deleted for these runs, as `kind-test.sh` does on Podman kind, so they say nothing about the policy. On CRC, `deploy/crc-proof.sh:307-312` checks the live api and worker connections for `verify-full`.
+The four containers are the api, the worker and the migrate container of each. On the fixed manifests `pg_stat_ssl` showed 1 TLS and 0 plaintext connection for the api pod and for the worker pod. `deploy/tests/external-db-test.sh` then ran `docs/12`'s route on the same cluster: 0 of its 13 cases failed. The NetworkPolicy was deleted for these runs, as `kind-test.sh` does on Podman kind, so they say nothing about the policy. On CRC, `deploy/crc-proof.sh:302-312` counts application connections using TLS, then opens a new connection inside each API and worker container and checks that libpq reports `sslmode=verify-full`.
 
 `environments/crc/`: `oc apply --server-side --field-manager=cmapi-wave1 -f environment/` applies its top-level files. Never
 `-R`: `reader/`, `deliverer/` and `realm/` are applied by name, in the steps of `docs/13-crc-deployment.md`. Their files are outside what
