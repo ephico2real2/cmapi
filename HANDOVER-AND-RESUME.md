@@ -1,10 +1,18 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, written on the evening of 2026-12-10 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
+**Resume here.** The top section is the current state, updated 2026-12-11 from the issue and PR snapshots and owner decisions. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-10 (evening)
+## State on 2026-12-11
+
+- **Main and images.** Resume at `df0f83fc` (#1127). The images are `ghcr.io/ephico2real2/cmapi@sha256:30d03320b8a8b0910100f131904b8919c698106115de0b7871c26162fda46365` and `ghcr.io/ephico2real2/cmapi-portal@sha256:fa994a1a2ff73c34d706f05174cab277e7831d38a97c51c1664c0d691b1e2412`. On its Mac, the coordinator verified SLSA v1 provenance for both images from `df0f83fc` on main with `gh attestation verify --repo ephico2real2/cmapi`. Attempts 1 to 5 of CI run 48760263600 failed at attestation with `error creating tlog entry - (500)` during Sigstore’s Rekor incident on 2026-12-11. Attempt 6 published both images. #1124's kind stack is on main. The run harness (#1128) is still a draft.
+- **Next kind run (#92).** #1125 reopened after kpi5. Its sampler stopped before the measured window and the abort lost the pod’s restart evidence (#1129). On the same images, kpi6 measured node saturation on the 5 GiB VM. Neither run settles liveness under load. The VM now has 4 CPUs and 8 GiB. Main's stack check still requires 4 CPUs and 5120 MiB; draft #1128 changes it at `d6ce38bd` (every load-stack container has a memory limit, a preflight refuses a stack that does not fit, and the design machine is 4 CPUs and 8192 MiB), and a live proof run is queued for when no other test suite is running. Use the same images, retain probe and restart evidence even on abort, and require node load well below the CPU count throughout the measured window. #1126 remains open for latency. The full profile, three mutant checks and independent reviews remain.
+- **Dev Mac.** Pause the other kind node for the run and restart it afterwards (decision 53). Decision 54 gives the coordinator management of the Mac and Podman VM, now 4 CPUs and 8 GiB. The CRC guard stop and shared-service restart restrictions still apply.
+- **v1 stories (#13–#29): 15 of 17 closed.** #16 still needs the fleet-dependencies dashboard picture, one fired alert on CRC and the #92 load proof against the 21-KPI catalog. #28 needs Argo CD on CRC (the owner's read-only deploy key and answers on the proof namespace and adoption), #92, the v1 freeze, the final walk and owner approval (#16, #28, decisions 32 and 46).
+- **Before migration 0021 reaches a real instance**, measure the write pause on a production-sized copy (#1122). Codex implements and independently reviews each step (decision 52, #1123).
+
+## State on 2026-12-10 (evening, superseded)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, the owner's decisions file and `workbench/cmapi/design-92/ARBITRATION.md`; the coordinator checks it. The table and the lessons are in the build tracker's section "Current: 2026-12-10, evening". The sections below are history; this section wins where they differ.
 
