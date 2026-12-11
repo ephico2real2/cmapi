@@ -1,6 +1,6 @@
 # Onboard one managed cluster
 
-**In short.** cmapi reads each managed cluster as one ServiceAccount: **`cmapi-system/cmapi-reader`**, which must exist on that cluster before onboarding. Its ClusterRole is read-only: it lists and watches namespaces, quotas, limit ranges, nodes, RBAC objects and Kyverno reports, counts pods and claims, and can renew only its own token. It cannot read Secrets or change anything. cmapi never writes to a cluster with this account: approved changes reach the cluster through Git (Argo CD or another reconciler) or through a separate deliverer, and workload tokens through a separate issuer. Section 2 lists every rule and why the code needs it; section 4 onboards one cluster step by step.
+**In short.** cmapi reads managed-cluster state as `cmapi-system/cmapi-reader`. Its ClusterRole grants the reads in section 2. A separate Role in `cmapi-system` allows it to request a new token for itself. The OpenShift monitoring profile adds the namespaced grants listed below. The shipped reader has no Secret access or permission to modify workloads, namespaces or RBAC. A reconciler or a separate deliverer applies approved changes, and a separate issuer requests workload tokens. Section 4 shows how to onboard one cluster.
 
 ## 1. Connect the cluster and set its policy
 
@@ -18,7 +18,7 @@ The table shows the ClusterRole verbs in the deployed files and the verbs each c
 |---|---|---|
 | Core namespaces, resourcequotas, limitranges | get, list, watch | Import requires list on namespaces. The cache lists and watches all three kinds. Delivery verification gets each planned object by name. Without these reads the import, live state or verification fails. `core/registry.py:764-773`, `core/clients/kube.py:606`, `core/clients/kube.py:643-648`, `core/clients/kube.py:730`, `jobs/watch_sync.py:122-139` |
 | Core nodes | get, list, watch | NodeCache needs list and watch for current allocatable capacity and readiness. Capacity snapshots list nodes. Neither needs named get. `core/clients/nodes.py:114`, `capacity/snapshots.py:132` |
-| Core pods, persistentvolumeclaims | list | The delete plan cannot count the namespace's pods and claims. `core/pipeline.py:337-344` |
+| Core pods, persistentvolumeclaims | list | The delete plan lists Pods and PVCs in the namespace to count them. If a Git folder contains a Pod or PVC, drift and rebuild verification can also get that object by name. Both shipped readers grant only list, so that check can report the object as unreadable. cmapi’s renderer does not require a broader grant. `core/pipeline.py:337-344`, `ops/__init__.py:204-209`, `core/plan_read.py:278-290`, `jobs/watch_sync.py:133-139`, `core/clients/kube.py:461-464` |
 | Core serviceaccounts | list | Adoption cannot count accounts. Account views and delivery checks cannot find the account in its namespace. `core/pipeline.py:885-895`, `plugins/serviceaccounts/router.py:82-88`, `jobs/watch_sync.py:122-139` |
 | rbac.authorization.k8s.io rolebindings | list | Adoption and delivery need the namespace list. The access-cache rule below also grants list. Either rule supplies it. `core/pipeline.py:885-895`, `jobs/watch_sync.py:122-139` |
 | rbac.authorization.k8s.io roles, clusterroles | get | Grant planning cannot read the referenced role by name. `core/access_plan.py:239` |
@@ -55,7 +55,7 @@ The example reader grants cluster-wide access beyond these calls. Leave out its 
 - For OpenShift, use 4.18 or later. For usage, provide OpenShift monitoring, a reachable Thanos Querier and the three grants above. Select `usage.source: thanos` in `capacity.yaml`. On plain Kubernetes omit the monitoring Roles and bindings. There is no OpenShift Route. The identity check falls back to a SelfSubjectReview. See `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml:93-105`, `capacity/thanos.py:38-54`, `core/clients/kube.py:374-384` and `core/registry.py:776-795`.
 - For Policies, install Kyverno and the environment's policy bundle on the managed cluster. Enable Kyverno for that environment on the instance. See `docs/13-crc-deployment.md:909-919` and `core/registry.py:19-24`.
 - Provide a network path from the hub pods to the managed API. Provide the CA that verifies that endpoint, or install its CA in the hub trust bundle. See `docs/13-crc-deployment.md:894` and `core/registry.py:616-668`.
-- On the hub, provide namespace `cmapi-imports` and its RBAC. Accounts `cmapi/cmapi-api` and `cmapi/cmapi-worker` get, list and watch Secrets there. Only the worker also patches existing Secrets. The baseline operator needs to create the initial imports. See `deploy/manifests/components/cmapi/10-imports-reader.yaml:1-42` and `deploy/kind-import/write-import.sh:26-38`.
+- On the hub, provide namespace `cmapi-imports` and its RBAC. Accounts `cmapi/cmapi-api` and `cmapi/cmapi-worker` get, list and watch Secrets there. Only the worker also patches existing Secrets. On the hub, the baseline operator needs `get` on each intended import Secret name and `create` on Secrets in `cmapi-imports` for the first import. Replacing an existing import also requires `patch` on that Secret. On the target, the operator needs `create` on `serviceaccounts/token` for the account being imported. See `deploy/manifests/components/cmapi/10-imports-reader.yaml:1-42` and `deploy/kind-import/write-import.sh:26-38`.
 
 ## 4. Add OCP_EXAMPLE
 
@@ -76,11 +76,13 @@ reader=deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml
 "${managed[@]}" apply --server-side -f "$reader"
 ```
 
-With `delivery: argocd`, also give the reader `get` on the root Application in the Argo CD namespace. The shipped Argo CD bootstrap does this in `cmapi-argocd`; for an Argo CD installed another way, apply the same Role and RoleBinding with that namespace. Without it, cmapi cannot confirm delivery (section 2, "Grants for enabled features"). See `deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml:1-25` and `deploy/argocd-bootstrap.py:178-180`.
+With `delivery: argocd`, grant the reader `get` on the configured Application in the configured Argo CD namespace. For the shipped bootstrap in `cmapi-argocd`, use the command below. Its Role grants `get`, `list` and `watch` on all Applications in that namespace.
 
 ```bash
 "${managed[@]}" apply --server-side -f deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml
 ```
+
+For a site-managed installation, set `metadata.namespace` on both the Role and RoleBinding to `delivery.argocd.namespace`. Keep the RoleBinding subject `cmapi-system/cmapi-reader`. For one root Application, set the Role rule to `verbs: [get]` and `resourceNames: [<root-application-name>]`. For a per-namespace Application template, allow `get` on the generated names and allow the sync view to `list` Applications in the Argo CD namespace. Apply the edited manifest.
 
 ### Request the first token and write the hub Secret
 
@@ -97,11 +99,15 @@ import_account() (
   set -eo pipefail
   account=$1 type=$2 name=$3
   shift 3
-  version=$(import_version "$name" cmapi-imports "$ID" "$type")
-  document=$("${managed[@]}" -n cmapi-system create token "$account" --duration="$duration" |
-    python3 "$writer" "$@" --resource-version "$version")
+  unset document
+  version=$(import_version "$name" cmapi-imports "$ID" "$type") || exit 1
+  document=$(
+    "${managed[@]}" -n cmapi-system create token "$account" --duration="$duration" 2>/dev/null |
+      python3 "$writer" "$@" --resource-version "$version"
+  ) || { echo "Token request or import validation failed for $account" >&2; exit 1; }
   builtin printf '%s\n' "$document" |
-    write_import cluster-baseline "$version" "$ID" cmapi-imports "$name" >/dev/null
+    write_import cluster-baseline "$version" "$ID" cmapi-imports "$name" >/dev/null 2>&1 ||
+    { echo "Could not write or record import $name" >&2; exit 1; }
 )
 import_account cmapi-reader cluster cmapi-cluster-ocp-example "$ID" "$API_URL" "$CA"
 ```
@@ -118,7 +124,7 @@ import_account cmapi-reader cluster cmapi-cluster-ocp-example "$ID" "$API_URL" "
 | tlsServerName | Optional DNS name or IP on the certificate. Pass it after the CA file to verify that name when dialing another address. |
 | insecure | Text, default "false". "true" requires no caData and explicit instance.clusterTLS.environments.&lt;environment&gt;.insecureSkipTLSVerify permission. An import without a policy has no eligible environment. |
 
-The helper encodes each data field as base64 UTF-8. For the equivalent stringData manifest see `examples/hub/cmapi-imports-secret.yaml:3-21`. The current writer includes the optional server name. See `deploy/kind-import/import-secret.py:75-96` and `core/registry.py:619-668`.
+The helper base64-encodes each data field. For a hand-written `stringData` example, see `examples/hub/cmapi-imports-secret.yaml:3-21`. Add `app.kubernetes.io/part-of: cmapi` to its labels so `import_version` will accept it for replacement. Supply the actual token, CA and token expiry for this import. The writer includes `tlsServerName` when the optional server-name argument is supplied. See `deploy/kind-import/import-secret.py:75-96` and `core/registry.py:619-668`.
 
 ### Set the cluster policy
 
@@ -128,14 +134,13 @@ Edit the instance configuration source. For a ConfigMap deployment, edit the clu
 "${hub[@]}" -n cmapi edit configmap cmapi-config
 ```
 
-Add this entry to the existing list in the instance configuration. Use a served environment. Keep writes off until delivery is ready. The loader also accepts a mapping keyed by ID. See `core/registry.py:305-423`.
+Edit the existing `clusters` value inside `data["clusters.yaml"]` and preserve its current entries. The shipped CRC ConfigMap uses a mapping. Add `"OCP_EXAMPLE":{"environment":"dev","writes":false,"delivery":"argocd"}` as another member of that mapping. If your instance uses a list, append the list item shown below under its existing `clusters` key. Use an environment served by the instance and keep writes off until delivery is ready.
 
 ```yaml
-clusters:
-  - clusterId: OCP_EXAMPLE
-    environment: dev
-    writes: false
-    delivery: argocd
+- clusterId: OCP_EXAMPLE
+  environment: dev
+  writes: false
+  delivery: argocd
 ```
 
 | Policy field | Built behavior |
@@ -146,7 +151,7 @@ clusters:
 | gitopsPath | Only clusters/OCP_EXAMPLE for this ID. This is the default. |
 | delivery | gitops, argocd or apply. Inherits integrations.yaml delivery.mode. |
 | syncSignal | poll only. This is the default. |
-| clusterTokens | Inherits instance.clusterTokens. Set duration and either renewBefore or renewBeforePercentage. |
+| clusterTokens | Inherits `instance.clusterTokens`. Override `duration`, one of `renewBefore` and `renewBeforePercentage`, or both the duration and one renewal setting. Omitted settings inherit the instance values. |
 | thanosUrl | Optional trusted HTTPS Querier URL without userinfo. Overrides Route lookup. |
 | labels | String keys and values for cluster selectors. Defaults to an empty mapping. |
 | placement | enabled (default true), maxNamespaces (positive integer), weight (0–2, default 1), overcommit.cpu and overcommit.memory (positive factors). |
@@ -165,7 +170,7 @@ mkdir -p "$CONFIG_REPO/clusters/$ID/namespaces"
 touch "$CONFIG_REPO/clusters/$ID/namespaces/.keep"
 ```
 
-Publish that folder through the config repository's review process. For a cluster-local Argo CD, adapt the shipped root Application. Set its repoURL, name, namespace and AppProject to the site's values. Set the source path to clusters/OCP_EXAMPLE/namespaces, revision to main and directory recursion to true. Match the instance's configured root Application name. Apply the reviewed manifest on the target. See `examples/local/app.py:66`, `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:1-28` and `jobs/watch_sync.py:311-314`.
+Publish that folder through the config repository's review process. For a cluster-local Argo CD, adapt the shipped root Application. Set its repoURL, name, namespace and AppProject to the site's values. Set `spec.source.path` to `clusters/OCP_EXAMPLE/namespaces`, `spec.source.targetRevision` to the instance’s `CMAPI_GIT_DEFAULT_BRANCH` (default `main`), and `spec.source.directory.recurse` to `true`. Match the instance's configured root Application name. Apply the reviewed manifest on the target. See `examples/local/app.py:66`, `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:1-28` and `jobs/watch_sync.py:311-314`.
 
 ```bash
 root="$CONFIG_REPO/clusters/$ID/argocd/root-application.yaml"
@@ -175,11 +180,11 @@ cp examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml "$roo
 "${managed[@]}" apply -f "$root"
 ```
 
-| Mode | Who writes after merge |
+| Mode | Who writes to the target and when |
 |---|---|
-| argocd | The target's Argo application controller reconciles main. cmapi reads the Application and verifies the plan. The shipped controller account is cmapi-argocd/argocd-application-controller. Its contained role gets, lists, watches, creates, patches and deletes namespaces, quotas, limits, accounts and RoleBindings. It can bind named ClusterRoles and namespace Roles and create selfsubjectaccessreviews. Configure its AppProject, repository access and admission containment. `deploy/manifests/bootstrap/30-containment/20-controller-rbac.yaml:1-55`, `jobs/watch_sync.py:311-322` |
+| argocd | The target’s Argo CD application controller reconciles the configured Git default branch. cmapi reads the Application and verifies the plan. The shipped controller account is cmapi-argocd/argocd-application-controller. Its contained role gets, lists, watches, creates, patches and deletes namespaces, quotas, limits, accounts and RoleBindings. It can bind named ClusterRoles and namespace Roles and create selfsubjectaccessreviews. Configure its AppProject, repository access and admission containment. `deploy/manifests/bootstrap/30-containment/20-controller-rbac.yaml:1-55`, `jobs/watch_sync.py:311-322` |
 | gitops | Supply a reconciler with target credentials for those manifests. cmapi polls and verifies what it delivered. Git credentials alone cannot apply objects. `jobs/watch_sync.py:1-5`, `jobs/watch_sync.py:295-311` |
-| apply | The worker uses a target writer credential mounted at /etc/cmapi/deliverer/OCP_EXAMPLE with apiUrl, token and optional ca.crt. Only for the verified hub itself can it use cmapi/cmapi-worker after comparing kube-system UIDs. Give the target writer get on namespaces, create/patch/delete on the five delivered kinds, and bind on the issuer and allowed roles. Scope admission containment to that writer. `jobs/watch_sync.py:29-50`, `jobs/watch_sync.py:61-82`, `deploy/manifests/environments/crc/deliverer/00-cmapi-deliverer.yaml:128-160` |
+| apply | For a normal create or change, the worker applies the approved PR head and verifies the live objects before merging. Namespace deletion follows the post-merge prune path. The worker uses a target writer credential mounted at /etc/cmapi/deliverer/OCP_EXAMPLE with apiUrl, token and optional ca.crt. Only for the verified hub itself can it use cmapi/cmapi-worker after comparing kube-system UIDs. Give the target writer get on namespaces, create/patch/delete on the five delivered kinds, and bind on the issuer and allowed roles. Scope admission containment to that writer. `jobs/watch_sync.py:29-50`, `jobs/watch_sync.py:61-82`, `deploy/manifests/environments/crc/deliverer/00-cmapi-deliverer.yaml:128-160` |
 
 For workload tokens, install the **separate issuer** on the target. Apply the admission policy and binding before its ClusterRole. Create its token-only import beside the reader's. See `examples/baseline/cmapi-issuer-rbac.yaml:5-21`, `examples/baseline/cmapi-issuer-rbac.yaml:60-93` and `deploy/kind-import/import-secret.py:75-77`.
 
@@ -205,7 +210,8 @@ Set writes to true when the delivery path is ready and writes are wanted. Deploy
 Use a cmapi login with clusters:read. Set CMAPI_URL to the instance origin. Use the login's access token for this call. See `cmapi/src/cmapi/routers/me.py:47-66`.
 
 ```bash
-curl -fsS -H "Authorization: Bearer $CMAPI_ACCESS_TOKEN" "$CMAPI_URL/api/v1/clusters/$ID" |
+builtin printf 'Authorization: Bearer %s\n' "$CMAPI_ACCESS_TOKEN" |
+  curl -fsS --header @- "$CMAPI_URL/api/v1/clusters/$ID" |
   jq '{clusterId,status,writes,delivery,serverVersion,tokenExpiresAt,findingDetails}'
 ```
 
@@ -232,9 +238,9 @@ Turn off writes and retire the delivery path according to its prune policy befor
 | missing field …, field … is not base64 of UTF-8 text, token has whitespace or a character an HTTP header cannot carry | Rebuild from a fresh token with the writer. Supply apiUrl and token. |
 | apiUrl is not a URL, userinfo in apiUrl, apiUrl is not https | Set a complete HTTPS API address without embedded credentials. |
 | invalid caData, insecure with caData, insecure is "true" or "false", insecure is not allowed for environment … | Choose one permitted TLS mode. Use the endpoint's valid PEM CA for verified TLS. |
-| tlsServerName is not a DNS name or an IP address, cert-verify-failed / trust store: … | Check certificate validity, CA chain, configured trust store and certificate name. |
-| unreachable / transport error or the check failed: … | Check DNS, routing and the API from the hub. Inspect the reported exception before retrying. |
-| auth_failed / API refusal or identity check: … | Check /version access and the identity API. Replace an expired or rejected reader token. |
+| `tlsServerName is not a DNS name or an IP address`, or `cert-verify-failed` / `…; trust store: …` | Check the server name, certificate validity, CA chain and named trust store. |
+| `unreachable` / `<cluster-id>: <exception-type>: <detail>`, `<status> on /version: <detail>`, or `the check failed: <exception-type>: <detail>` | Inspect the reported transport exception or API response. Check DNS, routing and API reachability from the hub. |
+| `auth_failed` / `401 on /version: …`, `403 on /version: …`, or `identity check: …` | Check `/version` access and the identity API. Replace an expired or rejected reader token. |
 | wrong-identity / token is …, expected … | Request the token on the target for system:serviceaccount:cmapi-system:cmapi-reader. |
 | forbidden / missing grant: list namespaces | Restore the reader ClusterRole and binding. For another list error, inspect the API error in the finding. |
 | bad-response | The endpoint returned an unreadable response. Check that the URL serves Kubernetes API JSON. |
