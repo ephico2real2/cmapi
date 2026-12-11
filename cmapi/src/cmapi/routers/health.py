@@ -43,7 +43,6 @@ def readyz(response: Response, c: AppContext = Depends(ctx)) -> dict:
     return {"status": "ok" if ready else "degraded", "database": db, "schema": schema}
 
 
-# async, with no I/O: the liveness probe, so a saturated thread pool or database never restarts the pod
 @version_router.read("/version", summary="Get the running build's version and commit",
                      returns="The version, the commit and the component of the running build.",
                      permission=None, response_model=Version)

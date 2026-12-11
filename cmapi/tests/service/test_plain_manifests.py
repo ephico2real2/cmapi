@@ -147,7 +147,21 @@ def test_the_database_url_comes_from_the_one_secret_key(name):
 def test_readiness_is_the_schema_and_liveness_does_no_io():
     api = workload("cmapi-api")["containers"][0]
     assert api["readinessProbe"]["httpGet"]["path"] == "/readyz" and api["startupProbe"]["httpGet"]["path"] == "/readyz"
-    assert api["livenessProbe"]["httpGet"]["path"] == "/api/v1/version"
+    assert api["livenessProbe"]["httpGet"] == {"path": "/livez", "port": "metrics"}
+
+
+def test_api_liveness_leaves_time_for_readiness_to_shed_traffic(chart):
+    plain = workload("cmapi-api")["containers"][0]
+    rendered = charts(chart, "Deployment", "cmapi-api")["spec"]["template"]["spec"]["containers"][0]
+    for probe in ("readinessProbe", "livenessProbe", "startupProbe"):
+        assert rendered[probe] == plain[probe]
+    ready, live = rendered["readinessProbe"], rendered["livenessProbe"]
+    ready_failures = ready.get("failureThreshold", 3)
+    assert live["failureThreshold"] > ready_failures
+    # Stall just after a readiness success and just before a liveness failure.
+    latest_unready = ready_failures * ready["periodSeconds"] + ready["timeoutSeconds"]
+    earliest_restart = (live["failureThreshold"] - 1) * live["periodSeconds"]
+    assert earliest_restart - latest_unready >= 30
 
 
 def test_every_container_has_requests_limits_and_the_restricted_shape():

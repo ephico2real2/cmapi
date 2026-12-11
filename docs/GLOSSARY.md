@@ -98,7 +98,7 @@ Status: read from `main` at `afd1206` on 2026-11-23. Each row was read from the 
 | `/docs/swagger.css` | The stylesheet that cmapi serves for Swagger UI. It is one of the files of the two pages, with `/docs/redoc-start.js`. | [main.py](../cmapi/src/cmapi/main.py) |
 | `/openapi.json`, `/openapi.yaml` | The API document of the running instance, with a strong ETag. FastAPI's own route is off. | [main.py](../cmapi/src/cmapi/main.py) |
 | `instance.docs.public`, `instance.docs.enabled` | `public: false` makes `/docs`, `/redoc`, the OpenAPI documents and `/docs/changelog` need a valid token. `enabled: false` turns the pages off. Both default to `true`. | [18-configuration.md](18-configuration.md) |
-| `/healthz`, `/readyz`, `/api/v1/version` | The liveness and readiness routes, and the version route that needs no token. `/api/v1/version` answers the version, the commit and the component. | [routers/health.py](../cmapi/src/cmapi/routers/health.py), [14-authorization.md](14-authorization.md) |
+| `/livez`, `/readyz`, `/healthz`, `/api/v1/version` | The kubelet probes `/livez` on the metrics port for event-loop progress and `/readyz` on the HTTP port for database and schema readiness. `/healthz` reports instance and dependency health. `/api/v1/version` gives the version, commit and component without a token. | [routers/health.py](../cmapi/src/cmapi/routers/health.py), [14-authorization.md](14-authorization.md) |
 
 ## Requests and their lifecycle
 
