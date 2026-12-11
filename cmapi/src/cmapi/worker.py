@@ -16,7 +16,8 @@ runs them, and re-enqueues the recurring ones.
   (Worker.alive_at), so a long job keeps it current for up to MAX_JOB_SECONDS (#1069).
 - Every 15 s, also between jobs, Worker.gauges reads the instance's figures from the database: the job and request counts,
   and the kill switch, the newest backtest's breaches and the newest reconcile's stalled requests (#1075). Every worker pod
-  reads the same rows, so the dashboards and the alerts take the highest pod's value.
+  reads the same rows, so the dashboards and the alerts take the highest pod's value. A read that fails keeps none of them:
+  a gauge with labels has no series and one without is NaN until the next read (#1110).
 - SIGTERM: the loop finishes the current job and exits.
 - A heartbeat renews the lease while a job runs, so only a dead worker's job is claimed again.
 """
@@ -64,7 +65,8 @@ REQUESTS_STALLED = Gauge("cmapi_requests_stalled",
 BREACHES = Gauge("cmapi_placement_backtest_breaches",
                  "Placements of the last 30 days whose cluster's committed quota passed its overcommit limit afterwards, "
                  "in the newest backtest; read from the database every 15 s")
-for _stored in (AUTO_PAUSED, REQUESTS_STALLED, BREACHES):
+STORED = (AUTO_PAUSED, REQUESTS_STALLED, BREACHES)
+for _stored in STORED:
     _stored.set(math.nan)
 BACKOFF = (5, 15, 45, 135, 405)
 MAX_ATTEMPTS = 5
@@ -86,6 +88,16 @@ WATCHED_STATES = ("applied", "merge_failed", "sync_failed")
 def _or_nan(figure: float | None) -> float:
     """A figure the database does not hold is NaN, never 0 (#1075)."""
     return math.nan if figure is None else figure
+
+
+def _unmeasured() -> None:
+    """The database could not be read, so no figure from it is known (#1110). Each goes back to what it is before a pod's first
+    read: a gauge with labels has no series, which Prometheus marks stale at the next scrape, and a gauge with no labels, which
+    always exports one sample, is NaN. Either way the alerts that read them return nothing, and no panel shows the last read."""
+    for labelled in (JOBS_PENDING, OPEN_REQUEST_AGE, REQUESTS_IN_STATE):
+        labelled.clear()
+    for stored in STORED:
+        stored.set(math.nan)
 
 
 class Worker:
@@ -117,14 +129,30 @@ class Worker:
                     jobs.enqueue(kind, delay=0, payload={"every": every})
 
     def gauges(self) -> None:
+        """The instance's figures, read from the database. A read that fails leaves none at the value of an earlier read
+        (#1110): the error goes on to the loop, which logs it, and the next read exports them again."""
+        try:
+            self._read_gauges()
+        except Exception:
+            _unmeasured()
+            raise
+
+    def _read_gauges(self) -> None:
         with self.ctx.db.session() as s:
             jobs = JobRepo(s)
             counts = jobs.pending_counts()
-            OPEN_REQUEST_AGE.clear()      # a state with no open request must leave the gauge, or its alert never clears
             for kind in set(HANDLERS) | set(counts):
                 JOBS_PENDING.labels(kind).set(counts.get(kind, 0))
-            for status, env, age in oldest_open_ages(s):
+            # Each age is set in place, and a state with no open request left is removed after the query, never cleared before
+            # it: a scrape during the query would find no series, and CmapiSyncStuck's or CmapiPruneStuck's `for` start again (#1112).
+            ages = oldest_open_ages(s)
+            previous = {(sample.labels["status"], sample.labels["environment"])
+                        for family in OPEN_REQUEST_AGE.collect() for sample in family.samples}
+            for status, env, age in ages:
                 OPEN_REQUEST_AGE.labels(status, env).set(age)
+                previous.discard((status, env))
+            for status, env in previous:
+                OPEN_REQUEST_AGE.remove(status, env)
             counts = dict(s.execute(select(ChangeRequestRow.status, func.count()).where(ChangeRequestRow.status.in_(WATCHED_STATES))
                                     .group_by(ChangeRequestRow.status)).all())
             for state in WATCHED_STATES:

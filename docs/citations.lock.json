@@ -621,10 +621,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/metadata.py|1434-1434": [
   "            raise Problem.forbidden(f\"{_operator_only_reason((sources or {}).get('environment'))} Keys: {keys}.\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1089-1089": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1088-1088": [
   "            requirement=requirement_to_json(req), requester=plan.requester.record(), requester_sub=plan.requester.sub,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1216-1216": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|1219-1219": [
   "        self.cfg.roles.require(who, \"namespaces:create\" if action == \"create\" else \"namespaces:write\", env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|205-212": [
@@ -646,10 +646,10 @@
  "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|422-422": [
   "        operator = self.cfg.roles.is_operator(who, env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|797-797": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|796-796": [
   "        self.cfg.roles.require(who, \"namespaces:write\", env)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|925-925": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/pipeline.py|924-924": [
   "        self.cfg.roles.require(who, permission, env)"
  ],
  "docs/14-authorization.md|cmapi/src/cmapi/core/problem_docs.py|163-163": [
@@ -1859,7 +1859,7 @@
   "            if old_hard.keys() != hard.keys() or any(qty(old_hard[k]) != qty(hard[k]) for k in hard):",
   "                usage_view, usage_facts = plan_usage(self.usage.namespace(cluster_id, ns), old_hard, hard)"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|886-896": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/pipeline.py|885-895": [
   "    def _unadopted_counts(self, cluster_id: str, ns: str) -> dict[str, int | None]:",
   "        \"\"\"D2: how many ServiceAccounts and RoleBindings the namespace has, which the adoption leaves unmanaged. A kind that",
   "        cannot be read is null (not known), never 0.\"\"\"",

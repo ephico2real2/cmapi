@@ -976,7 +976,7 @@ The first enabled policy that matches the request decides. When a guard stops th
 | `warnings` | The plan has a finding with warning severity (for example a Kyverno finding in `audit` mode). A write of `.../metadata` that also changes another file of the folder has cmapi's own `objects_rendered_again`: the plan renders the quota of a tier-outdated namespace again (#710), and that change is approved as a quota change, not by a metadata policy |
 | `team-allowance` | The team reached `maxPerTeamPerDay` |
 
-The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}`. A request rebuilt from Git after a restore (#762) is never approved by a policy: when one matches it, approved or stopped by a guard, `autoFallback` is `rebuilt` (`ApprovalRules.decide`).
+The guard that stopped a policy is stored in `change_requests.requirement` as `autoFallback`, and counted in `cmapi_auto_approval_fallbacks_total{guard}` once, when the request is recorded, from the decision stored. A dry run counts nothing, and a request that submit decides again counts only the decision it records (#1111). A request rebuilt from Git after a restore (#762) is never approved by a policy: when one matches it, approved or stopped by a guard, `autoFallback` is `rebuilt` (`ApprovalRules.decide`).
 
 ---
 

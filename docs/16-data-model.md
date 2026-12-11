@@ -369,7 +369,7 @@ The figure is `docs/diagrams/data-model/source.html`, drawn to diagram-kit's `/v
 Written by `scripts/db-schema-doc.py` from the test database of the service suite (PostgreSQL 16 on `127.0.0.1:55432`, macOS, 2026-11-13; written again on 2026-11-23 for migrations `0008` (#592) and `0009` (#603), on 2026-11-26 for `0011` (#62) and `0012` (#21), on 2026-12-01 for `0015` (#783), and on 2026-12-08 for `0019` (#891) and `0020` (#1030)). The test `tests/service/test_data_model_doc.py` fails when this part differs from the database. To write it again: `CMAPI_DATABASE_URL=... python scripts/db-schema-doc.py`, and replace the text between the two marker lines.
 
 <!-- schema:begin -->
-Migration head: `0020`. Tables: 22.
+Migration head: `0021`. Tables: 22.
 
 ### `admin_switches`
 
@@ -596,6 +596,7 @@ Migration head: `0020`. Tables: 22.
 | `ck_cr_requester_kind` | Check | `CHECK (((requester_kind)::text = ANY ((ARRAY['user'::character varying, 'service'::character varying])::text[])))` |
 | `change_requests_pkey` | Primary key | `PRIMARY KEY (request_id)` |
 | `idx_cr_namespace` | Index | `btree (cluster_id, namespace, created_at)` |
+| `idx_cr_page` | Index | `btree (created_at DESC, request_id COLLATE "C")` |
 | `idx_cr_status` | Index | `btree (status, created_at)` |
 | `uq_cr_idempotency_caller` | Unique index | `btree (idempotency_sub, idempotency_key) WHERE (idempotency_key IS NOT NULL)` |
 | `uq_cr_open_namespace` | Unique index | `btree (cluster_id, namespace) WHERE ((status)::text = ANY ((ARRAY['pending_approval'::character varying, 'approved'::character varying, 'pr_open'::character varying, 'applied'::character varying, 'merge_failed'::character varying, 'merged'::character varying, 'awaiting_prune'::character varying, 'sync_failed'::character varying])::text[]))` |
@@ -861,6 +862,7 @@ Migration head: `0020`. Tables: 22.
 |---|---|---|
 | `request_events_request_id_fkey` | Foreign key | `FOREIGN KEY (request_id) REFERENCES change_requests(request_id)` |
 | `request_events_pkey` | Primary key | `PRIMARY KEY (id)` |
+| `idx_decision_page` | Index | `btree (at DESC, request_id COLLATE "C") WHERE ((event)::text = ANY ((ARRAY['approved'::character varying, 'plan_auto_approved'::character varying, 'rejected'::character varying])::text[]))` |
 | `idx_request_events_request` | Index | `btree (request_id, id)` |
 
 ### `webhook_deliveries`

@@ -25,7 +25,7 @@ from cmapi.core.listquery import ListQuery, severity
 from cmapi.core.models import (ChangeRequest, LimitRangePatch, LimitRangePut, LimitRangeView, PlanView, QuotaPage, QuotaPatch,
                                QuotaPut, QuotaView, Suggestions)
 from cmapi.core.render.manifests import objects_of, own_limit_range, own_quota
-from cmapi.core.tiers import BEYOND_TIER, TierCatalog, TierError, qty
+from cmapi.core.tiers import BEYOND_TIER, TierCatalog, TierError
 from cmapi.plugins.namespaces.reads import READ_PROBLEMS, read_namespace, send_etag
 from cmapi.plugins.namespaces.router import (CHANGE_PROBLEMS, NAMESPACE_ETAG_HEADER, ON_BEHALF_PROBLEMS, RENDER_PROBLEMS,
                                              WRITE_PROBLEMS, change_write)
@@ -87,9 +87,9 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
             q = quotas.get(m["name"], {})
             hard, used = q.get("spec", {}).get("hard", {}), q.get("status", {}).get("used", {})
 
-            def pct(k: str) -> float:
-                return float(qty(used.get(k, "0")) / qty(hard[k])) if k in hard and qty(hard[k]) else 0.0
-
+            usage = q["_listUsage"] if q else 0.0
+            if usage is None:
+                raise ValueError("Invalid ResourceQuota quantity")
             tier = labels.get("cmapi.net/tier")
             tier_hash = (q.get("metadata", {}).get("annotations") or {}).get("cmapi.net/tier-hash")
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env"),
@@ -97,7 +97,7 @@ def quota_rows(c: AppContext, who: Identity) -> list[dict[str, Any]]:
                          "cpu": [used.get("requests.cpu", "0"), hard.get("requests.cpu")],
                          "memory": [used.get("requests.memory", "0"), hard.get("requests.memory")],
                          "pods": [used.get("pods", "0"), hard.get("pods")],
-                         "used": max(pct("requests.cpu"), pct("requests.memory"), pct("pods")),
+                         "used": usage,
                          "expiresAt": ann.get("cmapi.net/expires-at"), "tierHash": tier_hash,
                          "tierOutdated": bool(tier and env and c.cfg.tiers.is_outdated(env, tier, tier_hash)),
                          "openRequest": open_map.get((st.cluster_id, m["name"])),
