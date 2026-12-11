@@ -503,3 +503,74 @@ def test_component_scrape_wait(monkeypatch, tmp_path, missing):
         assert queries[1][1] - queries[0][1] == 5
         assert report["pairs"][0]["low"] == pytest.approx(95.8)
         assert report["pairs"][0]["high"] == pytest.approx(105.8)
+
+
+@pytest.mark.parametrize("status,rc,seconds,verdict", [
+    (200, 0, 4.999, "pass"), (200, 0, 5, "fail"), (0, 28, 4.99, "fail"),
+    (404, 0, 0.01, "fail"), (0, 7, 0.001, "fail"), (503, 0, 0.01, "fail"),
+])
+def test_probe_window(tmp_path, status, rc, seconds, verdict):
+    from checks import check_probes
+
+    def sample(t, path, status, rc, seconds):
+        return dict(time=datetime.fromtimestamp(t, timezone.utc).isoformat(), path=path,
+                    http_code=status, curl_rc=rc, time_total=seconds, pod="api-a", size_download=0)
+
+    live = sample(10, "/livez", status, rc, seconds)
+    rows = [sample(9, "/livez", 404, 0, 0.01), live, sample(11, "/readyz", 200, 0, 0.001),
+            sample(12, "/readyz", 503, 0, 3), sample(13, "/readyz", 0, 28, 3.2)]
+    path = tmp_path / "probes.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    report = new_report("kpi", None)
+    check_probes(report, path, 10, 12, ["api-a"])
+    assert report["criteria"]["/livez"] == verdict
+    probes = report["probes"]
+    assert probes["pods"]["api-a"]["/livez"] == dict(samples=1, maxSeconds=seconds, atOrOver=int(seconds >= 5),
+                                             timeouts=int(rc == 28), non200=int(status != 200))
+    assert probes["pods"]["api-a"]["/readyz"] == dict(samples=2, maxSeconds=3, atOrOver=1, timeouts=0, non200=1)
+    assert probes["livezFailures"] == ([live] if verdict == "fail" else [])
+    write_report(tmp_path, report)
+    md = (tmp_path / "report.md").read_text()
+    assert ("the image has no /livez; #1125 not deployed" in md) == (status == 404 or rc == 7)
+    check_probes(report, path, 20, 30, ["api-a"])
+    assert report["criteria"]["/livez"] != "pass"
+
+
+@pytest.mark.parametrize("size,second_status", [(1024, 200), (0, 503), (0, None)])
+def test_probe_replicas(tmp_path, size, second_status):
+    from checks import check_probes
+
+    rows = [dict(pod="api-a", path="/livez", time="1970-01-01T00:00:10+00:00",
+                 time_total=0.01, http_code=200, curl_rc=0, size_download=size)]
+    if second_status is not None:
+        rows.append(dict(rows[0], pod="api-b", http_code=second_status))
+    path = tmp_path / "probes.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    report = new_report("kpi", None)
+    check_probes(report, path, 10, 12, ["api-a", "api-b"])
+    assert report["criteria"]["/livez"] == "fail"
+    probes = report["probes"]
+    assert probes["pods"]["api-b"]["/livez"]["samples"] == int(second_status is not None)
+    if size:
+        assert probes["reason"] == "the image has no /livez; #1125 not deployed"
+    elif second_status is None:
+        assert "api-b" in probes["reason"]
+    else:
+        assert probes["livezFailures"] == [rows[1]]
+
+
+def test_probe_cleanup_preserves_run_error(monkeypatch, tmp_path):
+    import cluster
+    from threading import Event
+
+    failed = Event()
+
+    def fail(*args, **kwargs):
+        failed.set()
+        raise RuntimeError("sampler failed")
+
+    monkeypatch.setattr(cluster.subprocess, "run", fail)
+    with pytest.raises(ValueError, match="run failed"):
+        with cluster.probe_sampler(tmp_path / "probes.jsonl", "node", {"api-a": "127.0.0.1"}):
+            assert failed.wait(5)
+            raise ValueError("run failed")

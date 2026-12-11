@@ -55,3 +55,61 @@ echo replacement >>"$LOADTEST_STATE/kubeconfig"
 reject digest 'changed load-test kubeconfig'
 [[ ! -d $LOADTEST_STATE.lock ]]
 echo 'PASS: run ownership, lock, paused cluster, changed kubeconfig and aborted reports'
+
+# Exercise the real sampler lifecycle and curl arguments without a cluster.
+cat >"$work/bin/podman" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ "$1 $2" == "exec fixture-node" ]]
+shift 2
+exec "$@"
+STUB
+cat >"$work/bin/date" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == +%s.%N ]] || exit 1
+echo 10.125000000
+STUB
+cat >"$work/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+[[ " $* " == *" --noproxy * "* && " $* " == *'%{size_download}'* ]]
+case "${!#}" in
+  http://10.0.0.[56]:9090/livez) [[ " $* " == *" --max-time 5 "* ]];;
+  http://10.0.0.[56]:8080/readyz) [[ " $* " == *" --max-time 3 "* ]];;
+  *) exit 99;;
+esac
+echo "${!#}" >>"$FIXTURE/probe-starts"
+sleep 1.5
+echo '200 1.500 0'
+STUB
+chmod +x "$work/bin/date" "$work/bin/curl"
+PYTHONPATH="$here" python3 - "$work" <<'PY'
+import json, sys, time
+from pathlib import Path
+from checks import check_probes, new_report
+from cluster import probe_sampler
+
+path = Path(sys.argv[1]) / "probes.jsonl"
+pods = {"api-a": "10.0.0.5", "api-b": "10.0.0.6"}
+try:
+    with probe_sampler(path, "fixture-node", pods):
+        starts = path.parent / "probe-starts"
+        deadline = time.monotonic() + 5
+        while not starts.exists() or len(starts.read_text().splitlines()) < 8:
+            assert time.monotonic() < deadline, "slow probes delayed the next sample"
+            time.sleep(0.02)
+        assert not path.read_text(), "expected the second tick before the first curls completed"
+        raise RuntimeError("k6 failed")
+except RuntimeError as exc:
+    assert str(exc) == "k6 failed"
+rows = [json.loads(line) for line in path.read_text().splitlines()]
+for pod in pods:
+    assert sorted(r["path"] for r in rows if r["pod"] == pod) == ["/livez"] * 2 + ["/readyz"] * 2
+report = new_report("kpi", None)
+check_probes(report, path, 10.125, 10.125, pods)
+assert report["criteria"]["/livez"] == "pass"
+assert all(r["curl_rc"] == 0 and r["http_code"] == 200 for r in rows)
+time.sleep(1)
+assert len(path.read_text().splitlines()) == 8
+PY
+echo 'PASS: node probes joined on run failure'

@@ -22,6 +22,7 @@ from checks import (
     METRIC,
     MUTANTS,
     TITLE,
+    check_probes,
     killed,
     measured_route,
     movement,
@@ -47,6 +48,7 @@ from cluster import (
     load,
     mutant_mount,
     pod_states,
+    probe_sampler,
     record_k6_failure,
     until,
 )
@@ -113,7 +115,7 @@ def standin_logs(report):
     return logs
 
 
-def budget(client, report, output):
+def budget(client, report, output, api_pods):
     # The final measured iterations can complete after the schedule ends.
     # Use raw completion times for the independent machine and histogram diagnostics.
     first = last = None
@@ -130,6 +132,7 @@ def budget(client, report, output):
                 last = t if last is None else max(last, t)
     if first is None:
         raise ValueError("k6 produced no measured durations")
+    check_probes(report, output.parent / "probes.jsonl", first, last, api_pods)
     window = f"[{math.ceil(last - first) + 1}s]"
 
     def throttle(selector):
@@ -609,10 +612,15 @@ def execute(args, directory, state, report, stack):
                 alert(client, report, "AutoApprovalPaused", "inactive", 120)
                 alert(client, report, "SyncStuck", "inactive", 120)
                 promtool(report)
-        with phase(report, "P2 traffic"):
+        with phase(report, "P2 traffic"), ExitStack() as sampling:
             preflight(client, traffic, report)
             pods = pod_states()
             raw = directory / "reads.json.gz"
+            api = cm("get", "pods", "-l", "app.kubernetes.io/component=api",
+                     "--field-selector=status.phase=Running", "-o", "json")
+            api_pods = {p["metadata"]["name"]: p["status"]["podIP"] for p in json.loads(api)["items"]}
+            node = (state / "node.id").read_text().strip()
+            sampling.enter_context(probe_sampler(directory / "probes.jsonl", node, api_pods))
             start = time.monotonic()
             job = pool.submit(load, "reads.js", raw)
             if args.profile != "budget":
@@ -624,11 +632,13 @@ def execute(args, directory, state, report, stack):
                     report["writeError"] = str(exc)
                     # Preserve C4 even when the concurrent write workload aborts.
                     job.result()
-                    budget(client, report, raw)
+                    sampling.__exit__(*sys.exc_info())
+                    budget(client, report, raw, api_pods)
                     raise
                 report["writesSeconds"] = time.monotonic() - start
             job.result()
-            budget(client, report, raw)
+            sampling.close()
+            budget(client, report, raw, api_pods)
             if pods != pod_states():
                 raise RuntimeError("Pod identity or restart count changed during budget measurement")
         if args.profile == "budget":

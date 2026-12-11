@@ -16,6 +16,7 @@ METRIC = {
 }
 UNAVAILABLE = {k for k, how in HOW.items() if how == "not built"} | METRIC.keys()
 DATABASE = {k for k, how in HOW.items() if how == "plan"} - {"managed-coverage"}
+PROBES = {"/livez": (9090, 5), "/readyz": (8080, 3)}
 ROUTES = ("quotas", "requests", "expirations", "namespaces", "suggest")
 MUTANTS = {"M1": "lead-time-auto-p90", "M2": "managed-coverage", "M3": "cpu-saturation"}
 
@@ -96,6 +97,39 @@ def measured_route(tags):
         return tags["route"]
     route, _, phase = tags.get("scenario", "").rpartition("_")
     return route if phase == "measure" and route in ROUTES else None
+
+
+def check_probes(report, path, first, last, pods):
+    stats_by_pod = {pod: {p: dict(samples=0, maxSeconds=None, atOrOver=0, timeouts=0, non200=0) for p in PROBES}
+                    for pod in pods}
+    failures = []
+    with path.open() as source:
+        for line in source:
+            row = json.loads(line)
+            if not first <= datetime.fromisoformat(row["time"]).timestamp() <= last:
+                continue
+            route = row["path"]
+            seconds = row["time_total"]
+            late = seconds >= PROBES[route][1]
+            stats = stats_by_pod[row["pod"]][route]
+            stats["samples"] += 1
+            stats["maxSeconds"] = max(stats["maxSeconds"] or 0, seconds)
+            stats["atOrOver"] += late
+            stats["timeouts"] += row["curl_rc"] == 28
+            stats["non200"] += row["http_code"] != 200
+            if route == "/livez" and (late or row["curl_rc"] or row["http_code"] != 200 or row["size_download"] != 0):
+                failures.append(row)
+    probes = report["probes"] = dict(pods=stats_by_pod, livezFailures=failures)
+    missing = [pod for pod, paths in stats_by_pod.items() if not paths["/livez"]["samples"]]
+    report["criteria"]["/livez"] = "pass" if stats_by_pod and not missing and not failures else "fail"
+    if failures and all(
+        r["http_code"] == 404 or r["curl_rc"] == 7 or (r["http_code"] == 200 and r["size_download"] > 0)
+        for r in failures
+    ):
+        probes["reason"] = "the image has no /livez; #1125 not deployed"
+    elif missing or not stats_by_pod:
+        absent = ", ".join(missing) or "no running API pods"
+        probes["reason"] = f"No /livez samples in the measured k6 window: {absent}"
 
 
 def raw_budget(lines, generator, node):
@@ -216,6 +250,17 @@ def write_report(directory, report):
         lines.append("\n" + alert + " · " + " → ".join(e["state"] + " " + e["at"] for e in events))
     for k, v in saved.get("budget", {}).get("routes", {}).items():
         lines.append(f"\n{k} · {v['samples']} samples · p95 {v['p95_ms']} ms · {v['verdict']}")
+    if "probes" in saved:
+        probes = saved["probes"]
+        lines += ["", "| Pod | Probe | Samples | Max seconds | At or over timeout | Curl timeouts | Non-200 |",
+                  "|---|---|---:|---:|---:|---:|---:|"]
+        for pod, paths in probes["pods"].items():
+            for route, r in paths.items():
+                lines.append(f"| {pod} | {route} | {r['samples']} | {r['maxSeconds']} | {r['atOrOver']} | "
+                             f"{r['timeouts']} | {r['non200']} |")
+        if "reason" in probes:
+            lines += ["", probes["reason"]]
+        lines += [""] + [f"- Failed /livez: `{json.dumps(r)}`" for r in probes["livezFailures"]]
     if "error" in saved:
         lines += ["", saved["error"]]
     (path / "report.md").write_text("\n".join(lines) + "\n")

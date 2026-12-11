@@ -12,10 +12,14 @@ import tempfile
 import time
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, HTTPRedirectHandler, Request, build_opener
+
+from checks import PROBES
 
 HERE = Path(__file__).resolve().parent
 MONITOR = "openshift-user-workload-monitoring"
@@ -265,6 +269,57 @@ def run_load(script, output, duration, rate):
             timeout=240,
         )
     k("-n", LOAD_NS, "exec", "load-k6", "--", "rm", dest)
+
+
+@contextmanager
+def probe_sampler(path, node, pods):
+    stop = threading.Event()
+    lock = threading.Lock()
+
+    def sample(stream, pod, ip, route, port, timeout):
+        host = f"[{ip}]" if ":" in ip else ip
+        result = subprocess.run(
+            ["podman", "exec", node, "sh", "-c", 'date +%s.%N && exec "$@"', "sh",
+             "curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total} %{size_download}",
+             "--noproxy", "*", "--max-time", str(timeout), f"http://{host}:{port}{route}"],
+            capture_output=True, text=True, timeout=timeout + 5,
+        )
+        # curl emits write-out fields even on connection refusal and timeout.
+        if not result.stdout.strip():
+            raise RuntimeError(f"Node probe {route} returned no curl metrics (rc {result.returncode}): {result.stderr}")
+        stamp, metrics = result.stdout.splitlines()
+        started = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
+        code, seconds, size = metrics.split()
+        row = dict(time=started, pod=pod, size_download=int(size), path=route, http_code=int(code), time_total=float(seconds),
+                   curl_rc=result.returncode)
+        with lock:
+            stream.write(json.dumps(row) + "\n")
+            stream.flush()
+
+    def collect():
+        with path.open("w") as stream, ThreadPoolExecutor(max_workers=24 * max(1, len(pods))) as workers:
+            pending = []
+            tick = time.monotonic()
+            while not stop.is_set():
+                for pod, ip in pods.items():
+                    for route, (port, timeout) in PROBES.items():
+                        pending.append(workers.submit(sample, stream, pod, ip, route, port, timeout))
+                for task in pending.copy():
+                    if task.done():
+                        task.result()
+                        pending.remove(task)
+                tick = max(tick + 1, time.monotonic())
+                stop.wait(tick - time.monotonic())
+            for task in pending:
+                task.result()
+
+    with ThreadPoolExecutor(max_workers=1) as scheduler:
+        job = scheduler.submit(collect)
+        try:
+            yield
+        finally:
+            stop.set()
+        job.result()
 
 
 def pod_states():
