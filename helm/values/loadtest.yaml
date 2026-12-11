@@ -1,4 +1,7 @@
 # deploy/loadtest/up.sh installs deploy/helm/cmapi with this overlay.
+loadTestLocalImages: true
+cmapi: {repository: localhost/cmapi-load/cmapi}
+cmapi_portal: {repository: localhost/cmapi-load/cmapi-portal}
 imagePullPolicy: Never
 exposure: Ingress
 ingress: {host: cmapi.loadtest.invalid}

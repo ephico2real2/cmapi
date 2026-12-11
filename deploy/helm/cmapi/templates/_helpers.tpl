@@ -16,12 +16,20 @@ app.kubernetes.io/name: {{ include "cmapi.name" . }}-{{ .component }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
-{{/* An image reference, always by digest (deploy/images.lock.yaml). A tag can move under a release; the tag in the lock file is a record. */}}
+{{/* An image reference, by digest except for verified tags loaded into the load-test node (deploy/images.lock.yaml). A tag can move under a release; the tag in the lock file is a record. */}}
 {{- define "cmapi.image" -}}
 {{- $img := index .Values .key -}}
 {{- $digest := required (printf "%s.digest is required: deploy by digest from deploy/images.lock.yaml" .key) $img.digest -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}{{- fail (printf "%s.digest is not a sha256 digest: %s" .key $digest) -}}{{- end -}}
+{{- if .Values.loadTestLocalImages -}}
+{{- $repo := printf "localhost/cmapi-load/%s" (replace "_" "-" .key) -}}
+{{- if or (ne .Values.imagePullPolicy "Never") (ne $repo $img.repository) -}}
+{{- fail "loadTestLocalImages requires the local load-test repository and imagePullPolicy Never" -}}
+{{- end -}}
+{{ $repo }}:{{ trimPrefix "sha256:" $digest }}
+{{- else -}}
 {{ $img.repository }}@{{ $digest }}
+{{- end }}
 {{- end -}}
 
 {{/* The database URL source: CNPG's generated app Secret, or the site's own. */}}
@@ -44,9 +52,6 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 
 {{/* Environment shared by the api, the worker and the jobs. */}}
 {{- define "cmapi.commonEnv" -}}
-{{- if .Values.database.cnpg.verifyFull }}
-{{- include "cmapi.databaseTLS" . }}
-{{- end }}
 - name: CMAPI_CONFIG_DIR
   value: /etc/cmapi/config
 - name: CMAPI_POLICIES_DIR
@@ -93,6 +98,9 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 # The trust of a cluster with no caData, after the image's system store (#434). Colon-separated, like SSL_CERT_FILE.
 - name: CMAPI_TRUSTED_CA_FILE
   value: {{ . | quote }}
+{{- end }}
+{{- if .Values.database.cnpg.verifyFull }}
+{{- include "cmapi.databaseTLS" . | nindent 0 }}
 {{- end }}
 {{- end -}}
 

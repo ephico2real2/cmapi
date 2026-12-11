@@ -9,6 +9,11 @@ for arg in "$@"; do
       echo "Refusing a Kubernetes target override" >&2; exit 1 ;;
   esac
 done
+kc_sum=$(shasum -a 256 <"$LOADTEST_KUBECONFIG")
+expected=$(cat "$(dirname "$LOADTEST_KUBECONFIG")/kubeconfig.sha256")
+[[ $expected =~ ^[a-f0-9]{64}$ && ${kc_sum%% *} == "$expected" ]] || {
+  echo "Refusing changed load-test kubeconfig" >&2; exit 1
+}
 client=(kubectl --kubeconfig="$LOADTEST_KUBECONFIG")
 [[ "$("${client[@]}" config current-context)" == kind-cmapi-load ]] || {
   echo "Refusing kubeconfig outside kind-cmapi-load" >&2; exit 1

@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 import httpx
+import yaml
 
 
 def request(path, user="operator", body=None):
@@ -74,15 +75,12 @@ def token_client():
 
 
 def create_repo():
-    with token_client() as git:
-        git.post("/admin/users/cmapi-bot/repos", json={"name": "config", "auto_init": True, "private": True,
-                                                       "default_branch": "main"}).raise_for_status()
-
-
-def revoke_setup_token():
-    # Gitea token management authenticates with the account password.
-    with git_client(auth=("load-admin", sys.stdin.read().strip())) as git:
-        git.delete("/users/load-admin/tokens/loadtest-setup").raise_for_status()
+    password = sys.stdin.read().rstrip("\r\n")
+    if not password:
+        raise RuntimeError("missing generated Gitea bot password")
+    with git_client(auth=("cmapi-bot", password)) as git:
+        git.post("/user/repos", json={"name": "config", "auto_init": True, "private": True,
+                                      "default_branch": "main"}).raise_for_status()
 
 
 def git_setup():
@@ -116,11 +114,18 @@ def prometheus(pod):
         response.raise_for_status()
         return response.json()["data"]["result"]
 
-    for job in ("cmapi-api", "cmapi-worker", "kubelet"):
-        expr = f'up{{job="{job}"}}'
+    for expr in ('up{namespace="cmapi",job="cmapi-api"}', 'up{namespace="cmapi",job="cmapi-worker"}',
+                 'up{job="kubelet"}'):
         wait(lambda: [r["value"][1] for r in query(expr)], ["1"])
-    rules = httpx.get(base + "/rules").json()["data"]["groups"]
-    assert rules and all(r["health"] == "ok" for g in rules for r in g["rules"])
+    response = httpx.get(base + "/rules", timeout=10)
+    response.raise_for_status()
+    manifest, = (doc for doc in yaml.safe_load_all(sys.stdin) if doc and doc["kind"] == "PrometheusRule")
+    expected = sorted((group["name"], rule["alert"])
+                      for group in manifest["spec"]["groups"] for rule in group["rules"])
+    observed = sorted((group["name"], rule["name"], rule["type"], rule["health"])
+                      for group in response.json()["data"]["groups"] for rule in group["rules"])
+    if not expected or observed != [(group, name, "alerting", "ok") for group, name in expected]:
+        raise RuntimeError(f"Unexpected Prometheus rule inventory or health: {observed!r}")
     for metric in ("periods", "throttled_periods"):
         row, = query(f'container_cpu_cfs_{metric}_total{{pod="{pod}",namespace="cmapi",container="api"}}')
         print(int(float(row["value"][1])))
@@ -132,8 +137,6 @@ if __name__ == "__main__":
         git_setup()
     elif action == "create-repo":
         create_repo()
-    elif action == "revoke-setup-token":
-        revoke_setup_token()
     elif action == "templates":
         templates()
     elif action == "retry":

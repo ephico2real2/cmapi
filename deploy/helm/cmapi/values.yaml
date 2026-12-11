@@ -13,6 +13,7 @@ cmapi_portal:
   repository: image-registry.openshift-image-registry.svc:5000/cmapi/cmapi-portal
   tag: ""
   digest: ""
+loadTestLocalImages: false
 imagePullPolicy: IfNotPresent
 
 # -------------------------------------------------------------------------- the instance

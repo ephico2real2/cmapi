@@ -7,8 +7,8 @@ W=$(mktemp -d)
 export W LOADTEST_STATE=$W/run CMAPI_RECEIPTS=$W/receipts CNPG_MANIFEST=$W/operator
 cleanup() {
   # The fixture owns these exact files. Leave any unexpected entry for diagnosis.
-  rm -f "$W"/{args,out,operator,marker,context,uid,cluster,node,ca,deleted,helm,label,services,revoked,bot-secret} "$W"/bin/{kubectl,kind,podman,helm,shasum,su,gitea}
-  rm -f "$W/run"/{kubeconfig,node.id,cluster.uid,kubeconfig.sha256,retired-node.id,images.tsv}
+  rm -f "$W"/{args,out,operator,marker,context,uid,cluster,node,ca,deleted,helm,label,mount,services,repo-created,bot-secret} "$W"/bin/{kubectl,kind,podman,helm,shasum,su,gitea}
+  rm -f "$W/run"/{creation.nonce,kubeconfig,node.id,cluster.uid,kubeconfig.sha256,retired-node.id,images.tsv}
   [[ ! -d $W/run ]] || rmdir "$W/run"
   rmdir "$W/bin" "$W"
 }
@@ -31,7 +31,12 @@ set -euo pipefail
 echo "kind $*" >>"$W/args"
 case "$1" in
   get) if [[ -f $W/cluster ]]; then cat "$W/cluster"; fi ;;
-  create) sed -n 's/.*load-run: "\([^"]*\)".*/\1/p' >"$W/label"; touch "$W/run/kubeconfig" ;;
+  create)
+    config=$(cat)
+    sed -n 's/.*containerPath: //p' <<<"$config" >"$W/mount"
+    sed -n 's/.*load-run: "\([^"]*\)".*/\1/p' <<<"$config" >"$W/label"
+    [[ ${FAIL_CREATE:-0} == 0 ]] || exit 1
+    touch "$W/run/kubeconfig";;
   load) echo "loaded $(cat "$3")" >>"$W/args";;
   *) exit 13 ;;
 esac
@@ -75,12 +80,11 @@ PY
     for arg in "$@"; do
       case "$arg" in --from-file=token=*) cmp "$W/marker" "${arg#--from-file=token=}" ;; esac
     done;;
-  *" /code/driver.py create-repo "*) [[ $(cat) == opaque-admin-marker ]];;
-  *" /code/driver.py revoke-setup-token "*)
+  *" /code/driver.py create-repo "*)
     [[ $(cat) == opaque-password-marker ]]
-    touch "$W/revoked";;
+    touch "$W/repo-created";;
   *" secret generic cmapi-git-bot "*)
-    [[ -f $W/revoked && ${!#} == --from-file=token=* ]]
+    [[ -f $W/repo-created && ${!#} == --from-file=token=* ]]
     token_file=${!#}
     printf %s opaque-git-marker | cmp - "${token_file#--from-file=token=}"
     [[ " $* " == *" generic cmapi-git-bot ${!#} " ]]
@@ -112,14 +116,12 @@ set -euo pipefail
 [[ $1 == --config && $2 == /data/gitea/conf/app.ini && $3 == admin && $4 == user ]]
 case "$5" in
   create)
-    if [[ " $* " == *" --username load-admin "* ]]; then
-      [[ $6 == --admin ]]
-      echo "generated random password is 'opaque-password-marker'"
-    fi;;
+    [[ " $* " == *" --username cmapi-bot "* && " $* " != *" --admin "* ]]
+    echo "generated random password is 'opaque-password-marker'";;
   generate-access-token)
+    [[ -f $W/repo-created ]]
     case "${*:6}" in
       "--username cmapi-bot --token-name loadtest --scopes write:repository,write:issue --raw") echo opaque-git-marker;;
-      "--username load-admin --token-name loadtest-setup --scopes write:admin --raw") echo opaque-admin-marker;;
       *) exit 1;;
     esac;;
   *) exit 1;;
@@ -131,7 +133,10 @@ set -euo pipefail
 echo "podman $*" >>"$W/args"
 case "$1" in
  exec) cat "$W/ca";;
- inspect) cat "$W/node";;
+ ps) cat "$W/node";;
+ inspect)
+   if [[ $5 == *Mounts* && $6 == "$(cat "$W/node")" ]]; then cat "$W/mount"
+   else cat "$W/node"; fi;;
  image)
    case "$2" in
      exists) [[ $3 == "$PORTAL_IMAGE" ]];;
@@ -151,16 +156,29 @@ STUB
 cat >"$W/bin/helm" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
+for key in HELM_KUBEAPISERVER HELM_KUBETOKEN HELM_KUBECAFILE HELM_KUBEINSECURE_SKIP_TLS_VERIFY \
+  HELM_KUBETLS_SERVER_NAME HELM_KUBEASUSER HELM_KUBEASGROUPS HELM_KUBECONTEXT; do
+  ! printenv "$key" >/dev/null || exit 18
+done
 echo "helm $*" >>"$W/args"
 if [[ -n $LOADTEST_REAL_HELM ]]; then
   chart=$3
   while [[ $1 != -f ]]; do shift; done
   # up.sh ends its install arguments with --wait --timeout 12m.
-  "$LOADTEST_REAL_HELM" template cmapi "$chart" -n cmapi "${@:1:$#-3}" |
-    python3 -c 'import sys, yaml
+  "$LOADTEST_REAL_HELM" template cmapi "$chart" -n cmapi "${@:1:$#-3}" --set git.bootstrap.enabled=true |
+    python3 -c 'import os, sys, yaml
 docs = [d for d in yaml.safe_load_all(sys.stdin) if d]
 assert any(d["kind"] == "Deployment" for d in docs)
-assert all(d["kind"] != "NetworkPolicy" for d in docs)'
+assert all(d["kind"] != "NetworkPolicy" for d in docs)
+for d in docs:
+    if d["kind"] in {"Deployment", "Job"}:
+        spec = d["spec"]["template"]["spec"]
+        portal = d["metadata"]["name"] == "cmapi-portal"
+        pin = os.environ["PORTAL_IMAGE" if portal else "CMAPI_IMAGE"]
+        repo, digest = pin.split("@sha256:")
+        for c in spec.get("initContainers", []) + spec["containers"]:
+            assert c["image"] == "localhost/cmapi-load/" + repo.split("/")[-1] + ":" + digest
+            assert c["imagePullPolicy"] == "Never"'
 fi
 touch "$W/helm"
 exit 19
@@ -184,13 +202,26 @@ echo cmapi-load >"$W/cluster"
 refused "$here/up.sh"
 [[ ! -d $LOADTEST_STATE ]]
 rm "$W/cluster"
+refused env FAIL_CREATE=1 "$here/up.sh"
+[[ -f $W/run/creation.nonce && ! -e $W/run/node.id && ! -e $W/run/kubeconfig ]]
+mount=$(cat "$W/mount")
+echo /run/different >"$W/mount"
+refused "$here/down.sh"
+[[ ! -e $W/deleted ]]
+echo "$mount" >"$W/mount"
+"$here/down.sh"
+[[ $(cat "$W/deleted") == "rm --force --volumes $id" ]]
+rm "$W/deleted" "$W/run/creation.nonce" "$W/run/retired-node.id"
+rmdir "$W/run"
 refused env WRONG_IMAGE=1 "$here/up.sh"
 grep -Fxq "ERROR: RepoDigests lacks $CMAPI_IMAGE" "$W/out"
 if grep -Eq '^podman (tag|save) |^kind load ' "$W/args"; then exit 1; fi
 rm "$W/run"/{kubeconfig,node.id,cluster.uid,kubeconfig.sha256}
 rmdir "$W/run"
 : >"$W/args"
-refused bash -x "$here/up.sh"
+refused env HELM_KUBEAPISERVER=https://unused.invalid HELM_KUBETOKEN=fixture HELM_KUBECAFILE=/unused \
+  HELM_KUBEINSECURE_SKIP_TLS_VERIFY=true HELM_KUBETLS_SERVER_NAME=unused HELM_KUBEASUSER=fixture \
+  HELM_KUBEASGROUPS=fixture HELM_KUBECONTEXT=fixture bash -x "$here/up.sh"
 if grep '^stub su:' "$W/out" >&2; then exit 1; fi
 [[ -f $W/helm && -s $W/marker && -f $W/bot-secret ]]
 for pin in "$CMAPI_IMAGE" "$PORTAL_IMAGE"; do
@@ -204,8 +235,8 @@ done
 grep -Fxq "podman pull $CMAPI_IMAGE" "$W/args"
 if grep -Fxq "podman pull $PORTAL_IMAGE" "$W/args"; then exit 1; fi
 [[ $(grep -Fc "image: localhost/cmapi-load/cmapi:$digest" "$W/services") == 3 ]]
-grep -Fq "cmapi.repository=localhost/cmapi-load/cmapi,cmapi.tag=$digest" "$W/args"
-grep -Fq "cmapi_portal.repository=localhost/cmapi-load/cmapi-portal,cmapi_portal.tag=$portal_digest" "$W/args"
+grep -Fq "cmapi.digest=sha256:$digest" "$W/args"
+grep -Fq "cmapi_portal.digest=sha256:$portal_digest" "$W/args"
 python3 - "$W" <<'PYTHON'
 from pathlib import Path
 import sys
@@ -232,6 +263,8 @@ echo replacement >"$W/uid"
 refused "$here/down.sh"
 echo uid-original >"$W/uid"
 echo changed >>"$W/run/kubeconfig"
+refused env LOADTEST_KUBECONFIG="$W/run/kubeconfig" "$here/kubectl.sh" create namespace changed-config
+! grep -F 'create namespace changed-config' "$W/args" >/dev/null || exit 1
 refused "$here/down.sh"
 [[ ! -e $W/deleted ]]
 : >"$W/run/kubeconfig"

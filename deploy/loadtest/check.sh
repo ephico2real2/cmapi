@@ -31,7 +31,7 @@ statcpu() { k -n cmapi exec "$pod" -c api -- cat /sys/fs/cgroup/cpu.stat; }
 before=$(statcpu)
 # Allow for both cAdvisor's collection interval and Prometheus's 5 s scrape.
 sleep 30
-samples=$(driver prometheus "$pod")
+samples=$(driver prometheus "$pod" <"$ROOT/deploy/manifests/environments/crc/50-monitoring.yaml")
 after=$(statcpu)
 python3 - "$before" "$samples" "$after" <<'PY'
 import sys
