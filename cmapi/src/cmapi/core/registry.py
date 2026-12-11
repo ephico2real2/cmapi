@@ -609,7 +609,7 @@ class ClusterRegistry:
         self._refresh_lock = threading.Lock()
         self._stop = threading.Event()
         # Last successful discovery, private to the relist/probe lock (includes refused imports).
-        self._imports: dict[str, list[dict[str, Any]]] = {}
+        self._imports: dict[str, list[dict[str, Any]]] | None = None
         self._fingerprints: dict[str, str] = {}
 
     # ---- the six checks
@@ -825,9 +825,11 @@ class ClusterRegistry:
                 st.cache, st.ledger, st.client = None, None, None
             st.status, st.findings, st.server_version = status, findings, version
             st.usage_findings = [redact(f, forms) for f in usage or []]
-            st.checked_at = datetime.now(timezone.utc)
+            now = datetime.now(timezone.utc)
+            if status != "not-imported":  # No import to check. Keep the last check time, if any.
+                st.checked_at = now
             if status != previous_status:
-                st.status_since = st.checked_at
+                st.status_since = now
             if probed:
                 st.last_probe_at = st.checked_at
             st.secret_name = secret.get("name") if isinstance(secret.get("name"), str) else None
@@ -893,22 +895,14 @@ class ClusterRegistry:
             cid = s["labels"].get("cmapi.net/cluster-id")
             if isinstance(cid, str) and cid:
                 by_id.setdefault(cid, []).append(deepcopy(s))
+        first_relist = self._imports is None
         self._imports = by_id
         for cid, items in by_id.items():
             self._check_import(self.clusters.get(cid) or ClusterState(cid, None), items)
         with self._lock:
             for cid, st in self.clusters.items():
-                if cid not in by_id and st.status != "not-imported":
-                    previous_status = st.status
-                    st.status, st.findings, st.usage_findings = "not-imported", [NO_IMPORT_SECRET], []
-                    st.secret_name = st.token_expires_at = st.api_url = None
-                    set_token_expiry(cid, None)
-                    st.status_since = datetime.now(timezone.utc)
-                    self._stop_caches(st)
-                    st.cache, st.ledger, st.client = None, None, None
-                    self._log_mode(cid, self._set_trust(st, None), None)
-                    log.warning("cluster_import", cluster_id=cid, status=st.status,
-                                previous=previous_status, findings=st.findings)
+                if cid not in by_id and (first_relist or st.status != "not-imported"):
+                    self._set(st, "not-imported", [NO_IMPORT_SECRET], st.server_version, {})
 
     def _check_import(self, st: ClusterState, items: list[dict[str, Any]]) -> None:
         if not is_cluster_id(st.cluster_id):
@@ -942,7 +936,7 @@ class ClusterRegistry:
         """Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock."""
         with self._refresh_lock:
             st = self.get(cluster_id)
-            if items := self._imports.get(cluster_id):
+            if self._imports and (items := self._imports.get(cluster_id)):
                 self._check_import(st, items)
             return st.view()
 
