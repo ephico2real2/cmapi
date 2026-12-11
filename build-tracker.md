@@ -61,7 +61,7 @@ Codex gpt-6.2-astra reviewed all five. Who wrote each is from the coordinator's 
 - A queue that waits with `pgrep -f <pattern>` matches its own command line and never sees the pattern go away. Use a pattern that cannot match the watcher itself (the `[p]ytest` form), or wait on the process id.
 - A Codex agent can return before its detached job finishes. Give such a job a watcher that reports its end, and do not read the agent's return as the job's result.
 
-**Next.** (1) #92 PR 2, then PR 3 and 4. (2) The owner's deploy key and the two answers for #28. (3) #16's picture and alert once CRC's stop is cleared. (4) Measure migration 0021's write pause before any real instance. Decision 38 still applies: an Opus non-author validates every Codex-written line before it lands, unless decision 52 is read to replace it; the coordinator asks.
+**Next.** (1) #92 PR 2, then PR 3 and 4. (2) The owner's deploy key and the two answers for #28. (3) #16's picture and alert once CRC's stop is cleared. (4) Measure migration 0021's write pause before any real instance. Decision 52 replaces decision 38's separate Opus validation of Codex-written lines. The owner, quoted: "Codex Astra writes all the code and does all the reviews". Each Codex change now has reviewer 1 and reviewer 2, each a separate Codex task and never the author's. Then the coordinator runs every test against the real database and checks each verdict against data before it lands (the coordinator's ruling, 2026-12-10).
 
 ## Previous: 2026-12-10 (superseded by the section above)
 

@@ -21,6 +21,9 @@ The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on
 
 **Next, in order.** (1) #92 PR 2, then PRs 3 and 4. (2) The deploy key and two answers for #28. (3) #16's picture and alert. (4) The write-pause measurement for migration 0021.
 
+
+**Roles (decision 52).** Codex gpt-6.2-astra writes all the code and does all the reviews. It runs at xhigh for work across layers, security or design, and at high for work in one layer. Each review is a separate Codex task, never the author's. Decision 38's separate Opus validation is replaced: the coordinator runs every test that needs the database, git, gh or a cluster, checks each verdict against data, and lands. A Codex agent that returns before its detached job ends needs a watcher on the job's state file.
+
 ## State on 2026-12-10 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, `workbench/cmapi/ob1-run50/resume.md` and the owner's decisions file; the coordinator checks it. The tables, the issue list and the page links are in the build tracker's section "Current: 2026-12-10". The sections below are history; this section wins where they differ.
