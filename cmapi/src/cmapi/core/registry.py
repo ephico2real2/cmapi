@@ -886,7 +886,7 @@ class ClusterRegistry:
         try:
             secrets = self.source.list()
         except Exception as exc:                                    # noqa: BLE001 - a failed list keeps the previous set
-            log.warning("imports_list_failed", error=str(exc)[:200])
+            log.warning("imports_list_failed", error_type=type(exc).__name__)
             return
         by_id: dict[str, list[dict[str, Any]]] = {}
         for s in secrets:
