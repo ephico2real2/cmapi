@@ -8,8 +8,10 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from unittest.mock import MagicMock, Mock
 
 import pytest
+from fastapi import Response
 
 import cmapi.plugins.expiration.router as expiration_mod
 from cmapi.core.db.models import ExpirationNoticeRow
@@ -317,3 +319,36 @@ def test_a_date_kept_where_expiration_is_now_off_is_made_permanent_from_the_list
     assert "cmapi.net/expires-at" not in planned.json()["files"]["clusters/CRC/namespaces/payments-dev/namespace.yaml"]
     extended = write(client, keys, "extend", {"days": 5}, etag, dry=True)
     assert extended.status_code == 422 and extended.json()["code"] == "expiration-not-allowed"
+
+
+def test_long_expiry_does_not_break_list():
+    ctx = MagicMock()
+    cluster = Mock(cluster_id="CRC")
+    cluster.policy.environment = "dev"
+    cluster.cache.all.return_value = [{
+        "metadata": {
+            "name": "demo",
+            "labels": {"cmapi.net/managed": "true"},
+            "annotations": {"cmapi.net/expires-at": "9999-12-31"},
+        }
+    }]
+    ctx.registry.connected.return_value = [cluster]
+    ctx.cfg.expiration.rules.return_value.grace_days = 7
+
+    rows, _ = expiration_mod.expiration_rows(ctx, Mock(), date(2026, 12, 1))
+
+    assert rows[0]["expiresAt"] == "9999-12-31"
+    assert rows[0]["graceEnds"] is None
+
+
+def test_long_expiry_does_not_break_detail(monkeypatch):
+    ctx = MagicMock()
+    ctx.cfg.expiration.rules.return_value.grace_days = 7
+    read = Mock(env="dev", live=None, etag="sha",
+                git={"metadata": {"annotations": {"cmapi.net/expires-at": "9999-12-31"}}})
+    monkeypatch.setattr(expiration_mod, "read_namespace", lambda *args: read)
+
+    detail = expiration_mod.get_expiration("CRC", "demo", Response(), Mock(), ctx)
+
+    assert detail["expiresAt"] == "9999-12-31"
+    assert detail["graceEnds"] is None

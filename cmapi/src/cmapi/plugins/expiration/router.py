@@ -88,6 +88,12 @@ def _expires(cluster_id: str, name: str, raw: str | None) -> date | None:
         return None
 
 
+def _grace_end(expires: date | None, days: int | None) -> date | None:
+    if expires is None or days is None or days > (date.max - expires).days:
+        return None
+    return expires + timedelta(days=days)
+
+
 def _notices(c: AppContext) -> dict[tuple[str, str, str], int]:
     """(cluster, namespace, date) -> the notices sent before that date (thresholds 14, 7 and 1, not grace or delete)."""
     with c.db.session() as s:
@@ -139,7 +145,7 @@ def expiration_rows(c: AppContext, who: Identity, day: date) -> tuple[list[dict[
             rows.append({"name": m["name"], "clusterId": st.cluster_id, "env": labels.get("cmapi.net/env") or env,
                          "team": c.cfg.metadata.team_of(labels), "app": labels.get("cmapi.net/app"), "created": created,
                          "expiresAt": raw, "daysLeft": (expires - day).days if expires else None, "state": state,
-                         "graceEnds": expires + timedelta(days=rules.grace_days) if expires and rules else None,
+                         "graceEnds": _grace_end(expires, rules.grace_days if rules else None),
                          "lifetimeDays": (expires - created).days if expires and created else None,
                          "noticesSent": notices.get((st.cluster_id, m["name"], raw), 0) if expires else 0,
                          "openRequest": open_map.get((st.cluster_id, m["name"])), "actions": actions_of(on, expires)})
@@ -223,7 +229,7 @@ def get_expiration(cluster_id: ClusterId, ns: NamespaceName, response: Response,
             "etag": read.etag, "enabled": on, "expiresAt": raw,
             "liveExpiresAt": (live_meta.get("annotations") or {}).get("cmapi.net/expires-at"), "created": created,
             "daysLeft": (expires - day).days if expires else None, "state": state,
-            "graceEnds": expires + timedelta(days=rules.grace_days) if expires and rules else None,
+            "graceEnds": _grace_end(expires, rules.grace_days if rules else None),
             "lifetimeDays": (expires - created).days if expires and created else None,
             "notices": _sent_notices(c, cluster_id, ns, raw) if raw else [],
             "rules": _rules_view(c, read.env) if rules and read.env else None,
