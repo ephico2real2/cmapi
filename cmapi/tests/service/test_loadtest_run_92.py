@@ -649,3 +649,20 @@ def test_p2_diagnostics_error_preserves_abort(monkeypatch):
         with run.p2_sampling(report):
             raise ValueError("run failed")
     assert report["apiPodsAfter"]["error"] == "OSError: pod lookup failed"
+
+
+@pytest.mark.parametrize("filename", ["services.yaml", "monitor.yaml", "seed-job.yaml"])
+def test_load_pod_resources(filename):
+    import yaml
+
+    for obj in yaml.safe_load_all((HERE / filename).read_text()):
+        if obj["kind"] == "Pod":
+            spec = obj["spec"]
+        elif obj["kind"] == "Job":
+            spec = obj["spec"]["template"]["spec"]
+        else:
+            continue
+        for container in spec.get("initContainers", []) + spec["containers"]:
+            resources = container.get("resources", {})
+            assert resources.get("limits", {}).get("memory"), container["name"]
+            assert resources["requests"]["memory"] and resources["requests"]["cpu"]

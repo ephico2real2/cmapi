@@ -53,6 +53,7 @@ from cluster import (
     until,
 )
 from faults import alert, memory, outages
+from memory_budget import check_machine
 from observe import CatalogError, compare_deltas, histograms, inspect_api, observe, snapshot
 from oracle import HOW, near_limit
 from traffic import ClockPrecisionError, Traffic, database_time, instant, kind_counts, measure_clock
@@ -160,7 +161,7 @@ def budget(client, report, output, api_pods):
     for route, row in result["routes"].items():
         if row["verdict"] == "fail":
             row["issueBody"] = (
-                f"On kind-cmapi-load (4 CPUs, 5120 MiB), {report['build']}, {route} returned "
+                f"On kind-cmapi-load (4 CPUs, 8192 MiB), {report['build']}, {route} returned "
                 f"{row['samples']} of {row['expected']} samples, {row['errors']} errors, "
                 f"{row['dropped']} dropped iterations and p95 {row['p95_ms']} ms. "
                 f"Budget < {row['limit_ms']} ms at 10 pages/s plus 20 suggests/s. "
@@ -545,8 +546,7 @@ def execute(args, directory, state, report, stack):
         nodeImage=command("podman", "inspect", "--format", "{{.ImageName}}", "cmapi-load-control-plane"),
         designLoad={"pagesPerSecond": 10, "suggestionsPerSecond": 20},
     )
-    if (report["machine"]["CPUs"], report["machine"]["Memory"]) != (4, 5120):
-        raise RuntimeError("The design machine requires 4 CPUs and 5120 MiB")
+    check_machine(report["machine"])
     seed_spec = json.loads(cm("get", "job/load-seed", "-o", "json"))["spec"]["template"]["spec"]
     args_seed = seed_spec["containers"][0]["command"]
     templates = [args_seed[args_seed.index("--" + key + "-template") + 1] for key in ("auto", "people")]

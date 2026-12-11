@@ -24,6 +24,7 @@ cat >"$work/bin/podman" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 case $1 in
+  machine) printf '{"CPUs":%s,"Memory":%s}\n' "${CPUS:-4}" "${MEMORY:-8192}";;
   inspect) printf '%064d\n' "${NODE:-9}";;
   ps) echo "${OTHER:-cmapi-load-control-plane}";;
   *) touch "$FIXTURE/unexpected"; exit 99 ;;
@@ -51,6 +52,32 @@ reject node 'node does not match' NODE=8
 reject uid 'cluster UID changed' CLUSTER_UID=other
 reject paused 'Pause cmapi-test' OTHER=cmapi-test-control-plane
 reject missing-seed 'seed.json'
+# Append one rendered workload to the normal manifests using a Helm stub.
+cat >"$work/bin/helm" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == template ]] || exit 1
+cat <<YAML
+kind: Pod
+metadata: {name: extra-pod}
+spec:
+  containers:
+    - name: extra
+      resources: {requests: {cpu: 10m, memory: 1Mi}, limits: {memory: ${EXTRA_LIMIT-1Mi}}}
+YAML
+STUB
+chmod +x "$work/bin/helm"
+reject_budget() {
+  local expected=$1
+  shift
+  if env "$@" "$here/check.sh" --preflight >"$work/log" 2>&1; then exit 1; fi
+  grep -F "$expected" "$work/log" || { cat "$work/log"; exit 1; }
+}
+reject_budget 'exceeds machine memory' EXTRA_LIMIT=8Gi
+reject_budget 'exceeds machine memory' EXTRA_LIMIT=2Gi
+reject_budget 'extra-pod/extra missing memory limit' EXTRA_LIMIT=
+reject_budget '4 CPUs and 8192 MiB' CPUS=5
+reject_budget '4 CPUs and 8192 MiB' MEMORY=8191
+"$here/check.sh" --preflight
 echo replacement >>"$LOADTEST_STATE/kubeconfig"
 reject digest 'changed load-test kubeconfig'
 [[ ! -d $LOADTEST_STATE.lock ]]

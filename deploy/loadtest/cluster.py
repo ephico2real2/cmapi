@@ -167,11 +167,9 @@ def record_k6_failure(path, exc, *, cancelling=False):
     path.write_text(json.dumps(evidence, indent=2) + "\n")
 
 
-@contextmanager
-def generator(directory):
+def generator_pod():
     name = "load-k6"
-    keys = [f"{role}-{i}" for role in ("viewer", "requester") for i in range(20)]
-    spec = dict(
+    return dict(
         apiVersion="v1",
         kind="Pod",
         metadata={"name": name},
@@ -202,6 +200,13 @@ def generator(directory):
             ],
         },
     )
+
+
+@contextmanager
+def generator(directory):
+    spec = generator_pod()
+    name = spec["metadata"]["name"]
+    keys = [f"{role}-{i}" for role in ("viewer", "requester") for i in range(20)]
     k("create", "namespace", LOAD_NS)
     try:
         k("label", "namespace", LOAD_NS, "policy-group.network.openshift.io/ingress=")

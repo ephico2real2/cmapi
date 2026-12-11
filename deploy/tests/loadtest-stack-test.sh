@@ -132,6 +132,7 @@ cat >"$W/bin/podman" <<'STUB'
 set -euo pipefail
 echo "podman $*" >>"$W/args"
 case "$1" in
+ machine) echo '{"CPUs":4,"Memory":8192}';;
  exec) cat "$W/ca";;
  ps) cat "$W/node";;
  inspect)
@@ -160,6 +161,10 @@ for key in HELM_KUBEAPISERVER HELM_KUBETOKEN HELM_KUBECAFILE HELM_KUBEINSECURE_S
   HELM_KUBETLS_SERVER_NAME HELM_KUBEASUSER HELM_KUBEASGROUPS HELM_KUBECONTEXT; do
   ! printenv "$key" >/dev/null || exit 18
 done
+if [[ $1 == template ]]; then
+  if [[ -n $LOADTEST_REAL_HELM ]]; then exec "$LOADTEST_REAL_HELM" "$@"; fi
+  exit 0
+fi
 echo "helm $*" >>"$W/args"
 if [[ -n $LOADTEST_REAL_HELM ]]; then
   chart=$3

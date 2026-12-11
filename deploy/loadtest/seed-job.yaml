@@ -9,6 +9,9 @@ spec:
       restartPolicy: Never
       containers:
         - name: seed
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 768Mi}
           image: CMAPI_TAG
           imagePullPolicy: Never
           command: [python3, /code/seed.py, --run-plan, --auto-template, AUTO_ID, --people-template, PEOPLE_ID]

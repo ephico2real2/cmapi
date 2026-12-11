@@ -8,6 +8,7 @@ source "$(dirname "$0")/state.sh"
 sum=$(shasum -a 256 "$CNPG_MANIFEST")
 [[ ${sum%% *} == 37237f145d8138256ea25ae830f87759255665ff08f8d552fdd8224a5ec032fb ]] || die "CNPG checksum mismatch"
 python3 -c 'import jwt, yaml, cryptography'
+"$HERE/check.sh" --preflight
 lock
 clusters=$(kind get clusters)
 [[ $'\n'"$clusters"$'\n' != *$'\ncmapi-load\n'* ]] || die "cmapi-load already exists"
