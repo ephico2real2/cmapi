@@ -12,7 +12,7 @@ import tempfile
 import time
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -276,70 +276,73 @@ def run_load(script, output, duration, rate):
     k("-n", LOAD_NS, "exec", "load-k6", "--", "rm", dest)
 
 
-@contextmanager
-def probe_sampler(path, node, pods, report):
-    stop = threading.Event()
-    lock = threading.Lock()
+def probe_pod(node, image, pods):
+    targets = []
+    for name, ip in pods.items():
+        targets.extend((name, f"[{ip}]" if ":" in ip else ip))
+    return dict(apiVersion="v1", kind="Pod", metadata={"name": "load-probe"}, spec={
+        "nodeName": node, "hostNetwork": True, "restartPolicy": "Never",
+        "automountServiceAccountToken": False,
+        "activeDeadlineSeconds": (2 + 10 + 3) * 60,  # reads.js warmup + measurement + margin
+        "containers": [{
+            "name": "probe", "image": image, "imagePullPolicy": "Never",
+            "command": ["sh", "-c", (HERE / "probe.sh").read_text(), "probe", *targets],
+            "resources": {"requests": {"cpu": "25m", "memory": "16Mi"}, "limits": {"memory": "64Mi"}},
+        }],
+    })
 
-    def measure(pod, ip, route, port, timeout):
-        host = f"[{ip}]" if ":" in ip else ip
-        result = subprocess.run(
-            ["podman", "exec", node, "sh", "-c", 'date +%s.%N && cat /proc/loadavg && exec "$@"', "sh",
-             "curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total} %{size_download}",
-             "--noproxy", "*", "--max-time", str(timeout), f"http://{host}:{port}{route}"],
-            capture_output=True, text=True, timeout=timeout + 5,
-        )
-        # curl emits write-out fields even on connection refusal and timeout.
-        lines = result.stdout.splitlines()
-        if len(lines) != 3:
-            raise ValueError(f"Expected node timestamp, loadavg and curl metrics (rc {result.returncode})")
-        stamp, loadavg, metrics = lines
-        started = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
-        code, seconds, size = metrics.split()
-        return dict(time=started, clock="node", pod=pod, path=route, node_load1=float(loadavg.split()[0]),
-                    size_download=int(size), http_code=int(code), time_total=float(seconds), curl_rc=result.returncode)
 
-    def sample(stream, pod, ip, route, port, timeout):
-        try:
-            row = measure(pod, ip, route, port, timeout)
-        except Exception as exc:
-            detail = f"exec timed out after {exc.timeout}s" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
-            row = dict(time=datetime.now(timezone.utc).isoformat(), clock="runner", pod=pod, path=route,
-                       node_load1=None, http_code=0, curl_rc=None, time_total=None, size_download=None,
-                       error=f"{type(exc).__name__}: {detail}"[:200])
-        with lock:
+def write_probe_rows(path, logs, pods):
+    counts = Counter()
+    invalid_metrics = False
+    lines = logs.splitlines()
+    footer = lines.pop() if lines and lines[-1].startswith("stopped ") else ""
+    with path.open("w") as stream:
+        for line in lines:
+            stamp, load, pod, route, *metrics = line.split()
+            if pod not in pods or route not in PROBES:
+                raise ValueError(f"Unexpected probe target {pod} {route}")
+            row = dict(time=datetime.fromtimestamp(float(stamp), timezone.utc).isoformat(),
+                       clock="node", node_load1=float(load), pod=pod, path=route)
+            try:
+                code, seconds, size, rc = metrics
+                row.update(http_code=int(code), time_total=float(seconds), size_download=int(size), curl_rc=int(rc))
+            except ValueError:
+                invalid_metrics = True
+                row.update(http_code=0, time_total=None, size_download=None, curl_rc=None,
+                           error=f"Invalid curl metrics: {metrics}")
             stream.write(json.dumps(row) + "\n")
-            stream.flush()
+            counts[pod, route] += 1
+    ticks = int(footer.split()[1]) if footer else 0
+    if invalid_metrics:
+        raise ValueError("Invalid curl metrics in probe stream")
+    if ticks < 1 or not counts or any(counts[p, r] != ticks for p in pods for r in PROBES):
+        raise ValueError("Missing or incomplete probe stream")
 
-    def collect():
-        with path.open("w") as stream, ThreadPoolExecutor(max_workers=24 * max(1, len(pods))) as workers:
-            pending = []
-            tick = time.monotonic()
-            while not stop.is_set():
-                for pod, ip in pods.items():
-                    for route, (port, timeout) in PROBES.items():
-                        pending.append(workers.submit(sample, stream, pod, ip, route, port, timeout))
-                for task in pending.copy():
-                    if task.done():
-                        task.result()
-                        pending.remove(task)
-                tick = max(tick + 1, time.monotonic())
-                stop.wait(tick - time.monotonic())
-            for task in pending:
-                task.result()
 
+@contextmanager
+def probe_sampler(path, node, image, pods, report):
+    spec = probe_pod(node, image, pods)
+    name = spec["metadata"]["name"]
     run_error = None
     try:
-        with ThreadPoolExecutor(max_workers=1) as scheduler:
-            job = scheduler.submit(collect)
+        try:
+            k("-n", LOAD_NS, "create", "-f", "-", data=json.dumps(spec))
+            k("-n", LOAD_NS, "wait", "--for=condition=Ready", "pod/" + name, "--timeout=60s", timeout=70)
             try:
                 yield
             except BaseException as exc:
                 run_error = exc
                 raise
             finally:
-                stop.set()
-                job.result()
+                try:
+                    k("-n", LOAD_NS, "exec", name, "--", "sh", "-c",
+                      'touch "${TMPDIR:-/tmp}/load-probe.stop"', timeout=15)
+                finally:
+                    logs = k("-n", LOAD_NS, "logs", "-f", name, timeout=30)
+                    write_probe_rows(path, logs, pods)
+        finally:
+            k("-n", LOAD_NS, "delete", "pod", name, "--ignore-not-found=true", "--timeout=60s", timeout=70)
     except Exception as exc:
         if exc is not run_error:
             report.setdefault("probes", {})["samplerError"] = f"{type(exc).__name__}: {exc}"

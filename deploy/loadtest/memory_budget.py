@@ -6,7 +6,7 @@ import sys
 
 import yaml
 
-from cluster import HERE, command, generator_pod
+from cluster import HERE, command, generator_pod, probe_pod
 
 # kpi6 first global OOM, RSS in MiB (4 KiB pages): apiserver 320, etcd 49,
 # kubelet 67, containerd 51 (+100 in shims), CNPG manager 16, CoreDNS 27,
@@ -45,7 +45,7 @@ def stack_limits():
     docs = list(yaml.safe_load_all(chart))
     for filename in ("services.yaml", "monitor.yaml", "seed-job.yaml"):
         docs.extend(yaml.safe_load_all((HERE / filename).read_text()))
-    docs.append(generator_pod())
+    docs.extend((generator_pod(), probe_pod("node", "image", {})))
     total = 0
     for obj in filter(None, docs):
         kind, name = obj["kind"], obj["metadata"]["name"]

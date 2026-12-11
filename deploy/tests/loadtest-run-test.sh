@@ -74,6 +74,8 @@ reject_budget() {
 }
 reject_budget 'exceeds machine memory' EXTRA_LIMIT=8Gi
 reject_budget 'exceeds machine memory' EXTRA_LIMIT=2Gi
+# 6464 MiB without the extra workload or the 64 MiB probe. Only the probe tips this over.
+reject_budget 'exceeds machine memory' EXTRA_LIMIT=1700Mi
 reject_budget 'extra-pod/extra missing memory limit' EXTRA_LIMIT=
 reject_budget '4 CPUs and 8192 MiB' CPUS=5
 reject_budget '4 CPUs and 8192 MiB' MEMORY=8191
@@ -84,13 +86,6 @@ reject digest 'changed load-test kubeconfig'
 echo 'PASS: run ownership, lock, paused cluster, changed kubeconfig and aborted reports'
 
 # Exercise the real sampler lifecycle and curl arguments without a cluster.
-cat >"$work/bin/podman" <<'STUB'
-#!/usr/bin/env bash
-set -eu
-[[ "$1 $2" == "exec fixture-node" ]]
-shift 2
-exec "$@"
-STUB
 cat >"$work/bin/date" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == +%s.%N ]] || exit 1
@@ -115,26 +110,46 @@ case "${!#}" in
 esac
 echo "${!#}" >>"$FIXTURE/probe-starts"
 sleep 1.5
+touch "$FIXTURE/probe-done"
 echo '200 1.500 0'
 STUB
 chmod +x "$work/bin/cat" "$work/bin/date" "$work/bin/curl"
 PYTHONPATH="$here" python3 - "$work" <<'PY'
-import json, sys, time
+import json, os, subprocess, sys, time
 from pathlib import Path
 from checks import check_probes, new_report
-from cluster import probe_sampler
+import cluster
 
 path = Path(sys.argv[1]) / "probes.jsonl"
 pods = {"api-a": "10.0.0.5", "api-b": "10.0.0.6"}
 report = new_report("kpi", None)
+# Run the actual pod command locally. Map kubectl stop/log/delete to this process.
+os.environ["TMPDIR"] = str(path.parent)
+calls = []
+def kubectl(ns, namespace, verb, *args, **kwargs):
+    global proc
+    calls.append(verb)
+    if verb == "create":
+        command = json.loads(kwargs["data"])["spec"]["containers"][0]["command"]
+        proc = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
+    elif verb == "exec":
+        subprocess.run(args[2:], check=True)
+    elif verb == "logs":
+        output, _ = proc.communicate(timeout=8)
+        assert proc.returncode == 0
+        return output
+    elif verb == "delete":
+        assert proc.poll() == 0
+
+cluster.k = kubectl
 try:
-    with probe_sampler(path, "fixture-node", pods, report):
+    with cluster.probe_sampler(path, "fixture-node", "standin-image", pods, report):
         starts = path.parent / "probe-starts"
         deadline = time.monotonic() + 5
         while not starts.exists() or len(starts.read_text().splitlines()) < 8:
             assert time.monotonic() < deadline, "slow probes delayed the next sample"
             time.sleep(0.02)
-        assert not path.read_text(), "expected the second tick before the first curls completed"
+        assert not (path.parent / "probe-done").exists(), "slow probes delayed the second tick"
         raise RuntimeError("k6 failed")
 except RuntimeError as exc:
     assert str(exc) == "k6 failed"
@@ -145,7 +160,6 @@ assert all(r["clock"] == "node" and r["node_load1"] == 1.75 for r in rows)
 check_probes(report, path, 10.125, 10.125, pods)
 assert report["criteria"]["/livez"] == "pass"
 assert all(r["curl_rc"] == 0 and r["http_code"] == 200 for r in rows)
-time.sleep(1)
-assert len(path.read_text().splitlines()) == 8
+assert calls == ["create", "wait", "exec", "logs", "delete"]
 PY
 echo 'PASS: node probes joined on run failure'

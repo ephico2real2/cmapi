@@ -559,58 +559,80 @@ def test_probe_replicas(tmp_path, size, second_status):
         assert probes["livezFailures"] == [rows[1]]
 
 
-@pytest.mark.parametrize("failure", ["timeout", "missing metrics"])
-def test_probe_continues_after_sample_error(monkeypatch, tmp_path, failure):
+@pytest.mark.parametrize("ticks", [1, 20])
+def test_probe_stream_and_cleanup(tmp_path, monkeypatch, ticks):
     import cluster
-    from checks import check_probes
-    from threading import Event
 
-    later = Event()
-    first = True
-    monkeypatch.setattr(cluster, "PROBES", {"/livez": (9090, 5)})
+    calls = []
 
-    def execute(args, **kwargs):
-        nonlocal first
-        if first:
-            first = False
-            if failure == "timeout":
-                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
-            return subprocess.CompletedProcess(args, 1, "10.125\n1.75\n", "")
-        later.set()
-        return subprocess.CompletedProcess(args, 0, "10.125\n1.75 2.00 0.50 1/99 123\n200 0.2 0", "")
+    def kubectl(ns, namespace, verb, *args, **kwargs):
+        calls.append(verb)
+        if verb == "create":
+            spec = json.loads(kwargs["data"])["spec"]
+            assert spec["hostNetwork"] and spec["nodeName"] == "node"
+            assert spec["activeDeadlineSeconds"] > 12 * 60
+            container, = spec["containers"]
+            assert container["image"] == "standin-image" and container["imagePullPolicy"] == "Never"
+        if verb == "logs":
+            return "\n".join(["10.125 1.75 api /livez 404 0.25 22 0",
+                              "11.125 2.00 api /readyz 000 3.00 0 28"] * ticks + [f"stopped {ticks}"])
 
-    monkeypatch.setattr(cluster.subprocess, "run", execute)
+    monkeypatch.setattr(cluster, "k", kubectl)
     path = tmp_path / "probes.jsonl"
-    pods = {"api-a": "127.0.0.1"}
-    report = new_report("kpi", None)
-    before = datetime.now(timezone.utc)
-    with cluster.probe_sampler(path, "node", pods, report):
-        assert later.wait(5)
-    bad, good, *_ = [json.loads(line) for line in path.read_text().splitlines()]
-    assert before <= datetime.fromisoformat(bad["time"]) <= datetime.now(timezone.utc)
-    assert bad["clock"] == "runner" and bad["error"] and bad["http_code"] == 0
-    assert all(bad[key] is None for key in ("curl_rc", "time_total", "size_download", "node_load1"))
-    assert good["clock"] == "node" and good["node_load1"] == 1.75
-    assert datetime.fromisoformat(good["time"]).timestamp() == 10.125
-    assert (good["http_code"], good["curl_rc"], good["time_total"], good["size_download"]) == (200, 0, 0.2, 0)
-    check_probes(report, path, 0, datetime.now(timezone.utc).timestamp(), pods)
-    assert report["criteria"]["/livez"] == "fail"
-    assert report["probes"]["livezFailures"] == [bad]
-    assert report["probes"]["pods"]["api-a"]["/livez"]["errors"] == 1
+    report = {}
+    with pytest.raises(RuntimeError, match="traffic failed"):
+        with cluster.probe_sampler(path, "node", "standin-image", {"api": "::1"}, report):
+            raise RuntimeError("traffic failed")
+    assert calls == ["create", "wait", "exec", "logs", "delete"]
+    assert report == {}
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert len(rows) == 2 * ticks
+    live, ready = rows[:2]
+    assert live == dict(time="1970-01-01T00:00:10.125000+00:00", clock="node", node_load1=1.75,
+                        pod="api", path="/livez", http_code=404, time_total=0.25, size_download=22, curl_rc=0)
+    assert (ready["curl_rc"], ready["http_code"], ready["time_total"]) == (28, 0, 3)
 
 
-@pytest.mark.parametrize("abort", [False, True])
-def test_probe_cleanup_preserves_run_error(tmp_path, abort):
+@pytest.mark.parametrize("logs", ["", "10.125 1.75 api /livez 200 0.01 0 0", "stopped 1"])
+def test_incomplete_probe_stream(tmp_path, monkeypatch, logs):
     import cluster
 
-    report = new_report("kpi", None)
-    with pytest.raises(ValueError if abort else IsADirectoryError, match="run failed" if abort else "directory"):
-        with cluster.probe_sampler(tmp_path, "node", {}, report):  # Opening a directory as JSONL fails.
-            if abort:
-                raise ValueError("run failed")
-    assert "IsADirectoryError" in report["probes"]["samplerError"]
-    write_report(tmp_path, report)
-    assert "IsADirectoryError" in (tmp_path / "report.md").read_text()
+    calls = []
+
+    def kubectl(ns, namespace, verb, *args, **kwargs):
+        calls.append(verb)
+        return logs if verb == "logs" else ""
+
+    monkeypatch.setattr(cluster, "k", kubectl)
+    report = {}
+    with pytest.raises(ValueError):
+        with cluster.probe_sampler(tmp_path / "probes.jsonl", "node", "image", {"api": "::1"}, report):
+            pass
+    assert report["probes"]["samplerError"]
+    assert calls[-1] == "delete"
+
+
+def test_malformed_sample_preserves_error_row_and_run_error(tmp_path, monkeypatch):
+    import cluster
+
+    calls = []
+
+    def kubectl(ns, namespace, verb, *args, **kwargs):
+        calls.append(verb)
+        if verb == "logs":
+            return "10 1 api /livez 28\n10 1 api /readyz 200 0.1 0 0\nstopped 1"
+
+    monkeypatch.setattr(cluster, "k", kubectl)
+    report = {}
+    path = tmp_path / "probes.jsonl"
+    with pytest.raises(RuntimeError, match="traffic failed"):
+        with cluster.probe_sampler(path, "node", "image", {"api": "::1"}, report):
+            raise RuntimeError("traffic failed")
+    assert "Invalid curl metrics" in report["probes"]["samplerError"]
+    bad, good = map(json.loads, path.read_text().splitlines())
+    assert bad["error"] and bad["clock"] == "node" and bad["curl_rc"] is None
+    assert good["curl_rc"] == 0
+    assert calls[-1] == "delete"
 
 
 def test_p2_abort_records_pod_state(monkeypatch, tmp_path):

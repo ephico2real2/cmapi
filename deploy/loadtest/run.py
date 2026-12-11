@@ -641,8 +641,9 @@ def execute(args, directory, state, report, stack):
             api = cm("get", "pods", "-l", "app.kubernetes.io/component=api",
                      "--field-selector=status.phase=Running", "-o", "json")
             api_pods = {p["metadata"]["name"]: p["status"]["podIP"] for p in json.loads(api)["items"]}
-            node = (state / "node.id").read_text().strip()
-            sampling.enter_context(probe_sampler(directory / "probes.jsonl", node, api_pods, report))
+            standin = json.loads(cm("get", "pod", "standin", "-o", "json"))["spec"]
+            sampling.enter_context(probe_sampler(directory / "probes.jsonl", standin["nodeName"],
+                                                 standin["containers"][0]["image"], api_pods, report))
             start = time.monotonic()
             job = pool.submit(load, "reads.js", raw)
             if args.profile != "budget":
