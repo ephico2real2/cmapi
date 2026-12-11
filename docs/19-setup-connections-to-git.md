@@ -14,7 +14,7 @@ cmapi uses two credentials of one machine user account, `cmapi-git-bot`:
 | An API token | The pull request: open it, read it, merge it, comment, close it. Also the API pod's plan-time reads | Secret `cmapi-git-bot`, Opaque, key `token` | api, worker |
 | The host's keys | Pin the Git host. An unknown host key is refused, and nothing is ever added | ConfigMap `cmapi-git-bot-known-hosts`, key `known_hosts` | worker |
 
-An SSH key cannot call a host's REST API, so the token is always needed. Before the SSH key exists, Git can use the token over HTTPS. CRC does this now.
+An SSH key cannot call a host's REST API, so the token is always needed. Before the SSH key exists, Git can use the token over HTTPS. CRC's manifest selects SSH and host CI (`deploy/manifests/environments/crc/20-config.yaml:29-34`).
 
 Each object is mounted as a folder, so an update reaches the pod with no restart. Two exceptions need a restart: the API client reads the token at start, and the SSH key's checks run at start.
 
@@ -39,11 +39,10 @@ Signed in as `cmapi-git-bot`:
    | Contents | Read and write | Git over HTTPS (before SSH), and the API pod's reads of a folder |
    | Pull requests | Read and write | Open, read, merge and close the PR, and its comments |
    | Metadata | Read-only | Every call (GitHub sets it) |
-
    | Actions | Read-only | Host CI (`instance.git.hostChecks`, on by default): the `pull_request` runs of the workflow `instance.git.ciWorkflow` (`ci.yml`) on the PR head, and their jobs `ci/kubeconform` and `ci/kyverno` |
    | Commit statuses | Read and write | Host CI, or `instance.git.postStatus`: posting `cmapi/check` |
 
-   Do not add Checks. A fine-grained token has no Checks permission, and cmapi does not use the Checks API (BUG-69, #279). The Actions permission covers `GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs`, `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` and `GET /repos/{owner}/{repo}/actions/runs/{run_id}`, which the worker reads only after a job list of more than one page, to see that no re-run started between the pages ([Permissions required for fine-grained personal access tokens](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens), "Repository permissions for Actions", read on 2026-12-01). Leave out Actions and Commit statuses only when both `hostChecks` and `postStatus` are `false`.
+   Do not add Checks. A fine-grained token has no Checks permission, and cmapi does not use the Checks API (BUG-69, #279). The Actions permission covers `GET /repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs`, `GET /repos/{owner}/{repo}/actions/runs/{run_id}/jobs` and `GET /repos/{owner}/{repo}/actions/runs/{run_id}`, which the worker reads only after a job list of more than one page, to see that no re-run started between the pages ([Permissions required for fine-grained personal access tokens](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens), "Repository permissions for Actions", read on 2026-12-01). With `hostChecks: false`, Actions read is unnecessary. Keep Commit statuses write if `postStatus` is on (`cmapi/src/cmapi/core/git/github.py:13-22`). The owner grants the permissions. cmapi performs no permission preflight (#1094, decision 44).
 5. Click **Generate token**, and copy it. GitHub shows it only once.
 
 Load it from the clipboard on stdin, so it is on no command line, in no shell history and on no screen:
@@ -133,7 +132,7 @@ rm -rf ~/cmapi-git-bot-key
    oc logs deploy/cmapi-worker -n cmapi | grep -i fingerprint   # the fingerprint of section 3
    ```
 
-3. Prove it: submit one request, for a `cmapi-` test namespace on CRC. It must reach `synced`, with its PR merged. Its timeline and the worker's `git_op` events show each step.
+3. Prove it: submit one request, for a test namespace that follows the instance’s naming rules. It must reach `synced`, with its PR merged. Its timeline and the worker's `git_op` events show each step.
 
 With SSH, Git no longer reads the API token. The token stays for the PR.
 

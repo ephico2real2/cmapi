@@ -1,10 +1,18 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, written on the evening of 2026-12-10 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
+**Resume here.** The top section is the current state, updated 2026-12-11 from the issue and PR snapshots and owner decisions. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-10 (evening)
+## State on 2026-12-11
+
+- **Main and images.** Resume at `df0f83fc` (#1127). The tracker records the two attested image digests and the publication delay. #1124's kind stack is on main. The run harness (#1128) is still a draft.
+- **Next kind run (#92).** #1125 reopened after kpi5 lost probe and restart evidence (#1129) and kpi6 exhausted the 5 GiB Podman environment (#1130). Neither run settles liveness under load. Resolve the stack’s 5 GiB assumption first (`deploy/loadtest/check.sh:6-10`, #1130). Keep the same images, check node load throughout the measured window and capture pod state even on abort. #1126 remains open for the design-load latency miss. Then run the full profile and three mutants before review (#1128).
+- **Dev Mac.** Pause the other kind node for the run and restart it afterwards (decision 53). Decision 54 gives the coordinator management of the Mac and Podman VM, now 4 CPUs and 8 GiB. The CRC guard stop and shared-service restart restrictions still apply.
+- **Stories: 15 of 17 closed.** #16 still needs the fleet-dependencies dashboard picture, one fired alert on CRC and the #92 load proof against the 21-KPI catalog. #28 needs Argo CD on CRC (the owner's read-only deploy key and answers on the proof namespace and adoption), #92, the v1 freeze, the final walk and owner approval (#16, #28, decisions 32 and 46).
+- **Before migration 0021 reaches a real instance**, measure the write pause on a production-sized copy (#1122). Codex implements and independently reviews each step (decision 52, #1123).
+
+## State on 2026-12-10 (evening, superseded)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, the owner's decisions file and `workbench/cmapi/design-92/ARBITRATION.md`; the coordinator checks it. The table and the lessons are in the build tracker's section "Current: 2026-12-10, evening". The sections below are history; this section wins where they differ.
 

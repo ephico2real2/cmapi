@@ -8,7 +8,7 @@ An instance of cmapi has three kinds of setting:
 |---|---|---|
 | Files of the instance | `config/*.yaml`, mounted at `/etc/cmapi/config` | `cmapi/src/cmapi/core/config.py` (`load_instance`) and `cmapi/src/cmapi/core/context.py` (`build_context`) |
 | Environment variables of the process | `CMAPI_*` | `cmapi/src/cmapi/settings.py` (`Settings`) |
-| Helm values | `deploy/helm/cmapi/values.yaml` | The chart. It writes the files and the variables above |
+| Helm values | `helm/values/<site>.yaml` for the component charts (#28); `deploy/helm/cmapi/values.yaml` for the earlier chart | The charts write the files and variables above. The chart-specific keys below describe the earlier chart |
 
 ## Supported OpenShift versions
 
@@ -1241,7 +1241,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 | `CMAPI_KUBE_TOKEN_FILE`, `CMAPI_KUBE_CA_FILE`, `CMAPI_KUBE_API_URL` | The service account files, and `https://kubernetes.default.svc` | How cmapi reads the import Secrets of the hub. Neither this token nor the token of an import Secret appears in an error, a cluster finding or a log line: each is replaced with `***` before the text is cut (`core/clients/redact.py`, #420) |
 | `CMAPI_COMPONENT` | `api` | `api`, `worker` or `capacity`. The label `component` of the metrics |
 | `CMAPI_LOG_LEVEL` | `INFO` | The log level of the api and the worker. `cmapi-migrate` does not read it: it logs at `INFO`, so its result event is always written (docs/12, section 4) |
-| `CMAPI_BIND_PORT`, `CMAPI_METRICS_PORT` | `8080`, `9090` | The ports of the API and of the metrics |
+| `CMAPI_BIND_PORT`, `CMAPI_METRICS_PORT` | `8080`, `9090` | The API port serves `/readyz`. The metrics listener also serves `/livez` from the event-loop heartbeat (#1127, `cmapi/src/cmapi/core/observability.py:163-185`) |
 | `CMAPI_WORKER_POLL_SECONDS` | `2.0` | How often the worker looks for a due job |
 | `CMAPI_COMPONENT_SAMPLE_SECONDS` | `30` | How often each API and worker process writes its own cgroup figures to `component_samples`, which `GET /api/v1/admin/kpi` reads for every component and its CPU rate (#147, #311). `0` turns the sampling off: the KPIs tab then shows the answering process only, with no rate. At most `30`: a process with no sample in 90 seconds is shown as stopped, so a larger value stops the start |
 | `CMAPI_WORKER_ID` | The host name | The name of the worker in a lease |
@@ -1259,7 +1259,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 
 ## Helm values
 
-`deploy/helm/cmapi/values.yaml` holds each default, with comments. The values of this table are those of the main branch at the time of writing. The pull requests of the front door (#238 and #247) add values to `values.yaml`. This part does not list them.
+`deploy/helm/cmapi/values.yaml` holds each default, with comments. The values of this table are those of the main branch at the time of writing. For the five component charts, use the site and profile values in `helm/README.md:23-30`.
 
 | Value | Type | Default | Meaning |
 |---|---|---|---|
@@ -1306,7 +1306,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 | `access.clusterRoles`, `access.sccs`, `access.environments` | lists of names; a mapping of an environment to its own two lists | `[view, edit, admin]`, `[nonroot-v2, anyuid]`, `{}` | What a team may grant its ServiceAccounts (story #23), rendered as the instance's `access.yaml`; never from `configFiles`. The same values are the only ClusterRoles the apply-mode deliverer may bind and the admission policy `cmapi-deliverer-managed-only` admits: these ClusterRoles, `system:openshift:scc:<name>` for each SCC, every environment's included (#898). The render fails on `cluster-admin` and on a `system:openshift:scc:` name in a `clusterRoles` list; `values.schema.json` checks the names |
 | `configFiles.<name>` | text | `{}` | The full text of `approval-rules.yaml`, `authz-roles.yaml`, `tiers.yaml`, `expiration.yaml` or `metadata-keys.yaml`, to use in place of the file of the chart. Another name is refused |
 
-A site sets its own values in `deploy/environments/<site>.yaml`, and passes the file with `-f`. The chart refuses an image with no digest, so deploy from `deploy/images.lock.yaml`.
+A site sets its own values in `deploy/environments/<site>.yaml`, and passes the file with `-f`. The chart refuses an image with no digest, so supply the generated `deploy/images.lock.yaml` (`deploy/release-crc.sh:77-98`).
 
 ---
 
