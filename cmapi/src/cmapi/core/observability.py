@@ -16,11 +16,12 @@ from contextvars import ContextVar
 from datetime import datetime
 from threading import Thread
 from typing import Any, Iterator
-from wsgiref.simple_server import WSGIServer
+from wsgiref.simple_server import WSGIServer, make_server
 
 import structlog
 from fastapi import FastAPI, Request
-from prometheus_client import Counter, Gauge, Histogram, start_http_server
+from prometheus_client import Counter, Gauge, Histogram, make_wsgi_app, start_http_server
+from prometheus_client.exposition import ThreadingWSGIServer, _SilentHandler
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.requests import ClientDisconnect
@@ -167,8 +168,8 @@ def api_metrics(port: int, instance: str, component: str) -> Iterator[None]:
         return
 
     loop = asyncio.get_running_loop()
-    server, thread = start_metrics(port, instance, component)
-    metrics = server.get_app()
+    BUILD_INFO.labels(instance, __version__, component).set(1)
+    metrics = make_wsgi_app()
     last_tick = time.monotonic()
 
     def tick() -> None:
@@ -183,15 +184,19 @@ def api_metrics(port: int, instance: str, component: str) -> Iterator[None]:
         start_response(status, [("Content-Length", "0")])
         return [b""]
 
-    timer = loop.call_later(1, tick)
-    try:
-        server.set_app(probe_or_metrics)
-        yield
-    finally:
-        timer.cancel()
-        server.shutdown()
-        server.server_close()
-        thread.join()
+    with make_server("0.0.0.0", port, probe_or_metrics, server_class=ThreadingWSGIServer,
+                     handler_class=_SilentHandler) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            timer = loop.call_later(1, tick)
+            try:
+                yield
+            finally:
+                timer.cancel()
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
 
 
 class MetricsAndRequestIdMiddleware:
