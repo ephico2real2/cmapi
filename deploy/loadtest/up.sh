@@ -8,6 +8,7 @@ source "$(dirname "$0")/state.sh"
 sum=$(shasum -a 256 "$CNPG_MANIFEST")
 [[ ${sum%% *} == 37237f145d8138256ea25ae830f87759255665ff08f8d552fdd8224a5ec032fb ]] || die "CNPG checksum mismatch"
 python3 -c 'import jwt, yaml, cryptography'
+"$HERE/check.sh" --preflight
 lock
 clusters=$(kind get clusters)
 [[ $'\n'"$clusters"$'\n' != *$'\ncmapi-load\n'* ]] || die "cmapi-load already exists"
@@ -21,7 +22,7 @@ cleanup() {
     wait "$helm_pid" || true
   fi
   for host in issuer gitea standin; do rm -f "$work/$host.key" "$work/$host.cert" "$work/$host.csr"; done
-  for user in viewer-{0..19} requester approver operator admin; do rm -f "$work/users/$user"; done
+  for user in viewer-{0..19} requester-{0..19} requester approver operator admin; do rm -f "$work/users/$user"; done
   rm -f "$work"/{ca.crt,ca.key,jwks.json,token,token.git,git-token,image.tar,api-ca,rules.yaml}
   [[ ! -d $work/users ]] || rmdir "$work/users"
   rmdir "$work" "$STATE.lock"
@@ -31,8 +32,10 @@ trap cleanup EXIT
 # kind's only write before a context can exist gets a new, private kubeconfig.
 run_label=$(openssl rand -hex 12)
 publish_receipt "$STATE/creation.nonce" "$run_label"
-kind create cluster --config=- --name cmapi-load --kubeconfig "$LOADTEST_KUBECONFIG" --wait 120s \
-  --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0 <<YAML
+create_status=0
+create_start=$(date +%s)
+kind create cluster --retain --config=- --name cmapi-load --kubeconfig "$LOADTEST_KUBECONFIG" --wait 120s \
+  --image kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0 <<YAML || create_status=$?
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:
@@ -43,6 +46,13 @@ nodes:
         readOnly: true
     labels: {cmapi.net/load-run: "$run_label"}
 YAML
+if (( create_status != 0 )); then
+  # Release up's lock before down takes it and verifies the creation receipt.
+  trap 'cleanup; "$HERE/down.sh"' EXIT
+  python3 "$HERE/kind-failure.py" "$STATE/kind-failure" "$node" "$run_label" "$create_start" ||
+    echo "Could not finish kind failure capture" >&2
+  exit "$create_status"
+fi
 kc_sum=$(shasum -a 256 <"$LOADTEST_KUBECONFIG")
 publish_receipt "$STATE/kubeconfig.sha256" "${kc_sum%% *}"
 guard
@@ -109,7 +119,7 @@ python3 "$HERE/issuer.py" mint "$work"
 k -n cmapi create secret generic load-users --from-file="$work/users"
 k -n cmapi create configmap loadtest-code --from-file="$work/jwks.json" --from-file="$work/ca.crt" \
   --from-file="$HERE/standin.py" --from-file="$HERE/plan.py" --from-file="$HERE/issuer.py" \
-  --from-file="$HERE/driver.py" --from-file="$HERE/seed.py"
+  --from-file="$HERE/driver.py" --from-file="$HERE/seed.py" --from-file="$HERE/phase_fixture.py"
 sed "s|CMAPI_TAG|$cmapi_tag|" "$HERE/services.yaml" | k create -f -
 k -n cmapi wait --for=condition=Ready pod/gitea pod/load-driver --timeout=300s
 gitea=(k -n cmapi exec gitea -- su -s /bin/sh -c 'exec gitea --config /data/gitea/conf/app.ini admin user "$@"' -- git gitea-cli)

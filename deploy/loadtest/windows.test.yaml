@@ -1,0 +1,33 @@
+# One sample per hour and one request per hour. Compare long-window math
+# separately from the short kind run, including a measured zero and recovery.
+fuzzy_compare: true
+rule_files: []
+evaluation_interval: 1h
+tests:
+  - interval: 1h
+    input_series:
+      - {series: 'cmapi_http_requests_total{status="200"}', values: '0x720 1+1x719'}
+      - {series: 'cmapi_http_requests_total{status="503"}', values: '0+1x720 720x719'}
+      - {series: 'cmapi_process_memory_bytes{component="api"}', values: '50x143 90x23 50x167'}
+      - {series: 'cmapi_process_memory_limit_bytes{component="api"}', values: '100x335'}
+      - {series: 'cmapi_process_cpu_usage_seconds_total{component="api"}', values: '0+1800x144 262440+3240x23 338760+1800x167'}
+      - {series: 'cmapi_process_cpu_limit_cores{component="api"}', values: '1x336'}
+    promql_expr_test:
+      - expr: &availability '1 - sum(increase(cmapi_http_requests_total{status=~"5.."}[30d])) / sum(increase(cmapi_http_requests_total{status!~"4.."}[30d]))'
+        eval_time: 720h
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: *availability
+        eval_time: 1440h
+        exp_samples: [{labels: '{}', value: 1}]
+      - expr: &memory 'quantile_over_time(.95, (cmapi_process_memory_bytes / cmapi_process_memory_limit_bytes)[7d:1h])'
+        eval_time: 167h
+        exp_samples: [{labels: '{component="api"}', value: 0.9}]
+      - expr: *memory
+        eval_time: 335h
+        exp_samples: [{labels: '{component="api"}', value: 0.5}]
+      - expr: &cpu 'quantile_over_time(.95, (rate(cmapi_process_cpu_usage_seconds_total[2h]) / cmapi_process_cpu_limit_cores)[7d:1h])'
+        eval_time: 168h
+        exp_samples: [{labels: '{component="api"}', value: 0.9}]
+      - expr: *cpu
+        eval_time: 336h
+        exp_samples: [{labels: '{component="api"}', value: 0.5}]

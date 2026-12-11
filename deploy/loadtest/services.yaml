@@ -5,9 +5,12 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: standin
+      resources:
+        requests: {cpu: 75m, memory: 64Mi}
+        limits: {memory: 128Mi}
       image: CMAPI_TAG
       imagePullPolicy: Never
-      command: [python3, /code/standin.py, --cert, /tls/cert, --key, /tls/key, --token-file, /tls/token]
+      command: [python3, /code/standin.py, --run-plan, --cert, /tls/cert, --key, /tls/key, --token-file, /tls/token]
       volumeMounts: [{name: code, mountPath: /code}, {name: tls, mountPath: /tls}]
   volumes:
     - {name: code, configMap: {name: loadtest-code}}
@@ -25,6 +28,9 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: issuer
+      resources:
+        requests: {cpu: 25m, memory: 32Mi}
+        limits: {memory: 64Mi}
       image: CMAPI_TAG
       imagePullPolicy: Never
       command: [python3, /code/issuer.py, serve, /code/jwks.json, /tls/cert, /tls/key]
@@ -45,6 +51,9 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: gitea
+      resources:
+        requests: {cpu: 100m, memory: 128Mi}
+        limits: {memory: 256Mi}
       image: docker.io/gitea/gitea:28.4.0@sha256:aa90e8f00b755b0d665214ab9c14447ea44d3190dbe6b6d0cb46cd9c4f55d309
       env:
         - {name: GITEA__server__PROTOCOL, value: https}
@@ -76,6 +85,9 @@ spec:
   automountServiceAccountToken: false
   containers:
     - name: driver
+      resources:
+        requests: {cpu: 50m, memory: 64Mi}
+        limits: {memory: 128Mi}
       image: CMAPI_TAG
       imagePullPolicy: Never
       command: [sleep, infinity]

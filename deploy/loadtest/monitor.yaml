@@ -25,6 +25,9 @@ spec:
   serviceAccountName: load-prom
   containers:
     - name: prometheus
+      resources:
+        requests: {cpu: 100m, memory: 96Mi}
+        limits: {memory: 256Mi}
       image: docker.io/prom/prometheus:v3.16.0@sha256:e04987641b57704f408e31f6373ba4138ecf27cb4a165d24aabb6c38fddd0f06
       args: [--config.file=/etc/loadtest/prometheus.yaml, --storage.tsdb.path=/prometheus]
       volumeMounts: [{name: config, mountPath: /etc/loadtest, readOnly: true}]
