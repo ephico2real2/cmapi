@@ -34,6 +34,9 @@ data:
       git:
         repository: {{ .Values.git.repository | quote }}
         webUrl: {{ .Values.git.webUrl | quote }}
+      {{- if hasKey .Values.git "hostChecks" }}
+        hostChecks: {{ .Values.git.hostChecks }}
+      {{- end }}
       directory: {{ toJson $inst.directory }}
       docs: {{ toJson $inst.docs }}
       problems: {{ toJson ($inst.problems | default dict) }}

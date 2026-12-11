@@ -13,6 +13,7 @@ cmapi_portal:
   repository: image-registry.openshift-image-registry.svc:5000/cmapi/cmapi-portal
   tag: ""
   digest: ""
+loadTestLocalImages: false
 imagePullPolicy: IfNotPresent
 
 # -------------------------------------------------------------------------- the instance
@@ -235,6 +236,7 @@ database:
   cnpg:
     enabled: true
     name: cmapi-db
+    verifyFull: false              # mount CNPG's public CA for libpq and verify the database hostname
     instances: 1
     storage: 2Gi
     storageClass: ""

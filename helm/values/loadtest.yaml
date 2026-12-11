@@ -1,0 +1,46 @@
+# deploy/loadtest/up.sh installs deploy/helm/cmapi with this overlay.
+loadTestLocalImages: true
+cmapi: {repository: localhost/cmapi-load/cmapi}
+cmapi_portal: {repository: localhost/cmapi-load/cmapi-portal}
+imagePullPolicy: Never
+exposure: Ingress
+ingress: {host: cmapi.loadtest.invalid}
+portal: {mockup: {enabled: false}}
+networkPolicy:
+  # Podman-kind DNS (deploy/kind-test.sh:88-104): #92 leaves policy proof to kind-test.sh’s ingress cases.
+  enabled: false
+  ingressNamespace: cmapi
+  monitoringNamespace: openshift-user-workload-monitoring
+securityContext: {runAsUser: 1001}
+instance:
+  publicUrl: https://cmapi.loadtest.invalid
+  identity: {directory: none}
+auth:
+  issuer: https://issuer.cmapi.svc:8443/realms/loadtest
+  jwksUrl: https://issuer.cmapi.svc:8443/jwks.json
+  adminUrl: https://issuer.cmapi.svc:8443
+  audience: cmapi-nonprod
+git:
+  provider: gitea
+  repository: cmapi-bot/config
+  apiUrl: https://gitea.cmapi.svc:3000/api/v1
+  webUrl: https://gitea.cmapi.svc:3000
+  hostChecks: false
+imports: {createNamespace: false}
+clusters:
+  CRC: null
+  KIND:
+    environment: dev
+    gitopsPath: clusters/KIND
+    labels: {region: us-central}
+    writes: true
+    simulatedCapacity: {cpu: 64, memory: 256Gi}
+  SEED: {environment: dev, gitopsPath: clusters/SEED, writes: false}
+delivery:
+  mode: apply
+  syncTimeout: 2m
+  hubDeliverer: {enabled: true, acknowledgeDirectWrites: true}
+api: {replicas: 1}
+worker: {replicas: 1}
+database:
+  cnpg: {verifyFull: true}

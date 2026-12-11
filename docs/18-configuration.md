@@ -70,7 +70,7 @@ One environment name has a meaning in code: `prod`. A namespace in `prod` never 
 
 ## `instance.yaml`
 
-The file has one key, `instance`. The chart writes it from the values `instance.*`, `auth.*`, `git.repository` and `git.webUrl` (`deploy/helm/cmapi/templates/config.yaml`). The chart has no value for `instance.git.url`, `username`, `commitEmail`, `hostChecks`, `ciWorkflow` or `postStatus`: set them in the ConfigMap of the plain manifests (`deploy/manifests/environments/crc/20-config.yaml` sets `url`, `username` and `hostChecks`). Examples: `examples/instances/*/instance.yaml`.
+The file has one key, `instance`. The chart writes it from the values `instance.*`, `auth.*`, `git.repository`, `git.webUrl` and the optional `git.hostChecks` (`deploy/helm/cmapi/templates/config.yaml`). The chart has no value for `instance.git.url`, `username`, `commitEmail`, `ciWorkflow` or `postStatus`: set them in the ConfigMap of the plain manifests (`deploy/manifests/environments/crc/20-config.yaml` sets `url`, `username` and `hostChecks`). Examples: `examples/instances/*/instance.yaml`.
 
 How to make the bot account, its token and its SSH key, and how to switch `instance.git.url` to SSH: [`docs/19`](19-setup-connections-to-git.md).
 
@@ -1265,6 +1265,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 |---|---|---|---|
 | `cmapi.repository`, `cmapi.tag`, `cmapi.digest` | text | The OpenShift registry, `""`, `""` | The image of the API and the worker. The chart refuses to render without a digest |
 | `cmapi_portal.repository`, `.tag`, `.digest` | text | | The same for the portal |
+| `loadTestLocalImages` | boolean | `false` | The kind load-test overlay uses the verified digest as a local tag. Requires the load-test repositories and `imagePullPolicy: Never`. |
 | `instance.*` | | | The keys of `instance.yaml` above. `instance.reservedPatterns` is `instance.namespaces.reservedPatterns` in the file |
 | `instance.policy` | mapping | `{}` | `engine`, `mode` and `environments` (see "The policy engine") |
 | `instance.clusterTLS` | mapping | `{}` | `environments.<env>.insecureSkipTLSVerify` (see "Cluster trust") |
@@ -1289,12 +1290,13 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 | `capacity.mode`, `.snapshotInterval`, `.overcommit`, `.targets`, `.countTaints`, `.usage` | | `embedded`, `30m`, the `rnd` and `dev` entries of `values.yaml`, `[]`, `{source: none}` | `capacity.yaml`. No built code reads `mode`. The chart writes `countTaints` only when it is not empty |
 | `notifier.smtp` | mapping | `{}` | `integrations.yaml` `notifier.smtp`. Empty: the email channel is off |
 | `database.cnpg.enabled`, `.name`, `.instances`, `.storage`, `.storageClass`, `.imageName`, `.resources`, `.parameters` | | CloudNativePG with 1 instance and 2Gi | The PostgreSQL cluster. See `docs/12` |
+| `database.cnpg.verifyFull` | boolean | `false` | With chart-managed CNPG, verify the database certificate and hostname in the generated URI. The API, worker and both migrations receive `PGSSLMODE=verify-full` and `PGSSLROOTCERT=/etc/cmapi/ca/database-ca.crt`. Only the public `ca.crt` from `<database.cnpg.name>-ca` is projected. Explicit URI options take precedence. |
 | `database.existingSecret` | text | `""` | With CNPG off: a Secret with the key `uri`. Needed then |
 | `api.*`, `worker.*`, `portal.*`, `migrate.*` | | | `replicas`, `resources` and `logLevel` of each workload, and the `migrate` init container |
 | `api.validator.concurrency`, `.queue`, `.waitSeconds` | integers, number | `1`, `4`, `15` | `CMAPI_VALIDATOR_CONCURRENCY`, `_QUEUE` and `_WAIT_SECONDS` of the API (#708). Raise `concurrency` only with `api.resources.limits` (see "The validator's slots") |
 | `exposure` | `Route` or `Ingress` | `Route` | `Route` for OpenShift, `Ingress` for plain Kubernetes. `Ingress` needs `ingress.<site>.host` |
 | `route.*`, `ingress.*` | | Empty hosts | The hosts and the TLS of each site: `api`, `portal`, `mockup` |
-| `trustedCA.certificates` | text | `""` | A PEM bundle for Keycloak, Git and the database: ConfigMap `<release>-trust`, named by `CMAPI_CA_BUNDLE`, `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE` and `PGSSLROOTCERT`. Not a cluster's trust (#434) |
+| `trustedCA.certificates` | text | `""` | A PEM bundle for outbound HTTPS, mounted from ConfigMap `<release>-trust` and named by `CMAPI_CA_BUNDLE`, `SSL_CERT_FILE` and `REQUESTS_CA_BUNDLE`. Migrations also use it for `PGSSLROOTCERT` when `database.cnpg.verifyFull` is off. Cluster trust is configured separately (#434). |
 | `trustedCA.injected.enabled` | boolean | `false` | An empty ConfigMap `<release>-trusted-ca` that OpenShift fills, mounted optional and named first in `CMAPI_TRUSTED_CA_FILE` (see "Cluster trust"). With `certificates` empty, the pods also trust it for Keycloak, Git and the database, as `injected.enabled` did before #434, when it labelled `<release>-trust` itself |
 | `trustedCA.existingConfigMap.enabled`, `.name`, `.key` | | `false`, `""`, `ca-bundle.crt` | A ConfigMap that you make, mounted and named second in `CMAPI_TRUSTED_CA_FILE`. Never templated from values. `enabled` with no `name` fails the render |
 | `monitoring.serviceMonitor`, `.prometheusRule`, `.perses` | | `enabled: false` | The scrape, the alerts and the dashboards |

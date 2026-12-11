@@ -16,12 +16,20 @@ app.kubernetes.io/name: {{ include "cmapi.name" . }}-{{ .component }}
 app.kubernetes.io/component: {{ .component }}
 {{- end -}}
 
-{{/* An image reference, always by digest (deploy/images.lock.yaml). A tag can move under a release; the tag in the lock file is a record. */}}
+{{/* An image reference, by digest except for verified tags loaded into the load-test node (deploy/images.lock.yaml). A tag can move under a release; the tag in the lock file is a record. */}}
 {{- define "cmapi.image" -}}
 {{- $img := index .Values .key -}}
 {{- $digest := required (printf "%s.digest is required: deploy by digest from deploy/images.lock.yaml" .key) $img.digest -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}{{- fail (printf "%s.digest is not a sha256 digest: %s" .key $digest) -}}{{- end -}}
+{{- if .Values.loadTestLocalImages -}}
+{{- $repo := printf "localhost/cmapi-load/%s" (replace "_" "-" .key) -}}
+{{- if or (ne .Values.imagePullPolicy "Never") (ne $repo $img.repository) -}}
+{{- fail "loadTestLocalImages requires the local load-test repository and imagePullPolicy Never" -}}
+{{- end -}}
+{{ $repo }}:{{ trimPrefix "sha256:" $digest }}
+{{- else -}}
 {{ $img.repository }}@{{ $digest }}
+{{- end }}
 {{- end -}}
 
 {{/* The database URL source: CNPG's generated app Secret, or the site's own. */}}
@@ -35,6 +43,11 @@ seccompProfile: {{ toYaml .Values.securityContext.seccompProfile | nindent 2 }}
 {{- if .Values.securityContext.runAsUser }}
 runAsUser: {{ .Values.securityContext.runAsUser }}
 {{- end }}
+{{- end -}}
+
+{{- define "cmapi.databaseTLS" -}}
+- {name: PGSSLMODE, value: verify-full}
+- {name: PGSSLROOTCERT, value: /etc/cmapi/ca/database-ca.crt}
 {{- end -}}
 
 {{/* Environment shared by the api, the worker and the jobs. */}}
@@ -86,6 +99,9 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 - name: CMAPI_TRUSTED_CA_FILE
   value: {{ . | quote }}
 {{- end }}
+{{- if .Values.database.cnpg.verifyFull }}
+{{- include "cmapi.databaseTLS" . | nindent 0 }}
+{{- end }}
 {{- end -}}
 
 {{/* The bundles of CMAPI_TRUSTED_CA_FILE, colon-joined: the injected one, then the operator's. Empty when neither is on. */}}
@@ -104,7 +120,7 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 - name: config
   mountPath: /etc/cmapi/config
   readOnly: true
-{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled }}
+{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled .Values.database.cnpg.verifyFull }}
 - name: trust
   mountPath: /etc/cmapi/ca
   readOnly: true
@@ -125,14 +141,21 @@ runAsUser: {{ .Values.securityContext.runAsUser }}
 - name: config
   configMap:
     name: {{ include "cmapi.name" . }}-config
-{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled }}
+{{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled .Values.database.cnpg.verifyFull }}
 - name: trust
   projected:
     sources:
+      {{- if .Values.database.cnpg.verifyFull }}
+      - secret:
+          name: {{ .Values.database.cnpg.name }}-ca
+          items: [{key: ca.crt, path: database-ca.crt}]
+      {{- end }}
+      {{- if or .Values.trustedCA.certificates .Values.trustedCA.injected.enabled }}
       - configMap:
           # trustedCA.certificates; else the injected bundle, which Keycloak, Git and the database trusted before #434.
           name: {{ include "cmapi.name" . }}-{{ ternary "trust" "trusted-ca" (not (empty .Values.trustedCA.certificates)) }}
           items: [{key: ca-bundle.crt, path: ca-bundle.crt}]
+      {{- end }}
 {{- end }}
 {{- if .Values.trustedCA.injected.enabled }}
 - name: trusted-ca-injected
