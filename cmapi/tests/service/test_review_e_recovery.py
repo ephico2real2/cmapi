@@ -7,6 +7,7 @@ import signal
 import threading
 import time
 from datetime import timedelta
+from unittest.mock import MagicMock, patch
 
 import pytest
 from sqlalchemy import text
@@ -14,7 +15,7 @@ from sqlalchemy import text
 from cmapi.core.clients.kube import ClusterUnreachable
 from cmapi.core.db.repo import JobRepo, utcnow
 from cmapi.core.git.base import GitUnavailable
-from cmapi.worker import Worker
+from cmapi.worker import BACKOFF, RECURRING, Worker
 from test_flow import AMY, NS, OLA, OPAL, auth, run_jobs
 from test_review_d_delivery import run_until, status, run_until_merged
 
@@ -349,3 +350,28 @@ def test_record_failure_locks_the_request_before_the_error_event(world, monkeypa
     monkeypatch.setattr(RequestRepo, "event", check_lock)
     Worker(ctx, "w1")._record_failure(job.job_id, job.kind, rid, attempt, job.lease_generation, "handler failed")
     assert observed == [rid]
+
+
+def test_worker_seeds_schedule_when_only_a_manual_job_exists():
+    ctx = MagicMock()
+    worker = Worker(ctx, "worker")
+    with patch("cmapi.worker.JobRepo") as repo:
+        jobs = repo.return_value
+        jobs.pending.return_value.payload = {"kind": "run:CRC", "clusterId": "CRC"}
+        with patch.dict(RECURRING, {"capacity_snapshot": 1800}, clear=True):
+            worker.ensure_recurring()
+
+    jobs.enqueue.assert_called_once_with("capacity_snapshot", delay=0, payload={"every": 1800})
+
+
+def test_one_off_sweep_retries_same_job():
+    ctx = MagicMock()
+    job = ctx.db.session.return_value.__enter__.return_value.get.return_value
+    job.payload = {"kind": "run:CRC", "clusterId": "CRC"}
+
+    with patch("cmapi.worker.JobRepo", autospec=True) as repo:
+        Worker(ctx, "worker")._record_failure(17, "usage_sweep", None, 1, 1, "read failed")
+
+    repo.return_value.retry.assert_called_once_with(job, "read failed", BACKOFF[0])
+    repo.return_value.done.assert_not_called()
+    repo.return_value.enqueue.assert_not_called()

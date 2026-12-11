@@ -724,11 +724,11 @@
  "docs/14-authorization.md|cmapi/src/cmapi/plugins/directory/__init__.py|36-36": [
   "        return {\"items\": [p.public(c.cfg.roles.is_operator(who)) for p in c.directory.search(q)]}"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|118-119": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|127-128": [
   "        env = st.policy.environment if st.policy else None",
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|135-136": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/expiration/router.py|144-145": [
   "            if not on and expires is None:",
   "                continue                    # expiration is off here: nothing to show but a kept date"
  ],
@@ -1369,7 +1369,7 @@
  "docs/16-data-model.md|cmapi/src/cmapi/jobs/expire_check.py|264-264": [
   "    q = select(ExpirationNoticeRow.namespace, ExpirationNoticeRow.expires_at, ExpirationNoticeRow.threshold_days) \\"
  ],
- "docs/16-data-model.md|cmapi/src/cmapi/plugins/expiration/router.py|94-94": [
+ "docs/16-data-model.md|cmapi/src/cmapi/plugins/expiration/router.py|103-103": [
   "        q = (select(ExpirationNoticeRow.cluster_id, ExpirationNoticeRow.namespace, ExpirationNoticeRow.expires_at,"
  ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/capacity/retention.py|29-29": [
@@ -1989,12 +1989,12 @@
   "USAGE_FIX = (\"Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until \"",
   "             \"then its usage is unavailable.\")"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|941-947": [
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/registry.py|935-941": [
   "    def probe(self, cluster_id: str) -> dict[str, Any]:",
   "        \"\"\"Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock.\"\"\"",
   "        with self._refresh_lock:",
   "            st = self.get(cluster_id)",
-  "            if items := self._imports.get(cluster_id):",
+  "            if self._imports and (items := self._imports.get(cluster_id)):",
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
