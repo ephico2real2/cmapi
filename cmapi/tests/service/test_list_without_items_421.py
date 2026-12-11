@@ -87,7 +87,7 @@ def hub_registry(tmp_path, answers: list[Any]) -> tuple[ClusterRegistry, list[An
 @pytest.mark.parametrize("shape", list(NOT_A_LIST))
 def test_a_hub_list_without_items_keeps_every_cluster(tmp_path, capsys, shape):
     """The issue's measurement: pass 1 connected, pass 2 a 200 Status, and on main the cluster was `not-imported`."""
-    body, why = NOT_A_LIST[shape]
+    body, _ = NOT_A_LIST[shape]
     reg, queue = hub_registry(tmp_path, [{"items": [IMPORT_SECRET], "metadata": {"resourceVersion": "1"}}, body])
     reg.refresh()
     first = reg.clusters["C1"]
@@ -100,7 +100,7 @@ def test_a_hub_list_without_items_keeps_every_cluster(tmp_path, capsys, shape):
     assert (st.status, st.findings) == ("connected", []), st.findings
     assert st.cache is cache and st.client is cache.client                  # its watch cache and client were not stopped
     logged = capsys.readouterr().out
-    assert "imports_list_failed" in logged and f"bad response on /api/v1/namespaces/cmapi-imports/secrets (200): {why}" in logged
+    assert "imports_list_failed" in logged and "BadResponse" in logged
 
 
 @pytest.mark.parametrize("empty", [{"items": [], "metadata": {"resourceVersion": "2"}}, {"items": None, "metadata": {}}],

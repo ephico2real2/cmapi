@@ -644,12 +644,16 @@ class WatchCache:
             return [(self._key(o, kind), self._value(kind, o)) for o in out["items"]], self._resource_version(kind, out)
         values: list[tuple[str, Any]] = []
         token: str | None = None
+        seen: set[str] = set()
         while True:
             out = self.client.list(kind, limit=self.chunk, continue_=token)
             values.extend((self._key(o, kind), self._value(kind, o)) for o in out["items"])
             token = self._continue(kind, out)
             if token is None:
                 return values, self._resource_version(kind, out)
+            if token in seen:
+                raise BadResponse(kind, 200, "list repeated a continue token")
+            seen.add(token)
             del out                         # the page's raw objects go before the next page arrives
 
     @staticmethod

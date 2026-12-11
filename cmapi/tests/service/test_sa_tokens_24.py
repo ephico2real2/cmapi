@@ -19,16 +19,20 @@ from datetime import datetime, timedelta, timezone
 from io import StringIO
 from pathlib import Path
 from typing import Any, Iterator
+from unittest.mock import MagicMock, Mock, call, patch
 
 import httpx
 import pytest
 import structlog
 import yaml
+from fastapi import Response
 from sqlalchemy import select
 
 from cmapi.core.clients.kube import IssuedToken, KubeClient, KubeError, ServiceAccountMissing
 from cmapi.core.cluster_tokens import CLOCK_SKEW, ISSUER_IDENTITY, READER_IDENTITY, TOKEN_ACCOUNTS_ANNOTATION
 from cmapi.core.db.models import AuditEventRow, ChangeRequestRow
+from cmapi.core.errors import Problem
+from cmapi.plugins.sa_tokens import router as sa
 from conftest import build_world
 
 NS, SA, CLUSTER = "payments-dev", "ci-deployer", "CRC"
@@ -615,3 +619,42 @@ def test_the_hub_source_lists_issuer_imports_by_their_labels(tmp_path):
     assert [s["name"] for s in source.issuer_imports(CLUSTER)] == ["cmapi-issuer-crc"]
     assert asked == ["cmapi.net/secret-type=token-issuer,cmapi.net/cluster-id=CRC"]
     source.client.close()
+
+
+@pytest.mark.parametrize("bad_expiry,reason,detail,fields", [
+    (None, "different token audiences", "different token audiences", {}),
+    ("0001-01-01T00:00:00+01:00", "granted expiry outside the request", "3600 seconds asked for", {"requested_seconds": 3600}),
+])
+def test_explicit_token_audience_must_match(bad_expiry, reason, detail, fields):
+    ctx = MagicMock()
+    ctx.registry.cache.return_value.namespace.return_value = {
+        "metadata": {
+            "labels": {"cmapi.net/managed": "true"},
+            "annotations": {sa.TOKEN_ACCOUNTS_ANNOTATION: "ci"},
+        }
+    }
+    ctx.pipeline._read_folder.return_value = (
+        {"serviceaccounts.yaml": "kind: ServiceAccount\nmetadata: {name: ci, namespace: demo}"},
+        "sha",
+    )
+    expires = bad_expiry or (datetime.now(timezone.utc) + timedelta(minutes=10)).isoformat()
+    grant = IssuedToken("placeholder", expires, ["vault", "other"])
+
+    with (
+        patch.object(sa, "_issuer_token", return_value="test"),
+        patch.object(sa, "_request_token", return_value=grant),
+        patch.object(sa, "_credential_id") as credential_id,
+        patch.object(sa, "log") as log,
+        pytest.raises(Problem) as refused,
+    ):
+        sa.issue_token(
+            "CRC", "demo", "ci", sa.TokenRequestBody(audiences=["vault"]),
+            Response(), Mock(), ctx,
+        )
+
+    assert (refused.value.status, refused.value.code) == (503, "token-issuer-unavailable")
+    assert refused.value.extra == {"retryAfter": 30}
+    assert detail in refused.value.detail
+    assert log.mock_calls == [call.warning("sa_token_refused", target="CRC/demo/ci", reason=reason, **fields)]
+    credential_id.assert_not_called()
+    ctx.db.session.assert_not_called()
