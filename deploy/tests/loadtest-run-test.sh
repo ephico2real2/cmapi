@@ -69,6 +69,14 @@ cat >"$work/bin/date" <<'STUB'
 [[ $1 == +%s.%N ]] || exit 1
 echo 10.125000000
 STUB
+cat >"$work/bin/cat" <<'STUB'
+#!/usr/bin/env bash
+if [[ "$*" == /proc/loadavg ]]; then
+  echo "1.75 1.50 0.75 1/99 123"
+else
+  exec /bin/cat "$@"
+fi
+STUB
 cat >"$work/bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -eu
@@ -82,7 +90,7 @@ echo "${!#}" >>"$FIXTURE/probe-starts"
 sleep 1.5
 echo '200 1.500 0'
 STUB
-chmod +x "$work/bin/date" "$work/bin/curl"
+chmod +x "$work/bin/cat" "$work/bin/date" "$work/bin/curl"
 PYTHONPATH="$here" python3 - "$work" <<'PY'
 import json, sys, time
 from pathlib import Path
@@ -91,8 +99,9 @@ from cluster import probe_sampler
 
 path = Path(sys.argv[1]) / "probes.jsonl"
 pods = {"api-a": "10.0.0.5", "api-b": "10.0.0.6"}
+report = new_report("kpi", None)
 try:
-    with probe_sampler(path, "fixture-node", pods):
+    with probe_sampler(path, "fixture-node", pods, report):
         starts = path.parent / "probe-starts"
         deadline = time.monotonic() + 5
         while not starts.exists() or len(starts.read_text().splitlines()) < 8:
@@ -105,7 +114,7 @@ except RuntimeError as exc:
 rows = [json.loads(line) for line in path.read_text().splitlines()]
 for pod in pods:
     assert sorted(r["path"] for r in rows if r["pod"] == pod) == ["/livez"] * 2 + ["/readyz"] * 2
-report = new_report("kpi", None)
+assert all(r["clock"] == "node" and r["node_load1"] == 1.75 for r in rows)
 check_probes(report, path, 10.125, 10.125, pods)
 assert report["criteria"]["/livez"] == "pass"
 assert all(r["curl_rc"] == 0 and r["http_code"] == 200 for r in rows)

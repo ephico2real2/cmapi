@@ -100,7 +100,7 @@ def measured_route(tags):
 
 
 def check_probes(report, path, first, last, pods):
-    stats_by_pod = {pod: {p: dict(samples=0, maxSeconds=None, atOrOver=0, timeouts=0, non200=0) for p in PROBES}
+    stats_by_pod = {pod: {p: dict(samples=0, maxSeconds=None, atOrOver=0, timeouts=0, non200=0, errors=0) for p in PROBES}
                     for pod in pods}
     failures = []
     with path.open() as source:
@@ -110,16 +110,23 @@ def check_probes(report, path, first, last, pods):
                 continue
             route = row["path"]
             seconds = row["time_total"]
-            late = seconds >= PROBES[route][1]
             stats = stats_by_pod[row["pod"]][route]
             stats["samples"] += 1
+            if "error" in row:
+                stats["errors"] += 1
+                if route == "/livez":
+                    failures.append(row)
+                continue
+            late = seconds >= PROBES[route][1]
             stats["maxSeconds"] = max(stats["maxSeconds"] or 0, seconds)
             stats["atOrOver"] += late
             stats["timeouts"] += row["curl_rc"] == 28
             stats["non200"] += row["http_code"] != 200
             if route == "/livez" and (late or row["curl_rc"] or row["http_code"] != 200 or row["size_download"] != 0):
                 failures.append(row)
-    probes = report["probes"] = dict(pods=stats_by_pod, livezFailures=failures)
+    probes = report.setdefault("probes", {})
+    probes.update(pods=stats_by_pod, livezFailures=failures)
+    probes.pop("reason", None)
     missing = [pod for pod, paths in stats_by_pod.items() if not paths["/livez"]["samples"]]
     report["criteria"]["/livez"] = "pass" if stats_by_pod and not missing and not failures else "fail"
     if failures and all(
@@ -252,15 +259,28 @@ def write_report(directory, report):
         lines.append(f"\n{k} · {v['samples']} samples · p95 {v['p95_ms']} ms · {v['verdict']}")
     if "probes" in saved:
         probes = saved["probes"]
-        lines += ["", "| Pod | Probe | Samples | Max seconds | At or over timeout | Curl timeouts | Non-200 |",
-                  "|---|---|---:|---:|---:|---:|---:|"]
-        for pod, paths in probes["pods"].items():
+        lines += ["", "| Pod | Probe | Samples | Max seconds | At or over timeout | Curl timeouts | Non-200 | Errors |",
+                  "|---|---|---:|---:|---:|---:|---:|---:|"]
+        for pod, paths in probes.get("pods", {}).items():
             for route, r in paths.items():
                 lines.append(f"| {pod} | {route} | {r['samples']} | {r['maxSeconds']} | {r['atOrOver']} | "
-                             f"{r['timeouts']} | {r['non200']} |")
+                             f"{r['timeouts']} | {r['non200']} | {r.get('errors', 0)} |")
         if "reason" in probes:
             lines += ["", probes["reason"]]
-        lines += [""] + [f"- Failed /livez: `{json.dumps(r)}`" for r in probes["livezFailures"]]
+        lines += [""] + [f"- Failed /livez: `{json.dumps(r)}`" for r in probes.get("livezFailures", [])]
+        if "samplerError" in probes:
+            lines += ["", f"Probe sampler error: {probes['samplerError']}"]
+    if "apiPodsAfter" in saved:
+        after = saved["apiPodsAfter"]
+        lines += ["", "| API pod after P2 | Restarts | Last termination | Current state | Events |",
+                  "|---|---:|---|---|---|"]
+        for pod in after["pods"]:
+            reason = pod["lastState"].get("terminated", {}).get("reason", "—")
+            events = ", ".join(e["reason"] or "unknown" for e in pod["events"])
+            lines.append(f"| {pod['name']} | {pod['restartCount']} | {reason} | "
+                         f"{', '.join(pod['state']) or '—'} | {events or '—'} |")
+        if "error" in after:
+            lines += ["", f"API pod diagnostics: {after['error']}"]
     if "error" in saved:
         lines += ["", saved["error"]]
     (path / "report.md").write_text("\n".join(lines) + "\n")

@@ -272,26 +272,36 @@ def run_load(script, output, duration, rate):
 
 
 @contextmanager
-def probe_sampler(path, node, pods):
+def probe_sampler(path, node, pods, report):
     stop = threading.Event()
     lock = threading.Lock()
 
-    def sample(stream, pod, ip, route, port, timeout):
+    def measure(pod, ip, route, port, timeout):
         host = f"[{ip}]" if ":" in ip else ip
         result = subprocess.run(
-            ["podman", "exec", node, "sh", "-c", 'date +%s.%N && exec "$@"', "sh",
+            ["podman", "exec", node, "sh", "-c", 'date +%s.%N && cat /proc/loadavg && exec "$@"', "sh",
              "curl", "-s", "-o", "/dev/null", "-w", "%{http_code} %{time_total} %{size_download}",
              "--noproxy", "*", "--max-time", str(timeout), f"http://{host}:{port}{route}"],
             capture_output=True, text=True, timeout=timeout + 5,
         )
         # curl emits write-out fields even on connection refusal and timeout.
-        if not result.stdout.strip():
-            raise RuntimeError(f"Node probe {route} returned no curl metrics (rc {result.returncode}): {result.stderr}")
-        stamp, metrics = result.stdout.splitlines()
+        lines = result.stdout.splitlines()
+        if len(lines) != 3:
+            raise ValueError(f"Expected node timestamp, loadavg and curl metrics (rc {result.returncode})")
+        stamp, loadavg, metrics = lines
         started = datetime.fromtimestamp(float(stamp), timezone.utc).isoformat()
         code, seconds, size = metrics.split()
-        row = dict(time=started, pod=pod, size_download=int(size), path=route, http_code=int(code), time_total=float(seconds),
-                   curl_rc=result.returncode)
+        return dict(time=started, clock="node", pod=pod, path=route, node_load1=float(loadavg.split()[0]),
+                    size_download=int(size), http_code=int(code), time_total=float(seconds), curl_rc=result.returncode)
+
+    def sample(stream, pod, ip, route, port, timeout):
+        try:
+            row = measure(pod, ip, route, port, timeout)
+        except Exception as exc:
+            detail = f"exec timed out after {exc.timeout}s" if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+            row = dict(time=datetime.now(timezone.utc).isoformat(), clock="runner", pod=pod, path=route,
+                       node_load1=None, http_code=0, curl_rc=None, time_total=None, size_download=None,
+                       error=f"{type(exc).__name__}: {detail}"[:200])
         with lock:
             stream.write(json.dumps(row) + "\n")
             stream.flush()
@@ -313,13 +323,24 @@ def probe_sampler(path, node, pods):
             for task in pending:
                 task.result()
 
-    with ThreadPoolExecutor(max_workers=1) as scheduler:
-        job = scheduler.submit(collect)
-        try:
-            yield
-        finally:
-            stop.set()
-        job.result()
+    run_error = None
+    try:
+        with ThreadPoolExecutor(max_workers=1) as scheduler:
+            job = scheduler.submit(collect)
+            try:
+                yield
+            except BaseException as exc:
+                run_error = exc
+                raise
+            finally:
+                stop.set()
+                job.result()
+    except Exception as exc:
+        if exc is not run_error:
+            report.setdefault("probes", {})["samplerError"] = f"{type(exc).__name__}: {exc}"
+            if run_error is not None:
+                raise run_error from None
+        raise
 
 
 def pod_states():

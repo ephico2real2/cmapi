@@ -526,8 +526,8 @@ def test_probe_window(tmp_path, status, rc, seconds, verdict):
     assert report["criteria"]["/livez"] == verdict
     probes = report["probes"]
     assert probes["pods"]["api-a"]["/livez"] == dict(samples=1, maxSeconds=seconds, atOrOver=int(seconds >= 5),
-                                             timeouts=int(rc == 28), non200=int(status != 200))
-    assert probes["pods"]["api-a"]["/readyz"] == dict(samples=2, maxSeconds=3, atOrOver=1, timeouts=0, non200=1)
+                                             timeouts=int(rc == 28), non200=int(status != 200), errors=0)
+    assert probes["pods"]["api-a"]["/readyz"] == dict(samples=2, maxSeconds=3, atOrOver=1, timeouts=0, non200=1, errors=0)
     assert probes["livezFailures"] == ([live] if verdict == "fail" else [])
     write_report(tmp_path, report)
     md = (tmp_path / "report.md").read_text()
@@ -559,18 +559,93 @@ def test_probe_replicas(tmp_path, size, second_status):
         assert probes["livezFailures"] == [rows[1]]
 
 
-def test_probe_cleanup_preserves_run_error(monkeypatch, tmp_path):
+@pytest.mark.parametrize("failure", ["timeout", "missing metrics"])
+def test_probe_continues_after_sample_error(monkeypatch, tmp_path, failure):
     import cluster
+    from checks import check_probes
     from threading import Event
 
-    failed = Event()
+    later = Event()
+    first = True
+    monkeypatch.setattr(cluster, "PROBES", {"/livez": (9090, 5)})
 
-    def fail(*args, **kwargs):
-        failed.set()
-        raise RuntimeError("sampler failed")
+    def execute(args, **kwargs):
+        nonlocal first
+        if first:
+            first = False
+            if failure == "timeout":
+                raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+            return subprocess.CompletedProcess(args, 1, "10.125\n1.75\n", "")
+        later.set()
+        return subprocess.CompletedProcess(args, 0, "10.125\n1.75 2.00 0.50 1/99 123\n200 0.2 0", "")
 
-    monkeypatch.setattr(cluster.subprocess, "run", fail)
+    monkeypatch.setattr(cluster.subprocess, "run", execute)
+    path = tmp_path / "probes.jsonl"
+    pods = {"api-a": "127.0.0.1"}
+    report = new_report("kpi", None)
+    before = datetime.now(timezone.utc)
+    with cluster.probe_sampler(path, "node", pods, report):
+        assert later.wait(5)
+    bad, good, *_ = [json.loads(line) for line in path.read_text().splitlines()]
+    assert before <= datetime.fromisoformat(bad["time"]) <= datetime.now(timezone.utc)
+    assert bad["clock"] == "runner" and bad["error"] and bad["http_code"] == 0
+    assert all(bad[key] is None for key in ("curl_rc", "time_total", "size_download", "node_load1"))
+    assert good["clock"] == "node" and good["node_load1"] == 1.75
+    assert datetime.fromisoformat(good["time"]).timestamp() == 10.125
+    assert (good["http_code"], good["curl_rc"], good["time_total"], good["size_download"]) == (200, 0, 0.2, 0)
+    check_probes(report, path, 0, datetime.now(timezone.utc).timestamp(), pods)
+    assert report["criteria"]["/livez"] == "fail"
+    assert report["probes"]["livezFailures"] == [bad]
+    assert report["probes"]["pods"]["api-a"]["/livez"]["errors"] == 1
+
+
+@pytest.mark.parametrize("abort", [False, True])
+def test_probe_cleanup_preserves_run_error(tmp_path, abort):
+    import cluster
+
+    report = new_report("kpi", None)
+    with pytest.raises(ValueError if abort else IsADirectoryError, match="run failed" if abort else "directory"):
+        with cluster.probe_sampler(tmp_path, "node", {}, report):  # Opening a directory as JSONL fails.
+            if abort:
+                raise ValueError("run failed")
+    assert "IsADirectoryError" in report["probes"]["samplerError"]
+    write_report(tmp_path, report)
+    assert "IsADirectoryError" in (tmp_path / "report.md").read_text()
+
+
+def test_p2_abort_records_pod_state(monkeypatch, tmp_path):
+    import run
+
+    terminated = dict(reason="OOMKilled", exitCode=137, startedAt="start", finishedAt="end")
+    state = {"running": {"startedAt": "again"}}
+    api = dict(name="api", restartCount=2, lastState={"terminated": terminated}, state=state)
+    pod = dict(metadata=dict(name="api-a", uid="uid-a"), status=dict(containerStatuses=[{"name": "sidecar"}, api]))
+    event = dict(reason="BackOff", message="restarting", count=2, firstTimestamp="first", lastTimestamp="last")
+    fixture = {
+        ("get", "pods", "-l", "app.kubernetes.io/component=api", "-o", "json"): [pod],
+        ("get", "events", "--field-selector", "involvedObject.uid=uid-a", "-o", "json"): [event],
+    }
+    monkeypatch.setattr(run, "cm", lambda *args: json.dumps(dict(items=fixture[args])))
+    report = new_report("kpi", None)
     with pytest.raises(ValueError, match="run failed"):
-        with cluster.probe_sampler(tmp_path / "probes.jsonl", "node", {"api-a": "127.0.0.1"}):
-            assert failed.wait(5)
+        with run.p2_sampling(report):
             raise ValueError("run failed")
+    write_report(tmp_path, report)
+    saved = json.loads((tmp_path / "report.json").read_text())
+    assert saved["apiPodsAfter"]["pods"] == [dict(name="api-a", uid="uid-a", restartCount=2,
+                                                   lastState={"terminated": terminated}, state=state, events=[event])]
+    assert "OOMKilled" in (tmp_path / "report.md").read_text()
+
+
+def test_p2_diagnostics_error_preserves_abort(monkeypatch):
+    import run
+
+    def unavailable(*args):
+        raise OSError("pod lookup failed")
+
+    monkeypatch.setattr(run, "cm", unavailable)
+    report = new_report("kpi", None)
+    with pytest.raises(ValueError, match="run failed"):
+        with run.p2_sampling(report):
+            raise ValueError("run failed")
+    assert report["apiPodsAfter"]["error"] == "OSError: pod lookup failed"

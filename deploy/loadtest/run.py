@@ -505,6 +505,28 @@ def check_run(report):
         report["mutantFailures"] = failures
 
 
+@contextmanager
+def p2_sampling(report):
+    try:
+        with ExitStack() as sampling:
+            yield sampling
+    finally:
+        after = report["apiPodsAfter"] = {"pods": []}
+        try:
+            pods = json.loads(cm("get", "pods", "-l", "app.kubernetes.io/component=api", "-o", "json"))
+            for pod in pods["items"]:
+                meta = pod["metadata"]
+                api = next((c for c in pod["status"].get("containerStatuses", []) if c["name"] == "api"), {})
+                row = dict(name=meta["name"], uid=meta["uid"], restartCount=api.get("restartCount"),
+                           lastState=api.get("lastState", {}), state=api.get("state", {}), events=[])
+                after["pods"].append(row)
+                events = cm("get", "events", "--field-selector", f"involvedObject.uid={meta['uid']}", "-o", "json")
+                row["events"] = [{k: e.get(k) for k in ("reason", "message", "count", "firstTimestamp", "lastTimestamp")}
+                                 for e in json.loads(events)["items"]]
+        except Exception as exc:
+            after["error"] = f"{type(exc).__name__}: {exc}"
+
+
 def execute(args, directory, state, report, stack):
     guard(state)
     if (state / "run.started").exists():
@@ -612,7 +634,7 @@ def execute(args, directory, state, report, stack):
                 alert(client, report, "AutoApprovalPaused", "inactive", 120)
                 alert(client, report, "SyncStuck", "inactive", 120)
                 promtool(report)
-        with phase(report, "P2 traffic"), ExitStack() as sampling:
+        with phase(report, "P2 traffic"), p2_sampling(report) as sampling:
             preflight(client, traffic, report)
             pods = pod_states()
             raw = directory / "reads.json.gz"
@@ -620,7 +642,7 @@ def execute(args, directory, state, report, stack):
                      "--field-selector=status.phase=Running", "-o", "json")
             api_pods = {p["metadata"]["name"]: p["status"]["podIP"] for p in json.loads(api)["items"]}
             node = (state / "node.id").read_text().strip()
-            sampling.enter_context(probe_sampler(directory / "probes.jsonl", node, api_pods))
+            sampling.enter_context(probe_sampler(directory / "probes.jsonl", node, api_pods, report))
             start = time.monotonic()
             job = pool.submit(load, "reads.js", raw)
             if args.profile != "budget":
