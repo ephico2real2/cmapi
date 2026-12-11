@@ -1,8 +1,8 @@
 """The cluster registry: policy from clusters.yaml, connections from the cmapi-imports Secrets,
 and the six checks before a cluster is read (docs/01, "Cluster connections and metadata").
 
-    1. Discover: list the Secrets labelled cmapi.net/secret-type=cluster (a hub API watch with a
-       5-minute relist; a failed list keeps the previous set). CMAPI_IMPORTS_DIR reads YAML
+    1. Discover: list the Secrets labelled cmapi.net/secret-type=cluster on the hub at startup and
+       every 300 seconds by default. A failed list keeps the previous set. CMAPI_IMPORTS_DIR reads YAML
        files instead, for tests and local runs. A Secret whose label cmapi.net/cluster-id is no cluster ID (ClusterId,
        core/models.py) is refused before any client is made (#891).
     2. Parse: apiUrl, token, caData, insecure, tlsServerName; refused for a missing field, a duplicate cluster ID, insecure

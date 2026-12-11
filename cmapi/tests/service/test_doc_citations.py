@@ -41,7 +41,7 @@ def copy(tmp_path) -> Path:
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg/code.py").write_text(CODE)
     (tmp_path / "docs/14-authorization.md").write_text(DOC)
-    for name in ("15-keycloak-integration.md", "16-data-model.md", "21-usage-from-thanos.md"):
+    for name in ("15-keycloak-integration.md", "16-data-model.md", "21-usage-from-thanos.md", "24-cluster-onboarding.md"):
         (tmp_path / "docs" / name).write_text("No citation here. The database is on `127.0.0.1:55432`.\n")
     for cmd in (["init", "-q"], ["add", "-A"]):
         subprocess.run(["git", "-C", str(tmp_path), *cmd], check=True, capture_output=True)
