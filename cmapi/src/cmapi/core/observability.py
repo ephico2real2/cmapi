@@ -75,8 +75,12 @@ LEAD_TIME = Histogram("cmapi_change_lead_time_seconds", "Submit to synced", ["pl
                       buckets=(30, 60, 120, 300, 600, 1800, 3600, 14400, 86400))
 APPROVAL_WAIT = Histogram("cmapi_approval_wait_seconds", "pending_approval to approved", ["rule"],
                           buckets=(60, 300, 900, 3600, 14400, 28800, 86400, 172800))
+# auto-approval-rate's two parts (docs/17): Pipeline.submit counts each request once, from the decision it stores, as
+# GET /admin/kpi counts them from change_requests.requirement. Never at a plan: a dry run records nothing, and submit may
+# decide again (#1111).
 AUTO_APPROVALS = Counter("cmapi_auto_approvals_total", "Auto-approved requests", ["policy", "environment"])
-AUTO_FALLBACKS = Counter("cmapi_auto_approval_fallbacks_total", "Matching policies stopped by a guard", ["guard"])
+AUTO_FALLBACKS = Counter("cmapi_auto_approval_fallbacks_total", "Requests recorded with a matching policy that a guard stopped",
+                         ["guard"])
 POLICY_MODE = Gauge("cmapi_policy_mode", "1 for the policy mode of each served environment (instance.yaml policy, #213)",
                     ["environment", "mode"])
 CLUSTER_STATUS = Gauge("cmapi_cluster_status", "1 for the cluster's current import status", ["cluster_id", "status"])

@@ -1,10 +1,31 @@
 # cmapi: handover and resume
 
-**Resume here.** The top section is the current state, written on 2026-12-09 (evening) by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
+**Resume here.** The top section is the current state, written on 2026-12-10 by the documentation drafter (Sonnet 5.5) from `gh`, `git`, the PR bodies, the owner's answers and the coordinator's tooling notes; the coordinator checks it. It supersedes
 every section below it, which is kept as history. The tracker is [`build-tracker.md`](build-tracker.md), the issues are
 [`issue-register.md`](issue-register.md), and the rules are [`CLAUDE.md`](CLAUDE.md).
 
-## State on 2026-12-09 (evening)
+## State on 2026-12-10
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, `workbench/cmapi/ob1-run50/resume.md` and the owner's decisions file; the coordinator checks it. The tables, the issue list and the page links are in the build tracker's section "Current: 2026-12-10". The sections below are history; this section wins where they differ.
+
+- **`main`** is `2cfbff58` (PR #1108, 2026-12-10T13:12:04Z). Five PRs merged, in order: #1096 (`50a53ac8`, 2026-12-09T23:53Z), #1097 (`7ad75761`), #1100 (`69f1696f`), #1105 (`33e0bef1`), #1108 (`2cfbff58`).
+- **What they delivered:** CmapiWorkerNotLooping per pod (#1069); the three instance gauges read by the worker (#1075, #1070); `apply-in-order.sh`'s handover of the field manager (#1099); the token issuer's binding on every access write (#1103); the docs as built (#1093), drafted by Codex gpt-6.2-astra and validated by an Opus non-author.
+- **Stories: 15 of 17 closed.** #26 closed 2026-12-10 with CRC run 50c's proof; #24 has its live token record (comment, 2026-12-10). Open: #16 (the fleet-dependencies picture, one fired alert, load test #92) and #28 (Argo CD on CRC, #92, the v1 freeze, the final walk).
+- **CRC run 50:** 50a deployed `87d390b6`; 50b stopped at step 7 (#1099); 50c deployed `69f1696f`, proved #26 criterion 3 and one live #24 token, using the Actions read the owner added to the token `cmapi-crc` (decision 42). **50c's guard stop at 09:29:48Z** (inkcast-prod did not answer for 10 s during the Chrome picture of fleet-dependencies) **stays in place**: `wt50-deploy/deploy/rendered/wave1-run/stop`. Clear it only as docs/13 l.667 says, on the owner's go, when a CRC step needs it.
+- **Owner decisions 42 to 46** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`): 42 the token's Actions read and Commit statuses; 43 resume run 50; 44 cmapi checks none of the bot's permissions (#1094 parked in the Backlog); 45 resume after step 7's stop; 46 "go ahead" on the remaining work, starting with #92's design.
+- **Issues filed 2026-12-10:** #1093, #1094, #1098, #1099, #1101 to #1104, #1106, #1107. Closed: #1093, #1099 (high), #1103 (medium). The rest are low and in the Backlog.
+- **Rendered pages** (register: `workbench/cmapi/pages/REGISTRY.md`; v4, built from main `2cfbff58`, light only). Technical Design v2: https://claude.ai/artifact/UkAvqRh3hNkX3to6v3objb. Design and Architecture: https://claude.ai/artifact/JtiRpnGJYwyXViBHRFfzrq. Usage from Thanos: https://claude.ai/artifact/NJeNjAMqos6nGVgMFkBhpd. Links go in records only, never in a docs file.
+- **#92's design step** started on 2026-12-10: two designs, Opus and Codex, run on kind with seeded data. **Open owner question** (from the coordinator's brief; not in `gh` or `git`): moving host CI reporting into the config repository's CI file, so that cmapi reads plain commit statuses. **Open owner actions** from 12-09 still stand: the read-only deploy key on `cmapi-cluster-configs`; the proof namespace `abc-argoproof-dev` and whether Argo CD adopts the `cmap-live-*` folders.
+
+**What a new session does first.**
+
+1. Read `CLAUDE.md`, this section and the tracker's "Current: 2026-12-10".
+2. `git fetch origin`; check `git log origin/main -1` against `2cfbff58`; `gh pr list --state open`; `gh run list --branch main --limit 3`.
+3. Follow `feature-push/RULES.md`. Validate every Codex-written line with a non-author Opus 5.5 at `xhigh` before it lands (decision 38). Do not touch CRC while its stop file stands.
+
+**Next, in order.** (1) Arbitrate #92's two designs and run it on kind. (2) The deploy key and two answers for #28. (3) #16's picture and alert once CRC's stop is cleared. (4) Redraw the stale figures with /visual, light only.
+
+## State on 2026-12-09 (evening) (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` (read-only), `git` on origin/main, the PR bodies and the owner's decisions file; the coordinator checks it. Details, the issue table and the page links are in the build tracker's section "Current: 2026-12-09 (evening)". The sections below are history; this section wins where they differ.
 
