@@ -4,7 +4,7 @@
 
 ## 1. Connect the cluster and set its policy
 
-The **connection** is a Secret in `cmapi-imports` on the hub. It tells cmapi where to read live cluster state and how to authenticate. The **policy** is an entry in the instance's `clusters.yaml` with the same cluster ID. It selects the environment and controls writes. An import alone is read-only. A write returns 422 `cluster-not-writable`. Policy alone gives `not-imported`. See `cmapi/src/cmapi/core/registry.py:4-24`, `cmapi/src/cmapi/core/registry.py:997-1003` and `cmapi/src/cmapi/routers/me.py:47-55`.
+The **connection** is a Secret in `cmapi-imports` on the hub. It tells cmapi where to read live cluster state and how to authenticate. The **policy** is an entry in the instance's `clusters.yaml` with the same cluster ID. It selects the environment and controls writes. An import alone is read-only. A write returns 422 `cluster-not-writable`. Policy alone gives `not-imported`. See `cmapi/src/cmapi/core/registry.py:4-24`, `cmapi/src/cmapi/core/registry.py:991-997` and `cmapi/src/cmapi/routers/me.py:47-55`.
 
 ## 2. Give cmapi a reader on the managed cluster
 
@@ -16,13 +16,13 @@ The table shows the ClusterRole verbs in the deployed files and the verbs each c
 
 | API group and resources | Deployed verbs | Calls and effect if absent |
 |---|---|---|
-| Core namespaces, resourcequotas, limitranges | get, list, watch | Import requires list on namespaces. The cache lists and watches all three kinds. Delivery verification gets each planned object by name. Without these reads the import, live state or verification fails. `core/registry.py:764-773`, `core/clients/kube.py:606`, `core/clients/kube.py:643-648`, `core/clients/kube.py:730`, `jobs/watch_sync.py:122-139` |
+| Core namespaces, resourcequotas, limitranges | get, list, watch | Import requires list on namespaces. The cache lists and watches all three kinds. Delivery verification gets each planned object by name. Without these reads the import, live state or verification fails. `core/registry.py:764-773`, `core/clients/kube.py:606`, `core/clients/kube.py:643-649`, `core/clients/kube.py:734`, `jobs/watch_sync.py:122-139` |
 | Core nodes | get, list, watch | NodeCache needs list and watch for current allocatable capacity and readiness. Capacity snapshots list nodes. Neither needs named get. `core/clients/nodes.py:114`, `capacity/snapshots.py:132` |
 | Core pods, persistentvolumeclaims | list | The delete plan lists Pods and PVCs in the namespace to count them. If a Git folder contains a Pod or PVC, drift and rebuild verification can also get that object by name. Both shipped readers grant only list, so that check can report the object as unreadable. cmapi’s renderer does not require a broader grant. `core/pipeline.py:337-344`, `ops/__init__.py:204-209`, `core/plan_read.py:278-290`, `jobs/watch_sync.py:133-139`, `core/clients/kube.py:461-464` |
 | Core serviceaccounts | list | Adoption cannot count accounts. Account views and delivery checks cannot find the account in its namespace. `core/pipeline.py:885-895`, `plugins/serviceaccounts/router.py:82-88`, `jobs/watch_sync.py:122-139` |
 | rbac.authorization.k8s.io rolebindings | list | Adoption and delivery need the namespace list. The access-cache rule below also grants list. Either rule supplies it. `core/pipeline.py:885-895`, `jobs/watch_sync.py:122-139` |
 | rbac.authorization.k8s.io roles, clusterroles | get | Grant planning cannot read the referenced role by name. `core/access_plan.py:239` |
-| rbac.authorization.k8s.io roles, rolebindings, clusterroles, clusterrolebindings | list, watch | The access cache needs an initial list and a watch for current grants. `core/clients/access.py:36-42`, `core/clients/access.py:207-209`, `core/clients/kube.py:643-648`, `core/clients/kube.py:730` |
+| rbac.authorization.k8s.io roles, rolebindings, clusterroles, clusterrolebindings | list, watch | The access cache needs an initial list and a watch for current grants. `core/clients/access.py:36-42`, `core/clients/access.py:207-209`, `core/clients/kube.py:643-649`, `core/clients/kube.py:734` |
 | security.openshift.io securitycontextconstraints (OpenShift only) | list, watch | SCC and access views lose current SCC data. `core/clients/access.py:36-42`, `core/clients/access.py:207-209` |
 | user.openshift.io users, groups (OpenShift only) | list, watch | Identity and access views lose current Users and Groups. Import gets users/~ as the authenticated caller. On plain Kubernetes it creates a SelfSubjectReview. Both identity checks use platform permissions. `core/clients/access.py:36-42`, `core/clients/access.py:207-209`, `core/clients/kube.py:374-384` |
 | wgpolicyk8s.io policyreports, clusterpolicyreports | get, list, watch | The Policies cache needs list and watch for live reports. It does not issue named gets. `core/clients/policyreports.py:37-38`, `core/clients/policyreports.py:189-201` |
@@ -53,8 +53,8 @@ The example reader grants cluster-wide access beyond these calls. Leave out its 
 ## 3. Prepare both ends
 
 - For OpenShift, use 4.18 or later. For usage, provide OpenShift monitoring, a reachable Thanos Querier and the three grants above. Select `usage.source: thanos` in `capacity.yaml`. On plain Kubernetes omit the monitoring Roles and bindings. There is no OpenShift Route. The identity check falls back to a SelfSubjectReview. See `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml:93-105`, `capacity/thanos.py:38-54`, `core/clients/kube.py:374-384` and `core/registry.py:776-795`.
-- For Policies, install Kyverno and the environment's policy bundle on the managed cluster. Enable Kyverno for that environment on the instance. See `docs/13-crc-deployment.md:909-919` and `core/registry.py:19-24`.
-- Provide a network path from the hub pods to the managed API. Provide the CA that verifies that endpoint, or install its CA in the hub trust bundle. See `docs/13-crc-deployment.md:894` and `core/registry.py:616-668`.
+- For Policies, install Kyverno and the environment's policy bundle on the managed cluster. Enable Kyverno for that environment on the instance. See `docs/13-crc-deployment.md:911-921` and `core/registry.py:19-24`.
+- Provide a network path from the hub pods to the managed API. Provide the CA that verifies that endpoint, or install its CA in the hub trust bundle. See `docs/13-crc-deployment.md:896` and `core/registry.py:616-668`.
 - On the hub, provide namespace `cmapi-imports` and its RBAC. Accounts `cmapi/cmapi-api` and `cmapi/cmapi-worker` get, list and watch Secrets there. Only the worker also patches existing Secrets. On the hub, the baseline operator needs `get` on each intended import Secret name and `create` on Secrets in `cmapi-imports` for the first import. Replacing an existing import also requires `patch` on that Secret. On the target, the operator needs `create` on `serviceaccounts/token` for the account being imported. See `deploy/manifests/components/cmapi/10-imports-reader.yaml:1-42` and `deploy/kind-import/write-import.sh:26-38`.
 
 ## 4. Add OCP_EXAMPLE
@@ -199,7 +199,7 @@ Enable sa-tokens for the environment. Grant the caller `serviceaccounts:token` t
 
 ### Load the policy and verify
 
-Set writes to true when the delivery path is ready and writes are wanted. Deploy the edited instance configuration. Restart both processes for a clusters.yaml change. For an import-only change, wait for discovery at startup or the next relist (default 300 seconds). A probe rechecks the held import. See `docs/18-configuration.md:36`, `core/registry.py:587-595` and `core/registry.py:941-958`.
+Set writes to true when the delivery path is ready and writes are wanted. Deploy the edited instance configuration. Restart both processes for a clusters.yaml change. For an import-only change, wait for discovery at startup or the next relist (default 300 seconds). A probe rechecks the held import. See `docs/18-configuration.md:36`, `core/registry.py:587-595` and `core/registry.py:935-952`.
 
 ```bash
 "${hub[@]}" -n cmapi rollout restart deployment/cmapi-api deployment/cmapi-worker
@@ -229,7 +229,7 @@ The worker scans every 60 seconds, including read-only clusters. Each account re
 
 ## 6. Offboard or repair an import
 
-Turn off writes and retire the delivery path according to its prune policy before removing credentials. Do not delete the Git folder as a shortcut: an automated root Application prunes removed objects. Remove the policy entry and restart the instance. Remove the issuer import first, then the reader import. Delete only the baseline objects owned for this integration. Preserve shared namespaces and the platform monitoring Role. On relist cmapi stops the removed cluster's caches. See `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:3-7`, `docs/13-crc-deployment.md:886`, `docs/13-crc-deployment.md:720` and `core/registry.py:899-911`.
+Turn off writes and retire the delivery path according to its prune policy before removing credentials. Do not delete the Git folder as a shortcut: an automated root Application prunes removed objects. Remove the policy entry and restart the instance. Remove the issuer import first, then the reader import. Delete only the baseline objects owned for this integration. Preserve shared namespaces and the platform monitoring Role. On relist cmapi stops the removed cluster's caches. See `examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml:3-7`, `docs/13-crc-deployment.md:886`, `docs/13-crc-deployment.md:720` and `core/registry.py:902-905`.
 
 | Status or finding | Cause and action |
 |---|---|
@@ -248,7 +248,7 @@ Turn off writes and retire the delivery path according to its prune policy befor
 | connected / usage: the reader's grants could not be checked: … | Restore create on localsubjectaccessreviews for a review refusal. For a discovery or evaluation error, repair API discovery or the authorizer. |
 | connected / usage: the cluster serves no monitoring.coreos.com/v1, so it has no OpenShift monitoring | No grant fixes this. Leave usage unavailable on plain Kubernetes. |
 
-Messages and fixes: `core/registry.py:81-88`, `core/registry.py:154-185`, `core/registry.py:619-660`, `core/registry.py:736-804`, `core/registry.py:883-939`.
+Messages and fixes: `core/registry.py:81-88`, `core/registry.py:154-185`, `core/registry.py:619-660`, `core/registry.py:736-804`, `core/registry.py:885-933`.
 
 ## 7. What still requires a manual change
 

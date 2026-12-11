@@ -2484,15 +2484,16 @@
  "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|606-606": [
   "    KINDS = (\"Namespace\", \"ResourceQuota\", \"LimitRange\")"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|643-648": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|643-649": [
   "            out = self.client.list(kind)",
   "            return [(self._key(o, kind), self._value(kind, o)) for o in out[\"items\"]], self._resource_version(kind, out)",
   "        values: list[tuple[str, Any]] = []",
   "        token: str | None = None",
+  "        seen: set[str] = set()",
   "        while True:",
   "            out = self.client.list(kind, limit=self.chunk, continue_=token)"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|730-730": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/kube.py|734-734": [
   "                    for ev in self.client.watch(kind, rv, timeout_seconds=60):"
  ],
  "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/clients/nodes.py|114-114": [
@@ -3153,36 +3154,28 @@
   "USAGE_FIX = (\"Apply the reader's openshift-monitoring grants of examples/baseline/cmapi-reader-rbac.yaml on the cluster; until \"",
   "             \"then its usage is unavailable.\")"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|883-939": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|885-933": [
   "    def _refresh(self) -> None:",
   "        if self.source is None:",
   "            return",
   "        try:",
   "            secrets = self.source.list()",
   "        except Exception as exc:                                    # noqa: BLE001 - a failed list keeps the previous set",
-  "            log.warning(\"imports_list_failed\", error=str(exc)[:200])",
+  "            log.warning(\"imports_list_failed\", error_type=type(exc).__name__)",
   "            return",
   "        by_id: dict[str, list[dict[str, Any]]] = {}",
   "        for s in secrets:",
   "            cid = s[\"labels\"].get(\"cmapi.net/cluster-id\")",
   "            if isinstance(cid, str) and cid:",
   "                by_id.setdefault(cid, []).append(deepcopy(s))",
+  "        first_relist = self._imports is None",
   "        self._imports = by_id",
   "        for cid, items in by_id.items():",
   "            self._check_import(self.clusters.get(cid) or ClusterState(cid, None), items)",
   "        with self._lock:",
   "            for cid, st in self.clusters.items():",
-  "                if cid not in by_id and st.status != \"not-imported\":",
-  "                    previous_status = st.status",
-  "                    st.status, st.findings, st.usage_findings = \"not-imported\", [NO_IMPORT_SECRET], []",
-  "                    st.secret_name = st.token_expires_at = st.api_url = None",
-  "                    set_token_expiry(cid, None)",
-  "                    st.status_since = datetime.now(timezone.utc)",
-  "                    self._stop_caches(st)",
-  "                    st.cache, st.ledger, st.client = None, None, None",
-  "                    self._log_mode(cid, self._set_trust(st, None), None)",
-  "                    log.warning(\"cluster_import\", cluster_id=cid, status=st.status,",
-  "                                previous=previous_status, findings=st.findings)",
+  "                if cid not in by_id and (first_relist or st.status != \"not-imported\"):",
+  "                    self._set(st, \"not-imported\", [NO_IMPORT_SECRET], st.server_version, {})",
   "",
   "    def _check_import(self, st: ClusterState, items: list[dict[str, Any]]) -> None:",
   "        if not is_cluster_id(st.cluster_id):",
@@ -3212,27 +3205,18 @@
   "        finding = f\"the check failed: {error_type}: {detail[:200]}\"",
   "        return self._set(st, \"unreachable\", [finding], None, secret, probed=probed)"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|899-911": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|902-905": [
   "        with self._lock:",
   "            for cid, st in self.clusters.items():",
-  "                if cid not in by_id and st.status != \"not-imported\":",
-  "                    previous_status = st.status",
-  "                    st.status, st.findings, st.usage_findings = \"not-imported\", [NO_IMPORT_SECRET], []",
-  "                    st.secret_name = st.token_expires_at = st.api_url = None",
-  "                    set_token_expiry(cid, None)",
-  "                    st.status_since = datetime.now(timezone.utc)",
-  "                    self._stop_caches(st)",
-  "                    st.cache, st.ledger, st.client = None, None, None",
-  "                    self._log_mode(cid, self._set_trust(st, None), None)",
-  "                    log.warning(\"cluster_import\", cluster_id=cid, status=st.status,",
-  "                                previous=previous_status, findings=st.findings)"
+  "                if cid not in by_id and (first_relist or st.status != \"not-imported\"):",
+  "                    self._set(st, \"not-imported\", [NO_IMPORT_SECRET], st.server_version, {})"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|941-958": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|935-952": [
   "    def probe(self, cluster_id: str) -> dict[str, Any]:",
   "        \"\"\"Recheck this cluster's held import and publish its normal diagnostics before releasing the relist lock.\"\"\"",
   "        with self._refresh_lock:",
   "            st = self.get(cluster_id)",
-  "            if items := self._imports.get(cluster_id):",
+  "            if self._imports and (items := self._imports.get(cluster_id)):",
   "                self._check_import(st, items)",
   "            return st.view()",
   "",
@@ -3247,7 +3231,7 @@
   "            except Exception:                                       # noqa: BLE001 - the relist outlives any one pass (#419)",
   "                log.exception(\"imports_relist_failed\")"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|997-1003": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/registry.py|991-997": [
   "    def writable(self, cluster_id: str) -> ClusterState:",
   "        st = self.get(cluster_id)",
   "        if st.policy is None:",
@@ -4323,10 +4307,10 @@
  "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|886-886": [
   "**Up and down.** `deploy/kind-import/up.sh <cmapi-cluster-configs checkout>` creates the cluster, or reuses it, applies the reader and the token issuer, installs Kyverno and the `rnd` bundle from the checkout (`kyverno.sh`, below), and writes both import Secrets, each with a new token. It requests and checks both tokens before it writes either, so a refused TokenRequest or check leaves the hub as it was; the two writes commit one by one, so when the issuer's is refused after the reader's (a renewal by the worker in between, for one) the reader's new import stays and the issuer's is as the worker left it, and up.sh run again reads both versions anew. `deploy/kind-import/down.sh` deletes, each by name, the issuer's import Secret, the reader's, and then the cluster, so cmapi retires `KIND_CMAPI_TEST` instead of reading it as unreachable. The issuer's goes first: an issuer import whose cluster has no reader import fails the worker's renewal on every scan. What up.sh makes it records (`deploy/kind-import/receipts.sh`, under `~/.local/state/cmapi/receipts/kind-cmapi-test/`): the full ID and the creation time podman gives the node, read right after `kind create`, and the uid of each import Secret it creates. down.sh deletes only by those: each Secret with its uid as a DeleteOptions precondition, then the cluster with kind's own `kind delete cluster --name cmapi-test`, and only when kind's label `io.x-k8s.kind.cluster=cmapi-test`, by which kind finds a cluster's nodes and deletes them with their volumes (podman provider, `ListNodes` and `DeleteNodes`), names exactly one container and it is the recorded one, the same ID and creation time. It reads them all first, so anything there without its receipt (`deploy/kind-test.sh`'s `cmapi-test`, a node made again by hand from the same file, a second node under the label, a Secret someone restored, anything made before receipts) stops it with nothing deleted, and it prints the command to delete that one by hand after checking it. up.sh reuses a `cmapi-test` only when its node is the recorded one. Two windows stay: the node is read right after `kind create`, and kind's delete reads its label again after the check. Receipts are kept after a delete; a new create replaces them. Both stop before they write anything when `oc` is not CRC's, when `kind-cmapi-test.yaml`, its `certSANs` and the pf anchor do not name one address, when the Mac no longer holds that address (a moved DHCP lease), or when the certificate the API server serves does not name it and `host.crc.testing`. up.sh also stops unless kind's CA verifies `/version`, and before it writes anything unless the checkout's `policies/env/rnd/` is clean at a commit. `deploy/tests/kind-import-test.sh` holds each of these on stubs, and that neither token is on an argument list."
  ],
- "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|894-894": [
+ "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|896-896": [
   "This rule belongs to this lab Mac alone: it is not part of cmapi and ships in no chart, manifest or image. cmapi consumes a network path from the hub to each cluster's API server, which the platform team provides, and it never opens, closes or manages a firewall. A real fleet keeps that path private to the hub (a private network, a VPN or an egress rule on the hub), and the import Secret's `apiUrl` names it."
  ],
- "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|909-919": [
+ "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|911-921": [
   "**Rotation.** The worker renews kind's two imports automatically, including when workload writes are off. Use `deploy/kind-import/up.sh <checkout>` for first-time setup and as a manual fallback on the same alert or failure event as CRC. Use the configured duration, for example `CMAPI_TOKEN_DURATION=1h deploy/kind-import/up.sh <checkout>`. The version check makes a manual refresh safe while the worker runs.",
   "",
   "### Kyverno and the `rnd` bundle on kind",
@@ -4370,7 +4354,7 @@
   "| An API token | The pull request: open it, read it, merge it, comment, close it. Also the API pod's plan-time reads | Secret `cmapi-git-bot`, Opaque, key `token` | api, worker |",
   "| The host's keys | Pin the Git host. An unknown host key is refused, and nothing is ever added | ConfigMap `cmapi-git-bot-known-hosts`, key `known_hosts` | worker |",
   "",
-  "An SSH key cannot call a host's REST API, so the token is always needed. Before the SSH key exists, Git can use the token over HTTPS. CRC does this now.",
+  "An SSH key cannot call a host's REST API, so the token is always needed. Before the SSH key exists, Git can use the token over HTTPS. CRC's manifest selects SSH and host CI (`deploy/manifests/environments/crc/20-config.yaml:29-34`).",
   "",
   "Each object is mounted as a folder, so an update reaches the pod with no restart. Two exceptions need a restart: the API client reads the token at start, and the SSH key's checks run at start."
  ],
