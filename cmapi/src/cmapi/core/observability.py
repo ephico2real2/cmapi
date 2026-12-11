@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 import sys
 import time
@@ -13,7 +14,9 @@ import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime
+from threading import Thread
 from typing import Any, Iterator
+from wsgiref.simple_server import WSGIServer
 
 import structlog
 from fastapi import FastAPI, Request
@@ -148,9 +151,47 @@ def configure_logging(level: str = "INFO") -> None:
 log = structlog.get_logger("cmapi")
 
 
-def start_metrics(port: int, instance: str, component: str) -> None:
+def start_metrics(port: int, instance: str, component: str) -> tuple[WSGIServer, Thread]:
     BUILD_INFO.labels(instance, __version__, component).set(1)
-    start_http_server(port)
+    return start_http_server(port)
+
+
+STALL_SECONDS = 60
+
+
+@contextmanager
+def api_metrics(port: int, instance: str, component: str) -> Iterator[None]:
+    """Serve /livez on the existing threaded metrics listener, outside Uvicorn's request queue."""
+    if not port:
+        yield
+        return
+
+    loop = asyncio.get_running_loop()
+    server, thread = start_metrics(port, instance, component)
+    metrics = server.get_app()
+    last_tick = time.monotonic()
+
+    def tick() -> None:
+        nonlocal last_tick, timer
+        last_tick = time.monotonic()
+        timer = loop.call_later(1, tick)
+
+    def probe_or_metrics(environ, start_response):
+        if environ["PATH_INFO"] != "/livez":
+            return metrics(environ, start_response)
+        status = "200 OK" if time.monotonic() - last_tick < STALL_SECONDS else "503 Service Unavailable"
+        start_response(status, [("Content-Length", "0")])
+        return [b""]
+
+    timer = loop.call_later(1, tick)
+    try:
+        server.set_app(probe_or_metrics)
+        yield
+    finally:
+        timer.cancel()
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 class MetricsAndRequestIdMiddleware:

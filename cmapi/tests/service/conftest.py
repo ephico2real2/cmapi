@@ -609,7 +609,7 @@ UNLIMITED = {kind: Limit(1e9, 10**9) for kind in RATE_LIMIT_CLASSES}
 
 
 @contextmanager
-def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limits: bool = False,
+def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limits: bool = False, metrics_port: int = 0,
                 more_imports: tuple[dict[str, Any], ...] = (), real_clients: frozenset[str] = frozenset()):
     """The app on one configuration folder, with fakes wired in: yields (client, ctx, git, kube, validator, keys).
 
@@ -618,7 +618,7 @@ def build_world(config_dir: Path, keys: Keys, monkeypatch, *, instance_rate_limi
     git, kube, validator = FakeGit(), FakeKube(), FakeValidator()
     monkeypatch.setenv("CMAPI_DATABASE_URL", DB_URL)
     s = Settings(config_dir=config_dir, database_url=DB_URL, git_provider="gitea", git_url="https://git.test/api/v1",
-                 git_token="t", cursor_key="k", link_key="l", metrics_port=0, imports_dir=None, component_sample_seconds=0,
+                 git_token="t", cursor_key="k", link_key="l", metrics_port=metrics_port, imports_dir=None, component_sample_seconds=0,
                  kube_token_file=Path("/nonexistent"), kube_ca_file=Path("/nonexistent"))
     import cmapi.core.context as context_mod
     monkeypatch.setattr(context_mod, "make_provider", lambda *a, **k: git)

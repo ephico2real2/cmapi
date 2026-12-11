@@ -45,7 +45,7 @@ from cmapi.core.component_samples import Sampler
 from cmapi.core.kpi import cgroup_figures, register_collectors
 from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
-from cmapi.core.observability import configure_logging, instrument, log, start_metrics
+from cmapi.core.observability import api_metrics, configure_logging, instrument, log
 from cmapi.core.pipeline import UNOWNED_DETAIL
 from cmapi.core.reload import start_watch
 from cmapi.core.tiers import TierError
@@ -275,8 +275,6 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         register_collectors(ctx.registry, ctx.pipeline.reserved)
-        if s.metrics_port:
-            start_metrics(s.metrics_port, ctx.cfg.name, s.component)
         log.info("startup", instance=ctx.cfg.name, issuer=issuer, audience=ctx.audience, version=__version__,
                  commit=os.environ.get("CMAPI_GIT_COMMIT", "unknown"), clusters=ctx.registry.status_map(),
                  plugins=list(ctx.cfg.plugins.enabled), plugins_file=ctx.cfg.plugins.configured)
@@ -289,11 +287,14 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
         watch_stop = threading.Event()
         if ctx.reloader is not None and s.config_watch:
             start_watch(ctx.reloader, watch_stop)
-        yield
-        if sampler is not None:
-            sampler.stop()
-        watch_stop.set()
-        ctx.shutdown()
+        try:
+            with api_metrics(s.metrics_port, ctx.cfg.name, s.component):
+                yield
+        finally:
+            if sampler is not None:
+                sampler.stop()
+            watch_stop.set()
+            ctx.shutdown()
 
     docs_cfg = (ctx.cfg.raw_instance["instance"].get("docs") or {})
     docs_enabled = docs_cfg.get("enabled", True)
