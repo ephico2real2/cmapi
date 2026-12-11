@@ -1,6 +1,6 @@
 # Onboard one managed cluster
 
-**In short.** cmapi reads managed-cluster state as `cmapi-system/cmapi-reader`. Its ClusterRole grants the reads in section 2. A separate Role in `cmapi-system` allows it to request a new token for itself. The OpenShift monitoring profile adds the namespaced grants listed below. The shipped reader has no Secret access or permission to modify workloads, namespaces or RBAC. A reconciler or a separate deliverer applies approved changes, and a separate issuer requests workload tokens. Section 4 shows how to onboard one cluster.
+**In short.** cmapi reads managed-cluster state as ServiceAccount `cmapi-system/cmapi-reader`, which must exist on each managed cluster before it is onboarded. Its ClusterRole grants the reads in section 2. A separate Role in `cmapi-system` allows it to request a new token for itself. The OpenShift monitoring profile adds the namespaced grants listed below. The shipped reader has no Secret access or permission to modify workloads, namespaces or RBAC. A reconciler or a separate deliverer applies approved changes, and a separate issuer requests workload tokens. Section 4 shows how to onboard one cluster.
 
 ## 1. Connect the cluster and set its policy
 
