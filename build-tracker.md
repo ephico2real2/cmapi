@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-10 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-10, evening (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,51 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-10
+## Current: 2026-12-10, evening
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR bodies, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/design-92/ARBITRATION.md`; the coordinator checks it. It adds to the section below, which is history. Times are `mergedAt` from `gh`, UTC; the last two fall on 2026-12-11 UTC and on the evening of 2026-12-10 in the Mac's zone.
+
+`main` is `fc8d0483` (PR #1122, merged 2026-12-11T02:00:32Z). **Five PRs merged after #1108, in order.**
+
+| PR | Issues | Merge commit, time | Wrote |
+|---|---|---|---|
+| #1114: no worker gauge keeps an earlier read while the database cannot be read | Closes #1110 (high) and #1112 | `bde16440`, 2026-12-10 22:47Z | Opus |
+| #1117: each recorded request's auto-approval fallback is counted once, at submit | Closes #1111 (medium) and #266 | `49540f9e`, 2026-12-10 23:27Z | Opus |
+| #1120: the quota list and suggest parse each quantity once, at watch admission | Closes #1115 (high) | `eb7bbcc0`, 2026-12-11 00:15Z | Codex |
+| #1119: #92 PR 1, the Kubernetes API stand-in of cluster SEED, the seed and the oracle | Part of #92 (no closing keyword) | `d139d692`, 2026-12-11 01:16Z | Opus |
+| #1122: the request list pages in the database, with an exact total and the page's plans in one load; adds **migration 0021** (`idx_cr_page`, partial `idx_decision_page`) | Closes #1118 (high) and #1116 (medium) | `fc8d0483`, 2026-12-11 02:00Z | Codex |
+
+Codex gpt-6.2-astra reviewed all five. Who wrote each is from the coordinator's brief; `gh` does not record it.
+
+**Before migration 0021 reaches a real instance,** measure its write pause on a copy of production size. PR #1122's body says why: both indexes are built in one transaction; reads continue, but a writer to `change_requests` can wait until the commit, and the 30 s lock timeout bounds only the wait to acquire the lock. Measure the pause on a production-sized copy of 0020 under representative writes, with the migrator's `transaction_seconds`, and choose the deployment window from it.
+
+**#92** (open; `gh issue view 92`).
+- **Design step:** two designs (Opus, Codex gpt-6.2-astra at high), arbitrated in `workbench/cmapi/design-92/ARBITRATION.md`. Owner decisions 47 to 50 settled its four questions: 10 pages/s plus 20 suggest/s; Gitea and apply mode on kind; a small API stand-in for the 5,000 namespaces; a lowered memory limit for one phase.
+- **PR 1:** merged (#1119). PR order after it: 2 the kind stack (`test/92-kind-stack`), 3 the run, 4 the records.
+- **PR 2, the kind stack:** in progress with Codex. A worktree `workbench/cmapi/wt-92-pr2` exists; no PR is open (`gh pr list`: none). Not verified here: the state of the Codex job.
+
+**Owner decisions 46 to 52** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 46 | 2026-12-10 | "go ahead" on the remaining work, starting with #92's design step |
+| 47 to 50 | 2026-12-10 | #92's choices: the design load, Gitea with apply mode on kind, the stand-in API, the lowered memory limit for one phase |
+| 51 | 2026-12-10 | Codex gpt-6.2-astra at xhigh builds. **Replaced by 52** |
+| 52 | 2026-12-10 | Codex Astra writes all the code and does all the reviews: xhigh across layers, security or design; high in one layer. The coordinator stays at high and runs what the Codex sandbox cannot. CLAUDE.md's "Who does what" is updated in this records PR |
+
+**Open defects filed today:** #1104, #1106, #1107, #1113 and #1121, all open, `sev:low` and Backlog (`gh issue view`). #1094 stays parked by the owner (decision 44). Closed today by the PRs above: #1110, #1112, #1111, #266, #1115, #1118, #1116.
+
+**Stories: 15 of 17 closed** (`gh issue view`: only #16 and #28 are open, both `In-Progress`).
+- **#16:** the fleet-dependencies picture and #92.
+- **#28:** Argo CD on CRC, which waits for the owner's deploy key and two answers; #92; the v1 freeze; the final walk.
+
+**Lessons.**
+- A queue that waits with `pgrep -f <pattern>` matches its own command line and never sees the pattern go away. Use a pattern that cannot match the watcher itself (the `[p]ytest` form), or wait on the process id.
+- A Codex agent can return before its detached job finishes. Give such a job a watcher that reports its end, and do not read the agent's return as the job's result.
+
+**Next.** (1) #92 PR 2, then PR 3 and 4. (2) The owner's deploy key and the two answers for #28. (3) #16's picture and alert once CRC's stop is cleared. (4) Measure migration 0021's write pause before any real instance. Decision 38 still applies: an Opus non-author validates every Codex-written line before it lands, unless decision 52 is read to replace it; the coordinator asks.
+
+## Previous: 2026-12-10 (superseded by the section above)
 
 The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue bodies, `workbench/cmapi/ob1-run50/resume.md`, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/pages/REGISTRY.md`; the coordinator checks it. The CRC figures come from the run's own record, not from a new read of the cluster.
 
