@@ -324,7 +324,7 @@ When a person calls, cmapi records the request under the caller of the token. Th
 
 The record is `Identity.record` (`claims.py:73-78`). It is in the database only, and never in Git: the comment of the method says so, and so does step 2 above. Git holds the plan.
 
-A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with 422 `on-behalf-of-not-allowed` (`checks.py:87-91`). This is step 6.
+A person calls as themselves. If a person sends `onBehalfOf`, cmapi refuses with 422 `on-behalf-of-not-allowed` (`cmapi/src/cmapi/core/identity/checks.py:87-91`). This is step 6.
 
 ### No shared submitter
 
