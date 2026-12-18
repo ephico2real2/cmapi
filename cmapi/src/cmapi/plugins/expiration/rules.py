@@ -99,14 +99,20 @@ class CheckResult:
 class ExpirationRules:
     def __init__(self, raw: Mapping[str, Any], allowed_environments: set[str] | None = None):
         d = raw.get("defaults") or {}
-        def check_enabled(entry: Mapping[str, Any]) -> None:
+        def check_entry(entry: Mapping[str, Any]) -> None:
             if not isinstance(entry.get("enabled", True), bool):
                 raise ValueError(f"expiration.yaml: enabled is true or false, not {entry['enabled']!r}")
+            # Grace lasts graceDays from the date, the date included (docs/02), so 0 means none and a negative grace has no
+            # meaning; _last_date's date.max - graceDays overflowed for one, a 500 on every dated create, :extend and :set
+            # (#1144). bool is an int in Python, so true is refused by name.
+            grace = entry.get("graceDays", 7)
+            if isinstance(grace, bool) or not isinstance(grace, int) or grace < 0:
+                raise ValueError(f"expiration.yaml: graceDays is a whole number of days, 0 or more, not {grace!r}")
 
-        check_enabled(d)            # a wrong default stops the start even when no environment inherits it
+        check_entry(d)              # a wrong default stops the start even when no environment inherits it
         def mk(over: Mapping[str, Any]) -> EnvRules:
             v = {**d, **(over or {})}
-            check_enabled(v)
+            check_entry(v)
             return EnvRules(enabled=v.get("enabled", True), allowed_at_create=v.get("allowedAtCreate", True),
                             max_extension_days=v.get("maxExtensionDays", 30),
                             max_lifetime_days=v.get("maxLifetimeDays", 180),
