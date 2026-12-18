@@ -395,7 +395,7 @@ cmapi never logs in to a cluster. The cluster-baseline process creates the cmapi
 
 **Six checks before a cluster is read.**
 
-1. Discover: watch cmapi-imports plus a 5-minute relist. A failed list keeps the previous set.
+1. Discover: list cmapi-imports at start and every 300 seconds by default (no watch is built). A failed list keeps the previous set.
 2. Parse the Secret. Refused for a missing field, a duplicate cluster ID, insecure with caData, invalid caData, or userinfo in apiUrl.
 3. Choose the TLS mode: caData, trusted bundle, or insecure where the environment allows it (rnd only by default).
 4. Connect with GET /version. Fails as unreachable or cert-verify-failed, naming the trust store and the fix.
@@ -665,7 +665,7 @@ Keycloak's own metrics reach the same Prometheus through a ServiceMonitor in cma
 | cmapi\_process\_memory\_bytes, cmapi\_process\_memory\_limit\_bytes | component | cgroup memory.current, memory.max; limit absent when unlimited |
 | cmapi\_process\_cpu\_usage\_seconds\_total, cmapi\_process\_cpu\_limit\_cores | component | cgroup cpu.stat usage\_usec, cpu.max; rate(usage) / limit is utilisation |
 | cmapi\_process\_cpu\_periods\_total, cmapi\_process\_cpu\_throttled\_periods\_total, cmapi\_process\_cpu\_throttled\_seconds\_total | component | cgroup cpu.stat; the saturation signal |
-| cmapi\_event\_loop\_lag\_seconds (histogram) | component | an asyncio probe every second; a blocked loop delays every request on that pod |
+| cmapi\_event\_loop\_lag\_seconds (histogram) | component | not built (#1061); the loop's heartbeat is read by `/livez` and exported as no metric. A blocked loop delays every request on that pod |
 | cmapi\_component\_replicas | component, state (desired, ready) | the Deployments in the cmapi namespace, through a Role with get, list, watch on deployments |
 | cmapi\_db\_pool\_connections, cmapi\_db\_pool\_size | component, state (in\_use, idle, overflow, waiting) | SQLAlchemy pool events |
 | cmapi\_db\_size\_bytes | schema (cmapi, capacity) | pg\_total\_relation\_size summed per schema |
