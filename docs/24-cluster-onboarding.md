@@ -158,7 +158,7 @@ Edit the existing `clusters` value inside `data["clusters.yaml"]` and preserve i
 | simulatedCapacity | Optional positive cpu and memory quantities. Supplies the size for the capacity check. |
 | metadata | Empty or omitted. Non-empty metadata is unbuilt and stops startup. |
 
-Field validation and defaults: `core/registry.py:221-304`, `core/registry.py:339-423`, `docs/18-configuration.md:1124-1138`.
+Field validation and defaults: `core/registry.py:221-304`, `core/registry.py:339-423`, `docs/18-configuration.md:1171-1185`.
 
 ### Set up delivery
 
@@ -221,7 +221,7 @@ Expect **connected** and no findings for a fully configured OpenShift import. Ch
 cmapi_cluster_status{cluster_id="OCP_EXAMPLE",status="connected"}
 ```
 
-CmapiClusterUnreachable fires after ten minutes unreachable. CmapiClusterTokenExpiring fires at 10% or less of the issued lifetime remaining. Check cmapi_cluster_token_expiry_seconds, cmapi_cluster_token_lifetime_seconds and cmapi_cluster_token_renewals_total by outcome. See `deploy/helm/cmapi/templates/monitoring.yaml:106-112`, `deploy/helm/cmapi/templates/monitoring.yaml:124-128` and `core/observability.py:93`.
+CmapiClusterUnreachable fires after ten minutes unreachable. CmapiClusterTokenExpiring fires at 10% or less of the issued lifetime remaining. Check cmapi_cluster_token_expiry_seconds, cmapi_cluster_token_lifetime_seconds and cmapi_cluster_token_renewals_total by outcome. See `deploy/helm/cmapi/templates/monitoring.yaml:106-112`, `deploy/helm/cmapi/templates/monitoring.yaml:124-128` and `core/observability.py:96`.
 
 ## 5. Token lifetime and renewal
 
@@ -252,6 +252,6 @@ Messages and fixes: `core/registry.py:81-88`, `core/registry.py:154-185`, `core/
 
 ## 7. What still requires a manual change
 
-“Today step 3 is manual.” The cluster-onboard operation can wait for import and run preflight. It cannot open the clusters.yaml PR. For Thanos, preflight checks platform Prometheus retention (at least 15 days, or unlimited). For an applicable root Application, it checks Synced. A registered cluster skips propose-registry and wait-request. The optional smoke test runs in apply mode. Custom Git paths, per-cluster notify and non-empty metadata are also unbuilt. See `docs/02-technical-design-v2.md:847`, `cmapi/src/cmapi/ops/templates/cluster-onboard.yaml:1-8` and `core/registry.py:281-303`.
+“Today step 3 is manual.” The cluster-onboard operation can wait for import and run preflight. It cannot open the clusters.yaml PR. For Thanos, preflight checks platform Prometheus retention (at least 15 days, or unlimited). For an applicable root Application, it checks Synced. A registered cluster skips propose-registry and wait-request. The optional smoke test runs in apply mode. Custom Git paths, per-cluster notify and non-empty metadata are also unbuilt. See `docs/02-technical-design-v2.md:848`, `cmapi/src/cmapi/ops/templates/cluster-onboard.yaml:1-8` and `core/registry.py:281-303`.
 
 External references already checked by the project: [Kubernetes RBAC, binding restrictions, read 2026-12-02](reviews/2026-12-02-deliverer/README.md#the-sources-read-2026-12-02), [Kubernetes TokenRequest, read 2026-11-20](20-cluster-token-renewal.md#sources-read-on-2026-11-20), and [OpenShift monitoring Role and Querier proxy, read 2026-11-26](21-usage-from-thanos.md#sources-read-on-2026-11-26).

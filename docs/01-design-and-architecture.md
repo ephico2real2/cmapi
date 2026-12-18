@@ -187,7 +187,7 @@ Each layer only calls the one below it through a published interface: clients th
 - **Attention:** facets.attention counts quota-tight, near limit (80% or more of any hard limit), open recommendation, oversized, idle and open request over the current filters; each count is a one-click filter. Severity for sorting: quota-tight or 95% used 3, 80% used 2, a recommendation, oversized or idle 1, ties by name.
 - **Export:** :export?format=csv streams every row matching the same filters in the same order, capped at 10,000 rows and written to the audit log.
 - **Scope and source:** every row, count, letter, suggestion and export covers only the environments where the caller's roles grant objects:read (requests:read for the request list); there is no team or namespace-name scope. Rows come from the watch cache joined in memory with the latest verdicts and recommendations; nothing calls Thanos and nothing queries the database per row. A cluster that cannot be reached keeps its rows, marked stale with the time of the last good read.
-- **Budgets:** a page answers in under 300 ms p95 and a suggestion in under 150 ms p95 at 5,000 namespaces per instance.
+- **Budgets:** a page answers in under 300 ms p95 and a suggestion in under 150 ms p95 at 5,000 namespaces per instance. They are proven for one API pod of the prod size with its share of the design load: 30 requests a second over prod's 3 pods is 10 a second for each, about 3.3 page reads and 6.7 suggestions (#1126, the owner's decision 58). Past its capacity a pod refuses at once with 503 `overloaded` and `Retry-After` instead of answering late (docs/18, "The API's capacity").
 
 **Adding an offering**, for example a NetworkPolicy baseline:
 

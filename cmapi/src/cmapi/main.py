@@ -3,6 +3,7 @@ documented routers, refuses to start with an undocumented route, serves /docs, /
 from __future__ import annotations
 
 import asyncio
+import gc
 import html
 import json
 import os
@@ -43,6 +44,7 @@ from cmapi.core.etag import etag_of, not_modified
 from cmapi.core.http_settings import too_large
 from cmapi.core.component_samples import Sampler
 from cmapi.core.kpi import cgroup_figures, register_collectors
+from cmapi.core.loadshed import LoadSheddingMiddleware
 from cmapi.core.models import NUL_REFUSED, SURROGATE_CODE
 from cmapi.core.problem_docs import problem_html, problems_index_html
 from cmapi.core.observability import api_metrics, configure_logging, instrument, log
@@ -318,6 +320,9 @@ def create_app(s: Settings | None = None, ctx: AppContext | None = None) -> Fast
                        max_bytes=ctx.cfg.max_request_body_bytes)
     app.add_middleware(UnhandledToProblemMiddleware, problem_response=problem_response)
     app.add_middleware(RefuseNulMiddleware, problem_response=problem_response)
+    # Outside the three above, so a request refused for load costs nothing more; inside the request ID, the access log and
+    # CORS (instrument and the CORS middleware, added below), so its 503 has them as every other answer has (#1126).
+    app.add_middleware(LoadSheddingMiddleware, problem_response=problem_response, limit=s.max_concurrent_requests)
 
     instrument(app)
     # A value of cors.allowedOrigins that is not an origin stops the start here. The CORS middleware is added at the end, when
@@ -683,6 +688,9 @@ def _add_servers(app: FastAPI, cfg: InstanceConfig) -> None:
 def run() -> None:
     import uvicorn
     s = settings()
+    # Python's default of 700 new objects made the collector walk the whole watch cache every few list pages (#1126). Why
+    # 100,000 is beside the default in settings.py. Only the first threshold changes; the other two stay Python's.
+    gc.set_threshold(s.gc_young_threshold, *gc.get_threshold()[1:])
     uvicorn.run("cmapi.main:create_app", factory=True, host="0.0.0.0", port=s.bind_port, log_level=s.log_level.lower(),
                 proxy_headers=True, forwarded_allow_ips="*", timeout_graceful_shutdown=20)
 

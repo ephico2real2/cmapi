@@ -31,6 +31,7 @@ from cmapi import __version__
 from cmapi.core.errors import BASE, Problem
 from cmapi.core.etag import STALE_READ
 from cmapi.core.http_settings import DEFAULT_MAX_REQUEST_BODY_BYTES, too_large
+from cmapi.core.loadshed import RETRY_AFTER_SECONDS, overloaded
 from cmapi.core.models import ProblemDetail
 from cmapi.core.ratelimit import rate_class
 
@@ -155,6 +156,7 @@ PROBLEMS: dict[str, tuple[int, str]] = {
                                            "no adapter in this build; set it to builtin, which runs the same templates in the "
                                            "cmapi worker"),
     "validator-busy": (503, "The policy check is temporarily busy. Try again after the delay in Retry-After."),
+    "overloaded": (503, overloaded().detail),
     "internal-error": (500, "The service failed. Give the X-Request-Id of this answer to the platform team"),
     "docs-assets-missing": (503, "The Swagger UI bundle is not in /opt/app-root/static"),
 }
@@ -255,6 +257,7 @@ PROBLEM_EXTRAS: dict[str, dict[str, Any]] = {
     "validator-unavailable": {"retryAfter": 60},
     "validator-busy": {"retryAfter": 15},     # CMAPI_VALIDATOR_WAIT_SECONDS, here its default (core/validate, #708)
     "rate-limited": {"retryAfter": 2},
+    "overloaded": {"retryAfter": RETRY_AFTER_SECONDS},      # core/loadshed.py, #1126
     "no-placement": {"excluded": [{"clusterId": "CRC", "reason": "no-cpu-headroom",
                                    "detail": "needs 16 cores, 8 cores left after committed quota and active reservations"}]},
     "folder-holds-submodule": {"paths": ["clusters/CRC/namespaces/payments-dev/vendor"]},

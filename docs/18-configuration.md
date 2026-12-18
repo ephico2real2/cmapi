@@ -320,6 +320,53 @@ processes" limit is missing). A plan takes a slot before it runs either CLI and 
 - **The chart** sets the three from `api.validator.concurrency`, `.queue` and `.waitSeconds`, and its `values.schema.json`
   holds the same bounds, so `helm install`, `upgrade`, `lint` and `template` refuse a value out of range or a misspelt key.
 
+### The API's capacity
+
+One API pod is one Python process (`cmapi-api`, `uvicorn.run` with no workers), and Python runs one of its threads at a time.
+So a pod does about one CPU of handler work whatever its CPU limit, and an instance gets more by running more pods. FastAPI,
+"Server Workers" (fetched 2026-12-18): on Kubernetes "you will probably **not** want to use workers and instead run **a single
+Uvicorn process per container**"; "FastAPI in Containers": "handle replication at the cluster level". The budgets of docs/01
+(a page under 300 ms p95, a suggestion under 150 ms p95) are therefore proven for one pod of the prod size with its share of
+the design load: 30 requests a second over prod's 3 pods is 10 a second for each (#1126, the owner's decision 58).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CMAPI_MAX_CONCURRENT_REQUESTS` | `20` | Requests under `/api/` that the process answers at once. The next is refused at once. 0 to 40; 0 is no limit |
+| `CMAPI_GC_YOUNG_THRESHOLD` | `100000` | The first threshold of Python's garbage collector in the API process. At least 700, Python's default |
+
+- **The answer over the limit** is 503 `overloaded` with `Retry-After: 1` and `retryAfter` 1 (RFC 9110, section 15.6.4: 503 is
+  for "a temporary overload", and "The server MAY send a Retry-After header field"; section 10.2.3: delay-seconds is a whole
+  number, so 1 is the shortest wait it can name). Nothing was done. The detail gives no count of the pod (RFC 9457, section 5).
+  The front door sends an idempotent request that got it to another pod once (`proxy_next_upstream`, docs/02, "The front
+  door").
+- **What counts.** A request whose path starts with `/api/`, from its arrival to the end of its answer. `/readyz`, the
+  metrics port's `/livez`, the documentation pages and `/problems` are not counted and never refused, so a full pod stays in
+  its Service and is not restarted. The refusal comes before the sign-in, so it costs the pod no token check.
+- **Why not uvicorn's `limit_concurrency`** (uvicorn 0.32.1, `protocols/http/flow_control.py` and `httptools_impl.py`): its 503
+  is a fixed answer with no `Retry-After` and no setting to add one; it counts open connections, so nginx's idle keep-alive
+  connections would use the limit up; and it refuses every path, `/readyz` too. The limit is cmapi's own middleware,
+  `cmapi/src/cmapi/core/loadshed.py`.
+- **Why 20** (`docs/reviews/2026-12-18-issue-1126/README.md`: in process on a Mac, 5,000 namespaces and 15,000 requests).
+  A request of the design load's mix took 29 ms of the process's CPU, so one process is full near 34 requests a second,
+  between three and four times one pod's share: at three times nothing was refused, and at four the CPU was full. A request
+  let in when 20 are inside waits for about 20 others. Measured at four and six times the share: the answered requests'
+  p95 was 0.5 to 0.9 s, where each waited the client's whole 10 s with no limit (#1126), and a refusal's p95 was 0.13 to
+  0.16 s. 20 also leaves room for the 5 plans that the validator's slots hold at most (one running and four waiting, which
+  use none of this process's CPU), and is under AnyIO's 40 worker threads, past which requests wait where nothing counts
+  them. Lower it and a full pod answers sooner and refuses more; raise it and the reverse. A pod that refuses at its share
+  of the load needs another pod beside it, not a higher limit.
+- **The garbage collector.** Python's default looks for reference cycles after every 700 new objects. A quota page builds
+  about 30,000 for its rows at 5,000 namespaces and frees them when it answers. With the default the collector ran 44 times
+  inside each quota page, which moved the rows to its oldest generation, and at every fourth page it then walked the whole
+  watch cache, 0.13 s each time. At one pod's share of the load it ran for 31 s of a 90 s run. At 100,000, three times what
+  one request holds, a request frees its own rows: the collector ran 0 to 2 times in each 90 s run, 0.04 to 0.08 s each. It
+  still collects real cycles. The Python reference, `gc.set_threshold` (3.12, fetched 2026-12-18): "When the number of
+  allocations minus the number of deallocations exceeds *threshold0*, collection starts."
+- **What an operator sees.** `cmapi_overloaded_total` counts each refusal. The access log line `http` has it with status 503
+  and the route `unmatched` (it is refused before routing), and `cmapi_http_requests_total{route="unmatched",status="503"}`
+  counts it too. Refusals at a normal load say the instance needs more API pods.
+- **The chart** has no value for either variable yet: the defaults are in the image.
+
 ### The policy engine
 
 `instance.policy` decides whether Kyverno runs, and in which mode, for each environment. The code is `cmapi/src/cmapi/core/policy.py`. The chart value is `instance.policy`.
@@ -1246,6 +1293,7 @@ docs/reviews/2026-12-02-cap/README.md records why each default is what it is.
 | `CMAPI_COMPONENT_SAMPLE_SECONDS` | `30` | How often each API and worker process writes its own cgroup figures to `component_samples`, which `GET /api/v1/admin/kpi` reads for every component and its CPU rate (#147, #311). `0` turns the sampling off: the KPIs tab then shows the answering process only, with no rate. At most `30`: a process with no sample in 90 seconds is shown as stopped, so a larger value stops the start |
 | `CMAPI_WORKER_ID` | The host name | The name of the worker in a lease |
 | `CMAPI_VALIDATOR_CONCURRENCY`, `CMAPI_VALIDATOR_QUEUE`, `CMAPI_VALIDATOR_WAIT_SECONDS` | `1`, `4`, `15` | The slots of the policy check in each process: how many plans run kubeconform and Kyverno at once, how many wait, and for how long, before 503 `validator-busy` with `Retry-After` (#708). A value out of range stops the start. See "The validator's slots" |
+| `CMAPI_MAX_CONCURRENT_REQUESTS`, `CMAPI_GC_YOUNG_THRESHOLD` | `20`, `100000` | The API process's load shedding and its garbage collector's first threshold (#1126; "The API's capacity" above): past the first, a request under `/api/` is refused at once with 503 `overloaded` and `Retry-After: 1`. The chart does not set them |
 | `CMAPI_KYVERNO_VERSION` | None | When set and a served environment runs Kyverno, the `kyverno` binary must be exactly this version (the whole `Version:` line of `kyverno version`, #395, #412), or cmapi does not start (`core/validate/__init__.py`). `GET /api/v1/admin/integrations` reports it as `policy.kyvernoVersion` (`core/policy.py`, `view`). The image sets it from `KYVERNO_VERSION` in `cmapi/Containerfile` (#390) |
 | `CMAPI_KUBECONFORM_SCHEMAS` | None | The `-schema-location` of kubeconform (`core/context.py`) |
 | `CMAPI_KUBERNETES_VERSION` | None | The `-kubernetes-version` of kubeconform (`core/context.py`) |

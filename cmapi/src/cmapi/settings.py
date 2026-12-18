@@ -13,6 +13,22 @@ from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# The two defaults of "The API's capacity" (docs/18), from the measurements of docs/reviews/2026-12-18-issue-1126/README.md:
+# one process, 5,000 namespaces and 15,000 requests.
+#
+# 20 requests at once. One process does about one CPU of handler work (the GIL). A request of the design load's mix took
+# about 0.03 s of it, so the process was full between 3 and 4 times one pod's share of 10 requests a second. A request let
+# in when 20 are inside waits for about 20 others, well under a second of CPU, where it waited the client's whole 10 s
+# with no limit. 20 also leaves room for the 5 plans the validator's slots hold at most (they wait without using this
+# process's CPU) and is under AnyIO's 40 worker threads, past which requests wait where nothing counts them.
+#
+# 100,000 new objects before a young collection. A list page builds about 30,000 for its rows and frees them when it
+# answers. Python's default of 700 ran the collector many times inside one page, moved the rows to the oldest generation,
+# and so walked the whole watch cache every few requests, 0.13 s or more each time. 100,000 is three times what one
+# request holds, so a request frees its own rows; the collector still runs, and still collects real cycles.
+MAX_CONCURRENT_REQUESTS_DEFAULT = 20
+GC_YOUNG_THRESHOLD_DEFAULT = 100_000
+
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="CMAPI_", extra="ignore")
@@ -97,6 +113,16 @@ class Settings(BaseSettings):
                                  "with 503 validator-busy")
     validator_wait_seconds: float = Field(default=15.0, ge=0, le=60, allow_inf_nan=False, description="How long a plan "
                                           "waits for a slot before 503 validator-busy; Retry-After is this, rounded up")
+
+    # Load shedding and the garbage collector of the API process (#1126; docs/18, "The API's capacity"). Both defaults are
+    # from the measurements of docs/reviews/2026-12-18-issue-1126/README.md, at 5,000 namespaces.
+    max_concurrent_requests: int = Field(default=MAX_CONCURRENT_REQUESTS_DEFAULT, ge=0, le=40, description="API requests "
+                                         "(paths under /api/) that this process answers at once; the next is refused at "
+                                         "once with 503 overloaded and Retry-After. 0 turns the limit off. At most 40, "
+                                         "AnyIO's worker threads, which run the handlers")
+    gc_young_threshold: int = Field(default=GC_YOUNG_THRESHOLD_DEFAULT, ge=700, description="threshold0 of Python's garbage "
+                                    "collector in the API process (gc.set_threshold): the new objects it lets build up "
+                                    "before it looks for cycles. 700 is Python's own default")
 
     @property
     def metadata_keys_path(self) -> Path:

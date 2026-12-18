@@ -417,14 +417,14 @@
   "                       timeout_hours=d[\"timeoutHours\"], reasons=tuple(d[\"reasons\"]), auto=d.get(\"auto\"),",
   "                       auto_fallback=d.get(\"autoFallback\"), group_path=d.get(\"groupPath\", LEGACY_GROUP_PATH))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|410-411": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|413-414": [
   "            if permission:",
   "                desc += f\"\\n\\n**Requires** `{permission}`.\""
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|416-416": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|419-419": [
   "            x: dict[str, Any] = {\"x-cmapi-permission\": permission, \"x-cmapi-plugin\": self.plugin,"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|439-442": [
+ "docs/14-authorization.md|cmapi/src/cmapi/core/docs.py|442-445": [
   "            # A GET answers HEAD on its own route (#605), declared here where the route is made. Since FastAPI 0.137.0 each",
   "            # app that includes this router serves this route object, so HEAD added per app reached the other apps of the",
   "            # process (main.py, _serve_head_with_get; #654 review).",
@@ -663,31 +663,31 @@
   "        # part of the public contract, so they stay in the row and out of the response.",
   "        \"approval\": approval_view(req, ledger), \"requester\": public_record(row.requester),"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|227-228": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|229-230": [
   "    app.include_router(health.router)",
   "    app.include_router(health.version_router)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|232-236": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|234-238": [
   "    authed_routers = (me.router, requests.router, operations.router, admin.router, *cfg.plugins.routers())",
   "    # Each route that takes a token takes one from its caller's bucket, after the sign-in (routers/__init__.py, rate_limit;",
   "    # #689). The routes with no token (the version, health, the problem pages, the docs) have no caller to count.",
   "    for r in authed_routers:",
   "        app.include_router(r, dependencies=[Depends(authed), Depends(limited)])"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|291-292": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|293-294": [
   "            with api_metrics(s.metrics_port, ctx.cfg.name, s.component):",
   "                yield"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|332-334": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|337-339": [
   "    @app.exception_handler(Problem)",
   "    async def problem_handler(_: Request, exc: Problem) -> Response:",
   "        return problem_response(exc, dict(unauthenticated_headers(exc)))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|434-435": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|439-440": [
   "    if docs_enabled:",
   "        _add_docs(app, ctx, docs_cfg, authed, problem_response)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|468-482": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|473-487": [
   "def _add_problem_pages(app: FastAPI, ctx: AppContext, problem_base: str) -> None:",
   "    \"\"\"/problems and /problems/{code}: what the `type` of a problem resolves to (RFC 9457, section 4; #182).",
   "",
@@ -704,10 +704,10 @@
   "            raise Problem(404, \"object-not-found\", \"No such problem type. /problems lists each one\")",
   "        return HTMLResponse(problem_html(code, problem_base, ctx.cfg.name))"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|494-494": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|499-499": [
   "    guard = [] if docs_cfg.get(\"public\", True) else [Depends(authed), Depends(rate_limit(authed))]"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/main.py|548-550": [
+ "docs/14-authorization.md|cmapi/src/cmapi/main.py|553-555": [
   "    @app.get(\"/docs/oauth2-redirect\", include_in_schema=False)",
   "    def docs_redirect() -> Response:",
   "        return get_swagger_ui_oauth2_redirect_html()"
@@ -741,13 +741,13 @@
   "                                \"objects:read only in some environments, and only a role that is not limited reads it\",",
   "                                code=\"environment-forbidden\")"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|215-215": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|223-223": [
   "    require_read(c, who, cluster_id)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|255-255": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/namespaces/router.py|264-264": [
   "    require_read(c, who, cluster_id)"
  ],
- "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|70-71": [
+ "docs/14-authorization.md|cmapi/src/cmapi/plugins/quotas/__init__.py|68-69": [
   "        env = st.policy.environment if st.policy else None",
   "        if env is None or not c.cfg.roles.allowed(who, \"objects:read\", env):"
  ],
@@ -1096,7 +1096,7 @@
  "docs/15-keycloak-integration.md|cmapi/src/cmapi/core/identity/claims.py|99-99": [
   "            groups=frozenset(claims.get(\"groups\", [])),"
  ],
- "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|225-226": [
+ "docs/15-keycloak-integration.md|cmapi/src/cmapi/main.py|227-228": [
   "                  swagger_ui_init_oauth={\"clientId\": \"cmapi-docs\", \"usePkceWithAuthorizationCodeGrant\": True,",
   "                                         \"scopes\": \"openid\"})"
  ],
@@ -2518,7 +2518,7 @@
   "REPORT_KINDS = (\"PolicyReport\", \"ClusterPolicyReport\")",
   "POLICY_KINDS = (\"ValidatingPolicy\",)"
  ],
- "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/observability.py|93-93": [
+ "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/observability.py|96-96": [
   "CLUSTER_TOKEN_RENEWALS = Counter(\"cmapi_cluster_token_renewals_total\", \"Import token renewal attempts\", [\"cluster_id\", \"outcome\"])"
  ],
  "docs/24-cluster-onboarding.md|cmapi/src/cmapi/core/pipeline.py|337-344": [
@@ -4298,7 +4298,7 @@
   "    resourceNames: [thanos-querier]",
   "    verbs: [get]"
  ],
- "docs/24-cluster-onboarding.md|docs/02-technical-design-v2.md|847-847": [
+ "docs/24-cluster-onboarding.md|docs/02-technical-design-v2.md|848-848": [
   "**Onboarding becomes shorter.** The bootstrap and store-credential steps leave cluster-onboard; the baseline does that work. What remains, as designed. *Built (#26) on the built-in engine (`cmapi/src/cmapi/ops/templates/cluster-onboard.yaml`): step 1, and step 2 (#763): the import's check (connected, no finding, with the reader's Thanos grants, #724); then the platform Prometheus's time retention, its gauge `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in openshift-monitoring read through the Thanos Querier as usage is, at least 15 days, 0 being no time limit; and the root Application of `delivery.argocd` with `status.sync.status` Synced. A check that cannot be read is a finding. The retention check applies when `capacity.yaml` `usage.source` is `thanos`, the root Application in `argocd` mode and in `gitops` mode with `delivery.signal: argocd`; otherwise the step's `notApplicable` output says why (`cmapi/src/cmapi/ops/__init__.py`, `preflight`; docs/reviews/2026-12-01-issue-763). Both checks run, and one Failed step names every finding. A root Application template with {namespace} is not applicable: the cluster has none before its first namespace. The fix text of a short retention names the setting: prometheusK8s.retention in openshift-monitoring/cluster-monitoring-config. Not built: step 3 (`POST /api/v1/admin/clusters:propose`, #761; a cluster that clusters.yaml names skips it and step 4). Today step 3 is manual. Step 5 is built (#765; docs/reviews/2026-12-08-issue-765): `smoke-test` creates `cmapi-smoke-<the operation ID's 8 hex>`, within the instance's name rules (`abc-cmapi-smoke-<hex>-dev` on CRC), in the cluster's own environment, through an ordinary create and then an ordinary delete, each opened for the person who started the run and sent by svc-cmapi-workflows, decided by the approval rules, and waited on until synced. Its labels, annotations and tier are integrations.yaml `operations.smokeTest`, checked as any create's are. The delete's prune is an operator's, as every delete's. A smoke request that ends unsynced fails the step; `sync_failed`, `merge_failed` and `awaiting_prune` wait, with what a person does in the step's note. The smoke test is off unless `integrations.yaml operations.smokeTest.enabled` is true (owner decision 37): off, the step is Skipped with its reason and the run can succeed. The smoke name (`cmapi-smoke-*`, within the instance's name ends) is the smoke test's alone: every other request is refused it (422 `reserved-namespace`), and a smoke request is never reverted. The step runs only in apply mode. It deletes only what its own create made, identified by that create, never by the name alone: the create's plan needs an empty folder at the commit it reads; its first write is a create-only POST of the Namespace, which the API server refuses for a name it holds, and the UID of the answer is recorded at once; the delete is opened only when the live Namespace has that UID and the folder is exactly the files the create wrote; and the prune deletes that UID only, sent as the delete's precondition, and nothing while a pod or a PVC is in the namespace. Otherwise the namespace is left as it is and the report names it. The template's exit step `cleanup` (`onExit`) runs whatever the run's end, a cancel included, and removes the smoke namespace when the smoke test left it. The run's report names both requests.*"
  ],
  "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|720-720": [
@@ -4323,7 +4323,7 @@
   "2. `helm upgrade --install` of chart 3.10.0 (Kyverno v1.20.0, the CLI pin) with `deploy/kyverno/kind-values.yaml`, `--wait --timeout 8m`. A failed install stops it before any policy.",
   "3. A server dry run of the three files, with field manager `cmapi-policies`. The apply runs only when the dry run exits 0, and a refused dry run stops the script (`|| die`: in a script under `set -e`, a bare `&&` list that fails does not stop it)."
  ],
- "docs/24-cluster-onboarding.md|docs/18-configuration.md|1124-1138": [
+ "docs/24-cluster-onboarding.md|docs/18-configuration.md|1171-1185": [
   "| Key | Type | Default | Meaning |",
   "|---|---|---|---|",
   "| `clusterId` | text | None | The ID, in the list form |",
