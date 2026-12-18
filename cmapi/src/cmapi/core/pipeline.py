@@ -346,6 +346,18 @@ class Pipeline:
             raise Problem(503, "cluster-unreachable", f"Cannot count the workloads in {ns}: {str(exc)[:200]}",
                           extra={"retryAfter": 30}) from exc
 
+    def live_namespace_uid(self, cluster_id: str, ns: str) -> str | None:
+        """The UID of the Namespace on the cluster now, or None when the cluster holds none. Every delete's plan records it
+        (the fact `namespaceUid`), and the prune deletes that object and no other (#1051). A live read, as workload_counts:
+        unknown is 503, and the watch cache, which may be behind, is not asked."""
+        try:
+            live = self.registry.cache(cluster_id).client.get_object("Namespace", None, ns)
+        except (ClusterUnreachable, KubeError, BadResponse) as exc:
+            raise Problem(503, "cluster-unreachable", f"Cannot read the namespace {ns}: {str(exc)[:200]}",
+                          extra={"retryAfter": 30}) from exc
+        uid = ((live or {}).get("metadata") or {}).get("uid")
+        return uid if isinstance(uid, str) and uid else None
+
     # ---- plan a create or update
     def plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
                        if_match: str | None = None, reason: str | None = None, submitted_by: Identity | None = None,
@@ -859,7 +871,9 @@ class Pipeline:
                  "requesterClient": who.client_id if who.kind == "service" else None,
                  "protected": self.cfg.approvals.is_protected(labels), "namespaceAgeDays": age_days,
                  "pods": pods, "pvcs": pvcs, "reason": reason, "clusterLabels": dict(st.policy.labels),
-                 **(extra_facts or {})}
+                 **(extra_facts or {}),
+                 # Last, so that no caller's fact replaces it: the one object this delete's prune may remove (#1051).
+                 "namespaceUid": self.live_namespace_uid(cluster_id, ns)}
         requirement = self._decide(facts)
         files = self.renderer.delete(cluster_id, ns, removed)
         cap = CapacityResult("fits", True, None, {"source": "delete"})
@@ -1243,7 +1257,8 @@ class Pipeline:
                 created = None
             pods, pvcs = self.workload_counts(cluster_id, ns)
             facts.update(pods=pods, pvcs=pvcs, namespaceAgeDays=(utc_today() - created).days if created else 0,
-                         protected=self.cfg.approvals.is_protected(labels))
+                         protected=self.cfg.approvals.is_protected(labels),
+                         namespaceUid=self.live_namespace_uid(cluster_id, ns))
         else:
             cap, restored, usage, beyond, hold = self.restore_facts(cluster_id, env, ns, prev, target, session=session)
             facts.update(restored)

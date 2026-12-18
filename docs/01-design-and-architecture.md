@@ -246,7 +246,7 @@ The figure is steps 8 and 9 as they are since #286. The nine steps:
    - `argocd`: as before, the read runs after Argo CD reports this folder Synced at a revision holding the merge.
    - `apply`, for a cluster with no deliverer, such as CRC: cmapi's worker applies before the merge (#286). GitHub Actions never apply: they only validate.
 
-   A delete stops in awaiting\_prune until a read finds the namespace gone: after an operator confirms the prune in Argo CD (`argocd`), after `POST /admin/prune:confirm` and the worker's delete (`apply`), or whenever the deliverer removes it (`gitops`). The design: `docs/reviews/2026-11-27-issue-751/README.md`.
+   A delete stops in awaiting\_prune until a read finds the namespace gone: after an operator confirms the prune in Argo CD (`argocd`), after `POST /admin/prune:confirm` and the worker's delete (`apply`), or whenever the deliverer removes it (`gitops`). The worker's delete removes one object only: the Namespace whose UID the delete's plan recorded, sent as the delete's precondition. A namespace that was deleted and made again under the same name since is not that object: it is left, the request is sync\_failed and its note says what a person does (#1051, `docs/reviews/2026-12-17-issue-1051/README.md`). The design: `docs/reviews/2026-11-27-issue-751/README.md`.
 
 | State | Entered when | Moves to | Lock | Reservation |
 | --- | --- | --- | --- | --- |

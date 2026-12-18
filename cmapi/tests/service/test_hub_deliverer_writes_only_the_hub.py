@@ -219,8 +219,8 @@ class WorkerClient(FakeWrites):
     def apply(self, doc, field_manager="cmapi-deliverer"):
         return self.hub.apply(doc, field_manager)
 
-    def delete(self, kind, namespace, name):
-        return self.hub.delete(kind, namespace, name)
+    def delete(self, kind, namespace, name, *, uid=None):
+        return self.hub.delete(kind, namespace, name, uid=uid)
 
     def close(self):
         self.closed = True

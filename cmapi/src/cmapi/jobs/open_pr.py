@@ -153,7 +153,8 @@ def open_revert(ctx: AppContext, s: Session, job: JobRow) -> None:
             created = None
         pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace)
         facts.update(pods=pods, pvcs=pvcs, namespaceAgeDays=(utc_today() - created).days if created else 0,
-                     protected=ctx.cfg.approvals.is_protected(labels))
+                     protected=ctx.cfg.approvals.is_protected(labels),
+                     namespaceUid=ctx.pipeline.live_namespace_uid(row.cluster_id, row.namespace))
     # In this job's transaction, which holds the request's row lock (repo.move): a second pooled session would need a spare
     # connection while it holds that lock (#696).
     requirement = ctx.pipeline._decide(facts, session=s)

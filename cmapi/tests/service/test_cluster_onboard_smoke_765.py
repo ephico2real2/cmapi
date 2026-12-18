@@ -549,7 +549,7 @@ def test_a_workload_list_that_keeps_failing_ends_the_prune_at_its_timeout(smoke_
 def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world, monkeypatch):
     """The window between the deliverer's read and its delete: the namespace read is the smoke one, and the one there when
     the delete arrives is not. The UID goes with the delete as DeleteOptions.preconditions, so the API server answers 409 and
-    nothing is deleted."""
+    nothing is deleted. The request says so and ends sync_failed, as every refused prune (#1051, #1052)."""
     client, ctx, git, kube, validator, keys = smoke_world
     op_id, smoke = to_the_prune(smoke_world)
     name, delete_id = smoke_name(op_id), smoke["outputs"]["deleteRequestId"]
@@ -561,10 +561,11 @@ def test_the_prune_sends_the_uid_it_read_as_the_deletes_precondition(smoke_world
     monkeypatch.setattr(kube, "get_object", lambda kind, ns, n: copy.deepcopy(read) if (kind, n) == ("Namespace", name)
                         else real(kind, ns, n))
     confirm_prune(smoke_world, name)
-    with pytest.raises(KubeError) as refused:
-        drive(ctx)
-    assert refused.value.status == 409 and kube.objects[("Namespace", "", name)] == copied
-    assert request(smoke_world, delete_id)["status"] == "awaiting_prune"
+    drive(ctx)
+    assert kube.objects[("Namespace", "", name)] == copied
+    refused = request(smoke_world, delete_id)
+    assert refused["status"] == "sync_failed", refused["status"]
+    assert any("409" in (e["note"] or "") and "nothing deleted" in (e["note"] or "") for e in refused["events"]), refused["events"]
 
 
 @pytest.mark.parametrize("when", ["before-create", "after-create"])

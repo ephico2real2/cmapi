@@ -2343,7 +2343,7 @@ The limitranges plugin is gone: the LimitRange now comes from the tier catalog, 
 | merge | gitops or argocd mode, a delete, or applied | The merge check, then the host's merge pinned to a sha; adopts a merge the default branch holds, and reads the PR back after a refusal or an error (#834, #844); merge\_failed after an apply | 2 |
 | merge\_recheck | A pre-apply merge remains unconfirmed after five attempts | Reads the PR. If open, closes it and reads again. Adopts a confirmed merge or fails a confirmed close. While reads fail, keeps the request in pr\_open with its lock and branch, retries with backoff, then queues another recheck after 405 seconds | 2 |
 | watch\_sync | merged, or a :retry from sync\_failed | Waits for the full-plan read (`core/plan_read.py`): after Argo CD's own gate in argocd mode, after cmapi's apply in apply mode, alone in gitops mode (#751). Synced; sync\_failed at `syncTimeout` with the differences named; in gitops, awaiting\_prune when only unpruned removals are left. A delete moves to awaiting\_prune | 2 |
-| prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`). A gitops change: the full-plan read, until each removed object is gone | 2 |
+| prune | awaiting\_prune | A delete: the namespace's absence by a read (apply mode deletes it first, after `POST /admin/prune:confirm`, and only the Namespace whose UID the delete's plan recorded, #1051). A gitops change: the full-plan read, until each removed object is gone | 2 |
 | git\_cleanup | A final state, or merged | Closes a PR left open, deletes the branch with a lease, removes the worktree | 2 |
 | git\_reconcile | Every 15 minutes | PRs and branches a crashed worker left. One whose request the database lacks, and whose head is not in main, is kept for the reconcile operation (#796) | 2 |
 | webhook\_prune | Daily | Deletes the Git webhook's delivery IDs older than 7 days; GitHub redelivers deliveries of the past 3 days (#783) | 2 |
@@ -2524,7 +2524,7 @@ that another manager co-owns. The design, with its primary sources: `docs/review
 | --- | --- | --- | --- | --- |
 | `gitops` | Whatever applies `main`: Argo CD, Flux, ACM, a pipeline | Git main's folder is the plan | awaiting\_prune, until a read finds the namespace gone | awaiting\_prune at `syncTimeout`, with an operator's notice |
 | `argocd` | Argo CD | Git main's folder is the plan; Argo CD compared a revision holding the merge; this folder's objects Synced | awaiting\_prune, until the operator's confirmation in Argo CD and a read of absence | sync\_failed at `syncTimeout`, as before |
-| `apply` | cmapi's worker, before the merge, for a cluster with no deliverer (CRC) | The branch's folder is the plan; cmapi's server-side apply | `POST /admin/prune:confirm`, the worker's delete, a read of absence | cmapi deletes it itself |
+| `apply` | cmapi's worker, before the merge, for a cluster with no deliverer (CRC) | The branch's folder is the plan; cmapi's server-side apply | `POST /admin/prune:confirm`, the worker's delete of the Namespace whose UID the delete's plan recorded (#1051), a read of absence | cmapi deletes it itself |
 
 `gitops` is the mode for a cluster that has a deliverer; `apply` is for one with none; GitHub Actions never apply, they only
 validate (`docs/reviews/2026-11-27-issue-751/should-cmapi-apply-directly.md`). The default stays `argocd`, so a file that

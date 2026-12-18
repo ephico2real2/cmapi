@@ -458,6 +458,25 @@ def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str | 
     jobs.done(job)
 
 
+# What a person does with a delete whose prune refused the namespace on the cluster (#1051). Not a smoke delete's: it is never
+# reverted (#765, D14), and an operator checks its namespace.
+_NOT_RECORDED_NEXT = ("Check the namespace on the cluster: to keep it, :revert restores the folder; to remove it, delete it "
+                      "by hand, then :retry reads that it is gone")
+
+
+def _not_the_recorded_namespace(name: str, uid: str | None, seen: set, *, smoke: bool) -> str:
+    """Why a prune deletes nothing: the namespace on the cluster is not the one with the UID on record."""
+    if smoke:
+        return f"{name} on the cluster is not the namespace its smoke create made (UID {uid}); nothing deleted"
+    if uid is None:
+        return (f"this delete's plan holds no UID for {name} (it was planned before cmapi recorded one, or the cluster held no "
+                f"such namespace then), so cmapi cannot tell that the namespace there now is the one the delete was approved "
+                f"for; nothing deleted. {_NOT_RECORDED_NEXT}")
+    return (f"{name} on the cluster is not the namespace this delete was planned for (UID {uid}; on the cluster now: "
+            f"{', '.join(sorted(str(u) for u in seen))}): it was deleted and made again since; nothing deleted. "
+            f"{_NOT_RECORDED_NEXT}")
+
+
 def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     """Ends a delete: only a successful read that finds no namespace confirms it.
 
@@ -469,7 +488,8 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     attempts, and after the last the request is sync_failed, a legal state that keeps the lock and offers :retry (this
     job again) and :revert. A done job on an awaiting_prune request, with nothing left to end it, cannot happen.
 
-    Apply mode deletes only after POST /admin/prune:confirm. A :retry looks again, it confirms nothing."""
+    Apply mode deletes only after POST /admin/prune:confirm, and only the Namespace whose UID is on record (#1051): any
+    other under the name is refused (_not_managed). A :retry looks again, it confirms nothing."""
     repo, jobs = RequestRepo(s), JobRepo(s)
     row = repo.get(job.request_id)
     retrying = row.status == S.SYNC_FAILED.value and row.action == "delete"
@@ -520,33 +540,46 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
         if target is not None and not _managed(target):
             deliverer.close()
             return _not_managed(repo, jobs, row, job)
-        uid = None
+        # Every delete removes one object and no other: the Namespace with the UID on record, sent as the delete's
+        # precondition (#1051). A namespace deleted and made again under the same name since has another UID, and stays.
+        # An ordinary delete's record is the UID its plan read (the fact namespaceUid). cluster-onboard's smoke delete (#765)
+        # uses the UID its own create recorded (the create the delete names).
+        facts = row.plan.get("facts") or {}
         if smoke:
-            # cluster-onboard's smoke delete (#765) removes the namespace its own create made and nothing else: by the UID that
-            # create recorded (the create the delete names), sent as the delete's precondition. No record, another object
-            # under the name for the deliverer or for the reader, or a pod or PVC in it (the namespace's delete would take
-            # them), counted by that same reader, is refused; with no namespace there, nothing is sent.
-            uid = smoke_birth(repo, (row.plan.get("facts") or {}).get("smokeCreate"), row.cluster_id, row.namespace)
-            seen = {((o or {}).get("metadata") or {}).get("uid") for o in (live, target) if o is not None}
-            if uid is None or seen - {uid}:
+            uid = smoke_birth(repo, facts.get("smokeCreate"), row.cluster_id, row.namespace)
+        else:
+            uid = facts.get("namespaceUid") or None
+        seen = {((o or {}).get("metadata") or {}).get("uid") for o in (live, target) if o is not None}
+        if uid is None or seen - {uid}:
+            deliverer.close()
+            return _not_managed(repo, jobs, row, job, _not_the_recorded_namespace(row.namespace, uid, seen, smoke=smoke))
+        if smoke and target is not None:
+            # A pod or PVC in the smoke namespace (its delete would take them), counted by the reader that read it, is
+            # refused; with no namespace there, nothing is sent.
+            try:
+                pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
+            except Problem as exc:
                 deliverer.close()
-                return _not_managed(repo, jobs, row, job, f"{row.namespace} on the cluster is not the namespace its smoke "
-                                                          f"create made (UID {uid}); nothing deleted")
-            if target is not None:
-                try:
-                    pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
-                except Problem as exc:
-                    deliverer.close()
-                    _cannot_read(ctx, repo, jobs, row, job, exc.detail, clock=WORKLOADS_CLOCK)
-                    return
-                job.payload = {k: v for k, v in (job.payload or {}).items() if k != WORKLOADS_CLOCK}
-                if pods or pvcs:
-                    deliverer.close()
-                    return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
-                                                              "the smoke test does not make; nothing deleted")
+                _cannot_read(ctx, repo, jobs, row, job, exc.detail, clock=WORKLOADS_CLOCK)
+                return
+            job.payload = {k: v for k, v in (job.payload or {}).items() if k != WORKLOADS_CLOCK}
+            if pods or pvcs:
+                deliverer.close()
+                return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
+                                                          "the smoke test does not make; nothing deleted")
         if target is not None or not smoke:
             jobs.fence()
-            deliverer.delete("Namespace", None, row.namespace, **({"uid": uid} if smoke else {}))
+            try:
+                deliverer.delete("Namespace", None, row.namespace, uid=uid)
+            except KubeError as exc:
+                if exc.status != 409:
+                    raise
+                # The API server's own refusal: the namespace was replaced after the reads above (#1051, #1052).
+                deliverer.close()
+                next_step = "An operator checks it" if smoke else _NOT_RECORDED_NEXT
+                return _not_managed(repo, jobs, row, job, f"the API server refused the delete of {row.namespace} with UID "
+                                                          f"{uid} ({str(exc)[:200]}): the namespace there now is not that "
+                                                          f"one; nothing deleted. {next_step}")
             repo.event(row, "pruned", "cmapi-deliverer", "namespace delete issued")
         try:
             live = reader.get_object("Namespace", None, row.namespace)
