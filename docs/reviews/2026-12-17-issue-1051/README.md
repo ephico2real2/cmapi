@@ -46,6 +46,19 @@ with no UID on record, deleted.
 - A real cluster: the precondition's 409 is proven on the fake cluster only (`FakeKube.delete`, written from the source
   quoted above). CRC delivers in `apply` mode, so a CRC run can prove it.
 
+## After review (reviewer 1 Codex gpt-6.3-astra, reviewer 2 Opus 5.5)
+
+| # | Change | Why |
+|---|---|---|
+| 7 | The plan reads the Namespace live before and after it counts the pods and PVCs, with one client, and records the age, the counts and the UID of that one object (`Pipeline.delete_facts`). A UID that changed between the two reads is 412 | A namespace replaced while the delete was planned gave the plan the old one's counts and the new one's UID: the approval was decided for one object and bound to another. The age and the expiry delete's `Prune=confirm` check now read the same live object, not the watch cache |
+| 8 | The expiry delete is opened only when the plan's UID is the one the expiry check scanned (412 otherwise; the next check reads again) | The scan's dates and notices were for the object it read |
+| 9 | An answer for an existing Namespace without a usable UID is 503 at the plan, and the prune compares the reader's and the deliverer's UID each against the record, naming which read differed | It read as "no namespace" at the plan, and the prune's set of UIDs failed on a malformed one and lost which read disagreed |
+| 10 | A Terminating Namespace whose UID is known to differ from the record is refused at once. A Terminating one with the recorded UID, or with none on record, is waited for, as before | Someone else's delete of another object under the name could hold the request for ever |
+| 11 | The 409's note starts with the outcome and both UIDs: the recorded one and the one the API server names in its message (`KubeError.found_uid`), or `unknown` | The note kept only the first 200 characters of the error, which cut the second UID, and a smoke step quotes only 200 characters of the note. Both of Kubernetes' checks write "UID in object meta: <uid>" (release-1.31 `pkg/registry/core/namespace/storage/storage.go` Delete, and `staging/src/k8s.io/apiserver/pkg/storage/interfaces.go` `Preconditions.Check`, fetched 2026-12-18) |
+
+The claim of decision 1 is narrowed: cluster-onboard's smoke delete keeps the UID of its own create's record (#1047), and does
+not also require the plan's `namespaceUid`.
+
 ## Proof
 
 `cmapi/tests/service/test_prune_uid_1051.py`, PostgreSQL 16, the fake cluster, `apply` mode: 5 failed on `main`

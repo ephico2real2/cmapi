@@ -26,7 +26,7 @@ from cmapi.core.adoption import (ADOPT_PERMISSION, INSTANCE_LABEL, SYNC_OPTIONS_
 from cmapi.core.approvals import BEYOND_FACTS, ApprovalLedger, Requirement
 from cmapi.core.capacity_backend import CapacityHold, SimulatedCapacity, capacity_exceeded
 from cmapi.core.capacity_ledger import REQUEST_KEYS, binding_hard, is_scoped, nano_units, quota_facts, totals_of
-from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError
+from cmapi.core.clients.kube import BadResponse, ClusterUnreachable, KubeError, uid_of
 from cmapi.core.config import InstanceConfig, environment_not_served
 from cmapi.core.db.models import ChangeRequestRow
 from cmapi.core.db.repo import JobRepo, RequestRepo, fingerprint, hold_term, requirement_to_json, utcnow
@@ -346,17 +346,37 @@ class Pipeline:
             raise Problem(503, "cluster-unreachable", f"Cannot count the workloads in {ns}: {str(exc)[:200]}",
                           extra={"retryAfter": 30}) from exc
 
-    def live_namespace_uid(self, cluster_id: str, ns: str) -> str | None:
-        """The UID of the Namespace on the cluster now, or None when the cluster holds none. Every delete's plan records it
-        (the fact `namespaceUid`), and the prune deletes that object and no other (#1051). A live read, as workload_counts:
-        unknown is 503, and the watch cache, which may be behind, is not asked."""
+    def delete_facts(self, cluster_id: str, ns: str) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+        """The live Namespace that a delete is planned for, and what its plan judges and records of it: its age, its pods and
+        PVCs, and its UID, the fact `namespaceUid`, the one object the prune may remove (#1051).
+
+        All of one object. The Namespace is read before and after the workloads are counted, by one client, and a UID that
+        changed between the two reads is 412: the namespace was deleted and made again meanwhile, and the counts may be the
+        new one's. Live reads, as workload_counts: unknown is 503, and the watch cache, which may be behind, is not asked."""
+        client = self.registry.cache(cluster_id).client
+        live = self._live_namespace(client, ns)
+        pods, pvcs = self.workload_counts(cluster_id, ns, client=client)
+        uid = uid_of(live)
+        if uid_of(self._live_namespace(client, ns)) != uid:
+            raise Problem(412, "precondition-failed", f"{ns} was deleted and made again while its delete was planned: plan "
+                                                      "the delete again")
+        created = created_day(live)
+        return live, {"namespaceAgeDays": (utc_today() - created).days if created else 0, "pods": pods, "pvcs": pvcs,
+                      "namespaceUid": uid}
+
+    @staticmethod
+    def _live_namespace(client: Any, ns: str) -> dict[str, Any] | None:
+        """The Namespace on the cluster now, or None when there is none. An answer without a UID is no answer (503): it
+        would read as "no namespace", and the prune could not tell which object the delete was approved for."""
         try:
-            live = self.registry.cache(cluster_id).client.get_object("Namespace", None, ns)
+            live = client.get_object("Namespace", None, ns)
         except (ClusterUnreachable, KubeError, BadResponse) as exc:
             raise Problem(503, "cluster-unreachable", f"Cannot read the namespace {ns}: {str(exc)[:200]}",
                           extra={"retryAfter": 30}) from exc
-        uid = ((live or {}).get("metadata") or {}).get("uid")
-        return uid if isinstance(uid, str) and uid else None
+        if live is not None and uid_of(live) is None:
+            raise Problem(503, "cluster-unreachable", f"The cluster's answer for the namespace {ns} holds no UID",
+                          extra={"retryAfter": 30})
+        return live
 
     # ---- plan a create or update
     def plan_namespace(self, who: Identity, cluster_id: str, body: Mapping[str, Any], *, action: str,
@@ -855,25 +875,18 @@ class Pipeline:
                 raise Problem(412, "precondition-failed", f"Git holds the expiry {held!r} for {ns}, not {expires_at.isoformat()}")
         removed = self.removable_folder(cluster_id, ns, base_sha)
         labels = ns_doc["metadata"].get("labels", {})
-        live = None
-        try:
-            live = self.registry.cache(cluster_id).namespace(ns)
-        except Problem:
-            if expires_at is not None:
-                raise                     # the expiry delete must read the live prune option below: unknown is tried again
+        # The expiry delete reads the prune option of the object its plan records: unknown is tried again (503).
+        live, read = self.delete_facts(cluster_id, ns)
         if expires_at is not None:
             check_prune_confirm(live, ns)
-        created = created_day(live)
-        age_days = (utc_today() - created).days if created else 0
-        pods, pvcs = self.workload_counts(cluster_id, ns)
         facts = {"plugin": "namespaces", "action": "delete", "environment": env, "namespace": ns, "clusterId": cluster_id,
                  "team": self.cfg.metadata.team_of(labels), "automated": requester.automated,
                  "requesterClient": who.client_id if who.kind == "service" else None,
-                 "protected": self.cfg.approvals.is_protected(labels), "namespaceAgeDays": age_days,
-                 "pods": pods, "pvcs": pvcs, "reason": reason, "clusterLabels": dict(st.policy.labels),
+                 "protected": self.cfg.approvals.is_protected(labels), "namespaceAgeDays": read["namespaceAgeDays"],
+                 "pods": read["pods"], "pvcs": read["pvcs"], "reason": reason, "clusterLabels": dict(st.policy.labels),
                  **(extra_facts or {}),
                  # Last, so that no caller's fact replaces it: the one object this delete's prune may remove (#1051).
-                 "namespaceUid": self.live_namespace_uid(cluster_id, ns)}
+                 "namespaceUid": read["namespaceUid"]}
         requirement = self._decide(facts)
         files = self.renderer.delete(cluster_id, ns, removed)
         cap = CapacityResult("fits", True, None, {"source": "delete"})
@@ -1249,16 +1262,9 @@ class Pipeline:
         cap, usage, beyond, hold = CapacityResult("fits", True, None, {"source": "rebuild"}), None, {}, None
         findings: list[Finding] = []
         if action == "delete":
-            # As _plan_delete judges a delete: Git's protection labels (a protected namespace is refused), the namespace's age
-            # on the cluster and its workloads.
-            try:
-                created = created_day(self.registry.cache(cluster_id).namespace(ns))
-            except Problem:
-                created = None
-            pods, pvcs = self.workload_counts(cluster_id, ns)
-            facts.update(pods=pods, pvcs=pvcs, namespaceAgeDays=(utc_today() - created).days if created else 0,
-                         protected=self.cfg.approvals.is_protected(labels),
-                         namespaceUid=self.live_namespace_uid(cluster_id, ns))
+            # As _plan_delete judges a delete: Git's protection labels (a protected namespace is refused), and the live
+            # namespace's age, workloads and UID.
+            facts.update(self.delete_facts(cluster_id, ns)[1], protected=self.cfg.approvals.is_protected(labels))
         else:
             cap, restored, usage, beyond, hold = self.restore_facts(cluster_id, env, ns, prev, target, session=session)
             facts.update(restored)
