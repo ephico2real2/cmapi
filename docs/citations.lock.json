@@ -2092,20 +2092,20 @@
   "    assert monitoring_grants(load(block)) == baseline",
   "    assert \"cluster-monitoring-view\" not in block"
  ],
- "docs/21-usage-from-thanos.md|deploy/baseline-crc.sh|16-16": [
-  "oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"
+ "docs/21-usage-from-thanos.md|deploy/baseline-crc.sh|24-24": [
+  "delete_all_recorded crc ClusterRoleBinding//cmapi-reader-monitoring"
  ],
- "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|230-233": [
+ "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|234-237": [
   "granted cmapi-reader-thanos-route get openshift-monitoring route.openshift.io routes \"\" thanos-querier",
   "granted cmapi-reader-metrics-api get openshift-monitoring monitoring.coreos.com prometheuses api k8s",
   "# The import check's own review of the two (core/registry.py, #724): a LocalSubjectAccessReview in openshift-monitoring.",
   "granted cmapi-reader-grant-check create openshift-monitoring authorization.k8s.io localsubjectaccessreviews \"\" \"\""
  ],
- "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|234-235": [
+ "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|238-239": [
   "scope=$(sar get openshift-user-workload-monitoring monitoring.coreos.com prometheuses api k8s) || fail \"monitoring scope review failed\"",
   "case \"$scope\" in \"false \"*) ;; *) fail \"expected get on prometheuses/api k8s to be refused outside openshift-monitoring: $scope\";; esac"
  ],
- "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|237-265": [
+ "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|241-270": [
   "# Use the CA source of crc-reader-import.sh and the query options of ThanosQuerier.",
   "thanos=$(oc_ get route thanos-querier -n openshift-monitoring -o 'jsonpath={.spec.host}' --as=system:serviceaccount:cmapi-system:cmapi-reader)",
   "[ -n \"$thanos\" ] || fail \"the reader could not discover the Thanos Route host\"",
@@ -2114,7 +2114,8 @@
   "  ca_file=$(mktemp) || return 1",
   "  trap 'rm -f \"$ca_file\"' EXIT",
   "  oc_ get configmap kube-root-ca.crt -n cmapi-system -o 'jsonpath={.data.ca\\.crt}' >\"$ca_file\" || return 1",
-  "  reader_token=$(oc_ create token cmapi-reader -n cmapi-system --duration=10m) || return 1",
+  "  # Its stderr nowhere: a verbose client logs the TokenRequest's answer there, the token with it (#1044).",
+  "  reader_token=$(oc_ create token cmapi-reader -n cmapi-system --duration=10m 2>/dev/null) || return 1",
   "  printf 'header = \"Authorization: Bearer %s\"\\n' \"$reader_token\" | curl -sS -m 15 --fail --cacert \"$ca_file\" --config - --get \\",
   "    --data-urlencode 'query=count(kube_resourcequota)' --data-urlencode partial_response=false --data-urlencode dedup=true --data-urlencode timeout=10s \\",
   "    \"https://$thanos/api/v1/query\"",
@@ -2136,7 +2137,7 @@
   "print(count)') || fail \"the Thanos Querier did not return a clean positive quota count for the reader\"",
   "say \"the reader has the two cmapi Thanos grants in openshift-monitoring: count(kube_resourcequota) = $quotas\""
  ],
- "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|266-271": [
+ "docs/21-usage-from-thanos.md|deploy/crc-proof.sh|271-276": [
   "# And cmapi's own import check finds them (#724): CRC is connected, with no finding of the usage grants on GET /api/v1/clusters.",
   "usage_check=$(printf 'header = \"Authorization: Bearer %s\"\\n' \"$tok_viewer\" | c --config - \"$API/api/v1/clusters\" \\",
   "  | python3 -c 'import json,sys; c={i[\"clusterId\"]: i for i in json.load(sys.stdin)[\"items\"]}[\"CRC\"]; print(c[\"status\"], \"; \".join(f for f in c[\"findings\"] if f.startswith(\"usage: \")))') \\",
@@ -3757,7 +3758,7 @@
   "    out += docs_of(b / \"30-containment/20-controller-rbac.yaml\")",
   "    out += docs_of(b / \"30-containment/30-reader-applications.yaml\")"
  ],
- "docs/24-cluster-onboarding.md|deploy/crc-proof.sh|323-323": [
+ "docs/24-cluster-onboarding.md|deploy/crc-proof.sh|328-328": [
   "connected=$(by_job 'cmapi_cluster_status{namespace=\"cmapi\",cluster_id=\"CRC\",status=\"connected\",job=~\"cmapi-api|cmapi-worker\"}'); [ \"$connected\" = \"cmapi-api=1 cmapi-worker=1\" ] || fail \"the reader is not connected on both targets: $connected\"; say \"cmapi_cluster_status connected on the api and the worker\""
  ],
  "docs/24-cluster-onboarding.md|deploy/crc-reader-import.sh|13-33": [
@@ -4301,16 +4302,16 @@
  "docs/24-cluster-onboarding.md|docs/02-technical-design-v2.md|847-847": [
   "**Onboarding becomes shorter.** The bootstrap and store-credential steps leave cluster-onboard; the baseline does that work. What remains, as designed. *Built (#26) on the built-in engine (`cmapi/src/cmapi/ops/templates/cluster-onboard.yaml`): step 1, and step 2 (#763): the import's check (connected, no finding, with the reader's Thanos grants, #724); then the platform Prometheus's time retention, its gauge `prometheus_tsdb_retention_limit_seconds` of job `prometheus-k8s` in openshift-monitoring read through the Thanos Querier as usage is, at least 15 days, 0 being no time limit; and the root Application of `delivery.argocd` with `status.sync.status` Synced. A check that cannot be read is a finding. The retention check applies when `capacity.yaml` `usage.source` is `thanos`, the root Application in `argocd` mode and in `gitops` mode with `delivery.signal: argocd`; otherwise the step's `notApplicable` output says why (`cmapi/src/cmapi/ops/__init__.py`, `preflight`; docs/reviews/2026-12-01-issue-763). Both checks run, and one Failed step names every finding. A root Application template with {namespace} is not applicable: the cluster has none before its first namespace. The fix text of a short retention names the setting: prometheusK8s.retention in openshift-monitoring/cluster-monitoring-config. Not built: step 3 (`POST /api/v1/admin/clusters:propose`, #761; a cluster that clusters.yaml names skips it and step 4). Today step 3 is manual. Step 5 is built (#765; docs/reviews/2026-12-08-issue-765): `smoke-test` creates `cmapi-smoke-<the operation ID's 8 hex>`, within the instance's name rules (`abc-cmapi-smoke-<hex>-dev` on CRC), in the cluster's own environment, through an ordinary create and then an ordinary delete, each opened for the person who started the run and sent by svc-cmapi-workflows, decided by the approval rules, and waited on until synced. Its labels, annotations and tier are integrations.yaml `operations.smokeTest`, checked as any create's are. The delete's prune is an operator's, as every delete's. A smoke request that ends unsynced fails the step; `sync_failed`, `merge_failed` and `awaiting_prune` wait, with what a person does in the step's note. The smoke test is off unless `integrations.yaml operations.smokeTest.enabled` is true (owner decision 37): off, the step is Skipped with its reason and the run can succeed. The smoke name (`cmapi-smoke-*`, within the instance's name ends) is the smoke test's alone: every other request is refused it (422 `reserved-namespace`), and a smoke request is never reverted. The step runs only in apply mode. It deletes only what its own create made, identified by that create, never by the name alone: the create's plan needs an empty folder at the commit it reads; its first write is a create-only POST of the Namespace, which the API server refuses for a name it holds, and the UID of the answer is recorded at once; the delete is opened only when the live Namespace has that UID and the folder is exactly the files the create wrote; and the prune deletes that UID only, sent as the delete's precondition, and nothing while a pod or a PVC is in the namespace. Otherwise the namespace is left as it is and the report names it. The template's exit step `cleanup` (`onExit`) runs whatever the run's end, a cancel included, and removes the smoke namespace when the smoke test left it. The run's report names both requests.*"
  ],
- "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|720-720": [
+ "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|743-743": [
   "| Namespaces `cmapi-imports` and `cmapi-system`, with whatever no receipt covers (step 21's Roles and RoleBindings `cmapi-imports-reader` and `cmapi-imports-renewer`, another cluster's import, the platform's own objects) | Deleting a namespace deletes everything in it, and the rollback deletes only what it recorded creating (#895's second review) | Two namespaces. The next run's step 3 accepts them by their receipts, and steps 6 to 21 apply into them |"
  ],
- "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|886-886": [
+ "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|909-909": [
   "**Up and down.** `deploy/kind-import/up.sh <cmapi-cluster-configs checkout>` creates the cluster, or reuses it, applies the reader and the token issuer, installs Kyverno and the `rnd` bundle from the checkout (`kyverno.sh`, below), and writes both import Secrets, each with a new token. It requests and checks both tokens before it writes either, so a refused TokenRequest or check leaves the hub as it was; the two writes commit one by one, so when the issuer's is refused after the reader's (a renewal by the worker in between, for one) the reader's new import stays and the issuer's is as the worker left it, and up.sh run again reads both versions anew. `deploy/kind-import/down.sh` deletes, each by name, the issuer's import Secret, the reader's, and then the cluster, so cmapi retires `KIND_CMAPI_TEST` instead of reading it as unreachable. The issuer's goes first: an issuer import whose cluster has no reader import fails the worker's renewal on every scan. What up.sh makes it records (`deploy/kind-import/receipts.sh`, under `~/.local/state/cmapi/receipts/kind-cmapi-test/`): the full ID and the creation time podman gives the node, read right after `kind create`, and the uid of each import Secret it creates. down.sh deletes only by those: each Secret with its uid as a DeleteOptions precondition, then the cluster with kind's own `kind delete cluster --name cmapi-test`, and only when kind's label `io.x-k8s.kind.cluster=cmapi-test`, by which kind finds a cluster's nodes and deletes them with their volumes (podman provider, `ListNodes` and `DeleteNodes`), names exactly one container and it is the recorded one, the same ID and creation time. It reads them all first, so anything there without its receipt (`deploy/kind-test.sh`'s `cmapi-test`, a node made again by hand from the same file, a second node under the label, a Secret someone restored, anything made before receipts) stops it with nothing deleted, and it prints the command to delete that one by hand after checking it. up.sh reuses a `cmapi-test` only when its node is the recorded one. Two windows stay: the node is read right after `kind create`, and kind's delete reads its label again after the check. Receipts are kept after a delete; a new create replaces them. Both stop before they write anything when `oc` is not CRC's, when `kind-cmapi-test.yaml`, its `certSANs` and the pf anchor do not name one address, when the Mac no longer holds that address (a moved DHCP lease), or when the certificate the API server serves does not name it and `host.crc.testing`. up.sh also stops unless kind's CA verifies `/version`, and before it writes anything unless the checkout's `policies/env/rnd/` is clean at a commit. `deploy/tests/kind-import-test.sh` holds each of these on stubs, and that neither token is on an argument list."
  ],
- "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|896-896": [
+ "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|919-919": [
   "This rule belongs to this lab Mac alone: it is not part of cmapi and ships in no chart, manifest or image. cmapi consumes a network path from the hub to each cluster's API server, which the platform team provides, and it never opens, closes or manages a firewall. A real fleet keeps that path private to the hub (a private network, a VPN or an egress rule on the hub), and the import Secret's `apiUrl` names it."
  ],
- "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|911-921": [
+ "docs/24-cluster-onboarding.md|docs/13-crc-deployment.md|934-944": [
   "**Rotation.** The worker renews kind's two imports automatically, including when workload writes are off. Use `deploy/kind-import/up.sh <checkout>` for first-time setup and as a manual fallback on the same alert or failure event as CRC. Use the configured duration, for example `CMAPI_TOKEN_DURATION=1h deploy/kind-import/up.sh <checkout>`. The version check makes a manual refresh safe while the worker runs.",
   "",
   "### Kyverno and the `rnd` bundle on kind",

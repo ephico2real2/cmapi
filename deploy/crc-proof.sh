@@ -115,16 +115,18 @@ say "the portal's page carries the front door's HSTS, nosniff and Content-Securi
 
 # The policies are enforced: a Route that answers proves nothing if nothing was ever blocked.
 probe_ns=cmapi-np-probe; image_probe=docker.io/nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
-cleanup_probe() {
-  oc_ delete pod cmapi-np-target -n cmapi --ignore-not-found --wait=false >/dev/null 2>&1 || true
-  oc_ delete namespace "$probe_ns" --ignore-not-found --wait=false >/dev/null 2>&1 || true
-}
+# The probe's namespace and the control pod are recorded when they are created, and deleted only by that receipt (#1044): a
+# namespace or a pod of the same name that someone else made is never deleted here, nor by crc-rollback.sh after a run cut short.
+# shellcheck source=SCRIPTDIR/kind-import/receipts.sh
+source "$HERE/kind-import/receipts.sh"
+cleanup_probe() { delete_all_recorded crc Pod/cmapi/cmapi-np-target "Namespace//$probe_ns" >/dev/null 2>&1 || true; }
 trap cleanup_probe EXIT
-oc_ create namespace "$probe_ns" >/dev/null
+create_recorded crc Namespace "" "$probe_ns" create namespace "$probe_ns" || fail "the probe's namespace $probe_ns could not be created: if one is there, check whose it is"
 oc_ run np-probe -n "$probe_ns" --image="$image_probe" --restart=Never --command -- sleep 300 >/dev/null
 # The control: a pod in namespace cmapi that no policy selects (no component label), serving on 8080. Since #226 every pod of
 # cmapi's own is under a policy, so the control is made here, and removed with the probe.
-oc_ run cmapi-np-target -n cmapi --image="$image_probe" --restart=Never --labels=app.kubernetes.io/part-of=cmapi-np-probe >/dev/null
+create_recorded crc Pod cmapi cmapi-np-target run cmapi-np-target -n cmapi --image="$image_probe" --restart=Never --labels=app.kubernetes.io/part-of=cmapi-np-probe ||
+  fail "the control pod cmapi-np-target could not be created: if one is there, check whose it is"
 oc_ wait pod/np-probe -n "$probe_ns" --for=condition=Ready --timeout=120s >/dev/null || fail "the probe pod did not start"
 oc_ wait pod/cmapi-np-target -n cmapi --for=condition=Ready --timeout=120s >/dev/null || fail "the control pod did not start"
 target=$(oc_ get pod cmapi-np-target -n cmapi -o 'jsonpath={.status.podIP}')
@@ -146,7 +148,9 @@ cleanup_probe; trap - EXIT
 
 # The automation client signs in by its service account: the client credentials grant, the secret on stdin. No password of any account.
 # Its roles are the bot role alone (#841): cmapi-onboarding beside it would be a realm the sync has not brought to the bot role.
-secret=$(oc_ get secret cmapi-keycloak -n cmapi -o 'jsonpath={.data.automationClientSecret}' | base64 -d)
+# A Secret's read sends the client's stderr nowhere: at -v=8 and above client-go logs the response body there, the Secret's values
+# with it (rest/request.go, logBody; #1044).
+secret=$(oc_ get secret cmapi-keycloak -n cmapi -o 'jsonpath={.data.automationClientSecret}' 2>/dev/null | base64 -d) || fail "cannot read Secret cmapi-keycloak (the client's message is withheld: a verbose client logs the Secret there)"
 token=$(printf 'grant_type=client_credentials&client_id=cmapi-automation&scope=openid&client_secret=%s' "$secret" | c -X POST --data @- "$KC/realms/cmapi/protocol/openid-connect/token" | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])') || fail "no token for cmapi-automation"
 me=$(printf 'header = "Authorization: Bearer %s"\n' "$token" | c --config - "$API/api/v1/me")
 printf '%s' "$me" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("proof: /api/v1/me:",d["username"],d["roles"]); sys.exit(0 if d["username"]=="cmapi-automation" and d["roles"]==["cmapi-automation"] else 1)' || fail "/api/v1/me"
@@ -162,7 +166,7 @@ say "cmapi-automation signs in with client credentials, and the password grant i
 checked=0; tok_noaccess=; tok_viewer=
 while IFS=$'\t' read -r uid number groups roles <&3; do
   case "$uid" in \#*|"") continue;; esac
-  pw=$(oc_ get secret cmapi-ldap-test-users -n cmapi -o "jsonpath={.data.${uid//./\\.}}" | base64 -d)
+  pw=$(oc_ get secret cmapi-ldap-test-users -n cmapi -o "jsonpath={.data.${uid//./\\.}}" 2>/dev/null | base64 -d) || fail "cannot read Secret cmapi-ldap-test-users (the client's message is withheld: a verbose client logs the Secret there)"
   [ -n "$pw" ] || fail "Secret cmapi-ldap-test-users holds no password for $uid"
   t=$(printf '%s\n' "$pw" | $LOGIN --issuer "$KC/realms/cmapi" --client-id cmapi-docs --redirect-uri "$API/docs/oauth2-redirect" --username "$uid" --cacert "$CA") || fail "no token for $uid through LDAP federation"
   printf '%s' "$t" | python3 -c '
@@ -242,7 +246,8 @@ reader_query() (
   ca_file=$(mktemp) || return 1
   trap 'rm -f "$ca_file"' EXIT
   oc_ get configmap kube-root-ca.crt -n cmapi-system -o 'jsonpath={.data.ca\.crt}' >"$ca_file" || return 1
-  reader_token=$(oc_ create token cmapi-reader -n cmapi-system --duration=10m) || return 1
+  # Its stderr nowhere: a verbose client logs the TokenRequest's answer there, the token with it (#1044).
+  reader_token=$(oc_ create token cmapi-reader -n cmapi-system --duration=10m 2>/dev/null) || return 1
   printf 'header = "Authorization: Bearer %s"\n' "$reader_token" | curl -sS -m 15 --fail --cacert "$ca_file" --config - --get \
     --data-urlencode 'query=count(kube_resourcequota)' --data-urlencode partial_response=false --data-urlencode dedup=true --data-urlencode timeout=10s \
     "https://$thanos/api/v1/query"

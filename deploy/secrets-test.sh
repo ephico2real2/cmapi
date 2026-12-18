@@ -69,7 +69,7 @@ none_written() { same "$1 no realm Secret was written" none "$(hs sect2 cmapi-re
 k create secret generic cmapi-github-app -n sect1 >/dev/null
 r=$(run); expect "0a an empty app Secret stops" 1 "$r"; none_written 0a
 k delete secret cmapi-github-app -n sect1 >/dev/null
-r=$(runf "get secret cmapi-github-app"); expect "0b a failed late read stops" 1 "$r"; none_written 0b; said "0b it stops at the read" "an error on the server"
+r=$(runf "get secret cmapi-github-app"); expect "0b a failed late read stops" 1 "$r"; none_written 0b; said "0b it stops at the read" "cannot read Secret sect1/cmapi-github-app"
 k create secret generic cmapi-keys -n sect1 >/dev/null
 r=$(run); expect "0c an empty cmapi-keys stops" 1 "$r"; same "0c no realm Secret was written" none "$(hs sect2 cmapi-realm-secrets)"; same "0c no client Secret was written" none "$(h)"
 k delete secret cmapi-keys -n sect1 >/dev/null
@@ -85,7 +85,7 @@ same "2 the realm copy" "$R1" "$(hs sect2 cmapi-realm-secrets)"; same "2 cmapi-k
 k get secret cmapi-keycloak -n sect1 -o json | python3 -c 'import base64,json,sys; d=json.load(sys.stdin)["data"]; v=[base64.b64decode(x) for x in d.values()]; sys.exit(0 if len(set(v))==4 and all(len(x)==48 for x in v) else 1)' || { echo "  FAIL 2: the four client secrets are not four 48-character values"; fails=$((fails+1)); }
 # A read that errors is not an absent Secret: each of these minted or replaced before the fix.
 r=$(runf "get secret cmapi-keys"); expect "2a a failed read of cmapi-keys stops" 1 "$r"; same "2a cmapi-keys" "$K1" "$(hs sect1 cmapi-keys)"
-said "2a it stops at the read, not at the write" "an error on the server"
+said "2a it stops at the read, not at the write" "cannot read Secret sect1/cmapi-keys"
 # A Secret that appeared after the read (a second run, a person) stops the write: it is created, never applied over.
 r=$(STALE_READS="get secret cmapi-keys" runf ""); expect "2g a read that is already stale stops at the write" 1 "$r"; same "2g cmapi-keys is not overwritten" "$K1" "$(hs sect1 cmapi-keys)"
 r=$(runf "get secret cmapi-keycloak|get secret cmapi-realm-secrets|get keycloakrealmimport"); expect "2b failed reads of the realm's Secrets stop" 1 "$r"
@@ -214,6 +214,24 @@ k delete secret cmapi-git-webhook cmapi-keycloak cmapi-keys cmapi-test-users -n 
 printf 'apiVersion: v1\nkind: Secret\nmetadata: {name: cmapi-git-webhook, namespace: sect1}\ndata: {other: eA==}\n' | k create -f - >/dev/null
 r=$(run); expect "13c a webhook Secret without its key stops" 1 "$r"; [ "$(h)" = none ] || { echo "  FAIL 13c: a Secret was written before the check"; fails=$((fails+1)); }
 k delete secret cmapi-git-webhook cmapi-keycloak cmapi-keys cmapi-test-users -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
+# 14 (#1044, #1145): a client at -v=9 logs on stderr the body of every Secret it reads and of every one it creates (client-go,
+# rest/request.go, logBody). A first run, which creates the Secrets, and a second, which reads them: the scan below finds nothing.
+for n in cmapi-git-webhook cmapi-keycloak cmapi-keys cmapi-test-users; do k delete secret "$n" -n sect1 >/dev/null 2>&1; done
+V=(--namespace sect1 --realm-namespace sect2 --kubectl "$KUBECTL -v=9" --no-ldap-bind --no-issuer-check --test-users)
+r=$(bash "$S" "${V[@]}" >"$T" 2>&1; rc=$?; cat "$T" >>"$ALL"; echo "rc=$rc $(tail -1 "$T" | cut -c1-140)"); expect "14a a verbose client, the Secrets created" 0 "$r"; collect
+r=$(bash "$S" "${V[@]}" >"$T" 2>&1; rc=$?; cat "$T" >>"$ALL"; echo "rc=$rc $(tail -1 "$T" | cut -c1-140)"); expect "14b a verbose client, the Secrets read" 0 "$r"
+k delete secret cmapi-keycloak cmapi-keys cmapi-test-users -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
+# 15 (#1044): --record keeps the uid of each Secret the run creates, for the teardown that deletes it by that receipt. Where
+# kind-import/receipts.sh is not beside this script (the mutants' copy, tests/mutate-secrets.py), the case is not run.
+if [ -f "$HERE/kind-import/receipts.sh" ]; then
+  r=$(CMAPI_RECEIPTS="$W/receipts" run --record sect); expect "15a --record" 0 "$r"; collect
+  for pair in sect1/cmapi-keys sect1/cmapi-keycloak sect2/cmapi-realm-secrets; do
+    same "15a the receipt of $pair is its uid" "$(k get secret "${pair#*/}" -n "${pair%/*}" -o 'jsonpath={.metadata.uid}')" "$(cat "$W/receipts/sect/Secret.${pair%/*}.${pair#*/}" 2>/dev/null)"
+  done
+  r=$(CMAPI_RECEIPTS="$W/receipts2" run --record sect); expect "15b --record, nothing created" 0 "$r"
+  [ ! -e "$W/receipts2" ] || { echo "  FAIL 15b: a Secret that was there got a receipt"; fails=$((fails+1)); }
+  k delete secret cmapi-keycloak cmapi-keys -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
+fi
 # Nothing secret may have reached the output of any case: every value the cases generated, encoded and decoded, against
 # everything every run printed. The count alone is printed, never a match.
 [ -s "$VALUES" ] || { echo "  FAIL: the scan collected no values"; fails=$((fails+1)); }

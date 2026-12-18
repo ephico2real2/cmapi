@@ -93,8 +93,10 @@ may have, does not count: the import check leaves `system:authenticated` out by 
   (`docs/reviews/2026-11-26-reader-thanos-baseline/review/reviewer-1-codex.md`, "OpenShift compatibility"). The only live
   evidence is CRC 4.22.14.
 - **The old binding is retired.** The cluster-wide `cmapi-reader-monitoring` binding of `cluster-monitoring-view` is gone from
-  the baseline, and an upgrade deletes it by name: `oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found`
-  (`examples/baseline/cmapi-reader-rbac.yaml:3-4`, `deploy/baseline-crc.sh:16`).
+  the baseline. An upgrade deletes it only by the receipt of its creation, never by its name alone (#1044); made before
+  receipts, it has none, and the baseline then fails with the command to delete it by hand, once checked:
+  `oc delete clusterrolebinding cmapi-reader-monitoring` (`examples/baseline/cmapi-reader-rbac.yaml:3-4`,
+  `deploy/baseline-crc.sh:24`).
 - **What the platform Role gives is more than cmapi uses.** The Role grants `create` and `update` as well as `get`, and the
   RoleBinding gives the reader all three on `prometheuses/api` `k8s`. cmapi only sends `GET`
   (`cmapi/src/cmapi/capacity/thanos.py:84`). A narrower Role of cmapi's own would be a second object to keep in step with the
@@ -152,7 +154,7 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
   `namespaces`, the gate of the user-defined Prometheus's `/federate` (`docs/reviews/2026-11-26-reader-thanos-baseline/README.md`).
 - **Nothing in the user-workload Prometheus.** No rule or binding of the file is in `openshift-user-workload-monitoring`, and
   the `RoleBinding` of the platform Role is namespaced to `openshift-monitoring`. `deploy/crc-proof.sh` checks it: `get` on
-  `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:234-235`).
+  `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:238-239`).
 
 **CRC differs.** The reader of CRC, `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`, is cut to what the code
 calls, and is not the baseline:
@@ -235,11 +237,11 @@ a new client kept private until its grants are checked; and the create and quota
 **Not yet proven live.** A verdict from real figures: it needs a namespace whose pods were seen in 80% of the 14-day window, and no managed namespace on CRC runs a workload (run 45) and the probe pod of run 46 is gone (run 47). So the usage sweep has not stored a figure: its verdicts on CRC are `insufficient-data` (run 45 record, 7 namespaces by CPU and memory). The reader's checks in `deploy/crc-proof.sh` are:
 
 1. Each of the three grants is allowed for the reader, with its groups and without `system:authenticated`, and by its own
-   RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:230-233`).
-2. The same `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` is refused (`:234-235`).
+   RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:234-237`).
+2. The same `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` is refused (`:238-239`).
 3. The reader discovers the Route host, and one query through it, with the options of `ThanosQuerier`, answers cleanly with a
-   positive `count(kube_resourcequota)` (`:237-265`).
-4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:266-271`).
+   positive `count(kube_resourcequota)` (`:241-270`).
+4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:271-276`).
 
 The measurement of #726 was on CRC 4.22.14. The owner has no 4.18 cluster, so for 4.18 the sources below are the evidence.
 

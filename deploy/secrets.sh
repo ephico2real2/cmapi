@@ -3,7 +3,7 @@
 # one as an argument.
 #   deploy/secrets.sh (--issuer URL [--ca-file FILE] | --no-issuer-check) [--namespace cmapi] [--realm-namespace keycloak]
 #                     [--kubectl "oc --kubeconfig=..."] [--github-app-key FILE --github-app-id N --github-installation-id N]
-#                     [--no-ldap-bind] [--test-users] [--git-webhook]
+#                     [--no-ldap-bind] [--test-users] [--git-webhook] [--record SCOPE]
 # The realm keeps the values it first imported and an import never overwrites them, so the copy in the Keycloak namespace
 # (cmapi-realm-secrets) is the authority for the four client secrets in cmapi-keycloak:
 #  - both copies absent and no realm import: generate one set, write the realm's copy first, then ours;
@@ -23,8 +23,12 @@
 # --git-webhook writes cmapi-git-webhook once (key secret): the secret the Git host signs its webhook deliveries with, which
 # POST /api/v1/webhooks/git verifies (#783). Never rotated here, and never printed: docs/13 sets it on the host from the Secret.
 # An existing one is checked for its key on every run, with or without the flag.
+# --record SCOPE records the uid of each Secret this run creates (kind-import/receipts.sh), which is what a teardown deletes it
+# by: docs/13 passes "crc", for deploy/crc-rollback.sh (#1044).
+# No read or write of a Secret shows the client's stderr: at -v=8 and above client-go logs request and response bodies there
+# (rest/request.go, logBody), which are the Secret (#1044, #1145).
 set -euo pipefail
-NS=cmapi; REALM_NS=keycloak; KEY=; APP_ID=; INST_ID=; KUBECTL=oc; LDAP_BIND=true; ISSUER=; CA_FILE=; ISSUER_CHECK=true; TEST_USERS=false; GIT_WEBHOOK=false
+NS=cmapi; REALM_NS=keycloak; KEY=; APP_ID=; INST_ID=; KUBECTL=oc; LDAP_BIND=true; ISSUER=; CA_FILE=; ISSUER_CHECK=true; TEST_USERS=false; GIT_WEBHOOK=false; RECORD=
 while [ $# -gt 0 ]; do case "$1" in
   --namespace) NS=$2; shift 2;; --realm-namespace) REALM_NS=$2; shift 2;; --kubectl) KUBECTL=$2; shift 2;;
   --github-app-key) KEY=$2; shift 2;; --github-app-id) APP_ID=$2; shift 2;; --github-installation-id) INST_ID=$2; shift 2;;
@@ -32,6 +36,7 @@ while [ $# -gt 0 ]; do case "$1" in
   --issuer) ISSUER=$2; shift 2;; --ca-file) CA_FILE=$2; shift 2;; --no-issuer-check) ISSUER_CHECK=false; shift;;
   --test-users) TEST_USERS=true; shift;;
   --git-webhook) GIT_WEBHOOK=true; shift;;
+  --record) RECORD=$2; shift 2;;
   *) echo "unknown argument $1" >&2; exit 2;; esac; done
 if [ "$ISSUER_CHECK" = true ] && [ -z "$ISSUER" ]; then echo "ERROR: --issuer is required (or --no-issuer-check on a cluster with no Keycloak)" >&2; exit 2; fi
 # The whole URL, and realm cmapi: a 404 for any other realm is also Keycloak's own, and would read as "cmapi is absent" and mint. A glob on the end would pass ?x=/realms/cmapi.
@@ -39,12 +44,17 @@ if [ "$ISSUER_CHECK" = true ] && ! [[ "$ISSUER" =~ ^https://[^/?#]+/realms/cmapi
 if [ -n "$CA_FILE" ] && [ ! -r "$CA_FILE" ]; then echo "ERROR: cannot read the CA file $CA_FILE" >&2; exit 2; fi
 # shellcheck disable=SC2086  # KUBECTL may carry --kubeconfig
 kc() { $KUBECTL "$@"; }
+if [ -n "$RECORD" ]; then
+  # shellcheck source=SCRIPTDIR/kind-import/receipts.sh
+  source "$(cd "$(dirname "$0")" && pwd)/kind-import/receipts.sh"
+fi
+WITHHELD="the client's message is withheld: a verbose client logs the Secret there"
 PAIRS="realmAdminClientSecret:CMAPI_REALM_ADMIN_SECRET directoryClientSecret:CMAPI_DIRECTORY_SECRET svcPaymentsCiSecret:CMAPI_SVC_PAYMENTS_CI_SECRET automationClientSecret:CMAPI_AUTOMATION_SECRET"
 rnd() { LC_ALL=C tr -dc 'A-Za-z0-9' </dev/urandom | head -c 48; }
 b64() { printf '%s' "$1" | base64 | tr -d '\n'; }
 # get NS NAME: the object's JSON, empty only when the API says it does not exist. Any other failure (a timeout, a 500, a
 # Forbidden) stops the run: "could not read" is not "absent", and treating it so mints new values behind a kept realm.
-get() { kc get secret "$2" -n "$1" --ignore-not-found -o json; }
+get() { kc get secret "$2" -n "$1" --ignore-not-found -o json 2>/dev/null || { echo "ERROR: cannot read Secret $1/$2 ($WITHHELD)" >&2; return 1; }; }
 # True when the realm import exists. No such type on this server (no Keycloak operator, kind) is "no import"; any other
 # failure stops the run for the same reason as get.
 realm_import_exists() {
@@ -73,9 +83,16 @@ else: print("HTTP "+c+" that is neither a realm document nor Keycloak'"'"'s own 
 }
 # apply_secret NS NAME: stdin is "key base64value" lines. The document goes to kubectl on stdin, so no value reaches an
 # argument list or a process listing. Create, never apply: every write here fills an absent Secret, so a Secret that
-# appeared since the read (a second run, a person) stops the run instead of being overwritten.
-apply_secret() { { printf 'apiVersion: v1\nkind: Secret\ntype: Opaque\nmetadata: {name: %s, namespace: %s, labels: {app.kubernetes.io/part-of: cmapi}}\ndata:\n' "$2" "$1"
-                   while read -r k v; do printf '  %s: %s\n' "$k" "$v"; done; } | kc create -f - >/dev/null; echo "wrote Secret $1/$2"; }
+# appeared since the read (a second run, a person) stops the run instead of being overwritten. The create answers with the uid
+# alone, which --record keeps.
+apply_secret() {
+  local uid
+  uid=$({ printf 'apiVersion: v1\nkind: Secret\ntype: Opaque\nmetadata: {name: %s, namespace: %s, labels: {app.kubernetes.io/part-of: cmapi}}\ndata:\n' "$2" "$1"
+          while read -r k v; do printf '  %s: %s\n' "$k" "$v"; done; } | kc create -f - -o 'jsonpath={.metadata.uid}' 2>/dev/null) ||
+    { echo "ERROR: cannot create Secret $1/$2: it may be there already ($WITHHELD)" >&2; exit 1; }
+  [ -z "$RECORD" ] || record_created "$RECORD" Secret "$1" "$2" "$uid" || exit 1
+  echo "wrote Secret $1/$2"
+}
 # keys_of JSON: the data keys whose value is non-empty, one per line
 keys_of() { printf '%s' "$1" | python3 -c 'import json,sys; d=sys.stdin.read(); print("\n".join(k for k,v in ((json.loads(d) if d else {}).get("data") or {}).items() if v))'; }
 

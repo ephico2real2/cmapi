@@ -157,7 +157,7 @@ rm ./cmapi-git-bot
 
 On every host `main` is protected, so that only a merged PR changes it: the host enforces "cmapi never pushes to `main`" too. CRC's repository cannot: it is private on GitHub's free plan, which refuses branch protection (#227).
 
-**Upgrading from `cmapi-git`.** Before #286 the token was Secret `cmapi-git`. Nothing migrates it: the owner loads the bot account's new token into `cmapi-git-bot` with the command above, and the rollback removes the old `cmapi-git` by name (`deploy/crc-rollback.sh`).
+**Upgrading from `cmapi-git`.** Before #286 the token was Secret `cmapi-git`. Nothing migrates it: the owner loads the bot account's new token into `cmapi-git-bot` with the command above, and deletes the old `cmapi-git` by hand (`oc delete secret cmapi-git -n cmapi`): the rollback leaves what the owner made (Rollback, #1044).
 
 Rotate the token before it expires. An expired token causes authenticated host API calls to fail, including calls made while Git transport uses SSH. A refused host response increments `cmapi_git_operations_total{result="refused"}`. Follow the replacement block in docs/19, section 2, including its single rollout restart of the API and worker. Git over HTTPS reads the token file through its credential helper. Step 11 checks that the Secret contains the token key.
 
@@ -274,12 +274,12 @@ Top-level files only. Never `-R` here: `reader/`, `deliverer/` and `realm/` are 
 ```bash
 ( set -euo pipefail
   $G gate "$STOP"
-  deploy/kind-import/apply-in-order.sh --record crc "$R/environment/00-namespaces.yaml" cmapi-wave1 oc
+  for f in "$R/environment/"*.yaml; do deploy/kind-import/apply-in-order.sh --record crc "$f" cmapi-wave1 oc; done
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/environment/"
 ); stopped $? 6
 ```
 
-Writes only to `cmapi` and `cmapi-imports`. Namespace `cmapi-imports` is created first, on its own, and its creation recorded (Rollback, "Receipts").
+Writes only to `cmapi` and `cmapi-imports`. Each file goes through `apply-in-order.sh --record` first, in name order, so namespace `cmapi-imports` is created first (`00-namespaces.yaml`): whatever is not there yet is created and its creation recorded, which is what the rollback later deletes it by (Rollback, "Receipts"; #1044). From here to step 21, every `oc apply` of the run has that line before it for the same files; the `oc apply` then changes nothing more, and stays as the run's one way of applying.
 
 ### Step 7: the reader, the token issuer, and the worker's one write with its containment
 
@@ -290,6 +290,7 @@ Writes only to `cmapi` and `cmapi-imports`. Namespace `cmapi-imports` is created
   deploy/crc-reader-import.sh
   deploy/kind-import/apply-in-order.sh --record crc examples/baseline/cmapi-issuer-rbac.yaml cmapi-wave1 oc
   deploy/crc-issuer-import.sh
+  deploy/kind-import/apply-in-order.sh --record crc "$R/environment/deliverer/00-cmapi-deliverer.yaml" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/environment/deliverer/00-cmapi-deliverer.yaml"
 ); stopped $? 7
 ```
@@ -317,6 +318,7 @@ Admission copies an account's `imagePullSecrets` into a pod when the pod is crea
 ```bash
 ( set -euo pipefail
   $G gate "$STOP"
+  deploy/kind-import/apply-in-order.sh --record crc "$R/components/cmapi/00-serviceaccounts.yaml" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/components/cmapi/00-serviceaccounts.yaml"
   for sa in cmapi-api cmapi-worker cmapi-jobs default; do
     for _ in $(seq 1 60); do [ -n "$(oc get sa "$sa" -n cmapi -o 'jsonpath={.imagePullSecrets}')" ] && break; sleep 1; done
@@ -359,12 +361,12 @@ Each by its full `dn`, from a list in the script: no filter, no `-r`, and it tak
 ```bash
 ( set -euo pipefail
   $G gate "$STOP"
-  deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file "$CMAPI_CRC_CA" --test-users
+  deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file "$CMAPI_CRC_CA" --test-users --record crc
   [ "$(oc get secret cmapi-git-bot -n cmapi -o 'go-template={{if .data.token}}present{{end}}')" = present ] || { echo "STOP: Secret cmapi-git-bot has no token: the owner's step 3"; exit 1; }
 ); stopped $? 11
 ```
 
-This writes `cmapi-realm-secrets` in `keycloak`, by name, and `cmapi-keycloak`, `cmapi-keys` and `cmapi-test-users` in `cmapi`, and checks that the owner's `cmapi-git-bot` holds a token, reading no value out. Before minting it asks the realm: a 200 stops it, since a realm exists whose client secrets nobody here knows, and anything but Keycloak's own 404 stops it too. A later run mints nothing, so it does not ask.
+This writes `cmapi-realm-secrets` in `keycloak`, by name, and `cmapi-keycloak`, `cmapi-keys` and `cmapi-test-users` in `cmapi`, and checks that the owner's `cmapi-git-bot` holds a token, reading no value out. `--record crc` keeps the uid of each Secret it creates, for the rollback (Rollback, "Receipts"). No read or create of a Secret shows the client's own messages: a client at `-v=8` or above logs the Secret there (#1044, #1145), so a failure says only which Secret could not be read or created. Before minting it asks the realm: a 200 stops it, since a realm exists whose client secrets nobody here knows, and anything but Keycloak's own 404 stops it too. A later run mints nothing, so it does not ask.
 
 ### Step 12: the snapshot, and the watch from here to the end
 
@@ -414,6 +416,7 @@ This writes `cmapi-realm-secrets` in `keycloak`, by name, and `cmapi-keycloak`, 
   rc=0; $G issuer || rc=$?
   [ "$rc" = 10 ]
   oc apply --server-side --dry-run=server --field-manager=cmapi-wave1 -f "$I"
+  deploy/kind-import/apply-in-order.sh --record crc "$I" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$I"
 ); stopped $? 15
 ```
@@ -481,6 +484,7 @@ The operator's guide says to delete it once the realm is imported. It removes th
 ( set -euo pipefail
   $G gate "$STOP"
   $G headroom --needs 672
+  deploy/kind-import/apply-in-order.sh --record crc "$R/components/database-cnpg/cluster.yaml" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/components/database-cnpg/cluster.yaml"
   oc wait cluster.postgresql.cnpg.io/cmapi-db -n cmapi --for=jsonpath='{.status.phase}'='Cluster in healthy state' --timeout=300s
 ); stopped $? 19
@@ -500,6 +504,7 @@ The sync runs before the workloads, so the API never serves a realm that is not 
 ( set -euo pipefail
   $G gate "$STOP"
   oc delete job cmapi-realm-sync -n cmapi --ignore-not-found
+  deploy/kind-import/apply-in-order.sh --record crc "$R/environment/realm/20-realm-sync.yaml" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/environment/realm/20-realm-sync.yaml"
   rc=0; oc wait job/cmapi-realm-sync -n cmapi --for=condition=Complete --timeout=600s || rc=$?
   oc logs job/cmapi-realm-sync -n cmapi | tee "$RUN/realm-sync.txt"      # whichever way it ended: the log says why
@@ -516,7 +521,9 @@ The two policies go first by themselves: `-R` applies files in name order, `20-a
 ```bash
 ( set -euo pipefail
   $G gate "$STOP"
+  deploy/kind-import/apply-in-order.sh --record crc "$R/components/cmapi/40-networkpolicy.yaml" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/components/cmapi/40-networkpolicy.yaml"
+  for f in "$R/components/cmapi/"*.yaml "$R/components/portal/"*.yaml; do deploy/kind-import/apply-in-order.sh --record crc "$f" cmapi-wave1 oc; done
   oc apply --server-side --field-manager=cmapi-wave1 -R -f "$R/components/cmapi" -f "$R/components/portal"
   for d in cmapi-api cmapi-worker cmapi-portal; do oc rollout status "deploy/$d" -n cmapi --timeout=600s; done
 ); stopped $? 21
@@ -698,13 +705,28 @@ Step 4 is measured on that image. Steps 2 and 3 have not been run anywhere.
 deploy/crc-rollback.sh --yes
 ```
 
-It first checks LDAP ownership and measurements without writing or deleting anything. If that preflight fails, stop and report the listed DNs to the directory owner; review any extra attributes and their ownership before retrying. Do not strip attributes or delete entries to force rollback. Once the preflight passes, it removes, each by name, what Wave 1 added, in dependency order. Every delete names one object. The LDAP removal repeats its checks because the preflight does not lock the directory.
+It first checks LDAP ownership and measurements without writing or deleting anything. If that preflight fails, stop and report the listed DNs to the directory owner; review any extra attributes and their ownership before retrying. Do not strip attributes or delete entries to force rollback. Once the preflight passes, it removes what Wave 1 added, in dependency order. Every delete names one object, and goes only by that object's receipt ("Receipts", below). The LDAP removal repeats its checks because the preflight does not lock the directory.
 
 **In LDAP** it removes exactly what step 9 added, each by its full `dn`: the 10 `app-cmapi-rbac-*` groups and the 13 test users, then Secret `cmapi-ldap-test-users` by name. It refuses, deleting none, if an entry at one of those names is not what step 9 writes, and it fails if anything else under `ou=People` or `ou=Groups` moved. It restores nothing: the old `cmapi-*` groups stay gone.
 
 **A namespace a request delivered** is a team's, with its workloads, and the rollback names no namespace it did not make. So it stops first, deleting nothing, while any namespace labelled `cmapi.net/managed=true` is there: remove each through a cmapi delete request, approved, then `POST /api/v1/admin/prune:confirm`. It also stops first, deleting nothing, when `oc` is not CRC's (`https://api.crc.testing:6443`), or when one of the objects below is there without its receipt, or with another uid than the receipt's; it then prints the command to delete that one by hand, after checking whose it is.
 
-**Receipts (#895's second review).** What steps 6 and 7 and the CRC import scripts create, they create with a POST and record: one file per object under `~/.local/state/cmapi/receipts/crc/` (`CMAPI_RECEIPTS`), holding the uid the API server gave it, which no other object ever has ("Every object created over the whole lifetime of a Kubernetes cluster has a distinct UID", [Kubernetes, Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/)). An object that is already there is applied and gets no receipt. A POST records the field manager (`cmapi-wave1`) with operation Update, and the API server tells managers apart by operation, so the server-side apply of a later run conflicted with the run's own create wherever the file sets a field without the server's defaults: run 50b stopped at step 7 on the policy's atomic `spec.matchConstraints` (#1099). So `apply-in-order.sh --record` now makes that Update entry the manager's Apply entry (`deploy/kind-import/handover.py`: the entry's operation renamed, or the entry removed where the manager has an Apply entry already; after client-go's `csaupgrade`, without its union of the two entries' fields; `kubectl apply --server-side` runs `csaupgrade` only on the entries that own the `last-applied-configuration` annotation, which a create without `--save-config` does not write) before it applies each document, right after its create and on every later run, and prints `<object>: cmapi-wave1's Update entry handed to its Apply entry` for each it changes. When the object changed between its read and the patch (on CRC, OpenShift's controllers write every new Namespace and ServiceAccount right after its create), the API server answers 409, and the script prints `changed since it was read (409 Conflict); reading it again` and builds the patch again, five times at most. It changes no field's value, it never forces a conflict with another manager, and the receipts are as they were. The first run after #1099 does it once to each object an earlier run created, the issuer's policy included, with no step of its own. The rollback deletes an object only by its receipt, with that uid as a DeleteOptions precondition (a 409 for anything else at that name), never by what a later read of its name or labels suggests: the two imports, the token issuer's objects (its RoleBinding and Role `cmapi-issuer-renew` and ServiceAccount, then ClusterRole `cmapi-issuer` before the binding and the policy `cmapi-issuer-declared-only`), and the reader's (its three RoleBindings and two Roles in `openshift-monitoring`, its renewal Role and binding and ServiceAccount, then ClusterRoleBinding and ClusterRole `cmapi-reader`; the platform's Role `cluster-monitoring-metrics-api` stays). Deleting the two ServiceAccounts ends every token of `cmapi-reader` and `cmapi-issuer`. The receipts are in the home folder, so every checkout of this Mac sees them, and they are kept after a delete: a gone object's uid authorizes nothing, and a new create replaces its receipt whole, so no teardown can take away a newer one; a run made before receipts, or from another machine, has none, and the rollback then deletes none of those objects and says how to delete each by hand. It then removes the worker's write before its containment (the ClusterRoleBinding and ClusterRole `cmapi-deliverer`, then the policy's binding and the policy), by name as before, and Secret `cmapi-git` by name, the name before #286, and `cmapi-git-bot`, `cmapi-git-bot-ssh` and ConfigMap `cmapi-git-bot-known-hosts` by name. The bot's branches and merges in `ephico2real2/cmapi-cluster-configs` stay: the repository is the record.
+**Receipts (#895's second review; #1044 for the whole run).** What the run's steps and scripts create, they create with a POST and record: one file per object under `~/.local/state/cmapi/receipts/crc/` (`CMAPI_RECEIPTS`), holding the uid the API server gave it, which no other object ever has ("Every object created over the whole lifetime of a Kubernetes cluster has a distinct UID", [Kubernetes, Object Names and IDs](https://kubernetes.io/docs/concepts/overview/working-with-objects/names/)). An object that is already there is applied and gets no receipt. A POST records the field manager (`cmapi-wave1`) with operation Update, and the API server tells managers apart by operation, so the server-side apply of a later run conflicted with the run's own create wherever the file sets a field without the server's defaults: run 50b stopped at step 7 on the policy's atomic `spec.matchConstraints` (#1099). So `apply-in-order.sh --record` now makes that Update entry the manager's Apply entry (`deploy/kind-import/handover.py`: the entry's operation renamed, or the entry removed where the manager has an Apply entry already; after client-go's `csaupgrade`, without its union of the two entries' fields; `kubectl apply --server-side` runs `csaupgrade` only on the entries that own the `last-applied-configuration` annotation, which a create without `--save-config` does not write) before it applies each document, right after its create and on every later run, and prints `<object>: cmapi-wave1's Update entry handed to its Apply entry` for each it changes. When the object changed between its read and the patch (on CRC, OpenShift's controllers write every new Namespace and ServiceAccount right after its create), the API server answers 409, and the script prints `changed since it was read (409 Conflict); reading it again` and builds the patch again, five times at most. It changes no field's value, it never forces a conflict with another manager, and the receipts are as they were. The first run after #1099 does it once to each object an earlier run created, the issuer's policy included, with no step of its own. The rollback deletes an object only by its receipt, with that uid as a DeleteOptions precondition (a 409 for anything else at that name), never by what a later read of its name or labels suggests: the two imports, the token issuer's objects (its RoleBinding and Role `cmapi-issuer-renew` and ServiceAccount, then ClusterRole `cmapi-issuer` before the binding and the policy `cmapi-issuer-declared-only`), and the reader's (its three RoleBindings and two Roles in `openshift-monitoring`, its renewal Role and binding and ServiceAccount, then ClusterRoleBinding and ClusterRole `cmapi-reader`; the platform's Role `cluster-monitoring-metrics-api` stays). Deleting the two ServiceAccounts ends every token of `cmapi-reader` and `cmapi-issuer`. The receipts are in the home folder, so every checkout of this Mac sees them, and they are kept after a delete: a gone object's uid authorizes nothing, and a new create replaces its receipt whole, so no teardown can take away a newer one; a run made before receipts, or from another machine, has none, and the rollback then deletes none of those objects and says how to delete each by hand. The bot's branches and merges in `ephico2real2/cmapi-cluster-configs` stay: the repository is the record.
+
+**Every delete by receipt (#1044).** Before #1044 the rollback deleted the rest by name alone: the realm's import and sync, the workloads, the deliverer's four objects, the database, and the rest of what the run made in `cmapi`. A name proves nothing about who made the object, so each of them now goes the same way as the imports: only with the receipt of its creation, and with that uid and the version just read as the delete's preconditions. DeleteOptions `preconditions` "must be fulfilled before a deletion is carried out. If not possible, a 409 Conflict status will be returned", and a precondition's `uid` "specifies the target UID" and its `resourceVersion` "the target ResourceVersion" ([Kubernetes API, DeleteOptions](https://kubernetes.io/docs/reference/kubernetes-api/common-definitions/delete-options/) and [Preconditions](https://kubernetes.io/docs/reference/kubernetes-api/definitions/preconditions-v1-meta/), read 2026-12-17). `oc delete` has no flag for them, so `receipts.sh` sends the delete to the object's own API path (`oc delete --raw`), from one table of the kinds the run creates.
+
+| What | Created and recorded by |
+|---|---|
+| Everything the run applies from files: the environment, the deliverer, the ServiceAccounts, the realm's import and sync, the database's `Cluster`, the workloads | `apply-in-order.sh --record crc`, the line before each `oc apply` in steps 6 to 8, 15 and 19 to 21 |
+| Secrets `cmapi-keycloak`, `cmapi-keys`, `cmapi-test-users`, and `cmapi-realm-secrets` in `keycloak` | `deploy/secrets.sh --record crc` (step 11) |
+| Image streams `cmapi` and `cmapi-portal` | `deploy/crc-image.sh` (step 5), which creates the stream itself when it is not there |
+| The proof's namespace `cmapi-np-probe` and its control pod `cmapi-np-target` | `deploy/crc-proof.sh` (step 23), whose own cleanup deletes them by the same receipts, so it never deletes a namespace of that name that someone else made |
+
+The database's claim `cmapi-db-1` and its PV are made by CloudNativePG and the provisioner, so they have no receipt. They count as the run's only through the `Cluster`'s receipt: the claim must name that `Cluster`'s uid as its owner (`metadata.ownerReferences`), and the PV must name that claim's uid (`spec.claimRef.uid`) and be `Released`. The rollback reads the claim before it deletes the `Cluster`, waits for Kubernetes' garbage collector to remove the claim with its owner, then reads the PV and deletes it with its uid as the precondition. A claim that names another owner is left, with its PV, and the rollback prints the command to delete it by hand. This chain is proven on stubs only (`deploy/tests/crc-scripts-test.sh`); it has not run on CRC yet.
+
+**What the owner made by hand stays.** Secrets `cmapi-git-bot`, `cmapi-git-bot-ssh` and `cmapi-git` (the name before #286) and ConfigMap `cmapi-git-bot-known-hosts` were created by the owner's own commands, so no receipt exists for them, like `cmapi-ghcr-pull`. The rollback leaves them and ends by printing the command to delete each.
+
+**A deployment made before #1044 has none of these receipts.** Its rollback stops before any delete and lists every object that is there without one, each with the command to delete it by hand after checking whose it is. The same holds for a run made from another machine. `deploy/baseline-crc.sh` follows the rule too: the binding `cmapi-reader-monitoring` of an earlier baseline is no longer deleted by name; when it is there without a receipt the baseline finishes its work, then fails with the command to delete it.
 
 **Stays, because it was there before Wave 1:** namespace `cmapi` and the Secrets the cluster generated in it, `cmapi-ldap-bind` in both namespaces, every other LDAP entry. Only the label the apply added is removed.
 
@@ -715,7 +737,8 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 | Realm `cmapi`, with its federation | Deleting a realm is the owner's call | `GET /realms/cmapi` is 200, not 404. Keycloak polls LDAP for it every 15 min with the read-only bind user, until removed, and now finds nobody |
 | `master`'s client `cmapi-realm` | Creating any realm adds it; it goes with the realm | One more client in `master`. No key or other realm changes |
 | `cmapi-realm-secrets` in `keycloak` | The authority for the realm's secrets. A rerun copies from it and never mints | One Secret |
-| The PV's data | The class is Retain. The script deletes the PV object only if its claim was `cmapi/cmapi-db-1` and it is `Released`; the directory stays on the node (inferred), and cmapi does not write to the node | Disk on the node, a 2 Gi claim |
+| The PV's data | The class is Retain. The script deletes the PV object only if it names the uid of the claim that this run's `Cluster` owned, and it is `Released`; the directory stays on the node (inferred), and cmapi does not write to the node | Disk on the node, a 2 Gi claim |
+| The owner's `cmapi-git-bot`, `cmapi-git-bot-ssh`, `cmapi-git` and ConfigMap `cmapi-git-bot-known-hosts` | Made by hand, so no receipt (#1044). The rollback prints the command to delete each | The bot's credentials stay in `cmapi` until the owner deletes them |
 | The images' blobs | `oc delete imagestream` removes the tags of `cmapi` and `cmapi-portal`; blobs stay until the registry is pruned (inferred) | Registry storage |
 | Namespaces `cmapi-imports` and `cmapi-system`, with whatever no receipt covers (step 21's Roles and RoleBindings `cmapi-imports-reader` and `cmapi-imports-renewer`, another cluster's import, the platform's own objects) | Deleting a namespace deletes everything in it, and the rollback deletes only what it recorded creating (#895's second review) | Two namespaces. The next run's step 3 accepts them by their receipts, and steps 6 to 21 apply into them |
 
@@ -725,7 +748,7 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 deploy/crc-rollback.sh --yes --delete-realm --owner-approved
 ```
 
-It signs in as the realm's own `cmapi-realm-admin` service client, with no master credential, and only `cmapi` is ever in the URL. Measured on Keycloak 26.6.4: 204, the other realms' keys unchanged, `master`'s `cmapi-realm` client gone, and 403 on another realm. RHBK is not measured. If that client cannot sign in, the realm stays and no other credential is tried.
+It signs in as the realm's own `cmapi-realm-admin` service client, with no master credential, and only `cmapi` is ever in the URL. Measured on Keycloak 26.6.4: 204, the other realms' keys unchanged, `master`'s `cmapi-realm` client gone, and 403 on another realm. RHBK is not measured. If that client cannot sign in, the realm stays and no other credential is tried. Neither the client secret nor the token can reach a log: every Secret read sends the client's stderr nowhere (a client at `-v=8` or above logs response bodies there), and both `curl` calls start with `-q`, so a trace set in `~/.curlrc` is not read ("If used as the first parameter on the command line, the curlrc config file is not read or used", [curl's manual](https://curl.se/docs/manpage.html), read 2026-12-17), with their stderr discarded too (#1044). With this flag the rollback also deletes `cmapi-realm-secrets` in `keycloak`, by its receipt.
 
 ## If the CA rotates
 

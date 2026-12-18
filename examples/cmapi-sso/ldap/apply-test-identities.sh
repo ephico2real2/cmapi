@@ -38,6 +38,9 @@ esac
 OC=${CMAPI_OC:-oc}
 # shellcheck disable=SC2086  # CMAPI_OC may carry --kubeconfig
 oc_() { $OC "$@"; }
+# Every call below that reads, creates or deletes a Secret sends the client's stderr nowhere (2>/dev/null): at -v=8 and above
+# client-go logs request and response bodies there (rest/request.go, logBody), and those are the Secret, whatever the output
+# template keeps (#1044). So a failure says only that the call failed.
 die() { echo "FAIL: $*" >&2; exit 1; }
 
 umask 077
@@ -155,7 +158,7 @@ no_gate_for_tests() { # no_gate_for_tests <measured>. The gate must be readable 
 
 secret_data_path() { printf '{.data.%s}' "$(printf %s "$1" | sed 's/\./\\./g')"; }
 read_secret_key() { # read_secret_key <uid> <file>: a value in a 0600 file, never in a variable that could reach an argument.
-  oc_ get secret "$secret" -n "$app_ns" -o "jsonpath=$(secret_data_path "$1")" </dev/null | base64 -d > "$2"
+  oc_ get secret "$secret" -n "$app_ns" -o "jsonpath=$(secret_data_path "$1")" </dev/null 2>/dev/null | base64 -d > "$2"
   [ -s "$2" ] || die "Secret $secret has no key $1"
 }
 
@@ -248,7 +251,7 @@ remove_new() {
   if [ -s "$tmp/still" ]; then delete_exact < "$tmp/still"; fi
   measure "$tmp/ours" 0 > "$tmp/after"
   same_rest "$tmp/before" "$tmp/after"
-  oc_ delete secret "$secret" -n "$app_ns" --ignore-not-found >/dev/null
+  oc_ delete secret "$secret" -n "$app_ns" --ignore-not-found >/dev/null 2>&1 || die "Secret $secret could not be deleted (the client's message is withheld)"
   echo "ok   the test users, the new groups and Secret $secret are gone: $(wc -l < "$tmp/still" | tr -d ' ') entries deleted by this run. Nothing was restored"
 }
 
@@ -280,9 +283,9 @@ users | while read -r uid number; do echo "$number $(user_dn "$uid")"; done | in
   done
 '
 
-[ -n "$(oc_ get secret "$bind_secret" -n "$app_ns" --ignore-not-found -o name)" ] || die "no Secret $bind_secret in $app_ns: the bind user comes first (apply-bind-user.sh)"
-oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.password}' | base64 -d > "$tmp/bind-password"
-bind_dn=$(oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.bindDN}' | base64 -d)
+[ -n "$(oc_ get secret "$bind_secret" -n "$app_ns" --ignore-not-found -o name 2>/dev/null)" ] || die "no Secret $bind_secret in $app_ns: the bind user comes first (apply-bind-user.sh)"
+oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.password}' 2>/dev/null | base64 -d > "$tmp/bind-password"
+bind_dn=$(oc_ get secret "$bind_secret" -n "$app_ns" -o 'jsonpath={.data.bindDN}' 2>/dev/null | base64 -d)
 if [ ! -s "$tmp/bind-password" ] || [ -z "$bind_dn" ]; then die "Secret $bind_secret has no password or bindDN"; fi
 
 as_bind_prog='
@@ -305,8 +308,8 @@ no_gate_for_tests "$tmp/before"
 
 # ---- the Secret, then the users. In that order: a stop between them leaves a password nobody has used, and a user whose password nobody has would be a stop on every later run.
 pw=$tmp/passwords; mkdir "$pw"
-if [ -n "$(oc_ get secret "$secret" -n "$app_ns" --ignore-not-found -o name)" ]; then
-  keys=$(oc_ get secret "$secret" -n "$app_ns" -o 'go-template={{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' | LC_ALL=C sort)
+if [ -n "$(oc_ get secret "$secret" -n "$app_ns" --ignore-not-found -o name 2>/dev/null)" ]; then
+  keys=$(oc_ get secret "$secret" -n "$app_ns" -o 'go-template={{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}' 2>/dev/null | LC_ALL=C sort)
   want=$(users | while read -r uid _; do echo "$uid"; done | LC_ALL=C sort)
   [ "$keys" = "$want" ] || die "Secret $secret does not hold exactly one key per test user: nothing written"
   users | while read -r uid _; do read_secret_key "$uid" "$pw/$uid"; done
@@ -320,7 +323,7 @@ else
     [ -s "$pw/$uid" ] || die "openssl gave no password for $uid: nothing written"
   done
   rm -f "$tmp/generated"
-  oc_ create secret generic "$secret" -n "$app_ns" --from-file="$pw" >/dev/null
+  oc_ create secret generic "$secret" -n "$app_ns" --from-file="$pw" >/dev/null 2>&1 || die "Secret $secret could not be created (the client's message is withheld)"
   echo "ok   Secret $secret: created, $(user_count) keys"
 fi
 

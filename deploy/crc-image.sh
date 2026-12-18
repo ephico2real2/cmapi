@@ -26,12 +26,16 @@ PULL_SECRET=cmapi-ghcr-pull
 changes=$(git status --porcelain --untracked-files=no)
 [ -z "$changes" ] || { echo "ERROR: the working tree has uncommitted changes; the image must name one commit" >&2; exit 1; }
 COMMIT=$(git rev-parse --short=10 HEAD); TAG=sha-$COMMIT
+# shellcheck source=SCRIPTDIR/kind-import/receipts.sh
+source deploy/kind-import/receipts.sh
 
 # Compare inside the template so registry label bytes never become shell fields or diagnostics.
 label_matches="{{with .dockerImageMetadata.Config.Labels}}{{eq (index . \"org.opencontainers.image.revision\") \"$COMMIT\"}}{{end}}"
 
-# Print only the Secret type from the oc client.
-type=$(oc_ get secret "$PULL_SECRET" -n cmapi --ignore-not-found -o 'jsonpath={.type}')
+# Only the Secret's type is printed, and the client's stderr goes nowhere: at -v=8 and above client-go logs each response body
+# there (rest/request.go, logBody), and this one holds the pull secret (#1044).
+type=$(oc_ get secret "$PULL_SECRET" -n cmapi --ignore-not-found -o 'jsonpath={.type}' 2>/dev/null) ||
+  { echo "ERROR: cannot read Secret $PULL_SECRET in namespace cmapi (oc exit $?; the client's message is withheld: a verbose client logs the Secret there)" >&2; exit 1; }
 [ -n "$type" ] || { echo "ERROR: Secret $PULL_SECRET is not in namespace cmapi, so CRC cannot read GHCR. The owner creates it: docs/13, \"Steps only the owner can take\", step 4" >&2; exit 1; }
 [ "$type" = kubernetes.io/dockerconfigjson ] || { echo "ERROR: Secret $PULL_SECRET is of type $type, not kubernetes.io/dockerconfigjson, so an import does not use it" >&2; exit 1; }
 
@@ -59,6 +63,10 @@ echo "GHCR: $SOURCE:$TAG is $digest, labelled $COMMIT" >&2
 read_istag() { oc_ get istag "$NAME:$TAG" -n cmapi "$@" -o "go-template={{.image.metadata.name}}|{{with .tag}}{{.referencePolicy.type}}{{end}}|{{with .image}}${label_matches}{{end}}"; }
 existing=$(read_istag --ignore-not-found)
 if [ -z "$existing" ]; then
+  # The image stream is created here when it is not there, and recorded for crc-rollback.sh, which deletes it only by that receipt
+  # (#1044). oc import-image --confirm would create it too, but its answer does not give the uid to record.
+  stream=$(oc_ get imagestream.image.openshift.io "$NAME" -n cmapi --ignore-not-found -o name)
+  [ -n "$stream" ] || create_recorded crc ImageStream cmapi "$NAME" create imagestream "$NAME" -n cmapi
   oc_ import-image "$NAME:$TAG" --from="$SOURCE@$digest" --confirm --reference-policy=local -n cmapi >/dev/null 2>&1 || {
     rc=$?; echo "ERROR: CRC could not import $SOURCE@$digest into $NAME:$TAG (oc exit $rc)" >&2; exit "$rc"
   }

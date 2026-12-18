@@ -24,23 +24,59 @@ record_created() {
   publish_receipt "$(receipt "$1" "$2" "$3" "$4")" "$5"
 }
 
+# create_recorded <scope> <kind> <namespace or empty> <name> <oc arguments that create exactly that object...>: creates it and
+# records the uid of the answer. A create fails when the name is taken, so the receipt is only ever of an object this call made.
+create_recorded() {
+  local scope=$1 kind=$2 namespace=$3 name=$4 uid
+  shift 4
+  uid=$(oc_ "$@" -o 'jsonpath={.metadata.uid}') || { echo "ERROR: cannot create $kind $name${namespace:+ in $namespace}" >&2; return 1; }
+  record_created "$scope" "$kind" "$namespace" "$name" "$uid"
+}
+
 # publish_receipt <file> <content>: the receipt replaced whole, never seen half written (rename(2) is atomic within a folder).
 publish_receipt() {
   (umask 077 && mkdir -p "$(dirname "$1")" && printf '%s\n' "$2" >"$1.new.$$" && mv -f "$1.new.$$" "$1") ||
     { echo "ERROR: cannot record $1" >&2; return 1; }
 }
 
-# api_path <kind> <namespace or empty> <name>: the path a delete with preconditions goes to. Only the kinds the tooling records.
-api_path() {
+# kind_row <kind>: "<API path> <plural> <name for oc get>" of a kind this tooling records; fails for any other. The name for oc get
+# is the kind in lower case, and carries the API group for a kind that is not Kubernetes' own: a bare "cluster" or "route" could be
+# another API's. The versions are the ones deploy/manifests writes.
+kind_row() {
+  local k
+  k=$(lower "$1")
   case "$1" in
-    Namespace) printf '/api/v1/namespaces/%s' "$3";;
-    Secret|ServiceAccount) printf '/api/v1/namespaces/%s/%ss/%s' "$2" "$(lower "$1")" "$3";;
-    Role|RoleBinding) printf '/apis/rbac.authorization.k8s.io/v1/namespaces/%s/%ss/%s' "$2" "$(lower "$1")" "$3";;
-    ClusterRole|ClusterRoleBinding) printf '/apis/rbac.authorization.k8s.io/v1/%ss/%s' "$(lower "$1")" "$3";;
-    ValidatingAdmissionPolicy) printf '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/%s' "$3";;
-    ValidatingAdmissionPolicyBinding) printf '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicybindings/%s' "$3";;
+    Namespace|PersistentVolume|Secret|ServiceAccount|ConfigMap|Service|Pod) echo "/api/v1 ${k}s $k";;
+    Role|RoleBinding|ClusterRole|ClusterRoleBinding) echo "/apis/rbac.authorization.k8s.io/v1 ${k}s $k";;
+    ValidatingAdmissionPolicy) echo "/apis/admissionregistration.k8s.io/v1 validatingadmissionpolicies $k";;
+    ValidatingAdmissionPolicyBinding) echo "/apis/admissionregistration.k8s.io/v1 ${k}s $k";;
+    Deployment) echo "/apis/apps/v1 ${k}s $k";;
+    Job) echo "/apis/batch/v1 ${k}s $k";;
+    NetworkPolicy) echo "/apis/networking.k8s.io/v1 networkpolicies $k";;
+    Route) echo "/apis/route.openshift.io/v1 ${k}s $k.route.openshift.io";;
+    ImageStream) echo "/apis/image.openshift.io/v1 ${k}s $k.image.openshift.io";;
+    ServiceMonitor|PrometheusRule) echo "/apis/monitoring.coreos.com/v1 ${k}s $k.monitoring.coreos.com";;
+    PersesDashboard|PersesDatasource) echo "/apis/perses.dev/v1alpha2 ${k}s $k.perses.dev";;
+    Cluster) echo "/apis/postgresql.cnpg.io/v1 ${k}s $k.postgresql.cnpg.io";;
+    KeycloakRealmImport) echo "/apis/k8s.keycloak.org/v2beta1 ${k}s $k.k8s.keycloak.org";;
     *) echo "ERROR: $1 is not a kind this tooling records" >&2; return 1;;
   esac
+}
+
+# api_path <kind> <namespace or empty> <name>: the path a delete with preconditions goes to.
+api_path() {
+  local api plural _
+  read -r api plural _ <<<"$(kind_row "$1")"
+  [ -n "$api" ] || return 1
+  printf '%s%s/%s/%s' "$api" "${2:+/namespaces/$2}" "$plural" "$3"
+}
+
+# get_name <kind>: the name oc get, oc wait and oc delete take for the kind.
+get_name() {
+  local _ name
+  read -r _ _ name <<<"$(kind_row "$1")"
+  [ -n "$name" ] || return 1
+  printf '%s' "$name"
 }
 
 # recorded_version <scope> <kind> <namespace or empty> <name>: the live <uid>|<resourceVersion> when the object is there with the
@@ -49,7 +85,7 @@ api_path() {
 recorded_version() {
   local file live kind
   file=$(receipt "$@")
-  kind=$(lower "$2")
+  kind=$(get_name "$2") || return 1
   live=$(oc_ get "$kind" "$4" ${3:+-n "$3"} --ignore-not-found -o 'jsonpath={.metadata.uid}|{.metadata.resourceVersion}' 2>/dev/null) ||
     { echo "ERROR: cannot read $kind $4${3:+ in $3}" >&2; return 1; }
   [ -n "$live" ] || return 0
@@ -74,7 +110,7 @@ delete_recorded() {
   local path kind
   [ -n "$5" ] || return 0
   path=$(api_path "$2" "$3" "$4") || return 1
-  kind=$(lower "$2")
+  kind=$(get_name "$2") || return 1
   echo "delete $kind $4${3:+ -n $3}"
   printf '{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions","preconditions":{"uid":"%s","resourceVersion":"%s"}}\n' \
     "${5%%|*}" "${5#*|}" | oc_ delete --raw "$path" -f - >/dev/null 2>&1 ||

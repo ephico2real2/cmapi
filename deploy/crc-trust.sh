@@ -30,7 +30,9 @@ require_certs() {
 }
 write() {
   local extra=$1 pem
-  pem=$(oc_ get secret keycloak-tls -n keycloak -o 'jsonpath={.data.ca\.crt}' | base64 -d)
+  # The client's stderr goes nowhere: a verbose client logs the response body there, which is the whole Secret (#1044).
+  pem=$(oc_ get secret keycloak-tls -n keycloak -o 'jsonpath={.data.ca\.crt}' 2>/dev/null | base64 -d) ||
+    { echo "ERROR: cannot read Secret keycloak-tls in namespace keycloak (the client's message is withheld: a verbose client logs the Secret there)" >&2; exit 1; }
   pem=$(printf '%s\n' "$pem" | require_certs)
   if [ -n "$extra" ]; then
     # Its own assignment, or set -e would not see require_certs refuse.
