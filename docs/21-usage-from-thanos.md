@@ -111,18 +111,22 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
 
 | Rule | API group and resources | Verbs | Why cmapi needs it |
 |---|---|---|---|
-| 1 (`examples/baseline/cmapi-reader-rbac.yaml:24-26`) | core: `namespaces`, `nodes`, `resourcequotas`, `limitranges`, `serviceaccounts` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:606`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:764-766`). `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`). The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:885-895`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
-| 2 (`examples/baseline/cmapi-reader-rbac.yaml:27-29`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:337-344`) |
-| 3 (`examples/baseline/cmapi-reader-rbac.yaml:30-32`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | get, list, watch | The adoption plan lists a namespace's RoleBindings in the same count: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:885-895`). The access cache lists and watches all four kinds; a ServiceAccount grant also reads its Role or ClusterRole live |
-| 4 (`examples/baseline/cmapi-reader-rbac.yaml:33-35`) | `security.openshift.io`: `securitycontextconstraints` | get, list, watch | The OpenShift access cache lists and watches SCCs when the API is served (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`). It serves individual SCCs from the cache |
-| 5 (`examples/baseline/cmapi-reader-rbac.yaml:36-38`) | `user.openshift.io`: `users`, `groups`, `identities` | get, list, watch | The identity check reads `users/~`, which every authenticated user may read (`cmapi/src/cmapi/core/clients/kube.py:374-379`). The access cache lists and watches Users and Groups when served (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`). No current reader of Identities |
-| 6 (`examples/baseline/cmapi-reader-rbac.yaml:39-41`) | `quota.openshift.io`: `clusterresourcequotas` | get, list, watch | No code reads it today |
-| 7 (`examples/baseline/cmapi-reader-rbac.yaml:42-44`) | `redhatcop.redhat.io`: `groupsyncs`, `namespaceconfigs`, `groupconfigs` | get, list | No code reads it today |
-| 8 (`examples/baseline/cmapi-reader-rbac.yaml:45-48`) | `config.openshift.io`: `oauths`, `resourceNames: [cluster]` | get | No code reads it today |
-| 9 (`examples/baseline/cmapi-reader-rbac.yaml:49-51`) | `argoproj.io`: `applications` | get, list, watch | The sync poll reads the root Application: `ArgoCdSignal.status` (`cmapi/src/cmapi/core/sync.py:490`), called from `cmapi/src/cmapi/jobs/watch_sync.py:312`; and cluster-onboard's preflight reads it once (`cmapi/src/cmapi/ops/__init__.py:401`, #763) |
-| 10 (`examples/baseline/cmapi-reader-rbac.yaml:52-54`) | `wgpolicyk8s.io`: `policyreports`, `clusterpolicyreports` | get, list, watch | The Policies tab's `ReportCache` watches both (`cmapi/src/cmapi/core/clients/policyreports.py:37`) |
-| 11 (`examples/baseline/cmapi-reader-rbac.yaml:55-57`) | `policies.kyverno.io`: `validatingpolicies`, `mutatingpolicies`, `generatingpolicies`, `deletingpolicies`, `imagevalidatingpolicies` | get, list, watch | Only `validatingpolicies` is read (`cmapi/src/cmapi/core/clients/policyreports.py:38`); the other four are not |
-| 12 (`examples/baseline/cmapi-reader-rbac.yaml:58-60`) | `kyverno.io`: `clusterpolicies`, `policies` | get, list | No code reads it today |
+| 1 (`examples/baseline/cmapi-reader-rbac.yaml:29-31`) | core: `namespaces`, `resourcequotas`, `limitranges` | get, list, watch | Namespaces, ResourceQuotas and LimitRanges are the kinds `WatchCache` watches (`cmapi/src/cmapi/core/clients/kube.py:606`), and check 6 lists Namespaces (`cmapi/src/cmapi/core/registry.py:764-766`) |
+| 2 (`examples/baseline/cmapi-reader-rbac.yaml:32-34`) | core: `nodes` | get, list, watch | `NodeCache` watches Nodes (`cmapi/src/cmapi/core/clients/nodes.py:33`, `:114`) |
+| 3 (`examples/baseline/cmapi-reader-rbac.yaml:35-37`) | core: `pods`, `persistentvolumeclaims` | list | The delete thresholds count a namespace's pods and PVCs: `Pipeline.workload_counts` (`cmapi/src/cmapi/core/pipeline.py:337-344`) |
+| 4 (`examples/baseline/cmapi-reader-rbac.yaml:38-40`) | core: `serviceaccounts` | list | The adoption plan lists a namespace's ServiceAccounts to count what stays unmanaged: `Pipeline._unadopted_counts` (`cmapi/src/cmapi/core/pipeline.py:885-895`), over `UNADOPTED_KINDS` (`cmapi/src/cmapi/core/adoption.py:43`) |
+| 5 (`examples/baseline/cmapi-reader-rbac.yaml:41-43`) | `rbac.authorization.k8s.io`: `roles`, `clusterroles` | get | A ServiceAccount grant reads the role it binds, by name, before it is planned (`cmapi/src/cmapi/core/access_plan.py:239`) |
+| 6 (`examples/baseline/cmapi-reader-rbac.yaml:46-48`) | `rbac.authorization.k8s.io`: `roles`, `rolebindings`, `clusterroles`, `clusterrolebindings` | list, watch | The adoption plan lists a namespace's RoleBindings in the same count (`cmapi/src/cmapi/core/pipeline.py:885-895`). The access cache lists and watches all four kinds (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`) |
+| 7 (`examples/baseline/cmapi-reader-rbac.yaml:49-51`) | `security.openshift.io`: `securitycontextconstraints` | list, watch | The OpenShift access cache lists and watches SCCs when the API is served (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`). It serves individual SCCs from the cache |
+| 8 (`examples/baseline/cmapi-reader-rbac.yaml:52-54`) | `user.openshift.io`: `users`, `groups` | list, watch | The access cache lists and watches Users and Groups when served (`core/clients/access.py:36-42`, `core/clients/access.py:207-209`). The identity check reads `users/~`, which every authenticated user may read (`cmapi/src/cmapi/core/clients/kube.py:374-379`) |
+| 9 (`examples/baseline/cmapi-reader-rbac.yaml:55-57`) | `wgpolicyk8s.io`: `policyreports`, `clusterpolicyreports` | get, list, watch | The Policies tab's `ReportCache` watches both (`cmapi/src/cmapi/core/clients/policyreports.py:37`) |
+| 10 (`examples/baseline/cmapi-reader-rbac.yaml:58-60`) | `policies.kyverno.io`: `validatingpolicies` | get, list, watch | The same cache reads the bundle's ValidatingPolicies (`cmapi/src/cmapi/core/clients/policyreports.py:38`) |
+
+These are the rules of the deployed readers, rule for rule, which a test holds equal
+(`cmapi/tests/core/test_reader_example_1140.py`, #1140). Until #1140 the file also granted cluster-wide reads that no code
+makes: `identities`, `clusterresourcequotas`, the `redhatcop.redhat.io` kinds, `oauths`, every Argo CD Application, the other
+four `policies.kyverno.io` kinds and the `kyverno.io` kinds. The reader reads Argo CD Applications by name in the Argo CD
+namespace alone, through the Role of `deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml`, not this file.
 
 **Reserved and renewal.** Not a read of the cluster's state:
 
@@ -154,15 +158,10 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
   the `RoleBinding` of the platform Role is namespaced to `openshift-monitoring`. `deploy/crc-proof.sh` checks it: `get` on
   `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:234-235`).
 
-**CRC differs.** The reader of CRC, `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`, is cut to what the code
-calls, and is not the baseline:
+**CRC's own file.** The reader of CRC, `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`, is cut to what the code
+calls, as the baseline is:
 
-- Its ClusterRole has eleven rules, against the baseline's twelve. It keeps the adoption plan's `list` on `serviceaccounts` and `rbac.authorization.k8s.io` `rolebindings` (#748),
-  and `get` on `roles` and `clusterroles`, the role a ServiceAccount grant binds (story #23). It also grants `list` and `watch`
-  on the four `rbac.authorization.k8s.io` kinds, `securitycontextconstraints`, and `users` and `groups`, which the access cache
-  of the live reads lists and watches (story #15). The baseline's rules 1, 3, 4 and 5 grant `get`, `list` and `watch`.
-  It leaves out `identities` of rule 5, rules 6 to 8, 9 (Argo CD Applications), the other four Kyverno policy kinds of rule 11
-  and rule 12. Nodes are in a rule of their own, with the same verbs. Its rules are
+- Its ClusterRole grants what the baseline's grants (#1140). Its rules are
   `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml:31-66`.
 - It adds labels (`app.kubernetes.io/part-of: cmapi`) and has no `cmapi-token-issuer`.
 - Its objects in `openshift-monitoring` give the same grants as the baseline's, which a test holds equal (only labels differ)

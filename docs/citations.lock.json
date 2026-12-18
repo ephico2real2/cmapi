@@ -1671,6 +1671,9 @@
   "    out[\"coverage\"] = f\"count_over_time(({RUNNING.format(sel=sel)})[{WINDOW}:5m])\"",
   "    return out"
  ],
+ "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/access_plan.py|239-239": [
+  "    return live_read(p, cluster_id, f\"{kind} {role}\", lambda c: c.get_object(kind, namespace, role))"
+ ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/adoption.py|43-43": [
   "UNADOPTED_KINDS = (\"ServiceAccount\", \"RoleBinding\")"
  ],
@@ -1998,12 +2001,6 @@
   "                self._check_import(st, items)",
   "            return st.view()"
  ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/core/sync.py|490-490": [
-  "        app = self.client.get(f\"/apis/argoproj.io/v1alpha1/namespaces/{self.namespace}/applications/{self.application}\")"
- ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/jobs/watch_sync.py|312-312": [
-  "                               application_name(ctx.delivery.argocd_root_application, row.cluster_id, row.namespace)).status(row.cluster_id)"
- ],
  "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|349-375": [
   "def _retention(ctx: Any, cid: str, st: Any) -> Checked:",
   "    \"\"\"The Thanos Route answers and the platform Prometheus keeps at least MIN_RETENTION_DAYS (capacity/retention.py), read",
@@ -2032,9 +2029,6 @@
   "        return (\"finding\", f\"platform Prometheus keeps {kept}, less than {MIN_RETENTION_DAYS} days: set prometheusK8s.retention \"",
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
- ],
- "docs/21-usage-from-thanos.md|cmapi/src/cmapi/ops/__init__.py|401-401": [
-  "        app = ArgoCdSignal(client, ns, name).status(cid)"
  ],
  "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [
   "def test_a_namespace_is_created_and_its_quota_changed_without_the_grants(test_config, fresh_db, keys, monkeypatch, tmp_path):",
@@ -2209,94 +2203,83 @@
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: ClusterRole",
   "metadata: {name: cmapi-reader}",
+  "# What the built code reads, and nothing more (#1140): the ClusterRole of the deployed readers,",
+  "# deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml and deploy/kind-import/reader.yaml, rule for rule.",
+  "# docs/24-cluster-onboarding.md, section 2, names the code that calls each rule. The Argo CD Applications are not here: the",
+  "# reader gets them by name in the Argo CD namespace alone, through the Role of",
+  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml, applied where Argo CD runs.",
   "rules:",
   "  - apiGroups: [\"\"]",
-  "    resources: [namespaces, nodes, resourcequotas, limitranges, serviceaccounts]",
+  "    resources: [namespaces, resourcequotas, limitranges]",
+  "    verbs: [get, list, watch]",
+  "  - apiGroups: [\"\"]                      # allocatable, zones and readiness, watched for the Capacity tab (#302, core/clients/nodes.py)",
+  "    resources: [nodes]",
   "    verbs: [get, list, watch]",
   "  - apiGroups: [\"\"]                      # counted for the delete thresholds (pods > 20, pvcs > 10)",
   "    resources: [pods, persistentvolumeclaims]",
   "    verbs: [list]",
+  "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
+  "    resources: [serviceaccounts]",
+  "    verbs: [list]",
+  "  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,",
+  "    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name",
+  "    verbs: [get]",
+  "  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,",
+  "  # core/clients/access.py). List and watch.",
   "  - apiGroups: [rbac.authorization.k8s.io]",
   "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [security.openshift.io]",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only",
   "    resources: [securitycontextconstraints]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [user.openshift.io]",
-  "    resources: [users, groups, identities]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [quota.openshift.io]",
-  "    resources: [clusterresourcequotas]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [redhatcop.redhat.io]",
-  "    resources: [groupsyncs, namespaceconfigs, groupconfigs]",
-  "    verbs: [get, list]",
-  "  - apiGroups: [config.openshift.io]",
-  "    resources: [oauths]",
-  "    resourceNames: [cluster]",
-  "    verbs: [get]",
-  "  - apiGroups: [argoproj.io]",
-  "    resources: [applications]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno policy reports, for the Policies tab",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only",
+  "    resources: [users, groups]",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)",
   "    resources: [policyreports, clusterpolicyreports]",
   "    verbs: [get, list, watch]",
-  "  - apiGroups: [policies.kyverno.io]      # CEL policy kinds: readiness and bundle tag",
-  "    resources: [validatingpolicies, mutatingpolicies, generatingpolicies, deletingpolicies, imagevalidatingpolicies]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [kyverno.io]               # legacy ClusterPolicy family, counted separately",
-  "    resources: [clusterpolicies, policies]",
-  "    verbs: [get, list]"
- ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|24-26": [
-  "  - apiGroups: [\"\"]",
-  "    resources: [namespaces, nodes, resourcequotas, limitranges, serviceaccounts]",
+  "  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)",
+  "    resources: [validatingpolicies]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|27-29": [
-  "  - apiGroups: [\"\"]                      # counted for the delete thresholds (pods > 20, pvcs > 10)",
-  "    resources: [pods, persistentvolumeclaims]",
-  "    verbs: [list]"
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|29-31": [
+  "  - apiGroups: [\"\"]",
+  "    resources: [namespaces, resourcequotas, limitranges]",
+  "    verbs: [get, list, watch]"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|3-4": [
   "# Upgrade an existing managed cluster: after applying this file, retire the old cmapi-owned binding with",
   "# oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|30-32": [
-  "  - apiGroups: [rbac.authorization.k8s.io]",
-  "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|32-34": [
+  "  - apiGroups: [\"\"]                      # allocatable, zones and readiness, watched for the Capacity tab (#302, core/clients/nodes.py)",
+  "    resources: [nodes]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|33-35": [
-  "  - apiGroups: [security.openshift.io]",
-  "    resources: [securitycontextconstraints]",
-  "    verbs: [get, list, watch]"
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|35-37": [
+  "  - apiGroups: [\"\"]                      # counted for the delete thresholds (pods > 20, pvcs > 10)",
+  "    resources: [pods, persistentvolumeclaims]",
+  "    verbs: [list]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|36-38": [
-  "  - apiGroups: [user.openshift.io]",
-  "    resources: [users, groups, identities]",
-  "    verbs: [get, list, watch]"
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|38-40": [
+  "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
+  "    resources: [serviceaccounts]",
+  "    verbs: [list]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|39-41": [
-  "  - apiGroups: [quota.openshift.io]",
-  "    resources: [clusterresourcequotas]",
-  "    verbs: [get, list, watch]"
- ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|42-44": [
-  "  - apiGroups: [redhatcop.redhat.io]",
-  "    resources: [groupsyncs, namespaceconfigs, groupconfigs]",
-  "    verbs: [get, list]"
- ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|45-48": [
-  "  - apiGroups: [config.openshift.io]",
-  "    resources: [oauths]",
-  "    resourceNames: [cluster]",
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|41-43": [
+  "  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,",
+  "    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name",
   "    verbs: [get]"
  ],
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|46-48": [
+  "  - apiGroups: [rbac.authorization.k8s.io]",
+  "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
+  "    verbs: [list, watch]"
+ ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|49-51": [
-  "  - apiGroups: [argoproj.io]",
-  "    resources: [applications]",
-  "    verbs: [get, list, watch]"
+  "  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only",
+  "    resources: [securitycontextconstraints]",
+  "    verbs: [list, watch]"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|5-11": [
   "apiVersion: v1",
@@ -2308,19 +2291,19 @@
   "metadata: {name: cmapi-reader, namespace: cmapi-system}"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|52-54": [
-  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno policy reports, for the Policies tab",
+  "  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only",
+  "    resources: [users, groups]",
+  "    verbs: [list, watch]"
+ ],
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|55-57": [
+  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)",
   "    resources: [policyreports, clusterpolicyreports]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|55-57": [
-  "  - apiGroups: [policies.kyverno.io]      # CEL policy kinds: readiness and bundle tag",
-  "    resources: [validatingpolicies, mutatingpolicies, generatingpolicies, deletingpolicies, imagevalidatingpolicies]",
-  "    verbs: [get, list, watch]"
- ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|58-60": [
-  "  - apiGroups: [kyverno.io]               # legacy ClusterPolicy family, counted separately",
-  "    resources: [clusterpolicies, policies]",
-  "    verbs: [get, list]"
+  "  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)",
+  "    resources: [validatingpolicies]",
+  "    verbs: [get, list, watch]"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|62-66": [
   "apiVersion: rbac.authorization.k8s.io/v1",
@@ -4512,44 +4495,48 @@
   "subjects:",
   "  - {kind: ServiceAccount, name: cmapi-issuer, namespace: cmapi-system}"
  ],
- "docs/24-cluster-onboarding.md|examples/baseline/cmapi-reader-rbac.yaml|24-60": [
+ "docs/24-cluster-onboarding.md|examples/baseline/cmapi-reader-rbac.yaml|20-60": [
+  "apiVersion: rbac.authorization.k8s.io/v1",
+  "kind: ClusterRole",
+  "metadata: {name: cmapi-reader}",
+  "# What the built code reads, and nothing more (#1140): the ClusterRole of the deployed readers,",
+  "# deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml and deploy/kind-import/reader.yaml, rule for rule.",
+  "# docs/24-cluster-onboarding.md, section 2, names the code that calls each rule. The Argo CD Applications are not here: the",
+  "# reader gets them by name in the Argo CD namespace alone, through the Role of",
+  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml, applied where Argo CD runs.",
+  "rules:",
   "  - apiGroups: [\"\"]",
-  "    resources: [namespaces, nodes, resourcequotas, limitranges, serviceaccounts]",
+  "    resources: [namespaces, resourcequotas, limitranges]",
+  "    verbs: [get, list, watch]",
+  "  - apiGroups: [\"\"]                      # allocatable, zones and readiness, watched for the Capacity tab (#302, core/clients/nodes.py)",
+  "    resources: [nodes]",
   "    verbs: [get, list, watch]",
   "  - apiGroups: [\"\"]                      # counted for the delete thresholds (pods > 20, pvcs > 10)",
   "    resources: [pods, persistentvolumeclaims]",
   "    verbs: [list]",
+  "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
+  "    resources: [serviceaccounts]",
+  "    verbs: [list]",
+  "  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,",
+  "    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name",
+  "    verbs: [get]",
+  "  # The count of RoleBindings of the adoption plan (#748), and the access cache of the live RBAC and identity reads (story #15,",
+  "  # core/clients/access.py). List and watch.",
   "  - apiGroups: [rbac.authorization.k8s.io]",
   "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [security.openshift.io]",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only",
   "    resources: [securitycontextconstraints]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [user.openshift.io]",
-  "    resources: [users, groups, identities]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [quota.openshift.io]",
-  "    resources: [clusterresourcequotas]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [redhatcop.redhat.io]",
-  "    resources: [groupsyncs, namespaceconfigs, groupconfigs]",
-  "    verbs: [get, list]",
-  "  - apiGroups: [config.openshift.io]",
-  "    resources: [oauths]",
-  "    resourceNames: [cluster]",
-  "    verbs: [get]",
-  "  - apiGroups: [argoproj.io]",
-  "    resources: [applications]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno policy reports, for the Policies tab",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only",
+  "    resources: [users, groups]",
+  "    verbs: [list, watch]",
+  "  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)",
   "    resources: [policyreports, clusterpolicyreports]",
   "    verbs: [get, list, watch]",
-  "  - apiGroups: [policies.kyverno.io]      # CEL policy kinds: readiness and bundle tag",
-  "    resources: [validatingpolicies, mutatingpolicies, generatingpolicies, deletingpolicies, imagevalidatingpolicies]",
-  "    verbs: [get, list, watch]",
-  "  - apiGroups: [kyverno.io]               # legacy ClusterPolicy family, counted separately",
-  "    resources: [clusterpolicies, policies]",
-  "    verbs: [get, list]"
+  "  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)",
+  "    resources: [validatingpolicies]",
+  "    verbs: [get, list, watch]"
  ],
  "docs/24-cluster-onboarding.md|examples/cluster-configs/clusters/OCP_GF15/argocd/root-application.yaml|1-28": [
   "# Source: docs/01-design-and-architecture.md, \"What cmapi writes to Git\"",

@@ -43,12 +43,12 @@ The table shows the ClusterRole verbs in the deployed files and the verbs each c
 
 ### Grants to leave out
 
-The example reader grants cluster-wide access beyond these calls. Leave out its extra rules when you prepare the target baseline. See `examples/baseline/cmapi-reader-rbac.yaml:24-60`.
+The example baseline, `examples/baseline/cmapi-reader-rbac.yaml`, grants the same ClusterRole rules as both deployed readers (#1140). A test holds them equal (`cmapi/tests/core/test_reader_example_1140.py`). See `examples/baseline/cmapi-reader-rbac.yaml:20-60`. Do not add these grants, which no current code uses:
 
-- “No current reader” of config.openshift.io oauths, user.openshift.io identities or quota.openshift.io clusterresourcequotas.
-- “No current reader” of redhatcop.redhat.io groupsyncs, namespaceconfigs or groupconfigs.
-- “No current reader” of kyverno.io clusterpolicies or policies, or of policies.kyverno.io mutatingpolicies, generatingpolicies, deletingpolicies or imagevalidatingpolicies.
-- The code needs no cluster-wide Application grant, watch on ServiceAccounts, or general named get on ServiceAccounts, RoleBindings, ClusterRoleBindings, SCCs, Users or Groups. The OpenShift self-read of users/~ needs no general User grant.
+- config.openshift.io oauths, user.openshift.io identities or quota.openshift.io clusterresourcequotas.
+- redhatcop.redhat.io groupsyncs, namespaceconfigs or groupconfigs.
+- kyverno.io clusterpolicies or policies. Do not add policies.kyverno.io mutatingpolicies, generatingpolicies, deletingpolicies or imagevalidatingpolicies either.
+- A cluster-wide Application grant, watch on ServiceAccounts, or a general named get on ServiceAccounts, RoleBindings, ClusterRoleBindings, SCCs, Users or Groups. The Argo CD grant is the namespaced Role above. The OpenShift self-read of users/~ needs no general User grant.
 
 ## 3. Prepare both ends
 
