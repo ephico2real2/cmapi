@@ -1,7 +1,7 @@
 # cmapi build tracker
 
 What is done, what is in progress, what remains, and which cluster proved each thing. The next-step instructions are in
-[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-11 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
+[`HANDOVER-AND-RESUME.md`](HANDOVER-AND-RESUME.md). Last updated 2026-12-17 (see "Current"); first written on the night of 2026-11-06 by the coordinator, from `git`, `gh` and the proofs' logs, when the owner stopped all work to resume later.
 
 **2026-11-15, 05:00Z.** `main` is at `08f7fe5`. The PRs merged since, the CRC state and the next steps are in the handover's section "State on 2026-11-15". In short:
 
@@ -19,7 +19,119 @@ What is done, what is in progress, what remains, and which cluster proved each t
 Mac, **CRC** is OpenShift Local. "None" means it has not run anywhere. A kind pass never counts as a CRC pass.
 
 
-## Current: 2026-12-11
+## Current: 2026-12-17
+
+The documentation drafter (Sonnet 5.5) wrote this section from `gh` and `git` on origin/main (read-only), the PR and issue comments, the run records in `workbench/cmapi/out-92-pr3/`, `workbench/cmapi/decisions/2026-12-01-owner-answers.md` and `workbench/cmapi/cleanup-2026-12-11/README.md`; the coordinator checks it. Times are UTC unless marked CST (the Mac's zone, UTC-6). It adds to the section below, which is history.
+
+`main` is `c2d8bb98` (PR #1142, merged 2026-12-11T20:44:19Z; `git log origin/main -1` read 2026-12-17). **Nothing has merged since 2026-12-11.** Three PRs merged after #1127 (`df0f83fc`), in order (`gh pr view`):
+
+| PR | Issues | Merge commit, `mergedAt` |
+|---|---|---|
+| #1131: records, 2026-12-11 tracker, handover, register, code status and guides refreshed against main | None | `5e94694e`, 2026-12-11T16:28:04Z |
+| #1143: six end-to-end review findings fixed (import log text, token audiences, recurring jobs, repeated continue, grace overflow, retired status) | Closes #1132 to #1137 (all `sev:medium`, all closed 2026-12-11T17:42Z) | `aa638f59`, 2026-12-11T17:42:01Z |
+| #1142: `docs/24`, onboarding one managed cluster with its reader ServiceAccount | None (found #1140 and #1141) | `c2d8bb98`, 2026-12-11T20:44:19Z |
+
+**Open PR (`gh pr list --state open`): one.** Draft #1128, "#92 load-test run harness: phases, observation, faults, KPI checks and mutants", branch `test/92-run`, head `8736eb3b` (committed 2026-12-11 14:55 CST). Its branch has 8 commits that are not on main (`git log origin/main..origin/test/92-run`):
+
+| Commit | Subject |
+|---|---|
+| `636c8be8` | #92 run harness: phases P0-P3, k6 traffic, Prometheus and pod observation, fault injection, KPI checks, mutants M1-M3 |
+| `fe1ee63c` | sample `/livez` and `/readyz` from the kind node on every API pod during P2 |
+| `b1a4e711` | merge of origin/main |
+| `dca6d304` | #1129: a failed probe sample is recorded and sampling continues; sampler errors and the API pods' restart evidence reach every report |
+| `d6ce38bd` | #1130: every load-stack container has a memory limit; a preflight refuses a stack that does not fit; the design machine is 4 CPUs and 8192 MiB |
+| `20a56b13` | #1146: sample P2 probes from one bounded node-network pod |
+| `b63b75e0` | #1147: capture retained kind bootstrap evidence before teardown |
+| `8736eb3b` | #1147: keep the coordinator's verification wrapper out of the repository |
+
+**CI of #1128 (run 48873990185, head `8736eb3b`, `gh pr checks 1128`): 3 jobs fail, 12 pass, `images` skipped.** The three failing test lines are every `FAILED` line of `gh run view 48873990185 --log-failed` (the other `ERROR` lines in that log are PostgreSQL server-log lines of constraint tests, not test failures; the full log is in the drafter's notes folder `notes-records-1217/ci-48873990185-failed.log`):
+
+| Job | Result line | `FAILED` line |
+|---|---|---|
+| `service-shard (1)` | `2 failed, 787 passed, 4301 deselected` | `tests/service/test_doc_citations.py::test_each_citation_of_the_documents_is_the_text_that_was_recorded_for_it`: "a cited file changed. Run `python scripts/doc-citations.py --relocate`; for what it cannot move, read the code, correct the citation and run --write." |
+| `service-shard (1)` | same | `tests/service/test_doc_citations.py::test_a_line_of_the_documents_cites_a_range_of_a_file_once`: "docs/14-authorization.md:327: checks.py fits 2 files (cmapi/src/cmapi/core/identity/checks.py, deploy/loadtest/checks.py): write more of the path" |
+| `service-shard (2)` | `1 failed, 1061 passed, 4028 deselected` | `tests/service/test_third_pass_converged.py::test_every_shell_script_under_examples_and_deploy_is_executable`: `['deploy/loadtest/probe.sh is 100644']` |
+| `service` (the gate over the shards) | `FAIL the service-shard jobs' result is 'failure'`, `FAIL no record from shard 1/6, 2/6`, and two lines that no shard kept or ran 1851 of the collected tests | follows from the two shards |
+
+Read from the tree (not from a run): `git ls-tree origin/test/92-run deploy/loadtest/probe.sh` gives mode `100644`; `docs/14-authorization.md:327` cites `checks.py:87-91` without a directory. The cause of each is therefore the file mode and the bare citation; the fixes are not made. Not triaged by the coordinator yet (#92's comment of 2026-12-17).
+
+**Kind runs of #92, `out-92-pr3/` (all on a `cmapi-load` kind node on the Mac; none on CRC).** Times of the report files are CST. The "fed" column is from the run's own report or log; where a run has no report, only its log is read.
+
+| Run | Measured | Verdict | Fed |
+|---|---|---|---|
+| kpi1 (01:07) | P1 matched the oracle on 18 of 19 comparisons: `P1 api cpuUsageSeconds` 37.674302 against 37.755857 … 38.319774 failed. P2 started: `command terminated with exit code 137` | `aborted`: `HTTPError: HTTP Error 502: Bad Gateway` | Harness work |
+| kpi2 (01:31) | No comparisons recorded | `aborted`: `ValueError: req-20261211-900031 event outside its HTTP call` | Harness work |
+| kpi3 (02:02) | P0 clock offset [0.075245, 0.845897] s | `aborted`: `ValueError: No scrape bracket at 1796976090.933721` | Harness work |
+| kpi4 (02:45), before #1127 | P0 and P1 matched. `pages · 5044 samples · p95 10001.086086 ms · inconclusive`. At 10 page reads/s plus 20 suggestions/s all read routes hit the 10 s timeout at p95; the only API pod restarted six times | `aborted`: HTTP 502; C4 `inconclusive` | #1126 (latency budgets), #1125 (liveness) |
+| kpi5 (06:34), with #1127 | 61/61 liveness probes returned 200 while 61/61 readiness probes timed out in the first minute; later 35/35 liveness probes timed out at 5 s. `No /livez samples in the measured k6 window: cmapi-api-7d4b7cdcc5-xd7rr`; `/livez` criterion `fail` | `aborted`: HTTP 502; the pod's restart evidence was lost | #1129 |
+| kpi6 (07:20), same images | Node load reached 59.8 on four CPUs; `Unable to connect to the server: net/http: TLS handshake timeout`; the Podman VM hung. Seven containers had no memory limit on the 5 GiB VM. Report: `API pod diagnostics: CalledProcessError`, `kubectl.sh get pods` exit status 1 | `aborted` | #1125, #1130 |
+| kpi7 (13:49 to 14:10 CST) | `kpi7-vm-memory.log`: first sample 13:49:20 `MemFree: 5374028 kB MemAvailable: 7341396 kB` load 4.56 1.49 0.52; 14:10:22 `MemFree: 462444 kB MemAvailable: 5847012 kB` load 8.12 5.93 4.04 (peak load1 13.08 at 14:09:43). `up-kpi7.log` ends `expected the design machine: 4 CPUs and 5120 MiB` / `Podman machine: 4 CPUs, 8192 MiB`. `state-kpi7` holds the node's receipt files; there is no `report.md` | No report. Not verified: why the run has none | #1130, #1147 (CRC's CPU while idle) |
+| kpi8 and kpi8b (`issue-1130.qFqVg6`, `issue-1130.xk4hg4`; 08:37 and 11:45 CST) | `ERROR: failed to create cluster: failed to init node with kubeadm` (kubeadm POSTs to clusterrolebindings answer `status=""`). The proof log ends `Stack limits 5952 MiB + node reserve 2048 MiB = 8000 MiB (machine 4 CPUs, 8192 MiB)` and `Missing measured-window evidence` | Stack did not come up; no run | #1130 (limits and preflight, `d6ce38bd`), #1147 |
+| `kind-diag` (11:48 to 11:52 CST) and `issue-1146.NZac9M` (14:50 CST) | `kind create cluster` stopped at "Starting control-plane" with `etcd.log`, `kube-apiserver.log` and `crictl.txt` kept; `NZac9M`: the same kubeadm failure on `10.89.1.10` | No run | #1147 (`b63b75e0` keeps this evidence) |
+| kpi8c (`kpi8c.8z9L8Q`, 12:05 CST on the kernel log; checkout `wt-92-diag`) | Aborted P2 with `k6-load-failure.json` (`k6 run … reads.js` exit status 1) and `API pod diagnostics: CalledProcessError`. P0 clock offset [0.266679, 2.252555] s. Per #1146: 561-637 leaked `podman exec` sessions exhausted the VM's memory in kpi6 and kpi8c | `aborted`; this run located #1146's cause | #1146 |
+| `issue-1146.bNgZ5L` (15:23 CST) | Ended with `httpx.ReadTimeout: The read operation timed out` and `command terminated with exit code 1` in `up.log` | No run | #1146 |
+| **`issue-1146.DiuIbc` (16:29 CST), with the fix `20a56b13`** | `/livez`: 600 samples, max 0.867569 s, 0 at or over the timeout, 0 curl timeouts, 0 non-200, 0 errors. `/readyz`: 600 samples, max 3.004594 s, 500 at or over the timeout, 532 curl timeouts, 532 non-200. API pod `cmapi-api-7d4b7cdcc5-wkptl`: 0 restarts, running. Reads: quotas 1142 samples p95 10000.972131 ms; requests 1146, p95 10000.973502; expirations 1145, p95 10001.170646; namespaces 1146, p95 10000.947987; suggest 9252, p95 10000.753829; pages 4579, p95 10001.016991; all `inconclusive`. `verify-1146.log`: "137 VM snapshots; flat (podman, conmon) (0, 2) ; KPI verdict aborted". P1: 19 of 19 comparisons `True`. 1,444 probe rows in `probes.jsonl` | `aborted`: HTTP 502 in P2; C4 `inconclusive`; `/livez` `pass` | Proves #1127 (#1125) on kind, #1146 fixed, #1129 exercised |
+
+**What this proves and what it does not.** On kind, with the images of #1127, the API pod answered `/livez` 600 of 600 times and did not restart while `/readyz` timed out 532 times and all read routes sat at about 10 s p95. The P2 p95 budgets (300 ms pages, 150 ms suggest, per #1126's title) are missed on one API pod with 1 CPU, so #1126 needs a capacity decision. The full profile, the mutants M1 to M3 and the reviews have not run. No `report.md` of the `kpi` profile has a verdict other than `aborted`.
+
+**Defects filed since #1128 (`gh issue view`; parent from the issue body or its 2026-12-17 comment; "not stated" where neither says).**
+
+| Issue | State | Sev | Title | Parent |
+|---|---|---|---|---|
+| #1129 | open | medium | #92 harness: one failed probe sample ends sampling silently; aborted runs lose the API pod's restart evidence | #92. Fix on #1128 (`dca6d304`) |
+| #1130 | open | high | #92 load stack is overcommitted for its pinned 5 GiB machine | #92. Diagnosis retracted (the cause was #1146); limits and preflight on #1128 (`d6ce38bd`) |
+| #1132 to #1137 | closed 2026-12-11 by #1143 | medium | import log text; token audiences; recurring jobs; repeated continue token; grace overflow; retired status | not stated |
+| #1138 | open | low, Backlog | Expiration urgency sort: an expiry thousands of years out sorts an active namespace after a permanent one | not stated |
+| #1139 | open | low, Backlog | docs/20: the security bullets say TLS is never off and that the later write wins | not stated |
+| #1140 | open | medium | `examples/baseline/cmapi-reader-rbac.yaml` grants the reader cluster-wide access no built code uses | #15 |
+| #1141 | open | low, Backlog | Reader baselines: no grant for the Flux Kustomization status read | not stated |
+| #1144 | open | medium | Expiration writes: a negative `graceDays` makes every expiring create, extend or set raise `OverflowError` | #25 (found by reviewer 2 of #1143) |
+| #1145 | open | low (label) | `deploy/secrets.sh` writes a generated Secret with the client's stderr visible | #28. "Security-relevant: to be reproduced and, if confirmed, fixed in session" (comment). The label says `sev:low`; the coordinator's plan treats it as security. The coordinator rules |
+| #1146 | open | high | #92 probe sampler leaks one `podman exec` session per slow sample inside the VM | #92. Fix on #1128 (`20a56b13`), verified on kind |
+| #1147 | open | high | #92 kind create fails intermittently in up.sh (kubeadm: API server not listening within the bootstrap window); no evidence is kept | #92. Evidence capture on #1128 (`b63b75e0`); "one clean run with CRC paused, not yet proof" (comment). Decision 55 cites #1147 for CRC's CPU while idle: the issue's title is about kubeadm. Not verified: whether the body covers both |
+| #1148 | open | medium | #92 `down.sh` leaves the retired kind node's `/var` volume behind; each load run leaks 3-5 GB | #92 |
+
+Open since before: #1125 closed by #1127 (`gh`: closed); #1126 open, `sev:high`. Open issues with `sev:high`, read 2026-12-17: 9 (#35, #60, #157, #764, #770, #1126, #1130, #1146, #1147). Counts of `issue-register.md` (read 2026-12-18T05:23Z): 782 issues, 289 open, 493 closed, 0 open without exactly one work tag (11 before the coordinator tagged them In-Progress on 2026-12-17), 565 with no parent.
+
+**Comments posted 2026-12-17** (`gh issue view N --comments`; `createdAt` 2026-12-18T05:20Z): status on #16, #28 and #92; "Fix on #1128 at `dca6d304`" on #1129; parent and severity notes on #1140, #1144, #1145 and #1148.
+
+**Stories #13 to #29: 15 of 17 closed** (`gh issue view`: #16 and #28 open). What each still needs, from the 2026-12-17 comments:
+- **#16:** (1) the #92 load proof against the 21-KPI catalog (draft #1128; blocked on #1126's capacity decision); (2) one fired alert on CRC and the fleet-dependencies dashboard picture; (3) the owner's approval after the proof comment.
+- **#28:** (1) #92's load proof; (2) Argo CD on CRC (#64), which waits for the owner's read-only deploy key on `cmapi-cluster-configs` (decision 41) and the answers on the proof namespace `abc-argoproof-dev` and on adopting the `cmap-live-*` folders; (3) the v1 freeze, the final walk on CRC and the owner's approval. Open defects under this work: #1140, #1144, #1145, #1148.
+
+**Owner decisions 53 to 57** (`workbench/cmapi/decisions/2026-12-01-owner-answers.md`).
+
+| No. | Date | Decision |
+|---|---|---|
+| 53 | 2026-12-10 | "Pause cmapi-test during runs (Recommended)". The `cmapi-test` kind node is stopped with `podman stop` during a #92 run and started again afterwards |
+| 54 | 2026-12-11 | After the Podman VM hung in kpi6: "I give you the freedom permission to nanage this macbook 100% . It is a dev macbook". Scope: the Mac's processes, the Podman VM and cleanup. CRC and its shared services stay under "never restart the VM or a shared service". First use: restarted the VM, raised it from 4 CPUs and 5 GiB to 4 CPUs and 8 GiB, swept stale Codex brokers |
+| 55 | 2026-12-11 | "Pause CRC for one run (Recommended)": `crc stop` for one kpi run, then `crc start`. Not standing permission |
+| 56 | 2026-12-11 | "Should we turn off crc for now so that the macbook ran rest", then "I.e by running crc stop". Down while off: the shared Keycloak and LDAP, cmapi on CRC, inkcast-prod and inkcast-staging. Restart only when a step needs CRC (#16's picture and alert, #28's Argo CD walk), then a health check against the before-snapshot |
+| 57 | 2026-12-17 | "i think we are using houston mayday and opus 5.5 for coding as well and then update codex usage to be gpt 6.3 astra now", then "hosuton mayday should use a combination of gpt 6.3 astra and opus 5.5". Codex gpt-6.3-astra replaces gpt-6.2-astra; both it and Opus 5.5 write code (the PR says which); the reviewer is the other model; reviewer 2 is a separate task of either model; xhigh across layers, security or design, high in one layer. `codex exec -m gpt-6.3-astra` (codex-cli 0.179.0) answered on 2026-12-17. The review pairing is the coordinator's reading. Amended the same day: "pls use fable for complex stuff" (complex work, i.e. across layers, security or design, is written by Fable 5.2 and reviewed by Codex gpt-6.3-astra), and "pls avoid comoplicated logic that humans cannot underdtand" (in every brief). `CLAUDE.md`, "Who does what", is updated in this records PR |
+
+**The Mac cleanup of 2026-12-11** (`cleanup-2026-12-11/README.md`): free space on /System/Volumes/Data went from 8.2 GiB (100% used) to 74 GiB; Podman volumes from 36 (13.96 GB) to 34 (6.07 GB); Podman images from 17 (8.96 GB) to 13 (8.34 GB). Removed by name: two `cmapi-load-control-plane` volumes (3.2 GB and 4.7 GB, the retired nodes' `/var`), the pre-#1127 load images, and `fstrim -av` in the VM (99.5 GiB trimmed). Kept: the test PostgreSQL's volume, the `cmapi-test` node's volume, other projects' volumes and all shared base images. Found: `deploy/loadtest/down.sh` leaves each retired node's volume behind (#1148).
+
+**CRC and Podman now.**
+- CRC is off by decision 56. `workbench/cmapi/out-92-pr3/crc-stop.log` ends `Stopped the instance`. On 2026-12-17, after the Mac rebooted, the coordinator measured `crc status` printing `level=error msg="crc does not seem to be setup correctly, have you run 'crc setup'?"`. The coordinator found the cause: `crc setup --check-only` said `launchd agent 'com.redhat.crc.daemon' is not running`. The plist sets `LimitLoadToSessionType` `Background`, so `launchctl bootstrap gui/501` failed (`5: Input/output error`) and `launchctl bootstrap user/501 ~/Library/LaunchAgents/com.redhat.crc.daemon.plist` loaded it; `crc status` then read `CRC VM: Stopped`. The owner asked to turn CRC on (2026-12-17); `crc start` ran with `KUBECONFIG` unset (`workbench/cmapi/crc-start-20261217.log`). The health check against `out-92-pr3/crc-before-stop2.txt` (node True; running pods cmapi 4, inkcast-prod 2, inkcast-seaweedfs 1, inkcast-staging 1, keycloak 9, ldap-testing 3; not running 0) **passed** at about 06:05Z on 2026-12-18 (12 minutes after `crc start` exited 0): node Ready; all pods, counted as the snapshot counted them (running and Completed), equal: cmapi 4 (all ready), keycloak 9 (5 running, 4 Completed; `keycloak-0` restarted while `postgres-0` came up), ldap-testing 3, inkcast-prod 2, inkcast-staging 1, inkcast-seaweedfs 1 (Completed jobs only: inkcast's Deployments are at 0 replicas with CronJobs suspended since the coordinator's scale-down of 2026-11-26, `workbench/cmapi/scale-down-inkcast-restore-20261126T143524Z.sh`); no pod not ready.
+- The Podman machine `podman-machine-default` is 4 CPUs, 8GiB, disk 100GiB (`podman machine list`, run by the drafter, read-only).
+- `crc-start2.log` in the same folder prints the console's login line with a password. It is not copied here; the coordinator may want to remove it.
+
+**In flight (2026-12-17, the coordinator).**
+- #1051 (Medium, security): Fable 5.2 implements on `fix/1051-prune-uid` (every prune deletes the Namespace by the UID recorded in the delete's plan, with `DeleteOptions.preconditions`); Codex gpt-6.3-astra reviews.
+- #1044 (Medium, security): Fable 5.2 implements on `fix/1044-rollback-receipts` (verbose `oc` stderr no longer carries Secret bodies; rollback deletes only by #1038's uid receipts; #1145 checked as the same class); Codex gpt-6.3-astra reviews.
+- The Podman VM and the test database `cmapi-test-pg` were started (both were down after the reboot); the `cmapi-test` kind node stays stopped.
+
+**Next, in order (the coordinator's plan; not an owner decision).**
+1. Land #1051 and #1044 after their reviews. Fix #1128's three CI failures (`chmod +x deploy/loadtest/probe.sh`; a full path for `checks.py` at `docs/14-authorization.md:327`).
+2. #1126's capacity decision: research the primary sources, then ask the owner (at most four questions, recommended option first).
+3. The full kpi profile, mutants M1 to M3 and the Codex reviews; land #1128, which closes #1129, #1130, #1146 and #1147.
+4. #1148 (Medium).
+5. The Mediums #1140 and #1144; verify #1145 (security) and fix it if confirmed.
+6. Start CRC, with the before-snapshot health check, for #16's alert and fleet-dependencies picture and #28's Argo CD walk (the owner's deploy key and two answers); then the v1 freeze and the final walk.
+7. Measure migration 0021's write pause on a production-sized copy before any real instance (#1122).
+
+
+## Previous: 2026-12-11 (superseded by the section above)
 
 `main` is `df0f83fc`. #1123 recorded decision 52. #1124 merged the kind load stack for #92. #1127 moved API liveness to `/livez` on the metrics port, where a separate listener reads the event-loop heartbeat. The images are `ghcr.io/ephico2real2/cmapi@sha256:30d03320b8a8b0910100f131904b8919c698106115de0b7871c26162fda46365` and `ghcr.io/ephico2real2/cmapi-portal@sha256:fa994a1a2ff73c34d706f05174cab277e7831d38a97c51c1664c0d691b1e2412`. On its Mac, the coordinator verified SLSA v1 provenance for both images from `df0f83fc` on main with `gh attestation verify --repo ephico2real2/cmapi`. Attempts 1 to 5 of CI run 48760263600 failed at attestation with `error creating tlog entry - (500)` during Sigstore’s Rekor incident on 2026-12-11. Attempt 6 published both images.
 
