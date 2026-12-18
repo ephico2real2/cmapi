@@ -221,17 +221,19 @@ V=(--namespace sect1 --realm-namespace sect2 --kubectl "$KUBECTL -v=9" --no-ldap
 r=$(bash "$S" "${V[@]}" >"$T" 2>&1; rc=$?; cat "$T" >>"$ALL"; echo "rc=$rc $(tail -1 "$T" | cut -c1-140)"); expect "14a a verbose client, the Secrets created" 0 "$r"; collect
 r=$(bash "$S" "${V[@]}" >"$T" 2>&1; rc=$?; cat "$T" >>"$ALL"; echo "rc=$rc $(tail -1 "$T" | cut -c1-140)"); expect "14b a verbose client, the Secrets read" 0 "$r"
 k delete secret cmapi-keycloak cmapi-keys cmapi-test-users -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
-# 15 (#1044): --record keeps the uid of each Secret the run creates, for the teardown that deletes it by that receipt. Where
-# kind-import/receipts.sh is not beside this script (the mutants' copy, tests/mutate-secrets.py), the case is not run.
-if [ -f "$HERE/kind-import/receipts.sh" ]; then
-  r=$(CMAPI_RECEIPTS="$W/receipts" run --record sect); expect "15a --record" 0 "$r"; collect
-  for pair in sect1/cmapi-keys sect1/cmapi-keycloak sect2/cmapi-realm-secrets; do
-    same "15a the receipt of $pair is its uid" "$(k get secret "${pair#*/}" -n "${pair%/*}" -o 'jsonpath={.metadata.uid}')" "$(cat "$W/receipts/sect/Secret.${pair%/*}.${pair#*/}" 2>/dev/null)"
-  done
-  r=$(CMAPI_RECEIPTS="$W/receipts2" run --record sect); expect "15b --record, nothing created" 0 "$r"
-  [ ! -e "$W/receipts2" ] || { echo "  FAIL 15b: a Secret that was there got a receipt"; fails=$((fails+1)); }
-  k delete secret cmapi-keycloak cmapi-keys -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
-fi
+# 15 (#1044): --record keeps the uid of each Secret the run creates, for the teardown that deletes it by that receipt. A uid that
+# cannot be read, or a receipt that is not there, is a failure, never two empty strings that agree.
+r=$(CMAPI_RECEIPTS="$W/receipts" run --record crc); expect "15a --record" 0 "$r"; collect
+for pair in sect1/cmapi-keys sect1/cmapi-keycloak sect2/cmapi-realm-secrets; do
+  uid=$(k get secret "${pair#*/}" -n "${pair%/*}" -o 'jsonpath={.metadata.uid}') || uid=
+  [ -n "$uid" ] || { echo "  FAIL 15a: no uid read for $pair"; fails=$((fails+1)); }
+  same "15a the receipt of $pair is its uid" "$uid" "$(cat "$W/receipts/crc/Secret.${pair%/*}.${pair#*/}" 2>/dev/null || echo "no receipt")"
+done
+r=$(CMAPI_RECEIPTS="$W/receipts2" run --record crc); expect "15b --record, nothing created" 0 "$r"
+[ ! -e "$W/receipts2" ] || { echo "  FAIL 15b: a Secret that was there got a receipt"; fails=$((fails+1)); }
+r=$(CMAPI_RECEIPTS="$W/receipts3" run --record ../escape); expect "15c --record of a scope that is not crc or kind-cmapi-test stops" 2 "$r"
+[ ! -e "$W/escape" ] && [ ! -e "$W/receipts3" ] || { echo "  FAIL 15c: a receipt was written outside the receipts folder"; fails=$((fails+1)); }
+k delete secret cmapi-keycloak cmapi-keys -n sect1 >/dev/null 2>&1; k delete secret cmapi-realm-secrets -n sect2 >/dev/null 2>&1
 # Nothing secret may have reached the output of any case: every value the cases generated, encoded and decoded, against
 # everything every run printed. The count alone is printed, never a match.
 [ -s "$VALUES" ] || { echo "  FAIL: the scan collected no values"; fails=$((fails+1)); }

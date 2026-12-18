@@ -71,7 +71,9 @@ if [ "$DEPLOY_ONLY" != true ]; then
   # CRC's registry route is signed by the cluster's ingress CA: trust it, never skip verification.
   CA_DIR=$(mktemp -d)
   oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}' > "$CA_DIR/ca.crt"
-  podman login --cert-dir "$CA_DIR" -u "$(oc whoami)" -p "$(oc whoami -t)" "${REGISTRY}" >/dev/null
+  # The session token on stdin, never on an argument, where ps shows it to every local user ("--password-stdin: Take the password
+  # from stdin", podman-login(1), read 2026-12-18; #1152).
+  oc whoami -t | podman login --cert-dir "$CA_DIR" -u "$(oc whoami)" --password-stdin "${REGISTRY}" >/dev/null
   oc get ns "${NAMESPACE}" >/dev/null 2>&1 || oc create ns "${NAMESPACE}" >/dev/null
   : > "$LOCK.tmp"
   echo "# Written by deploy/release-crc.sh: the images the chart deploys, by digest. Commit ${COMMIT}." >> "$LOCK.tmp"
@@ -107,7 +109,8 @@ fi
 # Public certificates only: the Keycloak CA and the ingress CA, read from the cluster at each release.
 TRUST=$(mktemp)
 trap 'rm -f "$TRUST"' EXIT
-{ oc get secret keycloak-tls -n keycloak -o jsonpath='{.data.ca\.crt}' | base64 -d; echo
+# The Secret's read sends the client's stderr nowhere: a verbose client logs the whole Secret there, its private key too (#1152).
+{ oc get secret keycloak-tls -n keycloak -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 -d; echo
   oc get cm default-ingress-cert -n openshift-config-managed -o jsonpath='{.data.ca-bundle\.crt}'; } > "$TRUST"
 grep -q 'BEGIN CERTIFICATE' "$TRUST" || { echo "ERROR: no CA certificate read from the cluster" >&2; exit 1; }
 # --atomic: a failed install or upgrade rolls back, so a failure helm lives through leaves no half-made release with

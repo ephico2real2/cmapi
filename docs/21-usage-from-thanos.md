@@ -154,7 +154,7 @@ from the file. The file also creates the Namespace `cmapi-system` and the Servic
   `namespaces`, the gate of the user-defined Prometheus's `/federate` (`docs/reviews/2026-11-26-reader-thanos-baseline/README.md`).
 - **Nothing in the user-workload Prometheus.** No rule or binding of the file is in `openshift-user-workload-monitoring`, and
   the `RoleBinding` of the platform Role is namespaced to `openshift-monitoring`. `deploy/crc-proof.sh` checks it: `get` on
-  `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:238-239`).
+  `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` must be refused (`deploy/crc-proof.sh:244-245`).
 
 **CRC differs.** The reader of CRC, `deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml`, is cut to what the code
 calls, and is not the baseline:
@@ -237,11 +237,11 @@ a new client kept private until its grants are checked; and the create and quota
 **Not yet proven live.** A verdict from real figures: it needs a namespace whose pods were seen in 80% of the 14-day window, and no managed namespace on CRC runs a workload (run 45) and the probe pod of run 46 is gone (run 47). So the usage sweep has not stored a figure: its verdicts on CRC are `insufficient-data` (run 45 record, 7 namespaces by CPU and memory). The reader's checks in `deploy/crc-proof.sh` are:
 
 1. Each of the three grants is allowed for the reader, with its groups and without `system:authenticated`, and by its own
-   RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:234-237`).
-2. The same `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` is refused (`:238-239`).
+   RoleBinding of `openshift-monitoring` (`deploy/crc-proof.sh:240-243`).
+2. The same `get` on `prometheuses/api` `k8s` in `openshift-user-workload-monitoring` is refused (`:244-245`).
 3. The reader discovers the Route host, and one query through it, with the options of `ThanosQuerier`, answers cleanly with a
-   positive `count(kube_resourcequota)` (`:241-270`).
-4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:271-276`).
+   positive `count(kube_resourcequota)` (`:247-276`).
+4. `GET /api/v1/clusters` shows CRC `connected` with no finding that starts `usage: ` (`:277-282`).
 
 The measurement of #726 was on CRC 4.22.14. The owner has no 4.18 cluster, so for 4.18 the sources below are the evidence.
 

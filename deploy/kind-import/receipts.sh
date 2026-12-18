@@ -18,8 +18,12 @@ lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
 # receipt <scope> <kind> <namespace or empty> <name>: the receipt's file.
 receipt() { printf '%s/%s/%s.%s.%s' "$RECEIPTS" "$1" "$2" "${3:--}" "$4"; }
 
+# known_scope <scope>: one of the two scopes above. A scope is a folder under $RECEIPTS, so any other value, "../x" say, is refused.
+known_scope() { case "$1" in crc|kind-cmapi-test) ;; *) echo "ERROR: the receipt scope is crc or kind-cmapi-test, not '$1'" >&2; return 1;; esac; }
+
 # record_created <scope> <kind> <namespace or empty> <name> <uid>: called with the uid of a create's answer.
 record_created() {
+  known_scope "$1" || return 1
   [[ $5 =~ ^[0-9A-Za-z-]+$ ]] || { echo "ERROR: no uid in the answer to the create of $2 $4" >&2; return 1; }
   publish_receipt "$(receipt "$1" "$2" "$3" "$4")" "$5"
 }
@@ -94,25 +98,24 @@ recorded_version() {
     return 0
   fi
   echo "ERROR: $kind $4${3:+ in $3} is there, but this tooling holds no receipt of creating it ($file): left as it is." >&2
-  if [ "$2" = Namespace ]; then
-    echo "       A namespace's delete takes everything in it: check what it holds before you delete it by hand." >&2
-  else
-    echo "       If it is this tooling's, check it and delete it yourself: oc delete $kind $4${3:+ -n $3}" >&2
-  fi
+  [ "$2" != Namespace ] || echo "       A namespace's delete takes everything in it: check what it holds first." >&2
+  echo "       If it is this tooling's, check it and delete it yourself: oc delete $kind $4${3:+ -n $3}" >&2
   return 1
 }
 
 # delete_recorded <scope> <kind> <namespace or empty> <name> <uid|resourceVersion from recorded_version>: deletes the object with
 # that uid and version, the ones recorded_version checked against the receipt, as DeleteOptions preconditions, and waits until it is
 # gone. Nothing when the object was not there. The delete's answer is the deleted object, a Secret's token included, so none of it
-# is printed.
+# is printed. propagationPolicy Background is what oc delete sends: without it a batch/v1 Job's delete leaves its pods behind
+# ("DefaultGarbageCollectionPolicy returns OrphanDependents for batch/v1 for backwards compatibility", kubernetes
+# pkg/registry/batch/job/strategy.go, read 2026-12-18).
 delete_recorded() {
   local path kind
   [ -n "$5" ] || return 0
   path=$(api_path "$2" "$3" "$4") || return 1
   kind=$(get_name "$2") || return 1
   echo "delete $kind $4${3:+ -n $3}"
-  printf '{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions","preconditions":{"uid":"%s","resourceVersion":"%s"}}\n' \
+  printf '{"apiVersion":"meta.k8s.io/v1","kind":"DeleteOptions","propagationPolicy":"Background","preconditions":{"uid":"%s","resourceVersion":"%s"}}\n' \
     "${5%%|*}" "${5#*|}" | oc_ delete --raw "$path" -f - >/dev/null 2>&1 ||
     { echo "ERROR: $kind $4${3:+ in $3} changed since it was read, or its delete failed: left as it is" >&2; return 1; }
   oc_ wait --for=delete "$kind/$4" ${3:+-n "$3"} --timeout=300s >/dev/null 2>&1 ||
@@ -149,12 +152,21 @@ delete_all_recorded() {
   done
 }
 
-# Run, not sourced: deploy/kind-import/receipts.sh check <scope> <kind>/<namespace or empty>/<name>..., for docs/13 step 3.
+# Run, not sourced, for docs/13 and for scripts that are not bash:
+#   receipts.sh check <scope> <kind>/<namespace or empty>/<name>...    step 3: fails on any there without its receipt
+#   receipts.sh delete <scope> <kind>/<namespace or empty>/<name>...   steps 18 and 20: delete_all_recorded
+#   receipts.sh record <scope> <kind> <namespace or empty> <name> <uid>   apply-test-identities.sh, after its create
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
   set -euo pipefail
   # shellcheck disable=SC2086  # CMAPI_OC may carry --kubeconfig
   oc_() { ${CMAPI_OC:-oc} "$@"; }
-  { [ $# -ge 3 ] && [ "$1" = check ]; } || { echo "usage: $0 check <scope> <kind>/<namespace>/<name>..." >&2; exit 2; }
-  shift
-  check_all_recorded "$@"
+  usage() { echo "usage: $0 check|delete <scope> <kind>/<namespace>/<name>..., or $0 record <scope> <kind> <namespace> <name> <uid>" >&2; exit 2; }
+  mode=${1:-}
+  shift || true
+  case "$mode" in
+    check) [ $# -ge 2 ] || usage; check_all_recorded "$@";;
+    delete) [ $# -ge 2 ] || usage; delete_all_recorded "$@";;
+    record) [ $# -eq 5 ] || usage; record_created "$@";;
+    *) usage;;
+  esac
 fi

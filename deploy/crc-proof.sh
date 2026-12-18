@@ -15,12 +15,14 @@ KC=${CMAPI_KEYCLOAK_URL:-https://keycloak.apps-crc.testing}
 LOGIN=${CMAPI_OIDC_LOGIN:-python3 $HERE/oidc-login.py}
 # shellcheck disable=SC2086  # CMAPI_OC may carry --kubeconfig
 oc_() { $OC "$@"; }
-c() { curl -sS -m 15 --cacert "$CA" "$@"; }
+# curl gets -q first, so it reads no ~/.curlrc ("If used as the first parameter on the command line, the curlrc config file is not
+# read or used", curl's manual, read 2026-12-18): a trace set there would write the client secret and the tokens on stdin to a file (#1152).
+c() { curl -q -sS -m 15 --cacert "$CA" "$@"; }
 # A plan is the API's slowest call: the front door gives it 60 s (cmapi-portal-ui/nginx/cmapi/proxy-api.conf) and the Route 130 s
 # (environments/crc/40-routes.yaml). The proof waits as long as the Route, so a slow plan gets nginx's own answer, never a client
 # timeout first. On CRC a first plan answered 200 after 27.7 s while 15 s stopped the run (#275).
 PLAN_SECONDS=${CMAPI_PROOF_PLAN_SECONDS:-130}
-c_plan() { curl -sS -m "$PLAN_SECONDS" --cacert "$CA" "$@"; }
+c_plan() { curl -q -sS -m "$PLAN_SECONDS" --cacert "$CA" "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 say() { echo "proof: $*"; }
 # Checked before anything runs: curl takes -m 0 as no limit at all, and a word only at the plan, after the probes.
@@ -110,23 +112,27 @@ for h in "strict-transport-security: max-age=63072000; includesubdomains" "x-con
   case "$headers" in *"$h"*) ;; *) fail "the portal's page has no ${h%%:*} from the front door";; esac
 done
 say "the portal's page carries the front door's HSTS, nosniff and Content-Security-Policy"
-[ "$(curl -sS -m 15 -o /dev/null -w '%{http_code}' "http://${API#https://}/healthz")" = 302 ] || fail "HTTP is not redirected"; say "plain HTTP redirects"
+[ "$(curl -q -sS -m 15 -o /dev/null -w '%{http_code}' "http://${API#https://}/healthz")" = 302 ] || fail "HTTP is not redirected"; say "plain HTTP redirects"
 [ "$(c -o /dev/null -w '%{http_code}' "$MOCKUP/portal.html")" = 200 ] || fail "the mockup"; say "the mockup answers (static, no API behind it)"
 
 # The policies are enforced: a Route that answers proves nothing if nothing was ever blocked.
 probe_ns=cmapi-np-probe; image_probe=docker.io/nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
 # The probe's namespace and the control pod are recorded when they are created, and deleted only by that receipt (#1044): a
 # namespace or a pod of the same name that someone else made is never deleted here, nor by crc-rollback.sh after a run cut short.
+# The cleanup deletes only what this run created (made): a create refused because another run's object is there leaves that alone.
 # shellcheck source=SCRIPTDIR/kind-import/receipts.sh
 source "$HERE/kind-import/receipts.sh"
-cleanup_probe() { delete_all_recorded crc Pod/cmapi/cmapi-np-target "Namespace//$probe_ns" >/dev/null 2>&1 || true; }
-trap cleanup_probe EXIT
+made=()
+cleanup_probe() { [ ${#made[@]} = 0 ] || delete_all_recorded crc "${made[@]}" >/dev/null; }
+trap 'cleanup_probe || true' EXIT
 create_recorded crc Namespace "" "$probe_ns" create namespace "$probe_ns" || fail "the probe's namespace $probe_ns could not be created: if one is there, check whose it is"
+made=("Namespace//$probe_ns")
 oc_ run np-probe -n "$probe_ns" --image="$image_probe" --restart=Never --command -- sleep 300 >/dev/null
 # The control: a pod in namespace cmapi that no policy selects (no component label), serving on 8080. Since #226 every pod of
 # cmapi's own is under a policy, so the control is made here, and removed with the probe.
 create_recorded crc Pod cmapi cmapi-np-target run cmapi-np-target -n cmapi --image="$image_probe" --restart=Never --labels=app.kubernetes.io/part-of=cmapi-np-probe ||
   fail "the control pod cmapi-np-target could not be created: if one is there, check whose it is"
+made=(Pod/cmapi/cmapi-np-target "${made[@]}")
 oc_ wait pod/np-probe -n "$probe_ns" --for=condition=Ready --timeout=120s >/dev/null || fail "the probe pod did not start"
 oc_ wait pod/cmapi-np-target -n cmapi --for=condition=Ready --timeout=120s >/dev/null || fail "the control pod did not start"
 target=$(oc_ get pod cmapi-np-target -n cmapi -o 'jsonpath={.status.podIP}')
@@ -144,7 +150,7 @@ blocked() {
 blocked "the api's 8080" http://cmapi-api.cmapi.svc:8080/readyz
 blocked "the front door's 8080" http://cmapi-portal.cmapi.svc:8080/healthz
 say "another namespace's pod reaches an unselected pod of cmapi and is blocked from the api and from the front door (the policies are enforced on OVN-Kubernetes)"
-cleanup_probe; trap - EXIT
+cleanup_probe || fail "the probe's namespace or control pod could not be deleted: the next run's create would stop on it"; trap - EXIT
 
 # The automation client signs in by its service account: the client credentials grant, the secret on stdin. No password of any account.
 # Its roles are the bot role alone (#841): cmapi-onboarding beside it would be a realm the sync has not brought to the bot role.
@@ -248,7 +254,7 @@ reader_query() (
   oc_ get configmap kube-root-ca.crt -n cmapi-system -o 'jsonpath={.data.ca\.crt}' >"$ca_file" || return 1
   # Its stderr nowhere: a verbose client logs the TokenRequest's answer there, the token with it (#1044).
   reader_token=$(oc_ create token cmapi-reader -n cmapi-system --duration=10m 2>/dev/null) || return 1
-  printf 'header = "Authorization: Bearer %s"\n' "$reader_token" | curl -sS -m 15 --fail --cacert "$ca_file" --config - --get \
+  printf 'header = "Authorization: Bearer %s"\n' "$reader_token" | curl -q -sS -m 15 --fail --cacert "$ca_file" --config - --get \
     --data-urlencode 'query=count(kube_resourcequota)' --data-urlencode partial_response=false --data-urlencode dedup=true --data-urlencode timeout=10s \
     "https://$thanos/api/v1/query"
 )

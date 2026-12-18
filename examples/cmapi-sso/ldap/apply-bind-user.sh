@@ -25,17 +25,20 @@ umask 077
 password_file=$(mktemp)
 trap 'rm -f "$password_file"' EXIT
 
-# The Secret in the cmapi namespace is the source, and the realm import's placeholder reads the copy in Keycloak's.
+# The Secret in the cmapi namespace is the source, and the realm import's placeholder reads the copy in Keycloak's. No Secret call
+# shows the client's stderr: a verbose client logs the Secret's body there, request or response (#1152).
 if oc get secret "$secret" -n "$app_ns" >/dev/null 2>&1; then
-  oc get secret "$secret" -n "$app_ns" -o jsonpath='{.data.password}' | base64 -d > "$password_file"
+  oc get secret "$secret" -n "$app_ns" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d > "$password_file"
 else
   openssl rand -hex 24 | tr -d '\n' > "$password_file"
   oc create secret generic "$secret" -n "$app_ns" \
-    --from-file=password="$password_file" --from-literal=bindDN="$bind_dn" >/dev/null
+    --from-file=password="$password_file" --from-literal=bindDN="$bind_dn" >/dev/null 2>&1 ||
+    { echo "cannot create Secret $secret in $app_ns (the client's message is withheld)" >&2; exit 1; }
 fi
 if ! oc get secret "$secret" -n "$keycloak_ns" >/dev/null 2>&1; then
   oc create secret generic "$secret" -n "$keycloak_ns" \
-    --from-file=password="$password_file" --from-literal=bindDN="$bind_dn" >/dev/null
+    --from-file=password="$password_file" --from-literal=bindDN="$bind_dn" >/dev/null 2>&1 ||
+    { echo "cannot create Secret $secret in $keycloak_ns (the client's message is withheld)" >&2; exit 1; }
 fi
 
 # The entry, in the same shape as the other bind accounts in ou=TrustedApplications. The stored value is a salted hash.

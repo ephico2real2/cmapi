@@ -47,6 +47,7 @@ kc() { $KUBECTL "$@"; }
 if [ -n "$RECORD" ]; then
   # shellcheck source=SCRIPTDIR/kind-import/receipts.sh
   source "$(cd "$(dirname "$0")" && pwd)/kind-import/receipts.sh"
+  known_scope "$RECORD" || exit 2
 fi
 WITHHELD="the client's message is withheld: a verbose client logs the Secret there"
 PAIRS="realmAdminClientSecret:CMAPI_REALM_ADMIN_SECRET directoryClientSecret:CMAPI_DIRECTORY_SECRET svcPaymentsCiSecret:CMAPI_SVC_PAYMENTS_CI_SECRET automationClientSecret:CMAPI_AUTOMATION_SECRET"

@@ -93,6 +93,9 @@ def one(item):
     try:
         for f in ("secrets.sh", "secrets-test.sh"):
             shutil.copy(os.path.join(SRC, f), t)
+        # --record's cases (15) need the receipts helper beside the script, as in the repository.
+        os.mkdir(os.path.join(t, "kind-import"))
+        shutil.copy(os.path.join(SRC, "kind-import", "receipts.sh"), os.path.join(t, "kind-import"))
         p = os.path.join(t, "secrets.sh")
         s = open(p).read()
         for old, new in edits:

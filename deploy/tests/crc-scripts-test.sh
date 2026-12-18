@@ -82,7 +82,7 @@ hub() {
     # What the rest of docs/13's run makes (#1044): the realm's import and Secret, the workloads, the database and its PV, and
     # everything in namespace cmapi, each of the kind the API names it.
     secret/cmapi-realm-secrets) kind=Secret ns=keycloak;;
-    secret/cmapi-keys|secret/cmapi-keycloak|secret/cmapi-test-users) kind=Secret ns=cmapi;;
+    secret/cmapi-keys|secret/cmapi-keycloak|secret/cmapi-test-users|secret/cmapi-ldap-test-users) kind=Secret ns=cmapi;;
     serviceaccount/cmapi-api|serviceaccount/cmapi-worker|serviceaccount/cmapi-jobs) kind=ServiceAccount ns=cmapi;;
     keycloakrealmimport/cmapi) api=k8s.keycloak.org/v2beta1 kind=KeycloakRealmImport ns=keycloak;;
     job/cmapi-realm-sync) api=batch/v1 kind=Job ns=cmapi;;
@@ -158,8 +158,9 @@ case "$s" in
     # A delete answers with the deleted object, which a verbose client logs: a Secret's holds its values.
     [ "$kind" != secret ] || [ -z "${STUB_VERBOSE:-}" ] || echo "I1208 request.go] Response Body: {\"data\":{\"token\":\"$OLD_TOKEN\"}}" >&2
     hub "$kind" "$name" || { echo "Error from server (NotFound)" >&2; exit 1; }
-    # The body is DeleteOptions with the stored uid and version as its preconditions, and nothing else.
-    [ "$body" = "{\"apiVersion\":\"meta.k8s.io/v1\",\"kind\":\"DeleteOptions\",\"preconditions\":{\"uid\":\"$HUB_UID\",\"resourceVersion\":\"$HUB_VERSION\"}}" ] ||
+    # The body is DeleteOptions with the stored uid and version as its preconditions, and Background propagation, as oc delete
+    # sends it (without it a batch/v1 Job's pods are left behind), and nothing else.
+    [ "$body" = "{\"apiVersion\":\"meta.k8s.io/v1\",\"kind\":\"DeleteOptions\",\"propagationPolicy\":\"Background\",\"preconditions\":{\"uid\":\"$HUB_UID\",\"resourceVersion\":\"$HUB_VERSION\"}}" ] ||
       { echo "Error from server (Conflict): Operation cannot be fulfilled: Precondition failed" >&2; exit 1; }
     : >"$ARGV_LOG.gone-$kind-$name"; printf 'oc-deleted %s/%s\n' "$kind" "$name" >>"$ARGV_LOG"; exit 0;;
   "wait --for=delete "*" --timeout=300s"|"wait --for=delete pvc/cmapi-db-1 -n cmapi --timeout=120s") exit 0;;
@@ -224,9 +225,11 @@ J
   # The database's claim, <owner's uid>|<its uid>|<its PV>, and the PV, <its claim's uid>/<phase>|<uid>|<version>. In the old form
   # of the two reads (before #1044) they answer as they did then.
   "get pvc cmapi-db-1 -n cmapi --ignore-not-found -o jsonpath={.spec.volumeName}") printf 'pv-1'; exit 0;;
-  "get pvc cmapi-db-1"*) printf '%s|uid-pvc-cmapi-db-1|pv-1' "${STUB_PVC_OWNER:-uid-cluster-cmapi-db}"; exit 0;;
+  # STUB_NO_PVC: no claim at all. STUB_PVC_VOLUME: the claim's volumeName, empty for a claim not bound yet.
+  "get pvc cmapi-db-1"*) [ -n "${STUB_NO_PVC:-}" ] || printf '%s|uid-pvc-cmapi-db-1|%s' "${STUB_PVC_OWNER:-uid-cluster-cmapi-db}" "${STUB_PVC_VOLUME-pv-1}"; exit 0;;
+  "get pv  "*) echo "error: arguments in resource/name form must have a single resource and name" >&2; exit 1;;
   "get pv pv-1 -o jsonpath={.spec.claimRef.namespace}/{.spec.claimRef.name}/{.status.phase}") printf '%s' "${STUB_PV_OLD_WHO:-cmapi/cmapi-db-1/Released}"; exit 0;;
-  "get pv pv-1"*) printf '%s|uid-persistentvolume-pv-1|5' "${STUB_PV_WHO:-uid-pvc-cmapi-db-1/Released}"; exit 0;;
+  "get pv pv-1"*) [ -z "${STUB_PV_GONE:-}" ] || exit 0; printf '%s|uid-persistentvolume-pv-1|5' "${STUB_PV_WHO:-uid-pvc-cmapi-db-1/Released}"; exit 0;;
   # The proof's containment checks (#157): server dry runs as the worker, refused by cmapi-deliverer-managed-only unless labelled managed.
   "apply --server-side --dry-run=server --field-manager=cmapi-wave1 --as=system:serviceaccount:cmapi:cmapi-worker -f -")
     case "$(cat)" in
@@ -237,7 +240,7 @@ J
     echo "${STUB_DEFAULT_ERR-Error from server (Invalid): namespaces \"default\" is invalid: : ValidatingAdmissionPolicy 'cmapi-deliverer-managed-only' denied request: cmapi-deliverer may only touch namespaces labelled cmapi.net/managed=true}" >&2; exit "${STUB_DEFAULT_RC:-1}";;
   "get namespaces -l cmapi.net/managed=true -o name") printf '%s' "${STUB_MANAGED_LEFT:-}"; exit 0;;
   "get namespace abc-proof-plan-dev --ignore-not-found -o name") printf '%s' "${STUB_PLAN_NS:-}"; exit 0;;
-  # A delete answers with the deleted object: examples/cmapi-sso/ldap/apply-test-identities.sh deletes cmapi-ldap-test-users by name.
+  # A delete answers with the deleted object, a Secret's values with it, which a verbose client logs.
   "delete secret "*) verbose_body "$SECRETVAL"; exit 0;;
   # The proof's namespace and control pod (#1044): each create answers with the uid the proof records. STUB_FOREIGN_PROBE: a
   # namespace of that name is there already, someone else's, so the create is refused.
@@ -248,7 +251,9 @@ J
   "get imagestream.image.openshift.io "*" -n cmapi --ignore-not-found -o name") [ -z "${STUB_STREAM:-}" ] || echo "imagestream.image.openshift.io/$3"; exit 0;;
   "create imagestream "*" -n cmapi -o jsonpath={.metadata.uid}") printf 'uid-imagestream-%s' "$3"; exit 0;;
   # The owner's own objects in cmapi, made by hand: there only with STUB_OWNERS.
-  "get secret cmapi-git"*" -n cmapi --ignore-not-found -o name"|"get configmap cmapi-git-bot-known-hosts -n cmapi --ignore-not-found -o name") [ -z "${STUB_OWNERS:-}" ] || echo "$2/$3"; exit 0;;
+  "get secret cmapi-git"*" -n cmapi --ignore-not-found -o name"|"get configmap cmapi-git-bot-known-hosts -n cmapi --ignore-not-found -o name")
+    [ -z "${STUB_OWNERS_FORBIDDEN:-}" ] || { echo "Error from server (Forbidden)" >&2; exit 1; }
+    [ -z "${STUB_OWNERS:-}" ] || echo "$2/$3"; exit 0;;
   delete*|label*|"run np-probe"*|"wait pod/np-probe"*|"wait pod/cmapi-np-target -n cmapi "*) exit 0;;
   "get pods -n cmapi -o json") python3 -c 'import json,os
 img=os.environ.get("STUB_IMAGE_ID","sha256:aaaa"); portal=os.environ.get("STUB_PORTAL_IMAGE_ID","sha256:pppp"); scc=os.environ.get("STUB_SCC","restricted-v2"); r=int(os.environ.get("STUB_RESTARTS","0")); start=os.environ.get("STUB_START","2026-11-06T10:00:00Z")
@@ -365,6 +370,8 @@ if [ -n "${STUB_PROOF:-}" ]; then
   # The proof's curl: by URL. Anything on stdin is what a token must travel on, and it is swallowed here.
   url=; code=; for a in "$@"; do case "$a" in http*) url=$a;; esac; done; case "$*" in *-w*) wants=1;; *) wants=;; esac
   STDIN_SEEN=; [ ! -p /dev/stdin ] || STDIN_SEEN=$(cat); export STDIN_SEEN
+  # STUB_CURLRC, as above: without -q first, a traced call writes what it sent on stdin (#1152).
+  [ -z "${STUB_CURLRC:-}" ] || [ "${1:-}" = -q ] || echo "== trace: $STDIN_SEEN" >&2
   case "$url" in
     # The front door: its own health, the API's paths through it, and the portal's page for any other path.
     */healthz) code=${STUB_HEALTHZ:-200}; case "$url" in http://*) code=302;; esac;;
@@ -458,7 +465,7 @@ no_secret() {
     *) bad "$2: the leak check could not read its evidence (grep exit $rc)";;
   esac
 }
-run() { : >"$ARGV_LOG"; rm -f "$ARGV_LOG".gone-* "$ARGV_LOG".read-*; "$@" >"$W/out" 2>&1; echo $?; }
+run() { : >"$ARGV_LOG"; : >"$ARGV_LOG.ldap-deleted"; rm -f "$ARGV_LOG".gone-* "$ARGV_LOG".read-*; "$@" >"$W/out" 2>&1; echo $?; }
 
 # crc-trust.sh
 # The file in Git is what --write produces: its own bundle read back through a stub oc gives the same bytes, so --check and a later rotation mean the same file.
@@ -706,6 +713,14 @@ done
 want "proof passes with a verbose oc" 0 "$(STUB_VERBOSE=1 run "$D/crc-proof.sh" "$P")"; no_secret "$W/out" "#1044, crc-proof.sh, a verbose oc"
 rc=$(STUB_FOREIGN_PROBE=1 STUB_RESTORED=namespace/cmapi-np-probe STUB_ABSENT=pod/cmapi-np-target run "$D/crc-proof.sh" "$P")
 [ "$rc" != 0 ] && ! grep -qE '^oc delete ' "$ARGV_LOG" && ok "#1044, proof: a namespace cmapi-np-probe it did not create is not deleted" || bad "#1044, proof with a foreign cmapi-np-probe: rc $rc, $(grep -E '^oc delete' "$ARGV_LOG" | tr '\n' ' ')"
+# Review of #1151, finding 2: another run's namespace and control pod, each with its valid receipt. This run's create is refused,
+# and its cleanup deletes neither: it deletes only what this run created.
+seed_receipts Namespace//cmapi-np-probe Pod/cmapi/cmapi-np-target; rc=$(STUB_FOREIGN_PROBE=1 run "$D/crc-proof.sh" "$P")
+[ "$rc" != 0 ] && ! grep -qE '^oc delete ' "$ARGV_LOG" && ok "proof: another run's probe namespace and control pod, recorded, are not deleted" || bad "proof deleted another run's probe objects: rc $rc, $(grep -E '^oc delete' "$ARGV_LOG" | tr '\n' ' ')"
+seed_receipts
+# #1152: a ~/.curlrc that traces would write the client secret and the tokens the proof sends on stdin; -q first reads none.
+want "proof with a curlrc that traces and a verbose oc" 0 "$(STUB_CURLRC=1 STUB_VERBOSE=1 run "$D/crc-proof.sh" "$P")"; no_secret "$W/out" "#1152, crc-proof.sh, a curlrc that traces"
+if grep '^curl ' "$ARGV_LOG" | grep -qv '^curl -q '; then bad "a curl of the proof reads ~/.curlrc (no -q first): $(grep '^curl ' "$ARGV_LOG" | grep -v '^curl -q ' | head -1 | cut -c1-100)"; else ok "every curl of the proof has -q first, so none reads ~/.curlrc"; fi
 want "proof passes with openreports.io served beside wgpolicyk8s.io" 0 "$(STUB_GROUPS='{"name":"wgpolicyk8s.io","versions":[{"groupVersion":"wgpolicyk8s.io/v1alpha2","version":"v1alpha2"}]},{"name":"openreports.io","versions":[{"groupVersion":"openreports.io/v1alpha1","version":"v1alpha1"}]}' run "$D/crc-proof.sh" "$P")"
 grep -q '; openreports.io: v1alpha1$' "$W/out" && ok "and records openreports.io's version" || bad "openreports.io's record: $(grep -i 'discovery' "$W/out" | head -1)"
 # The plan, the slowest call, may take as long as the front door gives it: CRC's first answered 200 after 27.7 s (#275).
@@ -713,10 +728,10 @@ want "proof passes when the plan takes 28 s" 0 "$(: >"$ARGV_LOG"; STUB_PLAN_SECO
 # Each call's own bound, read from what curl was given: the plan the Route's timeout, every other call 15 s. A grep for one
 # call that some other line also matches (crc-proof.sh's plain-HTTP curl names /healthz with -m 15 too) could not fail.
 route_s=$(sed -n 's/^ *haproxy.router.openshift.io\/timeout: \([0-9][0-9]*\)s$/\1/p' "$D/manifests/environments/crc/40-routes.yaml")
-plan_m=$(grep -- '/namespaces?dryRun=true' "$ARGV_LOG" | sed -n 's/^curl -sS -m \([^ ]*\) .*/\1/p')
+plan_m=$(grep -- '/namespaces?dryRun=true' "$ARGV_LOG" | sed -n 's/^curl -q -sS -m \([^ ]*\) .*/\1/p')
 [ -n "$route_s" ] && [ "$plan_m" = "$route_s" ] && ok "the plan waits as long as the Route: -m $plan_m" || bad "the plan's bound is -m ${plan_m:-none}, the Route's timeout ${route_s:-unread} s"
 others=$(grep '^curl ' "$ARGV_LOG" | grep -v -- '/namespaces?dryRun=true')
-[ "$(printf '%s\n' "$others" | grep -c .)" -ge 10 ] && ! printf '%s\n' "$others" | grep -qv '^curl -sS -m 15 ' && ok "every other call keeps its 15 s bound" || bad "a call other than the plan lost its 15 s bound: $(printf '%s\n' "$others" | grep -v '^curl -sS -m 15 ' | head -1 | cut -c1-120)"
+[ "$(printf '%s\n' "$others" | grep -c .)" -ge 10 ] && ! printf '%s\n' "$others" | grep -qv '^curl -q -sS -m 15 ' && ok "every other call keeps its 15 s bound" || bad "a call other than the plan lost its 15 s bound: $(printf '%s\n' "$others" | grep -v '^curl -q -sS -m 15 ' | head -1 | cut -c1-120)"
 no_secret "$W/out" "proof"
 pstop() { local label=$1; shift; local got; rm -f "$ARGV_LOG.probed"; got=$(: >"$ARGV_LOG"; env "$@" "$D/crc-proof.sh" "$P" >"$W/out" 2>&1; echo $?); [ "$got" != 0 ] && ok "proof fails: $label" || bad "proof did not fail: $label"; }
 pstop "a pod under another SCC" STUB_SCC=anyuid
@@ -876,15 +891,16 @@ imports=(Secret/cmapi-imports/cmapi-issuer-crc Secret/cmapi-imports/cmapi-cluste
   RoleBinding/openshift-monitoring/cmapi-reader-grant-check Role/openshift-monitoring/cmapi-reader-thanos-route
   Role/openshift-monitoring/cmapi-reader-grant-check RoleBinding/cmapi-system/cmapi-reader-renew Role/cmapi-system/cmapi-reader-renew
   ServiceAccount/cmapi-system/cmapi-reader ClusterRoleBinding//cmapi-reader ClusterRole//cmapi-reader)
-recorded=("${workloads[@]}" Cluster/cmapi/cmapi-db "${in_cmapi[@]}" "${imports[@]}")
+# The test users' Secret goes last, after the users themselves (#1153).
+recorded=("${workloads[@]}" Cluster/cmapi/cmapi-db "${in_cmapi[@]}" "${imports[@]}" Secret/cmapi/cmapi-ldap-test-users)
 want "rollback needs --yes" 2 "$(run "$D/crc-rollback.sh")"; [ ! -s "$ARGV_LOG" ] && ok "and does nothing without it" || bad "it ran without --yes"
 seed_receipts "${recorded[@]}"
 : >"$ARGV_LOG.ldap-deleted"; want "rollback" 0 "$(STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"
 check_deletes() { python3 - "$ARGV_LOG" "${recorded[@]}" <<'PY'
 import re,sys
-# By name, only the Secret the LDAP script made and removes itself. Everything else goes only at its own path, with the recorded
-# uid as a precondition (#895's second review, #1044): the path worked out here, apart from the scripts' own table.
-ok={"secret cmapi-ldap-test-users -n cmapi", "--raw /api/v1/persistentvolumes/pv-1 -f -"}
+# Nothing by name, the LDAP script's Secret included (#1153). Everything goes only at its own path, with the recorded uid as a
+# precondition (#895's second review, #1044): the path worked out here, apart from the scripts' own table.
+ok={"--raw /api/v1/persistentvolumes/pv-1 -f -"}
 apis={"Secret":"/api/v1","ServiceAccount":"/api/v1","ConfigMap":"/api/v1","Service":"/api/v1","Pod":"/api/v1","Namespace":"/api/v1",
       "Role":"/apis/rbac.authorization.k8s.io/v1","RoleBinding":"/apis/rbac.authorization.k8s.io/v1",
       "ClusterRole":"/apis/rbac.authorization.k8s.io/v1","ClusterRoleBinding":"/apis/rbac.authorization.k8s.io/v1",
@@ -908,7 +924,7 @@ PY
 if out=$(check_deletes); then ok "rollback deletes only named objects from its list"; else bad "rollback deleted: $out"; fi
 lower_names() { local r kind name; for r in "$@"; do IFS=/ read -r kind _ name <<<"$r"; printf '%s/%s,' "$(tr '[:upper:]' '[:lower:]' <<<"$kind")" "$name"; done; }
 # The database's PV has no receipt of its own: it goes last, once its claim is gone, as the volume of the claim the Cluster owned.
-want_order=$(lower_names "${recorded[@]}")persistentvolume/pv-1,
+want_order=$(lower_names "${workloads[@]}" Cluster/cmapi/cmapi-db "${in_cmapi[@]}" "${imports[@]}")persistentvolume/pv-1,secret/cmapi-ldap-test-users,
 [ "$(sed -n 's/^oc-deleted //p' "$ARGV_LOG" | tr '\n' ',')" = "$want_order" ] \
   && ok "it deletes each recorded object, each import before its identity, a binding before its Role, the issuer's grant before its policy" || bad "rollback's recorded deletes: $(sed -n 's/^oc-deleted //p' "$ARGV_LOG" | tr '\n' ',')"
 if grep -qE '^oc delete (namespace cmapi-(imports|system)|--raw /api/v1/namespaces/cmapi-(imports|system) )' "$ARGV_LOG"; then bad "a namespace was deleted whole"; else ok "and namespaces cmapi-imports and cmapi-system stay, with whatever else is in them"; fi
@@ -926,7 +942,8 @@ if grep -q '^oc delete ' "$ARGV_LOG"; then bad "and it deleted before stopping";
 # uid (restored from a backup, labels and all), stops the rollback before any delete, and says the command to delete it by hand; so
 # does an oc that is not CRC's. One replaced after the check is refused (409), and nothing recorded goes.
 stops_first() { # <label>: the last rollback stopped before any delete
-  [ "$rc" != 0 ] && ! grep -qE '^oc (delete|exec -i -n ldap-testing.*ldapdelete)' "$ARGV_LOG" && ok "rollback, $1: stops before any delete" \
+  # An LDAP delete is a multi-line program in the argv log: the stub's own record of what ldapdelete was given counts, not a grep.
+  [ "$rc" != 0 ] && ! grep -qE '^oc delete ' "$ARGV_LOG" && [ ! -s "$ARGV_LOG.ldap-deleted" ] && ok "rollback, $1: stops before any delete" \
     || bad "rollback, $1: rc $rc, $(grep -E '^oc delete' "$ARGV_LOG" | head -3 | tr '\n' ' ')"
 }
 says_too() { grep -qF -- "$1" "$W/out" && ok "and it says: $1" || bad "the message does not say \"$1\": $(tr '\n' ' ' <"$W/out" | head -c 300)"; }
@@ -947,16 +964,37 @@ says_too "oc delete deployment cmapi-api -n cmapi"; says_too "oc delete cluster.
 for case in STUB_RESTORED=deployment/cmapi-api STUB_RESTORED=secret/cmapi-keycloak STUB_RESTORED=cluster/cmapi-db STUB_RESTORED=route/cmapi STUB_RESTORED=namespace/cmapi-np-probe; do
   seed_receipts "${recorded[@]}"; rc=$(export "${case?}"; STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes); stops_first "#1044, $case"
 done
+says_too "oc delete namespace cmapi-np-probe"   # finding 9: a namespace there without its receipt is named with its command too
 # The database's claim and PV have no receipt: each goes only through the Cluster's. A claim another Cluster owns stays, with its PV.
 seed_receipts "${recorded[@]}"; want "rollback with a claim cmapi-db-1 that another Cluster owns" 0 "$(STUB_PVC_OWNER=uid-of-another-cluster STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"
 if grep -qE '^oc delete (pvc|pv|--raw /api/v1/persistentvolumes)' "$ARGV_LOG"; then bad "a claim or PV that is not this run's was deleted"; else ok "and that claim and its PV stay"; fi
 says_too "oc delete pvc cmapi-db-1 -n cmapi"
-seed_receipts "${recorded[@]}"; : >"$ARGV_LOG"; STUB_PV_WHO=uid-of-another-claim/Bound STUB_PV_OLD_WHO=inkcast/other/Bound STUB_ISSUER_VERSION=4 "$D/crc-rollback.sh" --yes >"$W/out" 2>&1
-if grep -qE '^oc delete (pv |--raw /api/v1/persistentvolumes)' "$ARGV_LOG"; then bad "a PV another claim holds was deleted"; else ok "a PV that is not ours stays"; fi
+# Review of #1151, finding 10: each half of the PV's check alone (another claim's uid; this claim's, but Bound), each through run, so
+# the rollback must reach the PV's read and finish.
+for who in uid-of-another-claim/Released uid-pvc-cmapi-db-1/Bound; do
+  seed_receipts "${recorded[@]}"; rc=$(STUB_PV_WHO=$who STUB_PV_OLD_WHO=inkcast/other/Bound STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)
+  [ "$rc" = 0 ] && grep -q '^oc get pv pv-1 ' "$ARGV_LOG" && ! grep -qE '^oc delete (pv |--raw /api/v1/persistentvolumes)' "$ARGV_LOG" && grep -q '^note .*PV pv-1 left alone' "$W/out" \
+    && ok "a PV that is not ours stays: $who" || bad "the PV, $who: rc $rc, $(grep -E '^oc (get pv|delete --raw /api/v1/persistentvolumes)' "$ARGV_LOG" | tr '\n' ' ')"
+done
+# Review of #1151, finding 5: no claim, a claim not bound yet, or a volume already gone each leave a note, and the rollback goes on to
+# LDAP and the rest: an empty volume name must never reach oc get pv, which fails on it and would end the rollback halfway.
+for case in STUB_NO_PVC=1 STUB_PVC_VOLUME= STUB_PV_GONE=1; do
+  seed_receipts "${recorded[@]}"; : >"$ARGV_LOG.ldap-deleted"
+  want "rollback, $case" 0 "$(export "${case?}"; STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"
+  grep -q '^note .*PV' "$W/out" && [ -s "$ARGV_LOG.ldap-deleted" ] && ! grep -qE '^oc (get pv  |delete --raw /api/v1/persistentvolumes)' "$ARGV_LOG" \
+    && ok "and it notes the PV, deletes none, and goes on to LDAP" || bad "rollback, $case: $(grep '^note' "$W/out" | head -2 | tr '\n' ' ')"
+done
 # What the owner made by hand has no receipt: it stays, and the rollback says how to delete each.
 seed_receipts "${recorded[@]}"; want "rollback with the owner's own Secrets there" 0 "$(STUB_OWNERS=1 STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"
 if grep -qE '^oc delete .*cmapi-git' "$ARGV_LOG"; then bad "the owner's own Secret or ConfigMap was deleted"; else ok "and the owner's cmapi-git* objects stay"; fi
 says_too "oc delete secret cmapi-git-bot -n cmapi"; says_too "oc delete configmap cmapi-git-bot-known-hosts -n cmapi"
+# Review of #1151, finding 9: a read of the owner's objects that fails is not "not there": the rollback still names each.
+seed_receipts "${recorded[@]}"; want "rollback when the owner's objects cannot be read" 0 "$(STUB_OWNERS_FORBIDDEN=1 STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"
+says_too "cannot tell whether secret cmapi-git-bot is in cmapi"
+# Review of #1151, finding 1 (#1153): the test users' Secret goes by its receipt, never by name. One restored by someone else
+# (another uid) stops the rollback before any delete, in LDAP too, and the rollback says the command.
+seed_receipts "${recorded[@]}"; rc=$(STUB_RESTORED=secret/cmapi-ldap-test-users STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)
+stops_first "#1153, Secret cmapi-ldap-test-users restored by someone else"; says_too "oc delete secret cmapi-ldap-test-users -n cmapi"
 # A verbose oc through the whole rollback: the Secrets it deletes and the one the LDAP script deletes answer with their bodies.
 seed_receipts "${recorded[@]}"; : >"$ARGV_LOG.ldap-deleted"
 want "rollback with a verbose oc" 0 "$(STUB_VERBOSE=1 STUB_ISSUER_VERSION=4 run "$D/crc-rollback.sh" --yes)"; no_secret "$W/out" "#1044, the rollback, a verbose oc"
@@ -992,10 +1030,23 @@ rm -f "$D/kind-import/apply-in-order.sh"
 
 # #1044, the static rule: every call in these scripts that reads, writes or deletes a Secret, or asks for a token, sends the
 # client's stderr nowhere (a verbose client logs the body there). It must be able to fail.
-loud() { grep -nE '(oc_|oc|kc) (get|delete|create|patch) (secret|token) ' "$@" | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | grep -vE '2>/dev/null|2>&1'; }
-if loud "$D"/crc-*.sh "$D/baseline-crc.sh" "$SRC/secrets.sh" "$W/repo/examples/cmapi-sso/ldap/apply-test-identities.sh"; then bad "a Secret or token call shows the client's stderr"; else ok "no Secret or token call shows the client's stderr"; fi
-# shellcheck disable=SC2016  # the mutant's own line, not expanded here
-printf 'x=$(oc_ get secret s -n cmapi -o name)\n' >"$W/mut.sh"; if loud "$W/mut.sh" >/dev/null; then ok "and that rule can fail"; else bad "the stderr rule caught nothing"; fi
+# Lines continued with a backslash are joined first, so a redirect on the next line counts. secrets.sh creates its Secrets with
+# kc create -f -, which names no Secret, so that form counts too. Only /dev/null counts as nowhere: 2>&1 into a variable is shown.
+# #1152 adds release-crc.sh and apply-bind-user.sh.
+loud() {
+  local f
+  for f in "$@"; do
+    awk '/\\$/ { sub(/\\$/, ""); printf "%s", $0; next } { print }' "$f" | grep -vE '^[[:space:]]*#' |
+      grep -E '(oc_|oc|kc) (get|delete|create|patch) (secret|token) |kc create -f -' | grep -vE '2>/dev/null|>/dev/null 2>&1' | sed "s|^|$f: |"
+  done | grep .
+}
+if loud "$D"/crc-*.sh "$D/baseline-crc.sh" "$SRC/secrets.sh" "$SRC/release-crc.sh" "$W/repo/examples/cmapi-sso/ldap/apply-test-identities.sh" "$W/repo/examples/cmapi-sso/ldap/apply-bind-user.sh"; then bad "a Secret or token call shows the client's stderr"; else ok "no Secret or token call shows the client's stderr"; fi
+# shellcheck disable=SC2016  # the mutants' own lines, not expanded here
+for mut in 'x=$(oc_ get secret s -n cmapi -o name)' 'x=$(oc_ get secret s 2>&1)' 'printf x | kc create -f - -o name' 'oc create secret generic s \\\n  --from-file=x=y >/dev/null'; do
+  printf '%b\n' "$mut" >"$W/mut.sh"; if loud "$W/mut.sh" >/dev/null; then ok "and that rule can fail: $mut"; else bad "the stderr rule missed: $mut"; fi
+done
+# #1152: no credential on podman's argument list, where ps shows it: the session token goes by --password-stdin.
+if grep -nE 'podman login .*(-p |--password[ =])' "$SRC/release-crc.sh"; then bad "podman login takes a password on its argument list"; else ok "podman login takes its password on stdin"; fi
 # The static rule, on every script: no broad delete, no prune, ever. It must be able to fail: a copy with --all has to be caught.
 broad() { cat "$@" | grep -vE '^[[:space:]]*#' | grep -nE '(oc_|oc|kc) delete .*( --all| -l | --selector| -f | -R)|(^|[[:space:]])del .*( --all| -l | --selector| -f | -R)|--prune'; }
 if broad "$D"/crc-*.sh; then bad "a broad delete in a script"; else ok "no broad delete in any script"; fi

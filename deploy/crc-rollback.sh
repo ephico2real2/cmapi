@@ -60,9 +60,13 @@ RECORDED=(
   RoleBinding/cmapi-system/cmapi-reader-renew Role/cmapi-system/cmapi-reader-renew ServiceAccount/cmapi-system/cmapi-reader
   ClusterRoleBinding//cmapi-reader ClusterRole//cmapi-reader
 )
+# The test users' passwords (apply-test-identities.sh recorded it): deleted by receipt after the users themselves, below.
+LDAP_SECRET=Secret/cmapi/cmapi-ldap-test-users
 # With --delete-realm, the realm's copy of its client secrets too (deploy/secrets.sh --record crc wrote it).
-REALM_SECRET=()
-[ "$REALM" != true ] || REALM_SECRET=(Secret/keycloak/cmapi-realm-secrets)
+REALM_SECRET=Secret/keycloak/cmapi-realm-secrets
+# Everything the rollback may delete, checked before the first delete.
+CHECKED=("${RECORDED[@]}" "$LDAP_SECRET")
+[ "$REALM" != true ] || CHECKED+=("$REALM_SECRET")
 # What the owner made by hand (docs/13, "Steps only the owner can take"; cmapi-git is the token's name before #286): no receipt,
 # so they stay, and the rollback ends by saying how to delete each.
 OWNERS_OWN=("secret cmapi-git" "secret cmapi-git-bot" "secret cmapi-git-bot-ssh" "configmap cmapi-git-bot-known-hosts")
@@ -76,7 +80,7 @@ server=$(oc_ whoami --show-server) || { echo "ERROR: oc is not logged in" >&2; e
 managed=$(oc_ get namespaces -l cmapi.net/managed=true -o name)
 [ -z "$managed" ] || { echo "ERROR: namespaces delivered by cmapi are still there; delete each through a cmapi delete request first:" >&2; echo "$managed" >&2; exit 1; }
 # One of them there without its receipt stops the rollback here, before any delete, with the command to delete it by hand.
-check_all_recorded crc ${REALM_SECRET[@]+"${REALM_SECRET[@]}"} "${RECORDED[@]}" || exit 1
+check_all_recorded crc "${CHECKED[@]}" || exit 1
 # Check LDAP ownership and measurements before deleting workloads, storage, or a realm.
 # The actual removal below repeats the checks; this is a preflight, not a lock.
 "$HERE/../examples/cmapi-sso/ldap/apply-test-identities.sh" --check-remove-test-identities
@@ -98,7 +102,7 @@ if [ "$REALM" = true ]; then
   unset token
   [ "$code" = 204 ] || { echo "ERROR: deleting realm cmapi answered $code; it stays" >&2; exit 1; }
   echo "realm cmapi deleted"
-  delete_all_recorded crc "${REALM_SECRET[@]}" || exit 1
+  delete_all_recorded crc "$REALM_SECRET" || exit 1
 fi
 # The database's claim cmapi-db-1 and its PV have no receipt: CNPG makes the claim for the Cluster, and the provisioner makes the
 # PV for the claim. They are this run's only through the Cluster's receipt: the claim names the Cluster's uid as its owner, and the
@@ -111,25 +115,33 @@ delete_all_recorded crc "${RECORDED[@]}" || exit 1
 
 # Kubernetes' garbage collector deletes the claim with the Cluster that owns it. The storage class is Retain, so the PV stays
 # behind, Released, holding the data: it goes only as the volume of that claim, with its own uid as the delete's precondition.
-if [ -n "$claim" ] && [ -n "$cluster_uid" ] && [ "$claim_owner" = "$cluster_uid" ]; then
+if [ -z "$claim" ]; then
+  echo "note    : no PVC cmapi-db-1 was there, so no PV is deleted. A Released PV of an earlier database may be left: check oc get pv"
+elif [ -n "$cluster_uid" ] && [ "$claim_owner" = "$cluster_uid" ]; then
   oc_ wait --for=delete pvc/cmapi-db-1 -n cmapi --timeout=120s >/dev/null ||
     { echo "ERROR: PVC cmapi-db-1 is still there 120 s after its Cluster was deleted" >&2; exit 1; }
-  volume=$(oc_ get pv "$pv" --ignore-not-found -o 'jsonpath={.spec.claimRef.uid}/{.status.phase}|{.metadata.uid}|{.metadata.resourceVersion}')
+  volume=
+  [ -z "$pv" ] || volume=$(oc_ get pv "$pv" --ignore-not-found -o 'jsonpath={.spec.claimRef.uid}/{.status.phase}|{.metadata.uid}|{.metadata.resourceVersion}')
   case "$volume" in
-    "") ;;
+    "") echo "note    : PVC cmapi-db-1 named no PV that is still there (volume '${pv}'): no PV deleted";;
     "$claim_uid/Released|"*) delete_recorded crc PersistentVolume "" "$pv" "${volume#*|}" || exit 1
       echo "note    : the PV's directory stays on the node's disk: the provisioner does not remove data under Retain, and cmapi does not write to the node";;
     *) echo "note    : PV $pv left alone: it is not the Released volume of this run's claim";;
   esac
-elif [ -n "$claim" ]; then
+else
   echo "note    : PVC cmapi-db-1 does not name the Cluster this run created as its owner: left as it is, and its PV too. If it is this run's, check it and delete it yourself: oc delete pvc cmapi-db-1 -n cmapi"
 fi
-# The test users, the new groups and Secret cmapi-ldap-test-users, each by exact name. It fails if the rest of the directory moved.
+# The test users and the new groups, each by exact name. It fails if the rest of the directory moved. Then their passwords' Secret,
+# by its receipt: once the users are gone, nobody needs them.
 "$HERE/../examples/cmapi-sso/ldap/apply-test-identities.sh" --remove-test-identities
+delete_all_recorded crc "$LDAP_SECRET" || exit 1
 oc_ label namespace cmapi app.kubernetes.io/part-of- >/dev/null 2>&1 || true
 for own in "${OWNERS_OWN[@]}"; do
   # shellcheck disable=SC2086  # "kind name"
-  [ -z "$(oc_ get $own -n cmapi --ignore-not-found -o name 2>/dev/null)" ] ||
+  if ! found=$(oc_ get $own -n cmapi --ignore-not-found -o name 2>/dev/null); then
+    echo "note    : cannot tell whether $own is in cmapi (the read failed). If it is, it is the owner's: oc delete $own -n cmapi"
+  elif [ -n "$found" ]; then
     echo "note    : $own in cmapi is the owner's, made by hand: left as it is. To delete it: oc delete $own -n cmapi"
+  fi
 done
 echo "rollback done. Left behind, each on purpose: see docs/13, Rollback"

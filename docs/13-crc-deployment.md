@@ -362,7 +362,7 @@ Each by its full `dn`, from a list in the script: no filter, no `-r`, and it tak
 ( set -euo pipefail
   $G gate "$STOP"
   deploy/secrets.sh --issuer https://keycloak.apps-crc.testing/realms/cmapi --ca-file "$CMAPI_CRC_CA" --test-users --record crc
-  [ "$(oc get secret cmapi-git-bot -n cmapi -o 'go-template={{if .data.token}}present{{end}}')" = present ] || { echo "STOP: Secret cmapi-git-bot has no token: the owner's step 3"; exit 1; }
+  [ "$(oc get secret cmapi-git-bot -n cmapi -o 'go-template={{if .data.token}}present{{end}}' 2>/dev/null)" = present ] || { echo "STOP: Secret cmapi-git-bot has no token: the owner's step 3"; exit 1; }
 ); stopped $? 11
 ```
 
@@ -462,12 +462,12 @@ This step alone starts with no gate, since a stop is what it must act on. It has
 
 ### Step 18: delete the import, keep the realm
 
-The operator's guide says to delete it once the realm is imported. It removes the Job, the pod and the Secret holding the realm's JSON. The realm stays, because no code path in the controller calls Keycloak. Deleting also means it can never start again unattended.
+The operator's guide says to delete it once the realm is imported. It removes the Job, the pod and the Secret holding the realm's JSON. The realm stays, because no code path in the controller calls Keycloak. Deleting also means it can never start again unattended. It goes by step 15's receipt, with that uid as the delete's precondition: an import of that name someone else made since stops the step and is left (#1153).
 
 ```bash
 ( set -euo pipefail
   $G gate "$STOP"
-  oc delete keycloakrealmimport cmapi -n keycloak
+  deploy/kind-import/receipts.sh delete crc KeycloakRealmImport/keycloak/cmapi
   $G issuer
   echo "realm present"
   $G gate "$STOP"
@@ -496,14 +496,14 @@ The operator's guide says to delete it once the realm is imported. It removes th
 
 The user profile, group mappings, read-only LDAP federation and local test users. Without it `employee_id` never reaches a token. One try and no retries: `requireSync` fails the Job when federation read nobody (#96), and `expectUsers` when it read anything but the 13 test users, which is what `usersFilter` lets it read (#110).
 
-The sync runs before the workloads, so the API never serves a realm that is not complete. The Job needs no API and no database. Its trust file is from step 6, its ServiceAccount from step 8 and its Secrets from step 11. On a realm that was imported before #184 the sync also sets the client attribute for the header `typ: at+jwt`. This run imports a new realm, which has the attribute from the import. [`docs/15`](15-keycloak-integration.md#the-type-of-an-access-token) gives the order of an upgrade.
+The sync runs before the workloads, so the API never serves a realm that is not complete. The Job needs no API and no database. Its trust file is from step 6, its ServiceAccount from step 8 and its Secrets from step 11. An earlier run's Job goes first, by its receipt and with its pods (a delete with `propagationPolicy: Background`, as `oc delete` sends); a Job of that name with no receipt stops the step with the command to delete it by hand (#1153). On a realm that was imported before #184 the sync also sets the client attribute for the header `typ: at+jwt`. This run imports a new realm, which has the attribute from the import. [`docs/15`](15-keycloak-integration.md#the-type-of-an-access-token) gives the order of an upgrade.
 
 **Upgrading to the bot role (#841).** On a realm imported before #841 the sync also creates the client role `cmapi-automation` on `cmapi-nonprod` (log line `bot role cmapi-automation on cmapi-nonprod: created`), grants it to the service accounts of the clients `cmapi-automation` and `svc-payments-ci`, and then takes back their `cmapi-onboarding` (`cmapi-automation: cmapi-nonprod [cmapi-automation] granted, cmapi-onboarding taken back`). It touches no other holder of `cmapi-onboarding`: people keep it. Both clients sign in as service accounts, which cmapi reads as automation with either role, and the new API takes either role for a create. So on an upgrade, roll out the new API before this step: the API from before #841 does not know the bot role, and answers these bots 403 from this step until the new API serves. A bot account added by hand needs the role by hand. [`docs/18`](18-configuration.md#upgrading-to-the-bot-role) says how to find each one before the upgrade and check it after.
 
 ```bash
 ( set -euo pipefail
   $G gate "$STOP"
-  oc delete job cmapi-realm-sync -n cmapi --ignore-not-found
+  deploy/kind-import/receipts.sh delete crc Job/cmapi/cmapi-realm-sync
   deploy/kind-import/apply-in-order.sh --record crc "$R/environment/realm/20-realm-sync.yaml" cmapi-wave1 oc
   oc apply --server-side --field-manager=cmapi-wave1 -f "$R/environment/realm/20-realm-sync.yaml"
   rc=0; oc wait job/cmapi-realm-sync -n cmapi --for=condition=Complete --timeout=600s || rc=$?
@@ -548,7 +548,7 @@ The two policies go first by themselves: `-R` applies files in name order, `20-a
   $G gate "$STOP"
   since=$(head -1 "$RUN/preflight.txt" | cut -d' ' -f1)
   CMAPI_PROOF_SINCE=$since deploy/crc-proof.sh "$R" | tee "$RUN/proof.txt"
-  oc delete secret cmapi-reader-token -n cmapi-system --ignore-not-found
+  oc delete secret cmapi-reader-token -n cmapi-system --ignore-not-found 2>/dev/null   # a verbose client logs the deleted token there
 ); stopped $? 23
 ```
 
@@ -606,9 +606,9 @@ Once the run is verified and the coordinator agrees. It is the owner's term.
 | Only the API's paths reach the API | `/metrics` and `/readyz` through the Route answer the portal's page (`200 text/html`), never the API's metrics or probe | `crc-proof.sh` |
 | The headers are the front door's | The portal's page carries `Strict-Transport-Security`, `X-Content-Type-Options: nosniff` and the portal's `Content-Security-Policy` | `crc-proof.sh` |
 | The Route through the policies | A Route that answers proves nothing unless something was blocked. A throwaway namespace's pod must reach a control pod in `cmapi` that no policy selects (made for the proof and deleted after), and must be blocked from the api's port and from the front door's: wget's own `download timed out`, what a dropped connection gives on the probe's image (measured), with the instance answering the router straight after each. A bad address, a refused connection or a failed `oc exec` fails the proof, since none of them says anything about the policy. OVN-Kubernetes's documentation describes a drop, not a reset; the first run measures it, and a reset would stop here to be read. Plain HTTP is redirected | `crc-proof.sh` |
-| `/docs` signed in, `GET /api/v1/me` | Open `https://cmapi.apps-crc.testing/docs`, Authorize, sign in as local user `ola`, execute `GET /api/v1/me` with Try it out. Leave Snippets collapsed. Capture only the 200 response body showing her identity. If a bearer token is visible, stop before capturing. Her password goes to the clipboard, never the screen: `oc get secret cmapi-test-users -n cmapi -o 'jsonpath={.data.ola}' \| base64 -d \| pbcopy`. `crc-proof.sh` signs in the client `cmapi-automation` with client credentials, and holds the password grant to `unauthorized_client` | Chrome and `crc-proof.sh` |
+| `/docs` signed in, `GET /api/v1/me` | Open `https://cmapi.apps-crc.testing/docs`, Authorize, sign in as local user `ola`, execute `GET /api/v1/me` with Try it out. Leave Snippets collapsed. Capture only the 200 response body showing her identity. If a bearer token is visible, stop before capturing. Her password goes to the clipboard, never the screen: `oc get secret cmapi-test-users -n cmapi -o 'jsonpath={.data.ola}' 2>/dev/null \| base64 -d \| pbcopy`. `crc-proof.sh` signs in the client `cmapi-automation` with client credentials, and holds the password grant to `unauthorized_client` | Chrome and `crc-proof.sh` |
 | Each test user's token through LDAP federation | Signs in each of the 13 as a browser does (`deploy/oidc-login.py`: the authorization code grant with PKCE through `cmapi-docs`), its password from the Secret on stdin and only to Keycloak's login form, and holds its token against `test-identities.tsv`: exactly those groups and roles, and `employee_id` equal to `uidNumber`. `cmapi.noaccess` gets 403 on `/api/v1/clusters`, where `cmapi.viewer` gets 200. Before it, `LDAP full sync: 200` with `added` 13 in the Job's log | `crc-proof.sh` |
-| A login through LDAP federation in a browser | The owner signs in to `/docs` as `cmapi.requester`, executes `GET /api/v1/me` with Try it out, leaves Snippets collapsed, and captures only the 200 response body showing `/cmapi/app-cmapi-rbac-requester` and `employeeId` 10102. If a bearer token is visible, stop before capturing. The password goes to the clipboard, never the screen: `oc get secret cmapi-ldap-test-users -n cmapi -o 'jsonpath={.data.cmapi\.requester}' \| base64 -d \| pbcopy` | Chrome |
+| A login through LDAP federation in a browser | The owner signs in to `/docs` as `cmapi.requester`, executes `GET /api/v1/me` with Try it out, leaves Snippets collapsed, and captures only the 200 response body showing `/cmapi/app-cmapi-rbac-requester` and `employeeId` 10102. If a bearer token is visible, stop before capturing. The password goes to the clipboard, never the screen: `oc get secret cmapi-ldap-test-users -n cmapi -o 'jsonpath={.data.cmapi\.requester}' 2>/dev/null \| base64 -d \| pbcopy` | Chrome |
 | The portal on the API, one origin | Open `https://cmapi.apps-crc.testing/`, sign in as `cmapi.requester` (the password as above), screenshot of the requests list. DevTools shows the portal's calls to `/api/v1` on the same origin, with no `Origin` preflight and no CSP violation in the console | Chrome |
 | The mockup, captioned as static | `https://cmapi-mockup.apps-crc.testing/portal.html`, screenshot captioned "static mockup, no API behind it" | Chrome |
 | The database connections | From the server's side, `pg_stat_ssl`: every `cmapi` connection on TLS. From each container's side: the api and the worker connect with `sslmode=verify-full` (#91). The server cannot see whether a client verified it, so both are read. The migrate containers' proof is `kind-test.sh`'s, on kind | `crc-proof.sh` |
@@ -707,7 +707,7 @@ deploy/crc-rollback.sh --yes
 
 It first checks LDAP ownership and measurements without writing or deleting anything. If that preflight fails, stop and report the listed DNs to the directory owner; review any extra attributes and their ownership before retrying. Do not strip attributes or delete entries to force rollback. Once the preflight passes, it removes what Wave 1 added, in dependency order. Every delete names one object, and goes only by that object's receipt ("Receipts", below). The LDAP removal repeats its checks because the preflight does not lock the directory.
 
-**In LDAP** it removes exactly what step 9 added, each by its full `dn`: the 10 `app-cmapi-rbac-*` groups and the 13 test users, then Secret `cmapi-ldap-test-users` by name. It refuses, deleting none, if an entry at one of those names is not what step 9 writes, and it fails if anything else under `ou=People` or `ou=Groups` moved. It restores nothing: the old `cmapi-*` groups stay gone.
+**In LDAP** it removes exactly what step 9 added, each by its full `dn`: the 10 `app-cmapi-rbac-*` groups and the 13 test users, then Secret `cmapi-ldap-test-users` by its receipt (#1153). It refuses, deleting none, if an entry at one of those names is not what step 9 writes, and it fails if anything else under `ou=People` or `ou=Groups` moved. It restores nothing: the old `cmapi-*` groups stay gone.
 
 **A namespace a request delivered** is a team's, with its workloads, and the rollback names no namespace it did not make. So it stops first, deleting nothing, while any namespace labelled `cmapi.net/managed=true` is there: remove each through a cmapi delete request, approved, then `POST /api/v1/admin/prune:confirm`. It also stops first, deleting nothing, when `oc` is not CRC's (`https://api.crc.testing:6443`), or when one of the objects below is there without its receipt, or with another uid than the receipt's; it then prints the command to delete that one by hand, after checking whose it is.
 
@@ -719,10 +719,11 @@ It first checks LDAP ownership and measurements without writing or deleting anyt
 |---|---|
 | Everything the run applies from files: the environment, the deliverer, the ServiceAccounts, the realm's import and sync, the database's `Cluster`, the workloads | `apply-in-order.sh --record crc`, the line before each `oc apply` in steps 6 to 8, 15 and 19 to 21 |
 | Secrets `cmapi-keycloak`, `cmapi-keys`, `cmapi-test-users`, and `cmapi-realm-secrets` in `keycloak` | `deploy/secrets.sh --record crc` (step 11) |
+| Secret `cmapi-ldap-test-users`, the test users' passwords | `apply-test-identities.sh` (step 9), through `receipts.sh record` (it is not a bash script, so it cannot source `receipts.sh`). Its `--remove-test-identities` never deletes the Secret; the rollback does, by its receipt, after the users (#1153) |
 | Image streams `cmapi` and `cmapi-portal` | `deploy/crc-image.sh` (step 5), which creates the stream itself when it is not there |
-| The proof's namespace `cmapi-np-probe` and its control pod `cmapi-np-target` | `deploy/crc-proof.sh` (step 23), whose own cleanup deletes them by the same receipts, so it never deletes a namespace of that name that someone else made |
+| The proof's namespace `cmapi-np-probe` and its control pod `cmapi-np-target` | `deploy/crc-proof.sh` (step 23), whose own cleanup deletes them by the same receipts, and only those this run created: it never deletes a namespace of that name that someone else made, nor another run's |
 
-The database's claim `cmapi-db-1` and its PV are made by CloudNativePG and the provisioner, so they have no receipt. They count as the run's only through the `Cluster`'s receipt: the claim must name that `Cluster`'s uid as its owner (`metadata.ownerReferences`), and the PV must name that claim's uid (`spec.claimRef.uid`) and be `Released`. The rollback reads the claim before it deletes the `Cluster`, waits for Kubernetes' garbage collector to remove the claim with its owner, then reads the PV and deletes it with its uid as the precondition. A claim that names another owner is left, with its PV, and the rollback prints the command to delete it by hand. This chain is proven on stubs only (`deploy/tests/crc-scripts-test.sh`); it has not run on CRC yet.
+The database's claim `cmapi-db-1` and its PV are made by CloudNativePG and the provisioner, so they have no receipt. They count as the run's only through the `Cluster`'s receipt: the claim must name that `Cluster`'s uid as its owner (`metadata.ownerReferences`), and the PV must name that claim's uid (`spec.claimRef.uid`) and be `Released`. The rollback reads the claim before it deletes the `Cluster`, waits for Kubernetes' garbage collector to remove the claim with its owner, then reads the PV and deletes it with its uid as the precondition. A claim that names another owner is left, with its PV, and the rollback prints the command to delete it by hand. No claim, a claim with no volume, or a volume that is gone each leave a note, and the rollback goes on. This chain is proven on stubs only (`deploy/tests/crc-scripts-test.sh`); it has not run on CRC yet.
 
 **What the owner made by hand stays.** Secrets `cmapi-git-bot`, `cmapi-git-bot-ssh` and `cmapi-git` (the name before #286) and ConfigMap `cmapi-git-bot-known-hosts` were created by the owner's own commands, so no receipt exists for them, like `cmapi-ghcr-pull`. The rollback leaves them and ends by printing the command to delete each.
 
@@ -1009,7 +1010,7 @@ create webhooks in that repository" (docs.github.com, "Creating webhooks", read 
   # 2. The API reads the Secret when it starts; started without it, the receiver answers 404 webhook-not-configured.
   oc rollout restart deployment/cmapi-api -n cmapi && oc rollout status deployment/cmapi-api -n cmapi --timeout=300s
   # 3. The same secret on the host: read from the Secret into the request body on stdin, never into an argument or a file.
-  oc get secret cmapi-git-webhook -n cmapi -o jsonpath='{.data.secret}' | base64 -d \
+  oc get secret cmapi-git-webhook -n cmapi -o jsonpath='{.data.secret}' 2>/dev/null | base64 -d \
     | python3 -c 'import json,sys; print(json.dumps({"name": "web", "active": True, "events": ["pull_request", "workflow_run"],
         "config": {"url": sys.argv[1], "content_type": "json", "insecure_ssl": "0", "secret": sys.stdin.read()}}))' \
         "$CMAPI_PUBLIC_URL/api/v1/webhooks/git" \
