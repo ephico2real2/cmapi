@@ -84,13 +84,13 @@ def test_the_baseline_grants_thanos_in_openshift_monitoring_alone():
 
 
 def test_the_baseline_keeps_every_other_grant():
-    """Only the monitoring grant changed: the reader's ClusterRole keeps each other rule, and the token renewal stays."""
+    """Only the monitoring grant changed: the reader's ClusterRole keeps each other rule, and the token renewal stays. #1140 cut
+    the ClusterRole to the deployed readers' rules (test_reader_example_1140 holds them equal); these are its groups."""
     docs = load(BASELINE)
     role = next(d for d in docs if d["kind"] == "ClusterRole" and d["metadata"]["name"] == "cmapi-reader")
     groups = [g for r in role["rules"] for g in r["apiGroups"]]
-    assert groups == ["", "", "rbac.authorization.k8s.io", "security.openshift.io", "user.openshift.io", "quota.openshift.io",
-                      "redhatcop.redhat.io", "config.openshift.io", "argoproj.io", "wgpolicyk8s.io", "policies.kyverno.io",
-                      "kyverno.io"]
+    assert groups == ["", "", "", "", "rbac.authorization.k8s.io", "rbac.authorization.k8s.io", "security.openshift.io",
+                      "user.openshift.io", "wgpolicyk8s.io", "policies.kyverno.io"]
     names = {(d["kind"], d["metadata"]["name"]) for d in docs}
     assert {("ClusterRoleBinding", "cmapi-reader"), ("Role", "cmapi-reader-renew"), ("RoleBinding", "cmapi-reader-renew"),
             ("ClusterRole", "cmapi-token-issuer")} <= names
