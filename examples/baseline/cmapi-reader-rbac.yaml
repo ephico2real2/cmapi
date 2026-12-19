@@ -20,11 +20,13 @@ rules: []
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata: {name: cmapi-reader}
-# What the built code reads, and nothing more (#1140): the ClusterRole of the deployed readers,
-# deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml and deploy/kind-import/reader.yaml, rule for rule.
-# docs/24-cluster-onboarding.md, section 2, names the code that calls each rule. The Argo CD Applications are not here: the
-# reader gets them by name in the Argo CD namespace alone, through the Role of
-# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml, applied where Argo CD runs.
+# What the built code reads, and nothing more (#1140). The example and both deployed readers
+# (deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml, deploy/kind-import/reader.yaml) grant the same effective
+# ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.
+# Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the
+# configured Argo CD namespace, as docs/24 section 2 ("Grants for enabled features") describes; the shipped one is
+# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the root Application by name. The
+# per-namespace sync view lists Applications in that namespace.
 rules:
   - apiGroups: [""]
     resources: [namespaces, resourcequotas, limitranges]

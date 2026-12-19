@@ -166,8 +166,9 @@ def test_a_root_application_the_reader_may_not_read_fails_preflight(world, monke
     cluster(world, monkeypatch, platform=[15 * DAY], app_error=403)
     row = preflight_of(world)
     assert row["phase"] == "Failed", row
-    assert row["outputs"]["findings"] == ["root Application openshift-gitops/cluster-configs-crc cannot be read: the reader may "
-                                          "not get it (the baseline grants get on argoproj.io applications)"]
+    assert row["outputs"]["findings"] == [
+        "root Application openshift-gitops/cluster-configs-crc cannot be read. Check the reader Role and RoleBinding "
+        "in openshift-gitops for get on applications.argoproj.io named cluster-configs-crc"]
 
 
 def test_both_findings_are_named_together(world, monkeypatch):

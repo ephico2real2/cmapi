@@ -33,14 +33,22 @@ def key(doc):
 
 
 def grants(rules):
+    # None: a rule with no resourceNames covers every object. A literal "*" names one object called "*" (review B3).
     return {(group, resource, verb, name)
             for rule in rules
             for group in rule["apiGroups"] for resource in rule["resources"] for verb in rule["verbs"]
-            for name in rule.get("resourceNames") or ["*"]}
+            for name in rule.get("resourceNames") or [None]}
 
 
 def roles(docs):
-    return {key(d): grants(d["rules"]) for d in docs if d["kind"] in ROLE_KINDS}
+    out = {}
+    for d in docs:
+        if d["kind"] in ROLE_KINDS:
+            # An aggregated role's rules are filled in at run time, so the file cannot say what it grants (review B3).
+            assert "aggregationRule" not in d, key(d)
+            assert key(d) not in out, key(d)
+            out[key(d)] = grants(d["rules"])
+    return out
 
 
 def bindings(docs):
@@ -59,3 +67,21 @@ def test_the_example_grants_what_the_crc_reader_grants_and_nothing_more():
 def test_the_example_cluster_role_is_the_deployed_readers(reader):
     name = ("ClusterRole", None, "cmapi-reader")
     assert roles(load(EXAMPLE))[name] == roles(load(reader))[name]
+
+
+def cluster_role(docs):
+    return roles(docs)[("ClusterRole", None, "cmapi-reader")]
+
+
+@pytest.mark.parametrize("change", ["literal", "aggregate"])
+def test_a_restricted_or_aggregated_reader_is_not_the_same(change):
+    """Review B3: resourceNames ["*"] names one object called "*", not every object, and an aggregationRule adds the rules of
+    other ClusterRoles at run time; neither may compare equal to the deployed reader."""
+    docs = load(EXAMPLE)
+    role = next(d for d in docs if key(d) == ("ClusterRole", None, "cmapi-reader"))
+    if change == "literal":
+        role["rules"][0]["resourceNames"] = ["*"]
+    else:
+        role["aggregationRule"] = {"clusterRoleSelectors": [{"matchLabels": {"extra": "yes"}}]}
+    with pytest.raises(AssertionError):
+        assert cluster_role(docs) == cluster_role(load(CRC))

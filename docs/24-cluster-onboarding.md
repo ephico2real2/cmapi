@@ -43,7 +43,7 @@ The table shows the ClusterRole verbs in the deployed files and the verbs each c
 
 ### Grants to leave out
 
-The example baseline, `examples/baseline/cmapi-reader-rbac.yaml`, grants the same ClusterRole rules as both deployed readers (#1140). A test holds them equal (`cmapi/tests/core/test_reader_example_1140.py`). See `examples/baseline/cmapi-reader-rbac.yaml:20-60`. Do not add these grants, which no current code uses:
+The example baseline, `examples/baseline/cmapi-reader-rbac.yaml`, grants the same ClusterRole rules as both deployed readers (#1140). A test holds them equal (`cmapi/tests/core/test_reader_example_1140.py`). See `examples/baseline/cmapi-reader-rbac.yaml:20-62`. Do not add these grants, which no current code uses:
 
 - config.openshift.io oauths, user.openshift.io identities or quota.openshift.io clusterresourcequotas.
 - redhatcop.redhat.io groupsyncs, namespaceconfigs or groupconfigs.

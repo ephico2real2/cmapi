@@ -79,8 +79,8 @@ def _unread(namespace: str, name: str, state: str, detail: str) -> dict[str, Any
 def _refused(namespace: str, name: str, exc: Exception) -> dict[str, Any]:
     """What a read that failed for this Application says. A cluster that cannot be read at all is the caller's 503."""
     if isinstance(exc, KubeError) and exc.status == 403:
-        return _unread(namespace, name, "forbidden", "the reader may not read argoproj.io applications: the baseline grants "
-                                                     "get and list on them")
+        return _unread(namespace, name, "forbidden", f"Check the reader Role and RoleBinding in {namespace} "
+                       "for get on the root Application or list for the per-namespace view (applications.argoproj.io)")
     if isinstance(exc, KubeError) and exc.status == 404:
         return _unread(namespace, name, "not-found", f"Application {namespace}/{name} does not exist")
     return _unread(namespace, name, "unreadable", str(exc))

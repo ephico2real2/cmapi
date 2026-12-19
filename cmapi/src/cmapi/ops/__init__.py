@@ -403,8 +403,8 @@ def _root_application(ctx: Any, cid: str, st: Any) -> Checked:
         if exc.status == 404:
             return "finding", f"{label} does not exist", facts
         if exc.status == 403:
-            return ("finding", f"{label} cannot be read: the reader may not get it (the baseline grants get on argoproj.io "
-                    "applications)", facts)
+            return ("finding", f"{label} cannot be read. Check the reader Role and RoleBinding in {ns} "
+                    f"for get on applications.argoproj.io named {name}", facts)
         return "finding", f"{label} cannot be read: {exc}"[:300], facts
     except (ClusterUnreachable, BadResponse, AttributeError, KeyError, TypeError) as exc:
         # AttributeError, KeyError, TypeError: a status of another shape, which is no Synced Application either.

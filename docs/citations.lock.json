@@ -2030,7 +2030,18 @@
   "                f\"to {MIN_RETENTION_DAYS}d or more in openshift-monitoring/cluster-monitoring-config\", facts)",
   "    return \"check\", f\"Thanos answers; platform Prometheus keeps {kept}\", facts"
  ],
- "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|428-470": [
+ "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|134-142": [
+  "def test_crc_and_the_design_grant_what_the_baseline_grants():",
+  "    \"\"\"One grant in three places: the baseline, CRC's reader and docs/02's \"What the baseline creates on every cluster\".\"\"\"",
+  "    baseline = monitoring_grants(load(BASELINE))",
+  "    crc = monitoring_grants(load(ROOT / \"deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml\"))",
+  "    design = (ROOT / \"docs/02-technical-design-v2.md\").read_text()",
+  "    block = design.split(\"**What the baseline creates on every cluster.\", 1)[1].split(\"```yaml\", 1)[1].split(\"```\", 1)[0]",
+  "    assert crc == baseline",
+  "    assert monitoring_grants(load(block)) == baseline",
+  "    assert \"cluster-monitoring-view\" not in block"
+ ],
+ "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|463-505": [
   "def test_a_namespace_is_created_and_its_quota_changed_without_the_grants(test_config, fresh_db, keys, monkeypatch, tmp_path):",
   "    \"\"\"The whole write path on PostgreSQL, with usage.source thanos and neither grant (#724). docs/02: \"Namespace creation and",
   "    placement never call Thanos\", and the cluster stays connected: the create is auto-approved and synced with no monitoring",
@@ -2074,17 +2085,6 @@
   "        assert change.json()[\"status\"] == \"pending_approval\"",
   "        slots = change.json()[\"approval\"][\"slots\"]",
   "        assert {\"group\": \"approver-platform\", \"count\": 1, \"reason\": \"Live usage unavailable\"} in slots"
- ],
- "docs/21-usage-from-thanos.md|cmapi/tests/service/test_reader_thanos_grants_724.py|99-107": [
-  "def test_crc_and_the_design_grant_what_the_baseline_grants():",
-  "    \"\"\"One grant in three places: the baseline, CRC's reader and docs/02's \"What the baseline creates on every cluster\".\"\"\"",
-  "    baseline = monitoring_grants(load(BASELINE))",
-  "    crc = monitoring_grants(load(ROOT / \"deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml\"))",
-  "    design = (ROOT / \"docs/02-technical-design-v2.md\").read_text()",
-  "    block = design.split(\"**What the baseline creates on every cluster.\", 1)[1].split(\"```yaml\", 1)[1].split(\"```\", 1)[0]",
-  "    assert crc == baseline",
-  "    assert monitoring_grants(load(block)) == baseline",
-  "    assert \"cluster-monitoring-view\" not in block"
  ],
  "docs/21-usage-from-thanos.md|deploy/baseline-crc.sh|16-16": [
   "oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"
@@ -2176,7 +2176,23 @@
   "    resources: [validatingpolicies]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|113-127": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|100-113": [
+  "apiVersion: rbac.authorization.k8s.io/v1",
+  "kind: Role",
+  "metadata: {name: cmapi-reader-grant-check, namespace: openshift-monitoring}",
+  "rules:",
+  "  - apiGroups: [authorization.k8s.io]",
+  "    resources: [localsubjectaccessreviews]",
+  "    verbs: [create]",
+  "---",
+  "apiVersion: rbac.authorization.k8s.io/v1",
+  "kind: RoleBinding",
+  "metadata: {name: cmapi-reader-grant-check, namespace: openshift-monitoring}",
+  "roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cmapi-reader-grant-check}",
+  "subjects:",
+  "  - {kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}"
+ ],
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|115-129": [
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: Role",
   "metadata: {name: cmapi-reader-renew, namespace: cmapi-system}",
@@ -2199,15 +2215,17 @@
   "metadata: {name: cmapi-token-issuer}",
   "rules: []"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|20-60": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|20-62": [
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: ClusterRole",
   "metadata: {name: cmapi-reader}",
-  "# What the built code reads, and nothing more (#1140): the ClusterRole of the deployed readers,",
-  "# deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml and deploy/kind-import/reader.yaml, rule for rule.",
-  "# docs/24-cluster-onboarding.md, section 2, names the code that calls each rule. The Argo CD Applications are not here: the",
-  "# reader gets them by name in the Argo CD namespace alone, through the Role of",
-  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml, applied where Argo CD runs.",
+  "# What the built code reads, and nothing more (#1140). The example and both deployed readers",
+  "# (deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml, deploy/kind-import/reader.yaml) grant the same effective",
+  "# ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.",
+  "# Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the",
+  "# configured Argo CD namespace, as docs/24 section 2 (\"Grants for enabled features\") describes; the shipped one is",
+  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the root Application by name. The",
+  "# per-namespace sync view lists Applications in that namespace.",
   "rules:",
   "  - apiGroups: [\"\"]",
   "    resources: [namespaces, resourcequotas, limitranges]",
@@ -2242,43 +2260,38 @@
   "    resources: [validatingpolicies]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|29-31": [
-  "  - apiGroups: [\"\"]",
-  "    resources: [namespaces, resourcequotas, limitranges]",
-  "    verbs: [get, list, watch]"
- ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|3-4": [
   "# Upgrade an existing managed cluster: after applying this file, retire the old cmapi-owned binding with",
   "# oc delete clusterrolebinding cmapi-reader-monitoring --ignore-not-found"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|32-34": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|31-33": [
+  "  - apiGroups: [\"\"]",
+  "    resources: [namespaces, resourcequotas, limitranges]",
+  "    verbs: [get, list, watch]"
+ ],
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|34-36": [
   "  - apiGroups: [\"\"]                      # allocatable, zones and readiness, watched for the Capacity tab (#302, core/clients/nodes.py)",
   "    resources: [nodes]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|35-37": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|37-39": [
   "  - apiGroups: [\"\"]                      # counted for the delete thresholds (pods > 20, pvcs > 10)",
   "    resources: [pods, persistentvolumeclaims]",
   "    verbs: [list]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|38-40": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|40-42": [
   "  - apiGroups: [\"\"]                      # counted for the adoption plan's \"not adopted\" (D2, Pipeline._unadopted_counts, #748)",
   "    resources: [serviceaccounts]",
   "    verbs: [list]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|41-43": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|43-45": [
   "  - apiGroups: [rbac.authorization.k8s.io] # the role a ServiceAccount grant binds, read before it is planned (story #23,",
   "    resources: [roles, clusterroles]     # core/access_plan.py): get only, by name",
   "    verbs: [get]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|46-48": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|48-50": [
   "  - apiGroups: [rbac.authorization.k8s.io]",
   "    resources: [roles, rolebindings, clusterroles, clusterrolebindings]",
-  "    verbs: [list, watch]"
- ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|49-51": [
-  "  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only",
-  "    resources: [securitycontextconstraints]",
   "    verbs: [list, watch]"
  ],
  "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|5-11": [
@@ -2290,29 +2303,34 @@
   "kind: ServiceAccount",
   "metadata: {name: cmapi-reader, namespace: cmapi-system}"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|52-54": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|51-53": [
+  "  - apiGroups: [security.openshift.io]   # the SCCs of GET .../sccs and of a user's grants (story #15); OpenShift only",
+  "    resources: [securitycontextconstraints]",
+  "    verbs: [list, watch]"
+ ],
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|54-56": [
   "  - apiGroups: [user.openshift.io]       # the users and groups of the identity reads (story #15); OpenShift only",
   "    resources: [users, groups]",
   "    verbs: [list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|55-57": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|57-59": [
   "  - apiGroups: [wgpolicyk8s.io]          # Kyverno's policy reports, watched for the Policies tab (#302, core/clients/policyreports.py)",
   "    resources: [policyreports, clusterpolicyreports]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|58-60": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|60-62": [
   "  - apiGroups: [policies.kyverno.io]     # the bundle on the cluster: each policy's digest, actions and readiness (#302)",
   "    resources: [validatingpolicies]",
   "    verbs: [get, list, watch]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|62-66": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|64-68": [
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: ClusterRoleBinding",
   "metadata: {name: cmapi-reader}",
   "roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cmapi-reader}",
   "subjects: [{kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}]"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|70-84": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|72-86": [
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: Role",
   "metadata: {name: cmapi-reader-thanos-route, namespace: openshift-monitoring}",
@@ -2329,27 +2347,11 @@
   "subjects:",
   "  - {kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}"
  ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|89-94": [
+ "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|91-96": [
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: RoleBinding",
   "metadata: {name: cmapi-reader-metrics-api, namespace: openshift-monitoring}",
   "roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cluster-monitoring-metrics-api}",
-  "subjects:",
-  "  - {kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}"
- ],
- "docs/21-usage-from-thanos.md|examples/baseline/cmapi-reader-rbac.yaml|98-111": [
-  "apiVersion: rbac.authorization.k8s.io/v1",
-  "kind: Role",
-  "metadata: {name: cmapi-reader-grant-check, namespace: openshift-monitoring}",
-  "rules:",
-  "  - apiGroups: [authorization.k8s.io]",
-  "    resources: [localsubjectaccessreviews]",
-  "    verbs: [create]",
-  "---",
-  "apiVersion: rbac.authorization.k8s.io/v1",
-  "kind: RoleBinding",
-  "metadata: {name: cmapi-reader-grant-check, namespace: openshift-monitoring}",
-  "roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: cmapi-reader-grant-check}",
   "subjects:",
   "  - {kind: ServiceAccount, name: cmapi-reader, namespace: cmapi-system}"
  ],
@@ -4495,15 +4497,17 @@
   "subjects:",
   "  - {kind: ServiceAccount, name: cmapi-issuer, namespace: cmapi-system}"
  ],
- "docs/24-cluster-onboarding.md|examples/baseline/cmapi-reader-rbac.yaml|20-60": [
+ "docs/24-cluster-onboarding.md|examples/baseline/cmapi-reader-rbac.yaml|20-62": [
   "apiVersion: rbac.authorization.k8s.io/v1",
   "kind: ClusterRole",
   "metadata: {name: cmapi-reader}",
-  "# What the built code reads, and nothing more (#1140): the ClusterRole of the deployed readers,",
-  "# deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml and deploy/kind-import/reader.yaml, rule for rule.",
-  "# docs/24-cluster-onboarding.md, section 2, names the code that calls each rule. The Argo CD Applications are not here: the",
-  "# reader gets them by name in the Argo CD namespace alone, through the Role of",
-  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml, applied where Argo CD runs.",
+  "# What the built code reads, and nothing more (#1140). The example and both deployed readers",
+  "# (deploy/manifests/environments/crc/reader/00-cmapi-reader.yaml, deploy/kind-import/reader.yaml) grant the same effective",
+  "# ClusterRole permissions; docs/24-cluster-onboarding.md, section 2, names the code that calls each rule.",
+  "# Argo CD Applications are not here. Before upgrading an Argo CD site, install the reader Role and RoleBinding in the",
+  "# configured Argo CD namespace, as docs/24 section 2 (\"Grants for enabled features\") describes; the shipped one is",
+  "# deploy/manifests/bootstrap/30-containment/30-reader-applications.yaml. The reader gets the root Application by name. The",
+  "# per-namespace sync view lists Applications in that namespace.",
   "rules:",
   "  - apiGroups: [\"\"]",
   "    resources: [namespaces, resourcequotas, limitranges]",
