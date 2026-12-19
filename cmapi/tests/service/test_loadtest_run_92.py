@@ -716,6 +716,24 @@ def test_malformed_sample_preserves_error_row_and_run_error(tmp_path, monkeypatc
     assert calls[-1] == "delete"
 
 
+def test_a_sample_without_metrics_fails_livez_and_keeps_the_run(tmp_path, monkeypatch):
+    import cluster
+    from checks import check_probes
+
+    logs = "10 1 api /livez 28\n10 1 api /readyz 200 0.1 0 0\n11 1 api /livez 200 0.2 0 0\n11 1 api /readyz 200 0.1 0 0\nstopped 2"
+    monkeypatch.setattr(cluster, "k", lambda ns, namespace, verb, *args, **kwargs: logs if verb == "logs" else "")
+    report = new_report("budget", None)
+    path = tmp_path / "probes.jsonl"
+    # The sampler took its samples to the end, so the run goes on to its budget.
+    with cluster.probe_sampler(path, "node", "image", {"api": "10.0.0.5"}, report):
+        pass
+    check_probes(report, path, 10, 12, ["api"])
+    live = report["probes"]["pods"]["api"]["/livez"]
+    assert (live["samples"], live["errors"], live["p95Seconds"]) == (2, 1, 0.2)
+    assert report["criteria"]["/livez"] == "fail"
+    assert report["probes"]["samplerError"] == "Invalid curl metrics in 1 samples"
+
+
 def test_p2_abort_records_pod_state(monkeypatch, tmp_path):
     import run
 

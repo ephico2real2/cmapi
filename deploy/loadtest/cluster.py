@@ -293,8 +293,10 @@ def probe_pod(node, image, pods):
 
 
 def write_probe_rows(path, logs, pods):
+    """Write one row per sample and return how many have no curl metrics. Their rows carry the error, and
+    check_probes counts each as a failed sample (#1129)."""
     counts = Counter()
-    invalid_metrics = False
+    invalid = 0
     lines = logs.splitlines()
     footer = lines.pop() if lines and lines[-1].startswith("stopped ") else ""
     with path.open("w") as stream:
@@ -308,16 +310,15 @@ def write_probe_rows(path, logs, pods):
                 code, seconds, size, rc = metrics
                 row.update(http_code=int(code), time_total=float(seconds), size_download=int(size), curl_rc=int(rc))
             except ValueError:
-                invalid_metrics = True
+                invalid += 1
                 row.update(http_code=0, time_total=None, size_download=None, curl_rc=None,
                            error=f"Invalid curl metrics: {metrics}")
             stream.write(json.dumps(row) + "\n")
             counts[pod, route] += 1
     ticks = int(footer.split()[1]) if footer else 0
-    if invalid_metrics:
-        raise ValueError("Invalid curl metrics in probe stream")
     if ticks < 1 or not counts or any(counts[p, r] != ticks for p in pods for r in PROBES):
         raise ValueError("Missing or incomplete probe stream")
+    return invalid
 
 
 @contextmanager
@@ -340,7 +341,9 @@ def probe_sampler(path, node, image, pods, report):
                       'touch "${TMPDIR:-/tmp}/load-probe.stop"', timeout=15)
                 finally:
                     logs = k("-n", LOAD_NS, "logs", "-f", name, timeout=30)
-                    write_probe_rows(path, logs, pods)
+                    invalid = write_probe_rows(path, logs, pods)
+                    if invalid:
+                        report.setdefault("probes", {})["samplerError"] = f"Invalid curl metrics in {invalid} samples"
         finally:
             k("-n", LOAD_NS, "delete", "pod", name, "--ignore-not-found=true", "--timeout=60s", timeout=70)
     except Exception as exc:
