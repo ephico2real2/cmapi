@@ -1,0 +1,4 @@
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: smoke, namespace: cmapi-argosmoke-dev}
+spec: {hard: {pods: "1"}}
