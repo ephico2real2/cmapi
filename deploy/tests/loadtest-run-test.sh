@@ -73,9 +73,10 @@ reject_budget() {
   grep -F "$expected" "$work/log" || { cat "$work/log"; exit 1; }
 }
 reject_budget 'exceeds machine memory' EXTRA_LIMIT=8Gi
-reject_budget 'exceeds machine memory' EXTRA_LIMIT=2Gi
-# 6464 MiB without the extra workload or the 64 MiB probe. Only the probe tips this over.
-reject_budget 'exceeds machine memory' EXTRA_LIMIT=1700Mi
+# 5696 MiB without the extra workload or the 64 MiB probe: the seed container counts once, as the Job and the pod cloned
+# from it never run together. 2432 MiB more fills the machine. 2433 is over, and so is a probe left out of the sum.
+env EXTRA_LIMIT=2432Mi "$here/check.sh" --preflight | grep -F '= 8192 MiB'
+reject_budget 'exceeds machine memory' EXTRA_LIMIT=2433Mi
 reject_budget 'extra-pod/extra missing memory limit' EXTRA_LIMIT=
 reject_budget '4 CPUs and 8192 MiB' CPUS=5
 reject_budget '4 CPUs and 8192 MiB' MEMORY=8191

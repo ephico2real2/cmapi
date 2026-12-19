@@ -673,6 +673,39 @@ def test_p2_diagnostics_error_preserves_abort(monkeypatch):
     assert report["apiPodsAfter"]["error"] == "OSError: pod lookup failed"
 
 
+def test_the_fixture_pod_has_the_limits_of_the_seed_job_it_is_cloned_from(tmp_path, monkeypatch):
+    """memory_budget.py counts the seed Job and load-fixture once, because they never run together. That holds only
+    while the pod run.py creates is a clone of the Job's, with the same limits."""
+    import run
+    import yaml
+    from memory_budget import pod_limit
+
+    job = yaml.safe_load((HERE / "seed-job.yaml").read_text())
+    job_spec = job["spec"]["template"]["spec"]
+    (tmp_path / "seed.json").write_text('{"anchor": "2026-12-11T00:00:00+00:00"}')
+    (tmp_path / "images.tsv").write_text("")
+    created = []
+
+    def cm(*args, data=None):
+        if args[:2] == ("get", "job/load-seed"):
+            return json.dumps(job)
+        if args[0] == "create":
+            created.append(json.loads(data))
+        if args[0] == "wait":
+            raise RuntimeError("the pod is created, stop here")
+
+    monkeypatch.setattr(run, "cm", cm)
+    monkeypatch.setattr(run, "guard", lambda state: None)
+    monkeypatch.setattr(run, "command", lambda *args: "{}")
+    monkeypatch.setattr(run, "check_machine", lambda machine: None)
+    with pytest.raises(RuntimeError, match="stop here"), run.ExitStack() as stack:
+        run.execute(None, tmp_path, tmp_path, new_report("budget", None), stack)
+    pod, = created
+    assert pod["metadata"]["name"] == "load-fixture"
+    assert [c["resources"] for c in pod["spec"]["containers"]] == [c["resources"] for c in job_spec["containers"]]
+    assert pod_limit("load-fixture", pod["spec"]) == pod_limit("load-seed", job_spec) == 768 * 1024**2
+
+
 @pytest.mark.parametrize("filename", ["services.yaml", "monitor.yaml", "seed-job.yaml"])
 def test_load_pod_resources(filename):
     import yaml

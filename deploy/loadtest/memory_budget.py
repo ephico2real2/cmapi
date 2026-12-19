@@ -56,9 +56,9 @@ def stack_limits():
         elif kind == "Pod":
             total += pod_limit(name, spec)
         elif "template" in spec and "containers" in spec["template"].get("spec", {}):
+            # The load-seed Job counts once. run.py clones it as the pod load-fixture, but up.sh has waited for the Job
+            # to complete by then, so the two never hold memory at the same time.
             copies = spec.get("replicas", spec.get("parallelism", 1))
-            if kind == "Job" and name == "load-seed":
-                copies += 1  # run.py clones the seed Job template for load-fixture.
             total += copies * pod_limit(name, spec["template"]["spec"])
     return total / 1024**2
 
