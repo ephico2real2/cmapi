@@ -1204,7 +1204,7 @@ for case in "upgrade-same true --atomic" "upgrade-added true" "upgrade-same fals
   no_secret "$W/out" "release $scenario"
 done
 # Review of #1173 (reviewer 2): a failed release is run again, not left for a person. Helm upgrades from the last deployed revision,
-# or from the failed one when nothing was ever deployed (helm v4.3.1 pkg/action/upgrade.go:251-270): the prune check reads that
+# or from the failed one when nothing was ever deployed (helm pkg/action/upgrade.go: v4.3.1 :251-270, v3.19.0 :222-236): the prune check reads that
 # revision, and --atomic needs a deployed one to roll back to.
 seed_receipts
 want "release again after a failed install" 0 "$(STUB_SCENARIO=failed-install release --deploy-only)"

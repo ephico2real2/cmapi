@@ -60,7 +60,8 @@ def previous_release():
     if state != "failed":
         sys.exit(f"ERROR: release {release} is {state}. Check it before upgrading.")
     # A failed install or upgrade is run again, not left for a person. Helm then upgrades from the last deployed revision, or from
-    # the failed one when nothing was ever deployed (helm v4.3.1 pkg/action/upgrade.go:251-270), so that is the one to compare with.
+    # the failed one when nothing was ever deployed (helm pkg/action/upgrade.go: v4.3.1 :251-270, v3.19.0 :222-236), so that is the
+    # one to compare with.
     deployed = [entry["revision"] for entry in helm_read("history") or [] if entry["status"] == "deployed"]
     if not deployed:
         return documents(last["manifest"]), False
