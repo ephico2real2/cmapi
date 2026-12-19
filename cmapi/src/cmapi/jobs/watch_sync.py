@@ -118,8 +118,8 @@ def _managed(obj: dict | None) -> bool:
 ACTOR = {"apply": "cmapi-deliverer", "argocd": "argocd", "gitops": "gitops"}
 
 
-# The kinds the reader may list in a namespace but not get (deploy/manifests/environments/crc/reader, #748).
-_LISTED = ("ServiceAccount", "RoleBinding")
+# The kinds the reader may list in a namespace but not get (deploy/manifests/environments/crc/reader, #748, #1165).
+_LISTED = ("ServiceAccount", "RoleBinding", "Pod", "PersistentVolumeClaim")
 
 
 def _live(reader):
@@ -418,23 +418,31 @@ def _prune_wait(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, poll: int, w
     job.attempts = 0
 
 
-# The clock of a smoke prune's workload read (#765): the Namespace read before it succeeds on every pass and clears its own.
+# The workload read's own clock before #1157's review: a pending job written by an older worker can still carry it.
 WORKLOADS_CLOCK = "workloads_unreadable_since"
 
 
 def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str,
-                 failing: str = "the cluster could not be read", clock: str = "unreachable_since") -> None:
+                 failing: str = "the cluster could not be read") -> None:
     """A cluster that cannot be read, unreachable or its reader not connected (never connecting included), is a wait
     bounded by time, not by attempts: one clock from the first failed read, running for the design's syncTimeout, the
     bound watch_sync gives the same failure. The registry's relist, up to five minutes away, never decides the outcome.
     Within the bound the reason lands on the request once; past it the request is sync_failed, a legal state that
-    keeps the lock and offers :retry (this job again, a new clock) and :revert. `clock`: the payload key of the clock; a
-    read that the namespace's own read does not make has its own (WORKLOADS_CLOCK), so that read's success never resets it."""
+    keeps the lock and offers :retry (this job again, a new clock) and :revert.
+
+    Every read a poll needs runs on this one clock, whichever read fails: the reader's, the deliverer's and a smoke
+    prune's workload count. Polls in a row that each miss a read are one outage, even when a different read fails each
+    time (#1157 and its review). A clock that an older worker kept under WORKLOADS_CLOCK is taken over when it is older."""
     now = datetime.now(timezone.utc)
-    since = (job.payload or {}).get(clock)
+    payload = dict(job.payload or {})
+    since = payload.get("unreachable_since")
+    older = payload.pop(WORKLOADS_CLOCK, None)
+    if older and (since is None or datetime.fromisoformat(older) < datetime.fromisoformat(since)):
+        since = older
     if since is None:
-        job.payload = {**(job.payload or {}), clock: now.isoformat()}
         since = now.isoformat()
+    payload["unreachable_since"] = since
+    job.payload = payload
     waited = (now - datetime.fromisoformat(since)).total_seconds()
     if waited < ctx.delivery.sync_timeout_seconds:
         _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, why)
@@ -445,6 +453,14 @@ def _cannot_read(ctx: AppContext, repo: RequestRepo, jobs: JobRepo, row, job: Jo
     else:
         repo.event(row, "error", "worker", note)
     jobs.done(job)
+
+
+def _clear_read_clock(job: JobRow) -> None:
+    """A prune poll in which every read it needs succeeded: a later outage starts its own clock. Called only once the poll
+    has passed its last read, never after the reader's read alone: a deliverer that cannot be reached would then restart
+    the clock on every poll, and the request would never reach syncTimeout (#1157)."""
+    if job.payload:
+        job.payload = {k: v for k, v in job.payload.items() if k not in ("unreachable_since", WORKLOADS_CLOCK)}
 
 
 def _not_managed(repo: RequestRepo, jobs: JobRepo, row, job: JobRow, why: str | None = None) -> None:
@@ -493,8 +509,10 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
 
     Three outcomes short of that. A cluster that cannot be read (unreachable, or its reader not connected, never
     connecting included) waits for delivery.syncTimeout on one clock from the first failed read, with the reason on
-    the request once, then is sync_failed (_cannot_read). A successful read that finds the namespace still there
-    (Active, Terminating, whatever) is the operator's wait: unbounded, the reason once, CmapiPruneStuck after a day.
+    the request once, then is sync_failed (_cannot_read). The reader's and the deliverer's reads share that clock, and
+    only a poll whose every read succeeded clears it (_clear_read_clock, #1157). A successful read that finds the namespace
+    still there (Active, Terminating, whatever) is the operator's wait: unbounded, the reason once, CmapiPruneStuck after
+    a day.
     Everything else, a read refused, a cluster gone from the config, a bug, is a failure: it takes the worker's five
     attempts, and after the last the request is sync_failed, a legal state that keeps the lock and offers :retry (this
     job again) and :revert. A done job on an awaiting_prune request, with nothing left to end it, cannot happen.
@@ -526,8 +544,6 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
     except (_NotYet, ClusterUnreachable) as exc:
         _cannot_read(ctx, repo, jobs, row, job, f"{type(exc).__name__}: {exc}")
         return
-    if (job.payload or {}).get("unreachable_since"):        # a success clears the clock: a later outage starts its own
-        job.payload = {k: v for k, v in job.payload.items() if k != "unreachable_since"}
     if live is not None and not _managed(live):
         return _not_managed(repo, jobs, row, job)
     terminating = live is not None and live.get("status", {}).get("phase") == "Terminating"
@@ -540,6 +556,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
                                 _not_the_recorded_namespace(row.namespace, uid, "the reader", uid_of(live), smoke=smoke))
     if mode == "apply" and live is not None and not terminating:
         if not any(e.event == "prune_confirm" for e in repo.events(row.request_id)):
+            _clear_read_clock(job)
             _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, "waiting for POST /admin/prune:confirm")
             return
         try:
@@ -580,9 +597,8 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
                 pods, pvcs = ctx.pipeline.workload_counts(row.cluster_id, row.namespace, client=reader)
             except Problem as exc:
                 deliverer.close()
-                _cannot_read(ctx, repo, jobs, row, job, exc.detail, clock=WORKLOADS_CLOCK)
+                _cannot_read(ctx, repo, jobs, row, job, exc.detail)
                 return
-            job.payload = {k: v for k, v in (job.payload or {}).items() if k != WORKLOADS_CLOCK}
             if pods or pvcs:
                 deliverer.close()
                 return _not_managed(repo, jobs, row, job, f"{row.namespace} holds {pods} pod(s) and {pvcs} PVC(s), which "
@@ -622,6 +638,7 @@ def prune(ctx: AppContext, s: Session, job: JobRow) -> None:
             return
         finally:
             deliverer.close()
+    _clear_read_clock(job)
     if live is not None:
         # Terminating is not gone: a finalizer can hold it for ever; CmapiPruneStuck says when it has waited too long.
         _prune_wait(repo, jobs, row, job, ctx.delivery.poll_seconds, f"namespace still present ({live.get('status', {}).get('phase', 'Unknown')})")
